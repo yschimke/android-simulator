@@ -528,6 +528,8 @@ private constructor(
       commands: Set<String>,
       send: (JsonObject) -> Unit,
       onClose: () -> Unit,
+      /** Session › Continue in browser: this session, opened on the web viewer too. */
+      openInBrowser: (() -> Unit)? = null,
     ): RemoteViewer? {
       if (GraphicsEnvironment.isHeadless()) {
         System.err.println("[remote] no display for --window; running without one")
@@ -546,6 +548,22 @@ private constructor(
           states[d.device] = DeviceState(d, scale, send)
         }
         val created = RemoteViewer(frame, states, launcher, commands, send)
+        if (openInBrowser != null) {
+          frame.jMenuBar =
+            javax.swing.JMenuBar().apply {
+              add(
+                javax.swing.JMenu("Session").apply {
+                  add(
+                    javax.swing.JMenuItem("Continue in browser").apply {
+                      toolTipText =
+                        "Opens this session on the web viewer; this window stays on it too"
+                      addActionListener { openInBrowser() }
+                    },
+                  )
+                },
+              )
+            }
+        }
         frame.setContent { created.Content() }
         frame.addWindowListener(
           object : WindowAdapter() {

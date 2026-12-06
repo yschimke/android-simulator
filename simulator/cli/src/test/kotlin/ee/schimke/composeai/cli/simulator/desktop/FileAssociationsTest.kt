@@ -60,10 +60,22 @@ class FileAssociationsTest {
       listOf("xdg-mime", "default", FileAssociations.DESKTOP_ID, FileAssociations.MIME_TYPE) in
         tools,
     )
+    val handoff = File(home, ".local/share/applications/${FileAssociations.HANDOFF_DESKTOP_ID}")
+    assertTrue(handoff.readText().contains("open %u"))
+    assertTrue(handoff.readText().contains("MimeType=x-scheme-handler/android-simulator;"))
+    assertTrue(
+      listOf(
+        "xdg-mime",
+        "default",
+        FileAssociations.HANDOFF_DESKTOP_ID,
+        FileAssociations.HANDOFF_MIME,
+      ) in tools,
+    )
     assertTrue(record.isDefault)
     assertEquals(record, associations.record())
     associations.unregister()
     assertFalse(entry.exists())
+    assertFalse(handoff.exists())
     assertNull(associations.record())
   }
 
@@ -113,6 +125,18 @@ class FileAssociationsTest {
       ) in tools,
     )
     assertTrue(tools.none { it.size > 3 && it[2] == "HKCU\\Software\\Classes\\.apk" })
+    assertTrue(
+      listOf(
+        "reg",
+        "add",
+        "HKCU\\Software\\Classes\\android-simulator",
+        "/v",
+        "URL Protocol",
+        "/d",
+        "",
+        "/f",
+      ) in tools,
+    )
     tools.clear()
     associations.unregister()
     assertEquals(
@@ -126,6 +150,7 @@ class FileAssociationsTest {
           "/f",
         ),
         listOf("reg", "delete", "HKCU\\Software\\Classes\\AndroidSimulator.apk", "/f"),
+        listOf("reg", "delete", "HKCU\\Software\\Classes\\android-simulator", "/f"),
       ),
       tools,
     )

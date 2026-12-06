@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.launch.AppDataArchive
 import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
 import ee.schimke.composeai.simulator.launch.AppSimulatorDeviceSetup
 import ee.schimke.composeai.simulator.launch.AppSimulatorHost
@@ -10,6 +11,7 @@ import ee.schimke.composeai.simulator.launch.AppSimulatorSandbox
 import ee.schimke.composeai.simulator.launch.AppSimulatorSession
 import ee.schimke.composeai.simulator.launch.ProcessDeath
 import ee.schimke.composeai.simulator.launch.SimulatorJvm
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import java.io.File
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -42,6 +44,11 @@ data class SimulatorLaunch(
    * others from the start, so one started later joins them.
    */
   val deferred: Set<SimulatorDevice> = emptySet(),
+  /**
+   * Each device's app data to start from, an [AppDataArchive] zip: a session continued here from
+   * another machine (the desktop window's "Continue in browser").
+   */
+  val restoreData: Map<SimulatorDevice, ByteArray> = emptyMap(),
 ) {
   /** What the pool holds back for this launch at least, MB: [memoryMb] for each device. */
   val reservedMb: Long
@@ -277,6 +284,15 @@ class LauncherSimulatorRuntime(
       AppSimulatorLauncher.prepare(apk, host)
     }
     onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id}")
+    // Handed-over app data, unpacked where the jail may read it; gone when the session ends.
+    val restoreDir = File(stateDir, "restore/${launch.sessionId}")
+    val restored =
+      launch.restoreData.mapValues { (device, zip) ->
+        File(restoreDir, device.id).also {
+          SandboxFiles.deleteTree(it)
+          AppDataArchive.unzip(zip, it)
+        }
+      }
     val launchProperties =
       defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty()
     val session =
@@ -296,13 +312,14 @@ class LauncherSimulatorRuntime(
               }
               .toMap(),
           deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
+          restoreData = restored.mapKeys { (device, _) -> device.launcherDevice() },
         ),
         host,
       ) { device, event ->
         runCatching { onEvent(device.serverDevice(), event) }
           .onFailure { onLog("serve: simulator event: $it") }
       }
-    return LauncherProcess(session)
+    return LauncherProcess(session, restoreDir.takeIf { restored.isNotEmpty() })
   }
 
   /** What [sdks] found: the provisioned levels do not change while the server runs. */
@@ -411,7 +428,11 @@ class LauncherSimulatorRuntime(
   }
 
   /** An [AppSimulatorSession] as the pool's [SimulatorProcess]. */
-  private class LauncherProcess(private val session: AppSimulatorSession) : SimulatorProcess {
+  private class LauncherProcess(
+    private val session: AppSimulatorSession,
+    /** Handed-over app data the session started from, deleted with it. */
+    private val restoreDir: File? = null,
+  ) : SimulatorProcess {
     override val alive: Boolean
       get() = session.alive
 
@@ -455,7 +476,10 @@ class LauncherSimulatorRuntime(
         throw SimulatorCommandException(e.message ?: "$e")
       }
 
-    override fun close() = session.close()
+    override fun close() {
+      session.close()
+      restoreDir?.let(SandboxFiles::deleteTree)
+    }
   }
 
   companion object {

@@ -21,6 +21,11 @@ import kotlinx.serialization.json.Json
  *   is `open.cmd "%1"`, listed in `.apk\OpenWithProgids`. `--default` also sets it as `.apk`'s
  *   class, which applies until the user picks another app ("Always use this app" wins).
  *
+ * It also makes android-simulator the handler of `android-simulator://` links, which the
+ * simulator's web viewer opens to continue a session on the desktop (`remote handoff`): a second
+ * `.desktop` entry for `x-scheme-handler/android-simulator` on Linux, `CFBundleURLTypes` on macOS
+ * (the launcher's JVM receives the link as an Apple Event), and a URL protocol key on Windows.
+ *
  * What was written is kept in `associations.json` beside the installed apps, so [unregister]
  * removes exactly that.
  */
@@ -111,13 +116,17 @@ internal class FileAssociations(
     val mime = File(dataHome(), "mime/packages/android-simulator-apk.xml")
     mime.parentFile.mkdirs()
     mime.writeText(MIME_XML)
+    val handoff = File(dataHome(), "applications/$HANDOFF_DESKTOP_ID")
+    handoff.writeText(handoffDesktopEntry(command, env))
     refreshLinux()
+    // The scheme is android-simulator's own: no other app handles it.
+    runTool(listOf("xdg-mime", "default", HANDOFF_DESKTOP_ID, HANDOFF_MIME))
     val isDefault =
       makeDefault && runTool(listOf("xdg-mime", "default", DESKTOP_ID, MIME_TYPE)) == 0
     return Record(
       "linux",
       command.absolutePath,
-      files = listOf(desktop.absolutePath, mime.absolutePath),
+      files = listOf(desktop.absolutePath, mime.absolutePath, handoff.absolutePath),
       isDefault = isDefault,
     )
   }
@@ -170,7 +179,7 @@ internal class FileAssociations(
       "windows",
       command.absolutePath,
       files = listOf(launcher.absolutePath),
-      keys = listOf("$CLASSES\\$PROG_ID"),
+      keys = listOf("$CLASSES\\$PROG_ID", "$CLASSES\\$SCHEME"),
       values = listOf("$CLASSES\\.apk\\OpenWithProgids" to PROG_ID),
       isDefault = makeDefault,
     )
@@ -185,6 +194,10 @@ internal class FileAssociations(
     const val PROG_ID = "AndroidSimulator.apk"
     const val CLASSES = "HKCU\\Software\\Classes"
     const val RECORD = "associations.json"
+    /** The links the web viewer opens to continue a session here (`remote handoff`). */
+    const val SCHEME = "android-simulator"
+    const val HANDOFF_DESKTOP_ID = "android-simulator-handoff.desktop"
+    const val HANDOFF_MIME = "x-scheme-handler/$SCHEME"
     private const val LSREGISTER =
       "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
@@ -212,6 +225,25 @@ internal class FileAssociations(
         appendLine("NoDisplay=true")
         appendLine("MimeType=$MIME_TYPE;")
         appendLine("Categories=Utility;")
+      }
+    }
+
+    /** The freedesktop entry for `android-simulator://` links: `open <link>`, a handoff. */
+    fun handoffDesktopEntry(command: File, env: List<Pair<String, String>>): String {
+      val exec =
+        ((if (env.isEmpty()) emptyList() else listOf("env") + env.map { (k, v) -> "$k=$v" }) +
+            listOf(command.absolutePath, "open"))
+          .joinToString(" ", transform = DesktopEntries::execArg) + " %u"
+      return buildString {
+        appendLine("[Desktop Entry]")
+        appendLine("Type=Application")
+        appendLine("Version=1.5")
+        appendLine("Name=Android Simulator")
+        appendLine("Comment=Continue a simulator session from the browser")
+        appendLine("Exec=$exec")
+        appendLine("Terminal=false")
+        appendLine("NoDisplay=true")
+        appendLine("MimeType=$HANDOFF_MIME;")
       }
     }
 
@@ -270,6 +302,17 @@ internal class FileAssociations(
             <key>LSItemContentTypes</key>
             <array>
               <string>$UTI</string>
+            </array>
+          </dict>
+        </array>
+        <key>CFBundleURLTypes</key>
+        <array>
+          <dict>
+            <key>CFBundleURLName</key>
+            <string>Android Simulator handoff</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+              <string>$SCHEME</string>
             </array>
           </dict>
         </array>
@@ -351,6 +394,18 @@ internal class FileAssociations(
           "/f",
         ),
         listOf("reg", "add", "$CLASSES\\.apk\\OpenWithProgids", "/v", PROG_ID, "/d", "", "/f"),
+        // android-simulator:// links, from the web viewer's "Continue on desktop".
+        listOf("reg", "add", "$CLASSES\\$SCHEME", "/ve", "/d", "URL:Android Simulator", "/f"),
+        listOf("reg", "add", "$CLASSES\\$SCHEME", "/v", "URL Protocol", "/d", "", "/f"),
+        listOf(
+          "reg",
+          "add",
+          "$CLASSES\\$SCHEME\\shell\\open\\command",
+          "/ve",
+          "/d",
+          "\"${launcher.absolutePath}\" \"%1\"",
+          "/f",
+        ),
         if (makeDefault) listOf("reg", "add", "$CLASSES\\.apk", "/ve", "/d", PROG_ID, "/f")
         else null,
       )

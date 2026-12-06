@@ -311,6 +311,11 @@ class WebPreviewShots {
     await("#sim-keys table")
     shot("viewer-shortcuts", "Viewer: the keyboard and mouse sheet")
     page.keyboard().press("Escape")
+    // Continue on the desktop: stream the server's session, or resume it there.
+    page.click("#sim-desktop")
+    await("#sim-handoff .choice")
+    shot("viewer-handoff", "Viewer: continue on the desktop, streamed or resumed there")
+    page.keyboard().press("Escape")
     controls.close()
     runtime.answers.remove("controls")
 

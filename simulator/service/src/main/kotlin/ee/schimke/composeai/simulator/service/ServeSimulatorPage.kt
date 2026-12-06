@@ -95,6 +95,7 @@ internal fun simulatorViewerBody(
         </span>
       </span>
       <button id="sim-audio" class="audio-btn icon-btn" type="button" hidden aria-pressed="false" aria-label="Unmute sound" title="Sound muted — click to unmute"><svg class="ico ico-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="m11 6 3 4m0-4-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><svg class="ico ico-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2m2-7.2a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
+      <button id="sim-desktop" class="icon-btn" type="button" hidden title="Continue in the desktop app: stream this session, or run it on your computer" aria-label="Continue on desktop">$ICON_DESKTOP</button>
       <button id="sim-full" class="icon-btn" type="button" hidden title="Run the phone full screen, at this screen's own size" aria-label="Full screen">$ICON_FULL</button>
       <button id="sim-more" class="icon-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="Commands, shortcuts and layout">$ICON_MORE</button>
       <button id="sim-stop" class="danger" type="button" hidden title="End the session and shut the devices down">End session</button>
@@ -161,6 +162,7 @@ internal fun simulatorViewerBody(
   <div id="sim-menu" class="menu floating" role="menu" hidden></div>
   <dialog id="sim-palette" class="palette" aria-label="Commands"><input id="sim-palette-input" type="text" placeholder="Type a command…" aria-label="Command" autocomplete="off"><ul id="sim-palette-list" role="listbox"></ul></dialog>
   <dialog id="sim-keys" class="keys-help" aria-labelledby="sim-keys-title"><h2 id="sim-keys-title">Keyboard and mouse</h2><div id="sim-keys-body"></div><form method="dialog"><button class="primary">Close</button></form></dialog>
+  <dialog id="sim-handoff" class="handoff" aria-labelledby="sim-handoff-title"><h2 id="sim-handoff-title">Continue on desktop</h2><div id="sim-handoff-body"></div><form method="dialog"><button id="sim-handoff-close">Close</button></form></dialog>
 </main>
 <script type="application/json" id="sim-config">$config</script>
 <script src="${SimulatorWebAssets.url("viewer.js")}"></script>"""
@@ -172,6 +174,8 @@ private const val ICON_MIC =
   """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.8" y="1.8" width="4.4" height="8" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v2.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>"""
 private const val ICON_CARET =
   """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+private const val ICON_DESKTOP =
+  """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 13.8h4M8 11v2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>"""
 private const val ICON_FULL =
   """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
 private const val ICON_MORE =

@@ -2148,6 +2148,7 @@ class SimulatorMcp(
     internal val INTERNAL_COMMANDS: Map<String, String> =
       mapOf(
         "screenshot" to "the simulator_screenshot tool",
+        "exportData" to "the simulator service's handoff to the desktop (snapshotData, zipped)",
         "restart" to "the simulator_restart tool",
         "update" to "the simulator_update tool",
         "reload" to "the simulator_reload tool",

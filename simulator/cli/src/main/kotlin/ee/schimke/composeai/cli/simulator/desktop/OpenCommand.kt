@@ -6,6 +6,7 @@ import ee.schimke.composeai.cli.simulator.SimulatorHostEnvironment
 import ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport
 import ee.schimke.composeai.cli.simulator.SplitApks
 import ee.schimke.composeai.cli.simulator.firstSimulatorPositional
+import ee.schimke.composeai.cli.simulator.remote.RemoteCommand
 import java.awt.Desktop
 import java.awt.GraphicsEnvironment
 import java.io.File
@@ -46,9 +47,13 @@ internal class OpenCommand(
     val scr = env["ANDROID_SIMULATOR_SCR"] == "1"
     val (request, rest) = Screensaver.parse(args, env, scr) ?: (null to args)
     val positional = firstSimulatorPositional(rest.filter { it != "--register" })
+    val opened = positional ?: macOpened()
+    // An android-simulator:// link, from the web viewer's "Continue on desktop".
+    if (opened != null && opened.startsWith("${FileAssociations.SCHEME}://")) {
+      return RemoteCommand(listOf("handoff", opened), launchLocal = launch).run()
+    }
     val apk =
-      positional?.let { File(it).absoluteFile }
-        ?: macOpenedFile()
+      opened?.let { File(it).absoluteFile }
         ?: env["ANDROID_SIMULATOR_SCR_APK"]?.let(::File)
         ?: fail("open takes an APK: android-simulator open <app.apk>")
     if (!apk.exists()) fail("no such APK: $apk")
@@ -106,15 +111,19 @@ internal class OpenCommand(
   }
 
   /**
-   * macOS: the file the Finder opened this bundle with. It arrives as an Apple Event, not an
-   * argument, and only to a JVM that asked for it; this waits a few seconds for one. Null
-   * elsewhere, or when none came.
+   * macOS: the file the Finder opened this bundle with, or the `android-simulator://` link a
+   * browser did. It arrives as an Apple Event, not an argument, and only to a JVM that asked for
+   * it; this waits a few seconds for one. Null elsewhere, or when none came.
    */
-  private fun macOpenedFile(): File? {
+  private fun macOpened(): String? {
     if (DesktopOs.of() != DesktopOs.MAC || GraphicsEnvironment.isHeadless()) return null
-    val opened = CompletableFuture<File>()
+    val opened = CompletableFuture<String>()
     return runCatching {
-      Desktop.getDesktop().setOpenFileHandler { e -> e.files.firstOrNull()?.let(opened::complete) }
+      val desktop = Desktop.getDesktop()
+      desktop.setOpenFileHandler { e -> e.files.firstOrNull()?.let { opened.complete(it.path) } }
+      if (desktop.isSupported(Desktop.Action.APP_OPEN_URI)) {
+        desktop.setOpenURIHandler { e -> opened.complete(e.uri.toString()) }
+      }
       opened.get(MAC_OPEN_WAIT_S, TimeUnit.SECONDS)
     }
       .getOrNull()
@@ -234,11 +243,15 @@ internal class OpenCommand(
       android-simulator open <app.apk> [options]
       android-simulator open --register [--default] [--command <launcher>]
       android-simulator open --unregister
+      android-simulator open android-simulator://handoff?…
 
       Opens an APK the way it is meant to be seen: a watch face (a Watch Face Format APK, or a
       watch face service) as a desk clock, a round window with the face alone; anything else as a
       desktop app (--desktop). Options after the APK go to that launch. See docs/SIMULATOR.md,
       "A watch face on the desk".
+
+      --register also makes it the handler of android-simulator:// links, which the simulator's
+      web viewer opens to continue a session on this computer (remote handoff).
 
       Desk clock options:
         --size <s>            small, medium, large, huge, or points across (default medium, 240).

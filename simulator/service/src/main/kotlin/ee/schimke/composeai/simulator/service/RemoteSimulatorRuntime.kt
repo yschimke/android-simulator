@@ -106,6 +106,16 @@ class RemoteSimulatorRuntime(
           launch.memoryMb?.let { put("memoryMb", it) }
           put("setups", SimulatorRunner.setupsJson(launch.setups))
           put("deferred", buildJsonArray { launch.deferred.forEach { add(it.id) } })
+          if (launch.restoreData.isNotEmpty()) {
+            put(
+              "restoreData",
+              buildJsonObject {
+                launch.restoreData.forEach { (device, zip) ->
+                  put(device.id, java.util.Base64.getEncoder().encodeToString(zip))
+                }
+              },
+            )
+          }
         },
         startTimeoutMillis,
         current,

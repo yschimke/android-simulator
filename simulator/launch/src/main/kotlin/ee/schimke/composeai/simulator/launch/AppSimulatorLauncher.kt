@@ -154,6 +154,12 @@ public data class AppSimulatorLaunch(
    * least one device starts with the launch.
    */
   public val deferred: Set<AppSimulatorDevice> = emptySet(),
+  /**
+   * Each device's app data to start from: a directory laid out as `snapshotData` writes it (the web
+   * viewer's handed-over session, [AppDataArchive] unzipped). Only the device's [apks] app restores
+   * it, before its `Application` is created; the jail reads it.
+   */
+  public val restoreData: Map<AppSimulatorDevice, File> = emptyMap(),
 ) {
   init {
     require(deferred.all { it in apks }) { "deferred ${deferred - apks.keys} has no entry in apks" }
@@ -167,7 +173,47 @@ public data class AppSimulatorLaunch(
     require(installs.keys.all { it in apks }) {
       "installs go beside a device's app: ${installs.keys - apks.keys} has no entry in apks"
     }
+    require(restoreData.keys.all { it in apks }) {
+      "restoreData ${restoreData.keys - apks.keys} has no apk"
+    }
   }
+
+  /** The launch as it was before [restoreData]: kept for binary compatibility. */
+  @Deprecated("Kept for binary compatibility", level = DeprecationLevel.HIDDEN)
+  public constructor(
+    apks: Map<AppSimulatorDevice, File>,
+    network: String?,
+    launcher: Boolean,
+    maxHeap: String?,
+    sdk: Int,
+    properties: Map<String, String>,
+    installs: Map<AppSimulatorDevice, List<File>>,
+    lazyInstalls: Boolean,
+    oneProcess: Boolean,
+    webview: String?,
+    maxProcesses: Int,
+    plugins: List<File>,
+    dwfRuntime: File?,
+    setups: Map<AppSimulatorDevice, AppSimulatorDeviceSetup>,
+    deferred: Set<AppSimulatorDevice>,
+  ) : this(
+    apks,
+    network,
+    launcher,
+    maxHeap,
+    sdk,
+    properties,
+    installs,
+    lazyInstalls,
+    oneProcess,
+    webview,
+    maxProcesses,
+    plugins,
+    dwfRuntime,
+    setups,
+    deferred,
+    emptyMap(),
+  )
 
   /** The launch as it was before [setups] and [deferred]: kept for binary compatibility. */
   @Deprecated("Kept for binary compatibility", level = DeprecationLevel.HIDDEN)
@@ -201,6 +247,7 @@ public data class AppSimulatorLaunch(
     dwfRuntime,
     emptyMap(),
     emptySet(),
+    emptyMap(),
   )
 
   /** [device]'s API level: its own [setups] entry's, else the launch's. */
@@ -454,6 +501,8 @@ public object AppSimulatorLauncher {
 
   private val JSON = Json { ignoreUnknownKeys = true }
   private const val STDERR_LINES = 60
+  /** `:simulator-host`'s `AppFiles.RESTORE_PROPERTY`: the snapshot an app's data starts from. */
+  private const val RESTORE_DATA_PROPERTY = "composeai.simulator.restoreData"
   private const val STDERR_LINE_BYTES = 2_000
 
   /** The longest control line: a reply carrying a screenshot as base64. */
@@ -906,6 +955,9 @@ public object AppSimulatorLauncher {
               conversions[i] = it
             }
         }
+      // Only a device's own app restores the data handed over, never an install beside it.
+      fun restoreOf(device: AppSimulatorDevice, apk: File): File? =
+        launch.restoreData[device]?.takeIf { launch.apks[device] == apk }
       fun launchApp(i: Int): DeviceProcess {
         val (device, apk) = bundle[i]
         val launchNow = launch.copy(setups = setups.toMap())
@@ -934,7 +986,8 @@ public object AppSimulatorLauncher {
               )
             } ?: emptyMap()) +
             (faces[device to apk]?.let { face -> watchFaceProperties(face, packageOf(face)) }
-              ?: emptyMap())
+              ?: emptyMap()) +
+            (restoreOf(device, apk)?.let { mapOf(RESTORE_DATA_PROPERTY to it.path) } ?: emptyMap())
         val classes = conversion(i).classesJar
         // The jail is the JVM's own, closed with it: a restart gets a new one, and the old one
         // goes.
@@ -984,7 +1037,9 @@ public object AppSimulatorLauncher {
                   // The device's other apps' APKs, whose manifests this one reads.
                   bundle.filter { it.first == device }.map { it.second } +
                   // A watch face the runtime installs and draws.
-                  listOfNotNull(faces[device to apk]),
+                  listOfNotNull(faces[device to apk]) +
+                  // The app data it starts from.
+                  listOfNotNull(restoreOf(device, apk)),
               sockets = setOfNotNull(dataLayer?.socket, buses[device]?.socket),
               extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
             ) ?: command
