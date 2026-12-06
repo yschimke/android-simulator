@@ -1,9 +1,11 @@
 package ee.schimke.composeai.cli.simulator.device
 
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
+import ee.schimke.composeai.cli.simulator.SimulatorSupervisor
 import ee.schimke.composeai.cli.simulator.SystemApk
 import java.io.File
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -25,6 +27,7 @@ internal class VirtualDevice(
   /** Lines the simulator prints that are not this device's replies; a control client's. */
   private val onLine: (String) -> Unit,
   val log: (String) -> Unit,
+  private val withRestoreDir: (List<String>, File) -> List<String> = ::injectRestoreDataProperty,
 ) {
 
   data class Config(
@@ -72,6 +75,8 @@ internal class VirtualDevice(
   val shell = DeviceShell(this)
   val logcat = LogcatHub()
   val displayIds = DisplayIdMap()
+  val phoneCalls = PhoneCalls(this)
+  val environment = ConcurrentHashMap<String, String>()
 
   val bootTimeMs: Long = System.currentTimeMillis()
 
@@ -175,11 +180,13 @@ internal class VirtualDevice(
     return true
   }
 
-  /** `adb reboot`: the simulator starts again on what is installed. */
-  fun reboot() {
+  /** `adb reboot` or snapshot load: the simulator starts again on what is installed. */
+  fun reboot(restoreFrom: File? = null) {
     while (true) {
       val snapshot = installed
-      val command = simulatorCommand(snapshot?.apk ?: config.systemApk)
+      val baseCommand = simulatorCommand(snapshot?.apk ?: config.systemApk)
+      val command =
+        if (restoreFrom != null) withRestoreDir(baseCommand, restoreFrom) else baseCommand
       val booted = lock.withLock {
         if (installed != snapshot) return@withLock false
         bootCommand(command)
@@ -345,6 +352,19 @@ internal class VirtualDevice(
         36 to "16",
         37 to "17",
       )
+
+    internal fun injectRestoreDataProperty(command: List<String>, restoreFrom: File): List<String> {
+      if (command.isEmpty()) return command
+      val exeName = File(command.first()).name
+      if (!exeName.startsWith("java", ignoreCase = true)) return command
+      val prefix = "-D${SimulatorSupervisor.RESTORE_PROPERTY}="
+      val filtered = command.drop(1).filterNot { it.startsWith(prefix) }
+      return buildList(filtered.size + 2) {
+        add(command.first())
+        add("$prefix${restoreFrom.absolutePath}")
+        addAll(filtered)
+      }
+    }
   }
 
   /**
