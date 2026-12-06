@@ -1651,8 +1651,8 @@
   function mainMenu() {
     const active = state.running && !busy;
     const items = [
-      { label: 'Back', disabled: !active, run: () => void sendCommand('back', {}, 'Back') },
-      { label: 'Home', disabled: !active, run: () => void sendCommand('home', {}, 'Home') },
+      { label: 'Back', disabled: !active, run: () => queueInput({ cmd: 'back', args: {}, label: 'Back' }) },
+      { label: 'Home', disabled: !active, run: () => queueInput({ cmd: 'home', args: {}, label: 'Home' }) },
       { label: 'Type text…', disabled: !active, run: openTextRow },
       { sep: true },
       { label: 'Live updates', checked: Boolean(liveTimer), disabled: !state.running, run: toggleLive },
