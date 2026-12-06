@@ -1265,11 +1265,7 @@ class SimulatorMcp(
       synchronized(appFunctionResults) {
         val gone =
           appFunctionResults.entries.filter { (key, _) ->
-            val other = key.substringBefore('|')
-            device == null ||
-              other == device ||
-              other.startsWith("$device/") ||
-              device.startsWith("$other/")
+            replacedBy(key.substringBefore('|'), device)
           }
         for ((key, future) in gone) {
           appFunctionResults.remove(key)
@@ -2588,3 +2584,16 @@ class SimulatorMcp(
     private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
   }
 }
+
+/**
+ * Whether an App Functions result from [other] (the name a call or event gave its device) waits on
+ * the JVM a restart or update of [named] replaced: every device's with none named, else the same
+ * app by any of its names (`phone`, `phone/com.example.notes`, or the package alone, an alias
+ * `LaunchTopology.names` gives an app only one device has).
+ */
+internal fun replacedBy(other: String, named: String?): Boolean =
+  named == null ||
+    other == named ||
+    other.startsWith("$named/") ||
+    named.startsWith("$other/") ||
+    other.endsWith("/$named")

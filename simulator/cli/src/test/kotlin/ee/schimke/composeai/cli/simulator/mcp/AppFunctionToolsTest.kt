@@ -314,6 +314,18 @@ class AppFunctionToolsTest {
   }
 
   @Test
+  fun `a restart naming an app by any of its names replaces only that app's calls`() {
+    // By device, canonical name, or the package alias LaunchTopology.names gives.
+    for (named in listOf("phone", "phone/com.example.notes", "com.example.notes", null)) {
+      assertThat(replacedBy("phone/com.example.notes", named)).isTrue()
+    }
+    assertThat(replacedBy("phone", "phone/com.example.notes")).isTrue()
+    assertThat(replacedBy("watch", "phone")).isFalse()
+    assertThat(replacedBy("watch", "com.example.notes")).isFalse()
+    assertThat(replacedBy("phone/com.example.notes", "com.example.lists")).isFalse()
+  }
+
+  @Test
   fun `names take the class, then the simulator, when functions would share one`() {
     fun entry(sim: String, device: String?, id: String) =
       AppFunctionTools.Entry(
