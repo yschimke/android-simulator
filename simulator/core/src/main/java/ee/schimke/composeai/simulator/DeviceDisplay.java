@@ -50,6 +50,22 @@ final class DeviceDisplay {
   /** The hinge turning now ({@link #fold}), or null. */
   private HingeTurn turning;
 
+  /** The display of the running session, which an activity's orientation request turns. */
+  private static volatile DeviceDisplay current;
+
+  /**
+   * The rotation the display had before it turned for an activity locked to the other orientation,
+   * to return to when an unlocked one is on top again; null when the display is as the user left
+   * it.
+   */
+  private Integer rotatedFrom;
+
+  /**
+   * Whether the display is the app's half of a split screen ({@link #splitTo}): an orientation lock
+   * does not turn it, as a device ignores one in multi-window mode.
+   */
+  private boolean split;
+
   DeviceDisplay(Application app, Navigator navigator) {
     this.app = app;
     this.navigator = navigator;
@@ -58,7 +74,45 @@ final class DeviceDisplay {
     if (DisplayGeometry.foldable(preset)) {
       hingeAngle = DisplayGeometry.FOLDABLE_SHUT.equals(preset) ? 0f : 180f;
     }
+    current = this;
+    RequestedOrientation.followResumes(app);
+    // The home screen reports to an Application of its own: back on it, the display turns back.
+    RequestedOrientation.followResumes(navigator.systemApplication());
   }
+
+  /**
+   * [activity] resumed, or asked for an orientation ({@code setRequestedOrientation}): once the
+   * main thread is idle, the display turns to match if it is on top, as a device's window manager
+   * turns it for the top activity's fixed orientation. Posted: a turn that recreates the activity
+   * must not run inside its own lifecycle call.
+   */
+  static void requestedOrientationChanged(Activity activity) {
+    DeviceDisplay display = current;
+    if (display == null || activity == null) return;
+    new android.os.Handler(android.os.Looper.getMainLooper())
+        .post(() -> display.followRequestedOrientation(activity));
+  }
+
+  private void followRequestedOrientation(Activity activity) {
+    Navigator.Entry top = navigator.top();
+    if (top == null || top.activity() != activity || activity.isFinishing()) return;
+    if (split || activity.isInMultiWindowMode()) return;
+    Configuration config = app.getResources().getConfiguration();
+    boolean landscape = config.screenWidthDp > config.screenHeightDp;
+    String turn =
+        OrientationTurn.turnFor(
+            activity.getRequestedOrientation(), landscape, FormFactor.current(), preset, rotatedFrom);
+    if (turn == null) return;
+    if (turn.equals(OrientationTurn.RETURN)) {
+      int back = rotatedFrom;
+      rotatedFrom = null;
+      rotate(back * 90);
+      return;
+    }
+    if (rotatedFrom == null) rotatedFrom = rotation;
+    rotate(turn);
+  }
+
 
   /** The launch's preset by its own name ({@code --device}), or null for none. */
   private static String launchPreset() {
@@ -68,6 +122,8 @@ final class DeviceDisplay {
 
   /** The control-channel commands this class owns, or null when [name] is not one of them. */
   JSONObject command(String name, JSONObject c) throws JSONException {
+    // The user changed the display: an unlocked activity keeps what they chose.
+    if (turnsDisplay(name, c)) userChanged();
     switch (name) {
       case "resize":
         {
@@ -109,6 +165,34 @@ final class DeviceDisplay {
       default:
         return null;
     }
+  }
+
+  /**
+   * Whether [name] with [c] changes the display's size or rotation, rather than reading it ({@code
+   * deviceState get}) or changing something else (font scale, night mode, the fold's posture).
+   */
+  private static boolean turnsDisplay(String name, JSONObject c) {
+    switch (name) {
+      case "resize":
+      case "device":
+      case "rotate":
+      case "fold":
+        return true;
+      case "deviceState":
+        String op = c.optString("op", "get");
+        return !op.equals("get") && !op.equals("list");
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * The user set the display (a command, {@code wm size}, {@code settings put system
+   * user_rotation}): an unlocked activity keeps what they chose rather than the rotation before an
+   * automatic turn.
+   */
+  void userChanged() {
+    rotatedFrom = null;
   }
 
   static boolean changesUi(String name) {
@@ -175,6 +259,8 @@ final class DeviceDisplay {
     if (after.screenWidthDp != width || after.screenHeightDp != height) {
       noHinge();
       rotation = 0;
+      // A new display: the rotation from before an automatic turn no longer applies.
+      rotatedFrom = null;
       folds.set(Foldables.NONE, null, 0f);
     } else if (!Float.isNaN(hingeAngle)) {
       // Same screens, maybe a new density: the hinge's state again, so its pixels follow.
@@ -219,6 +305,8 @@ final class DeviceDisplay {
     DisplayGeometry.Preset p = DisplayGeometry.preset(name);
     // Presets are given in their natural orientation; a device starts upright.
     rotation = 0;
+    // A new display: the rotation from before an automatic turn no longer applies.
+    rotatedFrom = null;
     // The preset's own fold: a zero-width one, whatever hinge or axis was set before.
     // A foldable's fold runs top to bottom upright, whatever an earlier posture turned it to.
     boolean upright = !Foldables.NONE.equals(p.posture) || DisplayGeometry.foldable(p.name);
@@ -563,6 +651,8 @@ final class DeviceDisplay {
   void overrideSize(int widthPx, int heightPx, int dpi) {
     noHinge();
     rotation = 0;
+    // A new display: the rotation from before an automatic turn no longer applies.
+    rotatedFrom = null;
     folds.set(Foldables.NONE, null, null);
     resize(widthPx * 160 / dpi, heightPx * 160 / dpi, dpi + "dpi");
   }
@@ -570,6 +660,8 @@ final class DeviceDisplay {
   /** {@code wm size reset}: back to the launch's display, its preset and fold included. */
   void reset(String launchQualifiers) {
     rotation = 0;
+    // A new display: the rotation from before an automatic turn no longer applies.
+    rotatedFrom = null;
     String launchPreset = System.getProperty(DisplayGeometry.DEVICE_PROPERTY);
     if (launchPreset != null) {
       device(launchPreset, null);
@@ -615,6 +707,7 @@ final class DeviceDisplay {
    * it: a foldable splits along its fold, which is the edge between the two windows.
    */
   void splitTo(int widthDp, int heightDp) {
+    split = true;
     noHinge();
     folds.set(Foldables.NONE, null, null);
     resize(widthDp, heightDp, null);
@@ -622,6 +715,7 @@ final class DeviceDisplay {
 
   /** The whole display again, as it was before a split ([saved]). */
   void restore(Saved saved) {
+    split = false;
     preset = saved.preset;
     hingeAngle = saved.hingeAngle;
     folds.restore(saved.fold);

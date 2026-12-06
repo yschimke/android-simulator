@@ -912,7 +912,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`?, `orientation`?, `hingeDp`? | resizes the display, as dragging a resizable emulator or a desktop window does; the window has no fold unless `posture` gives it one |
 | `device` | `value` (`phone`, `foldable`, `foldable-folded`, `tablet`, `desktop`), `density`? | switches to a reference device's size and fold (a zero-width one, whatever hinge was set before), upright |
-| `rotate` | `value`? (`0`/`90`/`180`/`270`, `portrait`, `landscape`; default a quarter turn) | turns the display; the fold turns with it |
+| `rotate` | `value`? (`0`/`90`/`180`/`270`, `portrait`, `landscape`; default a quarter turn) | turns the display; the fold turns with it. A phone also turns by itself for the top activity's fixed orientation ([below](#display-fold-and-device-state)) |
 | `posture` | `value` (`none`, `flat`, `half-opened`, `book`, `tabletop`), `orientation`? (`vertical` / `horizontal`), `hingeDp`? | the fold the app's `WindowInfoTracker` reports; on an open foldable its hinge follows (180° flat, 90° half-opened) |
 | `fold` | `value`? (`open`, `half`, `close`) or `angle`? (0 shut to 180 flat), `durationMs`? (800 for a named `value`, else 0; at most 60000) | turns a foldable's hinge ([below](#display-fold-and-device-state)), as a hand opens or closes it: below 30° the app is on the cover screen, from 30° the inner one, half-opened up to 150° and flat from there. Replies at once; `fold` events follow |
 | `fontScale` | `value` | the system font size, as a configuration change |
@@ -1898,6 +1898,17 @@ no-argument constructor) and keeping its `ViewModel`s. A resize derives the smal
 (Robolectric's `+` merge would keep the old ones); locale, night mode and density carry over. Each
 reply is the `display` object. [`samples/adaptive`](../samples/adaptive) is a responsive,
 fold-aware app to try them on.
+
+A phone (tablets and foldables included) also turns its display for the top activity, as the
+window manager does. An activity locked to landscape or portrait (the manifest's
+`screenOrientation`, or `setRequestedOrientation`: `landscape`, `sensorLandscape`, `userPortrait`
+and the like) turns a display in the other orientation when it resumes or asks, so a landscape
+game (Pixel Wheels) fills a phone rather than being letterboxed in portrait. When an unlocked
+activity, the home screen included, is back on top, the display returns to where it was. A
+display command (`rotate`, `resize`, `device`, ...) is the user's choice and is kept. A TV, car,
+watch, headset and a `desktop` window keep their display, as on those devices. On Android 16 and
+later, a large screen ignores the lock as it does on a device (`sw` 600dp and up, `targetSdk` 36+,
+not a game).
 
 The presets are Android Studio's reference devices: `phone` 411×891dp, `foldable` 673×841dp open
 with a flat vertical fold, `foldable-folded` its 411×891dp outer screen with none, `tablet`

@@ -419,6 +419,9 @@ public final class Navigator {
       ReflectionHelpers.setField(
           Activity.class, controller.get(), "mLastNonConfigurationInstances", retained);
     }
+    // The orientation the app asked for belongs to the activity's record, which a relaunch keeps.
+    ee.schimke.composeai.simulator.shadows.SimulatorShadowActivity.carryRequestedOrientation(
+        old, controller.get());
     controller.setup(state);
     Entry fresh =
         new Entry(controller, entry.request, entry.caller, entry.requestCode, entry.displayId);
@@ -901,7 +904,8 @@ public final class Navigator {
   private Application systemApplication;
 
   /** The system UI's Application: the app's context, none of the app's lifecycle callbacks. */
-  private Application systemApplication() {
+  /** The Application the simulator's own activities (the home screen) report to. */
+  Application systemApplication() {
     if (systemApplication == null) {
       Application system = new Application();
       ReflectionHelpers.callInstanceMethod(
