@@ -28,6 +28,8 @@ kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 ktfmt = "0.28.0"
 ktor = "3.6.1"
+# :simulator-core's host OpenGL ES (HostGl): EGL and OpenGL ES bindings over the host's Mesa.
+lwjgl = "3.4.3"
 maven-publish = "0.37.0"
 okhttp = "5.5.1"
 # Drives Chromium for the web previews (`:simulator-service:webPreviews`); CI installs the browser
@@ -102,6 +104,9 @@ javax-annotation-api = { module = "javax.annotation:javax.annotation-api", versi
 javax-inject = { module = "javax.inject:javax.inject", version = "1" }
 json-org = { module = "org.json:json", version.ref = "json-org" }
 junit = { module = "junit:junit", version.ref = "junit" }
+lwjgl = { module = "org.lwjgl:lwjgl", version.ref = "lwjgl" }
+lwjgl-egl = { module = "org.lwjgl:lwjgl-egl", version.ref = "lwjgl" }
+lwjgl-opengles = { module = "org.lwjgl:lwjgl-opengles", version.ref = "lwjgl" }
 mcp-kotlin-sdk-server = { module = "io.modelcontextprotocol:kotlin-sdk-server", version.ref = "mcp-kotlin-sdk" }
 truth = { module = "com.google.truth:truth", version.ref = "truth" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }

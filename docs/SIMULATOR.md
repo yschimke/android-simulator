@@ -5757,12 +5757,22 @@ What does not, or not yet:
   one reports `API_UNAVAILABLE`. Firebase works
   against the real Local Emulator Suite (`--firebase-emulator`) plus local FCM, Remote Config,
   Analytics and Crashlytics support ([above](#firebase)).
-- **GPU content.** No video producer for a `TextureView` (the cameras draw theirs: `camera` above), and Java's own `GLES20` calls
-  draw nothing. A `GLSurfaceView` or game engine (libGDX) still runs: `EGL10` gives it a display,
-  the config it asks for, a context and a window surface, its GL thread calls the renderer at 60
-  frames a second, and `GLES20` answers its setup as a small GPU would (a version string, limits,
-  names, compiled shaders and linked programs). The game's loop, input, audio and lifecycle work
-  (Shattered Pixel Dungeon plays its title music); its screen stays black. GL from native code the simulator serves a host build of can render: Rive's Compose
+- **GPU content.** No video producer for a `TextureView` (the cameras draw theirs: `camera` above).
+  Java's OpenGL ES draws on the host's own: a `GLSurfaceView` or game engine (libGDX) gets, through
+  `EGL10`, a display, the config it asks for, a context and a window surface; an OpenGL ES 2 or 3
+  context is a real one on the host's EGL (Mesa's, headless, on Linux: llvmpipe draws where there
+  is no GPU; the host needs `libEGL.so.1` and Mesa's EGL, `libegl1 libegl-mesa0 libgles2` on
+  Ubuntu), each surface a pbuffer at its size, and `GLES20` and `GLES30` calls go to it through
+  LWJGL. Each `eglSwapBuffers`, paced at 60 frames a second, reads the frame back into the window:
+  the `SurfaceView`'s surface, under the window through its hole, or a `TextureView`'s.
+  `samples/gl` draws its triangle this way. The log says which at the first EGL use
+  (`android-simulator: OpenGL ES on the host: llvmpipe …`). Where the host has no EGL (macOS for
+  now, a Linux host without Mesa's EGL) or with `ANDROID_SIMULATOR_GL=off`, and for an OpenGL ES 1
+  context, the calls answer as a small GPU would (a version string, limits, names, compiled
+  shaders and linked programs) and draw nothing: the game's loop, input, audio and lifecycle still
+  work (Shattered Pixel Dungeon plays its title music) on a black screen. `EGL14` from Java still
+  hands out tokens with no context behind them, and an APK's own native OpenGL ES (the bionic
+  route's `libEGL`) finds no display. GL from native code the simulator serves a host build of can render: Rive's Compose
   API draws with the host's EGL and OpenGL ES (Mesa), and `SimulatorShadowEGL14` presents each frame
   into the `TextureView`. A `TextureView` does get a
   texture: its first draw makes it and calls `onSurfaceTextureAvailable`, as on a device, and a

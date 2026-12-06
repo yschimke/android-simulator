@@ -43,6 +43,18 @@ final class TextureFrames {
     }
   }
 
+  /** [texture]'s buffer size, else its view's; null when neither is known yet. */
+  static int[] size(SurfaceTexture texture) {
+    int[] size = bufferSize(texture);
+    if (size != null && size[0] > 0 && size[1] > 0) return size.clone();
+    Target target = of(texture);
+    TextureView view = target == null ? null : target.view.get();
+    if (view != null && view.getWidth() > 0 && view.getHeight() > 0) {
+      return new int[] {view.getWidth(), view.getHeight()};
+    }
+    return null;
+  }
+
   /** Gives [texture] frames drawn by [view], replacing whatever view had it before. */
   static Target register(SurfaceTexture texture, TextureView view) {
     synchronized (TARGETS) {

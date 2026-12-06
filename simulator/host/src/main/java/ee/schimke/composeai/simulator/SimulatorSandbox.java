@@ -187,6 +187,7 @@ public final class SimulatorSandbox {
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowEGLImpl.class,
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowGLSurfaceView.class,
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowGLES20.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowGLES30.class,
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowGLImpl.class,
                 SimulatorShadowSurfaceTexture.class,
                 SimulatorShadowRemoteViewsAdapter.class,
@@ -579,6 +580,8 @@ public final class SimulatorSandbox {
         .doNotAcquirePackage("ee.schimke.composeai.simulator.hotswap.")
         // One copy of the startup stdout and stderr, opened by the launcher (ProcessStreams).
         .doNotAcquirePackage("ee.schimke.composeai.simulator.stdio.")
+        // One LWJGL a process (HostGl): its native libraries load once, into one class loader.
+        .doNotAcquirePackage("org.lwjgl.")
         .doNotAcquirePackage("org.bouncycastle.")
         .doNotAcquirePackage("org.conscrypt.")
         // Mockito's InlineByteBuddyMockMaker (and MockK's JVM agent) inject their dispatcher
