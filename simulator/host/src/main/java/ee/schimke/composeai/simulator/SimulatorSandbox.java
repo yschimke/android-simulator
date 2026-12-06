@@ -400,6 +400,15 @@ public final class SimulatorSandbox {
             String.class,
             SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowSystemClock"),
         ClassParameter.from(boolean.class, false));
+    // PowerManager's thermal status from the device's world when it serves thermalservice.
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.os.PowerManager"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowPowerManager"),
+        ClassParameter.from(boolean.class, false));
     // StatFs of a path no one registered reports the host's filesystem, not an empty one.
     ReflectionHelpers.callInstanceMethod(
         shadows,
