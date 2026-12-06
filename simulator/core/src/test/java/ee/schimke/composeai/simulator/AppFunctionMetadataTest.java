@@ -283,6 +283,33 @@ public class AppFunctionMetadataTest {
   }
 
   @Test
+  public void aNullableReferenceToANullableOneOfHasOneNullBranch() throws Exception {
+    AppFunctionMetadata.Type variant = AppFunctionMetadata.Type.of(AppFunctionMetadata.OBJECT);
+    variant.qualifiedName = "x.A";
+    AppFunctionMetadata.Type shared = AppFunctionMetadata.Type.of(AppFunctionMetadata.ONE_OF);
+    shared.nullable = true;
+    shared.oneOf.add(variant);
+    AppFunctionMetadata.Type ref = AppFunctionMetadata.Type.of(AppFunctionMetadata.REFERENCE);
+    ref.reference = "x.Shared";
+    ref.nullable = true;
+    AppFunctionMetadata.Function f = new AppFunctionMetadata.Function();
+    f.id = "x#y";
+    f.typed = true;
+    f.components = java.util.Collections.singletonMap("x.Shared", shared);
+    f.parameters.add(new AppFunctionMetadata.Parameter("p", false, "", ref));
+    JSONArray branches =
+        AppFunctionMetadata.inputSchema(f)
+            .getJSONObject("properties")
+            .getJSONObject("p")
+            .getJSONArray("oneOf");
+    int nulls = 0;
+    for (int i = 0; i < branches.length(); i++) {
+      if ("null".equals(branches.getJSONObject(i).opt("type"))) nulls++;
+    }
+    assertEquals(1, nulls);
+  }
+
+  @Test
   public void bytesAreBase64() throws Exception {
     AppFunctionMetadata.Function f = new AppFunctionMetadata.Function();
     f.id = "x#y";
