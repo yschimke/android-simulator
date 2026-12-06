@@ -641,16 +641,18 @@
     proto.rcUrlBitmaps = true;
     return true;
   }
-  function rcFrame(s, device, w, h) {
-    const rc = s.rc || (s.rc = { busy: false, again: false });
+  // The latest frame's seq goes with the document fetched for it, as a picture's goes with it.
+  function rcFrame(s, device, w, h, seq) {
+    const rc = s.rc || (s.rc = { busy: false, again: false, seq: 0 });
+    if (seq != null && seq > rc.seq) rc.seq = seq;
     if (rc.busy) { rc.again = true; return; }
     rc.busy = true;
-    rcDraw(s, rc, device, w, h).catch((e) => log('render=rc: ' + (e && e.message || e))).finally(() => {
+    rcDraw(s, rc, device, w, h, rc.seq).catch((e) => log('render=rc: ' + (e && e.message || e))).finally(() => {
       rc.busy = false;
       if (rc.again) { rc.again = false; rcFrame(s, device, w, h); }
     });
   }
-  async function rcDraw(s, rc, device, w, h) {
+  async function rcDraw(s, rc, device, w, h, seq) {
     const RC = await loadRcPlayer();
     const r = await fetch(session.statusPath + '/displayList.rc?device=' + encodeURIComponent(device), {
       headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
@@ -672,7 +674,7 @@
     await rc.player.fontsReady();
     rc.player.repaint();
     if (s.canvas) {
-      if (s.canvas.isConnected) paintFrame(s, rc.canvas, rc.canvas.width, rc.canvas.height);
+      if (s.canvas.isConnected) paintFrame(s, rc.canvas, rc.canvas.width, rc.canvas.height, seq || null);
     } else {
       s.img.src = rc.canvas.toDataURL('image/png');
       s.wait.hidden = true;
@@ -691,7 +693,7 @@
     }
     const s = screens.get(screenKey(m.device, m.display));
     if (!s) { ackFrame(m.seq); return; }
-    if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx); return; }
+    if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); return; }
     const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
     createImageBitmap(blob).then((bmp) => {
       if (s.canvas && s.canvas.isConnected) paintFrame(s, bmp, m.widthPx, m.heightPx, m.seq);
@@ -784,7 +786,7 @@
       }
       case 'frame': {
         const s = screens.get(screenKey(m.device, m.display)); if (!s) { ackFrame(m.seq); break; }
-        if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx); break; }
+        if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); break; }
         const url = 'data:image/' + (m.codec || 'png') + ';base64,' + m.dataBase64;
         if (s.canvas) {
           const i = new Image();
@@ -2205,7 +2207,9 @@
     for (const s of screens.values()) {
       if (typeof device === 'string' && s.device !== device) continue;
       try {
-        const r = await fetch(session.statusPath + '/displayList.rc?whole=true&device=' + encodeURIComponent(s.device), {
+        // A screen beside the device's own (the glasses) names its display.
+        const display = s.display !== undefined ? '&display=' + encodeURIComponent(s.display) : '';
+        const r = await fetch(session.statusPath + '/displayList.rc?whole=true&device=' + encodeURIComponent(s.device) + display, {
           headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         saveBlob(await r.blob(), fileStem() + (screens.size > 1 ? (s.fileKey || s.device) + '-' : '') + when + '.rc');

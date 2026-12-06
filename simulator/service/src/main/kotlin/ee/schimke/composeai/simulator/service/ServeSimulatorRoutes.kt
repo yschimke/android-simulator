@@ -1513,9 +1513,15 @@ internal fun Route.installSimulatorRoutes(
       withContext(Dispatchers.IO) {
         runCatching {
           if (whole) {
+            // A screen beside the device's own (the glasses) names its display; else the one shown.
+            val display = call.request.queryParameters["display"]?.toIntOrNull()
             val command =
               JsonObject(
-                mapOf("cmd" to JsonPrimitive("displayList"), "whole" to JsonPrimitive(true)),
+                buildMap {
+                  put("cmd", JsonPrimitive("displayList"))
+                  put("whole", JsonPrimitive(true))
+                  if (display != null) put("display", JsonPrimitive(display))
+                },
               )
             val frame =
               sessions.command(
@@ -1546,7 +1552,7 @@ internal fun Route.installSimulatorRoutes(
     if (whole) {
       call.response.headers.append(
         HttpHeaders.ContentDisposition,
-        "attachment; filename=\"${device.id}.rc\"",
+        "attachment; filename=\"${device.id}${call.request.queryParameters["display"]?.toIntOrNull()?.let { "-$it" }.orEmpty()}.rc\"",
       )
     }
     call.respondBytes(document, ContentType.Application.OctetStream)
