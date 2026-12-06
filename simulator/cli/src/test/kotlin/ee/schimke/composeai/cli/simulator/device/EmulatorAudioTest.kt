@@ -1,0 +1,317 @@
+package ee.schimke.composeai.cli.simulator.device
+
+import com.android.emulator.control.AudioFormat
+import com.android.emulator.control.AudioPacket
+import com.android.emulator.control.EmulatorControllerGrpc
+import com.android.emulator.control.MicrophoneState
+import com.google.protobuf.ByteString
+import com.google.protobuf.Empty
+import ee.schimke.composeai.cli.simulator.ApkFormFactor
+import ee.schimke.composeai.cli.simulator.desktop.HostMicrophone
+import io.grpc.CallCredentials
+import io.grpc.ManagedChannelBuilder
+import io.grpc.Metadata
+import io.grpc.stub.ClientCallStreamObserver
+import io.grpc.stub.ClientResponseObserver
+import io.grpc.stub.StreamObserver
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+class EmulatorAudioTest {
+
+  private fun freePort(): Int =
+    ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+  private fun bearer(token: String): CallCredentials =
+    object : CallCredentials() {
+      override fun applyRequestMetadata(
+        requestInfo: RequestInfo,
+        appExecutor: Executor,
+        applier: MetadataApplier,
+      ) {
+        val headers = Metadata()
+        headers.put(
+          Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER),
+          "Bearer $token",
+        )
+        applier.apply(headers)
+      }
+    }
+
+  private fun pcm16(vararg samples: Short): ByteArray {
+    val buf = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+    for (s in samples) buf.putShort(s)
+    return buf.array()
+  }
+
+  @Test
+  fun `EmulatorAudio converts channels, sample formats, and sample rates`() {
+    // Stereo S16 -> Mono S16 downmix: (1000 + 3000)/2 = 2000, (-2000 + 2000)/2 = 0.
+    val stereo = pcm16(1000, 3000, -2000, 2000)
+    val downmixed =
+      EmulatorAudio.pcm16ToFormat(
+        stereo,
+        srcRate = 48_000,
+        srcChannels = 2,
+        dstRate = 48_000,
+        dstChannels = 1,
+        dstFormat = AudioFormat.SampleFormat.AUD_FMT_S16,
+      )
+    val downShorts = ByteBuffer.wrap(downmixed).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+    assertEquals(2, downShorts.remaining())
+    assertEquals(2000.toShort(), downShorts.get(0))
+    assertEquals(0.toShort(), downShorts.get(1))
+
+    // Mono S16 -> Stereo U8 (0 -> 128, +16384 -> 192).
+    val mono = pcm16(0, 16_384)
+    val u8Stereo =
+      EmulatorAudio.pcm16ToFormat(
+        mono,
+        srcRate = 44_100,
+        srcChannels = 1,
+        dstRate = 44_100,
+        dstChannels = 2,
+        dstFormat = AudioFormat.SampleFormat.AUD_FMT_U8,
+      )
+    assertEquals(4, u8Stereo.size)
+    assertEquals(128, u8Stereo[0].toInt() and 0xFF)
+    assertEquals(128, u8Stereo[1].toInt() and 0xFF)
+    assertEquals(192, u8Stereo[2].toInt() and 0xFF)
+    assertEquals(192, u8Stereo[3].toInt() and 0xFF)
+
+    // Resample 48 kHz -> 24 kHz halves frame count.
+    val fourFrames = pcm16(0, 1000, 2000, 3000)
+    val halved =
+      EmulatorAudio.pcm16ToFormat(
+        fourFrames,
+        srcRate = 48_000,
+        srcChannels = 1,
+        dstRate = 24_000,
+        dstChannels = 1,
+        dstFormat = AudioFormat.SampleFormat.AUD_FMT_S16,
+      )
+    assertEquals(4, halved.size)
+
+    // U8 Stereo -> S16 Mono: (128, 128) -> 0; (192, 192) -> +16384.
+    val decoded =
+      EmulatorAudio.formatToPcm16Mono(
+        byteArrayOf(128.toByte(), 128.toByte(), 192.toByte(), 192.toByte()),
+        srcChannels = 2,
+        srcFormat = AudioFormat.SampleFormat.AUD_FMT_U8,
+      )
+    val decShorts = ByteBuffer.wrap(decoded).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+    assertEquals(2, decShorts.remaining())
+    assertEquals(0.toShort(), decShorts.get(0))
+    assertEquals(16_384.toShort(), decShorts.get(1))
+  }
+
+  @Test
+  fun `gRPC streamAudio, injectAudio, and setMicrophoneState bridge simulator audio and mic`() {
+    val dir = Files.createTempDirectory("emu-audio-test").toFile()
+    val logFile = File(dir, "commands.jsonl")
+    val script = File(dir, "fake_audio_sim.py")
+    val samplePcmB64 = Base64.getEncoder().encodeToString(pcm16(1000, 3000, 5000, 7000))
+    script.writeText(
+      """
+      import json, sys
+
+      log_path = sys.argv[1]
+      pcm_b64 = "$samplePcmB64"
+      seq = 0
+      sys.stdout.write(json.dumps({"event": "ready", "info": {"sdk": 35}}) + "\n")
+      sys.stdout.flush()
+
+      for raw in sys.stdin:
+          raw = raw.strip()
+          if not raw:
+              continue
+          msg = json.loads(raw)
+          with open(log_path, "a") as f:
+              f.write(json.dumps(msg) + "\n")
+          req_id = msg.get("id")
+          cmd = msg.get("cmd")
+          res = {}
+          if cmd == "audio" and msg.get("pull"):
+              since = int(msg.get("sinceSeq", -1))
+              if since < 0:
+                  res = {"playing": True, "level": 0.5, "seq": 0, "sampleRate": 48000, "channels": 2}
+              elif since == 0 and msg.get("pcm"):
+                  seq = 1
+                  res = {
+                      "playing": True,
+                      "level": 0.5,
+                      "seq": seq,
+                      "sampleRate": 48000,
+                      "channels": 2,
+                      "pcmBase64": pcm_b64,
+                  }
+              else:
+                  res = {"playing": False, "level": 0.0, "seq": seq, "sampleRate": 48000, "channels": 2}
+          elif cmd == "microphone":
+              res = {"source": "live" if "samples" in msg else "silence"}
+          sys.stdout.write(json.dumps({"id": req_id, "ok": True, "result": res}) + "\n")
+          sys.stdout.flush()
+      """
+        .trimIndent(),
+    )
+    val micOpens = AtomicInteger(0)
+    val micClosed = AtomicBoolean(false)
+    val fakeMic = HostMicrophone { onSamples, _ ->
+      micOpens.incrementAndGet()
+      onSamples(pcm16(1234, 5678))
+      AutoCloseable { micClosed.set(true) }
+    }
+    val config =
+      VirtualDevice.Config(
+        formFactor = ApkFormFactor.PHONE,
+        sdk = 35,
+        consolePort = freePort(),
+        avdName = "Audio_Test_Device",
+        dir = dir,
+        systemApk = File(dir, "system.apk"),
+        widthPx = 1080,
+        heightPx = 2400,
+        densityDpi = 420,
+      )
+    val device =
+      VirtualDevice(
+        config = config,
+        simulatorCommand = { listOf("python3", "-u", script.absolutePath, logFile.absolutePath) },
+        onLine = {},
+        log = {},
+      )
+    val grpc = EmulatorGrpc(device, freePort(), "audio-token", hostMicrophone = fakeMic).start()
+    val channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
+    try {
+      device.start()
+      device.simulator()
+      val stub =
+        EmulatorControllerGrpc.newBlockingStub(channel).withCallCredentials(bearer("audio-token"))
+      val asyncStub =
+        EmulatorControllerGrpc.newStub(channel).withCallCredentials(bearer("audio-token"))
+
+      // 1. streamAudio pulls PCM from simulator and converts to requested Mono S16 @ 24 kHz.
+      val receivedPackets = CopyOnWriteArrayList<AudioPacket>()
+      val gotAudio = CountDownLatch(1)
+      var audioCall: ClientCallStreamObserver<AudioFormat>? = null
+      asyncStub.streamAudio(
+        AudioFormat.newBuilder()
+          .setSamplingRate(24_000)
+          .setChannels(AudioFormat.Channels.Mono)
+          .setFormat(AudioFormat.SampleFormat.AUD_FMT_S16)
+          .build(),
+        object : ClientResponseObserver<AudioFormat, AudioPacket> {
+          override fun beforeStart(requestStream: ClientCallStreamObserver<AudioFormat>) {
+            audioCall = requestStream
+          }
+
+          override fun onNext(value: AudioPacket) {
+            receivedPackets += value
+            gotAudio.countDown()
+          }
+
+          override fun onError(t: Throwable) = Unit
+
+          override fun onCompleted() = Unit
+        },
+      )
+      assertTrue(gotAudio.await(5, TimeUnit.SECONDS), "expected an AudioPacket from streamAudio")
+      audioCall?.cancel("done", null)
+      val first = receivedPackets.first()
+      assertEquals(24_000L, first.format.samplingRate)
+      assertEquals(AudioFormat.Channels.Mono, first.format.channels)
+      assertEquals(AudioFormat.SampleFormat.AUD_FMT_S16, first.format.format)
+      // 2 stereo frames @ 48 kHz -> 1 mono frame @ 24 kHz = 2 bytes.
+      assertEquals(2, first.audio.size())
+
+      // 2. injectAudio converts stereo S16 packets to mono PCM16 and sends to VirtualMicrophone.
+      val injectDone = CountDownLatch(1)
+      val injectStream =
+        asyncStub.injectAudio(
+          object : StreamObserver<Empty> {
+            override fun onNext(value: Empty) = Unit
+
+            override fun onError(t: Throwable) = injectDone.countDown()
+
+            override fun onCompleted() = injectDone.countDown()
+          },
+        )
+      injectStream.onNext(
+        AudioPacket.newBuilder()
+          .setFormat(
+            AudioFormat.newBuilder()
+              .setSamplingRate(16_000)
+              .setChannels(AudioFormat.Channels.Stereo)
+              .setFormat(AudioFormat.SampleFormat.AUD_FMT_S16),
+          )
+          .setAudio(ByteString.copyFrom(pcm16(1000, 3000)))
+          .build(),
+      )
+      injectStream.onCompleted()
+      assertTrue(injectDone.await(5, TimeUnit.SECONDS))
+
+      // 3. setMicrophoneState(true) opens HostMicrophone and streams samples; false closes it.
+      stub.setMicrophoneState(MicrophoneState.newBuilder().setRealAudioEnabled(true).build())
+      assertEquals(1, micOpens.get())
+      stub.setMicrophoneState(MicrophoneState.newBuilder().setRealAudioEnabled(false).build())
+      assertTrue(micClosed.get())
+
+      val logged =
+        logFile
+          .readLines()
+          .filter { it.isNotBlank() }
+          .map { Json.parseToJsonElement(it) as JsonObject }
+      assertTrue(
+        logged.any {
+          it["cmd"]?.jsonPrimitive?.contentOrNull == "microphone" &&
+            it["rate"]?.jsonPrimitive?.intOrNull == 16_000 &&
+            it["samples"]?.jsonObject?.get("base64")?.jsonPrimitive?.contentOrNull?.isNotEmpty() ==
+              true
+        },
+        "expected injectAudio microphone sample command",
+      )
+      assertTrue(
+        logged.any {
+          it["cmd"]?.jsonPrimitive?.contentOrNull == "microphone" &&
+            it["rate"]?.jsonPrimitive?.intOrNull == 48_000 &&
+            it["samples"]?.jsonObject?.get("base64")?.jsonPrimitive?.contentOrNull?.isNotEmpty() ==
+              true
+        },
+        "expected HostMicrophone sample command",
+      )
+      assertTrue(
+        logged.count {
+          it["cmd"]?.jsonPrimitive?.contentOrNull == "microphone" &&
+            it["live"]?.jsonPrimitive?.booleanOrNull == false
+        } >= 2,
+        "expected live=false after injectAudio and setMicrophoneState(false)",
+      )
+    } finally {
+      channel.shutdownNow()
+      grpc.close()
+      device.stop()
+      dir.deleteRecursively()
+    }
+  }
+}

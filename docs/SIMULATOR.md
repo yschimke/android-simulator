@@ -4047,7 +4047,8 @@ own `emulator_controller.proto` and `ui_controller_service.proto`
 | `getBattery`, `setBattery`, `getGps`, `setGps` | `battery` (level, charger, status, health, present) and `location` |
 | `getClipboard`, `setClipboard`, `streamClipboard` | `clipboard` read, write, and live stream |
 | `sendSms`, `sendFingerprint` | `sms` delivery and `biometric` prompt authentication |
-| `getSensor`, `setSensor`, `getBrightness`, `setBrightness`, `getMicrophoneState`, `setMicrophoneState` | `sensor`, `settings system screen_brightness`, and microphone state |
+| `getSensor`, `setSensor`, `getBrightness`, `setBrightness`, `getMicrophoneState`, `setMicrophoneState` | `sensor`, `settings system screen_brightness`, and host microphone passthrough (`microphone`) |
+| `streamAudio`, `injectAudio` | live speaker PCM stream (`audio` `pull`, resampled and converted to requested `S16`/`U8` mono/stereo) and live microphone PCM injection (`microphone`) |
 | `streamLogcat`, `streamNotification` | live logcat (`Text` or `Parsed`) and live notifications (boot completed, posture, display config changes, brightness, microphone) |
 | `UiController` (`showExtendedControls`, `closeExtendedControls`, `setUiTheme`, `getUserConfig`) | extended-controls state and UI theme configuration |
 
