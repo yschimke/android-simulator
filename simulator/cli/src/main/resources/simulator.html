@@ -1518,7 +1518,7 @@
     const targetDevice = deviceKey === DEFAULT_DEVICE_KEY ? undefined : deviceKey;
 
     img.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || !state.running || busy) return;
+      if (event.button !== 0 || !state.running) return;
       const pt = toDevicePoint(img, event.clientX, event.clientY);
       if (!pt) return;
       if (targetDevice) selectActiveDevice(targetDevice);
@@ -1545,26 +1545,16 @@
       const heldMs = Date.now() - start.time;
       showRipple(wrap, end.cssX, end.cssY);
       if (dist >= DRAG_THRESHOLD_PX) {
-        void sendCommand(
-          'swipe',
-          { x1: start.x, y1: start.y, x2: end.x, y2: end.y, durationMs: 250 },
-          `swipe (${start.x},${start.y})→(${end.x},${end.y})`,
-          targetDevice,
-        );
+        queueInput({
+          cmd: 'swipe',
+          args: { x1: start.x, y1: start.y, x2: end.x, y2: end.y, durationMs: 250 },
+          label: `swipe (${start.x},${start.y})→(${end.x},${end.y})`,
+          device: targetDevice,
+        });
       } else if (start.shiftKey || heldMs >= LONG_PRESS_MS) {
-        void sendCommand(
-          'longPress',
-          { x: end.x, y: end.y },
-          `longPress (${end.x},${end.y})`,
-          targetDevice,
-        );
+        queueInput({ cmd: 'longPress', args: { x: end.x, y: end.y }, label: `longPress (${end.x},${end.y})`, device: targetDevice });
       } else {
-        void sendCommand(
-          'tap',
-          { x: end.x, y: end.y },
-          `tap (${end.x},${end.y})`,
-          targetDevice,
-        );
+        queueInput({ cmd: 'tap', args: { x: end.x, y: end.y }, label: `tap (${end.x},${end.y})`, device: targetDevice });
       }
     });
 
@@ -1703,7 +1693,7 @@
     if (pt) {
       items.push({ label: 'Long-press here', disabled: !active, run: () => {
         showRipple(wrap, pt.cssX, pt.cssY);
-        void sendCommand('longPress', { x: pt.x, y: pt.y }, `longPress (${pt.x},${pt.y})`, device);
+        queueInput({ cmd: 'longPress', args: { x: pt.x, y: pt.y }, label: `longPress (${pt.x},${pt.y})`, device });
       } });
     }
     items.push({ sep: true }, ...mainMenu());
@@ -1811,7 +1801,7 @@
   // ---- Typing while the screen has focus ----
 
   /**
-   * What the person typed and pressed, in order: a run of characters is one `text` command, sent
+   * What the person typed, pressed, tapped and swiped, in order: a run of characters is one `text` command, sent
    * once typing pauses or a key follows it; each key waits for everything before it.
    */
   const inputQueue = [];
@@ -1820,7 +1810,7 @@
   /** Each entry keeps the simulator and device it was typed on; a session change drops the rest. */
   function queueInput(item) {
     item.simulator = state.simulatorId;
-    item.device = isPaired() ? state.device : undefined;
+    if (item.device === undefined) item.device = isPaired() ? state.device : undefined;
     const last = inputQueue[inputQueue.length - 1];
     if (item.text != null && last && last.text != null && last.simulator === item.simulator && last.device === item.device) {
       last.text += item.text;
