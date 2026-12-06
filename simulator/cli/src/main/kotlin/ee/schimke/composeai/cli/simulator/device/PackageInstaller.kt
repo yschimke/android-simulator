@@ -220,9 +220,15 @@ internal class PackageInstaller(private val device: VirtualDevice) {
     } else if (device.config.formFactor == ApkFormFactor.CAR) {
       add("android.hardware.screen.landscape")
       add(ApkFormFactor.AUTOMOTIVE_FEATURE)
+      add("android.hardware.touchscreen.multitouch")
+      add("android.hardware.touchscreen.multitouch.distinct")
+      add("android.hardware.touchscreen.multitouch.jazzhand")
     } else {
       add("android.hardware.screen.landscape")
       add("android.software.home_screen")
+      add("android.hardware.touchscreen.multitouch")
+      add("android.hardware.touchscreen.multitouch.distinct")
+      add("android.hardware.touchscreen.multitouch.jazzhand")
       if (device.config.isFoldable) {
         add("android.hardware.sensor.hinge_angle")
       }

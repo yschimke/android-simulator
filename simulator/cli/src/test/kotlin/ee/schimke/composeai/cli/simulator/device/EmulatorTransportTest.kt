@@ -353,10 +353,13 @@ class EmulatorTransportTest {
       val glimmerDevice =
         VirtualDevice(glimmerConfig, simulatorCommand = { emptyList() }, onLine = {}, log = {})
       assertTrue("android.hardware.type.xr_peripheral" in glimmerDevice.packages.features())
+      assertFalse("android.hardware.touchscreen.multitouch" in glimmerDevice.packages.features())
 
       val foldableDevice =
         VirtualDevice(foldableConfig, simulatorCommand = { emptyList() }, onLine = {}, log = {})
       assertTrue("android.hardware.sensor.hinge_angle" in foldableDevice.packages.features())
+      // libGDX offers touch controls only on a multitouch screen.
+      assertTrue("android.hardware.touchscreen.multitouch" in foldableDevice.packages.features())
     } finally {
       dir.deleteRecursively()
     }

@@ -274,6 +274,11 @@ over every `classes*.dex`, with three repairs of its own:
   followed back through its moves and phis to its one `new`, the call is pointed at a forwarding
   constructor synthesised on the class, and an instance that might be anything else is left as
   it is. An R8-shrunk Compose app has hundreds of these (the system apps' clock, 704 sites).
+  R8 also leaves the call naming the class whose constructor it dropped (`new-instance Lq;`
+  then `invoke-direct Lq;-><init>()V`, with no such constructor on `q`): ART resolves it up the
+  chain, a JVM throws `NoSuchMethodError`. The call is resolved as ART does, to the nearest
+  ancestor that declares the constructor, and bridged the same way (Antimine's libGDX classes,
+  which R8 merged into `androidx.appcompat.widget.q`);
 
 Then an ASM pass makes the output acceptable to a *verifying* JVM:
 
@@ -5796,7 +5801,10 @@ What does not, or not yet:
   `lib/x86_64` libraries, unrebuilt (since #286, #287 and #290). Their bionic imports bind to
   stand-ins the distribution ships in `lib-bionic/`, and packed relocations are unpacked at
   launch. `ANDROID_SIMULATOR_BIONIC=off` turns this off; a directory of stand-ins
-  (`host-natives/bionic/build.sh <dir>`) takes it for any APK with x86_64 libraries. How it works and what it covers:
+  (`host-natives/bionic/build.sh <dir>`) takes it for any APK with x86_64 libraries. Any other
+  APK's x86_64 libraries that no host build serves take the route too, loaded alongside the host
+  builds (an app's own C, such as Freebloks' `libktx` or Antimine's `libsgtatham`). How it works
+  and what it covers:
   [`design/SIMULATOR_BIONIC.md`](design/SIMULATOR_BIONIC.md).
 - **Google Play services, DRM** — Play services is reported installed but does not run
   ([above](#google-play-services)): its common clients (sign-in, Block Store, Restore Credentials,

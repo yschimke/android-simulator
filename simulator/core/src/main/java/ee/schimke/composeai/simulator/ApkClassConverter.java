@@ -198,7 +198,11 @@ public final class ApkClassConverter {
       new BaseDexExceptionHandler().handleFileException(e);
       reader = new MultiDexFileReader(List.of());
     }
-    Translator.ClassInfo classInfo = Translator.classInfo(reader);
+    Set<String> platformClasses = new HashSet<>();
+    try (ZipFile platformZip = new ZipFile(platformJar.toFile())) {
+      platformZip.stream().map(ZipEntry::getName).forEach(platformClasses::add);
+    }
+    Translator.ClassInfo classInfo = Translator.classInfo(reader, platformClasses);
     Map<String, Index.Entry> before =
         previous == null ? Map.of() : Index.read(indexOf(previous));
     List<String> names = reader.getClassNames();
@@ -668,8 +672,13 @@ public final class ApkClassConverter {
      * superclass and {@code <init>} descriptors so R8 constructor-inlined {@code invoke-direct}
      * calls can be bridged across intermediate subclasses. Read without code or field constants, so
      * it is small.
+     *
+     * <p>A class [platformClasses] (the platform jar's entries) names is not the APK's own, though
+     * its dex defines one: R8 adds a stub of a framework class newer than the app's minSdk (Sky
+     * Map's {@code android.view.WindowInsetsAnimation$Callback}, with no constructors), and the
+     * framework's class is the one that runs.
      */
-    static ClassInfo classInfo(BaseDexFileReader reader) {
+    static ClassInfo classInfo(BaseDexFileReader reader, Set<String> platformClasses) {
       Map<String, String> superOf = new HashMap<>();
       Map<String, Set<String>> existingInits = new HashMap<>();
       ClassLoader host = ApkClassConverter.class.getClassLoader();
@@ -678,7 +687,9 @@ public final class ApkClassConverter {
             @Override
             public DexClassVisitor visit(
                 int access, String className, String superClass, String[] interfaceNames) {
-              boolean kept = !providedBySimulator(internalName(className) + ".class", host);
+              String entryName = internalName(className) + ".class";
+              boolean kept =
+                  !providedBySimulator(entryName, host) && !platformClasses.contains(entryName);
               Set<String> inits = kept ? new HashSet<>() : null;
               if (kept) {
                 superOf.put(className, superClass);
@@ -861,6 +872,25 @@ public final class ApkClassConverter {
         return targetAncestorDesc.equals(cur);
       }
 
+      /**
+       * The class whose {@code <init>[initDesc]} a call naming [owner] runs, as ART resolves it:
+       * [owner] itself when it declares one, else the nearest superclass that does, or the first
+       * class outside the APK (which is taken to declare it). R8 deletes a constructor that only
+       * calls its superclass's and leaves {@code invoke-direct Owner.<init>} in place, which ART
+       * resolves up the chain; a JVM requires {@code invokespecial} of an {@code <init>} to name a
+       * class that declares it ({@code NoSuchMethodError}).
+       */
+      String declaringInit(String owner, String initDesc) {
+        String cur = owner;
+        Set<String> visited = new HashSet<>();
+        while (cur != null && visited.add(cur)) {
+          Set<String> inits = existingInits.get(cur);
+          if (inits == null || inits.contains(initDesc)) return cur;
+          cur = superOf.get(cur);
+        }
+        return owner;
+      }
+
       void recordNeededInits(
           String fromDesc,
           String targetAncestorDesc,
@@ -928,7 +958,8 @@ public final class ApkClassConverter {
         }
         Value[] ops = inv.getOps();
         if (ops == null || ops.length == 0 || !(ops[0] instanceof Local loc)) continue;
-        String currentOwner = inv.getOwner();
+        // Where the call really goes: a constructor R8 deleted resolves to an ancestor's.
+        String currentOwner = classInfo.declaringInit(inv.getOwner(), inv.getProto().getDesc());
         String allocType = newTypes.get(loc);
         if (allocType != null
             && !allocType.equals(currentOwner)

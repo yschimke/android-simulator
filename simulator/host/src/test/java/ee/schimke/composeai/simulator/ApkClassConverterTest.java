@@ -1230,6 +1230,128 @@ public class ApkClassConverterTest {
   }
 
   @Test
+  public void aSuperCallToAPlatformClassTheApkStubsIsLeftAsItIs() throws Exception {
+    // R8 adds a stub of a framework class newer than the app's minSdk, with no constructors (Sky
+    // Map's android.view.WindowInsetsAnimation$Callback). The framework's class is the one that
+    // runs, so a subclass's super(int) call must keep naming it, not be bridged past the stub.
+    ClassWriter base = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
+    base.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "app/Base", null, "java/lang/Object", null);
+    base.visitField(Opcodes.ACC_PUBLIC, "seed", "I", null, null).visitEnd();
+    MethodVisitor init = base.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(I)V", null, null);
+    init.visitCode();
+    init.visitVarInsn(Opcodes.ALOAD, 0);
+    init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+    init.visitVarInsn(Opcodes.ALOAD, 0);
+    init.visitVarInsn(Opcodes.ILOAD, 1);
+    init.visitFieldInsn(Opcodes.PUTFIELD, "app/Base", "seed", "I");
+    init.visitInsn(Opcodes.RETURN);
+    init.visitMaxs(0, 0);
+    init.visitEnd();
+    base.visitEnd();
+    Path platform = temp.getRoot().toPath().resolve("stubbed-platform.jar");
+    try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(platform))) {
+      zip.putNextEntry(new ZipEntry("app/Base.class"));
+      zip.write(base.toByteArray());
+      zip.closeEntry();
+    }
+    String stub =
+        """
+        .class public abstract Lapp/Base;
+        .super Ljava/lang/Object;
+        """;
+    String sub =
+        """
+        .class public final Lapp/Sub;
+        .super Lapp/Base;
+        .method public constructor <init>()V
+          .registers 2
+          const/16 v0, 0x2a
+          invoke-direct {p0, v0}, Lapp/Base;-><init>(I)V
+          return-void
+        .end method
+        .method public static seed()I
+          .registers 1
+          new-instance v0, Lapp/Sub;
+          invoke-direct {v0}, Lapp/Sub;-><init>()V
+          iget v0, v0, Lapp/Base;->seed:I
+          return v0
+        .end method
+        """;
+    Path apk = apk("stubbed.apk", stub, sub);
+    Path jar = temp.getRoot().toPath().resolve("stubbed.jar");
+    ApkClassConverter.Summary summary = ApkClassConverter.convert(apk, jar, platform, null);
+    assertEquals(0, summary.failedMethods);
+    // The platform's class first, as the simulator's sandbox loads the framework's.
+    try (URLClassLoader loader =
+        new URLClassLoader(new URL[] {platform.toUri().toURL(), jar.toUri().toURL()}, null)) {
+      assertEquals(42, loader.loadClass("app.Sub").getMethod("seed").invoke(null));
+    }
+  }
+
+  @Test
+  public void aCallToAConstructorR8DeletedRunsTheAncestorsOne() throws Exception {
+    Path platform = emptyJar();
+    // R8 deletes a constructor that only calls its superclass's and leaves the calls naming the
+    // class (Antimine 17.x: `new-instance q; invoke-direct q.<init>()V`, with no q.<init>()V). ART
+    // resolves the call up the chain to Object.<init>; a JVM throws NoSuchMethodError.
+    String gone =
+        """
+        .class public Lapp/Gone;
+        .super Ljava/lang/Object;
+        .field public static final INSTANCE:Lapp/Gone;
+        .field public tag:I
+        .method static constructor <clinit>()V
+          .registers 1
+          new-instance v0, Lapp/Gone;
+          invoke-direct {v0}, Lapp/Gone;-><init>()V
+          sput-object v0, Lapp/Gone;->INSTANCE:Lapp/Gone;
+          return-void
+        .end method
+        .method public constructor <init>(I)V
+          .registers 2
+          invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+          iput p1, p0, Lapp/Gone;->tag:I
+          return-void
+        .end method
+        """;
+    String child =
+        """
+        .class public Lapp/Child;
+        .super Lapp/Gone;
+        .method public constructor <init>()V
+          .registers 1
+          invoke-direct {p0}, Lapp/Gone;-><init>()V
+          return-void
+        .end method
+        """;
+    String caller =
+        """
+        .class public Lapp/Caller;
+        .super Ljava/lang/Object;
+        .method public static run()I
+          .registers 3
+          sget-object v0, Lapp/Gone;->INSTANCE:Lapp/Gone;
+          iget v0, v0, Lapp/Gone;->tag:I
+          new-instance v1, Lapp/Gone;
+          invoke-direct {v1}, Lapp/Gone;-><init>()V
+          new-instance v2, Lapp/Child;
+          invoke-direct {v2}, Lapp/Child;-><init>()V
+          const/16 v1, 0x7
+          add-int/2addr v0, v1
+          return v0
+        .end method
+        """;
+    Path apk = apk("deleted-init.apk", gone, child, caller);
+    Path jar = temp.getRoot().toPath().resolve("deleted-init.jar");
+    ApkClassConverter.Summary summary = ApkClassConverter.convert(apk, jar, platform, null);
+    assertEquals(0, summary.failedMethods);
+    assertEquals(0, summary.unframedClasses);
+    try (URLClassLoader loader = new URLClassLoader(new URL[] {jar.toUri().toURL()}, null)) {
+      assertEquals(7, loader.loadClass("app.Caller").getMethod("run").invoke(null));
+    }
+  }
+
+  @Test
   public void anInlinedConstructorCallAfterALoopOrABranchStillLoads() throws Exception {
     Path platform = emptyJar();
     // R8 inlines a constructor that only calls super() into its callers and hoists the
