@@ -11,6 +11,7 @@ import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.opengl.GLES20;
+import android.opengl.GLES30;
 import android.opengl.GLSurfaceView;
 import android.os.Looper;
 import android.view.View;
@@ -98,7 +99,7 @@ public class SimulatorShadowGLSurfaceViewTest {
       "precision mediump float;\n" + "void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }\n";
 
   /** Clears red and draws a green triangle over the middle, with GLES20. */
-  private static final class Triangle implements GLSurfaceView.Renderer {
+  private static class Triangle implements GLSurfaceView.Renderer {
     final AtomicInteger frames = new AtomicInteger();
     final AtomicReference<String> renderer = new AtomicReference<>();
     final AtomicReference<String> failure = new AtomicReference<>();
@@ -148,14 +149,59 @@ public class SimulatorShadowGLSurfaceViewTest {
     }
   }
 
+  /**
+   * An OpenGL ES 3 renderer that, after each frame, leaves pack state a readback must not inherit:
+   * a large row length and skips (which would make a read write past a tight buffer) and a blue
+   * framebuffer bound for reading only.
+   */
+  private static final class LeavesPackState extends Triangle {
+    private int framebuffer;
+
+    @Override
+    public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+      super.onSurfaceCreated(gl, config);
+      int[] names = new int[2];
+      GLES30.glGenFramebuffers(1, names, 0);
+      GLES30.glGenRenderbuffers(1, names, 1);
+      GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, names[1]);
+      GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_RGBA8, 64, 64);
+      GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, names[0]);
+      GLES30.glFramebufferRenderbuffer(
+          GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_RENDERBUFFER, names[1]);
+      GLES30.glClearColor(0f, 0f, 1f, 1f);
+      GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
+      GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+      framebuffer = names[0];
+    }
+
+    @Override
+    public void onDrawFrame(GL10 gl) {
+      GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 0);
+      GLES30.glPixelStorei(GLES30.GL_PACK_ROW_LENGTH, 0);
+      GLES30.glPixelStorei(GLES30.GL_PACK_SKIP_ROWS, 0);
+      super.onDrawFrame(gl);
+      GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, framebuffer);
+      GLES30.glPixelStorei(GLES30.GL_PACK_ROW_LENGTH, 4096);
+      GLES30.glPixelStorei(GLES30.GL_PACK_SKIP_ROWS, 64);
+    }
+  }
+
   @Test
   public void glSurfaceViewDrawsOnTheHostsOpenGlEs() throws InterruptedException {
+    drawsTheTriangle(2, new Triangle());
+  }
+
+  @Test
+  public void swapReadsTheWindowWhateverPackStateTheAppLeft() throws InterruptedException {
+    drawsTheTriangle(3, new LeavesPackState());
+  }
+
+  private void drawsTheTriangle(int version, Triangle triangle) throws InterruptedException {
     assumeTrue("No OpenGL ES on this host: " + HostGl.status(), HostGl.available());
     Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
     FrameLayout root = new FrameLayout(activity);
     GLSurfaceView view = new GLSurfaceView(activity);
-    view.setEGLContextClientVersion(2);
-    Triangle triangle = new Triangle();
+    view.setEGLContextClientVersion(version);
     view.setRenderer(triangle);
     root.addView(view, new FrameLayout.LayoutParams(200, 100));
     activity.setContentView(root);

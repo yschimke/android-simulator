@@ -11,6 +11,7 @@ import org.lwjgl.egl.EGL10;
 import org.lwjgl.egl.EGL12;
 import org.lwjgl.opengles.GLES;
 import org.lwjgl.opengles.GLES20;
+import org.lwjgl.opengles.GLES30;
 import org.lwjgl.opengles.GLESCapabilities;
 import org.lwjgl.system.Configuration;
 import org.lwjgl.system.JNI;
@@ -290,6 +291,11 @@ public final class HostGl {
     }
   }
 
+  private static int integer(int name, int[] value) {
+    GLES20.glGetIntegerv(name, value);
+    return value[0];
+  }
+
   private static int alphaSize(long config) {
     try (MemoryStack stack = MemoryStack.stackPush()) {
       IntBuffer value = stack.mallocInt(1);
@@ -390,12 +396,29 @@ public final class HostGl {
    */
   public static void readFrame(
       int width, int height, ByteBuffer scratch, ByteBuffer pixels, boolean bgra, boolean opaque) {
-    int[] framebuffer = new int[1];
-    GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, framebuffer);
-    if (framebuffer[0] != 0) GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-    int[] alignment = new int[1];
-    GLES20.glGetIntegerv(GLES20.GL_PACK_ALIGNMENT, alignment);
-    GLES20.glPixelStorei(GLES20.GL_PACK_ALIGNMENT, 4);
+    // The window's frame, tightly packed into client memory, whatever the app left bound or set:
+    // its own framebuffer, and on ES 3 a separate read framebuffer, a pixel pack buffer, and
+    // pack row length and skips (which would make the read write past [scratch]). All restored.
+    GLESCapabilities capabilities = GLES.getCapabilities();
+    boolean es3 = capabilities != null && capabilities.GLES30;
+    int[] state = new int[1];
+    int drawFramebuffer = integer(GLES20.GL_FRAMEBUFFER_BINDING, state);
+    int readFramebuffer = es3 ? integer(GLES30.GL_READ_FRAMEBUFFER_BINDING, state) : drawFramebuffer;
+    int packBuffer = es3 ? integer(GLES30.GL_PIXEL_PACK_BUFFER_BINDING, state) : 0;
+    int alignment = integer(GLES20.GL_PACK_ALIGNMENT, state);
+    int rowLength = es3 ? integer(GLES30.GL_PACK_ROW_LENGTH, state) : 0;
+    int skipRows = es3 ? integer(GLES30.GL_PACK_SKIP_ROWS, state) : 0;
+    int skipPixels = es3 ? integer(GLES30.GL_PACK_SKIP_PIXELS, state) : 0;
+    if (es3) {
+      if (readFramebuffer != 0) GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 0);
+      if (packBuffer != 0) GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0);
+      if (rowLength != 0) GLES20.glPixelStorei(GLES30.GL_PACK_ROW_LENGTH, 0);
+      if (skipRows != 0) GLES20.glPixelStorei(GLES30.GL_PACK_SKIP_ROWS, 0);
+      if (skipPixels != 0) GLES20.glPixelStorei(GLES30.GL_PACK_SKIP_PIXELS, 0);
+    } else if (drawFramebuffer != 0) {
+      GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+    }
+    if (alignment != 4) GLES20.glPixelStorei(GLES20.GL_PACK_ALIGNMENT, 4);
     boolean readBgra = bgra && readsBgra;
     boolean swizzle = bgra != readBgra;
     scratch.clear();
@@ -407,8 +430,18 @@ public final class HostGl {
         readBgra ? GL_BGRA_EXT : GLES20.GL_RGBA,
         GLES20.GL_UNSIGNED_BYTE,
         scratch);
-    GLES20.glPixelStorei(GLES20.GL_PACK_ALIGNMENT, alignment[0]);
-    if (framebuffer[0] != 0) GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer[0]);
+    if (alignment != 4) GLES20.glPixelStorei(GLES20.GL_PACK_ALIGNMENT, alignment);
+    if (es3) {
+      if (skipPixels != 0) GLES20.glPixelStorei(GLES30.GL_PACK_SKIP_PIXELS, skipPixels);
+      if (skipRows != 0) GLES20.glPixelStorei(GLES30.GL_PACK_SKIP_ROWS, skipRows);
+      if (rowLength != 0) GLES20.glPixelStorei(GLES30.GL_PACK_ROW_LENGTH, rowLength);
+      if (packBuffer != 0) GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, packBuffer);
+      if (readFramebuffer != 0) {
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, readFramebuffer);
+      }
+    } else if (drawFramebuffer != 0) {
+      GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, drawFramebuffer);
+    }
     int row = width * 4;
     pixels.clear();
     for (int y = height - 1; y >= 0; y--) {
