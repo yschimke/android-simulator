@@ -1352,6 +1352,71 @@ public class ApkClassConverterTest {
   }
 
   @Test
+  public void aReusedCallerFollowsAConstructorThatWasDeletedOrAdded() throws Exception {
+    Path platform = emptyJar();
+    // Caller's smali never changes, but where its `Gone.<init>()V` goes does: to Gone's own while
+    // Gone declares one (setting tag to 5), else up the chain to Object's (tag stays 0).
+    String gone =
+        """
+        .class public Lapp/Gone;
+        .super Ljava/lang/Object;
+        .field public tag:I
+        .method public constructor <init>(I)V
+          .registers 2
+          invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+          iput p1, p0, Lapp/Gone;->tag:I
+          return-void
+        .end method
+        %s
+        """;
+    String noArg =
+        """
+        .method public constructor <init>()V
+          .registers 2
+          invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+          const/4 v0, 0x5
+          iput v0, p0, Lapp/Gone;->tag:I
+          return-void
+        .end method
+        """;
+    String caller =
+        """
+        .class public Lapp/Caller;
+        .super Ljava/lang/Object;
+        .method public static run()I
+          .registers 2
+          new-instance v0, Lapp/Gone;
+          invoke-direct {v0}, Lapp/Gone;-><init>()V
+          iget v0, v0, Lapp/Gone;->tag:I
+          const/4 v1, 0x7
+          add-int/2addr v0, v1
+          return v0
+        .end method
+        """;
+    Path withInit = apk("with-init.apk", String.format(gone, noArg), caller);
+    Path withoutInit = apk("without-init.apk", String.format(gone, ""), caller);
+    Path firstJar = temp.getRoot().toPath().resolve("with-init.jar");
+    Path secondJar = temp.getRoot().toPath().resolve("without-init.jar");
+    Path thirdJar = temp.getRoot().toPath().resolve("with-init-again.jar");
+    ApkClassConverter.convert(withInit, firstJar, platform, null);
+    ApkClassConverter.Summary removed =
+        ApkClassConverter.convert(withoutInit, secondJar, platform, firstJar);
+    ApkClassConverter.Summary added =
+        ApkClassConverter.convert(withInit, thirdJar, platform, secondJar);
+
+    assertEquals(0, removed.reused);
+    assertEquals(0, added.reused);
+    try (URLClassLoader loader =
+        new URLClassLoader(new URL[] {secondJar.toUri().toURL()}, null)) {
+      assertEquals(7, loader.loadClass("app.Caller").getMethod("run").invoke(null));
+    }
+    try (URLClassLoader loader =
+        new URLClassLoader(new URL[] {thirdJar.toUri().toURL()}, null)) {
+      assertEquals(12, loader.loadClass("app.Caller").getMethod("run").invoke(null));
+    }
+  }
+
+  @Test
   public void anInlinedConstructorCallAfterALoopOrABranchStillLoads() throws Exception {
     Path platform = emptyJar();
     // R8 inlines a constructor that only calls super() into its callers and hoists the
