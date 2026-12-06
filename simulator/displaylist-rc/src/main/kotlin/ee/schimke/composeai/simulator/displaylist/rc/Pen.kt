@@ -244,10 +244,22 @@ internal data class Gradient(
 
     /** A sweep's stops, from an angle [turn] of a turn on: what was at 0 is now at [turn]. */
     private fun turned(
-      colors: List<Int>,
-      stops: List<Float>,
+      givenColors: List<Int>,
+      givenStops: List<Float>,
       turn: Float,
     ): Pair<List<Int>, List<Float>> {
+      // Stops short of 0 and 1 hold their end colors to them: the jump from the last color to the
+      // first stays at the seam, which turns with the rest.
+      val colors = ArrayList(givenColors)
+      val stops = ArrayList(givenStops)
+      if (stops.first() > 0f) {
+        colors.add(0, colors.first())
+        stops.add(0, 0f)
+      }
+      if (stops.last() < 1f) {
+        colors += colors.last()
+        stops += 1f
+      }
       val seam = at(colors, stops, 1 - turn)
       val c = arrayListOf(seam)
       val s = arrayListOf(0f)

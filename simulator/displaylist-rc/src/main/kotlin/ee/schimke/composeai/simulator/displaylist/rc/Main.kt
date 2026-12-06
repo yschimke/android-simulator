@@ -25,11 +25,14 @@ fun main(args: Array<String>) {
   val imagesDir = File(out, "images").apply { mkdirs() }
   val images = DisplayListImages(args[1])
   val rc = DisplayListRc(images::image)
+  val written = HashSet<String>()
   args.drop(2).forEachIndexed { n, path ->
     val frame = Json.parseToJsonElement(File(path).readText()).jsonObject
     images.take(frame)
     File(out, "$n.rc").writeBytes(rc.document(frame))
+    // Each frame's images as it is taken, before a later frame retires them for good.
+    images.all().forEach { (sha, png) ->
+      if (written.add(sha)) File(imagesDir, "$sha.png").writeBytes(png)
+    }
   }
-  // Every image still named, for a player to fetch.
-  images.all().forEach { (sha, png) -> File(imagesDir, "$sha.png").writeBytes(png) }
 }

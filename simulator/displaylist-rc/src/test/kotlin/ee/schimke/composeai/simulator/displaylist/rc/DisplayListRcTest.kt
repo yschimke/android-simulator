@@ -230,6 +230,25 @@ class DisplayListRcTest {
     assertEquals(0.25f, g.stops[g.colors.indexOf(-65536)], 1e-6f)
   }
 
+  /** Stops short of the ends hold their colors to them: the jump to red stays at the seam. */
+  @Test
+  fun aTurnedSweepKeepsItsClampedEnds() {
+    val g =
+      Gradient.of(
+        frame(
+          """{"t":"sweep","p":[0,0,${Math.PI / 2}],"colors":[-65536,-16776961],"stops":[0.2,0.8]}""",
+        ),
+      )!!
+    fun at(t: Float): Int {
+      val i = g.stops.indexOfFirst { it >= t }
+      return g.colors[i]
+    }
+    // Still solid blue a little before the turned start, red right after it.
+    assertEquals(-16776961, at(0.15f))
+    assertEquals(-16776961, at(0.25f))
+    assertEquals(-65536, g.colors[g.stops.lastIndexOf(0.25f)])
+  }
+
   @Test
   fun aFadeIsBlendedPremultiplied() {
     val g = Gradient.of(frame("""{"t":"linear","p":[0,0,1,0],"colors":[-1,0]}"""))!!
