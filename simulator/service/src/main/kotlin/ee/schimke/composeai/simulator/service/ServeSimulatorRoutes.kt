@@ -1703,7 +1703,9 @@ internal fun runCommand(
  * and `ended`. Client → server: `{"type":"command", "cmd":…, "device"?:…, "id"?:…, …}`,
  * `{"type":"visibility","visible":false}`, `{"type":"requestFrame"}`, `{"type":"wake"}`,
  * `{"type":"view","device":"phone","display":1}` (shows another of the device's displays, as the
- * lane lists them, and sends its input there).
+ * lane lists them, and sends its input there). A `hello` with `"displays": true` is also sent the
+ * frames of each device's other displays (a phone's AI glasses), each frame naming its `display`; a
+ * command with a `display` goes to that one.
  *
  * Its loop is what keeps an open-but-unused page cheap: frames are pulled only while the session is
  * live and this page visible, at [SimulatorSessions.frameIntervalFor]'s rate (fast after input, a
@@ -1743,6 +1745,8 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   val clientBinary = java.util.concurrent.atomic.AtomicBoolean(false)
   val clientJpeg = java.util.concurrent.atomic.AtomicBoolean(false)
   val clientAck = java.util.concurrent.atomic.AtomicBoolean(false)
+  /** Whether this viewer shows a device's other displays (its glasses) beside its own. */
+  val clientDisplays = java.util.concurrent.atomic.AtomicBoolean(false)
   val clientAudio = java.util.concurrent.atomic.AtomicBoolean(false)
   val audioEnabled = java.util.concurrent.atomic.AtomicBoolean(false)
   val frameWake = Channel<Unit>(Channel.CONFLATED)
@@ -1841,6 +1845,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
         var lastLane = session.laneVersion.get()
         var sentAt = 0L
         val sent = HashMap<SimulatorDevice, Long>()
+        val sentSide = HashMap<Pair<SimulatorDevice, Int>, Long>()
         val maxInFlight = session.devices.size.coerceAtLeast(1) + 1
         while (isActive) {
           val tickStart = System.currentTimeMillis()
@@ -1919,6 +1924,27 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                 }
                 sent[device] = frame.seq
               }
+              if (!clientDisplays.get()) continue
+              for (side in sessions.sideDisplays(session, device)) {
+                val sideFrame =
+                  withContext(Dispatchers.IO) {
+                    runCatching { sessions.sideFrame(session, device, side.id, format = format) }
+                      .getOrNull()
+                  } ?: continue
+                if (!wantFrame.get() && sentSide[device to side.id] == sideFrame.seq) continue
+                if (clientAck.get()) {
+                  synchronized(ackLock) {
+                    unacked.addLast(sideFrame.seq)
+                    lastFrameSentAt = System.currentTimeMillis()
+                  }
+                }
+                if (clientBinary.get()) {
+                  send(Frame.Binary(true, binaryFramePacket(sideFrame)))
+                } else {
+                  send(Frame.Text(frameMessage(sideFrame)))
+                }
+                sentSide[device to side.id] = sideFrame.seq
+              }
             }
             wantFrame.set(false)
             val interval = sessions.frameIntervalFor(session)
@@ -1943,6 +1969,9 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
             }
             if ((message["ack"] as? JsonPrimitive)?.booleanOrNull == true) {
               clientAck.set(true)
+            }
+            if ((message["displays"] as? JsonPrimitive)?.booleanOrNull == true) {
+              clientDisplays.set(true)
             }
             if ((message["audio"] as? JsonPrimitive)?.booleanOrNull == true) {
               clientAudio.set(true)
@@ -2136,10 +2165,15 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
   private companion object {
     const val TOUCH_UP_HEADROOM = 16
 
+    /** A streamed pointer command: a screen `touch` or a glasses `touchpad` with an `action`. */
+    fun isPointer(m: JsonObject): Boolean =
+      (m["cmd"] as? JsonPrimitive)?.contentOrNull.let { it == "touch" || it == "touchpad" } &&
+        m["action"] is JsonPrimitive
+
     fun isDropSafe(m: JsonObject): Boolean =
       m["id"] == null &&
-        ((m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
-          (m["action"] as? JsonPrimitive)?.contentOrNull == "move" || isCameraFrame(m))
+        (isPointer(m) && (m["action"] as? JsonPrimitive)?.contentOrNull == "move" ||
+          isCameraFrame(m))
 
     /** A live camera frame and nothing else: the next one replaces it. */
     fun isCameraFrame(m: JsonObject): Boolean =
@@ -2148,8 +2182,7 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
         m.keys.all { it in setOf("type", "cmd", "device", "frame") }
 
     fun isTouchUp(m: JsonObject): Boolean =
-      (m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
-        (m["action"] as? JsonPrimitive)?.contentOrNull == "up"
+      isPointer(m) && (m["action"] as? JsonPrimitive)?.contentOrNull == "up"
 
     /**
      * One move for two: the later position, carrying the earlier's samples in its `history` when
@@ -2181,9 +2214,11 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
       ) {
         return null
       }
+      if (prev["display"] != next["display"]) return null
       return when (cmd) {
         "camera" -> if (isCameraFrame(prev) && isCameraFrame(next)) next else null
-        "touch" ->
+        "touch",
+        "touchpad" ->
           if (
             (prev["action"] as? JsonPrimitive)?.contentOrNull == "move" &&
               (next["action"] as? JsonPrimitive)?.contentOrNull == "move"
@@ -2227,6 +2262,7 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
 internal fun binaryFramePacket(frame: SimulatorSessions.Frame): ByteArray {
   val header = buildJsonObject {
     put("device", frame.device.id)
+    frame.display?.let { put("display", it) }
     put("seq", frame.seq)
     put("codec", frame.codec)
     put("widthPx", frame.widthPx)
@@ -2369,6 +2405,7 @@ private fun laneMessage(session: SimulatorSessions.Session): String = buildJsonO
 private fun frameMessage(frame: SimulatorSessions.Frame): String = buildJsonObject {
   put("type", "frame")
   put("device", frame.device.id)
+  frame.display?.let { put("display", it) }
   put("seq", frame.seq)
   put("codec", frame.codec)
   put("widthPx", frame.widthPx)

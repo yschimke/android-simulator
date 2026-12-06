@@ -133,6 +133,44 @@ class SimulatorSessionsTest {
     assertNull(runtime.commands.last().command["display"])
   }
 
+  @Test
+  fun `a phone's glasses display streams beside its own, each frame naming its display`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    runtime.answers["info"] =
+      kotlinx.serialization.json.Json.parseToJsonElement(
+        """{"round":false,"width":540,"height":960,"displays":[
+             {"id":0,"name":"Built-in screen","width":540,"height":960},
+             {"id":1,"name":"ProjectionDisplay","width":450,"height":394}]}""",
+      )
+    val s = start()
+    boot(s)
+    repeat(300) { if (s.displayLists.isEmpty()) Thread.sleep(10) }
+    assertEquals(
+      listOf(1),
+      pool.sideDisplays(s, SimulatorDevice.PHONE).map { it.id },
+      "the glasses, beside the phone's own",
+    )
+    runtime.commands.clear()
+    val own = pool.frame(s, SimulatorDevice.PHONE, force = true)
+    val glasses = pool.sideFrame(s, SimulatorDevice.PHONE, 1)
+    assertNull(own?.display)
+    assertEquals(1, glasses?.display)
+    val shots = runtime.commands.filter { it.command["cmd"]?.toString() == "\"screenshot\"" }
+    assertEquals(listOf(null, "1"), shots.map { it.command["display"]?.toString() })
+    assertEquals(glasses, s.sideFrames[SimulatorDevice.PHONE to 1], "cached apart from the phone's")
+    assertEquals(own, s.frames[SimulatorDevice.PHONE])
+    val packet = binaryFramePacket(glasses!!)
+    val header =
+      String(packet, 2, ((packet[0].toInt() and 0xFF) shl 8) or (packet[1].toInt() and 0xFF))
+    assertTrue("\"display\":1" in header, header)
+    assertTrue(pool.view(s, SimulatorDevice.PHONE, 1))
+    assertEquals(
+      listOf(0),
+      pool.sideDisplays(s, SimulatorDevice.PHONE).map { it.id },
+      "a view on the glasses shows the phone's own beside it",
+    )
+  }
+
   private fun awaitState(s: SimulatorSessions.Session, device: SimulatorDevice, state: String) {
     repeat(300) {
       if (s.deviceStates()[device] == state) return

@@ -319,6 +319,43 @@ class WebPreviewShots {
     controls.close()
     runtime.answers.remove("controls")
 
+    // A phone app with AI glasses connected: the glasses' display beside the phone, its touchpad
+    // under it.
+    runtime.answers["info"] =
+      Json.parseToJsonElement(
+        """{"round":false,"width":540,"height":960,"package":"com.example.phone","displays":[
+             {"id":0,"name":"Built-in screen","width":540,"height":960},
+             {"id":1,"name":"ProjectionDisplay","width":450,"height":394}]}""",
+      )
+    runtime.displayScreens = { _, display -> if (display == 1) glasses() else null }
+    val withGlasses = browser.newContext(contextOptions())
+    page = withGlasses.newPage()
+    watch(page)
+    page.navigate("$base/simulator/demo?mode=phone")
+    await(".device.pending.phone button.go")
+    page.click(".device.pending.phone button.go")
+    await(".device.live.beside.glasses canvas")
+    page.waitForFunction(
+      "() => [...document.querySelectorAll('.device.live .wait')].every((w) => w.hidden)",
+      null,
+      Page.WaitForFunctionOptions().setTimeout(15_000.0),
+    )
+    shot("viewer-glasses", "Viewer: a phone app's AI glasses beside the phone, with their touchpad")
+    runtime.commands.clear()
+    page.click(".device.live.beside.glasses .strokes button[title^=\"Swipe forward\"]")
+    val strokeBy = System.currentTimeMillis() + 5_000
+    fun strokes() =
+      runtime.commands.filter { (it.command["cmd"] as? JsonPrimitive)?.content == "touchpad" }
+    while (strokes().isEmpty() && System.currentTimeMillis() < strokeBy) Thread.sleep(50)
+    assertEquals(
+      JsonPrimitive(1),
+      strokes().firstOrNull()?.command?.get("display"),
+      "the glasses' stroke did not name their display",
+    )
+    withGlasses.close()
+    runtime.answers.remove("info")
+    runtime.displayScreens = null
+
     // The person's own camera: asked when the app opens one, then (the browser's permission
     // granted) its frames sent while the app streams, and stopped when it closes.
     val camera = browser.newContext(contextOptions().setPermissions(listOf("camera")))
@@ -495,6 +532,36 @@ class WebPreviewShots {
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
     g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
     paint(g, w, h)
+    g.dispose()
+    return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+  }
+
+  /** A Glimmer app on the glasses: light on black, the focused card outlined. */
+  private fun glasses(): ByteArray {
+    val (w, h) = 450 to 394
+    val image = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
+    val g = image.createGraphics()
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+    g.color = Color.BLACK
+    g.fillRect(0, 0, w, h)
+    g.color = Color.WHITE
+    g.font = Font(Font.SANS_SERIF, Font.BOLD, 30)
+    centered(g, "5.7°C  Clear", w, 92)
+    listOf("Hourly", "This week").forEachIndexed { i, label ->
+      val top = 140.0 + i * 96
+      val card = RoundRectangle2D.Double(60.0, top, w - 120.0, 76.0, 38.0, 38.0)
+      g.color = Color(0x22, 0x24, 0x2a)
+      g.fill(card)
+      if (i == 0) {
+        g.color = Color.WHITE
+        g.stroke = BasicStroke(4f)
+        g.draw(card)
+      }
+      g.color = Color.WHITE
+      g.font = Font(Font.SANS_SERIF, Font.PLAIN, 24)
+      centered(g, label, w, (top + 46).toInt())
+    }
     g.dispose()
     return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
   }
