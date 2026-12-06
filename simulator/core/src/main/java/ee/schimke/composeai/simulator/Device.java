@@ -150,6 +150,7 @@ final class Device {
       case Settings.System.USER_ROTATION:
         {
           int turns = Math.floorMod(Integer.parseInt(value), 4);
+          display.userChanged();
           display.rotate(turns * 90);
           return "rotation " + (turns * 90) + " degrees";
         }
@@ -175,6 +176,7 @@ final class Device {
   JSONObject display(JSONObject c) throws JSONException {
     boolean reset =
         "reset".equals(c.optString("size", null)) || "reset".equals(c.optString("density", null));
+    if (reset || c.has("size") || c.has("density")) display.userChanged();
     if (reset) {
       display.reset(initialQualifiers);
     } else if (c.has("size") || c.has("density")) {

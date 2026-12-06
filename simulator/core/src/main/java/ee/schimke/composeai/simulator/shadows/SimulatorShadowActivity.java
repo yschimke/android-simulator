@@ -4,6 +4,7 @@ import ee.schimke.composeai.simulator.Navigator;
 import android.os.Handler;
 import android.os.Looper;
 import org.robolectric.annotation.Implementation;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowActivity;
 
@@ -89,6 +90,7 @@ public class SimulatorShadowActivity extends ShadowActivity {
       return;
     }
     orientationRequested = true;
+    carriedOrientation = -2;
     super.setRequestedOrientation(requestedOrientation);
     ee.schimke.composeai.simulator.RequestedOrientation.changed(realActivity);
   }
@@ -97,6 +99,7 @@ public class SimulatorShadowActivity extends ShadowActivity {
   @Override
   protected int getRequestedOrientation() {
     int current = super.getRequestedOrientation();
+    if (carriedOrientation != -2) current = carriedOrientation;
     if (!orientationRequested && realActivity.getParent() == null) {
       android.content.pm.ActivityInfo info = manifestInfo(realActivity);
       if (info != null) current = info.screenOrientation;
@@ -146,6 +149,25 @@ public class SimulatorShadowActivity extends ShadowActivity {
     boolean optOut = hasRestrictedResizabilityOptOut(activity);
     return shouldIgnoreOrientation(android.os.Build.VERSION.SDK_INT, targetSdk, swDp, category, optOut);
   }
+
+  /**
+   * A relaunch (a configuration change the activity does not handle, {@code recreate()}) keeps
+   * what the app asked for with {@code setRequestedOrientation}, as the activity record does on a
+   * device: [to], the new instance, reports [from]'s request, not the manifest's.
+   */
+  public static void carryRequestedOrientation(
+      android.app.Activity from, android.app.Activity to) {
+    if (!(Shadow.extract(from) instanceof SimulatorShadowActivity old)
+        || !(Shadow.extract(to) instanceof SimulatorShadowActivity fresh)
+        || !old.orientationRequested) {
+      return;
+    }
+    fresh.orientationRequested = true;
+    fresh.carriedOrientation = old.getRequestedOrientation();
+  }
+
+  /** The request a relaunch carried over ({@link #carryRequestedOrientation}), or -2 for none. */
+  private int carriedOrientation = -2;
 
   /** [activity]'s manifest entry, or null where the package manager has none. */
   private static android.content.pm.ActivityInfo manifestInfo(android.app.Activity activity) {

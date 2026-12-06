@@ -60,6 +60,12 @@ final class DeviceDisplay {
    */
   private Integer rotatedFrom;
 
+  /**
+   * Whether the display is the app's half of a split screen ({@link #splitTo}): an orientation lock
+   * does not turn it, as a device ignores one in multi-window mode.
+   */
+  private boolean split;
+
   DeviceDisplay(Application app, Navigator navigator) {
     this.app = app;
     this.navigator = navigator;
@@ -90,6 +96,7 @@ final class DeviceDisplay {
   private void followRequestedOrientation(Activity activity) {
     Navigator.Entry top = navigator.top();
     if (top == null || top.activity() != activity || activity.isFinishing()) return;
+    if (split || activity.isInMultiWindowMode()) return;
     Configuration config = app.getResources().getConfiguration();
     boolean landscape = config.screenWidthDp > config.screenHeightDp;
     String turn =
@@ -116,7 +123,7 @@ final class DeviceDisplay {
   /** The control-channel commands this class owns, or null when [name] is not one of them. */
   JSONObject command(String name, JSONObject c) throws JSONException {
     // The user changed the display: an unlocked activity keeps what they chose.
-    if (changesUi(name)) rotatedFrom = null;
+    if (turnsDisplay(name, c)) userChanged();
     switch (name) {
       case "resize":
         {
@@ -158,6 +165,34 @@ final class DeviceDisplay {
       default:
         return null;
     }
+  }
+
+  /**
+   * Whether [name] with [c] changes the display's size or rotation, rather than reading it ({@code
+   * deviceState get}) or changing something else (font scale, night mode, the fold's posture).
+   */
+  private static boolean turnsDisplay(String name, JSONObject c) {
+    switch (name) {
+      case "resize":
+      case "device":
+      case "rotate":
+      case "fold":
+        return true;
+      case "deviceState":
+        String op = c.optString("op", "get");
+        return !op.equals("get") && !op.equals("list");
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * The user set the display (a command, {@code wm size}, {@code settings put system
+   * user_rotation}): an unlocked activity keeps what they chose rather than the rotation before an
+   * automatic turn.
+   */
+  void userChanged() {
+    rotatedFrom = null;
   }
 
   static boolean changesUi(String name) {
@@ -664,6 +699,7 @@ final class DeviceDisplay {
    * it: a foldable splits along its fold, which is the edge between the two windows.
    */
   void splitTo(int widthDp, int heightDp) {
+    split = true;
     noHinge();
     folds.set(Foldables.NONE, null, null);
     resize(widthDp, heightDp, null);
@@ -671,6 +707,7 @@ final class DeviceDisplay {
 
   /** The whole display again, as it was before a split ([saved]). */
   void restore(Saved saved) {
+    split = false;
     preset = saved.preset;
     hingeAngle = saved.hingeAngle;
     folds.restore(saved.fold);
