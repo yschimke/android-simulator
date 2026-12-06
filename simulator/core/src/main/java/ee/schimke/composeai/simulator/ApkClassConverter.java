@@ -198,7 +198,11 @@ public final class ApkClassConverter {
       new BaseDexExceptionHandler().handleFileException(e);
       reader = new MultiDexFileReader(List.of());
     }
-    Translator.ClassInfo classInfo = Translator.classInfo(reader);
+    Set<String> platformClasses = new HashSet<>();
+    try (ZipFile platformZip = new ZipFile(platformJar.toFile())) {
+      platformZip.stream().map(ZipEntry::getName).forEach(platformClasses::add);
+    }
+    Translator.ClassInfo classInfo = Translator.classInfo(reader, platformClasses);
     Map<String, Index.Entry> before =
         previous == null ? Map.of() : Index.read(indexOf(previous));
     List<String> names = reader.getClassNames();
@@ -234,7 +238,9 @@ public final class ApkClassConverter {
                   earlier.key.substring(0, colon)
                       + ":"
                       + Translator.factsKey(names.get(i), classInfo);
-              if (key.equals(earlier.key) && previousJar.getEntry(earlier.entryName) != null) {
+              if (key.equals(earlier.key)
+                  && classInfo.resolvesInitsAsBefore(earlier.initCalls)
+                  && previousJar.getEntry(earlier.entryName) != null) {
                 keys[i] = key;
                 reused[i] = earlier;
                 summary.dexUnchanged++;
@@ -247,6 +253,7 @@ public final class ApkClassConverter {
           keys[i] = Translator.key(node, classInfo);
           if (earlier != null
               && earlier.key.equals(keys[i])
+              && classInfo.resolvesInitsAsBefore(earlier.initCalls)
               && earlier.entryName != null
               && previousJar.getEntry(earlier.entryName) != null) {
             reused[i] = earlier;
@@ -347,6 +354,7 @@ public final class ApkClassConverter {
               entry.failedMethods = translation.failures.size();
               entry.failures.addAll(translation.failures);
               entry.inlinedInits = String.join(" ", translation.inlinedInits);
+              entry.initCalls = String.join(" ", translation.initCalls);
               entry.synthesizedInits = synthEncoded;
               Summary one = new Summary();
               Set<String> lookups = new TreeSet<>();
@@ -560,6 +568,12 @@ public final class ApkClassConverter {
     public final List<String> failures = new ArrayList<>();
     /** {@code fromDesc|targetDesc|initDesc} triples rewritten for R8 constructor inlining. */
     final Set<String> inlinedInits = new LinkedHashSet<>();
+    /**
+     * The constructor calls on APK classes the translation resolved ({@link
+     * Translator.ClassInfo#declaringInit}), as {@link Translator.ClassInfo#initCall}: what it
+     * depends on in other classes' constructors.
+     */
+    final Set<String> initCalls = new TreeSet<>();
   }
 
   /**
@@ -634,7 +648,8 @@ public final class ApkClassConverter {
             }
           };
         };
-    new Translator(handler, classInfo, translation.inlinedInits, safePerMethod)
+    new Translator(
+            handler, classInfo, translation.inlinedInits, translation.initCalls, safePerMethod)
         .convertClass(dexVersion, node, classes, classInfo.classes);
     return translation;
   }
@@ -649,16 +664,19 @@ public final class ApkClassConverter {
 
     private final ClassInfo classInfo;
     private final Set<String> inlinedInits;
+    private final Set<String> initCalls;
     private final boolean safePerMethod;
 
     Translator(
         BaseDexExceptionHandler handler,
         ClassInfo classInfo,
         Set<String> inlinedInits,
+        Set<String> initCalls,
         boolean safePerMethod) {
       super(handler);
       this.classInfo = classInfo;
       this.inlinedInits = inlinedInits;
+      this.initCalls = initCalls;
       this.safePerMethod = safePerMethod;
     }
 
@@ -668,21 +686,30 @@ public final class ApkClassConverter {
      * superclass and {@code <init>} descriptors so R8 constructor-inlined {@code invoke-direct}
      * calls can be bridged across intermediate subclasses. Read without code or field constants, so
      * it is small.
+     *
+     * <p>A class [platformClasses] (the platform jar's entries) names is not the APK's own, though
+     * its dex defines one: R8 adds a stub of a framework class newer than the app's minSdk (Sky
+     * Map's {@code android.view.WindowInsetsAnimation$Callback}, with no constructors), and the
+     * framework's class is the one that runs.
      */
-    static ClassInfo classInfo(BaseDexFileReader reader) {
+    static ClassInfo classInfo(BaseDexFileReader reader, Set<String> platformClasses) {
       Map<String, String> superOf = new HashMap<>();
       Map<String, Set<String>> existingInits = new HashMap<>();
+      Set<String> interfaces = new HashSet<>();
       ClassLoader host = ApkClassConverter.class.getClassLoader();
       DexFileNode headers =
           new DexFileNode() {
             @Override
             public DexClassVisitor visit(
                 int access, String className, String superClass, String[] interfaceNames) {
-              boolean kept = !providedBySimulator(internalName(className) + ".class", host);
+              String entryName = internalName(className) + ".class";
+              boolean kept =
+                  !providedBySimulator(entryName, host) && !platformClasses.contains(entryName);
               Set<String> inits = kept ? new HashSet<>() : null;
               if (kept) {
                 superOf.put(className, superClass);
                 existingInits.put(className, inits);
+                if ((access & Opcodes.ACC_INTERFACE) != 0) interfaces.add(className);
               }
               DexClassNode node =
                   new DexClassNode(access, className, superClass, interfaceNames) {
@@ -709,7 +736,7 @@ public final class ApkClassConverter {
               | DexFileReader.SKIP_CODE
               | DexFileReader.SKIP_DEBUG
               | DexFileReader.SKIP_FIELD_CONSTANT);
-      return new ClassInfo(collectClzInfo(headers), superOf, existingInits);
+      return new ClassInfo(collectClzInfo(headers), superOf, existingInits, interfaces);
     }
 
     /**
@@ -795,15 +822,19 @@ public final class ApkClassConverter {
       final Map<String, Clz> classes;
       final Map<String, String> superOf;
       final Map<String, Set<String>> existingInits;
+      /** The APK's interfaces: no constructor is resolved through or synthesized on one. */
+      final Set<String> interfaces;
       final int baseVoidPad;
 
       ClassInfo(
           Map<String, Clz> classes,
           Map<String, String> superOf,
-          Map<String, Set<String>> existingInits) {
+          Map<String, Set<String>> existingInits,
+          Set<String> interfaces) {
         this.classes = classes;
         this.superOf = superOf;
         this.existingInits = existingInits;
+        this.interfaces = interfaces;
         int maxTrailing = 0;
         for (Set<String> inits : existingInits.values()) {
           for (String desc : inits) maxTrailing = Math.max(maxTrailing, trailingMarkers(desc));
@@ -855,10 +886,56 @@ public final class ApkClassConverter {
         String cur = fromDesc;
         Set<String> visited = new HashSet<>();
         while (cur != null && !cur.equals(targetAncestorDesc) && visited.add(cur)) {
-          if (!superOf.containsKey(cur)) return false;
+          // A forwarding <init> would be synthesized here, and an interface cannot have one.
+          if (!superOf.containsKey(cur) || interfaces.contains(cur)) return false;
           cur = superOf.get(cur);
         }
         return targetAncestorDesc.equals(cur);
+      }
+
+      /**
+       * The class whose {@code <init>[initDesc]} a call naming [owner] runs, as ART resolves it:
+       * [owner] itself when it declares one, else the nearest superclass that does, or the first
+       * class outside the APK (which is taken to declare it). R8 deletes a constructor that only
+       * calls its superclass's and leaves {@code invoke-direct Owner.<init>} in place, which ART
+       * resolves up the chain; a JVM requires {@code invokespecial} of an {@code <init>} to name a
+       * class that declares it ({@code NoSuchMethodError}).
+       */
+      String declaringInit(String owner, String initDesc) {
+        String cur = owner;
+        Set<String> visited = new HashSet<>();
+        while (cur != null && visited.add(cur)) {
+          // A class built against a library whose superclass became an interface (Fresco's
+          // CloseableImage): the call is left as it is, and fails as on ART if it ever runs.
+          if (interfaces.contains(cur)) return owner;
+          Set<String> inits = existingInits.get(cur);
+          if (inits == null || inits.contains(initDesc)) return cur;
+          cur = superOf.get(cur);
+        }
+        return owner;
+      }
+
+      /**
+       * A constructor call on an APK class and where it resolves, {@code owner|desc>declaring}, for
+       * the index: a later build reuses the caller only while it resolves the same. Null for a class
+       * outside the APK, whose constructors the APK cannot change.
+       */
+      String initCall(String owner, String initDesc) {
+        if (!existingInits.containsKey(owner)) return null;
+        return owner + "|" + initDesc + ">" + declaringInit(owner, initDesc);
+      }
+
+      /** Whether each of [calls] ({@link #initCall}s, space-separated) resolves as it did. */
+      boolean resolvesInitsAsBefore(String calls) {
+        for (String call : splitSpaces(calls)) {
+          int bar = call.indexOf('|');
+          int arrow = call.indexOf('>', bar + 1);
+          if (bar <= 0 || arrow <= bar) return false;
+          if (!call.equals(initCall(call.substring(0, bar), call.substring(bar + 1, arrow)))) {
+            return false;
+          }
+        }
+        return true;
       }
 
       void recordNeededInits(
@@ -928,7 +1005,10 @@ public final class ApkClassConverter {
         }
         Value[] ops = inv.getOps();
         if (ops == null || ops.length == 0 || !(ops[0] instanceof Local loc)) continue;
-        String currentOwner = inv.getOwner();
+        // Where the call really goes: a constructor R8 deleted resolves to an ancestor's.
+        String currentOwner = classInfo.declaringInit(inv.getOwner(), inv.getProto().getDesc());
+        String call = classInfo.initCall(inv.getOwner(), inv.getProto().getDesc());
+        if (call != null) initCalls.add(call);
         String allocType = newTypes.get(loc);
         if (allocType != null
             && !allocType.equals(currentOwner)
@@ -3051,7 +3131,7 @@ public final class ApkClassConverter {
    * holds a tab, space or newline, and failure messages have theirs replaced.
    */
   static final class Index {
-    static final String HEADER = "composeai-apk-classes 3";
+    static final String HEADER = "composeai-apk-classes 4";
 
     static final class Entry {
       final String descriptor;
@@ -3066,6 +3146,8 @@ public final class ApkClassConverter {
       String dependencies = "";
       String inlinedInits = "";
       String synthesizedInits = "";
+      /** {@link Translation#initCalls}, space-separated. */
+      String initCalls = "";
       final List<String> failures = new ArrayList<>();
 
       Entry(String descriptor, String key, String entryName) {
@@ -3083,7 +3165,7 @@ public final class ApkClassConverter {
         if (lines.isEmpty() || !lines.get(0).equals(HEADER)) return entries;
         for (String line : lines.subList(1, lines.size())) {
           String[] f = line.split("\t", -1);
-          if (f.length < 12) return new HashMap<>();
+          if (f.length < 13) return new HashMap<>();
           Entry entry = new Entry(f[0], f[1], f[2]);
           entry.interfaceCallsFixed = Integer.parseInt(f[3]);
           entry.unframed = f[4].equals("1");
@@ -3093,7 +3175,8 @@ public final class ApkClassConverter {
           entry.inlinedInits = f[8];
           entry.synthesizedInits = f[9];
           entry.dex = f[10];
-          for (int i = 11; i < f.length; i++) {
+          entry.initCalls = f[11];
+          for (int i = 12; i < f.length; i++) {
             if (!f[i].isEmpty()) entry.failures.add(f[i]);
           }
           entries.put(entry.descriptor, entry);
@@ -3121,7 +3204,7 @@ public final class ApkClassConverter {
         out.write("\t" + (entry.withoutDebugInfo ? 1 : 0) + "\t" + entry.failedMethods);
         out.write("\t" + entry.dependencies);
         out.write("\t" + entry.inlinedInits + "\t" + entry.synthesizedInits);
-        out.write("\t" + entry.dex);
+        out.write("\t" + entry.dex + "\t" + entry.initCalls);
         if (entry.failures.isEmpty()) out.write('\t');
         for (String failure : entry.failures) {
           out.write('\t');

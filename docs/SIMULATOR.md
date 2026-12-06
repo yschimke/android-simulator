@@ -274,6 +274,11 @@ over every `classes*.dex`, with three repairs of its own:
   followed back through its moves and phis to its one `new`, the call is pointed at a forwarding
   constructor synthesised on the class, and an instance that might be anything else is left as
   it is. An R8-shrunk Compose app has hundreds of these (the system apps' clock, 704 sites).
+  R8 also leaves the call naming the class whose constructor it dropped (`new-instance Lq;`
+  then `invoke-direct Lq;-><init>()V`, with no such constructor on `q`): ART resolves it up the
+  chain, a JVM throws `NoSuchMethodError`. The call is resolved as ART does, to the nearest
+  ancestor that declares the constructor, and bridged the same way (Antimine's libGDX classes,
+  which R8 merged into `androidx.appcompat.widget.q`);
 
 Then an ASM pass makes the output acceptable to a *verifying* JVM:
 
@@ -5803,7 +5808,10 @@ What does not, or not yet:
   `lib/x86_64` libraries, unrebuilt (since #286, #287 and #290). Their bionic imports bind to
   stand-ins the distribution ships in `lib-bionic/`, and packed relocations are unpacked at
   launch. `ANDROID_SIMULATOR_BIONIC=off` turns this off; a directory of stand-ins
-  (`host-natives/bionic/build.sh <dir>`) takes it for any APK with x86_64 libraries. How it works and what it covers:
+  (`host-natives/bionic/build.sh <dir>`) takes it for any APK with x86_64 libraries. Any other
+  APK's x86_64 libraries that no host build serves take the route too, loaded alongside the host
+  builds (an app's own C, such as Freebloks' `libktx` or Antimine's `libsgtatham`). How it works
+  and what it covers:
   [`design/SIMULATOR_BIONIC.md`](design/SIMULATOR_BIONIC.md).
 - **Google Play services, DRM** — Play services is reported installed but does not run
   ([above](#google-play-services)): its common clients (sign-in, Block Store, Restore Credentials,
@@ -5820,12 +5828,15 @@ What does not, or not yet:
   Ubuntu), each surface a pbuffer at its size, and `GLES20` and `GLES30` calls go to it through
   LWJGL. Each `eglSwapBuffers`, paced at 60 frames a second, reads the frame back into the window:
   the `SurfaceView`'s surface, under the window through its hole, or a `TextureView`'s.
-  `samples/gl` draws its triangle this way. The log says which at the first EGL use
+  `samples/gl` draws its triangle this way, and so does Shattered Pixel Dungeon (libGDX 1.14.1,
+  from F-Droid), title screen to the first floor, its `libgdx` and `libgdx-freetype` served as
+  libGDX's own desktop builds ([host builds](design/SIMULATOR_NATIVE_LIBRARIES.md#how-launch-serves-host-builds)).
+  The log says which at the first EGL use
   (`android-simulator: OpenGL ES on the host: llvmpipe …`). Where the host has no EGL (macOS for
   now, a Linux host without Mesa's EGL) or with `ANDROID_SIMULATOR_GL=off`, and for an OpenGL ES 1
   context, the calls answer as a small GPU would (a version string, limits, names, compiled
   shaders and linked programs) and draw nothing: the game's loop, input, audio and lifecycle still
-  work (Shattered Pixel Dungeon plays its title music) on a black screen. `EGL14` from Java still
+  work on a black screen. `EGL14` from Java still
   hands out tokens with no context behind them, and an APK's own native OpenGL ES (the bionic
   route's `libEGL`) finds no display. GL from native code the simulator serves a host build of can render: Rive's Compose
   API draws with the host's EGL and OpenGL ES (Mesa), and `SimulatorShadowEGL14` presents each frame
