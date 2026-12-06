@@ -50,6 +50,16 @@ final class DeviceDisplay {
   /** The hinge turning now ({@link #fold}), or null. */
   private HingeTurn turning;
 
+  /** The display of the running session, which an activity's orientation request turns. */
+  private static volatile DeviceDisplay current;
+
+  /**
+   * The rotation the display had before it turned for an activity locked to the other orientation,
+   * to return to when an unlocked one is on top again; null when the display is as the user left
+   * it.
+   */
+  private Integer rotatedFrom;
+
   DeviceDisplay(Application app, Navigator navigator) {
     this.app = app;
     this.navigator = navigator;
@@ -58,7 +68,44 @@ final class DeviceDisplay {
     if (DisplayGeometry.foldable(preset)) {
       hingeAngle = DisplayGeometry.FOLDABLE_SHUT.equals(preset) ? 0f : 180f;
     }
+    current = this;
+    RequestedOrientation.followResumes(app);
+    // The home screen reports to an Application of its own: back on it, the display turns back.
+    RequestedOrientation.followResumes(navigator.systemApplication());
   }
+
+  /**
+   * [activity] resumed, or asked for an orientation ({@code setRequestedOrientation}): once the
+   * main thread is idle, the display turns to match if it is on top, as a device's window manager
+   * turns it for the top activity's fixed orientation. Posted: a turn that recreates the activity
+   * must not run inside its own lifecycle call.
+   */
+  static void requestedOrientationChanged(Activity activity) {
+    DeviceDisplay display = current;
+    if (display == null || activity == null) return;
+    new android.os.Handler(android.os.Looper.getMainLooper())
+        .post(() -> display.followRequestedOrientation(activity));
+  }
+
+  private void followRequestedOrientation(Activity activity) {
+    Navigator.Entry top = navigator.top();
+    if (top == null || top.activity() != activity || activity.isFinishing()) return;
+    Configuration config = app.getResources().getConfiguration();
+    boolean landscape = config.screenWidthDp > config.screenHeightDp;
+    String turn =
+        OrientationTurn.turnFor(
+            activity.getRequestedOrientation(), landscape, FormFactor.current(), preset, rotatedFrom);
+    if (turn == null) return;
+    if (turn.equals(OrientationTurn.RETURN)) {
+      int back = rotatedFrom;
+      rotatedFrom = null;
+      rotate(back * 90);
+      return;
+    }
+    if (rotatedFrom == null) rotatedFrom = rotation;
+    rotate(turn);
+  }
+
 
   /** The launch's preset by its own name ({@code --device}), or null for none. */
   private static String launchPreset() {
@@ -68,6 +115,8 @@ final class DeviceDisplay {
 
   /** The control-channel commands this class owns, or null when [name] is not one of them. */
   JSONObject command(String name, JSONObject c) throws JSONException {
+    // The user changed the display: an unlocked activity keeps what they chose.
+    if (changesUi(name)) rotatedFrom = null;
     switch (name) {
       case "resize":
         {

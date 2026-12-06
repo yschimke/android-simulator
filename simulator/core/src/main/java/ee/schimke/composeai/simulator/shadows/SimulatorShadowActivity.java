@@ -76,19 +76,31 @@ public class SimulatorShadowActivity extends ShadowActivity {
    * {@code PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY=true} is declared. Android 17 (API 37,
    * targetSdk 37+) removes the opt-out.
    */
+  /**
+   * Whether the app has asked for an orientation; until it does, the manifest's {@code
+   * screenOrientation} is the request, which Robolectric leaves out.
+   */
+  private boolean orientationRequested;
+
   @Implementation
   @Override
   protected void setRequestedOrientation(int requestedOrientation) {
     if (isFixedOrientation(requestedOrientation) && shouldIgnoreOrientationRestriction(realActivity)) {
       return;
     }
+    orientationRequested = true;
     super.setRequestedOrientation(requestedOrientation);
+    ee.schimke.composeai.simulator.RequestedOrientation.changed(realActivity);
   }
 
   @Implementation
   @Override
   protected int getRequestedOrientation() {
     int current = super.getRequestedOrientation();
+    if (!orientationRequested && realActivity.getParent() == null) {
+      android.content.pm.ActivityInfo info = manifestInfo(realActivity);
+      if (info != null) current = info.screenOrientation;
+    }
     if (isFixedOrientation(current) && shouldIgnoreOrientationRestriction(realActivity)) {
       return android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     }
@@ -133,6 +145,15 @@ public class SimulatorShadowActivity extends ShadowActivity {
     int category = activity.getApplicationInfo().category;
     boolean optOut = hasRestrictedResizabilityOptOut(activity);
     return shouldIgnoreOrientation(android.os.Build.VERSION.SDK_INT, targetSdk, swDp, category, optOut);
+  }
+
+  /** [activity]'s manifest entry, or null where the package manager has none. */
+  private static android.content.pm.ActivityInfo manifestInfo(android.app.Activity activity) {
+    try {
+      return activity.getPackageManager().getActivityInfo(activity.getComponentName(), 0);
+    } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException e) {
+      return null;
+    }
   }
 
   private static boolean hasRestrictedResizabilityOptOut(android.app.Activity activity) {
