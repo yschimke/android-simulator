@@ -468,7 +468,7 @@ public final class DisplayListCanvas extends Canvas {
   @Override
   public void drawLine(float startX, float startY, float stopX, float stopY, Paint paint) {
     shape(
-        paint,
+        stroked(paint),
         p -> op("line", startX, startY, stopX, stopY, p),
         c -> c.drawLine(startX, startY, stopX, stopY, paint));
   }
@@ -476,7 +476,7 @@ public final class DisplayListCanvas extends Canvas {
   @Override
   public void drawLines(float[] pts, int offset, int count, Paint paint) {
     shape(
-        paint,
+        stroked(paint),
         p -> {
           for (int i = offset; i + 3 < offset + count; i += 4) {
             op("line", pts[i], pts[i + 1], pts[i + 2], pts[i + 3], p);
@@ -488,6 +488,17 @@ public final class DisplayListCanvas extends Canvas {
   @Override
   public void drawLines(float[] pts, Paint paint) {
     drawLines(pts, 0, pts.length, paint);
+  }
+
+  /**
+   * [paint] as a line draws with it: a line is stroked whatever the paint's style, with its width
+   * and cap, so a fill paint is recorded as a stroke.
+   */
+  private static Paint stroked(Paint paint) {
+    if (paint == null || paint.getStyle() == Paint.Style.STROKE) return paint;
+    Paint stroke = new Paint(paint);
+    stroke.setStyle(Paint.Style.STROKE);
+    return stroke;
   }
 
   @Override

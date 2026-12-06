@@ -96,6 +96,20 @@ public class DisplayListsTest {
   }
 
   @Test
+  public void aLineDrawnWithAFillPaintKeepsItsStroke() throws Exception {
+    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    paint.setColor(0xff1565c0);
+    paint.setStrokeWidth(8);
+    paint.setStrokeCap(Paint.Cap.ROUND);
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.drawLine(10, 10, 90, 90, paint);
+    JSONObject recorded = canvas.ops().getJSONArray(canvas.ops().length() - 1).getJSONObject(5);
+    assertEquals("stroke", recorded.getString("s"));
+    assertEquals(8, recorded.getInt("w"));
+    assertEquals("round", recorded.getString("cap"));
+  }
+
+  @Test
   public void aDisplaysImagesAreSentOnce() throws Exception {
     Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
     ImageView image = new ImageView(activity);
