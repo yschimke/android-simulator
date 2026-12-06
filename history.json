@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "3357155773232d2849265485c1bf5fdbb822fc57",
+    "generatedFrom": "b946eb25e41290bca7c115ad2c894c814604350c",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -94,6 +94,13 @@
             "path": "renders/simulator-controls-previews/HealthServicesDefaultNativePanelPreview_Health_Services_default-2837840e.png",
             "versions": [
                 {
+                    "blob": "aa1dba117e0c76622289caecb3fbb11029722407",
+                    "commit": "b946eb25e41290bca7c115ad2c894c814604350c",
+                    "date": "2026-12-06T10:53:56Z",
+                    "sourceSha": "0f93affb",
+                    "commits": 1
+                },
+                {
                     "blob": "a30548cf52147de35c642a818e73815154720a8e",
                     "commit": "08b664c3293e6be11fc863cd4296915e14b15507",
                     "date": "2026-12-03T09:05:24Z",
@@ -108,13 +115,20 @@
                     "commits": 1
                 }
             ],
-            "observations": 2,
+            "observations": 3,
             "unstable": false,
             "flapCount": 0
         },
         "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.NativePanelPreviewsKt.HealthServicesOwnPanelPreview_Health Services, the plugin's own": {
             "path": "renders/simulator-controls-previews/HealthServicesOwnPanelPreview_Health_Services_the_plugin_s_own-3d11e010.png",
             "versions": [
+                {
+                    "blob": "b0e156cd59973a05b92bab325b9d951f0a42c415",
+                    "commit": "b946eb25e41290bca7c115ad2c894c814604350c",
+                    "date": "2026-12-06T10:53:56Z",
+                    "sourceSha": "0f93affb",
+                    "commits": 1
+                },
                 {
                     "blob": "fdd727186f7123e5b5001f3d7836ff6a64eb07d9",
                     "commit": "08b664c3293e6be11fc863cd4296915e14b15507",
@@ -130,13 +144,20 @@
                     "commits": 1
                 }
             ],
-            "observations": 2,
+            "observations": 3,
             "unstable": false,
             "flapCount": 0
         },
         "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.NativePanelPreviewsKt.PlayUpdatesDefaultNativePanelPreview_Play updates, default": {
             "path": "renders/simulator-controls-previews/PlayUpdatesDefaultNativePanelPreview_Play_updates_default-08b93b64.png",
             "versions": [
+                {
+                    "blob": "ba32403132e12b6044f2661dd3a14affdabfe281",
+                    "commit": "b946eb25e41290bca7c115ad2c894c814604350c",
+                    "date": "2026-12-06T10:53:56Z",
+                    "sourceSha": "0f93affb",
+                    "commits": 1
+                },
                 {
                     "blob": "c31d6349c47ba7d452efc7f2732104a244a64098",
                     "commit": "08b664c3293e6be11fc863cd4296915e14b15507",
@@ -152,7 +173,7 @@
                     "commits": 1
                 }
             ],
-            "observations": 2,
+            "observations": 3,
             "unstable": false,
             "flapCount": 0
         },
