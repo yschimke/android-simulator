@@ -248,6 +248,8 @@ public final class DevicePeers {
 
   /** [pkg]'s uid, as [app]'s package manager knows the device's apps; its own when unknown. */
   static int uidOf(Application app, String pkg) {
+    // The world's calls back into the app are system_server's.
+    if (WorldServices.SYSTEM.equals(pkg)) return android.os.Process.SYSTEM_UID;
     try {
       // One of an app's processes (`<package>:remote`) has the app's uid.
       return app.getPackageManager().getPackageUid(AppProcesses.packageOf(pkg), 0);

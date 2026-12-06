@@ -18,6 +18,9 @@ from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools).
 - Commit subjects and PR titles use Conventional Commits; PRs are squash-merged and release-please
   reads the title.
 - Run `./gradlew ktfmtFormat` before committing Kotlin changes; CI runs `ktfmtCheckAll`.
+- The command table in `docs/SIMULATOR.md` and `clients/python/android_simulator/commands.py` are
+  generated from `docs/schema/android-simulator-control.schema.json`: edit the schema, then run
+  `python3 scripts/control_protocol.py`. The Python client's tests fail on a stale copy.
 - Immediately before every push, fetch `origin main` and confirm the branch or PR has not merged.
 - Open or update a PR automatically after a completed coding change. Merge only when explicitly
   requested.

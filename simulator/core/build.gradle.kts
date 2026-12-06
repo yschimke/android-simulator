@@ -108,6 +108,8 @@ tasks.withType<Test>().configureEach {
   jvmArgs(
     "--add-opens=java.base/java.net=ALL-UNNAMED",
     "--add-opens=java.base/java.io=ALL-UNNAMED",
+    // PathIterator's buffer (DisplayListsTest), as the simulator JVM opens it (SimulatorJvm).
+    "--add-opens=java.base/java.nio=ALL-UNNAMED",
   )
 }
 
@@ -157,6 +159,9 @@ testing {
           runtimeOnly("org.lwjgl:lwjgl:$lwjgl:natives-$natives")
           runtimeOnly("org.lwjgl:lwjgl-opengles:$lwjgl:natives-$natives")
         }
+        // WorldServicesTest: the CLI's hub and the device's world, in the test's own JVM.
+        implementation(project(":simulator-launch"))
+        implementation(project(":simulator-world"))
       }
       targets.all { testTask.configure { systemProperty("robolectric.logging", "stderr") } }
     }

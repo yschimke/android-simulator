@@ -455,6 +455,14 @@ public final class Session {
         });
     // On the bus as its process: the package, or `<package>:remote` for another of its processes.
     DeviceBus.start(AppProcesses.busAddress(), app.getPackageName());
+    // The device's world, when it has one: the system services it serves, in ServiceManager.
+    if (WorldServices.enabled()) {
+      try {
+        System.err.println("world: serving " + WorldServices.install());
+      } catch (Exception e) {
+        System.err.println("world: not installed: " + e);
+      }
+    }
     // What this app set while starting goes out now, and the apps already there answer.
     DeviceClipboard.joined();
     DeviceSettings.joined();
@@ -1099,6 +1107,24 @@ public final class Session {
         return navigator.finishTop(displays.target(c));
       case "screenshot":
         return screenshot(c);
+      case "displayList":
+        {
+          // The frame as drawing operations (displaylist/1) rather than pixels; images are sent
+          // once per display until a frame asks for a reset.
+          JSONObject frame =
+              DisplayLists.recordDisplay(displays.target(c), c.optBoolean("reset", false));
+          if (c.has("path")) {
+            File file = outputFile(c);
+            file.getAbsoluteFile().getParentFile().mkdirs();
+            java.nio.file.Files.writeString(file.toPath(), frame.toString());
+            return new Protocol.Json()
+                .put("path", file.getPath())
+                .put("ops", frame.getJSONArray("ops").length())
+                .put("rasters", frame.getInt("rasters"))
+                .object();
+          }
+          return frame;
+        }
       case "launch":
         {
           checkPackage(c);
