@@ -148,6 +148,9 @@ class EmulatorExtendedServicesTest {
               if "passthroughOpacity" in msg:
                   state["passthroughOpacity"] = float(msg["passthroughOpacity"])
               result["passthroughOpacity"] = state["passthroughOpacity"]
+              result["yaw"] = 0.0
+              result["pitch"] = 0.0
+              result["head"] = {"x": 0.0, "y": 0.0, "z": 1.5}
           elif cmd == "screenshot":
               result["png"] = "$tinyPngB64"
           elif cmd == "snapshotData":
@@ -309,12 +312,33 @@ class EmulatorExtendedServicesTest {
 
         val telephonyCmds =
           commands().filter { it["cmd"]?.jsonPrimitive?.contentOrNull == "telephony" }
-        assertTrue(
-          telephonyCmds.any { it["phoneNumber"]?.jsonPrimitive?.contentOrNull == "+1-555-0199" },
+        assertEquals(
+          1,
+          telephonyCmds.count { it["phoneNumber"]?.jsonPrimitive?.contentOrNull == "+1-555-0199" },
           telephonyCmds.toString(),
         )
         val states = telephonyCmds.mapNotNull { it["callState"]?.jsonPrimitive?.contentOrNull }
         assertEquals(listOf("RINGING", "OFFHOOK", "OFFHOOK", "OFFHOOK", "IDLE"), states)
+
+        // Rebooting the simulator replays the configured phone number into the new runtime.
+        device.reboot()
+        val deadline = System.currentTimeMillis() + 3_000
+        while (
+          System.currentTimeMillis() < deadline &&
+            commands().count {
+              it["cmd"]?.jsonPrimitive?.contentOrNull == "telephony" &&
+                it["phoneNumber"]?.jsonPrimitive?.contentOrNull == "+1-555-0199"
+            } < 2
+        ) {
+          Thread.sleep(25)
+        }
+        assertEquals(
+          2,
+          commands().count {
+            it["cmd"]?.jsonPrimitive?.contentOrNull == "telephony" &&
+              it["phoneNumber"]?.jsonPrimitive?.contentOrNull == "+1-555-0199"
+          },
+        )
 
         // Virtual scene camera rotation/velocity are XR-only and report UNIMPLEMENTED on PHONE.
         val rotErr =
@@ -455,13 +479,29 @@ class EmulatorExtendedServicesTest {
         assertEquals("0", cameras.getCameras(0).id)
 
         stub.rotateVirtualSceneCamera(RotationRadian.newBuilder().setX(0.05f).setY(0.1f).build())
-        stub.setVirtualSceneCameraVelocity(Velocity.newBuilder().setZ(0.5f).build())
+        val beforeVelCount =
+          commands().count { it["cmd"]?.jsonPrimitive?.contentOrNull == "xr" && it["head"] != null }
+        stub.setVirtualSceneCameraVelocity(Velocity.newBuilder().setZ(1.0f).build())
+        Thread.sleep(180)
+        stub.setVirtualSceneCameraVelocity(Velocity.getDefaultInstance())
 
         val xrCommands = commands().filter { it["cmd"]?.jsonPrimitive?.contentOrNull == "xr" }
         assertTrue(
           xrCommands.any { it["passthroughOpacity"]?.jsonPrimitive?.doubleOrNull == 0.75 },
           xrCommands.toString(),
         )
+        // First rotation after runtime sync must keep z=1.5 (not teleport to 0).
+        val headUpdates = xrCommands.filter { it["head"] != null && it["action"] == null }
+        assertEquals(
+          1.5,
+          headUpdates.first()["head"]?.jsonObject?.get("z")?.jsonPrimitive?.doubleOrNull,
+        )
+        // Continuous velocity integration produced multiple advancing Z updates.
+        val velUpdates = xrCommands.filter { it["head"] != null }.drop(beforeVelCount)
+        assertTrue(velUpdates.size >= 2, "expected >=2 velocity ticks, got ${velUpdates.size}")
+        val lastZ = velUpdates.last()["head"]?.jsonObject?.get("z")?.jsonPrimitive?.doubleOrNull!!
+        assertTrue(lastZ > 1.55, "expected Z to advance past 1.55m, was $lastZ")
+
         val resetCmd = xrCommands.firstOrNull {
           it["action"]?.jsonPrimitive?.contentOrNull == "reset"
         }
@@ -469,6 +509,7 @@ class EmulatorExtendedServicesTest {
         val resetHead = resetCmd["head"]?.jsonObject
         assertNotNull(resetHead, resetCmd.toString())
         assertEquals(0.0, resetHead["x"]?.jsonPrimitive?.doubleOrNull)
+        assertEquals(1.5, resetHead["z"]?.jsonPrimitive?.doubleOrNull)
         assertEquals(0.0, resetHead["yaw"]?.jsonPrimitive?.doubleOrNull)
         assertEquals(0.0, resetHead["pitch"]?.jsonPrimitive?.doubleOrNull)
         val touches = commands().filter { it["cmd"]?.jsonPrimitive?.contentOrNull == "touch" }

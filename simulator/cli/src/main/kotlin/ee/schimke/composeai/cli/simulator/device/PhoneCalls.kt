@@ -29,16 +29,29 @@ internal class PhoneCalls(private val device: VirtualDevice) {
   var phoneNumber: String = "1555521${device.config.consolePort}"
     private set
 
+  @Volatile
+  var hasConfiguredPhoneNumber: Boolean = false
+    private set
+
   private val calls = LinkedHashMap<String, State>()
 
   fun setPhoneNumber(raw: String): Outcome {
     val number = normalize(raw) ?: return Outcome.BAD_NUMBER
     phoneNumber = number
+    hasConfiguredPhoneNumber = true
     runCatching {
       device.simulator().request("telephony", "phoneNumber" to JsonPrimitive(number))
     }
       .onFailure { device.log("telephony phoneNumber update failed: ${it.message}") }
     return Outcome.OK
+  }
+
+  /** Reapplies the configured phone number to a freshly booted replacement simulator JVM. */
+  fun syncTo(simulator: SimulatorLink) {
+    if (!hasConfiguredPhoneNumber) return
+    val number = phoneNumber
+    runCatching { simulator.request("telephony", "phoneNumber" to JsonPrimitive(number)) }
+      .onFailure { device.log("telephony phoneNumber sync failed: ${it.message}") }
   }
 
   fun initCall(raw: String): Outcome {

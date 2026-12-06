@@ -171,12 +171,17 @@ internal class EmulatorGrpc(
   private var xrHeadPitchDeg = 0f
   private var xrHeadX = 0f
   private var xrHeadY = 0f
-  private var xrHeadZ = 0f
-
-  private val virtualCameraLock = Any()
-  private var virtualCameraYawRad = 0f
-  private var virtualCameraPitchRad = 0f
-  private var virtualCameraVelocity = Triple(0f, 0f, 0f)
+  private var xrHeadZ = DEFAULT_XR_HEAD_Z
+  private var xrDefaultHeadZ = DEFAULT_XR_HEAD_Z
+  private var xrPoseSyncedLink: SimulatorLink? = null
+  private var xrLinearVelX = 0f
+  private var xrLinearVelY = 0f
+  private var xrLinearVelZ = 0f
+  private var xrAngularVelX = 0f
+  private var xrAngularVelY = 0f
+  private var xrAngularVelZ = 0f
+  private var xrVelocityThread: Thread? = null
+  @Volatile private var closed = false
 
   private val server: Server =
     IdentityEncoding.install(NettyServerBuilder.forAddress(InetSocketAddress("127.0.0.1", port)))
@@ -195,8 +200,23 @@ internal class EmulatorGrpc(
   }
 
   override fun close() {
+    closed = true
+    stopXrVelocity()
     stopHostMicrophone(notifySimulator = false)
     server.shutdownNow()
+  }
+
+  private fun stopXrVelocity() {
+    synchronized(xrLock) {
+      xrLinearVelX = 0f
+      xrLinearVelY = 0f
+      xrLinearVelZ = 0f
+      xrAngularVelX = 0f
+      xrAngularVelY = 0f
+      xrAngularVelZ = 0f
+      xrVelocityThread?.interrupt()
+      xrVelocityThread = null
+    }
   }
 
   /** Called when an external transport (e.g. `adb emu fold`) changes the device's posture. */
@@ -926,10 +946,6 @@ internal class EmulatorGrpc(
             "virtual scene camera rotation is only supported on XR form factors",
           )
         }
-        synchronized(virtualCameraLock) {
-          virtualCameraPitchRad += request.x
-          virtualCameraYawRad += request.y
-        }
         xrHeadRotation(request)
         Empty.getDefaultInstance()
       }
@@ -947,97 +963,173 @@ internal class EmulatorGrpc(
             "virtual scene camera velocity is only supported on XR form factors",
           )
         }
-        synchronized(virtualCameraLock) {
-          virtualCameraVelocity = Triple(request.x, request.y, request.z)
-        }
         xrHeadVelocity(request)
         Empty.getDefaultInstance()
       }
 
+    private fun syncXrHeadPoseLocked(sim: SimulatorLink) {
+      if (xrPoseSyncedLink === sim) return
+      val reply = runCatching { sim.request("xr", "settleMs" to JsonPrimitive(0)) }.getOrNull()
+      val head = reply?.get("head") as? JsonObject
+      xrHeadX = head?.get("x")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+      xrHeadY = head?.get("y")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+      xrHeadZ = head?.get("z")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: DEFAULT_XR_HEAD_Z
+      xrDefaultHeadZ = xrHeadZ
+      xrHeadYawDeg = reply?.get("yaw")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+      xrHeadPitchDeg = reply?.get("pitch")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+      xrPoseSyncedLink = sim
+    }
+
     private fun xrCommand(command: XrCommand) {
       if (command.action == XrCommand.Action.RECENTER) {
+        val sim = device.simulator()
+        val resetZ: Float
         synchronized(xrLock) {
+          syncXrHeadPoseLocked(sim)
+          xrLinearVelX = 0f
+          xrLinearVelY = 0f
+          xrLinearVelZ = 0f
+          xrAngularVelX = 0f
+          xrAngularVelY = 0f
+          xrAngularVelZ = 0f
+          xrVelocityThread?.interrupt()
+          xrVelocityThread = null
           xrHeadYawDeg = 0f
           xrHeadPitchDeg = 0f
           xrHeadX = 0f
           xrHeadY = 0f
-          xrHeadZ = 0f
+          xrHeadZ = xrDefaultHeadZ
+          resetZ = xrHeadZ
         }
         val head = buildJsonObject {
           put("x", 0.0)
           put("y", 0.0)
-          put("z", 0.0)
+          put("z", resetZ.toDouble())
           put("yaw", 0.0)
           put("pitch", 0.0)
         }
-        device
-          .simulator()
-          .request(
-            "xr",
-            "action" to JsonPrimitive("reset"),
-            "head" to head,
-          )
+        sim.request("xr", "action" to JsonPrimitive("reset"), "head" to head)
       }
     }
 
     private fun xrHeadRotation(delta: RotationRadian) {
-      val (yaw, pitch, x, y, z) =
+      val sim = device.simulator()
+      val pose =
         synchronized(xrLock) {
+          syncXrHeadPoseLocked(sim)
           xrHeadPitchDeg =
             (xrHeadPitchDeg + Math.toDegrees(delta.x.toDouble()).toFloat()).coerceIn(-60f, 60f)
           xrHeadYawDeg =
             (xrHeadYawDeg + Math.toDegrees(delta.y.toDouble()).toFloat()).coerceIn(-180f, 180f)
-          FloatArray(5).also {
-            it[0] = xrHeadYawDeg
-            it[1] = xrHeadPitchDeg
-            it[2] = xrHeadX
-            it[3] = xrHeadY
-            it[4] = xrHeadZ
-          }
+          floatArrayOf(xrHeadYawDeg, xrHeadPitchDeg, xrHeadX, xrHeadY, xrHeadZ)
         }
-      sendXrHeadPose(yaw, pitch, x, y, z)
+      sendXrHeadPose(sim, pose[0], pose[1], pose[2], pose[3], pose[4])
     }
 
     private fun xrHeadMovement(delta: Translation) {
-      val (yaw, pitch, x, y, z) =
+      val sim = device.simulator()
+      val pose =
         synchronized(xrLock) {
+          syncXrHeadPoseLocked(sim)
           xrHeadX += delta.deltaX
           xrHeadY += delta.deltaY
           xrHeadZ += delta.deltaZ
-          FloatArray(5).also {
-            it[0] = xrHeadYawDeg
-            it[1] = xrHeadPitchDeg
-            it[2] = xrHeadX
-            it[3] = xrHeadY
-            it[4] = xrHeadZ
-          }
+          floatArrayOf(xrHeadYawDeg, xrHeadPitchDeg, xrHeadX, xrHeadY, xrHeadZ)
         }
-      sendXrHeadPose(yaw, pitch, x, y, z)
+      sendXrHeadPose(sim, pose[0], pose[1], pose[2], pose[3], pose[4])
     }
 
     private fun xrHeadAngularVelocity(velocity: AngularVelocity) {
-      if (velocity.omegaX == 0f && velocity.omegaY == 0f && velocity.omegaZ == 0f) return
-      xrHeadRotation(
-        RotationRadian.newBuilder()
-          .setX(velocity.omegaX * XR_VELOCITY_STEP_SEC)
-          .setY(velocity.omegaY * XR_VELOCITY_STEP_SEC)
-          .setZ(velocity.omegaZ * XR_VELOCITY_STEP_SEC)
-          .build(),
-      )
+      synchronized(xrLock) {
+        xrAngularVelX = velocity.omegaX
+        xrAngularVelY = velocity.omegaY
+        xrAngularVelZ = velocity.omegaZ
+        updateXrVelocityLoopLocked()
+      }
     }
 
     private fun xrHeadVelocity(velocity: Velocity) {
-      if (velocity.x == 0f && velocity.y == 0f && velocity.z == 0f) return
-      xrHeadMovement(
-        Translation.newBuilder()
-          .setDeltaX(velocity.x * XR_VELOCITY_STEP_SEC)
-          .setDeltaY(velocity.y * XR_VELOCITY_STEP_SEC)
-          .setDeltaZ(velocity.z * XR_VELOCITY_STEP_SEC)
-          .build(),
-      )
+      synchronized(xrLock) {
+        xrLinearVelX = velocity.x
+        xrLinearVelY = velocity.y
+        xrLinearVelZ = velocity.z
+        updateXrVelocityLoopLocked()
+      }
     }
 
-    private fun sendXrHeadPose(yaw: Float, pitch: Float, x: Float, y: Float, z: Float) {
+    private fun updateXrVelocityLoopLocked() {
+      val active =
+        xrLinearVelX != 0f ||
+          xrLinearVelY != 0f ||
+          xrLinearVelZ != 0f ||
+          xrAngularVelX != 0f ||
+          xrAngularVelY != 0f ||
+          xrAngularVelZ != 0f
+      if (!active) {
+        xrVelocityThread?.interrupt()
+        xrVelocityThread = null
+        return
+      }
+      if (xrVelocityThread?.isAlive == true) return
+      val thread =
+        Thread(
+            {
+              var lastNanos = System.nanoTime()
+              while (!closed && !device.exit.isDone && !Thread.currentThread().isInterrupted) {
+                try {
+                  Thread.sleep(XR_VELOCITY_TICK_MS)
+                } catch (_: InterruptedException) {
+                  break
+                }
+                val now = System.nanoTime()
+                val dt = ((now - lastNanos) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.25f)
+                lastNanos = now
+                val sim = runCatching { device.simulator(timeoutMs = 1_000) }.getOrNull() ?: break
+                val pose =
+                  synchronized(xrLock) {
+                    val running =
+                      xrLinearVelX != 0f ||
+                        xrLinearVelY != 0f ||
+                        xrLinearVelZ != 0f ||
+                        xrAngularVelX != 0f ||
+                        xrAngularVelY != 0f ||
+                        xrAngularVelZ != 0f
+                    if (!running) {
+                      if (xrVelocityThread === Thread.currentThread()) xrVelocityThread = null
+                      return@Thread
+                    }
+                    syncXrHeadPoseLocked(sim)
+                    xrHeadX += xrLinearVelX * dt
+                    xrHeadY += xrLinearVelY * dt
+                    xrHeadZ += xrLinearVelZ * dt
+                    xrHeadPitchDeg =
+                      (xrHeadPitchDeg + Math.toDegrees((xrAngularVelX * dt).toDouble()).toFloat())
+                        .coerceIn(-60f, 60f)
+                    xrHeadYawDeg =
+                      (xrHeadYawDeg + Math.toDegrees((xrAngularVelY * dt).toDouble()).toFloat())
+                        .coerceIn(-180f, 180f)
+                    floatArrayOf(xrHeadYawDeg, xrHeadPitchDeg, xrHeadX, xrHeadY, xrHeadZ)
+                  }
+                runCatching { sendXrHeadPose(sim, pose[0], pose[1], pose[2], pose[3], pose[4]) }
+              }
+            },
+            "grpc-xr-velocity",
+          )
+          .apply {
+            isDaemon = true
+            start()
+          }
+      xrVelocityThread = thread
+    }
+
+    private fun sendXrHeadPose(
+      sim: SimulatorLink,
+      yaw: Float,
+      pitch: Float,
+      x: Float,
+      y: Float,
+      z: Float,
+    ) {
       val head = buildJsonObject {
         put("x", x.toDouble())
         put("y", y.toDouble())
@@ -1045,14 +1137,12 @@ internal class EmulatorGrpc(
         put("yaw", yaw.toDouble())
         put("pitch", pitch.toDouble())
       }
-      device
-        .simulator()
-        .request(
-          "xr",
-          "yaw" to JsonPrimitive(yaw.toDouble()),
-          "pitch" to JsonPrimitive(pitch.toDouble()),
-          "head" to head,
-        )
+      sim.request(
+        "xr",
+        "yaw" to JsonPrimitive(yaw.toDouble()),
+        "pitch" to JsonPrimitive(pitch.toDouble()),
+        "head" to head,
+      )
     }
 
     private fun readSensor(target: SensorValue.SensorType): SensorValue {
@@ -2308,7 +2398,8 @@ internal class EmulatorGrpc(
     internal const val LONG_PRESS_MS = 500L
     internal const val TOUCHPAD_MAX_X = 1541
     internal const val TOUCHPAD_MAX_Y = 296
-    private const val XR_VELOCITY_STEP_SEC = 0.1f
+    private const val DEFAULT_XR_HEAD_Z = 1.5f
+    private const val XR_VELOCITY_TICK_MS = 50L
 
     private val AUTHORIZATION: Metadata.Key<String> =
       Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER)
