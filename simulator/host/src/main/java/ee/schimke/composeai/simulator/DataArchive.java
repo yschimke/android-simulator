@@ -18,7 +18,13 @@ import java.util.zip.ZipOutputStream;
 final class DataArchive {
   private DataArchive() {}
 
-  /** The files under {@code dir}, zipped. */
+  /**
+   * The most a zip may hold, as {@code AppDataArchive.MAX_BYTES}: its base64 must fit the
+   * launcher's 16 MiB control line with room to spare, or the launcher drops the simulator.
+   */
+  static final int MAX_BYTES = 10 * 1024 * 1024;
+
+  /** The files under {@code dir}, zipped; refused past {@link #MAX_BYTES}. */
   static byte[] zip(File dir) throws IOException {
     Path root = dir.toPath();
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -29,6 +35,10 @@ final class DataArchive {
         zip.putNextEntry(new ZipEntry(root.relativize(file).toString().replace(File.separatorChar, '/')));
         Files.copy(file, zip);
         zip.closeEntry();
+        if (bytes.size() > MAX_BYTES) {
+          throw new IOException(
+              "the app's data is over " + (MAX_BYTES / 1024 / 1024) + " MB, more than moves");
+        }
       }
     }
     return bytes.toByteArray();
