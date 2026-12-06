@@ -580,7 +580,12 @@ object HostNativesProvision {
   }
 
   /** What a launch adds for an APK: library directories, and the libraries' system properties. */
-  data class Resolution(val dirs: List<File>, val properties: Map<String, String>) {
+  data class Resolution(
+    val dirs: List<File>,
+    val properties: Map<String, String>,
+    /** The file names (`libgdx.so`) of the APK's libraries a host build stands in for. */
+    val served: Set<String> = emptySet(),
+  ) {
     companion object {
       val NONE = Resolution(emptyList(), emptyMap())
     }
@@ -618,14 +623,16 @@ object HostNativesProvision {
     val index = loadIndex(root, fetcher, env, noNetwork, log) ?: return Resolution.NONE
     val dirs = mutableListOf<File>()
     val properties = linkedMapOf<String, String>()
+    val served = linkedSetOf<String>()
     for (choice in plan(natives, sdk, index, platform, log)) {
       val dir = ensureFile(root, choice, platform, fetcher, noNetwork, log) ?: continue
+      served += "lib${choice.loadName}.so"
       if (dir !in dirs) dirs += dir
       for ((key, value) in choice.library.properties) {
         properties[key] = value.replace("{dir}", dir.absolutePath)
       }
     }
-    return Resolution(dirs, properties)
+    return Resolution(dirs, properties, served)
   }
 
   /**

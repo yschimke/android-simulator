@@ -274,6 +274,11 @@ over every `classes*.dex`, with three repairs of its own:
   followed back through its moves and phis to its one `new`, the call is pointed at a forwarding
   constructor synthesised on the class, and an instance that might be anything else is left as
   it is. An R8-shrunk Compose app has hundreds of these (the system apps' clock, 704 sites).
+  R8 also leaves the call naming the class whose constructor it dropped (`new-instance Lq;`
+  then `invoke-direct Lq;-><init>()V`, with no such constructor on `q`): ART resolves it up the
+  chain, a JVM throws `NoSuchMethodError`. The call is resolved as ART does, to the nearest
+  ancestor that declares the constructor, and bridged the same way (Antimine's libGDX classes,
+  which R8 merged into `androidx.appcompat.widget.q`);
 
 Then an ASM pass makes the output acceptable to a *verifying* JVM:
 
@@ -837,7 +842,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `info` | `display`? | package, version, SDK, form factor, qualifiers, `round`, display size, `display` (as below), top activity; with `--launcher`, `surface` (`app`, `home`, `drawer`, `picker`). With `display`, `width`, `height`, `density` and `activity` are that display's |
 | `ping` | | uptime |
 | `zoom` | `value`? (`in`, `out`, `actual`, `fit`, `"75%"` or `0.75`) | the window's [zoom](#running-an-apk-in-the-robolectric-simulator); returns `scale`, the device and shown sizes, where the display is on screen (`screenX`, `screenY`) and `alwaysOnTop`. Errors with `--headless` |
-| `wait` | `ms` (or `settleMs`), `until`?, `quietMs`?, `display`? | lets the app run; with `"until":"still"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled once per quiet period (two equal frames prove it), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
+| `wait` | `ms` (or `settleMs`), `until`?, `quietMs`?, `display`? | lets the app run; with `"until":"still"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled at once and then once per quiet period (two equal frames prove it, so a screen already at rest answers after one quiet period), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
@@ -5751,8 +5756,15 @@ each pull request; locally, `compose-render render --module :simulator-controls-
 - **APK-bundled:** a plugin and its `META-INF/services/…` descriptor packaged in a debug or
   `androidTest` APK are discovered automatically without `--plugin`.
 - **Introspection:** send `{"cmd":"plugins"}` on the control channel to list all active plugins,
-  their `order`, their `commands`, and each command's `usage` where the plugin gives one
-  (`commandUsage`); `{"cmd":"controls"}` lists their control panels.
+  their `order`, their `commands`, each command's `usage` where the plugin gives one
+  (`commandUsage`), and `startupMs`, what its start-up hooks (`onBeforeProviders`,
+  `onBeforeApplicationCreate`, `onSessionStart`) took, with the plugins' total beside the list;
+  `{"cmd":"controls"}` lists their control panels.
+- **UI settles:** a command waits out the UI settle only when the plugin that handles it says it
+  `changesUi` (by name, or by name and payload with `changesUi(name, payload)`, as Firebase does:
+  its reads answer at once, every other action settles); no other plugin is asked. The simulator's
+  own reads (`info`, `hierarchy`, `screenshot`, a bare `permissions`) answer at once; any command
+  not known to be a read settles.
 - **Over MCP:** `simulator_command`'s schema enumerates the built-in commands and the bundled
   plugins', but its `cmd` also takes any other name, so a plugin's command is sent like any other,
   with its arguments beside `cmd`. `plugins` is how an agent finds them, and an `unknown command`
@@ -5806,7 +5818,10 @@ What does not, or not yet:
   `lib/x86_64` libraries, unrebuilt (since #286, #287 and #290). Their bionic imports bind to
   stand-ins the distribution ships in `lib-bionic/`, and packed relocations are unpacked at
   launch. `ANDROID_SIMULATOR_BIONIC=off` turns this off; a directory of stand-ins
-  (`host-natives/bionic/build.sh <dir>`) takes it for any APK with x86_64 libraries. How it works and what it covers:
+  (`host-natives/bionic/build.sh <dir>`) takes it for any APK with x86_64 libraries. Any other
+  APK's x86_64 libraries that no host build serves take the route too, loaded alongside the host
+  builds (an app's own C, such as Freebloks' `libktx` or Antimine's `libsgtatham`). How it works
+  and what it covers:
   [`design/SIMULATOR_BIONIC.md`](design/SIMULATOR_BIONIC.md).
 - **Google Play services, DRM** — Play services is reported installed but does not run
   ([above](#google-play-services)): its common clients (sign-in, Block Store, Restore Credentials,
@@ -5823,12 +5838,15 @@ What does not, or not yet:
   Ubuntu), each surface a pbuffer at its size, and `GLES20` and `GLES30` calls go to it through
   LWJGL. Each `eglSwapBuffers`, paced at 60 frames a second, reads the frame back into the window:
   the `SurfaceView`'s surface, under the window through its hole, or a `TextureView`'s.
-  `samples/gl` draws its triangle this way. The log says which at the first EGL use
+  `samples/gl` draws its triangle this way, and so does Shattered Pixel Dungeon (libGDX 1.14.1,
+  from F-Droid), title screen to the first floor, its `libgdx` and `libgdx-freetype` served as
+  libGDX's own desktop builds ([host builds](design/SIMULATOR_NATIVE_LIBRARIES.md#how-launch-serves-host-builds)).
+  The log says which at the first EGL use
   (`android-simulator: OpenGL ES on the host: llvmpipe …`). Where the host has no EGL (macOS for
   now, a Linux host without Mesa's EGL) or with `ANDROID_SIMULATOR_GL=off`, and for an OpenGL ES 1
   context, the calls answer as a small GPU would (a version string, limits, names, compiled
   shaders and linked programs) and draw nothing: the game's loop, input, audio and lifecycle still
-  work (Shattered Pixel Dungeon plays its title music) on a black screen. `EGL14` from Java still
+  work on a black screen. `EGL14` from Java still
   hands out tokens with no context behind them, and an APK's own native OpenGL ES (the bionic
   route's `libEGL`) finds no display. GL from native code the simulator serves a host build of can render: Rive's Compose
   API draws with the host's EGL and OpenGL ES (Mesa), and `SimulatorShadowEGL14` presents each frame

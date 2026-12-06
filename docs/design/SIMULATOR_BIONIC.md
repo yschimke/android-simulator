@@ -1,6 +1,7 @@
 # An APK's own native libraries on a glibc host
 
-**Status:** on by default for React Native APKs on Linux x86_64. LNReader v2.1.4's release APK runs in the simulator on its own x86_64
+**Status:** on by default on Linux x86_64: for every library of a React Native APK, and for an
+APK's libraries that no host build serves. LNReader v2.1.4's release APK runs in the simulator on its own x86_64
 libraries: React Native 0.86, Hermes, Expo, Nitro, MMKV, op-sqlite and Reanimated, 30
 libraries in all. Nothing is rebuilt. It draws its welcome screen and opens the library, which
 runs a SQLite query. Its navigation and settings work too. The host-natives React Native
@@ -100,9 +101,17 @@ once its imports resolve. In LNReader's 30 libraries:
 android-simulator app.apk
 ```
 
-The readied libraries are cached under `~/.cache/composeai/host-natives/bionic/`. The route
-replaces host builds for that launch. It does nothing on another host, for an APK without
-x86_64 libraries, or with `-Djava.library.path` given.
+The readied libraries are cached under `~/.cache/composeai/host-natives/bionic/`. For a React
+Native APK, or with a directory in `ANDROID_SIMULATOR_BIONIC`, the route replaces host builds for
+that launch.
+
+Any other APK takes it for the libraries no host build serves. The x86_64 libraries left after
+`host-natives/index.json` has matched are readied the same way and loaded alongside the host
+builds, so an app's own C or C++ loads as its Android build. Freebloks draws its board from Java,
+and its texture library `libktx` loads on the route. Antimine's libGDX is a host build, and its
+`libsgtatham` takes the route. `ANDROID_SIMULATOR_BIONIC=off` turns this off too.
+
+The route does nothing on another host, for an APK without x86_64 libraries, or with `-Djava.library.path` given.
 
 The distribution builds the stand-ins with `-Pandroid-simulator.bionic=true`
 (`:simulator-cli:stageBionic`, which runs `build.sh` and needs clang). The release and CI builds
