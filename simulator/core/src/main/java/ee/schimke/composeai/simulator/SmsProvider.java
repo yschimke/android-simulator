@@ -188,13 +188,15 @@ public final class SmsProvider extends ContentProvider {
     if (target == null) {
       return new MatrixCursor(projection != null ? projection : new String[] {"_id"});
     }
-    String where = and(and(selection, target.where()), idClause(target));
+    boolean isCombined = combined(uri);
+    String otpExclusion = otpExclusionClause(target.table(), isCombined);
+    String where = and(and(and(selection, target.where()), idClause(target)), otpExclusion);
     for (int attempt = 0; ; attempt++) {
       try {
         String source =
             target.table().equals("threads")
                 ? conversations()
-                : combined(uri) ? messages() : target.table();
+                : isCombined ? messages() : target.table();
         String[] columns = projection != null ? projection : columns(source).toArray(new String[0]);
         Cursor cursor = db.query(source, columns, where, selectionArgs, null, null, sortOrder);
         cursor.getCount();
@@ -203,6 +205,45 @@ public final class SmsProvider extends ContentProvider {
         if (attempt >= 64 || !addMissingColumn(target.table(), e)) throw e;
       }
     }
+  }
+
+  /**
+   * Android 17 (API 37+): hides OTP inbox messages younger than 3 hours from apps that are not the
+   * default SMS app.
+   */
+  private String otpExclusionClause(String table, boolean isCombined) {
+    if (android.os.Build.VERSION.SDK_INT < 37) return null;
+    if (!"sms".equals(table) && !isCombined) return null;
+    Context context = getContext();
+    if (context == null) return null;
+    String own = context.getPackageName();
+    if (own != null && own.equals(Telephony.Sms.getDefaultSmsPackage(context))) return null;
+    int targetSdk =
+        context.getApplicationContext() instanceof android.app.Application
+            ? Permissions.targetSdk((android.app.Application) context.getApplicationContext())
+            : context.getApplicationInfo().targetSdkVersion;
+    long cutoff = SimulatorClock.nowMillis() - SmsMessages.OTP_DELAY_MS;
+    List<Long> hidden = new ArrayList<>();
+    try (Cursor c =
+        db.rawQuery(
+            "SELECT _id, body FROM sms WHERE type=1 AND date > ?",
+            new String[] {Long.toString(cutoff)})) {
+      while (c.moveToNext()) {
+        String body = c.getString(1);
+        if (SmsMessages.isOtpDelayedForApp(body, android.os.Build.VERSION.SDK_INT, targetSdk, false)) {
+          hidden.add(c.getLong(0));
+        }
+      }
+    }
+    if (hidden.isEmpty()) return null;
+    StringBuilder ids = new StringBuilder();
+    for (int i = 0; i < hidden.size(); i++) {
+      if (i > 0) ids.append(',');
+      ids.append(hidden.get(i));
+    }
+    return isCombined
+        ? "NOT (transport_type='sms' AND _id IN (" + ids + "))"
+        : "_id NOT IN (" + ids + ")";
   }
 
   /** Whether [uri] is a conversation's messages of both kinds: {@code mms-sms/conversations/<id>}. */

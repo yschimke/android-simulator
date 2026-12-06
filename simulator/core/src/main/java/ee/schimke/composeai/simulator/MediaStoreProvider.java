@@ -532,6 +532,7 @@ public final class MediaStoreProvider extends ContentProvider {
     if (grantedHere(entry, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) return true;
     if (uri.getPathSegments().contains("downloads")) return false;
     String mime = entry.mimeType == null ? "" : entry.mimeType.toLowerCase(Locale.ROOT);
+    boolean visual = mime.startsWith("image/") || mime.startsWith("video/");
     String permission;
     if (mime.startsWith("image/")) permission = "android.permission.READ_MEDIA_IMAGES";
     else if (mime.startsWith("video/")) permission = "android.permission.READ_MEDIA_VIDEO";
@@ -541,7 +542,24 @@ public final class MediaStoreProvider extends ContentProvider {
     if (context != null && context.getApplicationInfo().targetSdkVersion < 33) {
       permission = "android.permission.READ_EXTERNAL_STORAGE";
     }
-    return holds(permission) || holds("android.permission.MANAGE_EXTERNAL_STORAGE");
+    if (holds(permission) || holds("android.permission.MANAGE_EXTERNAL_STORAGE")) return true;
+    // Android 14 (API 34+): partial photo/video access via READ_MEDIA_VISUAL_USER_SELECTED.
+    return visual
+        && android.os.Build.VERSION.SDK_INT >= 34
+        && holds(PermissionModel.VISUAL_USER_SELECTED);
+  }
+
+  /**
+   * Android 14 (API 34+): {@code OWNER_PACKAGE_NAME} for another app's media is redacted unless
+   * the caller holds {@code QUERY_ALL_PACKAGES}.
+   */
+  private static String visibleOwner(Entry entry) {
+    if (entry.owner == null || owned(entry)) return entry.owner;
+    if (android.os.Build.VERSION.SDK_INT >= 34
+        && !holds("android.permission.QUERY_ALL_PACKAGES")) {
+      return null;
+    }
+    return entry.owner;
   }
 
   private static boolean holds(String permission) {
@@ -613,8 +631,10 @@ public final class MediaStoreProvider extends ContentProvider {
                 entry.relativePath != null && entry.relativePath.equals(expected);
             case MediaStore.MediaColumns.TITLE ->
                 stripExtension(entry.displayName).equals(expected);
-            case MediaStore.MediaColumns.OWNER_PACKAGE_NAME ->
-                entry.owner != null && entry.owner.equals(expected);
+            case MediaStore.MediaColumns.OWNER_PACKAGE_NAME -> {
+              String owner = visibleOwner(entry);
+              yield owner != null && owner.equals(expected);
+            }
             case MediaStore.MediaColumns.IS_PENDING ->
                 String.valueOf(entry.pending ? 1 : 0).equals(expected);
             default ->
@@ -646,7 +666,7 @@ public final class MediaStoreProvider extends ContentProvider {
             case MediaStore.MediaColumns.DATE_TAKEN -> entry.dateTakenMillis;
             case MediaStore.MediaColumns.RELATIVE_PATH -> entry.relativePath;
             case MediaStore.MediaColumns.TITLE -> stripExtension(entry.displayName);
-            case MediaStore.MediaColumns.OWNER_PACKAGE_NAME -> entry.owner;
+            case MediaStore.MediaColumns.OWNER_PACKAGE_NAME -> visibleOwner(entry);
             case MediaStore.MediaColumns.IS_PENDING -> entry.pending ? 1 : 0;
             default -> null;
           };

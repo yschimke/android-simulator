@@ -61,6 +61,7 @@ final class SoftKeyboard {
   private boolean symbols;
   private int heightPx;
   private Navigator.Entry shownFor;
+  private android.app.Activity shownForActivity;
 
   /** A text editor has had focus since a touch went to the app. */
   private boolean tappedEditor;
@@ -104,12 +105,31 @@ final class SoftKeyboard {
       }
     }
     if (view == null) return;
-    if (navigator.top(Display.DEFAULT_DISPLAY) != shownFor) {
+    Navigator.Entry top = navigator.top(Display.DEFAULT_DISPLAY);
+    if (top != shownFor) {
       hide("focus");
+      return;
+    }
+    // Android 17 (API 37): after an unhandled configuration change (such as rotation) recreates
+    // the top Activity, the IME is not automatically restored unless SOFT_INPUT_STATE_ALWAYS_VISIBLE
+    // is declared or the app explicitly requests it again.
+    if (android.os.Build.VERSION.SDK_INT >= 37
+        && top != null
+        && top.activity() != shownForActivity
+        && !keepsImeAcrossRecreation(top.activity())) {
+      hide("recreated");
       return;
     }
     // A relayout hands the app the window manager's insets again, without the IME's.
     applyInsets(true, false);
+  }
+
+  static boolean keepsImeAcrossRecreation(android.app.Activity activity) {
+    if (activity == null || activity.getWindow() == null) return false;
+    int state =
+        activity.getWindow().getAttributes().softInputMode
+            & WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE;
+    return state == WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE;
   }
 
   /** Back while the keyboard is up takes it down, before the app hears it. */
@@ -151,6 +171,7 @@ final class SoftKeyboard {
   private void show(String reason) {
     if (view != null) return;
     shownFor = navigator.top(Display.DEFAULT_DISPLAY);
+    shownForActivity = shownFor == null ? null : shownFor.activity();
     shift = false;
     symbols = false;
     view = new LinearLayout(ui.context());
@@ -191,6 +212,7 @@ final class SoftKeyboard {
     applyInsets(false, true);
     Navigator.Entry owner = shownFor;
     shownFor = null;
+    shownForActivity = null;
     // The app's window no longer asks for it, as when a device's IME goes.
     if (owner != null && !owner.system && owner.activity().getWindow() != null) {
       android.view.WindowInsetsController controller =

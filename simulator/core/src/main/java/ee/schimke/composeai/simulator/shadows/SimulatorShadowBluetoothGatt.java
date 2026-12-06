@@ -24,6 +24,11 @@ public class SimulatorShadowBluetoothGatt extends ShadowBluetoothGatt {
 
   @RealObject private BluetoothGatt gatt;
 
+  /** GATT_MAX_ATTR_LEN: Android 14 (API 34+) requests MTU 517 on the first client request. */
+  static final int API_34_NEGOTIATED_MTU = 517;
+
+  private int negotiatedMtu = -1;
+
   /** What this client has subscribed to; {@link BluetoothSim} notifies only those. */
   public final GattSubscriptions subscriptions = new GattSubscriptions();
 
@@ -37,8 +42,13 @@ public class SimulatorShadowBluetoothGatt extends ShadowBluetoothGatt {
   @Implementation(minSdk = Build.VERSION_CODES.O)
   @Override
   protected boolean requestMtu(int mtu) {
-    BluetoothSim.gattEvent(gatt, "requestMtu " + mtu, null, null);
-    return super.requestMtu(mtu);
+    int effective = mtu;
+    if (Build.VERSION.SDK_INT >= 34) {
+      if (negotiatedMtu < 0) negotiatedMtu = API_34_NEGOTIATED_MTU;
+      effective = negotiatedMtu;
+    }
+    BluetoothSim.gattEvent(gatt, "requestMtu " + effective, null, null);
+    return super.requestMtu(effective);
   }
 
   @Implementation(minSdk = Build.VERSION_CODES.O)

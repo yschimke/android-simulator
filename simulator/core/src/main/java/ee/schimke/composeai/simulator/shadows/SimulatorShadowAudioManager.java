@@ -77,6 +77,47 @@ public class SimulatorShadowAudioManager extends ShadowAudioManager {
     return HostAudio.get().isAnyPlaying() || super.isMusicActive();
   }
 
+  @Implementation
+  @Override
+  protected int requestAudioFocus(
+      AudioManager.OnAudioFocusChangeListener l, int streamType, int durationHint) {
+    if (denyBackgroundAudioFocus(streamType == AudioManager.STREAM_ALARM)) {
+      return AudioManager.AUDIOFOCUS_REQUEST_FAILED;
+    }
+    return super.requestAudioFocus(l, streamType, durationHint);
+  }
+
+  @Implementation(minSdk = Build.VERSION_CODES.O)
+  @Override
+  protected int requestAudioFocus(android.media.AudioFocusRequest audioFocusRequest) {
+    boolean isAlarm =
+        audioFocusRequest != null
+            && audioFocusRequest.getAudioAttributes() != null
+            && audioFocusRequest.getAudioAttributes().getUsage() == AudioAttributes.USAGE_ALARM;
+    if (denyBackgroundAudioFocus(isAlarm)) {
+      return AudioManager.AUDIOFOCUS_REQUEST_FAILED;
+    }
+    return super.requestAudioFocus(audioFocusRequest);
+  }
+
+  /**
+   * Android 15 (API 35+, targetSdk 35+): apps in the background without an active foreground
+   * service cannot acquire audio focus. Android 17 (API 37+) preserves an explicit exception for
+   * alarm audio when exact alarms are permitted.
+   */
+  private static boolean denyBackgroundAudioFocus(boolean isAlarm) {
+    if (Build.VERSION.SDK_INT < 35) return false;
+    Application app = RuntimeEnvironment.getApplication();
+    if (app == null || ee.schimke.composeai.simulator.Permissions.targetSdk(app) < 35) return false;
+    if (ee.schimke.composeai.simulator.AppFocus.isForeground()) return false;
+    if (SimulatorShadowService.hasActiveForegroundService()) return false;
+    if (isAlarm && Build.VERSION.SDK_INT >= 37) {
+      android.app.AlarmManager am = app.getSystemService(android.app.AlarmManager.class);
+      if (am != null && am.canScheduleExactAlarms()) return false;
+    }
+    return true;
+  }
+
   @Implementation(minSdk = Build.VERSION_CODES.Q)
   protected static boolean isOffloadedPlaybackSupported(
       AudioFormat format, AudioAttributes attributes) {

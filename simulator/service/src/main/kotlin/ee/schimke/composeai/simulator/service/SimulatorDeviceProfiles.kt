@@ -173,7 +173,7 @@ data class SimulatorDeviceSetup(val profile: String? = null, val sdk: Int? = nul
 
   companion object {
     /** The API levels a device may ask for at all; the runtime offers those it has. */
-    val SDK_RANGE: IntRange = AppSimulatorLaunch.MIN_SDK..AppSimulatorLaunch.DEFAULT_SDK
+    val SDK_RANGE: IntRange = AppSimulatorLaunch.MIN_SDK..AppSimulatorLaunch.MAX_SDK
   }
 }
 

@@ -142,11 +142,44 @@ public final class WidgetHost {
   /** The home screen that draws and places widgets: set with {@code --launcher}. */
   private HomeScreen home;
 
+  /** Android 15 (API 35+): widgets are disabled while the app is in the force-stopped state. */
+  private volatile boolean disabledForForceStop;
+
   WidgetHost(Application app, Navigator navigator, Protocol protocol) {
     this.app = app;
     this.navigator = navigator;
     this.protocol = protocol;
     current = this;
+    Navigator.setForceStopListener(this::setForceStopped);
+  }
+
+  /** Called on API 35+ force-stop ({@code true}) and on the next launch ({@code false}). */
+  void setForceStopped(boolean stopped) {
+    if (disabledForForceStop == stopped) return;
+    disabledForForceStop = stopped;
+    onMain(
+        () -> {
+          List<Hosted> list;
+          synchronized (this) {
+            list = new ArrayList<>(widgets.values());
+          }
+          for (Hosted hosted : list) {
+            if (hosted.view != null) {
+              hosted.view.setEnabled(!stopped);
+              hosted.view.setAlpha(stopped ? 0.5f : 1.0f);
+            }
+          }
+          protocol.event(
+              "widget",
+              new Protocol.Json()
+                  .put("state", stopped ? "disabled" : "enabled")
+                  .put("reason", "forceStop")
+                  .object());
+        });
+  }
+
+  public boolean isDisabledForForceStop() {
+    return disabledForForceStop;
   }
 
   void attach(HomeScreen home) {
@@ -935,8 +968,9 @@ public final class WidgetHost {
     synchronized (this) {
       AppHosted a = appHosted.get(id);
       if (a == null) return false;
+      if (partial && a.views == null) return true;
+      validateBitmapMemory(app, partial ? a.views : null, views);
       if (partial) {
-        if (a.views == null) return true;
         ReflectionHelpers.callInstanceMethod(
             a.views, "mergeRemoteViews", ClassParameter.from(RemoteViews.class, views));
       } else {
@@ -992,9 +1026,10 @@ public final class WidgetHost {
     synchronized (this) {
       hosted = widgets.get(id);
       if (hosted == null || views == null) return;
+      if (partial && hosted.views == null) return;
+      validateBitmapMemory(app, partial ? hosted.views : null, views);
       if (partial) {
         // As the service does: merged into the views it holds, and dropped without any.
-        if (hosted.views == null) return;
         ReflectionHelpers.callInstanceMethod(
             hosted.views, "mergeRemoteViews", ClassParameter.from(RemoteViews.class, views));
       } else {
@@ -1014,6 +1049,130 @@ public final class WidgetHost {
           put(event, "reason", takeReason(hosted));
           protocol.event("widget", event);
         });
+  }
+
+  /**
+   * Android 17 (API 37, targetSdk 37+): enforces the {@code 6 * width * height} byte bitmap memory
+   * cap across deduplicated unique {@link android.graphics.Bitmap} instances in {@code RemoteViews}
+   * (throwing {@link IllegalArgumentException} when exceeded; logs a warning on lower targets).
+   */
+  public static void validateBitmapMemory(
+      Application app, RemoteViews base, RemoteViews incoming) {
+    if (app == null || incoming == null) return;
+    android.util.DisplayMetrics dm = app.getResources().getDisplayMetrics();
+    if (dm.widthPixels <= 0 || dm.heightPixels <= 0) return;
+    long maxBytes = 6L * dm.widthPixels * dm.heightPixels;
+    long usedBytes = bitmapMemoryBytes(base, incoming);
+    if (usedBytes <= maxBytes) return;
+    String message =
+        "RemoteViews for widget update exceeds maximum bitmap memory usage (used: "
+            + usedBytes
+            + ", max: "
+            + maxBytes
+            + ")";
+    if (android.os.Build.VERSION.SDK_INT >= 37 && Permissions.targetSdk(app) >= 37) {
+      throw new IllegalArgumentException(message);
+    }
+    System.err.println("AppWidgetManager: " + message);
+  }
+
+  /** Deduplicated allocation byte count of all bitmaps carried by [views]. */
+  public static long bitmapMemoryBytes(RemoteViews... views) {
+    java.util.Map<android.graphics.Bitmap, Boolean> seen = new java.util.IdentityHashMap<>();
+    java.util.Set<RemoteViews> visited =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    for (RemoteViews rv : views) {
+      collectBitmaps(rv, seen, visited);
+    }
+    long total = 0;
+    for (android.graphics.Bitmap b : seen.keySet()) {
+      if (!b.isRecycled()) {
+        total += b.getAllocationByteCount();
+      }
+    }
+    return total;
+  }
+
+  private static void collectBitmaps(
+      RemoteViews rv,
+      java.util.Map<android.graphics.Bitmap, Boolean> seen,
+      java.util.Set<RemoteViews> visited) {
+    if (rv == null || !visited.add(rv)) return;
+    // 1. RemoteViews.mBitmapCache.mBitmaps (used by setImageViewBitmap / Icon bitmap actions).
+    try {
+      Object cache = ReflectionHelpers.getField(rv, "mBitmapCache");
+      if (cache != null) {
+        Object list = ReflectionHelpers.getField(cache, "mBitmaps");
+        if (list instanceof java.util.Collection<?>) {
+          for (Object item : (java.util.Collection<?>) list) {
+            if (item instanceof android.graphics.Bitmap) {
+              seen.put((android.graphics.Bitmap) item, Boolean.TRUE);
+            }
+          }
+        }
+      }
+    } catch (RuntimeException ignored) {
+    }
+    // 2. Direct bitmap/icon references held by actions (e.g., Icon.TYPE_BITMAP / ADAPTIVE_BITMAP).
+    try {
+      Object actions = ReflectionHelpers.getField(rv, "mActions");
+      if (actions instanceof java.util.Collection<?>) {
+        for (Object action : (java.util.Collection<?>) actions) {
+          if (action == null) continue;
+          extractFromFields(action, seen, visited);
+        }
+      }
+    } catch (RuntimeException ignored) {
+    }
+    // 3. Nested responsive / orientation / theme RemoteViews.
+    for (String field :
+        new String[] {"mLandscape", "mPortrait", "mLightMode", "mDarkMode"}) {
+      try {
+        Object nested = ReflectionHelpers.getField(rv, field);
+        if (nested instanceof RemoteViews) collectBitmaps((RemoteViews) nested, seen, visited);
+      } catch (RuntimeException ignored) {
+      }
+    }
+    try {
+      Object sized = ReflectionHelpers.getField(rv, "mSizedRemoteViews");
+      if (sized instanceof java.util.Collection<?>) {
+        for (Object item : (java.util.Collection<?>) sized) {
+          if (item instanceof RemoteViews) collectBitmaps((RemoteViews) item, seen, visited);
+        }
+      }
+    } catch (RuntimeException ignored) {
+    }
+  }
+
+  private static void extractFromFields(
+      Object obj,
+      java.util.Map<android.graphics.Bitmap, Boolean> seen,
+      java.util.Set<RemoteViews> visited) {
+    for (Class<?> c = obj.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+      for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+        if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+        try {
+          f.setAccessible(true);
+          Object val = f.get(obj);
+          if (val instanceof android.graphics.Bitmap) {
+            seen.put((android.graphics.Bitmap) val, Boolean.TRUE);
+          } else if (val instanceof android.graphics.drawable.Icon) {
+            android.graphics.drawable.Icon icon = (android.graphics.drawable.Icon) val;
+            int type = icon.getType();
+            if (type == android.graphics.drawable.Icon.TYPE_BITMAP
+                || type == android.graphics.drawable.Icon.TYPE_ADAPTIVE_BITMAP) {
+              Object bmp = ReflectionHelpers.getField(icon, "mObj1");
+              if (bmp instanceof android.graphics.Bitmap) {
+                seen.put((android.graphics.Bitmap) bmp, Boolean.TRUE);
+              }
+            }
+          } else if (val instanceof RemoteViews) {
+            collectBitmaps((RemoteViews) val, seen, visited);
+          }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+      }
+    }
   }
 
   /** {@code updateAppWidget(ComponentName, …)}: every widget of the provider. */
