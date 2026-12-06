@@ -90,6 +90,21 @@ public final class DisplayLists {
       }
     }
 
+    private static final java.util.concurrent.atomic.AtomicLong STREAMS =
+        new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * These images' frames: a stream of its own, numbered from 1, so a reader sees a frame it did not
+     * get (another reader of the display took it, with the images it sent) by a gap.
+     */
+    final long stream = STREAMS.incrementAndGet();
+
+    private int seq;
+
+    synchronized int nextSeq() {
+      return ++seq;
+    }
+
     private final Map<Bitmap, Entry> ids = new WeakHashMap<>();
     /** Each bitmap's id, by a reference that is queued once the app no longer holds the bitmap. */
     private final Map<java.lang.ref.Reference<Bitmap>, Integer> held = new HashMap<>();
@@ -226,12 +241,24 @@ public final class DisplayLists {
    * image is sent again (a frontend that lost what it had).
    */
   public static JSONObject recordDisplay(int id, boolean reset) throws Exception {
+    return recordDisplay(id, reset, false);
+  }
+
+  /**
+   * Display [id]'s frame. With [whole], a frame of its own: every image in it, and the display's
+   * images, as its frontend has them, left as they were (a capture to keep, not the next frame).
+   */
+  public static JSONObject recordDisplay(int id, boolean reset, boolean whole) throws Exception {
     Images images;
-    synchronized (displays) {
-      images = reset ? null : displays.get(id);
-      if (images == null) {
-        images = new Images();
-        displays.put(id, images);
+    if (whole) {
+      images = new Images();
+    } else {
+      synchronized (displays) {
+        images = reset ? null : displays.get(id);
+        if (images == null) {
+          images = new Images();
+          displays.put(id, images);
+        }
       }
     }
     Display display =
@@ -261,6 +288,8 @@ public final class DisplayLists {
               .put("format", FORMAT)
               .put("width", width)
               .put("height", height)
+              .put("stream", images.stream)
+              .put("seq", images.nextSeq())
               .put("images", images.drain())
               .put("ops", canvas.ops())
               .put("draws", canvas.draws())

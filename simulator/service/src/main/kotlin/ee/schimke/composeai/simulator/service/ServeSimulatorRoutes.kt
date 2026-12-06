@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.displaylist.rc.DisplayListImages
 import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -1479,6 +1480,102 @@ internal fun Route.installSimulatorRoutes(
         )
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
     call.respondBytes(frame.bytes, ContentType.Image.PNG)
+  }
+
+  // Experimental: the device's screen as a Remote Compose document (SimulatorRemoteDisplay), for
+  // the viewer's `?render=rc`, and the images such documents name.
+  get("$SIMULATOR_API/sessions/{sessionId}/displayList.rc") {
+    val session =
+      call.session()
+        ?: return@get call.problem(
+          HttpStatusCode.NotFound,
+          "simulator_session_unknown",
+          "no such session",
+        )
+    val device =
+      call.request.queryParameters["device"]?.let(SimulatorDevice::of) ?: session.devices.first()
+    if (device !in session.devices || session.stage != SimulatorStage.LIVE) {
+      return@get call.problem(
+        HttpStatusCode.Conflict,
+        "simulator_not_live",
+        "the session is ${session.stage.id}",
+      )
+    }
+    sessions.touch(session)
+    // whole: a capture to keep, its images in it, drawn without the service; the live display's
+    // images (and its stream) are left as they were.
+    val whole = call.request.queryParameters["whole"] == "true"
+    val display =
+      session.remoteDisplays.computeIfAbsent(device) {
+        SimulatorRemoteDisplay(SimulatorRemoteDisplay.imagePrefix(session, device))
+      }
+    val document =
+      withContext(Dispatchers.IO) {
+        runCatching {
+          if (whole) {
+            // A screen beside the device's own (the glasses) names its display; else the one shown.
+            val display = call.request.queryParameters["display"]?.toIntOrNull()
+            val command =
+              JsonObject(
+                buildMap {
+                  put("cmd", JsonPrimitive("displayList"))
+                  put("whole", JsonPrimitive(true))
+                  if (display != null) put("display", JsonPrimitive(display))
+                },
+              )
+            val frame =
+              sessions.command(
+                session,
+                SimulatorControlPolicy.Decision.Allowed("displayList", device, command),
+              ) as? JsonObject
+            return@runCatching frame?.let(DisplayListImages::embedded)
+          }
+          display.document { reset ->
+            val command =
+              JsonObject(
+                mapOf("cmd" to JsonPrimitive("displayList"), "reset" to JsonPrimitive(reset)),
+              )
+            sessions.command(
+              session,
+              SimulatorControlPolicy.Decision.Allowed("displayList", device, command),
+            ) as? JsonObject
+          }
+        }
+          .getOrNull()
+      }
+        ?: return@get call.problem(
+          HttpStatusCode.BadGateway,
+          "simulator_no_frame",
+          "the simulator returned no display list",
+        )
+    call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+    if (whole) {
+      call.response.headers.append(
+        HttpHeaders.ContentDisposition,
+        "attachment; filename=\"${device.id}${call.request.queryParameters["display"]?.toIntOrNull()?.let { "-$it" }.orEmpty()}.rc\"",
+      )
+    }
+    call.respondBytes(document, ContentType.Application.OctetStream)
+  }
+  get("$SIMULATOR_API/sessions/{sessionId}/displayList/{device}/{token}/{image}") {
+    val session = sessions.get(call.parameters["sessionId"].orEmpty())
+    val device = SimulatorDevice.of(call.parameters["device"])
+    val sha = call.parameters["image"].orEmpty().removeSuffix(".png")
+    val png =
+      session
+        ?.takeIf {
+          java.security.MessageDigest.isEqual(
+            it.remoteImageToken.toByteArray(),
+            call.parameters["token"].orEmpty().toByteArray(),
+          )
+        }
+        ?.remoteDisplays
+        ?.get(device ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound))
+        ?.images
+        ?.png(sha) ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound)
+    // Its address is its content: the same address is always the same image.
+    call.response.headers.append(HttpHeaders.CacheControl, "private, max-age=31536000, immutable")
+    call.respondBytes(png, ContentType.Image.PNG)
   }
 
   webSocket("$SIMULATOR_API/sessions/{sessionId}/ws") {

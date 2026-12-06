@@ -43,6 +43,7 @@ dependencies {
   // Control panels as Remote Compose documents, written with rc-players' creation API for the
   // page's player (below).
   implementation(project(":simulator-controls-rc"))
+  implementation(project(":simulator-displaylist-rc"))
 
   testImplementation(kotlin("test"))
   testImplementation(libs.okhttp)

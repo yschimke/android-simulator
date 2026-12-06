@@ -610,6 +610,79 @@
     s.wait.hidden = true;
   }
 
+  // Experimental (`?render=rc`): a device's own screen drawn by the Remote Compose player from
+  // the service's document of it (`displayList.rc`), not shown as the frame's picture. A frame
+  // still says when the screen changed; each change fetches one document, the latest wins. The
+  // documents' images are URLs, which the player does not fetch yet (rc-players 4.5.2 reads every
+  // bitmap as inline bytes): its paint context is taught to, keeping each image the page has seen.
+  const renderRc = new URLSearchParams(location.search).get('render') === 'rc';
+  const rcImages = new Map();
+  function rcTeach(player) {
+    const proto = Object.getPrototypeOf(player.paintContext);
+    if (proto.rcUrlBitmaps) return false;
+    const load = proto.loadBitmap;
+    proto.loadBitmap = function (id, encoding, type, w, h, bytes) {
+      if (encoding !== 1) return load.call(this, id, encoding, type, w, h, bytes);
+      if (this.bitmapPromises.has(id)) return;
+      const url = new TextDecoder().decode(bytes);
+      let image = rcImages.get(url);
+      if (!image) {
+        image = new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = url;
+        });
+        rcImages.set(url, image);
+        if (rcImages.size > 512) rcImages.delete(rcImages.keys().next().value);
+      }
+      this.bitmapPromises.set(id, image.then((img) => { if (img) this.bitmapCache.set(id, img); }));
+    };
+    proto.rcUrlBitmaps = true;
+    return true;
+  }
+  // The latest frame's seq goes with the document fetched for it, as a picture's goes with it.
+  // A frame that comes while one draws waits, as the latest one: its seq and its size (a rotation).
+  function rcFrame(s, device, w, h, seq) {
+    const rc = s.rc || (s.rc = { busy: false, again: false, seq: 0, w: 0, h: 0 });
+    if (seq != null && seq > rc.seq) rc.seq = seq;
+    if (w && h) { rc.w = w; rc.h = h; }
+    if (rc.busy) { rc.again = true; return; }
+    rc.busy = true;
+    rcDraw(s, rc, device, rc.w, rc.h, rc.seq).catch((e) => log('render=rc: ' + (e && e.message || e))).finally(() => {
+      rc.busy = false;
+      if (rc.again) { rc.again = false; rcFrame(s, device); }
+    });
+  }
+  async function rcDraw(s, rc, device, w, h, seq) {
+    const RC = await loadRcPlayer();
+    const r = await fetch(session.statusPath + '/displayList.rc?device=' + encodeURIComponent(device), {
+      headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const bytes = await r.arrayBuffer();
+    if (!rc.canvas) {
+      rc.canvas = document.createElement('canvas');
+      rc.player = new RC.RcdPlayer(rc.canvas);
+      rc.player.pause();
+      rc.player.setDensity(1);
+    }
+    const width = w || s.w, height = h || s.h;
+    if (width && height && (rc.canvas.width !== width || rc.canvas.height !== height)) {
+      rc.canvas.width = width; rc.canvas.height = height;
+    }
+    await rc.player.loadFromArrayBuffer(bytes);
+    // The first document loaded before the player knew URLs: once more.
+    if (rcTeach(rc.player)) await rc.player.loadFromArrayBuffer(bytes);
+    await rc.player.fontsReady();
+    rc.player.repaint();
+    if (s.canvas) {
+      if (s.canvas.isConnected) paintFrame(s, rc.canvas, rc.canvas.width, rc.canvas.height, seq || null);
+    } else {
+      s.img.src = rc.canvas.toDataURL('image/png');
+      s.wait.hidden = true;
+    }
+  }
+
   function onBinaryFrame(buf) {
     if (!utf8 || buf.byteLength < 2) return;
     const metaLen = new DataView(buf).getUint16(0);
@@ -622,6 +695,7 @@
     }
     const s = screens.get(screenKey(m.device, m.display));
     if (!s) { ackFrame(m.seq); return; }
+    if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); return; }
     const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
     createImageBitmap(blob).then((bmp) => {
       if (s.canvas && s.canvas.isConnected) paintFrame(s, bmp, m.widthPx, m.heightPx, m.seq);
@@ -714,6 +788,7 @@
       }
       case 'frame': {
         const s = screens.get(screenKey(m.device, m.display)); if (!s) { ackFrame(m.seq); break; }
+        if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); break; }
         const url = 'data:image/' + (m.codec || 'png') + ';base64,' + m.dataBase64;
         if (s.canvas) {
           const i = new Image();
@@ -1902,6 +1977,7 @@
   $('sim-record').onclick = () => { closeMenus(); recorder ? stopRecording() : startRecording(); };
   $('sim-rec-indicator').onclick = stopRecording;
   $('sim-copy-shot').onclick = () => { closeMenus(); copyScreenshot(); };
+  $('sim-save-rc').onclick = () => saveRc();
   if ($('sim-record-scenario')) $('sim-record-scenario').onclick = () => { closeMenus(); toggleScenarioRecording(); };
 
   // The embedding page's API: start, stop and commands, from the parent window alone, and only
@@ -2076,7 +2152,8 @@
     const st = disp.get(device) || {};
     const acts = actionsOf(device).filter((a) => !a.rail);
     const items = [{ head: NAMES[device] || device }];
-    items.push({ label: 'Save screenshot', run: () => screenshot(device) }, { label: 'Copy screenshot', run: () => copyScreenshot(device) });
+    items.push({ label: 'Save screenshot', run: () => screenshot(device) }, { label: 'Copy screenshot', run: () => copyScreenshot(device) },
+      { label: 'Save as Remote Compose', run: () => saveRc(device) });
     if (acts.length) { items.push({ sep: true }); acts.forEach((a) => items.push({ label: a.label, hint: a.keys, run: () => a.run(device) })); }
     const theme = themeItem(device);
     if (theme) items.push({ sep: true }, Object.assign({ hint: theme.keys }, theme));
@@ -2122,6 +2199,27 @@
       if (text) { fire('text', Object.assign({ text: text.slice(0, 2000) }, at || {}), device); nudge(); } else toast('Your clipboard has no text.');
     } catch (_) { toast('The browser did not let the page read your clipboard.'); }
   }
+  // A device's screen as a Remote Compose document (experimental): its drawing operations, with
+  // their images in it, which a Remote Compose player draws at any size. The server writes it from
+  // the device's display list (`displayList.rc?whole=true`).
+  async function saveRc(device) {
+    closeMenus();
+    if (!session) return;
+    const when = stamp();
+    for (const s of screens.values()) {
+      if (typeof device === 'string' && s.device !== device) continue;
+      try {
+        // A screen beside the device's own (the glasses) names its display.
+        const display = s.display !== undefined ? '&display=' + encodeURIComponent(s.display) : '';
+        const r = await fetch(session.statusPath + '/displayList.rc?whole=true&device=' + encodeURIComponent(s.device) + display, {
+          headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        saveBlob(await r.blob(), fileStem() + (screens.size > 1 ? (s.fileKey || s.device) + '-' : '') + when + '.rc');
+      } catch (e) { toast('Could not save as Remote Compose: ' + ((e && e.message) || e)); return; }
+    }
+    log('Remote Compose saved');
+  }
+
   async function copyScreenshot(device) {
     const list = Array.from(screens.values()).filter((s) => (!device || s.device === device) && s.canvas && s.drawnSeq);
     if (!list.length || typeof ClipboardItem !== 'function' || !navigator.clipboard || !navigator.clipboard.write) { toast('This browser cannot copy an image; save it instead.'); return; }
@@ -2454,6 +2552,7 @@
       { group: 'Session', label: 'Keyboard shortcuts', keys: 'Mod+Slash', run: openKeys, always: true },
       on && { group: 'Capture', label: 'Save screenshot', keys: 'Alt+KeyS', run: () => screenshot() },
       on && { group: 'Capture', label: 'Copy screenshot', keys: 'Alt+KeyC', run: () => copyScreenshot() },
+      on && { group: 'Capture', label: 'Save as Remote Compose', run: () => saveRc() },
       on && { group: 'Capture', label: recorder ? 'Stop recording video' : 'Record video', keys: 'Alt+KeyV', run: () => (recorder ? stopRecording() : startRecording()) },
       on && $('sim-record-scenario') && { group: 'Capture', label: scenarioRecording ? 'Stop recording scenario' : 'Record scenario', run: toggleScenarioRecording },
       on && { group: 'View', label: $('sim-side').hidden ? 'Show tools panel' : 'Hide tools panel', keys: 'Alt+KeyB', run: () => setSideClosed(!$('sim-side').hidden) },

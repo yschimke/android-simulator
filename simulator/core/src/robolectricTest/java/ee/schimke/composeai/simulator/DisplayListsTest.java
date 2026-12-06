@@ -216,6 +216,38 @@ public class DisplayListsTest {
     assertTrue(recorded + " " + differing(winding, asRecorded), differing(winding, asRecorded) < 80);
   }
 
+  /**
+   * An even-odd path's crossing contours are recorded simplified as well, as contours that do not
+   * cross, for a player that winds a difference clip's contours by their nesting.
+   */
+  @Test
+  public void aDifferenceClipsEvenOddPathIsSimplified() throws Exception {
+    Path squares = new Path();
+    squares.setFillType(Path.FillType.EVEN_ODD);
+    squares.addRect(0, 0, 20, 20, Path.Direction.CW);
+    squares.addRect(10, 10, 30, 30, Path.Direction.CW);
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.clipOutPath(squares);
+    JSONObject recorded = null;
+    JSONArray ops = canvas.ops();
+    for (int i = 0; i < ops.length(); i++) {
+      if (ops.getJSONArray(i).getString(0).equals("clipPath")) {
+        recorded = ops.getJSONArray(i).getJSONObject(1);
+      }
+    }
+    // Two contours, a ring and its hole, where there were two crossing squares.
+    String d = recorded.getString("d");
+    assertEquals(d, 2, d.split("M").length - 1);
+    assertTrue(d, !d.startsWith("M0 0L20 0"));
+
+    Paint paint = new Paint();
+    Bitmap evenOdd = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888);
+    new Canvas(evenOdd).drawPath(squares, paint);
+    Bitmap asRecorded = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888);
+    new Canvas(asRecorded).drawPath(DisplayLists.pathOf(recorded), paint);
+    assertEquals(d, 0, differing(evenOdd, asRecorded));
+  }
+
   /** A clip made under perspective clips the draws under it, which are pixels, where it is. */
   @Test
   public void aClipUnderPerspectiveClipsWhereItIs() throws Exception {
@@ -564,6 +596,13 @@ public class DisplayListsTest {
 
     JSONObject second = DisplayLists.recordDisplay(Display.DEFAULT_DISPLAY, false);
     assertEquals(0, second.getJSONObject("images").length());
+    // Numbered, so a reader sees a frame another took: one stream, counting from 1; reset starts anew.
+    assertEquals(1, first.getInt("seq"));
+    assertEquals(first.getLong("stream"), second.getLong("stream"));
+    assertEquals(2, second.getInt("seq"));
+    JSONObject again = DisplayLists.recordDisplay(Display.DEFAULT_DISPLAY, true);
+    assertTrue(again.getLong("stream") != first.getLong("stream"));
+    assertEquals(1, again.getInt("seq"));
     assertEquals(
         imageIds(first.getJSONArray("ops")), imageIds(second.getJSONArray("ops")));
   }
