@@ -14,17 +14,38 @@ internal class Path(val subpaths: List<Subpath>) {
   }
 
   class Subpath(val x: Float, val y: Float, val segments: List<Segment>, val closed: Boolean) {
-    /** Twice its signed area, over its points (control points included): its winding's sign. */
-    /** Its points, control points among them: the polygon [area] and [contains] go by. */
+    /**
+     * The polygon [area] and [contains] go by: its curves flattened, each to [STEPS] points along
+     * it, so a point is inside as the curve, not its control points, has it.
+     */
     private fun polygon(): Pair<List<Float>, List<Float>> {
       val xs = ArrayList<Float>()
       val ys = ArrayList<Float>()
       xs += x
       ys += y
       for (s in segments) {
-        for (i in s.points.indices step 2) {
-          xs += s.points[i]
-          ys += s.points[i + 1]
+        val p = s.points
+        val x0 = xs.last()
+        val y0 = ys.last()
+        when {
+          s.verb == QUADRATIC && p.size == 4 ->
+            for (k in 1..STEPS) {
+              val t = k.toFloat() / STEPS
+              val u = 1 - t
+              xs += u * u * x0 + 2 * u * t * p[0] + t * t * p[2]
+              ys += u * u * y0 + 2 * u * t * p[1] + t * t * p[3]
+            }
+          s.verb == CUBIC && p.size == 6 ->
+            for (k in 1..STEPS) {
+              val t = k.toFloat() / STEPS
+              val u = 1 - t
+              xs += u * u * u * x0 + 3 * u * u * t * p[0] + 3 * u * t * t * p[2] + t * t * t * p[4]
+              ys += u * u * u * y0 + 3 * u * u * t * p[1] + 3 * u * t * t * p[3] + t * t * t * p[5]
+            }
+          else -> {
+            xs += s.endX
+            ys += s.endY
+          }
         }
       }
       return xs to ys
@@ -46,6 +67,7 @@ internal class Path(val subpaths: List<Subpath>) {
       return inside
     }
 
+    /** Twice its signed area: its winding's sign. */
     fun area(): Double {
       val (xs, ys) = polygon()
       var sum = 0.0
@@ -105,6 +127,8 @@ internal class Path(val subpaths: List<Subpath>) {
     const val QUADRATIC = 12
     const val CUBIC = 14
     const val CLOSE = 15
+    /** The points a curve is flattened to, for containment and area. */
+    const val STEPS = 16
 
     private fun verb(code: Int): Float = Float.fromBits(0xff800000.toInt() or code)
 

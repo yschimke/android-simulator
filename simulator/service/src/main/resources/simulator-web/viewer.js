@@ -642,14 +642,16 @@
     return true;
   }
   // The latest frame's seq goes with the document fetched for it, as a picture's goes with it.
+  // A frame that comes while one draws waits, as the latest one: its seq and its size (a rotation).
   function rcFrame(s, device, w, h, seq) {
-    const rc = s.rc || (s.rc = { busy: false, again: false, seq: 0 });
+    const rc = s.rc || (s.rc = { busy: false, again: false, seq: 0, w: 0, h: 0 });
     if (seq != null && seq > rc.seq) rc.seq = seq;
+    if (w && h) { rc.w = w; rc.h = h; }
     if (rc.busy) { rc.again = true; return; }
     rc.busy = true;
-    rcDraw(s, rc, device, w, h, rc.seq).catch((e) => log('render=rc: ' + (e && e.message || e))).finally(() => {
+    rcDraw(s, rc, device, rc.w, rc.h, rc.seq).catch((e) => log('render=rc: ' + (e && e.message || e))).finally(() => {
       rc.busy = false;
-      if (rc.again) { rc.again = false; rcFrame(s, device, w, h); }
+      if (rc.again) { rc.again = false; rcFrame(s, device); }
     });
   }
   async function rcDraw(s, rc, device, w, h, seq) {

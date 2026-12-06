@@ -145,6 +145,23 @@ class DisplayListRcTest {
     assertEquals(0, winding(20f, 20f), "on its island")
   }
 
+  /** A curve holds what it bounds, not what its control points do. */
+  @Test
+  fun aCurveContainsAsTheCurveDoes() {
+    val k = 5.5228f
+    val round =
+      "M10 0C10 $k $k 10 0 10C-$k 10 -10 $k -10 0C-10 -$k -$k -10 0 -10C$k -10 10 -$k 10 0Z"
+    val circle = Path.parse(round).subpaths.single()
+    // Outside the radius-10 circle, inside the polygon of its control points.
+    assertTrue(!circle.contains(8.5f, 6.5f))
+    assertTrue(circle.contains(6f, 6f))
+    // So a separate rectangle there is no hole: it winds against the bounds, and is clipped out.
+    val outside = Path.outside(Path.parse("$round M8.5 6.5L9.5 6.5L9.5 7.5L8.5 7.5Z"))
+    val (bounds, ring, rect) = outside.subpaths
+    assertTrue((bounds.area() > 0) != (ring.area() > 0))
+    assertTrue((bounds.area() > 0) != (rect.area() > 0))
+  }
+
   @Test
   fun aRestartRetiresEveryIdAsAnOrphan() {
     val images = DisplayListImages("/i/", orphans = 1)
