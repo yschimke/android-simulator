@@ -1518,6 +1518,40 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `socket command queue streams glasses touchpad moves and keeps their release`() {
+    val queue = SocketCommandQueue()
+    val pad = """"type":"command","cmd":"touchpad","device":"phone","display":1"""
+    assertTrue(queue.enqueue(json("""{$pad,"action":"down","x":10,"y":10}""")))
+    assertTrue(queue.enqueue(json("""{$pad,"action":"move","x":20,"y":10,"t":1}""")))
+    // Consecutive pad moves coalesce into one.
+    assertTrue(queue.enqueue(json("""{$pad,"action":"move","x":30,"y":10,"t":2}""")))
+    assertEquals(2, queue.snapshot().size)
+    // A move on another display is not merged into the pad's.
+    assertTrue(
+      queue.enqueue(
+        json("""{"type":"command","cmd":"touch","device":"phone","action":"move","x":1,"y":1}"""),
+      ),
+    )
+    assertEquals(
+      listOf("touchpad", "touchpad", "touch"),
+      queue.snapshot().map { it["cmd"]!!.jsonPrimitive.content },
+    )
+    // The release is admitted even when the queue is full of undroppable commands.
+    val full = SocketCommandQueue(maxSize = 1)
+    assertTrue(full.enqueue(json("""{"type":"command","id":1,"cmd":"tap","x":1,"y":1}""")))
+    assertTrue(full.enqueue(json("""{$pad,"action":"up","x":30,"y":10}""")))
+    assertEquals(2, full.snapshot().size)
+    // A pad move is drop-safe: a full queue evicts it to admit a discrete command.
+    val evict = SocketCommandQueue(maxSize = 1)
+    assertTrue(evict.enqueue(json("""{$pad,"action":"move","x":20,"y":10}""")))
+    assertTrue(evict.enqueue(json("""{"type":"command","id":1,"cmd":"tap","x":1,"y":1}""")))
+    assertEquals(listOf("tap"), evict.snapshot().map { it["cmd"]!!.jsonPrimitive.content })
+    evict.close()
+    queue.close()
+    full.close()
+  }
+
+  @Test
   fun `the socket streams binary frames with frameAck and delivers native scroll commands`() {
     start()
     registerPair()

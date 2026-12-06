@@ -2081,6 +2081,15 @@
   }
   function screenMenu(s, pt) {
     const allowed = allowedNow();
+    if (s.side) {
+      // A screen beside the device's own (the glasses): its input names its display, and the
+      // device-wide actions (Home, rotate, inspect) stay on the device's own screen's menu.
+      const at = { display: s.display };
+      return [
+        allowed.has('text') && navigator.clipboard && navigator.clipboard.readText ? { label: 'Paste from my clipboard', run: () => pasteHost(s.device, at) } : null,
+        allowed.has('back') ? { label: 'Back', run: () => fire('back', at, s.device) } : null,
+      ];
+    }
     const acts = actionsOf(s.device);
     const pick = (id) => acts.find((a) => a.id === id);
     const items = [
@@ -2095,10 +2104,10 @@
     const theme = themeItem(s.device); if (theme) items.push({ sep: true }, Object.assign({ hint: theme.keys }, theme));
     return items;
   }
-  async function pasteHost(device) {
+  async function pasteHost(device, at) {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) { fire('text', { text: text.slice(0, 2000) }, device); nudge(); } else toast('Your clipboard has no text.');
+      if (text) { fire('text', Object.assign({ text: text.slice(0, 2000) }, at || {}), device); nudge(); } else toast('Your clipboard has no text.');
     } catch (_) { toast('The browser did not let the page read your clipboard.'); }
   }
   async function copyScreenshot(device) {

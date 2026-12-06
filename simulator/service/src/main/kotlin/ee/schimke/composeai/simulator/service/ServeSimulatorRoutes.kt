@@ -2165,10 +2165,15 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
   private companion object {
     const val TOUCH_UP_HEADROOM = 16
 
+    /** A streamed pointer command: a screen `touch` or a glasses `touchpad` with an `action`. */
+    fun isPointer(m: JsonObject): Boolean =
+      (m["cmd"] as? JsonPrimitive)?.contentOrNull.let { it == "touch" || it == "touchpad" } &&
+        m["action"] is JsonPrimitive
+
     fun isDropSafe(m: JsonObject): Boolean =
       m["id"] == null &&
-        ((m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
-          (m["action"] as? JsonPrimitive)?.contentOrNull == "move" || isCameraFrame(m))
+        (isPointer(m) && (m["action"] as? JsonPrimitive)?.contentOrNull == "move" ||
+          isCameraFrame(m))
 
     /** A live camera frame and nothing else: the next one replaces it. */
     fun isCameraFrame(m: JsonObject): Boolean =
@@ -2177,8 +2182,7 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
         m.keys.all { it in setOf("type", "cmd", "device", "frame") }
 
     fun isTouchUp(m: JsonObject): Boolean =
-      (m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
-        (m["action"] as? JsonPrimitive)?.contentOrNull == "up"
+      isPointer(m) && (m["action"] as? JsonPrimitive)?.contentOrNull == "up"
 
     /**
      * One move for two: the later position, carrying the earlier's samples in its `history` when
@@ -2210,9 +2214,11 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
       ) {
         return null
       }
+      if (prev["display"] != next["display"]) return null
       return when (cmd) {
         "camera" -> if (isCameraFrame(prev) && isCameraFrame(next)) next else null
-        "touch" ->
+        "touch",
+        "touchpad" ->
           if (
             (prev["action"] as? JsonPrimitive)?.contentOrNull == "move" &&
               (next["action"] as? JsonPrimitive)?.contentOrNull == "move"
