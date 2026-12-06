@@ -2324,7 +2324,8 @@ class Commands:
         check: bool = True,
         **args: Any,
     ) -> Any:
-        """`rotate`: turns the display; the fold turns with it
+        """`rotate`: turns the display; the fold turns with it. A phone also turns by itself for the
+        top activity's fixed orientation (below)
           value: `0`/`90`/`180`/`270`, `portrait`, `landscape`; default a quarter turn
         """
         return self._send("rotate", {"value": value}, device, timeout, check, args)

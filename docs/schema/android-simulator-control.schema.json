@@ -1354,7 +1354,7 @@
         ]
       },
       "rotate": {
-        "description": "turns the display; the fold turns with it",
+        "description": "turns the display; the fold turns with it. A phone also turns by itself for the top activity's fixed orientation ([below](#display-fold-and-device-state))",
         "x-arguments": "`value`? (`0`/`90`/`180`/`270`, `portrait`, `landscape`; default a quarter turn)",
         "properties": {
           "value": {
