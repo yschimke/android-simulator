@@ -1152,6 +1152,9 @@ public final class Session {
       case "sms":
         checkPackage(c);
         return SmsMessages.command(app, navigator, c);
+      case "telephony":
+        checkPackage(c);
+        return telephony(c);
       case "camera":
         checkPackage(c);
         return VirtualCamera.command(c);
@@ -2382,6 +2385,51 @@ public final class Session {
   private JSONObject qualifiers(String value) {
     display.qualifiers(value);
     return info();
+  }
+
+  private JSONObject telephony(JSONObject c) throws JSONException {
+    if (c.has("phoneNumber")) {
+      String number = c.optString("phoneNumber", "");
+      ee.schimke.composeai.simulator.shadows.SimulatorShadowTelephonyManager
+          .setConfiguredLine1Number(app, number);
+    }
+    String stateName = null;
+    if (c.has("callState")) {
+      stateName = c.getString("callState").toUpperCase(Locale.ROOT);
+      int stateCode;
+      switch (stateName) {
+        case "IDLE":
+          stateCode = android.telephony.TelephonyManager.CALL_STATE_IDLE;
+          break;
+        case "RINGING":
+          stateCode = android.telephony.TelephonyManager.CALL_STATE_RINGING;
+          break;
+        case "OFFHOOK":
+          stateCode = android.telephony.TelephonyManager.CALL_STATE_OFFHOOK;
+          break;
+        default:
+          throw new IllegalArgumentException(
+              "callState must be IDLE, RINGING or OFFHOOK, not " + stateName);
+      }
+      String incomingNumber = c.optString("incomingNumber", null);
+      ee.schimke.composeai.simulator.shadows.SimulatorShadowTelephonyManager
+          .setConfiguredCallState(app, stateCode, incomingNumber);
+      android.content.Intent phoneState =
+          new android.content.Intent(android.telephony.TelephonyManager.ACTION_PHONE_STATE_CHANGED);
+      phoneState.putExtra(android.telephony.TelephonyManager.EXTRA_STATE, stateName);
+      if (incomingNumber != null) {
+        phoneState.putExtra(
+            android.telephony.TelephonyManager.EXTRA_INCOMING_NUMBER, incomingNumber);
+      }
+      navigator.broadcast(phoneState);
+    }
+    Protocol.Json out = new Protocol.Json();
+    String line1 =
+        ee.schimke.composeai.simulator.shadows.SimulatorShadowTelephonyManager
+            .configuredLine1Number();
+    if (line1 != null) out.put("phoneNumber", line1);
+    if (stateName != null) out.put("callState", stateName);
+    return out.object();
   }
 
   private ResourceStrings resourceStrings;

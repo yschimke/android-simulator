@@ -960,7 +960,9 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
         new JSONObject()
             .put("x", round3(headPose.pos.x))
             .put("y", round3(headPose.pos.y))
-            .put("z", round3(headPose.pos.z));
+            .put("z", round3(headPose.pos.z))
+            .put("yaw", round2(headPose.rot.yawDegrees()))
+            .put("pitch", round2(headPose.rot.pitchDegrees()));
     return new JSONObject()
         .put("space", fullSpace ? "full" : "home")
         .put("fullSpace", fullSpace)

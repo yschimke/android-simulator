@@ -1616,7 +1616,9 @@ class SimulatorMcp(
           "{eval?, tab?} (the app's WebViews, and JavaScript in one); usb {op: status|attach|" +
           "detach|request, …}; whs {op, …} (Wear Health Services: exercises, availability, " +
           "metrics); controls {op?: list|set, panel, key, value} (the control panels' values); " +
-          "systemImage (the simulated system image). State and lifecycle: configure {state} " +
+          "systemImage (the simulated system image); telephony {phoneNumber?, callState?: " +
+          "IDLE|RINGING|OFFHOOK, incomingNumber?} (TelephonyManager line 1 number and call state). " +
+          "State and lifecycle: configure {state} " +
           "(applies a device state document); backup {to, transport?} (the app's backup set, as " +
           "bmgr makes it); restore {from?, transport?} (the app on a new phone, from a backup " +
           "set); peer {op?: start|stop|status, name, command} (a process playing a device); " +
@@ -1696,6 +1698,7 @@ class SimulatorMcp(
             "dataMap":{"type":"object","description":"dataLayer: payload as a DataMap"},"assets":{"type":"object"},
             "channel":{"type":"string","description":"dataLayer channel*: the channel token"},"errorCode":{"type":"integer"},"disassociate":{"type":"integer","description":"companion: an association id to remove"},
             "mute":{"type":"boolean","description":"audio: mute or unmute host speaker output"},"volume":{"type":"integer","description":"audio: set STREAM_MUSIC volume (0..maxVolume)"},"record":{"type":["string","boolean","null"],"description":"audio: WAV output path to start recording, or false to stop"},
+            "phoneNumber":{"type":"string","description":"telephony: device line 1 phone number"},"callState":{"type":"string","enum":["IDLE","RINGING","OFFHOOK"],"description":"telephony: simulated call state"},"incomingNumber":{"type":"string","description":"telephony: remote caller number for callState broadcasts"},
             "error":{"type":"string"},"result":{"type":"integer"},"responseUrl":{"type":"string"},"requestTimeoutMs":{"type":"integer"},
             "allowList":{"type":"array","items":{"type":"string"},"description":"localization: brand names or intentionally untranslated strings to allow"},
             "addCapability":{"type":"string"},"removeCapability":{"type":"string"},
@@ -2010,6 +2013,7 @@ class SimulatorMcp(
         "appSettings",
         "roles",
         "sms",
+        "telephony",
         "camera",
         "microphone",
         "toasts",

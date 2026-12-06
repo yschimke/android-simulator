@@ -555,7 +555,36 @@ internal class EmulatorConsole(
         device.simulator().request("network", "data" to JsonPrimitive(enabled))
         "OK"
       }
-      else -> "KO: usage: gsm <status|data <state>>"
+      "call" -> {
+        val number = args.getOrNull(1) ?: return "KO: usage: gsm call <phonenumber>"
+        phoneOutcome(device.phoneCalls.initCall(number), "call", number)
+      }
+      "accept" -> {
+        val number = args.getOrNull(1) ?: return "KO: usage: gsm accept <phonenumber>"
+        phoneOutcome(device.phoneCalls.accept(number), "accept", number)
+      }
+      "hold" -> {
+        val number = args.getOrNull(1) ?: return "KO: usage: gsm hold <phonenumber>"
+        phoneOutcome(device.phoneCalls.hold(number), "hold", number)
+      }
+      "cancel" -> {
+        val number = args.getOrNull(1) ?: return "KO: usage: gsm cancel <phonenumber>"
+        phoneOutcome(device.phoneCalls.cancel(number), "cancel", number)
+      }
+      "list" -> {
+        val calls = device.phoneCalls.list()
+        val lines =
+          calls.joinToString("\n") { "inbound from ${it.number} : ${it.state.consoleLabel}" }
+        if (lines.isEmpty()) "OK" else "$lines\nOK"
+      }
+      else -> "KO: usage: gsm <status|data <state>|call|accept|hold|cancel|list>"
+    }
+
+  private fun phoneOutcome(outcome: PhoneCalls.Outcome, action: String, number: String): String =
+    when (outcome) {
+      PhoneCalls.Outcome.OK -> "OK"
+      PhoneCalls.Outcome.BAD_NUMBER -> "KO: bad phone number '$number'"
+      PhoneCalls.Outcome.INVALID_ACTION -> "KO: cannot $action '$number' in current call state"
     }
 
   private fun multidisplay(args: List<String>): String =

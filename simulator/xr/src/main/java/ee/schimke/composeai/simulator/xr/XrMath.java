@@ -136,6 +136,19 @@ public final class XrMath {
       Quat qPitch = fromAxisAngle(new Vec3(1f, 0f, 0f), (float) Math.toRadians(pitchDeg));
       return qYaw.mul(qPitch);
     }
+
+    /** Yaw in degrees extracted from the rotated {@code -Z} forward axis. */
+    public float yawDegrees() {
+      Vec3 f = rotate(new Vec3(0f, 0f, -1f));
+      return (float) Math.toDegrees(Math.atan2(-f.x, -f.z));
+    }
+
+    /** Pitch in degrees extracted from the rotated {@code -Z} forward axis. */
+    public float pitchDegrees() {
+      Vec3 f = rotate(new Vec3(0f, 0f, -1f));
+      float clampedY = Math.max(-1f, Math.min(1f, f.y));
+      return (float) Math.toDegrees(Math.asin(clampedY));
+    }
   }
 
   /** Rigid 3D transform (translation + rotation). */

@@ -4062,12 +4062,16 @@ own `emulator_controller.proto` and `ui_controller_service.proto`
 | `streamAudio`, `injectAudio` | live speaker PCM stream (`audio` `pull`, resampled and converted to requested `S16`/`U8` mono/stereo) and live microphone PCM injection (`microphone`) |
 | `getLogcat`, `streamLogcat`, `streamNotification` | unary and live logcat (`Text` or `Parsed`) and live notifications (boot completed, posture, display power mode, display config changes, brightness, microphone) |
 | `UiController` (`showExtendedControls`, `closeExtendedControls`, `setUiTheme`, `getUserConfig`) | extended-controls state and UI theme configuration |
+| `sendPhone`, `setPhoneNumber` | simulated voice call lifecycle (init, accept, hold, resume, disconnect/reject) and device phone number (`telephony`, updating `TelephonyManager` state/listeners and broadcasting `android.intent.action.PHONE_STATE`), shared with console `gsm call`/`accept`/`hold`/`cancel`/`list` |
+| `getXrOptions`, `setXrOptions`, XR `InputEvent`s | XR passthrough/environment options (`xr` `passthroughOpacity`, `Notification.xrOptions`), hand/eye pointers, head pose/movement/velocity, and `RECENTER` (`xr` `action=reset` + zeroed `head`) |
+| `getEnvironment`, `setEnvironment`, `getHostCameras`, `rotateVirtualSceneCamera`, `setVirtualSceneCameraVelocity` | device environment variables, virtual scene camera listing, and XR virtual camera rotation/velocity (`UNIMPLEMENTED` on non-XR form factors) |
+| `SnapshotService` (`listSnapshots`, `saveSnapshot`, `loadSnapshot`, `deleteSnapshot`, `getScreenshot`, `updateSnapshot`) | per-AVD snapshots stored under `snapshots/<id>/` via `snapshotData` and `screenshot`, restored on `loadSnapshot` |
 
 The emulator console (`telnet localhost 5554` and `adb emu …`; `~/.emulator_console_auth_token` is
 created automatically when absent so `adb emu` prints command output) supports `avd`, `fold`,
 `unfold`, `posture`, `resize-display`, `rotate`, `geo fix`, `power`, `sms send`, `finger`, `sensor`,
-`physics`, `network`, `gsm`, `multidisplay`, `screenrecord screenshot`, `event`, `restart`, `ping`,
-and `kill`.
+`physics`, `network`, `gsm` (`status`, `data`, `call`, `accept`, `hold`, `cancel`, `list`),
+`multidisplay`, `screenrecord screenshot`, `event`, `restart`, `ping`, and `kill`.
 
 Studio's channel has no decompressors, not even `identity`, and grpc-java's server always names
 `grpc-encoding: identity` in its response headers, which fails every call ("Can't find decompressor

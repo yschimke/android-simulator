@@ -1,11 +1,14 @@
 package ee.schimke.composeai.cli.simulator.device
 
 import com.android.emulator.control.AndroidEvent
+import com.android.emulator.control.AngularVelocity
 import com.android.emulator.control.AudioFormat
 import com.android.emulator.control.AudioPacket
 import com.android.emulator.control.BatteryState
 import com.android.emulator.control.BootCompletedNotification
 import com.android.emulator.control.BrightnessValue
+import com.android.emulator.control.Camera
+import com.android.emulator.control.CameraList
 import com.android.emulator.control.ClipData
 import com.android.emulator.control.DisplayConfiguration
 import com.android.emulator.control.DisplayConfigurations
@@ -17,6 +20,7 @@ import com.android.emulator.control.EmulatorControllerGrpc
 import com.android.emulator.control.EmulatorStatus
 import com.android.emulator.control.Entry
 import com.android.emulator.control.EntryList
+import com.android.emulator.control.Environment
 import com.android.emulator.control.ExtendedControlsStatus
 import com.android.emulator.control.Fingerprint
 import com.android.emulator.control.FoldedDisplay
@@ -34,21 +38,28 @@ import com.android.emulator.control.Notification
 import com.android.emulator.control.PaneEntry
 import com.android.emulator.control.ParameterValue
 import com.android.emulator.control.PenEvent
+import com.android.emulator.control.PhoneCall
+import com.android.emulator.control.PhoneNumber
 import com.android.emulator.control.PhoneResponse
 import com.android.emulator.control.PhysicalModelValue
 import com.android.emulator.control.Posture
 import com.android.emulator.control.Rotation
+import com.android.emulator.control.RotationRadian
 import com.android.emulator.control.SensorValue
 import com.android.emulator.control.SmsMessage
 import com.android.emulator.control.ThemingStyle
 import com.android.emulator.control.TouchEvent
 import com.android.emulator.control.TouchpadEvent
+import com.android.emulator.control.Translation
 import com.android.emulator.control.UiControllerGrpc
 import com.android.emulator.control.UserConfig
 import com.android.emulator.control.UserConfigEntry
+import com.android.emulator.control.Velocity
 import com.android.emulator.control.VmConfiguration
 import com.android.emulator.control.VmRunState
 import com.android.emulator.control.WheelEvent
+import com.android.emulator.control.XrCommand
+import com.android.emulator.control.XrOptions
 import com.google.protobuf.ByteString
 import com.google.protobuf.Empty
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
@@ -154,11 +165,32 @@ internal class EmulatorGrpc(
   @Volatile private var extendedControlsVisible = false
   @Volatile private var uiTheme = ThemingStyle.Style.LIGHT
 
+  private val xrLock = Any()
+  private var xrEnvironment = XrOptions.Environment.LIVING_ROOM_DAY
+  private var xrPassthroughCoefficient = 0f
+  private var xrDimmingValue = 0f
+  private var xrHeadYawDeg = 0f
+  private var xrHeadPitchDeg = 0f
+  private var xrHeadX = 0f
+  private var xrHeadY = 0f
+  private var xrHeadZ = DEFAULT_XR_HEAD_Z
+  private var xrDefaultHeadZ = DEFAULT_XR_HEAD_Z
+  private var xrPoseSyncedLink: SimulatorLink? = null
+  private var xrLinearVelX = 0f
+  private var xrLinearVelY = 0f
+  private var xrLinearVelZ = 0f
+  private var xrAngularVelX = 0f
+  private var xrAngularVelY = 0f
+  private var xrAngularVelZ = 0f
+  private var xrVelocityThread: Thread? = null
+  @Volatile private var closed = false
+
   private val server: Server =
     IdentityEncoding.install(NettyServerBuilder.forAddress(InetSocketAddress("127.0.0.1", port)))
       .maxInboundMessageSize(16 * 1024 * 1024)
       .addService(ServerInterceptors.intercept(Controller(), Auth()))
       .addService(ServerInterceptors.intercept(UiController(), Auth()))
+      .addService(ServerInterceptors.intercept(EmulatorSnapshots(device), Auth()))
       .build()
 
   val port: Int
@@ -170,8 +202,23 @@ internal class EmulatorGrpc(
   }
 
   override fun close() {
+    closed = true
+    stopXrVelocity()
     stopHostMicrophone(notifySimulator = false)
     server.shutdownNow()
+  }
+
+  private fun stopXrVelocity() {
+    synchronized(xrLock) {
+      xrLinearVelX = 0f
+      xrLinearVelY = 0f
+      xrLinearVelZ = 0f
+      xrAngularVelX = 0f
+      xrAngularVelY = 0f
+      xrAngularVelZ = 0f
+      xrVelocityThread?.interrupt()
+      xrVelocityThread = null
+    }
   }
 
   /** Called when an external transport (e.g. `adb emu fold`) changes the device's posture. */
@@ -606,6 +653,14 @@ internal class EmulatorGrpc(
               value.hasWheelEvent() -> wheel(value.wheelEvent)
               value.hasPenEvent() -> pen(value.penEvent)
               value.hasAndroidEvent() -> androidEvent(value.androidEvent)
+              value.hasXrHandEvent() -> mouse(value.xrHandEvent)
+              value.hasXrEyeEvent() -> mouse(value.xrEyeEvent)
+              value.hasXrCommand() -> xrCommand(value.xrCommand)
+              value.hasXrHeadRotationEvent() -> xrHeadRotation(value.xrHeadRotationEvent)
+              value.hasXrHeadMovementEvent() -> xrHeadMovement(value.xrHeadMovementEvent)
+              value.hasXrHeadAngularVelocityEvent() ->
+                xrHeadAngularVelocity(value.xrHeadAngularVelocityEvent)
+              value.hasXrHeadVelocityEvent() -> xrHeadVelocity(value.xrHeadVelocityEvent)
             }
           }
             .onFailure { device.log("gRPC input: ${it.message}") }
@@ -807,6 +862,315 @@ internal class EmulatorGrpc(
         }
         Empty.getDefaultInstance()
       }
+
+    override fun sendPhone(request: PhoneCall, response: StreamObserver<PhoneResponse>) =
+      answer(response) {
+        val outcome =
+          when (request.operation) {
+            PhoneCall.Operation.InitCall -> device.phoneCalls.initCall(request.number)
+            PhoneCall.Operation.AcceptCall -> device.phoneCalls.accept(request.number)
+            PhoneCall.Operation.PlaceCallOnHold -> device.phoneCalls.hold(request.number)
+            PhoneCall.Operation.TakeCallOffHold -> device.phoneCalls.resume(request.number)
+            PhoneCall.Operation.RejectCallExplicit,
+            PhoneCall.Operation.RejectCallBusy,
+            PhoneCall.Operation.DisconnectCall -> device.phoneCalls.cancel(request.number)
+            else -> null
+          }
+        val code =
+          when (outcome) {
+            null -> PhoneResponse.Response.BadOperation
+            PhoneCalls.Outcome.OK -> PhoneResponse.Response.OK
+            PhoneCalls.Outcome.BAD_NUMBER -> PhoneResponse.Response.BadNumber
+            PhoneCalls.Outcome.INVALID_ACTION -> PhoneResponse.Response.InvalidAction
+          }
+        PhoneResponse.newBuilder().setResponse(code).build()
+      }
+
+    override fun setPhoneNumber(request: PhoneNumber, response: StreamObserver<PhoneResponse>) =
+      answer(response) {
+        val code =
+          when (device.phoneCalls.setPhoneNumber(request.number)) {
+            PhoneCalls.Outcome.OK -> PhoneResponse.Response.OK
+            PhoneCalls.Outcome.BAD_NUMBER -> PhoneResponse.Response.BadNumber
+            PhoneCalls.Outcome.INVALID_ACTION -> PhoneResponse.Response.InvalidAction
+          }
+        PhoneResponse.newBuilder().setResponse(code).build()
+      }
+
+    override fun getXrOptions(request: Empty, response: StreamObserver<XrOptions>) =
+      answer(response) {
+        val simPassthrough = runCatching {
+          val reply = device.simulator().request("xr", "settleMs" to JsonPrimitive(0))
+          reply["passthroughOpacity"]?.jsonPrimitive?.doubleOrNull?.toFloat()
+        }
+          .getOrNull()
+        synchronized(xrLock) {
+          if (simPassthrough != null) {
+            xrPassthroughCoefficient = simPassthrough.coerceIn(0f, 1f)
+          }
+          XrOptions.newBuilder()
+            .setEnvironment(xrEnvironment)
+            .setPassthroughCoefficient(xrPassthroughCoefficient)
+            .setDimmingValue(xrDimmingValue)
+            .build()
+        }
+      }
+
+    override fun setXrOptions(request: XrOptions, response: StreamObserver<Empty>) =
+      answer(response) {
+        val updated =
+          synchronized(xrLock) {
+            if (request.environment != XrOptions.Environment.UNRECOGNIZED) {
+              xrEnvironment = request.environment
+            }
+            xrPassthroughCoefficient = request.passthroughCoefficient.coerceIn(0f, 1f)
+            xrDimmingValue = request.dimmingValue.coerceIn(0f, 1f)
+            XrOptions.newBuilder()
+              .setEnvironment(xrEnvironment)
+              .setPassthroughCoefficient(xrPassthroughCoefficient)
+              .setDimmingValue(xrDimmingValue)
+              .build()
+          }
+        runCatching {
+          device
+            .simulator()
+            .request(
+              "xr",
+              "passthroughOpacity" to JsonPrimitive(updated.passthroughCoefficient.toDouble()),
+            )
+        }
+        broadcastNotification(Notification.newBuilder().setXrOptions(updated).build())
+        Empty.getDefaultInstance()
+      }
+
+    override fun getEnvironment(request: Empty, response: StreamObserver<Environment>) =
+      answer(response) { Environment.newBuilder().putAllEnvironment(device.environment).build() }
+
+    override fun setEnvironment(request: Environment, response: StreamObserver<Empty>) =
+      answer(response) {
+        device.environment.putAll(request.environmentMap)
+        Empty.getDefaultInstance()
+      }
+
+    override fun getHostCameras(request: Empty, response: StreamObserver<CameraList>) =
+      answer(response) {
+        CameraList.newBuilder()
+          .addCameras(Camera.newBuilder().setId("0").setDisplayName("Virtual Scene (Back)"))
+          .addCameras(Camera.newBuilder().setId("1").setDisplayName("Virtual Scene (Front)"))
+          .build()
+      }
+
+    override fun rotateVirtualSceneCamera(
+      request: RotationRadian,
+      response: StreamObserver<Empty>,
+    ) =
+      answer(response) {
+        if (
+          device.config.formFactor != ApkFormFactor.XR &&
+            device.config.formFactor != ApkFormFactor.QUEST
+        ) {
+          throw UnsupportedOperationException(
+            "virtual scene camera rotation is only supported on XR form factors",
+          )
+        }
+        xrHeadRotation(request)
+        Empty.getDefaultInstance()
+      }
+
+    override fun setVirtualSceneCameraVelocity(
+      request: Velocity,
+      response: StreamObserver<Empty>,
+    ) =
+      answer(response) {
+        if (
+          device.config.formFactor != ApkFormFactor.XR &&
+            device.config.formFactor != ApkFormFactor.QUEST
+        ) {
+          throw UnsupportedOperationException(
+            "virtual scene camera velocity is only supported on XR form factors",
+          )
+        }
+        xrHeadVelocity(request)
+        Empty.getDefaultInstance()
+      }
+
+    private fun syncXrHeadPoseLocked(sim: SimulatorLink) {
+      if (xrPoseSyncedLink === sim) return
+      val reply = runCatching { sim.request("xr", "settleMs" to JsonPrimitive(0)) }.getOrNull()
+      val head = reply?.get("head") as? JsonObject
+      xrHeadX = head?.get("x")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+      xrHeadY = head?.get("y")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+      xrHeadZ = head?.get("z")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: DEFAULT_XR_HEAD_Z
+      xrDefaultHeadZ = xrHeadZ
+      xrHeadYawDeg = head?.get("yaw")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+      xrHeadPitchDeg = head?.get("pitch")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+      xrPoseSyncedLink = sim
+    }
+
+    private fun xrCommand(command: XrCommand) {
+      if (command.action == XrCommand.Action.RECENTER) {
+        val sim = device.simulator()
+        val resetZ: Float
+        synchronized(xrLock) {
+          syncXrHeadPoseLocked(sim)
+          xrLinearVelX = 0f
+          xrLinearVelY = 0f
+          xrLinearVelZ = 0f
+          xrAngularVelX = 0f
+          xrAngularVelY = 0f
+          xrAngularVelZ = 0f
+          xrVelocityThread?.interrupt()
+          xrVelocityThread = null
+          xrHeadYawDeg = 0f
+          xrHeadPitchDeg = 0f
+          xrHeadX = 0f
+          xrHeadY = 0f
+          xrHeadZ = xrDefaultHeadZ
+          resetZ = xrHeadZ
+        }
+        val head = buildJsonObject {
+          put("x", 0.0)
+          put("y", 0.0)
+          put("z", resetZ.toDouble())
+          put("yaw", 0.0)
+          put("pitch", 0.0)
+        }
+        sim.request("xr", "action" to JsonPrimitive("reset"), "head" to head)
+      }
+    }
+
+    private fun xrHeadRotation(delta: RotationRadian) {
+      val sim = device.simulator()
+      val pose =
+        synchronized(xrLock) {
+          syncXrHeadPoseLocked(sim)
+          xrHeadPitchDeg =
+            (xrHeadPitchDeg + Math.toDegrees(delta.x.toDouble()).toFloat()).coerceIn(-60f, 60f)
+          xrHeadYawDeg =
+            (xrHeadYawDeg + Math.toDegrees(delta.y.toDouble()).toFloat()).coerceIn(-180f, 180f)
+          floatArrayOf(xrHeadYawDeg, xrHeadPitchDeg, xrHeadX, xrHeadY, xrHeadZ)
+        }
+      sendXrHeadPose(sim, pose[0], pose[1], pose[2], pose[3], pose[4])
+    }
+
+    private fun xrHeadMovement(delta: Translation) {
+      val sim = device.simulator()
+      val pose =
+        synchronized(xrLock) {
+          syncXrHeadPoseLocked(sim)
+          xrHeadX += delta.deltaX
+          xrHeadY += delta.deltaY
+          xrHeadZ += delta.deltaZ
+          floatArrayOf(xrHeadYawDeg, xrHeadPitchDeg, xrHeadX, xrHeadY, xrHeadZ)
+        }
+      sendXrHeadPose(sim, pose[0], pose[1], pose[2], pose[3], pose[4])
+    }
+
+    private fun xrHeadAngularVelocity(velocity: AngularVelocity) {
+      synchronized(xrLock) {
+        xrAngularVelX = velocity.omegaX
+        xrAngularVelY = velocity.omegaY
+        xrAngularVelZ = velocity.omegaZ
+        updateXrVelocityLoopLocked()
+      }
+    }
+
+    private fun xrHeadVelocity(velocity: Velocity) {
+      synchronized(xrLock) {
+        xrLinearVelX = velocity.x
+        xrLinearVelY = velocity.y
+        xrLinearVelZ = velocity.z
+        updateXrVelocityLoopLocked()
+      }
+    }
+
+    private fun updateXrVelocityLoopLocked() {
+      val active =
+        xrLinearVelX != 0f ||
+          xrLinearVelY != 0f ||
+          xrLinearVelZ != 0f ||
+          xrAngularVelX != 0f ||
+          xrAngularVelY != 0f ||
+          xrAngularVelZ != 0f
+      if (!active) {
+        xrVelocityThread?.interrupt()
+        xrVelocityThread = null
+        return
+      }
+      if (xrVelocityThread?.isAlive == true) return
+      val thread =
+        Thread(
+            {
+              var lastNanos = System.nanoTime()
+              while (!closed && !device.exit.isDone && !Thread.currentThread().isInterrupted) {
+                try {
+                  Thread.sleep(XR_VELOCITY_TICK_MS)
+                } catch (_: InterruptedException) {
+                  break
+                }
+                val now = System.nanoTime()
+                val dt = ((now - lastNanos) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.25f)
+                lastNanos = now
+                val sim = runCatching { device.simulator(timeoutMs = 1_000) }.getOrNull() ?: break
+                val pose =
+                  synchronized(xrLock) {
+                    val running =
+                      xrLinearVelX != 0f ||
+                        xrLinearVelY != 0f ||
+                        xrLinearVelZ != 0f ||
+                        xrAngularVelX != 0f ||
+                        xrAngularVelY != 0f ||
+                        xrAngularVelZ != 0f
+                    if (!running) {
+                      if (xrVelocityThread === Thread.currentThread()) xrVelocityThread = null
+                      return@Thread
+                    }
+                    syncXrHeadPoseLocked(sim)
+                    xrHeadX += xrLinearVelX * dt
+                    xrHeadY += xrLinearVelY * dt
+                    xrHeadZ += xrLinearVelZ * dt
+                    xrHeadPitchDeg =
+                      (xrHeadPitchDeg + Math.toDegrees((xrAngularVelX * dt).toDouble()).toFloat())
+                        .coerceIn(-60f, 60f)
+                    xrHeadYawDeg =
+                      (xrHeadYawDeg + Math.toDegrees((xrAngularVelY * dt).toDouble()).toFloat())
+                        .coerceIn(-180f, 180f)
+                    floatArrayOf(xrHeadYawDeg, xrHeadPitchDeg, xrHeadX, xrHeadY, xrHeadZ)
+                  }
+                runCatching { sendXrHeadPose(sim, pose[0], pose[1], pose[2], pose[3], pose[4]) }
+              }
+            },
+            "grpc-xr-velocity",
+          )
+          .apply {
+            isDaemon = true
+            start()
+          }
+      xrVelocityThread = thread
+    }
+
+    private fun sendXrHeadPose(
+      sim: SimulatorLink,
+      yaw: Float,
+      pitch: Float,
+      x: Float,
+      y: Float,
+      z: Float,
+    ) {
+      val head = buildJsonObject {
+        put("x", x.toDouble())
+        put("y", y.toDouble())
+        put("z", z.toDouble())
+        put("yaw", yaw.toDouble())
+        put("pitch", pitch.toDouble())
+      }
+      sim.request(
+        "xr",
+        "yaw" to JsonPrimitive(yaw.toDouble()),
+        "pitch" to JsonPrimitive(pitch.toDouble()),
+        "head" to head,
+      )
+    }
 
     private fun readSensor(target: SensorValue.SensorType): SensorValue {
       val sensorName = sensorNameFor(target)
@@ -2133,6 +2497,8 @@ internal class EmulatorGrpc(
     internal const val LONG_PRESS_MS = 500L
     internal const val TOUCHPAD_MAX_X = 1541
     internal const val TOUCHPAD_MAX_Y = 296
+    private const val DEFAULT_XR_HEAD_Z = 1.5f
+    private const val XR_VELOCITY_TICK_MS = 50L
 
     private val AUTHORIZATION: Metadata.Key<String> =
       Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER)

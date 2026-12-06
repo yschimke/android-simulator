@@ -95,4 +95,23 @@ public class XrMathTest {
             new XrMath.Vec3(10f, 0f, 1.5f), new XrMath.Vec3(0f, 0f, -1f), frontWall, 5.0f, 2.8f);
     assertTrue(miss < 0f);
   }
+
+  @Test
+  public void yawPitchDegreesRoundTrip() {
+    assertEquals(0f, XrMath.Quat.IDENTITY.yawDegrees(), EPS);
+    assertEquals(0f, XrMath.Quat.IDENTITY.pitchDegrees(), EPS);
+
+    float[][] cases = {
+      {35f, -15f},
+      {-120f, 40f},
+      {90f, 0f},
+      {0f, 30f},
+      {-45f, -55f},
+    };
+    for (float[] c : cases) {
+      XrMath.Quat q = XrMath.Quat.fromYawPitchDegrees(c[0], c[1]);
+      assertEquals(c[0], q.yawDegrees(), 1e-3f);
+      assertEquals(c[1], q.pitchDegrees(), 1e-3f);
+    }
+  }
 }
