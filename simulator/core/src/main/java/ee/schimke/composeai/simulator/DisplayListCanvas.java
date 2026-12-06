@@ -195,6 +195,8 @@ public final class DisplayListCanvas extends Canvas {
   private static boolean filters(Paint paint) {
     if (paint == null) return false;
     if (paint.getColorFilter() != null || paint.getXfermode() != null) return true;
+    // Blend modes are API 29; before it, a mode is an Xfermode.
+    if (android.os.Build.VERSION.SDK_INT < 29) return false;
     BlendMode mode = paint.getBlendMode();
     return mode != null && mode != BlendMode.SRC_OVER;
   }

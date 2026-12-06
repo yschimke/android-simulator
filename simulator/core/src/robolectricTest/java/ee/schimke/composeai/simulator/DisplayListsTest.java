@@ -415,6 +415,18 @@ public class DisplayListsTest {
     assertEquals(0, replayed.getPixel(30, 30));
   }
 
+  /** Before API 29 (no {@code Paint.getBlendMode}), a layer with a plain paint is still a layer. */
+  @Test
+  @Config(sdk = 28)
+  public void aLayerIsRecordedBeforeBlendModes() throws Exception {
+    Paint half = new Paint();
+    half.setAlpha(128);
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.saveLayer(0, 0, 50, 50, half);
+    canvas.restore();
+    assertTrue(canvas.ops().toString(), names(canvas.ops()).contains("saveLayer"));
+  }
+
   /** Before API 34, intersecting an inverse path keeps its outside: no bounds are recorded. */
   @Test
   @Config(sdk = 33)
