@@ -827,7 +827,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `info` | `display`? | package, version, SDK, form factor, qualifiers, `round`, display size, `display` (as below), top activity; with `--launcher`, `surface` (`app`, `home`, `drawer`, `picker`). With `display`, `width`, `height`, `density` and `activity` are that display's |
 | `ping` | | uptime |
 | `zoom` | `value`? (`in`, `out`, `actual`, `fit`, `"75%"` or `0.75`) | the window's [zoom](#running-an-apk-in-the-robolectric-simulator); returns `scale`, the device and shown sizes, where the display is on screen (`screenX`, `screenY`) and `alwaysOnTop`. Errors with `--headless` |
-| `wait` | `ms` (or `settleMs`), `until`?, `quietMs`?, `display`? | lets the app run; with `"until":"still"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled once per quiet period (two equal frames prove it), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
+| `wait` | `ms` (or `settleMs`), `until`?, `quietMs`?, `display`? | lets the app run; with `"until":"still"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled at once and then once per quiet period (two equal frames prove it, so a screen already at rest answers after one quiet period), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
@@ -5741,8 +5741,15 @@ each pull request; locally, `compose-render render --module :simulator-controls-
 - **APK-bundled:** a plugin and its `META-INF/services/…` descriptor packaged in a debug or
   `androidTest` APK are discovered automatically without `--plugin`.
 - **Introspection:** send `{"cmd":"plugins"}` on the control channel to list all active plugins,
-  their `order`, their `commands`, and each command's `usage` where the plugin gives one
-  (`commandUsage`); `{"cmd":"controls"}` lists their control panels.
+  their `order`, their `commands`, each command's `usage` where the plugin gives one
+  (`commandUsage`), and `startupMs`, what its start-up hooks (`onBeforeProviders`,
+  `onBeforeApplicationCreate`, `onSessionStart`) took, with the plugins' total beside the list;
+  `{"cmd":"controls"}` lists their control panels.
+- **UI settles:** a command waits out the UI settle only when the plugin that handles it says it
+  `changesUi` (by name, or by name and payload with `changesUi(name, payload)`, as Firebase does:
+  its reads answer at once, every other action settles); no other plugin is asked. The simulator's
+  own reads (`info`, `hierarchy`, `screenshot`, a bare `permissions`) answer at once; any command
+  not known to be a read settles.
 - **Over MCP:** `simulator_command`'s schema enumerates the built-in commands and the bundled
   plugins', but its `cmd` also takes any other name, so a plugin's command is sent like any other,
   with its arguments beside `cmd`. `plugins` is how an agent finds them, and an `unknown command`

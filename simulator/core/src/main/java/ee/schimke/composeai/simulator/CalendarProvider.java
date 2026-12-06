@@ -177,15 +177,23 @@ public final class CalendarProvider extends ContentProvider {
 
   @Override
   public boolean onCreate() {
+    // The database is made on the provider's first use: most apps never read a calendar, and
+    // every launch would otherwise pay for SQLite's start-up before Application.onCreate().
+    return true;
+  }
+
+  /** The provider's database, made with its empty tables on first use. Callers hold the lock. */
+  private void open() {
+    if (db != null) return;
     db = SQLiteDatabase.create(null);
     for (String table : TABLES) {
       db.execSQL("CREATE TABLE " + table + " (_id INTEGER PRIMARY KEY AUTOINCREMENT)");
     }
-    return true;
   }
 
   @Override
   public synchronized Uri insert(Uri uri, ContentValues values) {
+    open();
     String table = tableOf(uri);
     if (table == null || !TABLES.contains(table)) return null;
     ContentValues row = values == null ? new ContentValues() : new ContentValues(values);
@@ -209,6 +217,7 @@ public final class CalendarProvider extends ContentProvider {
   @Override
   public synchronized Cursor query(
       Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
+    open();
     String table = tableOf(uri);
     if (table == null) return new MatrixCursor(projection != null ? projection : new String[0]);
     long id = parseId(uri);
@@ -243,6 +252,7 @@ public final class CalendarProvider extends ContentProvider {
   @Override
   public synchronized int update(
       Uri uri, ContentValues values, String selection, String[] selectionArgs) {
+    open();
     String table = tableOf(uri);
     if (table == null || !TABLES.contains(table) || values == null) return 0;
     for (String key : values.keySet()) addColumn(table, key);
@@ -261,6 +271,7 @@ public final class CalendarProvider extends ContentProvider {
 
   @Override
   public synchronized int delete(Uri uri, String selection, String[] selectionArgs) {
+    open();
     String table = tableOf(uri);
     if (table == null || !TABLES.contains(table)) return 0;
     long id = parseId(uri);

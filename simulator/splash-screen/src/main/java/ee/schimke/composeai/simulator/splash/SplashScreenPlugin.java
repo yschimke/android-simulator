@@ -46,11 +46,6 @@ public final class SplashScreenPlugin implements SimulatorPlugin {
   }
 
   @Override
-  public boolean changesUi(String commandName) {
-    return true;
-  }
-
-  @Override
   public JSONObject handleCommand(String commandName, JSONObject payload) throws Exception {
     return windows != null ? windows.commandOnMain(payload) : new JSONObject();
   }
