@@ -313,8 +313,8 @@
     }
     renderAdd();
     const idle = available.filter((d) => plan.get(d).shown && plan.get(d).state === 'idle');
-    $('sim-start').hidden = !!session || !idle.length;
-    $('sim-start').textContent = idle.length > 1 ? 'Start both' : 'Start';
+    $('sim-start').hidden = !!session || idle.length < 2;
+    $('sim-start').textContent = idle.length > 2 ? 'Start all' : 'Start both';
   }
 
   function tickCard(d) {
@@ -550,7 +550,7 @@
   function attachSession(body) {
     session = body;
     audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
-    $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true;
+    $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true; $('sim-live').hidden = false; liveStage(null);
     sessionDevices = (body.devices || []).concat(body.pending || []);
     renderPlan();
     connect();
@@ -639,7 +639,9 @@
     if (!btn) return;
     btn.setAttribute('aria-pressed', scenarioRecording ? 'true' : 'false');
     btn.classList.toggle('recording', scenarioRecording);
-    btn.textContent = scenarioRecording ? 'Stop scenario' : 'Record scenario';
+    btn.textContent = scenarioRecording ? 'Stop recording scenario' : 'Record scenario';
+    document.querySelector('.split').classList.toggle('recording', scenarioRecording || !!recorder);
+    liveStage(null);
   }
   function toggleScenarioRecording() {
     if (!session) return;
@@ -668,6 +670,7 @@
         $('sim-devices').dataset.label = m.label;
         asleep = m.stage === 'paused' || m.stage === 'hibernated';
         if (asleep) { stopAudioNodes(); audioLevels.clear(); updateAudioUi(); }
+        liveStage(m);
         $('sim-stage-label').textContent = m.label;
         $('sim-progress').value = m.step; $('sim-progress').max = m.steps;
         $('sim-stage-elapsed').textContent = Math.round(m.elapsedMillis / 1000) + ' s';
@@ -680,7 +683,8 @@
         // control panels: reloading them queues a command per panel ahead of the next frame.
         const same = lane && laneKey(lane) === laneKey(m);
         lane = m; buildDevices(m); onLanePlan(m);
-        if (!same) { initDisplay(m); loadControls(m); logcatLane(m); }
+        if (!same) { initDisplay(m); loadControls(m); logcatLane(m); sideLane(m); }
+        statusBar();
         countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break; }
       case 'audio': {
         const view = m.pcmBase64 ? base64ToDataView(m.pcmBase64) : null;
@@ -904,7 +908,7 @@
   // device joining), forgotten when the session ends.
   const usedPanels = new Set();
   let controlsGen = 0;
-  function controlsReset(sessionEnded) { controlsGen++; panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); if (sessionEnded) usedPanels.clear(); const root = $('sim-controls'); root.innerHTML = ''; root.hidden = true; }
+  function controlsReset(sessionEnded) { controlsGen++; panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); if (sessionEnded) usedPanels.clear(); const root = $('sim-controls'); root.innerHTML = ''; root.hidden = true; controlsCount(); }
   const onPage = (e) => e.active || usedPanels.has(e.key) || pins.includes(e.key);
   function placePanel(e) {
     const shown = onPage(e);
@@ -965,6 +969,7 @@
       }
     } else off.forEach((e) => option(sel, e));
     bar.hidden = off.length === 0;
+    controlsCount();
   }
   // The player lays a document out, once, at the canvas's size and density as it loads it: a later
   // resize or density moves the canvas but not the layout (each was laid out at the canvas's
@@ -1040,7 +1045,7 @@
     }
     if (gen !== controlsGen) return;
     if (!panels.size) $('sim-controls').hidden = true;
-    controlsBar();
+    controlsBar(); controlsCount();
   }
   // Logcat: each device's log, for a session whose tier may read it (the operator's: its lane lists
   // `logcat`). While open it asks the device for what was logged since its last answer, once a
@@ -1057,7 +1062,7 @@
   function logcatLane(m) {
     const wrap = $('sim-logcat');
     const allowed = (m.commands || []).indexOf('logcat') >= 0 && (m.devices || []).length > 0;
-    wrap.hidden = !allowed;
+    wrap.hidden = !allowed; $('sim-tab-logcat').hidden = !allowed;
     if (!allowed) { logcatStop(); return; }
     const sel = $('sim-logcat-device'); const was = sel.value; sel.innerHTML = '';
     m.devices.forEach((d) => { const o = document.createElement('option'); o.value = d.device; o.textContent = NAMES[d.device] || d.device; sel.appendChild(o); });
@@ -1065,13 +1070,13 @@
     sel.hidden = m.devices.length < 2;
     logcat.device = sel.value;
     renderLogcat();
-    if (wrap.open) logcatStart();
+    if (sideTab === 'logcat' && !$('sim-side').hidden) logcatStart();
   }
   function logcatStart() { if (!logcat.timer) { logcat.timer = setInterval(logcatPoll, LOGCAT_POLL_MS); logcatPoll(); } }
   function logcatStop() { clearInterval(logcat.timer); logcat.timer = null; }
   function logcatReset() {
     logcatStop(); logcat.devices.clear(); logcat.device = null;
-    $('sim-logcat').hidden = true; $('sim-logcat-rows').textContent = ''; $('sim-logcat-status').textContent = '';
+    $('sim-logcat').hidden = true; $('sim-tab-logcat').hidden = true; $('sim-logcat-rows').textContent = ''; $('sim-logcat-status').textContent = '';
   }
   async function logcatPoll() {
     // Not while the page is hidden or the session asleep: a command wakes a paused or hibernated
@@ -1118,7 +1123,6 @@
     $('sim-logcat-status').textContent = !st || !st.entries.length ? (logcat.paused ? 'paused' : '')
       : shown.length + ' of ' + st.entries.length + (logcat.paused ? ' · paused' : '');
   }
-  $('sim-logcat').addEventListener('toggle', () => { if ($('sim-logcat').open) logcatStart(); else logcatStop(); });
   $('sim-logcat-device').addEventListener('change', (e) => { logcat.device = e.target.value; renderLogcat(); logcatPoll(); });
   $('sim-logcat-level').addEventListener('change', renderLogcat);
   $('sim-logcat-filter').addEventListener('input', renderLogcat);
@@ -1319,7 +1323,7 @@
       if (!entry.touched && entry.det.open !== entry.active) { entry.programmatic = true; entry.det.open = entry.active; }
       if (entry.active) { play(entry); toParent('controls', { device: device, panel: p.id, active: true }); }
       placePanel(entry);
-      controlsBar();
+      controlsBar(); controlsCount();
     }
   }
   function size(s) {
@@ -1330,8 +1334,11 @@
       s.screen.style.height = Math.round(s.h * fill) + 'px';
       return;
     }
-    const maxH = Math.min(window.innerHeight - 160, s.device === 'watch' ? 360 : 720);
-    const maxW = s.device === 'watch' ? 360 : Math.max(240, (window.innerWidth - 64) / (screens.size || 1));
+    const maxH = Math.min(window.innerHeight - 200, s.device === 'watch' ? 360 : 720);
+    // Each device's share of the column, less its rail and the gap between devices.
+    const n = screens.size || 1;
+    const col = ($('sim-devices').clientWidth || window.innerWidth - 64) - 84 * n;
+    const maxW = Math.max(s.device === 'watch' ? 160 : 220, Math.min(s.device === 'watch' ? 360 : Infinity, col / n));
     const scale = Math.min(maxH / s.h, maxW / s.w, 1);
     s.screen.style.width = Math.round(s.w * scale) + 'px';
     s.screen.style.height = Math.round(s.h * scale) + 'px';
@@ -1362,44 +1369,29 @@
       }
       const wait = document.createElement('div'); wait.className = 'wait'; wait.textContent = 'Waiting for a frame…';
       screen.appendChild(wait);
-      const keys = document.createElement('div'); keys.className = 'keys';
-      const button = (text, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.title = title; b.onclick = () => { fn(); wrap.focus(); }; keys.appendChild(b); };
-      button('◁', 'Back', () => command('back', {}, device));
-      if (m.launcher) button('○', 'Home', () => command('home', {}, device));
-      if (device === 'phone' && allowed.has('rotate')) button('⟳', 'Rotate', () => command('rotate', {}, device));
-      // A foldable: close it to its outer screen and open it again, and turn its fold through
-      // flat, half open like a book, and half open on a table.
-      // The fold as last set here, kept across a new lane of the same session (a reconnect, a
-      // device added), which names the profile the device started with, not what it has been
-      // folded to since. A new session starts from its own profile.
-      if (device === 'phone' && String(d.profile || '').startsWith('foldable')) {
-        const foldKey = (session ? session.sessionId : '') + '/' + device;
-        const fold = foldState.get(foldKey) || { open: d.profile === 'foldable', posture: 0 };
-        foldState.set(foldKey, fold);
-        const postures = ['flat', 'book', 'tabletop'];
-        // The hinge turned as a hand turns it, the app moving between the screens on the way; a
-        // session without `fold` switches between the two reference devices instead.
-        if (allowed.has('fold')) button('⧉', 'Fold or unfold', () => {
-          fold.open = !fold.open; fold.posture = 0;
-          command('fold', { value: fold.open ? 'open' : 'close' }, device);
-        });
-        else if (allowed.has('device')) button('⧉', 'Fold or unfold', () => {
-          fold.open = !fold.open; fold.posture = 0;
-          command('device', { value: fold.open ? 'foldable' : 'foldable-folded' }, device);
-        });
-        if (allowed.has('posture')) button('⌳', 'Posture: flat, book, tabletop', () => {
-          if (!fold.open) return;
-          fold.posture = (fold.posture + 1) % postures.length;
-          command('posture', { value: postures[fold.posture] }, device);
-        });
+      // The device's own buttons, in a rail beside its screen, as a device's hardware keys are.
+      const rail = document.createElement('div'); rail.className = 'rail'; rail.setAttribute('role', 'toolbar'); rail.setAttribute('aria-label', (NAMES[device] || device) + ' buttons'); rail.setAttribute('aria-orientation', 'vertical');
+      const button = (icon, title, fn, hint) => {
+        const b = document.createElement('button'); b.type = 'button'; b.innerHTML = ICONS[icon] || ''; b.title = title + (hint ? ' (' + keyLabel(hint) + ')' : ''); b.setAttribute('aria-label', title);
+        b.onclick = () => { fn(); wrap.focus(); }; rail.appendChild(b); return b;
+      };
+      const sep = () => { if (rail.lastChild && !rail.lastChild.classList.contains('sep')) rail.appendChild(el('div', 'sep')); };
+      for (const a of deviceActions(device, d, allowed, m)) {
+        if (!a.rail) continue;
+        if (a.sep) sep();
+        button(a.rail, a.label, () => a.run(device), a.keys);
       }
-      if (device === 'watch') {
-        button('▲', 'Crown up', () => command('rotary', { delta: 1, count: 3 }, device));
-        button('▼', 'Crown down', () => command('rotary', { delta: -1, count: 3 }, device));
-        button('●', 'Side button', () => key(device, 'STEM_PRIMARY'));
-      }
-      const name = document.createElement('div'); name.className = 'name'; name.textContent = device;
-      wrap.append(screen, keys);
+      if (rail.lastChild && rail.lastChild.classList.contains('sep')) rail.lastChild.remove();
+      const foot = document.createElement('div'); foot.className = 'foot';
+      const name = document.createElement('div'); name.className = 'name'; name.textContent = NAMES[device] || device;
+      const more = document.createElement('button'); more.type = 'button'; more.className = 'dev-more'; more.textContent = '⋯';
+      more.title = (NAMES[device] || device) + ' settings'; more.setAttribute('aria-label', more.title); more.setAttribute('aria-haspopup', 'menu');
+      more.onclick = (e) => { e.stopPropagation(); focusDevice(device); openMenu(more, deviceMenu(device)); };
+      foot.append(name, more);
+      const body = document.createElement('div'); body.className = 'body';
+      body.append(screen); if (rail.children.length) body.append(rail);
+      wrap.append(body);
+      wrap.addEventListener('focusin', () => focusDevice(device));
       // A device with more than its own display (a phone's AI glasses): which one this view shows.
       if (d.displays && d.displays.length > 1) {
         const views = document.createElement('div'); views.className = 'views'; views.setAttribute('role', 'group'); views.setAttribute('aria-label', device + ' display');
@@ -1413,14 +1405,15 @@
         });
         wrap.appendChild(views);
       }
-      wrap.appendChild(name); root.appendChild(wrap);
+      wrap.appendChild(foot); root.appendChild(wrap);
       // Showing AI glasses' display: the wheel and the arrows stroke its touchpad, as on the glasses.
       const glasses = device === 'glimmer' || (d.displays || []).some((x) => x.id === d.display && x.name === 'ProjectionDisplay');
       const s = { device, wrap, screen, canvas, ctx, img, wait, w: d.widthPx, h: d.heightPx, drawnSeq: 0, glasses };
       screens.set(device, s); size(s);
       wireInput(s, allowed);
     }
-    const first = screens.values().next().value; if (first) first.wrap.focus();
+    const first = screens.get(focused) || screens.values().next().value; if (first) { first.wrap.focus(); focusDevice(first.device); }
+    statusBar();
   }
 
   function wireInput(s, allowed) {
@@ -1447,8 +1440,16 @@
       fire('touch', m, s.device);
       move = null; history = [];
     };
+    s.point = point;
+    // Right-click: the screen's own menu, at the point clicked (a long press is press-and-hold).
+    s.screen.addEventListener('contextmenu', (e) => {
+      e.preventDefault(); s.wrap.focus();
+      openMenu({ x: e.clientX, y: e.clientY }, screenMenu(s, point(e)));
+    });
     s.screen.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      // Picking an element for Inspect: the click chooses it and goes no further.
+      if (inspect.picking && inspect.device === s.device) { e.preventDefault(); inspectPick(s, point(e), true); return; }
       e.preventDefault(); s.wrap.focus();
       // A paused or sleeping session: this touch wakes it, rather than landing on a stale frame.
       if (asleep) { send({ type: 'wake' }); return; }
@@ -1458,6 +1459,7 @@
       fire('touch', Object.assign({ action: 'down' }, sample(e)), s.device);
     });
     s.screen.addEventListener('pointermove', (e) => {
+      if (activePointerId === null && inspect.picking && inspect.device === s.device) { inspectPick(s, point(e), false); return; }
       if (e.pointerId !== activePointerId) return;
       const all = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
       for (const c of all.length ? all : [e]) {
@@ -1547,9 +1549,11 @@
   }
 
   // One PNG a device, each at its own resolution.
-  function screenshot() {
+  function screenshot(device) {
+    closeMenus();
     const when = stamp();
     screens.forEach((s) => {
+      if (typeof device === 'string' && s.device !== device) return;
       const name = fileStem() + (screens.size > 1 ? s.device + '-' : '') + when + '.png';
       if (s.canvas) {
         if (!s.drawnSeq && s.wait && !s.wait.hidden) return;
@@ -1616,13 +1620,15 @@
     rec.start(1000);
     recorder = rec; recordStarted = Date.now();
     loop();
-    const btn = $('sim-record');
+    const btn = $('sim-record'), pill = $('sim-rec-indicator');
     btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.title = 'Stop recording and save the video';
+    btn.textContent = 'Stop recording video'; pill.hidden = false;
+    document.querySelector('.split').classList.add('recording');
     const tick = () => {
       const left = Date.now() - recordStarted;
       if (left >= RECORD_MAX_MS) { stopRecording(); return; }
       const sec = Math.floor(left / 1000);
-      btn.textContent = '■ ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+      pill.querySelector('span').textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
     };
     tick(); recordTimer = setInterval(tick, 500);
   }
@@ -1633,45 +1639,35 @@
     cancelAnimationFrame(recordRaf); clearInterval(recordTimer);
     try { if (rec.state !== 'inactive') rec.stop(); } catch (_) {}
     const btn = $('sim-record');
-    btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false'); btn.textContent = 'Record'; btn.title = 'Record the screen as a video';
+    btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false'); btn.textContent = 'Record video'; btn.title = 'Record the screen as a video';
+    $('sim-rec-indicator').hidden = true;
+    document.querySelector('.split').classList.toggle('recording', scenarioRecording);
   }
 
-  // The theme and font size the devices have, read once they are up. A watch takes Wear OS's font
-  // sizes (0.94× to 1.24×), not a phone's, so each kind of device has its own Font menu.
-  const FONT_SELECTS = { phone: 'sim-font', watch: 'sim-watch-font' };
-
+  // The theme and font size each device has, read once it is up; each device's own menu (⋯ under
+  // it) changes them. A watch takes Wear OS's font sizes (0.94× to 1.24×), not a phone's.
+  const FONT_SCALES = {
+    phone: [[0.85, 'Small'], [1, 'Default'], [1.15, 'Large'], [1.3, 'Larger'], [1.5, 'Huge'], [2, 'Largest']],
+    watch: [[0.94, '0.94×'], [1, 'Default'], [1.06, '1.06×'], [1.12, '1.12×'], [1.18, '1.18×'], [1.24, '1.24×']],
+  };
+  const disp = new Map(); // device -> { night, fontScale }
   async function initDisplay(m) {
     const allowed = new Set(m.commands);
-    const wrap = $('sim-display');
-    const kinds = new Set(m.devices.map((d) => d.device));
-    const paired = kinds.has('phone') && kinds.has('watch');
-    $('sim-font-label').textContent = paired ? 'Phone font' : 'Font';
-    $('sim-watch-font-label').textContent = paired ? 'Watch font' : 'Font';
-    $('sim-theme').parentElement.hidden = !allowed.has('uimode');
-    for (const [kind, id] of Object.entries(FONT_SELECTS)) {
-      $(id).parentElement.hidden = !allowed.has('fontScale') || !kinds.has(kind);
-    }
-    wrap.hidden = !allowed.has('uimode') && !allowed.has('fontScale');
-    if (wrap.hidden || !allowed.has('display')) return;
-    let themed = false;
+    for (const d of m.devices) if (!disp.has(d.device)) disp.set(d.device, { night: false, fontScale: 1 });
+    if (!allowed.has('display')) return;
     for (const d of m.devices) {
       const r = await command('display', {}, d.device);
       if (!r || !r.ok || !r.result) continue;
-      if (!themed) { $('sim-theme').value = r.result.night ? 'yes' : 'no'; themed = true; }
-      const font = $(FONT_SELECTS[d.device] || 'sim-font');
-      const scale = Number(r.result.fontScale) || 1;
-      let best = font.options[0];
-      for (const o of font.options) if (Math.abs(Number(o.value) - scale) < Math.abs(Number(best.value) - scale)) best = o;
-      font.value = best.value;
+      disp.set(d.device, { night: !!r.result.night, fontScale: Number(r.result.fontScale) || 1 });
     }
   }
-
-  async function displayAll(cmd, args, kind) {
-    for (const device of screens.keys()) {
-      if (kind && (FONT_SELECTS[device] ? device : 'phone') !== kind) continue;
-      const r = await command(cmd, args, device);
-      if (r && !r.ok) log('error: ' + cmd + ': ' + (r.error || ''));
-    }
+  async function displaySet(device, cmd, args) {
+    const r = await command(cmd, args, device);
+    if (r && !r.ok) { log('error: ' + cmd + ': ' + (r.error || '')); toast('Could not change ' + (cmd === 'uimode' ? 'the theme' : 'the font size') + ': ' + (r.error || 'refused')); return; }
+    const st = disp.get(device) || {};
+    if (cmd === 'uimode') st.night = args.night === 'yes';
+    if (cmd === 'fontScale') st.fontScale = args.value;
+    disp.set(device, st);
     setTimeout(() => send({ type: 'requestFrame' }), 300);
   }
 
@@ -1694,7 +1690,7 @@
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     if (fsOn) exitFull();
-    stopRecording(); $('sim-tools').hidden = true; $('sim-display').hidden = true;
+    stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; sideReset(); closeMenus();
     $('sim-audio').hidden = true; $('sim-stop').hidden = true; $('sim-start').hidden = false; $('sim-start').disabled = false;
     lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
     resetPlan();
@@ -1784,12 +1780,11 @@
   $('sim-start').onclick = start;
   $('sim-audio').onclick = toggleAudio;
   $('sim-stop').onclick = stop;
-  $('sim-shot').onclick = screenshot;
-  $('sim-record').onclick = () => (recorder ? stopRecording() : startRecording());
-  if ($('sim-record-scenario')) $('sim-record-scenario').onclick = toggleScenarioRecording;
-  $('sim-theme').onchange = (e) => displayAll('uimode', { night: e.target.value });
-  $('sim-font').onchange = (e) => displayAll('fontScale', { value: Number(e.target.value) }, 'phone');
-  $('sim-watch-font').onchange = (e) => displayAll('fontScale', { value: Number(e.target.value) }, 'watch');
+  $('sim-shot').onclick = () => screenshot();
+  $('sim-record').onclick = () => { closeMenus(); recorder ? stopRecording() : startRecording(); };
+  $('sim-rec-indicator').onclick = stopRecording;
+  $('sim-copy-shot').onclick = () => { closeMenus(); copyScreenshot(); };
+  if ($('sim-record-scenario')) $('sim-record-scenario').onclick = () => { closeMenus(); toggleScenarioRecording(); };
 
   // The embedding page's API: start, stop and commands, from the parent window alone, and only
   // when it is one of the app's listed origins. The server applies the viewer's command policy.
@@ -1805,6 +1800,651 @@
       toParent('result', { id: m.id, ok: r.ok, result: r.result, error: r.error });
     }
   });
+
+  // ---- The workspace: each device's actions, the menus, the side panel, Inspect, App, the -------
+  // command palette and the shortcuts. Every action is described once (deviceActions,
+  // globalActions) and offered wherever it belongs: a device's rail, its menu, the screen's
+  // right-click menu, the palette and the shortcuts sheet.
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+  function keyLabel(k) {
+    if (!k) return '';
+    const names = { Mod: isMac ? '⌘' : 'Ctrl', Alt: isMac ? '⌥' : 'Alt', Shift: isMac ? '⇧' : 'Shift', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Escape: 'Esc', Slash: '/', BracketLeft: '[', BracketRight: ']' };
+    return k.split('+').map((p) => names[p] || p.replace(/^Key/, '').replace(/^Digit/, '')).join(isMac ? '' : '+');
+  }
+  document.querySelectorAll('kbd[data-mod]').forEach((k) => { k.textContent = keyLabel('Mod+' + k.textContent); });
+  const svg = (body) => '<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>';
+  const ICONS = {
+    power: svg('<path d="M10 3v6"/><path d="M6.2 5.6a6 6 0 1 0 7.6 0"/>'),
+    volUp: svg('<path d="M3 8h2.5L9 5v10l-3.5-3H3z"/><path d="M13 10h4M15 8v4"/>'),
+    volDown: svg('<path d="M3 8h2.5L9 5v10l-3.5-3H3z"/><path d="M13 10h4"/>'),
+    back: svg('<path d="M13.5 4.5 6.5 10l7 5.5z"/>'),
+    home: svg('<circle cx="10" cy="10" r="5.5"/>'),
+    recents: svg('<rect x="5" y="5" width="10" height="10" rx="1.5"/>'),
+    rotate: svg('<path d="M15.5 8.5A6 6 0 1 0 15 13"/><path d="M15.8 4.5v4h-4"/>'),
+    fold: svg('<path d="M4 4.5h5v11H4zM11 4.5h5v11h-5z"/>'),
+    posture: svg('<path d="M3 15h7l6-8"/>'),
+    crownUp: svg('<path d="m5.5 12 4.5-4.5 4.5 4.5"/>'),
+    crownDown: svg('<path d="m5.5 8 4.5 4.5L14.5 8"/>'),
+    stem: svg('<circle cx="9" cy="10" r="5"/><path d="M16 8v4"/>'),
+    shade: svg('<path d="M4 4h12v5H4z"/><path d="M8 13l2 2 2-2"/>'),
+  };
+
+  let focused = null;
+  function focusDevice(device) {
+    if (!device || focused === device && screens.get(device)?.wrap.classList.contains('focused')) return;
+    focused = device;
+    screens.forEach((s) => s.wrap.classList.toggle('focused', s.device === device));
+    statusBar();
+  }
+  const focusedScreen = () => screens.get(focused) || screens.values().next().value || null;
+  const allowedNow = () => new Set((lane && lane.commands) || []);
+  const laneDevice = (device) => ((lane && lane.devices) || []).find((d) => d.device === device) || {};
+  const nudge = () => setTimeout(() => send({ type: 'requestFrame' }), 250);
+
+  // What a device's buttons and menus offer, as actions: { id, label, keys, rail (icon), sep, run }.
+  const shade = new Map();
+  function deviceActions(device, d, allowed, m) {
+    const out = [];
+    const key = (name) => command('key', { key: name }, device).then(nudge);
+    const launcher = !!(m && m.launcher);
+    if (device === 'watch') {
+      out.push({ id: 'back', label: 'Back', rail: 'back', keys: 'Alt+ArrowLeft', run: () => command('back', {}, device) });
+      if (launcher) out.push({ id: 'home', label: 'Home', rail: 'home', keys: 'Alt+KeyH', run: () => command('home', {}, device) });
+      out.push({ id: 'crownUp', label: 'Turn the crown up', rail: 'crownUp', sep: true, keys: 'Alt+ArrowUp', run: () => command('rotary', { delta: 1, count: 3 }, device) });
+      out.push({ id: 'crownDown', label: 'Turn the crown down', rail: 'crownDown', keys: 'Alt+ArrowDown', run: () => command('rotary', { delta: -1, count: 3 }, device) });
+      out.push({ id: 'stem', label: 'Side button', rail: 'stem', keys: 'Alt+KeyP', run: () => key('STEM_PRIMARY') });
+    } else {
+      out.push({ id: 'power', label: 'Power', rail: 'power', keys: 'Alt+KeyP', run: () => key('POWER') });
+      out.push({ id: 'volUp', label: 'Volume up', rail: 'volUp', keys: 'Alt+ArrowUp', run: () => key('VOLUME_UP') });
+      out.push({ id: 'volDown', label: 'Volume down', rail: 'volDown', keys: 'Alt+ArrowDown', run: () => key('VOLUME_DOWN') });
+      out.push({ id: 'back', label: 'Back', rail: 'back', sep: true, keys: 'Alt+ArrowLeft', run: () => command('back', {}, device) });
+      if (launcher) out.push({ id: 'home', label: 'Home', rail: 'home', keys: 'Alt+KeyH', run: () => command('home', {}, device) });
+      if (launcher && device === 'phone') out.push({ id: 'recents', label: 'Recent apps', rail: 'recents', keys: 'Alt+KeyR', run: () => key('APP_SWITCH') });
+      if (device === 'phone' && allowed.has('rotate')) out.push({ id: 'rotate', label: 'Rotate', rail: 'rotate', sep: true, keys: 'Alt+KeyO', run: () => command('rotate', {}, device) });
+      // A foldable: close it to its outer screen and open it again, and turn its fold through
+      // flat, half open like a book, and half open on a table. The fold as last set here is kept
+      // across a new lane of the same session (a reconnect, a device added).
+      if (device === 'phone' && String(d.profile || '').startsWith('foldable')) {
+        const foldKey = (session ? session.sessionId : '') + '/' + device;
+        const fold = foldState.get(foldKey) || { open: d.profile === 'foldable', posture: 0 };
+        foldState.set(foldKey, fold);
+        const postures = ['flat', 'book', 'tabletop'];
+        if (allowed.has('fold') || allowed.has('device')) out.push({ id: 'fold', label: 'Fold or unfold', rail: 'fold', keys: 'Alt+KeyF', run: () => {
+          fold.open = !fold.open; fold.posture = 0;
+          if (allowed.has('fold')) command('fold', { value: fold.open ? 'open' : 'close' }, device);
+          else command('device', { value: fold.open ? 'foldable' : 'foldable-folded' }, device);
+        } });
+        if (allowed.has('posture')) out.push({ id: 'posture', label: 'Posture: flat, book, tabletop', rail: 'posture', keys: 'Alt+Shift+KeyF', run: () => {
+          if (!fold.open) return;
+          fold.posture = (fold.posture + 1) % postures.length;
+          command('posture', { value: postures[fold.posture] }, device);
+        } });
+      }
+    }
+    if (allowed.has('notifications')) out.push({ id: 'shade', label: 'Notification shade', keys: 'Alt+KeyN', run: () => {
+      const open = !shade.get(device); shade.set(device, open);
+      command('notifications', { op: open ? 'open' : 'close' }, device).then(nudge);
+    } });
+    if (device === 'phone' && allowed.has('drawer')) out.push({ id: 'drawer', label: 'App drawer', run: () => command('drawer', { action: 'open' }, device).then(nudge) });
+    return out;
+  }
+  const actionsOf = (device) => deviceActions(device, laneDevice(device), allowedNow(), lane);
+
+  // ---- menus ---------------------------------------------------------------------------------------
+  // One floating menu (#sim-menu) for a device's ⋯, the screen's right-click and the More button;
+  // items are { label, hint, checked, disabled, run } | { sep } | { head }.
+  const menuEl = $('sim-menu');
+  let menuOpener = null;
+  function closeMenus() {
+    menuEl.hidden = true; menuEl.innerHTML = '';
+    $('sim-capture-menu').hidden = true; $('sim-capture-more').setAttribute('aria-expanded', 'false');
+    if (menuOpener && menuOpener.setAttribute) menuOpener.setAttribute('aria-expanded', 'false');
+    menuOpener = null;
+  }
+  function openMenu(anchor, items) {
+    closeMenus();
+    const list = items.filter(Boolean);
+    for (const it of list) {
+      if (it.sep) { if (menuEl.lastChild && !menuEl.lastChild.classList.contains('sep')) menuEl.appendChild(el('div', 'sep')); continue; }
+      if (it.head) { menuEl.appendChild(el('div', 'head', it.head)); continue; }
+      const b = el('button'); b.type = 'button'; b.setAttribute('role', it.checked == null ? 'menuitem' : 'menuitemcheckbox');
+      if (it.checked != null) b.setAttribute('aria-checked', String(!!it.checked));
+      b.append(el('span', 'check', it.checked ? '✓' : ''), el('span', null, it.label));
+      if (it.hint) b.appendChild(el('span', 'hint', keyLabel(it.hint)));
+      b.disabled = !!it.disabled;
+      b.onclick = () => { closeMenus(); it.run(); };
+      menuEl.appendChild(b);
+    }
+    if (menuEl.lastChild && menuEl.lastChild.classList.contains('sep')) menuEl.lastChild.remove();
+    menuEl.hidden = false;
+    let x, y;
+    if (anchor instanceof Element) {
+      const r = anchor.getBoundingClientRect(); x = r.right - menuEl.offsetWidth; y = r.bottom + 4;
+      if (x < 8) x = r.left;
+      menuOpener = anchor; anchor.setAttribute('aria-expanded', 'true');
+    } else { x = anchor.x; y = anchor.y; }
+    x = Math.max(8, Math.min(x, window.innerWidth - menuEl.offsetWidth - 8));
+    if (y + menuEl.offsetHeight > window.innerHeight - 8) y = Math.max(8, (anchor instanceof Element ? anchor.getBoundingClientRect().top - 4 : y) - menuEl.offsetHeight);
+    menuEl.style.left = x + 'px'; menuEl.style.top = y + 'px';
+    const first = menuEl.querySelector('button:not(:disabled)'); if (first) first.focus();
+  }
+  function menuKeys(root, e) {
+    const items = Array.from(root.querySelectorAll('button:not(:disabled)'));
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); const back = menuOpener; closeMenus(); if (back && back.focus) back.focus(); else focusedScreen()?.wrap.focus(); }
+    else if (e.key === 'Tab') closeMenus();
+  }
+  menuEl.addEventListener('keydown', (e) => menuKeys(menuEl, e));
+  $('sim-capture-menu').addEventListener('keydown', (e) => menuKeys($('sim-capture-menu'), e));
+  document.addEventListener('pointerdown', (e) => {
+    if (!menuEl.hidden && !menuEl.contains(e.target) && e.target !== menuOpener) closeMenus();
+    const cm = $('sim-capture-menu');
+    if (!cm.hidden && !cm.contains(e.target) && !$('sim-capture-more').contains(e.target)) closeMenus();
+  }, true);
+  $('sim-capture-more').onclick = () => {
+    const cm = $('sim-capture-menu'); const open = cm.hidden;
+    closeMenus();
+    if (open) { cm.hidden = false; $('sim-capture-more').setAttribute('aria-expanded', 'true'); cm.querySelector('button')?.focus(); }
+  };
+
+  function themeItem(device) {
+    const st = disp.get(device) || {};
+    return allowedNow().has('uimode') ? { label: 'Dark theme', checked: !!st.night, keys: 'Alt+KeyT', run: () => displaySet(device, 'uimode', { night: st.night ? 'no' : 'yes' }) } : null;
+  }
+  function deviceMenu(device) {
+    const allowed = allowedNow();
+    const st = disp.get(device) || {};
+    const acts = actionsOf(device).filter((a) => !a.rail);
+    const items = [{ head: NAMES[device] || device }];
+    items.push({ label: 'Save screenshot', run: () => screenshot(device) }, { label: 'Copy screenshot', run: () => copyScreenshot(device) });
+    if (acts.length) { items.push({ sep: true }); acts.forEach((a) => items.push({ label: a.label, hint: a.keys, run: () => a.run(device) })); }
+    const theme = themeItem(device);
+    if (theme) items.push({ sep: true }, Object.assign({ hint: theme.keys }, theme));
+    if (allowed.has('fontScale')) {
+      items.push({ head: 'Font size' });
+      for (const [v, label] of FONT_SCALES[device === 'watch' ? 'watch' : 'phone']) {
+        items.push({ label, checked: Math.abs((st.fontScale || 1) - v) < 0.01, run: () => displaySet(device, 'fontScale', { value: v }) });
+      }
+    }
+    items.push({ sep: true });
+    if (allowed.has('hierarchy')) items.push({ label: 'Inspect the screen', hint: 'Alt+KeyI', run: () => { inspect.device = device; openTab('inspect'); inspectRefresh(); } });
+    if (!$('sim-tab-app').hidden) items.push({ label: 'App and device tools…', run: () => { $('sim-app-device').value = device; openTab('app'); } });
+    return items;
+  }
+  function screenMenu(s, pt) {
+    const allowed = allowedNow();
+    const acts = actionsOf(s.device);
+    const pick = (id) => acts.find((a) => a.id === id);
+    const items = [
+      { label: 'Long press here', run: () => longPress(s, pt) },
+      allowed.has('hierarchy') ? { label: 'Inspect element here', hint: 'Alt+KeyI', run: () => inspectAt(s.device, pt) } : null,
+      allowed.has('text') && navigator.clipboard && navigator.clipboard.readText ? { label: 'Paste from my clipboard', run: () => pasteHost(s.device) } : null,
+      { sep: true },
+      { label: 'Copy screenshot', run: () => copyScreenshot(s.device) },
+      { label: 'Save screenshot', hint: 'Alt+KeyS', run: () => screenshot(s.device) },
+      { sep: true },
+    ];
+    for (const id of ['back', 'home', 'recents', 'rotate', 'fold', 'shade']) { const a = pick(id); if (a) items.push({ label: a.label, hint: a.keys, run: () => a.run(s.device) }); }
+    const theme = themeItem(s.device); if (theme) items.push({ sep: true }, Object.assign({ hint: theme.keys }, theme));
+    return items;
+  }
+  function longPress(s, pt) {
+    const t = Math.round(performance.now() * 10) / 10;
+    fire('touch', { action: 'down', x: pt.x, y: pt.y, t }, s.device);
+    setTimeout(() => { fire('touch', { action: 'up', x: pt.x, y: pt.y, t: t + 700 }, s.device); nudge(); }, 700);
+  }
+  async function pasteHost(device) {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) { fire('text', { text: text.slice(0, 2000) }, device); nudge(); } else toast('Your clipboard has no text.');
+    } catch (_) { toast('The browser did not let the page read your clipboard.'); }
+  }
+  async function copyScreenshot(device) {
+    const list = Array.from(screens.values()).filter((s) => (!device || s.device === device) && s.canvas && s.drawnSeq);
+    if (!list.length || typeof ClipboardItem !== 'function' || !navigator.clipboard || !navigator.clipboard.write) { toast('This browser cannot copy an image; save it instead.'); return; }
+    let canvas = list[0].canvas;
+    if (list.length > 1) { canvas = document.createElement('canvas'); composeFrame(canvas, canvas.getContext('2d')); }
+    try {
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      toast('Screenshot copied');
+    } catch (e) { toast('Could not copy the screenshot: ' + ((e && e.message) || e)); }
+  }
+  let toastTimer = 0;
+  function toast(text) {
+    let t = $('sim-toast');
+    if (!t) { t = el('div', 'toast'); t.id = 'sim-toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+    t.textContent = text; t.hidden = false; clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  }
+
+  // ---- the session bar: live state ---------------------------------------------------------------
+  let lastStage = null;
+  function liveStage(m) {
+    if (m) lastStage = m;
+    const pill = $('sim-live'); const st = lastStage ? lastStage.stage : null;
+    const asleepNow = st === 'paused' || st === 'hibernated';
+    pill.classList.toggle('asleep', asleepNow || (st && st !== 'live'));
+    let label = st === 'live' || !st ? 'Live' : asleepNow ? 'Asleep' : st === 'failed' ? 'Failed' : 'Starting';
+    if (scenarioRecording && label === 'Live') label = 'Live · recording scenario';
+    $('sim-live-label').textContent = label;
+  }
+
+  // ---- the status bar ----------------------------------------------------------------------------
+  function statusBar() {
+    const bar = $('sim-statusbar');
+    const s = focusedScreen();
+    bar.hidden = !session || !s || fsOn;
+    if (bar.hidden) return;
+    const d = laneDevice(s.device);
+    const parts = [NAMES[s.device] || s.device];
+    if (s.w && s.h) parts.push(s.w + '×' + s.h + ' px');
+    if (d.profile) { const p = profileOf(d.profile); if (p) parts.push(p.label); }
+    $('sim-status-device').textContent = parts.join(' · ');
+    $('sim-status-keys').textContent = (screens.size > 1 ? 'Typing goes to the ' + (NAMES[s.device] || s.device).toLowerCase() + ' · ' : 'Click to tap, type to type · ') + 'right-click for more';
+  }
+  $('sim-status-palette').onclick = () => openPalette();
+  $('sim-status-help').onclick = () => openKeys();
+
+  // ---- the side panel ----------------------------------------------------------------------------
+  const SIDE_KEY = 'sim-side-closed';
+  let sideTab = 'controls';
+  let sideClosed = (() => { try { return localStorage.getItem(SIDE_KEY) === '1'; } catch (_) { return false; } })();
+  const TABS = ['controls', 'logcat', 'inspect', 'app', 'events'];
+  const tabButton = (name) => $('sim-tab-' + name);
+  const visibleTabs = () => TABS.filter((t) => tabButton(t) && !tabButton(t).hidden);
+  let reopen = null;
+  function showSide(on) {
+    const side = $('sim-side');
+    side.hidden = !on;
+    $('sim-workspace').classList.toggle('with-side', on);
+    if (!reopen) {
+      reopen = el('button', 'reopen-side', 'Tools'); reopen.type = 'button'; reopen.title = 'Show the tools panel (' + keyLabel('Alt+KeyB') + ')';
+      reopen.onclick = () => setSideClosed(false); document.body.appendChild(reopen);
+    }
+    reopen.hidden = on || !session || !visibleTabs().length;
+    if (on && sideTab === 'logcat') logcatStart(); else if (!on) logcatStop();
+    requestAnimationFrame(() => { screens.forEach(size); panels.forEach(fit); });
+  }
+  function setSideClosed(closed) {
+    sideClosed = closed;
+    try { localStorage.setItem(SIDE_KEY, closed ? '1' : '0'); } catch (_) {}
+    showSide(!closed && !!session && visibleTabs().length > 0);
+  }
+  function selectTab(name) {
+    if (!tabButton(name) || tabButton(name).hidden) name = visibleTabs()[0];
+    if (!name) return;
+    sideTab = name;
+    for (const t of TABS) {
+      const b = tabButton(t); if (!b) continue;
+      b.setAttribute('aria-selected', String(t === name)); b.tabIndex = t === name ? 0 : -1;
+      $('sim-pane-' + t).hidden = t !== name;
+    }
+    if (name === 'logcat' && !$('sim-side').hidden) logcatStart(); else logcatStop();
+    if (name === 'controls') requestAnimationFrame(() => panels.forEach(fit));
+    if (name !== 'inspect') { inspectPicking(false); highlight(null); } else highlight(inspect.sel, true);
+  }
+  function openTab(name) { if ($('sim-side').hidden) setSideClosed(false); selectTab(name); }
+  document.querySelector('#sim-side .tabs').addEventListener('click', (e) => { const b = e.target.closest('[role=tab]'); if (b) selectTab(b.dataset.tab); });
+  document.querySelector('#sim-side .tabs').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const v = visibleTabs(); const i = v.indexOf(sideTab);
+    const next = v[(i + (e.key === 'ArrowRight' ? 1 : v.length - 1)) % v.length];
+    selectTab(next); tabButton(next).focus(); e.preventDefault();
+  });
+  $('sim-side-close').onclick = () => setSideClosed(true);
+  const APP_COMMANDS = ['startActivity', 'launch', 'recreate', 'kill', 'forceStop', 'clearData', 'permissions', 'network', 'qualifiers', 'timezone', 'clipboard', 'notifications'];
+  function fillDevices(sel, m) {
+    const was = sel.value; sel.innerHTML = '';
+    m.devices.forEach((d) => { const o = el('option', null, NAMES[d.device] || d.device); o.value = d.device; sel.appendChild(o); });
+    if (was && m.devices.some((d) => d.device === was)) sel.value = was;
+    sel.hidden = m.devices.length < 2;
+  }
+  function sideLane(m) {
+    const c = new Set(m.commands || []);
+    tabButton('controls').hidden = !c.has('controls');
+    tabButton('inspect').hidden = !c.has('hierarchy');
+    tabButton('app').hidden = !APP_COMMANDS.some((x) => c.has(x));
+    fillDevices($('sim-inspect-device'), m); fillDevices($('sim-app-device'), m);
+    inspect.device = $('sim-inspect-device').value;
+    renderAppTools(m);
+    selectTab(sideTab);
+    showSide(!sideClosed && visibleTabs().length > 0);
+  }
+  function sideReset() {
+    inspectReset();
+    ['controls', 'inspect', 'app'].forEach((t) => { tabButton(t).hidden = true; });
+    $('sim-app').innerHTML = '';
+    showSide(false);
+  }
+  function controlsCount() {
+    const shown = Array.from(panels.values()).filter((e) => onPage(e));
+    const inUse = shown.filter((e) => e.active).length;
+    $('sim-controls-empty').hidden = shown.length > 0 || panels.size > 0;
+    const b = tabButton('controls'); let c = b.querySelector('.count');
+    if (inUse && sideTab !== 'controls') { if (!c) { c = el('span', 'count'); b.appendChild(c); } c.textContent = String(inUse); c.title = inUse + ' in use'; }
+    else if (c) c.remove();
+  }
+
+  // ---- Inspect: the view hierarchy, its nodes drawn on the screen -------------------------------
+  const inspect = { device: null, windows: null, nodes: [], sel: null, picking: false, busy: false };
+  function inspectReset() { inspect.windows = null; inspect.nodes = []; inspect.sel = null; inspectPicking(false); highlight(null); $('sim-inspect-node').hidden = true; $('sim-inspect-tree').innerHTML = '<p class="muted empty">Refresh to read what is on screen, then hover a row to see it on the device.</p>'; }
+  function inspectPicking(on) {
+    inspect.picking = on; $('sim-inspect-pick').checked = on;
+    screens.forEach((s) => s.screen.classList.toggle('picking', on && s.device === inspect.device));
+    if (!on) highlight(inspect.sel, true);
+  }
+  async function inspectRefresh() {
+    if (inspect.busy || !session) return;
+    inspect.device = inspect.device || $('sim-inspect-device').value || focused;
+    $('sim-inspect-device').value = inspect.device;
+    inspect.busy = true;
+    let r;
+    try { r = await command('hierarchy', {}, inspect.device); } finally { inspect.busy = false; }
+    const tree = $('sim-inspect-tree');
+    if (!r || !r.ok || !r.result) { tree.innerHTML = ''; tree.appendChild(el('p', 'muted empty', 'Could not read the screen: ' + ((r && r.error) || 'no answer'))); return; }
+    inspect.windows = Array.isArray(r.result.windows) ? r.result.windows : [];
+    inspect.nodes = []; inspect.sel = null;
+    const frag = document.createDocumentFragment();
+    const walk = (n, depth) => {
+      const i = inspect.nodes.length; inspect.nodes.push(n); n._i = i;
+      const row = el('div', 'row'); row.setAttribute('role', 'treeitem'); row.dataset.i = String(i); row.style.paddingLeft = (8 + depth * 12) + 'px';
+      row.append(el('span', 'cls', String(n.cls || '?').split('.').pop()));
+      if (n.text) row.append(el('span', 'txt', '"' + String(n.text).slice(0, 40) + '"'));
+      else if (n.desc) row.append(el('span', 'txt', '[' + String(n.desc).slice(0, 40) + ']'));
+      if (n.resourceId) row.append(el('span', 'rid', '#' + String(n.resourceId).split('/').pop()));
+      frag.appendChild(row);
+      (n.children || []).forEach((c) => walk(c, depth + 1));
+    };
+    inspect.windows.forEach((w) => walk(w, 0));
+    tree.replaceChildren(frag);
+    if (!inspect.nodes.length) tree.appendChild(el('p', 'muted empty', 'Nothing is on screen.'));
+    $('sim-inspect-node').hidden = true;
+  }
+  function highlight(node, sel) {
+    screens.forEach((s) => s.screen.querySelectorAll('.hl').forEach((h) => h.remove()));
+    const s = screens.get(inspect.device);
+    if (!node || !s || !Array.isArray(node.bounds) || !s.w) return;
+    const k = s.screen.clientWidth / s.w;
+    const [l, t, r, b] = node.bounds;
+    const box = el('div', 'hl' + (sel ? ' sel' : ''));
+    box.style.left = (l * k) + 'px'; box.style.top = (t * k) + 'px';
+    box.style.width = Math.max(1, (r - l) * k) + 'px'; box.style.height = Math.max(1, (b - t) * k) + 'px';
+    s.screen.appendChild(box);
+  }
+  function selectNode(node) {
+    inspect.sel = node;
+    const tree = $('sim-inspect-tree');
+    tree.querySelectorAll('.row.sel').forEach((r) => r.classList.remove('sel'));
+    const dl = $('sim-inspect-node'); dl.innerHTML = ''; dl.hidden = !node;
+    highlight(node, true);
+    if (!node) return;
+    const row = tree.querySelector('.row[data-i="' + node._i + '"]');
+    if (row) { row.classList.add('sel'); row.scrollIntoView({ block: 'nearest' }); }
+    const add = (k, v) => { if (v == null || v === '') return; dl.append(el('dt', null, k), el('dd', null, String(v))); };
+    add('Class', node.cls); add('Text', node.text); add('Description', node.desc); add('Resource id', node.resourceId);
+    add('Hint', node.hint); add('State', node.state);
+    if (Array.isArray(node.bounds)) { const [l, t, r, b] = node.bounds; add('Bounds', '[' + l + ',' + t + '][' + r + ',' + b + '] · ' + (r - l) + '×' + (b - t) + ' px'); }
+    if (node.flags && node.flags.length) add('Flags', node.flags.join(', '));
+  }
+  function nodeAt(pt) {
+    let best = null;
+    const inside = (n) => Array.isArray(n.bounds) && pt.x >= n.bounds[0] && pt.x < n.bounds[2] && pt.y >= n.bounds[1] && pt.y < n.bounds[3];
+    const walk = (n) => { if (!inside(n)) return; best = n; (n.children || []).forEach(walk); };
+    (inspect.windows || []).forEach(walk);
+    return best;
+  }
+  async function inspectPick(s, pt, commit) {
+    if (!inspect.windows) { if (!commit) return; await inspectRefresh(); }
+    const node = nodeAt(pt);
+    if (commit) { selectNode(node); inspectPicking(false); } else highlight(node, false);
+  }
+  async function inspectAt(device, pt) {
+    inspect.device = device; $('sim-inspect-device').value = device;
+    openTab('inspect');
+    await inspectRefresh();
+    selectNode(nodeAt(pt));
+  }
+  const tree = $('sim-inspect-tree');
+  tree.addEventListener('mouseover', (e) => { const r = e.target.closest('.row'); if (r) highlight(inspect.nodes[+r.dataset.i], false); });
+  tree.addEventListener('mouseleave', () => highlight(inspect.sel, true));
+  tree.addEventListener('click', (e) => { const r = e.target.closest('.row'); if (r) selectNode(inspect.nodes[+r.dataset.i]); });
+  $('sim-inspect-refresh').onclick = inspectRefresh;
+  $('sim-inspect-pick').onchange = (e) => { inspect.device = $('sim-inspect-device').value; inspectPicking(e.target.checked); if (e.target.checked && !inspect.windows) inspectRefresh(); };
+  $('sim-inspect-device').onchange = (e) => { inspect.device = e.target.value; inspectReset(); inspectRefresh(); };
+
+  // ---- App: the app's lifecycle and the device's state, as an operator tests them ----------------
+  const appDevice = () => $('sim-app-device').value || focused;
+  function renderAppTools(m) {
+    const c = new Set(m.commands || []);
+    const root = $('sim-app'); root.innerHTML = '';
+    const section = (title, note) => { const s = el('section'); s.appendChild(el('h3', null, title)); if (note) s.appendChild(el('p', 'note', note)); root.appendChild(s); return s; };
+    const row = (parent) => { const r = el('div', 'row2'); parent.appendChild(r); return r; };
+    const out = (parent) => { const o = el('pre', 'result'); o.hidden = true; parent.appendChild(o); return o; };
+    const btn = (parent, label, fn, cls) => { const b = el('button', cls || null, label); b.type = 'button'; b.onclick = fn; parent.appendChild(b); return b; };
+    const run = async (o, cmd, args, done) => {
+      const r = await command(cmd, args, appDevice());
+      o.hidden = false;
+      o.textContent = r && r.ok ? (done || 'Done') + (r.result && typeof r.result === 'object' && Object.keys(r.result).length ? '\n' + JSON.stringify(r.result).slice(0, 400) : '') : 'Refused: ' + ((r && r.error) || 'no answer');
+      nudge();
+      return r;
+    };
+    if (c.has('startActivity')) {
+      const s = section('Open a link', 'A deep link or URL, as an ACTION_VIEW intent.');
+      const r = row(s); const input = el('input'); input.type = 'url'; input.placeholder = 'myapp://screen/42 or https://…'; input.setAttribute('aria-label', 'Link to open'); r.appendChild(input);
+      const o = out(s);
+      const go = () => { const v = input.value.trim(); if (v) run(o, 'startActivity', { intent: { action: 'android.intent.action.VIEW', data: v } }, 'Opened ' + v); };
+      btn(r, 'Open', go, 'primary'); input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    }
+    const life = ['launch', 'recreate', 'kill', 'forceStop', 'clearData'].filter((x) => c.has(x));
+    if (life.length) {
+      const s = section('Lifecycle', 'Process death keeps saved state (rememberSaveable, SavedStateHandle) and restores the task, as Android does.');
+      const r = row(s); const o = out(s);
+      if (c.has('launch')) btn(r, 'Relaunch', () => run(o, 'launch', {}, 'Relaunched'));
+      if (c.has('recreate')) btn(r, 'Recreate activity', () => run(o, 'recreate', {}, 'Recreated (as for a configuration change)'));
+      if (c.has('kill')) btn(r, 'Process death', () => run(o, 'kill', {}, 'Killed and restored'));
+      if (c.has('forceStop')) btn(r, 'Force stop', () => run(o, 'forceStop', {}, 'Stopped'));
+      if (c.has('clearData')) {
+        const b = btn(r, 'Clear data…', () => {
+          if (b.dataset.armed) { delete b.dataset.armed; b.textContent = 'Clear data…'; run(o, 'clearData', {}, 'Data cleared'); return; }
+          b.dataset.armed = '1'; b.textContent = 'Click again to clear'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Clear data…'; }, 3000);
+        }, 'danger');
+      }
+    }
+    if (c.has('permissions')) {
+      const s = section('Permissions');
+      const r = row(s);
+      const seg = el('span', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'When the app asks'); r.appendChild(el('span', 'note', 'When asked:')); r.appendChild(seg);
+      const list = el('div'); s.appendChild(list); const o = out(s);
+      const show = (res) => {
+        list.innerHTML = '';
+        if (!res) return;
+        seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p === res.policy)));
+        (res.pending || []).forEach((p) => {
+          const line = el('div', 'perm'); line.append(el('code', null, 'Asking: ' + (p.ask || []).map((n) => String(n).split('.').pop()).join(', ')));
+          btn(line, 'Allow', () => apply({ answer: 'grant', requestId: p.requestId })); btn(line, 'Deny', () => apply({ answer: 'deny', requestId: p.requestId }));
+          list.appendChild(line);
+        });
+        const st = res.state || {};
+        if (!Object.keys(st).length) list.appendChild(el('p', 'note', 'The app declares no runtime permissions.'));
+        for (const [name, v] of Object.entries(st)) {
+          const line = el('div', 'perm'); line.append(el('code', null, name.replace('android.permission.', '')), el('span', 'st ' + v, v));
+          btn(line, v === 'granted' ? 'Revoke' : 'Grant', () => apply(v === 'granted' ? { deny: [name] } : { grant: [name] }));
+          list.appendChild(line);
+        }
+      };
+      const apply = async (args) => { const res = await run(o, 'permissions', args, 'Updated'); if (res && res.ok) { o.hidden = true; show(res.result); } };
+      [['ask', 'Ask'], ['grant', 'Allow all'], ['deny', 'Deny all']].forEach(([p, label]) => { const b = btn(seg, label, () => apply({ policy: p })); b.dataset.p = p; b.setAttribute('aria-pressed', 'false'); });
+      btn(r, 'Refresh', () => apply({}));
+      s.addEventListener('toggle', () => {});
+      list.appendChild(el('p', 'note', 'Refresh to read what the app has been granted.'));
+    }
+    if (c.has('network')) {
+      const s = section('Network'); const r = row(s); const o = out(s);
+      const seg = el('span', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Network'); r.appendChild(seg);
+      [['wifi', 'Wi‑Fi'], ['cellular', 'Cellular'], ['offline', 'Offline']].forEach(([mode, label]) => {
+        const b = btn(seg, label, async () => { const res = await run(o, 'network', { mode }, label); if (res && res.ok) seg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
+        b.setAttribute('aria-pressed', 'false');
+      });
+      let airplane = false, metered = false;
+      const air = btn(r, 'Airplane mode', async () => { airplane = !airplane; const res = await run(o, 'network', { airplane }, 'Airplane mode ' + (airplane ? 'on' : 'off')); if (res && res.ok) air.setAttribute('aria-pressed', String(airplane)); else airplane = !airplane; });
+      const met = btn(r, 'Metered', async () => { metered = !metered; const res = await run(o, 'network', { metered }, 'Metered ' + (metered ? 'on' : 'off')); if (res && res.ok) met.setAttribute('aria-pressed', String(metered)); else metered = !metered; });
+      air.setAttribute('aria-pressed', 'false'); met.setAttribute('aria-pressed', 'false');
+    }
+    if (c.has('qualifiers') || c.has('timezone')) {
+      const s = section('Language and region');
+      const chips = (values, onPick, label) => { const r = row(s); r.setAttribute('aria-label', label); values.forEach(([v, text]) => btn(r, text, () => onPick(v))); return r; };
+      const field = (placeholder, label, onSet) => { const r = row(s); const input = el('input'); input.type = 'text'; input.placeholder = placeholder; input.setAttribute('aria-label', label); r.appendChild(input); const go = () => { const v = input.value.trim(); if (v) onSet(v); }; btn(r, 'Set', go); input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); };
+      const o = el('pre', 'result'); o.hidden = true;
+      if (c.has('qualifiers')) {
+        const locale = (v) => run(o, 'qualifiers', { value: v }, 'Locale ' + v);
+        chips([['en-rUS', 'English (US)'], ['fr-rFR', 'Français'], ['de-rDE', 'Deutsch'], ['ja-rJP', '日本語'], ['ar', 'العربية (RTL)']], locale, 'Locales');
+        field('Resource qualifiers, e.g. es-rMX or ldrtl', 'Locale or qualifiers', locale);
+      }
+      if (c.has('timezone')) {
+        const zone = (v) => run(o, 'timezone', { value: v }, 'Time zone ' + v);
+        chips([['UTC', 'UTC'], ['America/Los_Angeles', 'Los Angeles'], ['Europe/London', 'London'], ['Asia/Kolkata', 'Kolkata'], ['Asia/Tokyo', 'Tokyo']], zone, 'Time zones');
+        field('Time zone, e.g. Australia/Sydney', 'Time zone', zone);
+      }
+      s.appendChild(o);
+    }
+    if (c.has('clipboard')) {
+      const s = section('Clipboard', 'Put text on the device\'s clipboard, for the app to paste.');
+      const r = row(s); const input = el('input'); input.type = 'text'; input.placeholder = 'Text for the device\'s clipboard'; input.setAttribute('aria-label', 'Clipboard text'); r.appendChild(input);
+      const o = out(s);
+      btn(r, 'Set', () => run(o, 'clipboard', { text: input.value }, 'Clipboard set'));
+      if (navigator.clipboard && navigator.clipboard.readText) btn(r, 'From mine', async () => { try { input.value = await navigator.clipboard.readText(); } catch (_) { toast('The browser did not let the page read your clipboard.'); } });
+      btn(r, 'Clear', () => run(o, 'clipboard', { clear: true }, 'Clipboard cleared'));
+    }
+    if (c.has('notifications')) {
+      const s = section('Notifications'); const r = row(s); const o = out(s);
+      btn(r, 'Open the shade', () => { shade.set(appDevice(), true); run(o, 'notifications', { op: 'open' }, 'Shade open'); });
+      btn(r, 'Close the shade', () => { shade.set(appDevice(), false); run(o, 'notifications', { op: 'close' }, 'Shade closed'); });
+    }
+  }
+
+  // ---- every action, for the palette and the shortcuts sheet -------------------------------------
+  function globalActions() {
+    const on = !!session;
+    const list = [
+      { group: 'Session', label: 'Command palette', keys: 'Mod+KeyK', run: openPalette, always: true },
+      { group: 'Session', label: 'Keyboard shortcuts', keys: 'Mod+Slash', run: openKeys, always: true },
+      on && { group: 'Capture', label: 'Save screenshot', keys: 'Alt+KeyS', run: () => screenshot() },
+      on && { group: 'Capture', label: 'Copy screenshot', keys: 'Alt+KeyC', run: () => copyScreenshot() },
+      on && { group: 'Capture', label: recorder ? 'Stop recording video' : 'Record video', keys: 'Alt+KeyV', run: () => (recorder ? stopRecording() : startRecording()) },
+      on && $('sim-record-scenario') && { group: 'Capture', label: scenarioRecording ? 'Stop recording scenario' : 'Record scenario', run: toggleScenarioRecording },
+      on && { group: 'View', label: $('sim-side').hidden ? 'Show tools panel' : 'Hide tools panel', keys: 'Alt+KeyB', run: () => setSideClosed(!$('sim-side').hidden) },
+      on && !tabButton('controls').hidden && { group: 'View', label: 'Controls', keys: 'Alt+Digit1', run: () => openTab('controls') },
+      on && !tabButton('logcat').hidden && { group: 'View', label: 'Logcat', keys: 'Alt+KeyL', run: () => openTab('logcat') },
+      on && !tabButton('inspect').hidden && { group: 'View', label: 'Inspect the screen', keys: 'Alt+KeyI', run: () => { inspect.device = focused; openTab('inspect'); inspectRefresh(); } },
+      on && !tabButton('app').hidden && { group: 'View', label: 'App and device tools', keys: 'Alt+KeyA', run: () => openTab('app') },
+      on && tabButton('events') && { group: 'View', label: 'Events', run: () => openTab('events') },
+      !$('sim-full').hidden && { group: 'View', label: 'Full screen', run: enterFull },
+      on && { group: 'Session', label: audioEnabled ? 'Mute sound' : 'Unmute sound', keys: 'Alt+KeyM', run: toggleAudio },
+      on && { group: 'Session', label: 'End session', run: stop },
+      !on && !$('sim-start').disabled && { group: 'Session', label: 'Start', run: () => startDevices(available.filter((d) => plan.get(d).shown && plan.get(d).state === 'idle')) },
+    ];
+    return list.filter(Boolean);
+  }
+  function deviceEntries(device) {
+    if (!device || !screens.has(device)) return [];
+    const group = NAMES[device] || device;
+    const st = disp.get(device) || {};
+    const list = actionsOf(device).map((a) => ({ group, label: a.label, keys: a.keys, run: () => a.run(device) }));
+    const theme = themeItem(device);
+    if (theme) list.push({ group, label: st.night ? 'Light theme' : 'Dark theme', keys: theme.keys, run: theme.run });
+    if (allowedNow().has('fontScale')) for (const [v, label] of FONT_SCALES[device === 'watch' ? 'watch' : 'phone']) list.push({ group, label: 'Font size: ' + label, run: () => displaySet(device, 'fontScale', { value: v }) });
+    return list;
+  }
+  function allEntries() {
+    const list = globalActions().concat(deviceEntries(focused));
+    // Every other device's actions too, named for it, in the palette.
+    screens.forEach((s) => { if (s.device !== focused) deviceEntries(s.device).forEach((e) => list.push(Object.assign({}, e, { keys: null }))); });
+    if (session && !tabButton('app').hidden) {
+      const c = allowedNow();
+      [['launch', 'Relaunch the app'], ['recreate', 'Recreate the activity'], ['kill', 'Process death (restore saved state)'], ['forceStop', 'Force stop']].forEach(([cmd, label]) => {
+        if (c.has(cmd)) list.push({ group: 'App', label, run: () => command(cmd, {}, focused).then((r) => { toast(r && r.ok ? label + ': done' : 'Refused: ' + ((r && r.error) || 'no answer')); nudge(); }) });
+      });
+      if (c.has('startActivity')) list.push({ group: 'App', label: 'Open a link…', run: () => { openTab('app'); $('sim-app').querySelector('input[type=url]')?.focus(); } });
+      if (c.has('permissions')) list.push({ group: 'App', label: 'Permissions…', run: () => openTab('app') });
+      if (c.has('qualifiers')) list.push({ group: 'App', label: 'Language and region…', run: () => openTab('app') });
+      if (c.has('network')) list.push({ group: 'App', label: 'Network…', run: () => openTab('app') });
+    }
+    return list;
+  }
+
+  // ---- the command palette -----------------------------------------------------------------------
+  const palette = $('sim-palette'), pInput = $('sim-palette-input'), pList = $('sim-palette-list');
+  let pItems = [], pSel = 0;
+  function renderPalette() {
+    const q = pInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    pItems = allEntries().filter((e) => { const t = (e.group + ' ' + e.label).toLowerCase(); return q.every((w) => t.includes(w)); });
+    pSel = Math.min(pSel, Math.max(0, pItems.length - 1));
+    pList.innerHTML = '';
+    if (!pItems.length) { pList.appendChild(el('li', 'none', 'No matching command')); return; }
+    pItems.forEach((e, i) => {
+      const li = el('li'); li.setAttribute('role', 'option'); li.setAttribute('aria-selected', String(i === pSel));
+      li.append(el('span', 'grp', e.group), el('span', null, e.label));
+      if (e.keys) { const k = el('kbd', 'hint', keyLabel(e.keys)); li.appendChild(k); }
+      li.onmousemove = () => { if (pSel !== i) { pSel = i; renderPalette(); } };
+      li.onclick = () => runPalette(i);
+      pList.appendChild(li);
+    });
+    pList.children[pSel]?.scrollIntoView({ block: 'nearest' });
+  }
+  function runPalette(i) { const e = pItems[i]; palette.close(); if (e) e.run(); }
+  function openPalette() {
+    closeMenus(); if (palette.open) return;
+    pInput.value = ''; pSel = 0; renderPalette();
+    if (palette.showModal) palette.showModal(); else palette.setAttribute('open', '');
+    pInput.focus();
+  }
+  pInput.addEventListener('input', () => { pSel = 0; renderPalette(); });
+  pInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); pSel = Math.min(pItems.length - 1, pSel + 1); renderPalette(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); pSel = Math.max(0, pSel - 1); renderPalette(); }
+    else if (e.key === 'Enter') { e.preventDefault(); runPalette(pSel); }
+  });
+  palette.addEventListener('close', () => focusedScreen()?.wrap.focus());
+  palette.addEventListener('click', (e) => { if (e.target === palette) palette.close(); });
+
+  // ---- the shortcuts sheet -----------------------------------------------------------------------
+  function openKeys() {
+    closeMenus();
+    const body = $('sim-keys-body'); body.innerHTML = '';
+    const table = (title, rows) => {
+      body.appendChild(el('h3', null, title));
+      const t = el('table'); rows.forEach(([k, v]) => { const tr = el('tr'); const a = el('td'); a.appendChild(el('kbd', null, k)); tr.append(a, el('td', null, v)); t.appendChild(tr); }); body.appendChild(t);
+    };
+    table('On a device\'s screen', [
+      ['Click', 'Tap'], ['Drag', 'Swipe'], ['Press and hold', 'Long press'], ['Right-click', 'The screen\'s menu: long press, inspect, paste, screenshot'],
+      ['Wheel', 'Scroll (a watch: turn the crown)'], ['Typing', 'Types into the focused field'], ['Esc', 'Back'],
+    ]);
+    const seen = new Set(); const rows = [];
+    allEntries().forEach((e) => { if (!e.keys || seen.has(e.keys)) return; seen.add(e.keys); rows.push([keyLabel(e.keys), (e.group === 'Session' || e.group === 'Capture' || e.group === 'View' ? '' : e.group + ': ') + e.label]); });
+    table('Shortcuts' + (focused ? ' (for the ' + (NAMES[focused] || focused).toLowerCase() + ')' : ''), rows);
+    const d = $('sim-keys'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  }
+
+  // ---- the keyboard: the palette, the sheet, and each action's shortcut --------------------------
+  const codeOf = (e) => [(e.metaKey || e.ctrlKey) ? 'Mod' : null, e.altKey ? 'Alt' : null, e.shiftKey && (e.metaKey || e.ctrlKey || e.altKey) ? 'Shift' : null, e.code].filter(Boolean).join('+');
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || palette.open || $('sim-keys').open) return;
+    const combo = codeOf(e);
+    const inField = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
+    if (combo === 'Mod+KeyK') { e.preventDefault(); openPalette(); return; }
+    if (combo === 'Mod+Slash' || (e.key === '?' && !inField && !(e.target.closest && e.target.closest('.device.live')))) { e.preventDefault(); openKeys(); return; }
+    if (e.key === 'Escape' && !menuEl.hidden) { closeMenus(); return; }
+    if (!e.altKey || inField) return;
+    const hit = globalActions().concat(deviceEntries(focused)).find((a) => a.keys === combo);
+    if (hit) { e.preventDefault(); hit.run(); }
+  });
+  $('sim-more').onclick = () => {
+    const items = globalActions().filter((a) => a.group !== 'Capture' && a.label !== 'End session' && !/sound$/.test(a.label)).map((a) => ({ label: a.label, hint: a.keys, run: a.run }));
+    openMenu($('sim-more'), items);
+  };
 
   // `?run=1` (the index's launch buttons) starts the app once discovered, unless a session is being
   // resumed. It is dropped from the address first, so a reload after the session ends does not

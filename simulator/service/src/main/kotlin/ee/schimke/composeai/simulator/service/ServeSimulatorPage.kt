@@ -65,59 +65,117 @@ internal fun simulatorViewerBody(
     .toString()
   // Inside <script>: never let a value close the element.
   .replace("<", "\\u003c")
-  val home = if (embed) "" else """<a class="muted" href="/">All apps</a>"""
+  val home =
+    if (embed) ""
+    else """<a class="muted crumb" href="/">All apps</a><span class="muted crumb-sep">/</span>"""
   val bannerHtml = banner?.let { """<p class="message muted">${html(it)}</p>""" }.orEmpty()
+  val events =
+    if (embed) ""
+    else
+      """<button type="button" role="tab" id="sim-tab-events" data-tab="events" aria-selected="false" aria-controls="sim-pane-events">Events</button>"""
   return """
 <main class="sim ${if (embed) "embed" else "page"}">
-  <header class="bar">
-    $home<strong id="sim-title">${html(label ?: appId)}</strong>
-    <span id="sim-mode-wrap" hidden><select id="sim-mode" aria-label="Device"></select></span>
-    <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
-    <button id="sim-start" type="button" hidden>Start</button>
-    <button id="sim-full" type="button" hidden title="Run the phone full screen, at this screen's own size">Full screen</button>
-    <button id="sim-audio" class="audio-btn" type="button" hidden aria-pressed="false" aria-label="Unmute sound" title="Sound muted — click to unmute"><svg class="ico ico-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="m11 6 3 4m0-4-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><svg class="ico ico-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2m2-7.2a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
-    <span id="sim-camera" class="camera-ask" role="group" aria-label="Camera" hidden><span id="sim-camera-text"></span> <button id="sim-camera-mine" type="button">Use my camera</button> <button id="sim-camera-card" type="button">Test card</button></span>
-    <span id="sim-mic" class="camera-ask" role="group" aria-label="Microphone" hidden><span id="sim-mic-text"></span> <button id="sim-mic-mine" type="button">Use my microphone</button> <button id="sim-mic-quiet" type="button">Silence</button></span>
-    <span id="sim-tools" class="tools" hidden>
-      <button id="sim-shot" type="button" title="Save the screen as a PNG">Screenshot</button>
-      <button id="sim-record" type="button" aria-pressed="false" title="Record the screen as a video">Record</button>
-      <button id="sim-record-scenario" type="button" aria-pressed="false" title="Record inputs as a scenario YAML">Record scenario</button>
-      <span id="sim-display" class="display" hidden>
-        <label>Theme <select id="sim-theme"><option value="no">Light</option><option value="yes">Dark</option></select></label>
-        <label><span id="sim-font-label">Font</span> <select id="sim-font"><option value="0.85">Small</option><option value="1">Default</option><option value="1.15">Large</option><option value="1.3">Larger</option><option value="1.5">Huge</option><option value="2">Largest</option></select></label>
-        <label><span id="sim-watch-font-label">Font</span> <select id="sim-watch-font"><option value="0.94">0.94×</option><option value="1">Default</option><option value="1.06">1.06×</option><option value="1.12">1.12×</option><option value="1.18">1.18×</option><option value="1.24">1.24×</option></select></label>
+  <header class="bar topbar">
+    <div class="ident">$home<strong id="sim-title">${html(label ?: appId)}</strong>
+      <span id="sim-mode-wrap" hidden><select id="sim-mode" aria-label="Device"></select></span>
+      <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
+      <span id="sim-live" class="live-pill" hidden><i aria-hidden="true"></i><span id="sim-live-label">Live</span> <span id="sim-remaining" class="muted"></span></span>
+    </div>
+    <div class="actions">
+      <button id="sim-start" class="primary" type="button" hidden>Start</button>
+      <button id="sim-rec-indicator" class="rec-pill" type="button" hidden title="Stop recording and save the video">■ <span>0:00</span></button>
+      <span id="sim-tools" class="tools" hidden>
+        <span class="split" role="group" aria-label="Capture">
+          <button id="sim-shot" type="button" title="Save a screenshot of every device (Alt+S)">$ICON_CAMERA<span class="lbl">Screenshot</span></button><button id="sim-capture-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More capture options" title="Copy, record video, record a scenario">$ICON_CARET</button>
+        </span>
+        <span id="sim-capture-menu" class="menu" role="menu" aria-label="Capture" hidden>
+          <button id="sim-copy-shot" type="button" role="menuitem">Copy screenshot</button>
+          <button id="sim-record" type="button" role="menuitem" aria-pressed="false" title="Record the screen as a video">Record video</button>
+          <button id="sim-record-scenario" type="button" role="menuitem" aria-pressed="false" title="Record inputs as a scenario YAML">Record scenario</button>
+        </span>
       </span>
-    </span>
-    <button id="sim-stop" type="button" hidden>End</button>
-    <span id="sim-remaining" class="muted"></span>
+      <button id="sim-audio" class="audio-btn icon-btn" type="button" hidden aria-pressed="false" aria-label="Unmute sound" title="Sound muted — click to unmute"><svg class="ico ico-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="m11 6 3 4m0-4-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><svg class="ico ico-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2m2-7.2a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
+      <button id="sim-full" class="icon-btn" type="button" hidden title="Run the phone full screen, at this screen's own size" aria-label="Full screen">$ICON_FULL</button>
+      <button id="sim-more" class="icon-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="Commands, shortcuts and layout">$ICON_MORE</button>
+      <button id="sim-stop" class="danger" type="button" hidden title="End the session and shut the devices down">End session</button>
+    </div>
   </header>
   $bannerHtml
-  <section id="sim-stage" class="stage" hidden>
-    <div class="label" id="sim-stage-label">Starting</div>
-    <progress id="sim-progress" max="4" value="0"></progress>
-    <div class="muted" id="sim-stage-elapsed"></div>
-  </section>
-  <section id="sim-devices" class="devices" aria-live="polite"></section>
-  <div id="sim-fs-nav" class="fs-nav" role="toolbar" aria-label="Full screen" hidden><button type="button" data-k="back" title="Back" aria-label="Back">◁</button><button type="button" data-k="home" title="Home" aria-label="Home">○</button><button type="button" data-k="exit" title="Leave full screen" aria-label="Leave full screen">✕</button></div>
-  <section id="sim-add" class="add-devices" aria-label="Add a device" hidden></section>
-  <section id="sim-controls" class="controls" aria-label="Device controls" hidden></section>
-  <details id="sim-logcat" class="logcat" hidden><summary>Logcat</summary>
-    <div class="logcat-bar">
-      <select id="sim-logcat-device" aria-label="Device"></select>
-      <select id="sim-logcat-level" aria-label="Lowest level"><option value="V">Verbose</option><option value="D" selected>Debug</option><option value="I">Info</option><option value="W">Warn</option><option value="E">Error</option></select>
-      <input id="sim-logcat-filter" type="search" placeholder="Filter tag or message" aria-label="Filter tag or message">
-      <button id="sim-logcat-pause" type="button" aria-pressed="false">Pause</button>
-      <button id="sim-logcat-clear" type="button" title="Clear what is shown">Clear</button>
-      <span id="sim-logcat-status" class="muted"></span>
+  <div id="sim-prompts" class="prompts" aria-live="polite">
+    <span id="sim-camera" class="camera-ask" role="group" aria-label="Camera" hidden>$ICON_CAMERA<span id="sim-camera-text"></span> <button id="sim-camera-mine" type="button" class="primary">Use my camera</button> <button id="sim-camera-card" type="button">Test card</button></span>
+    <span id="sim-mic" class="camera-ask" role="group" aria-label="Microphone" hidden>$ICON_MIC<span id="sim-mic-text"></span> <button id="sim-mic-mine" type="button" class="primary">Use my microphone</button> <button id="sim-mic-quiet" type="button">Silence</button></span>
+  </div>
+  <div id="sim-workspace" class="workspace">
+    <div class="stage-col">
+      <section id="sim-stage" class="stage" hidden>
+        <div class="label" id="sim-stage-label">Starting</div>
+        <progress id="sim-progress" max="4" value="0"></progress>
+        <div class="muted" id="sim-stage-elapsed"></div>
+      </section>
+      <section id="sim-devices" class="devices" aria-live="polite"></section>
+      <div id="sim-fs-nav" class="fs-nav" role="toolbar" aria-label="Full screen" hidden><button type="button" data-k="back" title="Back" aria-label="Back">◁</button><button type="button" data-k="home" title="Home" aria-label="Home">○</button><button type="button" data-k="exit" title="Leave full screen" aria-label="Leave full screen">✕</button></div>
+      <section id="sim-add" class="add-devices" aria-label="Add a device" hidden></section>
+      <div id="sim-statusbar" class="statusbar" hidden><span id="sim-status-device"></span><span id="sim-status-keys" class="muted"></span><span class="grow"></span><button type="button" class="link" id="sim-status-palette">Commands <kbd data-mod>K</kbd></button><button type="button" class="link" id="sim-status-help">Shortcuts <kbd>?</kbd></button></div>
     </div>
-    <div id="sim-logcat-rows" class="logcat-rows" role="log" aria-live="off"></div>
-  </details>
+    <aside id="sim-side" class="side" aria-label="Tools" hidden>
+      <div class="tabs" role="tablist" aria-label="Tools">
+        <button type="button" role="tab" id="sim-tab-controls" data-tab="controls" aria-selected="true" aria-controls="sim-pane-controls">Controls</button>
+        <button type="button" role="tab" id="sim-tab-logcat" data-tab="logcat" aria-selected="false" aria-controls="sim-pane-logcat" hidden>Logcat</button>
+        <button type="button" role="tab" id="sim-tab-inspect" data-tab="inspect" aria-selected="false" aria-controls="sim-pane-inspect" hidden>Inspect</button>
+        <button type="button" role="tab" id="sim-tab-app" data-tab="app" aria-selected="false" aria-controls="sim-pane-app" hidden>App</button>
+        $events
+        <button type="button" class="side-close icon-btn" id="sim-side-close" title="Hide the side panel (Alt+B)" aria-label="Hide the side panel">✕</button>
+      </div>
+      <section id="sim-pane-controls" class="pane" role="tabpanel" aria-labelledby="sim-tab-controls">
+        <p id="sim-controls-empty" class="muted empty">The app's simulated sensors and services (location, battery, health, …) appear here when it uses them.</p>
+        <section id="sim-controls" class="controls" aria-label="Device controls" hidden></section>
+      </section>
+      <section id="sim-pane-logcat" class="pane" role="tabpanel" aria-labelledby="sim-tab-logcat" hidden>
+        <div id="sim-logcat" class="logcat" hidden>
+          <div class="logcat-bar">
+            <select id="sim-logcat-device" aria-label="Device"></select>
+            <select id="sim-logcat-level" aria-label="Lowest level"><option value="V">Verbose</option><option value="D" selected>Debug</option><option value="I">Info</option><option value="W">Warn</option><option value="E">Error</option></select>
+            <input id="sim-logcat-filter" type="search" placeholder="Filter tag or message" aria-label="Filter tag or message">
+            <button id="sim-logcat-pause" type="button" aria-pressed="false">Pause</button>
+            <button id="sim-logcat-clear" type="button" title="Clear what is shown">Clear</button>
+            <span id="sim-logcat-status" class="muted"></span>
+          </div>
+          <div id="sim-logcat-rows" class="logcat-rows" role="log" aria-live="off"></div>
+        </div>
+      </section>
+      <section id="sim-pane-inspect" class="pane" role="tabpanel" aria-labelledby="sim-tab-inspect" hidden>
+        <div class="inspect-bar"><select id="sim-inspect-device" aria-label="Device"></select><button id="sim-inspect-refresh" type="button">Refresh</button><label class="check"><input id="sim-inspect-pick" type="checkbox"> Pick on screen</label></div>
+        <div id="sim-inspect-tree" class="tree" role="tree" aria-label="View hierarchy"><p class="muted empty">Refresh to read what is on screen, then hover a row to see it on the device.</p></div>
+        <dl id="sim-inspect-node" class="details node" hidden></dl>
+      </section>
+      <section id="sim-pane-app" class="pane" role="tabpanel" aria-labelledby="sim-tab-app" hidden>
+        <div class="inspect-bar"><select id="sim-app-device" aria-label="Device"></select></div>
+        <div id="sim-app" class="app-tools"></div>
+      </section>
+      <section id="sim-pane-events" class="pane" role="tabpanel" aria-labelledby="sim-tab-events" hidden>
+        <ol id="sim-log" class="log"></ol>
+      </section>
+    </aside>
+  </div>
   <p id="sim-message" class="message" role="status" hidden></p>
-  <details id="sim-log-wrap" class="log"${if (embed) " hidden" else ""}><summary>Events</summary><ol id="sim-log"></ol></details>
+  <div id="sim-menu" class="menu floating" role="menu" hidden></div>
+  <dialog id="sim-palette" class="palette" aria-label="Commands"><input id="sim-palette-input" type="text" placeholder="Type a command…" aria-label="Command" autocomplete="off"><ul id="sim-palette-list" role="listbox"></ul></dialog>
+  <dialog id="sim-keys" class="keys-help" aria-labelledby="sim-keys-title"><h2 id="sim-keys-title">Keyboard and mouse</h2><div id="sim-keys-body"></div><form method="dialog"><button class="primary">Close</button></form></dialog>
 </main>
 <script type="application/json" id="sim-config">$config</script>
 <script src="${SimulatorWebAssets.url("viewer.js")}"></script>"""
 }
+
+private const val ICON_CAMERA =
+  """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h2.2l1.1-1.5h4.4l1.1 1.5h2.2a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8.6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>"""
+private const val ICON_MIC =
+  """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.8" y="1.8" width="4.4" height="8" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v2.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>"""
+private const val ICON_CARET =
+  """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+private const val ICON_FULL =
+  """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+private const val ICON_MORE =
+  """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" fill="currentColor"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="12.5" cy="8" r="1.3" fill="currentColor"/></svg>"""
 
 /** Shown on `/b/{id}` for a build whose tombstone is still kept after expiry. */
 internal fun simulatorBuildExpiredBody(build: SimulatorBuildRecord): String {

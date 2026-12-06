@@ -259,11 +259,58 @@ class WebPreviewShots {
     // Logcat, for the operator's session: each device's log, filtered by level and text. Every
     // answer starts over (`reset`), so the repeated poll shows the same lines.
     runtime.answers["logcat"] = Json.parseToJsonElement(LOGCAT)
-    page.click("#sim-logcat > summary")
+    page.click("#sim-tab-logcat")
     await("#sim-logcat-rows .l-E")
     page.waitForTimeout(300.0)
     shot("viewer-logcat", "Viewer: the operator's Logcat, phone and watch")
     runtime.answers.remove("logcat")
+
+    // Inspect: the phone's view hierarchy, a node chosen and drawn on its screen.
+    runtime.answers["hierarchy"] = Json.parseToJsonElement(HIERARCHY)
+    page.click("#sim-tab-inspect")
+    page.selectOption("#sim-inspect-device", "phone")
+    page.click("#sim-inspect-refresh")
+    await("#sim-inspect-tree .row:has-text(\"Call the bank\")")
+    page.click("#sim-inspect-tree .row:has-text(\"Call the bank\")")
+    await(".device.live.phone .screen .hl.sel")
+    shot("viewer-inspect", "Viewer: Inspect, a node of the phone's hierarchy chosen")
+    runtime.answers.remove("hierarchy")
+
+    // App: the operator's tools for the app's lifecycle and the device's state.
+    page.click("#sim-tab-app")
+    await("#sim-app section")
+    shot("viewer-app", "Viewer: App tools: links, lifecycle, permissions, network, locale")
+
+    // The menus: the screen's right-click menu, a device's own, and the capture menu.
+    page.click(
+      ".device.live.phone .screen",
+      Page.ClickOptions()
+        .setButton(com.microsoft.playwright.options.MouseButton.RIGHT)
+        .setPosition(120.0, 200.0),
+    )
+    await("#sim-menu button")
+    shot("viewer-context-menu", "Viewer: the phone screen's right-click menu")
+    page.keyboard().press("Escape")
+    page.click(".device.live.phone .dev-more")
+    await("#sim-menu button")
+    shot("viewer-device-menu", "Viewer: the phone's own menu: screenshot, shade, theme, font size")
+    page.keyboard().press("Escape")
+    page.click("#sim-capture-more")
+    await("#sim-capture-menu button")
+    shot("viewer-capture-menu", "Viewer: the capture menu")
+    page.click("#sim-capture-more")
+
+    // The command palette and the shortcuts sheet.
+    page.click(".device.live.phone .screen", Page.ClickOptions().setPosition(5.0, 5.0))
+    page.keyboard().press("Control+KeyK")
+    await("#sim-palette-list li")
+    page.keyboard().type("rot")
+    shot("viewer-palette", "Viewer: the command palette, filtered")
+    page.keyboard().press("Escape")
+    page.keyboard().press("Control+/")
+    await("#sim-keys table")
+    shot("viewer-shortcuts", "Viewer: the keyboard and mouse sheet")
+    page.keyboard().press("Escape")
     controls.close()
     runtime.answers.remove("controls")
 
@@ -460,6 +507,20 @@ class WebPreviewShots {
      * The phone's control panels, as `controls` answers every op: the list, and a null document for
      * each, which the service writes from the panel's controls. The app uses Location only.
      */
+    /** A `hierarchy` answer: the phone's list, at the fake screen's pixels (540×960). */
+    const val HIERARCHY =
+      """
+      {"windows":[{"cls":"com.android.internal.policy.DecorView","bounds":[0,0,540,960],"children":[
+        {"cls":"androidx.compose.ui.platform.ComposeView","bounds":[0,0,540,960],"children":[
+          {"cls":"Text","text":"Demo","bounds":[27,40,140,80],"flags":["heading"]},
+          {"cls":"LazyColumn","resourceId":"tasks","bounds":[27,133,513,640],"flags":["scrollable"],"children":[
+            {"cls":"Card","text":"Buy milk","bounds":[27,133,513,223],"flags":["clickable"]},
+            {"cls":"Card","text":"Call the bank","bounds":[27,241,513,331],"flags":["clickable"]},
+            {"cls":"Card","text":"Book a table","bounds":[27,349,513,439],"flags":["clickable"]},
+            {"cls":"Card","text":"Water the plants","bounds":[27,457,513,547],"flags":["clickable"]}]},
+          {"cls":"FloatingActionButton","desc":"Add a task","bounds":[421,826,507,912],"flags":["clickable"]}]}]}]}
+      """
+
     /** A `logcat` `dump` answer: a few lines of each level, starting over each time. */
     const val LOGCAT =
       """

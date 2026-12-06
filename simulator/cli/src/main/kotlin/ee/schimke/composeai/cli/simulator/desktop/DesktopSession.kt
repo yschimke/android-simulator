@@ -637,6 +637,16 @@ internal class DesktopSession(
 
   override fun rotate() = fire(buildJsonObject { put("cmd", "rotate") })
 
+  override fun request(command: JsonObject, done: (JsonObject?, String?) -> Unit) {
+    recordInput(command)
+    send(command).whenComplete { result, error ->
+      val failed =
+        error?.let { (it.cause ?: it).message ?: "$it" }
+          ?: (result?.get("error") as? JsonPrimitive)?.contentOrNull
+      done(result.takeIf { failed == null }, failed)
+    }
+  }
+
   override fun resize(widthDp: Int, heightDp: Int, dpi: Int) {
     // A foldable's screens are its own: the window follows them rather than setting them.
     if (!ready || foldable) return
