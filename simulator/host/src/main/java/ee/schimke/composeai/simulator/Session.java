@@ -1726,6 +1726,10 @@ public final class Session {
    */
   private JSONObject touch(JSONObject c) throws JSONException {
     int displayId = displays.target(c);
+    JSONArray pointers = c.optJSONArray("pointers");
+    if (pointers != null && pointers.length() > 0) {
+      return multiTouch(c, displayId, pointers);
+    }
     float x = (float) c.getDouble("x");
     float y = (float) c.getDouble("y");
     String action = c.getString("action");
@@ -1756,7 +1760,8 @@ public final class Session {
         motion = MotionEvent.ACTION_CANCEL;
         break;
       default:
-        throw new IllegalArgumentException("touch action is down, move, up or cancel, not " + action);
+        throw new IllegalArgumentException(
+            "touch action is down, pointerDown, move, pointerUp, up or cancel, not " + action);
     }
     if (motion == MotionEvent.ACTION_DOWN) {
       inject(touch(touchDown, now, motion, x, y), displayId);
@@ -1765,6 +1770,99 @@ public final class Session {
     }
     if (motion == MotionEvent.ACTION_UP || motion == MotionEvent.ACTION_CANCEL) touchDown = -1;
     return new Protocol.Json().put("x", x).put("y", y).put("action", action).object();
+  }
+
+  private JSONObject multiTouch(JSONObject c, int displayId, JSONArray pointers)
+      throws JSONException {
+    String action = c.getString("action");
+    int count = pointers.length();
+    int pointerIndex = c.optInt("pointerIndex", 0);
+    double t = c.has("t") ? c.getDouble("t") : Double.NaN;
+    long now = SystemClock.uptimeMillis();
+    int motion;
+    switch (action) {
+      case "down":
+        if (touchDown >= 0) {
+          inject(buildMultiTouch(touchDown, now, MotionEvent.ACTION_CANCEL, pointers), displayId);
+          touchDown = -1;
+        }
+        JSONObject woke = onDefaultDisplay(c) ? screen.input("tap") : null;
+        if (woke != null) return woke;
+        touchDown = touchTimeline.down(now, t);
+        motion = MotionEvent.ACTION_DOWN;
+        break;
+      case "pointerDown":
+        if (touchDown < 0) return new Protocol.Json().put("ignored", "no pointer down").object();
+        if (pointerIndex < 0 || pointerIndex >= count) {
+          throw new IllegalArgumentException(
+              "pointerIndex " + pointerIndex + " out of range for " + count + " pointers");
+        }
+        motion =
+            MotionEvent.ACTION_POINTER_DOWN | (pointerIndex << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+        break;
+      case "move":
+        if (touchDown < 0) return new Protocol.Json().put("ignored", "no pointer down").object();
+        motion = MotionEvent.ACTION_MOVE;
+        break;
+      case "pointerUp":
+        if (touchDown < 0) return new Protocol.Json().put("ignored", "no pointer down").object();
+        if (pointerIndex < 0 || pointerIndex >= count) {
+          throw new IllegalArgumentException(
+              "pointerIndex " + pointerIndex + " out of range for " + count + " pointers");
+        }
+        motion =
+            MotionEvent.ACTION_POINTER_UP | (pointerIndex << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+        break;
+      case "up":
+        if (touchDown < 0) return new Protocol.Json().put("ignored", "no pointer down").object();
+        motion = MotionEvent.ACTION_UP;
+        break;
+      case "cancel":
+        if (touchDown < 0) return new Protocol.Json().put("ignored", "no pointer down").object();
+        motion = MotionEvent.ACTION_CANCEL;
+        break;
+      default:
+        throw new IllegalArgumentException(
+            "touch action is down, pointerDown, move, pointerUp, up or cancel, not " + action);
+    }
+    long eventTime =
+        motion == MotionEvent.ACTION_DOWN
+            ? touchDown
+            : touchTimeline.place(now, new double[] {t})[0];
+    MotionEvent event = buildMultiTouch(touchDown, eventTime, motion, pointers);
+    inject(event, displayId);
+    if (motion == MotionEvent.ACTION_UP || motion == MotionEvent.ACTION_CANCEL) touchDown = -1;
+    JSONObject first = pointers.getJSONObject(0);
+    return new Protocol.Json()
+        .put("x", (float) first.getDouble("x"))
+        .put("y", (float) first.getDouble("y"))
+        .put("action", action)
+        .put("pointers", count)
+        .object();
+  }
+
+  static MotionEvent buildMultiTouch(long down, long time, int action, JSONArray pointers)
+      throws JSONException {
+    int count = pointers.length();
+    MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[count];
+    MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[count];
+    for (int i = 0; i < count; i++) {
+      JSONObject p = pointers.getJSONObject(i);
+      MotionEvent.PointerProperties prop = new MotionEvent.PointerProperties();
+      prop.id = p.optInt("id", i);
+      prop.toolType = MotionEvent.TOOL_TYPE_FINGER;
+      props[i] = prop;
+
+      MotionEvent.PointerCoords coord = new MotionEvent.PointerCoords();
+      coord.x = (float) p.getDouble("x");
+      coord.y = (float) p.getDouble("y");
+      coord.pressure = (float) p.optDouble("pressure", 1.0);
+      coord.size = 1f;
+      coords[i] = coord;
+    }
+    return MotionEvent.obtain(
+        down, time, action, count, props, coords, 0, 0, 1f, 1f, 0, 0,
+        InputDevice.SOURCE_TOUCHSCREEN, 0);
   }
 
   /**

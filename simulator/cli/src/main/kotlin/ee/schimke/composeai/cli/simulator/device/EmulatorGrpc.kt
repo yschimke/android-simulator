@@ -12,6 +12,7 @@ import com.android.emulator.control.DisplayConfigurations
 import com.android.emulator.control.DisplayConfigurationsChangedNotification
 import com.android.emulator.control.DisplayMode
 import com.android.emulator.control.DisplayModeValue
+import com.android.emulator.control.DisplayPowerModeNotification
 import com.android.emulator.control.EmulatorControllerGrpc
 import com.android.emulator.control.EmulatorStatus
 import com.android.emulator.control.Entry
@@ -73,6 +74,7 @@ import java.net.URI
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.CountDownLatch
 import javax.imageio.ImageIO
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -103,11 +105,22 @@ internal class EmulatorGrpc(
   port: Int,
   private val token: String,
   private val hostMicrophone: HostMicrophone = FfmpegMicrophone,
+  private val clockMs: () -> Long = System::currentTimeMillis,
 ) : AutoCloseable {
 
   private val notificationSubscribers =
     CopyOnWriteArraySet<ServerCallStreamObserver<Notification>>()
   private val clipboardSubscribers = CopyOnWriteArraySet<ServerCallStreamObserver<ClipData>>()
+  private val sensorSubscribers =
+    ConcurrentHashMap<
+      SensorValue.SensorType,
+      CopyOnWriteArraySet<ServerCallStreamObserver<SensorValue>>,
+    >()
+  private val physicalSubscribers =
+    ConcurrentHashMap<
+      PhysicalModelValue.PhysicalType,
+      CopyOnWriteArraySet<ServerCallStreamObserver<PhysicalModelValue>>,
+    >()
   private val physicalOverrides = ConcurrentHashMap<PhysicalModelValue.PhysicalType, List<Float>>()
   private val secondaryBrightness = ConcurrentHashMap<BrightnessValue.LightType, Int>()
   private val micLock = Any()
@@ -134,6 +147,7 @@ internal class EmulatorGrpc(
       else -> DisplayModeValue.PHONE
     }
 
+  @Volatile private var displayPowerMode = DisplayPowerModeNotification.PowerMode.ON
   @Volatile private var microphoneEnabled = true
   @Volatile private var extendedControlsVisible = false
   @Volatile private var uiTheme = ThemingStyle.Style.LIGHT
@@ -165,6 +179,10 @@ internal class EmulatorGrpc(
     broadcastNotification(
       Notification.newBuilder().setPosture(Posture.newBuilder().setValue(value)).build(),
     )
+    broadcastPhysicalModel(
+      PhysicalModelValue.PhysicalType.POSTURE,
+      listOf(value.number.toFloat()),
+    )
   }
 
   private fun broadcastNotification(notification: Notification) {
@@ -175,6 +193,75 @@ internal class EmulatorGrpc(
       }
       runCatching { synchronized(subscriber) { subscriber.onNext(notification) } }
         .onFailure { notificationSubscribers.remove(subscriber) }
+    }
+  }
+
+  private fun maybeNotifyDisplayPower(reply: JsonObject) {
+    val mode =
+      when (reply["state"]?.jsonPrimitive?.contentOrNull?.lowercase()) {
+        "on",
+        "interactive" -> DisplayPowerModeNotification.PowerMode.ON
+        "ambient",
+        "doze" -> DisplayPowerModeNotification.PowerMode.DOZE
+        "off" -> DisplayPowerModeNotification.PowerMode.OFF
+        else -> null
+      } ?: return
+    if (mode != displayPowerMode) {
+      displayPowerMode = mode
+      broadcastNotification(
+        Notification.newBuilder()
+          .setDisplayPowerMode(DisplayPowerModeNotification.newBuilder().setPowerMode(mode))
+          .build(),
+      )
+    }
+  }
+
+  private fun broadcastSensor(sensorName: String, values: List<Float>) {
+    for ((target, subscribers) in sensorSubscribers) {
+      if (sensorNameFor(target) != sensorName) continue
+      val update =
+        SensorValue.newBuilder()
+          .setTarget(target)
+          .setStatus(SensorValue.State.OK)
+          .setValue(ParameterValue.newBuilder().addAllData(values))
+          .build()
+      for (subscriber in subscribers) {
+        if (subscriber.isCancelled) {
+          subscribers.remove(subscriber)
+          continue
+        }
+        runCatching { synchronized(subscriber) { subscriber.onNext(update) } }
+          .onFailure { subscribers.remove(subscriber) }
+      }
+    }
+  }
+
+  private fun broadcastPhysicalModel(
+    target: PhysicalModelValue.PhysicalType,
+    values: List<Float>,
+  ) {
+    val subscribers = physicalSubscribers[target] ?: return
+    val update =
+      PhysicalModelValue.newBuilder()
+        .setTarget(target)
+        .setStatus(PhysicalModelValue.State.OK)
+        .setValue(ParameterValue.newBuilder().addAllData(values))
+        .build()
+    for (subscriber in subscribers) {
+      if (subscriber.isCancelled) {
+        subscribers.remove(subscriber)
+        continue
+      }
+      runCatching { synchronized(subscriber) { subscriber.onNext(update) } }
+        .onFailure { subscribers.remove(subscriber) }
+    }
+  }
+
+  private fun broadcastPhysicalSensor(sensorName: String, values: List<Float>) {
+    for ((target, _) in physicalSubscribers) {
+      if (physicalSensorNameFor(target) == sensorName) {
+        broadcastPhysicalModel(target, values)
+      }
     }
   }
 
@@ -246,9 +333,12 @@ internal class EmulatorGrpc(
   private inner class Controller : EmulatorControllerGrpc.EmulatorControllerImplBase() {
 
     @Volatile private var mouseDown = false
-    @Volatile private var touchDown = false
+    private val touchLock = Any()
+    private val activeTouches = LinkedHashMap<Int, Pair<Int, Int>>()
+    private var activeTouchDisplay = 0
     @Volatile private var touchpadDown = false
     @Volatile private var penDown = false
+    private val keyDownAtMs = ConcurrentHashMap<String, Long>()
 
     override fun getStatus(request: Empty, response: StreamObserver<EmulatorStatus>) =
       answer(response) {
@@ -691,33 +781,30 @@ internal class EmulatorGrpc(
         Empty.getDefaultInstance()
       }
 
-    override fun getSensor(request: SensorValue, response: StreamObserver<SensorValue>) =
-      answer(response) {
-        val sensorName = sensorNameFor(request.target)
-        if (sensorName == null) {
-          SensorValue.newBuilder()
-            .setTarget(request.target)
-            .setStatus(SensorValue.State.UNKNOWN)
-            .build()
-        } else {
-          val reply =
-            device
-              .simulator()
-              .request(
-                "sensor",
-                "name" to JsonPrimitive(sensorName),
-                "settleMs" to JsonPrimitive(0),
-              )
-          val values =
-            (reply["values"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.doubleOrNull?.toFloat() }
-              ?: emptyList()
-          SensorValue.newBuilder()
-            .setTarget(request.target)
-            .setStatus(SensorValue.State.OK)
-            .setValue(ParameterValue.newBuilder().addAllData(values))
-            .build()
-        }
+    private fun readSensor(target: SensorValue.SensorType): SensorValue {
+      val sensorName = sensorNameFor(target)
+      if (sensorName == null) {
+        return SensorValue.newBuilder()
+          .setTarget(target)
+          .setStatus(SensorValue.State.UNKNOWN)
+          .build()
       }
+      val reply =
+        device
+          .simulator()
+          .request("sensor", "name" to JsonPrimitive(sensorName), "settleMs" to JsonPrimitive(0))
+      val values =
+        (reply["values"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.doubleOrNull?.toFloat() }
+          ?: emptyList()
+      return SensorValue.newBuilder()
+        .setTarget(target)
+        .setStatus(SensorValue.State.OK)
+        .setValue(ParameterValue.newBuilder().addAllData(values))
+        .build()
+    }
+
+    override fun getSensor(request: SensorValue, response: StreamObserver<SensorValue>) =
+      answer(response) { readSensor(request.target) }
 
     override fun setSensor(request: SensorValue, response: StreamObserver<Empty>) =
       answer(response) {
@@ -728,70 +815,115 @@ internal class EmulatorGrpc(
         device
           .simulator()
           .request("sensor", "name" to JsonPrimitive(sensorName), "values" to JsonArray(vals))
+        val floats = request.value.dataList.toList()
+        broadcastSensor(sensorName, floats)
+        broadcastPhysicalSensor(sensorName, floats)
         Empty.getDefaultInstance()
       }
+
+    override fun streamSensor(request: SensorValue, response: StreamObserver<SensorValue>) {
+      val observer = response as ServerCallStreamObserver<SensorValue>
+      val target = request.target
+      if (sensorNameFor(target) == null) {
+        observer.onNext(
+          SensorValue.newBuilder().setTarget(target).setStatus(SensorValue.State.UNKNOWN).build(),
+        )
+        observer.onCompleted()
+        return
+      }
+      val done = CountDownLatch(1)
+      observer.setOnCancelHandler { done.countDown() }
+      val set = sensorSubscribers.computeIfAbsent(target) { CopyOnWriteArraySet() }
+      set += observer
+      Thread(
+          {
+            try {
+              val initial = readSensor(target)
+              if (!observer.isCancelled) {
+                synchronized(observer) { observer.onNext(initial) }
+              }
+              while (!observer.isCancelled && !device.exit.isDone) {
+                done.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)
+              }
+              if (!observer.isCancelled) {
+                synchronized(observer) { observer.onCompleted() }
+              }
+            } catch (_: Exception) {
+              // Stream ended or simulator stopped.
+            } finally {
+              set.remove(observer)
+            }
+          },
+          "grpc-sensor-${target.name}",
+        )
+        .apply {
+          isDaemon = true
+          start()
+        }
+    }
+
+    private fun readPhysicalModel(target: PhysicalModelValue.PhysicalType): PhysicalModelValue {
+      val values: List<Float> =
+        when (target) {
+          PhysicalModelValue.PhysicalType.POSTURE -> {
+            val info = device.simulator().request("display", "settleMs" to JsonPrimitive(0))
+            val hinge = info["hinge"] as? JsonObject
+            val fold = info["fold"] as? JsonObject
+            val p =
+              hinge?.get("posture")?.jsonPrimitive?.contentOrNull
+                ?: fold?.get("posture")?.jsonPrimitive?.contentOrNull
+            val pv = p?.let { postureValueOf(it) } ?: currentPosture
+            currentPosture = pv
+            listOf(pv.number.toFloat())
+          }
+          PhysicalModelValue.PhysicalType.HINGE_ANGLE0,
+          PhysicalModelValue.PhysicalType.HINGE_ANGLE1,
+          PhysicalModelValue.PhysicalType.HINGE_ANGLE2 -> {
+            val info = device.simulator().request("display", "settleMs" to JsonPrimitive(0))
+            val hinge = info["hinge"] as? JsonObject
+            val fold = info["fold"] as? JsonObject
+            val angle =
+              hinge?.get("angle")?.jsonPrimitive?.doubleOrNull?.toFloat()
+                ?: fold?.get("hingeAngle")?.jsonPrimitive?.doubleOrNull?.toFloat()
+                ?: 180f
+            listOf(angle)
+          }
+          PhysicalModelValue.PhysicalType.ROTATION -> {
+            val info = device.simulator().request("display", "settleMs" to JsonPrimitive(0))
+            val rot = info["rotation"]?.jsonPrimitive?.intOrNull ?: 0
+            val z = if (rot == 270) -90f else rot.toFloat()
+            listOf(0f, 0f, z)
+          }
+          else -> {
+            val sensorName = physicalSensorNameFor(target)
+            if (sensorName != null) {
+              val reply =
+                device
+                  .simulator()
+                  .request(
+                    "sensor",
+                    "name" to JsonPrimitive(sensorName),
+                    "settleMs" to JsonPrimitive(0),
+                  )
+              (reply["values"] as? JsonArray)?.mapNotNull {
+                it.jsonPrimitive.doubleOrNull?.toFloat()
+              } ?: listOf(0f)
+            } else {
+              physicalOverrides[target] ?: listOf(0f, 0f, 0f)
+            }
+          }
+        }
+      return PhysicalModelValue.newBuilder()
+        .setTarget(target)
+        .setStatus(PhysicalModelValue.State.OK)
+        .setValue(ParameterValue.newBuilder().addAllData(values))
+        .build()
+    }
 
     override fun getPhysicalModel(
       request: PhysicalModelValue,
       response: StreamObserver<PhysicalModelValue>,
-    ) =
-      answer(response) {
-        val values: List<Float> =
-          when (request.target) {
-            PhysicalModelValue.PhysicalType.POSTURE -> {
-              val info = device.simulator().request("display", "settleMs" to JsonPrimitive(0))
-              val hinge = info["hinge"] as? JsonObject
-              val fold = info["fold"] as? JsonObject
-              val p =
-                hinge?.get("posture")?.jsonPrimitive?.contentOrNull
-                  ?: fold?.get("posture")?.jsonPrimitive?.contentOrNull
-              val pv = p?.let { postureValueOf(it) } ?: currentPosture
-              currentPosture = pv
-              listOf(pv.number.toFloat())
-            }
-            PhysicalModelValue.PhysicalType.HINGE_ANGLE0,
-            PhysicalModelValue.PhysicalType.HINGE_ANGLE1,
-            PhysicalModelValue.PhysicalType.HINGE_ANGLE2 -> {
-              val info = device.simulator().request("display", "settleMs" to JsonPrimitive(0))
-              val hinge = info["hinge"] as? JsonObject
-              val fold = info["fold"] as? JsonObject
-              val angle =
-                hinge?.get("angle")?.jsonPrimitive?.doubleOrNull?.toFloat()
-                  ?: fold?.get("hingeAngle")?.jsonPrimitive?.doubleOrNull?.toFloat()
-                  ?: 180f
-              listOf(angle)
-            }
-            PhysicalModelValue.PhysicalType.ROTATION -> {
-              val info = device.simulator().request("display", "settleMs" to JsonPrimitive(0))
-              val rot = info["rotation"]?.jsonPrimitive?.intOrNull ?: 0
-              val z = if (rot == 270) -90f else rot.toFloat()
-              listOf(0f, 0f, z)
-            }
-            else -> {
-              val sensorName = physicalSensorNameFor(request.target)
-              if (sensorName != null) {
-                val reply =
-                  device
-                    .simulator()
-                    .request(
-                      "sensor",
-                      "name" to JsonPrimitive(sensorName),
-                      "settleMs" to JsonPrimitive(0),
-                    )
-                (reply["values"] as? JsonArray)?.mapNotNull {
-                  it.jsonPrimitive.doubleOrNull?.toFloat()
-                } ?: listOf(0f)
-              } else {
-                physicalOverrides[request.target] ?: listOf(0f, 0f, 0f)
-              }
-            }
-          }
-        PhysicalModelValue.newBuilder()
-          .setTarget(request.target)
-          .setStatus(PhysicalModelValue.State.OK)
-          .setValue(ParameterValue.newBuilder().addAllData(values))
-          .build()
-      }
+    ) = answer(response) { readPhysicalModel(request.target) }
 
     override fun setPhysicalModel(request: PhysicalModelValue, response: StreamObserver<Empty>) =
       answer(response) {
@@ -824,6 +956,11 @@ internal class EmulatorGrpc(
             broadcastNotification(
               Notification.newBuilder().setPosture(Posture.newBuilder().setValue(derived)).build(),
             )
+            broadcastPhysicalModel(request.target, listOf(value))
+            broadcastPhysicalModel(
+              PhysicalModelValue.PhysicalType.POSTURE,
+              listOf(derived.number.toFloat()),
+            )
           }
           PhysicalModelValue.PhysicalType.HEART_RATE -> {
             device
@@ -836,11 +973,16 @@ internal class EmulatorGrpc(
             runCatching {
               device.simulator().request("health", "heartRate" to JsonPrimitive(value.toDouble()))
             }
+            val floats = listOf(value)
+            broadcastSensor("heart-rate", floats)
+            broadcastPhysicalModel(PhysicalModelValue.PhysicalType.HEART_RATE, floats)
           }
           PhysicalModelValue.PhysicalType.WRIST_TILT -> {
             if (data.isEmpty() || value != 0f) {
-              device.simulator().request("tilt")
+              val reply = device.simulator().request("tilt")
+              maybeNotifyDisplayPower(reply)
             }
+            broadcastPhysicalModel(PhysicalModelValue.PhysicalType.WRIST_TILT, data.toList())
           }
           // Studio's Rotate Left / Right: the device turned about z, in degrees counterclockwise,
           // which is the display's `Surface.ROTATION_*` in quarter turns.
@@ -848,6 +990,11 @@ internal class EmulatorGrpc(
             val z = data.getOrNull(2) ?: 0f
             val quarters = Math.floorMod(Math.round(z / 90f), 4)
             device.simulator().request("rotate", "value" to JsonPrimitive(quarters * 90))
+            val normalizedZ = if (quarters == 3) -90f else (quarters * 90).toFloat()
+            broadcastPhysicalModel(
+              PhysicalModelValue.PhysicalType.ROTATION,
+              listOf(0f, 0f, normalizedZ),
+            )
           }
           else -> {
             val sensorName = physicalSensorNameFor(request.target)
@@ -859,13 +1006,55 @@ internal class EmulatorGrpc(
                   "name" to JsonPrimitive(sensorName),
                   "values" to JsonArray(data.map { JsonPrimitive(it.toDouble()) }),
                 )
+              val floats = data.toList()
+              broadcastSensor(sensorName, floats)
+              broadcastPhysicalModel(request.target, floats)
             } else {
-              physicalOverrides[request.target] = data.toList()
+              val floats = data.toList()
+              physicalOverrides[request.target] = floats
+              broadcastPhysicalModel(request.target, floats)
             }
           }
         }
         Empty.getDefaultInstance()
       }
+
+    override fun streamPhysicalModel(
+      request: PhysicalModelValue,
+      response: StreamObserver<PhysicalModelValue>,
+    ) {
+      val observer = response as ServerCallStreamObserver<PhysicalModelValue>
+      val target = request.target
+      val done = CountDownLatch(1)
+      observer.setOnCancelHandler { done.countDown() }
+      val set = physicalSubscribers.computeIfAbsent(target) { CopyOnWriteArraySet() }
+      set += observer
+      Thread(
+          {
+            try {
+              val initial = readPhysicalModel(target)
+              if (!observer.isCancelled) {
+                synchronized(observer) { observer.onNext(initial) }
+              }
+              while (!observer.isCancelled && !device.exit.isDone) {
+                done.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)
+              }
+              if (!observer.isCancelled) {
+                synchronized(observer) { observer.onCompleted() }
+              }
+            } catch (_: Exception) {
+              // Stream ended or simulator stopped.
+            } finally {
+              set.remove(observer)
+            }
+          },
+          "grpc-physical-${target.name}",
+        )
+        .apply {
+          isDaemon = true
+          start()
+        }
+    }
 
     override fun getBrightness(
       request: BrightnessValue,
@@ -1074,6 +1263,59 @@ internal class EmulatorGrpc(
         Empty.getDefaultInstance()
       }
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun getLogcat(request: LogMessage, response: StreamObserver<LogMessage>) =
+      answer(response) {
+        val since = request.start.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val reply =
+          device
+            .simulator()
+            .request(
+              "logcat",
+              "op" to JsonPrimitive("dump"),
+              "since" to JsonPrimitive(since),
+            )
+        val next = reply["next"]?.jsonPrimitive?.longOrNull ?: request.start
+        val parsed = request.sort == LogMessage.LogType.Parsed
+        val builder =
+          LogMessage.newBuilder()
+            .setStart(request.start)
+            .setNext(next)
+            .setSort(if (parsed) LogMessage.LogType.Parsed else LogMessage.LogType.Text)
+        if (parsed) {
+          val entries = reply["entries"] as? JsonArray ?: JsonArray(emptyList())
+          for (item in entries) {
+            val obj = item as? JsonObject ?: continue
+            val levelStr = obj["level"]?.jsonPrimitive?.contentOrNull ?: "I"
+            val pid = obj["pid"]?.jsonPrimitive?.intOrNull ?: 0
+            builder.addEntries(
+              ProtoLogcatEntry.newBuilder()
+                .setTimestamp(System.currentTimeMillis())
+                .setPid(pid)
+                .setTid(pid)
+                .setLevel(protoLogLevel(levelStr.firstOrNull() ?: 'I'))
+                .setTag(obj["tag"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                .setMsg(obj["message"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+            )
+          }
+        } else {
+          val lines =
+            (reply["lines"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }
+              ?: (reply["entries"] as? JsonArray)?.mapNotNull { item ->
+                val obj = item as? JsonObject ?: return@mapNotNull null
+                val time = obj["time"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val pid = obj["pid"]?.jsonPrimitive?.intOrNull ?: 0
+                val level = obj["level"]?.jsonPrimitive?.contentOrNull ?: "I"
+                val tag = obj["tag"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val msg = obj["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                "$time $pid $level/$tag: $msg"
+              }
+              ?: emptyList()
+          builder.setContents(if (lines.isEmpty()) "" else lines.joinToString("\n", postfix = "\n"))
+        }
+        builder.build()
+      }
+
     override fun streamLogcat(request: LogMessage, response: StreamObserver<LogMessage>) {
       val observer = response as ServerCallStreamObserver<LogMessage>
       val parsed = request.sort == LogMessage.LogType.Parsed
@@ -1197,6 +1439,10 @@ internal class EmulatorGrpc(
       broadcastNotification(
         Notification.newBuilder().setPosture(Posture.newBuilder().setValue(value)).build(),
       )
+      broadcastPhysicalModel(
+        PhysicalModelValue.PhysicalType.POSTURE,
+        listOf(value.number.toFloat()),
+      )
     }
 
     private fun touchpad(event: TouchpadEvent) {
@@ -1221,17 +1467,129 @@ internal class EmulatorGrpc(
     }
 
     private fun touch(event: TouchEvent) {
-      val touch = event.touchesList.firstOrNull() ?: return
-      val down = touch.pressure > 0
-      val action =
-        when {
-          down && !touchDown -> "down"
-          down -> "move"
-          touchDown -> "up"
-          else -> return
+      if (event.touchesList.isEmpty()) return
+      if (device.config.formFactor == ApkFormFactor.GLIMMER) {
+        val touch = event.touchesList.first()
+        synchronized(touchLock) {
+          val down = touch.pressure > 0
+          val wasDown = activeTouches.isNotEmpty()
+          val action =
+            when {
+              down && !wasDown -> "down"
+              down -> "move"
+              wasDown -> "up"
+              else -> return
+            }
+          if (down) {
+            activeTouchDisplay = event.display
+            activeTouches[touch.identifier] = touch.x to touch.y
+          } else {
+            activeTouches.clear()
+          }
+          pointer(action, touch.x, touch.y, event.display)
         }
-      touchDown = down
-      pointer(action, touch.x, touch.y, event.display)
+        return
+      }
+      synchronized(touchLock) {
+        if (activeTouches.isNotEmpty() && event.display != activeTouchDisplay) {
+          sendActiveTouches("cancel", activeTouchDisplay)
+          activeTouches.clear()
+        }
+        val activeUpdates = event.touchesList.filter { it.pressure > 0 }
+        val releases = event.touchesList.filter { it.pressure <= 0 }
+
+        var existingUpdated = false
+        var existingMoved = false
+        val newTouches = mutableListOf<com.android.emulator.control.Touch>()
+        for (t in activeUpdates) {
+          val prev = activeTouches[t.identifier]
+          if (prev != null) {
+            existingUpdated = true
+            if (prev.first != t.x || prev.second != t.y) {
+              existingMoved = true
+              activeTouches[t.identifier] = t.x to t.y
+            }
+          } else {
+            newTouches += t
+          }
+        }
+
+        for (t in newTouches) {
+          if (activeTouches.isEmpty()) {
+            activeTouchDisplay = event.display
+            activeTouches[t.identifier] = t.x to t.y
+            sendActiveTouches("down", event.display)
+          } else {
+            activeTouches[t.identifier] = t.x to t.y
+            sendActiveTouches("pointerDown", event.display, pointerIndex = activeTouches.size - 1)
+          }
+        }
+
+        if (existingUpdated && ((newTouches.isEmpty() && releases.isEmpty()) || existingMoved)) {
+          sendActiveTouches("move", event.display)
+        }
+
+        for (t in releases) {
+          if (t.identifier !in activeTouches) continue
+          activeTouches[t.identifier] = t.x to t.y
+          if (activeTouches.size > 1) {
+            val index = activeTouches.keys.indexOf(t.identifier)
+            sendActiveTouches("pointerUp", event.display, pointerIndex = index)
+            activeTouches.remove(t.identifier)
+          } else {
+            sendActiveTouches("up", event.display)
+            activeTouches.remove(t.identifier)
+          }
+        }
+      }
+    }
+
+    private fun sendActiveTouches(action: String, display: Int, pointerIndex: Int? = null) {
+      if (activeTouches.isEmpty()) return
+      val simDisplay = device.displayIds.toSimulatorId(display)
+      if (activeTouches.size == 1 && pointerIndex == null) {
+        val (id, coords) = activeTouches.entries.first()
+        if (id == 0) {
+          val reply =
+            device
+              .simulator()
+              .request(
+                "touch",
+                "action" to JsonPrimitive(action),
+                "x" to JsonPrimitive(coords.first),
+                "y" to JsonPrimitive(coords.second),
+                "display" to JsonPrimitive(simDisplay),
+              )
+          if (action == "down") maybeNotifyDisplayPower(reply)
+          return
+        }
+      }
+      val first = activeTouches.values.first()
+      val pointers =
+        JsonArray(
+          activeTouches.entries.map { (id, coords) ->
+            JsonObject(
+              mapOf(
+                "id" to JsonPrimitive(id),
+                "x" to JsonPrimitive(coords.first),
+                "y" to JsonPrimitive(coords.second),
+              ),
+            )
+          },
+        )
+      val fields =
+        mutableListOf(
+          "action" to JsonPrimitive(action),
+          "x" to JsonPrimitive(first.first),
+          "y" to JsonPrimitive(first.second),
+          "display" to JsonPrimitive(simDisplay),
+          "pointers" to pointers,
+        )
+      if (pointerIndex != null) {
+        fields += "pointerIndex" to JsonPrimitive(pointerIndex)
+      }
+      val reply = device.simulator().request("touch", *fields.toTypedArray())
+      if (action == "down") maybeNotifyDisplayPower(reply)
     }
 
     private fun mouse(event: MouseEvent) {
@@ -1277,15 +1635,17 @@ internal class EmulatorGrpc(
           )
         return
       }
-      device
-        .simulator()
-        .request(
-          "touch",
-          "action" to JsonPrimitive(action),
-          "x" to JsonPrimitive(x),
-          "y" to JsonPrimitive(y),
-          "display" to JsonPrimitive(simDisplay),
-        )
+      val reply =
+        device
+          .simulator()
+          .request(
+            "touch",
+            "action" to JsonPrimitive(action),
+            "x" to JsonPrimitive(x),
+            "y" to JsonPrimitive(y),
+            "display" to JsonPrimitive(simDisplay),
+          )
+      if (action == "down") maybeNotifyDisplayPower(reply)
     }
 
     private fun scaleToTouchpad(x: Int, y: Int): Pair<Int, Int> {
@@ -1297,7 +1657,15 @@ internal class EmulatorGrpc(
     }
 
     private fun key(event: KeyboardEvent) {
-      if (event.eventType == KeyboardEvent.KeyEventType.keydown) return // acted on at keyup
+      if (event.eventType == KeyboardEvent.KeyEventType.keydown) {
+        if (event.key.isNotEmpty()) keyDownAtMs.putIfAbsent(event.key, clockMs())
+        return // acted on at keyup
+      }
+      val downAt = if (event.key.isNotEmpty()) keyDownAtMs.remove(event.key) else null
+      val longPress =
+        event.eventType == KeyboardEvent.KeyEventType.keyup &&
+          downAt != null &&
+          (clockMs() - downAt) >= LONG_PRESS_MS
       if (event.text.isNotEmpty()) {
         device.simulator().request("text", "text" to JsonPrimitive(event.text))
         return
@@ -1313,7 +1681,17 @@ internal class EmulatorGrpc(
       when (code) {
         null -> device.log("gRPC key ${event.key} has no simulator key")
         "TEXT" -> device.simulator().request("text", "text" to JsonPrimitive(event.key))
-        else -> device.simulator().request("key", "key" to JsonPrimitive(code))
+        else -> {
+          val reply =
+            if (longPress) {
+              device
+                .simulator()
+                .request("key", "key" to JsonPrimitive(code), "longPress" to JsonPrimitive(true))
+            } else {
+              device.simulator().request("key", "key" to JsonPrimitive(code))
+            }
+          maybeNotifyDisplayPower(reply)
+        }
       }
     }
 
@@ -1653,6 +2031,7 @@ internal class EmulatorGrpc(
     private const val AUDIO_POLL_ACTIVE_MS = 10L
     private const val AUDIO_POLL_IDLE_MS = 25L
     private const val MAX_MIC_DRAIN_NANOS = 10_000_000_000L
+    internal const val LONG_PRESS_MS = 500L
     internal const val TOUCHPAD_MAX_X = 1541
     internal const val TOUCHPAD_MAX_Y = 296
 
@@ -1700,6 +2079,15 @@ internal class EmulatorGrpc(
         "STEM_PRIMARY" to "STEM_PRIMARY",
         "STEM_1" to "STEM_1",
         "STEM_2" to "STEM_2",
+        "StemPrimary" to "STEM_PRIMARY",
+        "Stem1" to "STEM_1",
+        "Stem2" to "STEM_2",
+        "WearButton1" to "STEM_1",
+        "WearButton2" to "STEM_2",
+        "Camera" to "CAMERA",
+        "Search" to "SEARCH",
+        "Assist" to "ASSIST",
+        "VoiceAssist" to "VOICE_ASSIST",
       )
 
     internal fun postureValueOf(name: String): Posture.PostureValue =
