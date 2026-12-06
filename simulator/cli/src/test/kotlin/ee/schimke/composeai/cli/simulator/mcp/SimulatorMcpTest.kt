@@ -433,6 +433,7 @@ class SimulatorMcpTest {
   fun `a simulator that exits before ready reports its stderr`() {
     val failing =
       SimulatorMcp(
+        bridgeFile = null,
         start = { _, _ ->
           ProcessBuilder("bash", "-c", "echo 'needs Java 21+' >&2; exit 1").start()
         },
@@ -461,6 +462,7 @@ class SimulatorMcpTest {
     val directories = mutableListOf<File?>()
     val recording =
       SimulatorMcp(
+        bridgeFile = null,
         start = { _, directory ->
           directories += directory
           ProcessBuilder("bash", "-c", fake).start()
@@ -486,6 +488,7 @@ class SimulatorMcpTest {
     val child = AtomicReference<Process>()
     val slow =
       SimulatorMcp(
+        bridgeFile = null,
         start = { _, _ ->
           ProcessBuilder("bash", "-c", "echo converting >&2; sleep 60").start().also(child::set)
         },
@@ -777,6 +780,7 @@ class SimulatorMcpTest {
     fastFindsNothing: Boolean = false,
   ) =
     SimulatorMcp(
+      bridgeFile = null,
       start = { _, _ ->
         val fakeReload =
           """
@@ -941,6 +945,7 @@ class SimulatorMcpTest {
     },
   ) =
     SimulatorMcp(
+      bridgeFile = null,
       start = { it, _ ->
         started += it
         ProcessBuilder("bash", "-c", script).start()
@@ -1126,6 +1131,7 @@ class SimulatorMcpTest {
     val timeouts = mutableListOf<Long>()
     val device =
       SimulatorMcp(
+        bridgeFile = null,
         start = { _, _ -> ProcessBuilder("bash", "-c", adbFake).start() },
         readyTimeoutMs = 10_000,
         commandTimeoutMs = 10_000,
@@ -1163,6 +1169,7 @@ class SimulatorMcpTest {
     val multiArgs = mutableListOf<List<String>>()
     val multiMcp =
       SimulatorMcp(
+        bridgeFile = null,
         start = { args, _ ->
           multiArgs += args
           ProcessBuilder(
@@ -1270,6 +1277,7 @@ class SimulatorMcpTest {
   fun `android_simulator_watchface_snapshot returns status and display png together`() {
     val wfMcp =
       SimulatorMcp(
+        bridgeFile = null,
         start = { _, _ ->
           ProcessBuilder(
               "bash",
@@ -1470,6 +1478,39 @@ class SimulatorMcpTest {
     assertThat(meta["action"]!!.jsonPrimitive.content).isEqualTo("open")
     assertThat(meta["running"]!!.jsonPrimitive.boolean).isTrue()
     assertThat(meta["simulator"]!!.jsonPrimitive.content).isEqualTo(simId)
+  }
+
+  @Test
+  fun `an input command's result marks where the agent acted, for the App to draw`() {
+    fun obj(text: String) = Json.parseToJsonElement(text).jsonObject
+    val tap =
+      mcp.actionMark(
+        "tap",
+        obj("""{"cmd":"tap","text":"Complete"}"""),
+        obj("""{"x":120.5,"y":300,"display":0,"node":{"text":"Complete","cls":"Button"}}"""),
+      )!!
+    assertThat(tap["kind"]!!.jsonPrimitive.content).isEqualTo("tap")
+    assertThat(tap["x"]!!.jsonPrimitive.content).isEqualTo("120.5")
+    assertThat(tap["display"]!!.jsonPrimitive.content).isEqualTo("0")
+    assertThat(tap["label"]!!.jsonPrimitive.content).isEqualTo("tapped \u201cComplete\u201d")
+
+    val swipe =
+      mcp.actionMark("swipe", obj("""{"x1":1,"y1":2,"x2":3,"y2":4}"""), obj("""{"steps":12}"""))!!
+    assertThat(listOf("x1", "y1", "x2", "y2").map { swipe[it]!!.jsonPrimitive.content })
+      .containsExactly("1.0", "2.0", "3.0", "4.0")
+      .inOrder()
+
+    val typed = mcp.actionMark("text", obj("""{"text":"${"a".repeat(50)}"}"""), obj("{}"))!!
+    assertThat(typed["label"]!!.jsonPrimitive.content)
+      .isEqualTo("typed \u201c${"a".repeat(40)}\u2026\u201d")
+    assertThat(
+        mcp
+          .actionMark("key", obj("""{"key":["DPAD_DOWN","ENTER"]}"""), obj("{}"))!!["label"]!!
+          .jsonPrimitive
+          .content,
+      )
+      .isEqualTo("DPAD_DOWN ENTER")
+    assertThat(mcp.actionMark("logcat", obj("{}"), obj("{}"))).isNull()
   }
 
   @Test
