@@ -471,7 +471,7 @@
       const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
       const apps = r.ok ? await r.json() : [];
       const app = apps.find((a) => a.appId === cfg.appId);
-      if (app) { $('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || [], app.builds, app.appId); }
+      if (app) { appDownloadable = !!app.downloadable; $('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || [], app.builds, app.appId); }
     } catch (_) {}
   }
 
@@ -2453,6 +2453,9 @@
   // ?resume=<code> (a new session started from what it ran).
   const DESKTOP_APP = 'https://github.com/yschimke/android-simulator/releases/latest';
   let resumeCode = null;
+  // Whether this visitor may download the app's APKs (the server's `downloadable`): running it on
+  // their own computer needs them.
+  let appDownloadable = false;
   function openHandoff() {
     closeMenus();
     if (!session || cfg.embed) return;
@@ -2468,10 +2471,13 @@
     };
     choice('stream', 'Stream it to the desktop', 'The app keeps running on the server; the desktop window shows it and takes your input. Nothing is copied.').classList.add('recommended');
     const local = choice('resume', 'Run it on this computer', 'Saves the app\'s data, its screen and its display settings, and resumes it on your machine: no network lag, and it keeps going offline.');
-    // A PR build's APKs stay on the server: it can only be streamed.
-    if (String(cfg.appId).startsWith('build:')) {
+    // A PR build's APKs stay on the server, as do an app's that its operator does not let you
+    // download: those can only be streamed.
+    if (String(cfg.appId).startsWith('build:') || !appDownloadable) {
       local.disabled = true;
-      local.querySelector('span').textContent = 'Not for a PR build: its APKs stay on the server. Stream it instead.';
+      local.querySelector('span').textContent = String(cfg.appId).startsWith('build:')
+        ? 'Not for a PR build: its APKs stay on the server. Stream it instead.'
+        : 'This app\'s operator keeps it on the server. Stream it instead.';
     }
     body.appendChild(row);
     const note = el('p', 'muted small', 'Needs the desktop app. ');

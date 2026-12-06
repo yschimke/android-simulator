@@ -931,7 +931,8 @@ internal fun Route.installSimulatorRoutes(
     // Continuing a session the desktop handed over: its mode, release and state.
     val resumed =
       request.resume?.let { code ->
-        when (val h = simulator.handoffs.take(code)) {
+        // Checked here, spent only as the session starts (below): a refused request keeps it.
+        when (val h = simulator.handoffs.peek(code)) {
           is SimulatorHandoffs.Handoff.Resume ->
             h.takeIf { it.appId == appId }
               ?: return@post call.problem(
@@ -983,6 +984,14 @@ internal fun Route.installSimulatorRoutes(
           "try again later",
       )
     }
+    // Spent now; given back if the session does not start, so a retry can still resume.
+    if (resumed != null && simulator.handoffs.take(request.resume!!) !== resumed) {
+      return@post call.problem(
+        HttpStatusCode.NotFound,
+        "simulator_handoff_unknown",
+        "that handoff has expired or was used; continue from the desktop again",
+      )
+    }
     when (
       val started =
         withContext(Dispatchers.IO) {
@@ -1004,6 +1013,11 @@ internal fun Route.installSimulatorRoutes(
             )
           }
           .also { simulator.settleGuestStart(guestAccount, it) }
+          .also {
+            if (it !is SimulatorSessions.Started.Ok && resumed != null) {
+              simulator.handoffs.giveBack(request.resume!!, resumed)
+            }
+          }
     ) {
       is SimulatorSessions.Started.Ok -> {
         call.json(
@@ -1073,12 +1087,18 @@ internal fun Route.installSimulatorRoutes(
       when (request.kind) {
         "stream" -> SimulatorHandoffs.Handoff.Stream(session.appId, now, session.id, session.secret)
         "resume" -> {
-          // A PR build's APKs are not downloadable as an app's are: it streams only.
-          if (session.appId.startsWith("build:")) {
+          // A PR build's APKs are not downloadable as an app's are: it streams only. Nor is an
+          // app whose operator keeps its APKs on the server, for anyone but the operator.
+          val downloadable =
+            !session.appId.startsWith("build:") &&
+              (isOperator(call) ||
+                withContext(Dispatchers.IO) { registry.get(session.appId) }?.config?.download ==
+                  true)
+          if (!downloadable) {
             return@post call.problem(
               HttpStatusCode.Conflict,
               "simulator_handoff_refused",
-              "a PR build runs on this server only; stream it to the desktop instead",
+              "this app runs on this server only; stream it to the desktop instead",
             )
           }
           val devices = runCatching {

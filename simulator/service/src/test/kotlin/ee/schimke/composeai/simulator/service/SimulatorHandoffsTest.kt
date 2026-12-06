@@ -29,6 +29,25 @@ class SimulatorHandoffsTest {
   }
 
   @Test
+  fun `peek leaves the code, and a code given back can be taken again`() {
+    val code = handoffs.put(stream())
+    assertIs<SimulatorHandoffs.Handoff.Stream>(handoffs.peek(code))
+    val taken = handoffs.take(code)!!
+    assertNull(handoffs.peek(code))
+    handoffs.giveBack(code, taken)
+    assertIs<SimulatorHandoffs.Handoff.Stream>(handoffs.take(code))
+  }
+
+  @Test
+  fun `an expired handoff is not given back`() {
+    val code = handoffs.put(stream())
+    val taken = handoffs.take(code)!!
+    now += 60_001
+    handoffs.giveBack(code, taken)
+    assertNull(handoffs.peek(code))
+  }
+
+  @Test
   fun `an expired code is refused`() {
     val code = handoffs.put(stream())
     now += 60_001

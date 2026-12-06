@@ -482,7 +482,11 @@ internal class RemoteCommand(
             d.string("activity")?.let { put("activity", it) }
             d.string("savedState")?.let { put("savedState", it) }
             d.bool("night")?.let { put("night", it) }
-            d.string("fontScale")?.toDoubleOrNull()?.let { put("fontScale", it) }
+            // A JSON number, which [string] does not read.
+            (d["fontScale"] as? kotlinx.serialization.json.JsonPrimitive)
+              ?.contentOrNull
+              ?.toDoubleOrNull()
+              ?.let { put("fontScale", it) }
           }
           .toString(),
       )

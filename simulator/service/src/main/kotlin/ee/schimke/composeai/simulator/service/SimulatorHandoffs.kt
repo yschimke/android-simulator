@@ -79,6 +79,18 @@ class SimulatorHandoffs(
     return handoff.takeIf { clock() - it.createdAtMillis <= ttlMillis }
   }
 
+  /** The handoff [code] names, left held: for checking a request before it spends the code. */
+  fun peek(code: String): Handoff? =
+    held[code]?.takeIf { clock() - it.createdAtMillis <= ttlMillis }
+
+  /**
+   * [handoff], taken with [code], held again: the start it was for did not happen (busy,
+   * unavailable), so the person can retry within its original lifetime.
+   */
+  fun giveBack(code: String, handoff: Handoff) {
+    if (clock() - handoff.createdAtMillis <= ttlMillis) held.putIfAbsent(code, handoff)
+  }
+
   fun expiresAt(handoff: Handoff): Long = handoff.createdAtMillis + ttlMillis
 
   private fun sweep() {
