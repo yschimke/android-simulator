@@ -287,6 +287,8 @@
 (() => {
   'use strict';
   const REQUEST_TIMEOUT_MS = 60000;
+  /** A launch waits as long as the server does for a first start (its 5 minutes), and a little more. */
+  const LAUNCH_TIMEOUT_MS = 6 * 60000;
   const RESULT_META = 'compose-preview/simulator';
   const DRAG_THRESHOLD_PX = 12;
   const LONG_PRESS_MS = 550;
@@ -1020,10 +1022,10 @@
     return data;
   }
 
-  async function callTool(name, args) {
+  async function callTool(name, args, timeoutMs = REQUEST_TIMEOUT_MS) {
     if (!initialized) throw new Error('Host bridge is not initialized');
     if (isHttpTransport) return callToolHttp(name, args);
-    return request('tools/call', { name, arguments: args });
+    return request('tools/call', { name, arguments: args }, timeoutMs);
   }
 
   async function pollHttpSimulators() {
@@ -1623,7 +1625,7 @@
     emptyHint.textContent = 'The first run of an app converts it, which takes a little while.';
     setStatus(`Starting ${label}…`);
     try {
-      const res = await callTool('simulator_launch', { ...args, headless: true });
+      const res = await callTool('simulator_launch', { ...args, headless: true }, LAUNCH_TIMEOUT_MS);
       busy = false;
       onToolResult(res);
       if (!res?.isError) {
