@@ -537,7 +537,13 @@ public final class DisplayLists {
               erase.setXfermode(
                   new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT));
             }
-            canvas.drawBitmap(pixels, f(op, 1), f(op, 2), erase);
+            // Device pixels, at their recorded size whatever the canvas's density.
+            canvas.drawBitmap(
+                pixels,
+                null,
+                new RectF(
+                    f(op, 1), f(op, 2), f(op, 1) + pixels.getWidth(), f(op, 2) + pixels.getHeight()),
+                erase);
             canvas.restore();
             break;
           }

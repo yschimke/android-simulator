@@ -385,6 +385,36 @@ public class DisplayListsTest {
     assertTrue("" + differing, differing < 10);
   }
 
+  /**
+   * A raster is device pixels: replayed onto a canvas of another density, it is not scaled, so it
+   * stays where the ops beside it are.
+   */
+  @Test
+  public void aRasterIsReplayedWithoutDensityScaling() throws Exception {
+    Paint red = new Paint();
+    red.setColor(0xffc62828);
+    Path wedge = new Path();
+    wedge.moveTo(0, 0);
+    wedge.lineTo(20, 0);
+    wedge.lineTo(0, 20);
+    wedge.close();
+    DisplayListCanvas recorder = new DisplayListCanvas(60, 60, new DisplayLists.Images());
+    // A gradient is a raster.
+    Paint gradient = new Paint();
+    gradient.setShader(
+        new android.graphics.LinearGradient(0, 0, 20, 0, Color.RED, Color.RED, android.graphics.Shader.TileMode.CLAMP));
+    recorder.drawRect(0, 0, 20, 20, gradient);
+    assertTrue(names(recorder.ops()).contains("raster"));
+    JSONObject frame = new JSONObject().put("ops", recorder.ops());
+
+    Bitmap replayed = Bitmap.createBitmap(60, 60, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(replayed);
+    canvas.setDensity(320);
+    DisplayLists.replay(frame, canvas, new HashMap<>());
+    assertEquals(Color.RED, replayed.getPixel(10, 10));
+    assertEquals(0, replayed.getPixel(30, 30));
+  }
+
   /** Before API 34, intersecting an inverse path keeps its outside: no bounds are recorded. */
   @Test
   @Config(sdk = 33)
