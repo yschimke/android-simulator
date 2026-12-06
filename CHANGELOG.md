@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.34.0](https://github.com/yschimke/android-simulator/compare/v0.33.0...v0.34.0) (2026-12-06)
+
+
+### Features
+
+* **car:** add AAOS car_service, CarConnection, projected feature detection, and template support ([#394](https://github.com/yschimke/android-simulator/issues/394)) ([3bb5341](https://github.com/yschimke/android-simulator/commit/3bb5341b3b873c6212cb939bf275d0e66e599002))
+* **simulator:** add gRPC audio streaming, mic injection, and host mic toggle ([#393](https://github.com/yschimke/android-simulator/issues/393)) ([a9447ff](https://github.com/yschimke/android-simulator/commit/a9447ff816750fc90e0ee23f80f85857b222adc5))
+* **simulator:** add multi-touch pinch, key long-press, streaming sensors, and unary logcat ([#397](https://github.com/yschimke/android-simulator/issues/397)) ([9fad661](https://github.com/yschimke/android-simulator/commit/9fad661f99f6517e2e6930ebbc76b5ac1f5dc6eb))
+* **simulator:** add telephony calls, XR controls, virtual cameras, environment, and snapshots ([#398](https://github.com/yschimke/android-simulator/issues/398)) ([f7578e2](https://github.com/yschimke/android-simulator/commit/f7578e23063a1cc813755f54a3e1015ce9d6fe6a))
+* **simulator:** improve Android 13-17 (API 33-37) behavior fidelity ([#400](https://github.com/yschimke/android-simulator/issues/400)) ([2db01d1](https://github.com/yschimke/android-simulator/commit/2db01d1721744db575f64f585ad74a5e79f328ea))
+* **simulator:** support adb forward and adb reverse port forwarding ([#395](https://github.com/yschimke/android-simulator/issues/395)) ([b052641](https://github.com/yschimke/android-simulator/commit/b052641dfb905edf61d8963e1badeed103cf99bb))
+
+
+### Bug Fixes
+
+* **simulator:** address gRPC audio pacing, stream ordering, logcat timestamps, and hinge updates ([#399](https://github.com/yschimke/android-simulator/issues/399)) ([689531f](https://github.com/yschimke/android-simulator/commit/689531f56e040e384ec1590e5f9beddcb8c72ca6))
+* **simulator:** reserve identity display IDs and update existing console displays in place ([#392](https://github.com/yschimke/android-simulator/issues/392)) ([6a86ece](https://github.com/yschimke/android-simulator/commit/6a86ece513383e95d83d117afc6f4eedcc717c61))
+* **simulator:** stop paced gRPC injectAudio delivery when RPC is cancelled ([#401](https://github.com/yschimke/android-simulator/issues/401)) ([c4ad815](https://github.com/yschimke/android-simulator/commit/c4ad8158c4c8fe68b9c0040284cd67c8a2a61363))
+
 ## [0.33.0](https://github.com/yschimke/android-simulator/compare/v0.32.0...v0.33.0) (2026-12-05)
 
 
