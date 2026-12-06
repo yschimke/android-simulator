@@ -880,13 +880,35 @@ class EmulatorTransportTest {
         assertTrue("Current network status:" in send("network status"))
         assertEquals("OK", send("gsm data off"))
         assertTrue("gsm data state:" in send("gsm status"))
-        assertEquals("OK", send("multidisplay add 1 800 600 160"))
-        assertEquals("OK", send("multidisplay del 1"))
+        assertEquals("OK", send("multidisplay add 2 800 600 160"))
+        assertEquals("OK", send("multidisplay add 2 1024 768 160"))
+        assertEquals("OK", send("multidisplay del 2"))
         assertEquals("OK", send("event text hello world"))
         assertEquals("OK", send("event send EV_SW:SW_LID:1"))
         assertEquals("closed\nOK", send("posture"))
 
         val logged = commands()
+        assertEquals(
+          1,
+          logged.count {
+            it["cmd"]?.jsonPrimitive?.contentOrNull == "displays" &&
+              it["action"]?.jsonPrimitive?.contentOrNull == "add"
+          },
+        )
+        assertTrue(
+          logged.any {
+            it["cmd"]?.jsonPrimitive?.contentOrNull == "displays" &&
+              it["action"]?.jsonPrimitive?.contentOrNull == "change" &&
+              it["display"]?.jsonPrimitive?.intOrNull == 1
+          },
+        )
+        assertTrue(
+          logged.any {
+            it["cmd"]?.jsonPrimitive?.contentOrNull == "displays" &&
+              it["action"]?.jsonPrimitive?.contentOrNull == "remove" &&
+              it["display"]?.jsonPrimitive?.intOrNull == 1
+          },
+        )
         assertTrue(
           logged.any {
             it["cmd"]?.jsonPrimitive?.contentOrNull == "sms" &&
@@ -902,5 +924,26 @@ class EmulatorTransportTest {
         )
       }
     }
+  }
+
+  @Test
+  fun `DisplayIdMap reserves identity IDs before allocating fallback client IDs`() {
+    val map = VirtualDevice.DisplayIdMap()
+    map.bind(clientId = 2, simId = 3)
+    map.reconcile(listOf(0, 1, 2, 3))
+    val clientIds = listOf(0, 1, 2, 3).map { map.toClientId(it) }
+    assertEquals(listOf(0, 1, 3, 2), clientIds)
+    assertEquals(4, clientIds.toSet().size)
+    // Exact inverse for every display.
+    assertEquals(0, map.toSimulatorId(0))
+    assertEquals(1, map.toSimulatorId(1))
+    assertEquals(2, map.toSimulatorId(3))
+    assertEquals(3, map.toSimulatorId(2))
+
+    // Also bijective when unmapped colliding ID appears before free identity ID.
+    val reversed = VirtualDevice.DisplayIdMap()
+    reversed.bind(clientId = 2, simId = 3)
+    reversed.reconcile(listOf(0, 2, 1, 3))
+    assertEquals(listOf(0, 3, 1, 2), listOf(0, 2, 1, 3).map { reversed.toClientId(it) })
   }
 }

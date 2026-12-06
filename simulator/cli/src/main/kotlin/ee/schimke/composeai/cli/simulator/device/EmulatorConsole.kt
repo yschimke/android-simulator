@@ -574,19 +574,40 @@ internal class EmulatorConsole(
         }
         val widthDp = maxOf(1, widthPx * 160 / dpi)
         val heightDp = maxOf(1, heightPx * 160 / dpi)
-        val added =
-          device
-            .simulator()
-            .request(
-              "displays",
-              "action" to JsonPrimitive("add"),
-              "widthDp" to JsonPrimitive(widthDp),
-              "heightDp" to JsonPrimitive(heightDp),
-              "density" to JsonPrimitive(dpi),
-            )
-        val simId = added["id"]?.jsonPrimitive?.intOrNull
-        if (simId != null && simId != 0) {
-          device.displayIds.bind(clientId, simId)
+        val updatedExisting =
+          if (device.displayIds.hasClientId(clientId)) {
+            runCatching {
+                device
+                  .simulator()
+                  .request(
+                    "displays",
+                    "action" to JsonPrimitive("change"),
+                    "display" to JsonPrimitive(device.displayIds.toSimulatorId(clientId)),
+                    "widthDp" to JsonPrimitive(widthDp),
+                    "heightDp" to JsonPrimitive(heightDp),
+                    "density" to JsonPrimitive(dpi),
+                  )
+                true
+              }
+              .getOrDefault(false)
+          } else {
+            false
+          }
+        if (!updatedExisting) {
+          val added =
+            device
+              .simulator()
+              .request(
+                "displays",
+                "action" to JsonPrimitive("add"),
+                "widthDp" to JsonPrimitive(widthDp),
+                "heightDp" to JsonPrimitive(heightDp),
+                "density" to JsonPrimitive(dpi),
+              )
+          val simId = added["id"]?.jsonPrimitive?.intOrNull
+          if (simId != null && simId != 0) {
+            device.displayIds.bind(clientId, simId)
+          }
         }
         "OK"
       }
