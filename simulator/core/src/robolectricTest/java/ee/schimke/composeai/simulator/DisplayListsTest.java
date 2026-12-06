@@ -124,6 +124,22 @@ public class DisplayListsTest {
   }
 
   @Test
+  public void aBitmapDrawnWithAMatrixIsNotScaledByDensity() throws Exception {
+    DisplayListCanvas canvas = new DisplayListCanvas(200, 200, new DisplayLists.Images());
+    canvas.setDensity(320);
+    Bitmap bitmap = checkerboard();
+    bitmap.setDensity(160);
+    canvas.drawBitmap(bitmap, new android.graphics.Matrix(), null);
+    JSONArray ops = canvas.ops();
+    JSONArray dst = null;
+    for (int i = 0; i < ops.length(); i++) {
+      if (ops.getJSONArray(i).getString(0).equals("image")) dst = ops.getJSONArray(i).getJSONArray(3);
+    }
+    assertEquals(16, dst.getInt(2));
+    assertEquals(16, dst.getInt(3));
+  }
+
+  @Test
   public void aDisplaysImagesAreSentOnce() throws Exception {
     Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
     ImageView image = new ImageView(activity);

@@ -671,7 +671,9 @@ public final class DisplayListCanvas extends Canvas {
     recordedStack.push(copy(recorded));
     op("save");
     super.concat(matrix);
-    drawBitmap(bitmap, 0f, 0f, paint);
+    // The bitmap's own pixels under the matrix: unlike drawing it at a point, no density scaling.
+    RectF size = new RectF(0, 0, bitmap.getWidth(), bitmap.getHeight());
+    image(bitmap, null, size, paint, c -> c.drawBitmap(bitmap, null, size, paint));
     restoreToCount(saved);
   }
 
