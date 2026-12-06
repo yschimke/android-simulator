@@ -286,38 +286,50 @@ class LauncherSimulatorRuntime(
     onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id}")
     // Handed-over app data, unpacked where the jail may read it; gone when the session ends.
     val restoreDir = File(stateDir, "restore/${launch.sessionId}")
+    // A failed unpack or launch leaves nothing behind: repeated bad resumes must not fill the disk.
+    val cleanUp = { if (launch.restoreData.isNotEmpty()) SandboxFiles.deleteTree(restoreDir) }
     val restored =
-      launch.restoreData.mapValues { (device, zip) ->
-        File(restoreDir, device.id).also {
-          SandboxFiles.deleteTree(it)
-          AppDataArchive.unzip(zip, it)
+      try {
+        launch.restoreData.mapValues { (device, zip) ->
+          File(restoreDir, device.id).also {
+            SandboxFiles.deleteTree(it)
+            AppDataArchive.unzip(zip, it)
+          }
         }
+      } catch (e: Throwable) {
+        cleanUp()
+        throw e
       }
     val launchProperties =
       defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty()
     val session =
-      AppSimulatorLauncher.start(
-        AppSimulatorLaunch(
-          apks = apks,
-          network = launch.network,
-          launcher = launch.launcher,
-          // The app's own memory, where its config asks for more than the runner's default.
-          maxHeap = launch.maxHeap ?: maxHeap,
-          properties = launchProperties,
-          dwfRuntime = dwfRuntime,
-          setups =
-            launch.setups
-              .mapNotNull { (device, setup) ->
-                setup.launcherSetup()?.let { device.launcherDevice() to it }
-              }
-              .toMap(),
-          deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
-          restoreData = restored.mapKeys { (device, _) -> device.launcherDevice() },
-        ),
-        host,
-      ) { device, event ->
-        runCatching { onEvent(device.serverDevice(), event) }
-          .onFailure { onLog("serve: simulator event: $it") }
+      try {
+        AppSimulatorLauncher.start(
+          AppSimulatorLaunch(
+            apks = apks,
+            network = launch.network,
+            launcher = launch.launcher,
+            // The app's own memory, where its config asks for more than the runner's default.
+            maxHeap = launch.maxHeap ?: maxHeap,
+            properties = launchProperties,
+            dwfRuntime = dwfRuntime,
+            setups =
+              launch.setups
+                .mapNotNull { (device, setup) ->
+                  setup.launcherSetup()?.let { device.launcherDevice() to it }
+                }
+                .toMap(),
+            deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
+            restoreData = restored.mapKeys { (device, _) -> device.launcherDevice() },
+          ),
+          host,
+        ) { device, event ->
+          runCatching { onEvent(device.serverDevice(), event) }
+            .onFailure { onLog("serve: simulator event: $it") }
+        }
+      } catch (e: Throwable) {
+        cleanUp()
+        throw e
       }
     return LauncherProcess(session, restoreDir.takeIf { restored.isNotEmpty() })
   }

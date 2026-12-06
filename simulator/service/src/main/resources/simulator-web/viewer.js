@@ -498,7 +498,10 @@
         // Signed out: say so with the way in, which comes back to this page.
         say('Sign in to run this app. ');
         const a = document.createElement('a');
-        a.href = cfg.signIn + '?return=' + encodeURIComponent(location.pathname + location.search);
+        // A handoff from the desktop survives the sign-in: the server spends its code only on a start.
+        let back = location.pathname + location.search;
+        if (resumeCode) back += (location.search ? '&' : '?') + 'resume=' + encodeURIComponent(resumeCode);
+        a.href = cfg.signIn + '?return=' + encodeURIComponent(back);
         a.textContent = 'Sign in with GitHub';
         $('sim-message').appendChild(a);
         toParent('error', { code: body.code, reason: body.reason });
