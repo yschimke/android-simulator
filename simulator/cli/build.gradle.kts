@@ -5,10 +5,14 @@
 // `android-simulator` distribution (`installDist` / `distTar`) with `lib-simulator/`,
 // `lib-robolectric/` and `lib-dex2jar/` staged alongside its `bin/` and `lib/`, and with
 // `-Pandroid-simulator.systemApps=true` the system apps' bundles in `lib-apps/`.
+import java.util.Properties
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
+import org.gradle.workers.WorkAction
+import org.gradle.workers.WorkParameters
+import org.gradle.workers.WorkerExecutor
 
 plugins {
   id("composeai.base-conventions")
@@ -231,9 +235,16 @@ val stageDex2jar =
  * Runs this CLI's `bundle` on each system app's release APK, against the staged sidecars, into
  * [outputDir]: the release's `lib-apps/`. The converter runs on Java 21, from `--java` ([java]),
  * else `COMPOSE_PREVIEW_SIMULATOR_JAVA` as the CLI reads it.
+ *
+ * Each app bundles in a worker of its own, so the apps convert side by side. The bundles are cached
+ * (the build cache): a CI run whose system apps, simulator and SDK platform are unchanged takes
+ * them from the cache instead of converting again, as the converter's own cache does on one
+ * machine.
  */
-@DisableCachingByDefault(because = "Runs the simulator's converter, which caches its own work")
-abstract class StageSystemAppsTask @Inject constructor(private val exec: ExecOperations) :
+@CacheableTask
+abstract class StageSystemAppsTask
+@Inject
+constructor(private val workers: WorkerExecutor, private val objects: ObjectFactory) :
   DefaultTask() {
   @get:InputFiles
   @get:PathSensitive(PathSensitivity.NAME_ONLY)
@@ -253,6 +264,22 @@ abstract class StageSystemAppsTask @Inject constructor(private val exec: ExecOpe
   @get:PathSensitive(PathSensitivity.NAME_ONLY)
   abstract val libDex2jar: DirectoryProperty
 
+  /** The Android SDK the CLI takes its platform's android.jar from. */
+  @get:Internal abstract val androidSdk: Property<String>
+
+  /**
+   * The SDK's `platforms/<android-N>/android.jar`s: a bundle is for the highest of them (the CLI
+   * finds it from `local.properties`' `sdk.dir`, else `ANDROID_HOME`), so a new platform rebundles.
+   */
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  val platformJars: FileCollection
+    get() =
+      objects.fileTree().apply {
+        androidSdk.orNull?.let { from(File(it, "platforms")) }
+        include("*/android.jar")
+      }
+
   @get:Input @get:Optional abstract val java: Property<String>
 
   @get:OutputDirectory abstract val outputDir: DirectoryProperty
@@ -264,20 +291,61 @@ abstract class StageSystemAppsTask @Inject constructor(private val exec: ExecOpe
     out.mkdirs()
     val found = apks.asFileTree.matching { include("**/*.apk") }.files.sortedBy { it.name }
     check(found.isNotEmpty()) { "no system app APKs to bundle" }
+    val queue = workers.noIsolation()
     for (apk in found) {
       val name = apk.name.removeSuffix(".apk").removeSuffix("-release")
-      exec.javaexec {
-        classpath = cliClasspath
-        mainClass.set("ee.schimke.composeai.cli.simulator.SimulatorMainKt")
-        systemProperty("composeai.cli.libSimulatorDir", libSimulator.get().asFile.path)
-        systemProperty("composeai.cli.libRobolectricDir", libRobolectric.get().asFile.path)
-        systemProperty("composeai.cli.libDex2jarDir", libDex2jar.get().asFile.path)
-        args("bundle", apk.path, "-o", File(out, "$name.simapp").path)
-        java.orNull?.let { args("--java", it) }
+      queue.submit(BundleSystemApp::class.java) {
+        this.apk.set(apk)
+        this.bundle.set(File(out, "$name.simapp"))
+        cliClasspath.from(this@StageSystemAppsTask.cliClasspath)
+        libSimulator.set(this@StageSystemAppsTask.libSimulator)
+        libRobolectric.set(this@StageSystemAppsTask.libRobolectric)
+        libDex2jar.set(this@StageSystemAppsTask.libDex2jar)
+        java.set(this@StageSystemAppsTask.java)
       }
     }
   }
 }
+
+/** [StageSystemAppsTask]'s bundling of one APK: the CLI's `bundle`, in a JVM of its own. */
+abstract class BundleSystemApp @Inject constructor(private val exec: ExecOperations) :
+  WorkAction<BundleSystemApp.Parameters> {
+  interface Parameters : WorkParameters {
+    val apk: RegularFileProperty
+    val bundle: RegularFileProperty
+    val cliClasspath: ConfigurableFileCollection
+    val libSimulator: DirectoryProperty
+    val libRobolectric: DirectoryProperty
+    val libDex2jar: DirectoryProperty
+    val java: Property<String>
+  }
+
+  override fun execute() {
+    val p = parameters
+    exec.javaexec {
+      classpath = p.cliClasspath
+      mainClass.set("ee.schimke.composeai.cli.simulator.SimulatorMainKt")
+      systemProperty("composeai.cli.libSimulatorDir", p.libSimulator.get().asFile.path)
+      systemProperty("composeai.cli.libRobolectricDir", p.libRobolectric.get().asFile.path)
+      systemProperty("composeai.cli.libDex2jarDir", p.libDex2jar.get().asFile.path)
+      args("bundle", p.apk.get().asFile.path, "-o", p.bundle.get().asFile.path)
+      p.java.orNull?.let { args("--java", it) }
+    }
+  }
+}
+
+// The Android SDK the CLI takes its platform android.jar from: `local.properties`' `sdk.dir` (the
+// APKs are built in this checkout), else `ANDROID_HOME` / `ANDROID_SDK_ROOT`.
+val androidSdkDir: Provider<String> =
+  providers
+    .fileContents(isolated.rootProject.projectDirectory.file("local.properties"))
+    .asText
+    .map { text ->
+      Properties().apply { load(text.reader()) }.getProperty("sdk.dir").orEmpty().trim()
+    }
+    .filter { it.isNotEmpty() }
+    .orElse(providers.environmentVariable("ANDROID_HOME"))
+    .orElse(providers.environmentVariable("ANDROID_SDK_ROOT"))
 
 val stageSystemApps =
   tasks.register<StageSystemAppsTask>("stageSystemApps") {
@@ -286,6 +354,7 @@ val stageSystemApps =
     libSimulator.set(layout.dir(stageSimulatorSidecar.map { it.destinationDir }))
     libRobolectric.set(stageRobolectric.flatMap { it.outputDir })
     libDex2jar.set(layout.dir(stageDex2jar.map { it.destinationDir }))
+    androidSdk.set(androidSdkDir)
     java.set(
       providers
         .gradleProperty("simulatorJava")
