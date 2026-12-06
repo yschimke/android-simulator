@@ -134,6 +134,38 @@ internal class AdbDeviceServer(
       }
     }
 
+    /**
+     * Opens a device-initiated stream to the host adb server (used by `adb reverse` when a client
+     * connects to a reversed port on the device). Returns null if the host refuses (`CLSE`) or does
+     * not acknowledge within [timeoutMs].
+     */
+    fun openRemote(service: String, timeoutMs: Long = 5_000): AdbStream? {
+      val ack = java.util.concurrent.CompletableFuture<Boolean>()
+      val stream = AdbStream(nextId.getAndIncrement(), 0, service, this, openAck = ack)
+      streams[stream.localId] = stream
+      try {
+        send(Message(AdbWire.A_OPEN, stream.localId, 0, (service + "\u0000").toByteArray()))
+        val accepted =
+          try {
+            ack.get(timeoutMs, TimeUnit.MILLISECONDS)
+          } catch (_: Exception) {
+            false
+          }
+        if (!accepted) {
+          streams.remove(stream.localId)
+          return null
+        }
+        return stream
+      } catch (_: Exception) {
+        streams.remove(stream.localId)
+        return null
+      }
+    }
+
+    internal fun removeStream(localId: Int) {
+      streams.remove(localId)
+    }
+
     val payload: Int
       get() = maxPayload
   }
@@ -145,12 +177,17 @@ internal class AdbDeviceServer(
   inner class AdbStream
   internal constructor(
     val localId: Int,
-    val remoteId: Int,
+    initialRemoteId: Int,
     val service: String,
-    private val connection: Connection,
+    internal val connection: Connection,
+    private val openAck: java.util.concurrent.CompletableFuture<Boolean>? = null,
   ) {
+    @Volatile
+    var remoteId: Int = initialRemoteId
+      private set
+
     private val incoming = LinkedBlockingQueue<ByteArray>()
-    private val window = Semaphore(1)
+    private val window = Semaphore(if (openAck == null) 1 else 0)
     private val writeLock = Any()
     private val clseSent = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var closed = false
@@ -213,25 +250,34 @@ internal class AdbDeviceServer(
     }
 
     internal fun acknowledged(remote: Int) {
+      if (openAck != null && !openAck.isDone) {
+        remoteId = remote
+        if (window.availablePermits() == 0) window.release()
+        openAck.complete(true)
+        return
+      }
       if (remote == remoteId && window.availablePermits() == 0) window.release()
     }
 
     internal fun closedByHost() {
       closed = true
+      openAck?.complete(false)
       incoming.put(EOF)
       if (window.availablePermits() == 0) window.release()
     }
 
     /** Waits (briefly) for the last `WRTE` to be acknowledged, then closes the stream. */
     fun close() {
+      openAck?.complete(false)
       if (!closed) {
         window.tryAcquire(2, TimeUnit.SECONDS)
         closed = true
         incoming.put(EOF)
       }
-      if (clseSent.compareAndSet(false, true)) {
+      if (remoteId != 0 && clseSent.compareAndSet(false, true)) {
         runCatching { connection.send(Message(AdbWire.A_CLSE, localId, remoteId)) }
       }
+      connection.removeStream(localId)
     }
   }
 
