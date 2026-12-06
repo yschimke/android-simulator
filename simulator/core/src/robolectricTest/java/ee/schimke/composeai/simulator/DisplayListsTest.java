@@ -184,6 +184,47 @@ public class DisplayListsTest {
     }
   }
 
+  /**
+   * A frontend subtracts a clip path even-odd: a difference clip's path is recorded simplified, so
+   * even-odd covers what its winding fill does, overlapping contours included.
+   */
+  @Test
+  public void aDifferenceClipsPathMeansTheSameEvenOdd() throws Exception {
+    Path circles = new Path();
+    circles.addCircle(40, 50, 30, Path.Direction.CW);
+    circles.addCircle(60, 50, 30, Path.Direction.CW);
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.clipOutPath(circles);
+    JSONObject recorded = null;
+    JSONArray ops = canvas.ops();
+    for (int i = 0; i < ops.length(); i++) {
+      if (ops.getJSONArray(i).getString(0).equals("clipPath")) {
+        recorded = ops.getJSONArray(i).getJSONObject(1);
+      }
+    }
+    Path evenOdd = DisplayLists.pathOf(recorded);
+    evenOdd.setFillType(Path.FillType.EVEN_ODD);
+
+    Paint paint = new Paint();
+    Bitmap winding = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    new Canvas(winding).drawPath(circles, paint);
+    Bitmap asRecorded = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    new Canvas(asRecorded).drawPath(evenOdd, paint);
+    assertTrue(recorded + " " + differing(winding, asRecorded), differing(winding, asRecorded) < 80);
+  }
+
+  /** Before API 34, intersecting an inverse path keeps its outside: no bounds are recorded. */
+  @Test
+  @Config(sdk = 33)
+  public void anInversePathClipRecordsNoBounds() throws Exception {
+    Path circle = new Path();
+    circle.addCircle(50, 50, 30, Path.Direction.CW);
+    circle.setFillType(Path.FillType.INVERSE_WINDING);
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.clipPath(circle);
+    assertTrue(canvas.ops().toString(), !names(canvas.ops()).contains("clipRect"));
+  }
+
   @Test
   public void aDisplaysImagesAreSentOnce() throws Exception {
     Activity activity = Robolectric.buildActivity(Activity.class).setup().get();

@@ -323,12 +323,13 @@ public final class DisplayListCanvas extends Canvas {
     JSONObject svg = DisplayLists.path(path);
     if (svg == null) {
       // A path this platform cannot walk (before API 34): draws under it become pixels, clipped by
-      // the path itself, until it is restored away. An intersection also records its bounds, which
-      // the frontend can clip to; a difference records nothing.
+      // the path itself, until it is restored away. An intersection with the path's inside also
+      // records its bounds, which the frontend can clip to; one with an inverse path's outside, or
+      // a difference, records nothing.
       Path device = new Path();
       path.transform(getMatrix(), device);
       unwalkable.add(new UnwalkableClip(device, "difference".equals(op), getSaveCount()));
-      if ("intersect".equals(op)) {
+      if ("intersect".equals(op) && !path.isInverseFillType()) {
         RectF bounds = new RectF();
         path.computeBounds(bounds, true);
         op("clipRect", bounds.left, bounds.top, bounds.right, bounds.bottom, op);
@@ -337,7 +338,22 @@ public final class DisplayListCanvas extends Canvas {
     }
     // An inverse fill clips out the path's inside.
     if (svg.optBoolean("inverse")) op = "intersect".equals(op) ? "difference" : "intersect";
+    if ("difference".equals(op) && "winding".equals(svg.optString("fill"))) {
+      // A frontend subtracts a path as a big rectangle plus the path, even-odd (Canvas 2D has no
+      // clip-out), which counts overlapping contours wrong. Simplified, a path has none, and its
+      // even-odd and winding areas are the same.
+      JSONObject simple = DisplayLists.path(simplified(path));
+      if (simple != null) svg = simple;
+    }
     op("clipPath", svg, op);
+  }
+
+  /** [path]'s inside as non-overlapping contours, its fill not inverse. */
+  private static Path simplified(Path path) {
+    Path winding = new Path(path);
+    winding.setFillType(Path.FillType.WINDING);
+    Path simple = new Path();
+    return simple.op(winding, winding, Path.Op.UNION) ? simple : winding;
   }
 
   @SuppressWarnings("deprecation")
