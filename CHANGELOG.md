@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.35.0](https://github.com/yschimke/android-simulator/compare/v0.34.0...v0.35.0) (2026-12-06)
+
+
+### Features
+
+* **mcp:** expose an app's App Functions as MCP tools when enabled ([#404](https://github.com/yschimke/android-simulator/issues/404)) ([7203f51](https://github.com/yschimke/android-simulator/commit/7203f5188c216aa65683b14248116142d4b02942))
+* **simulator:** continue sessions between the web viewer and the desktop app ([#407](https://github.com/yschimke/android-simulator/issues/407)) ([7ba9b26](https://github.com/yschimke/android-simulator/commit/7ba9b26d54a619cc53a3129d7eeb6a8f73a0fa4b))
+* **simulator:** draw Java OpenGL ES on the host's EGL ([#406](https://github.com/yschimke/android-simulator/issues/406)) ([fa00754](https://github.com/yschimke/android-simulator/commit/fa007542da48ea0454f13b837e7e728f3797adf0))
+* **simulator:** reorganise the viewer and desktop UI around toolbars, menus and a side panel ([#403](https://github.com/yschimke/android-simulator/issues/403)) ([0f93aff](https://github.com/yschimke/android-simulator/commit/0f93affb046e6bb6c160a7e81b468acae5f32af3))
+
+
+### Bug Fixes
+
+* **mcp:** avoid disabling toolbar on Live polls and reset device/screen state on session switch or stop ([#402](https://github.com/yschimke/android-simulator/issues/402)) ([63bc655](https://github.com/yschimke/android-simulator/commit/63bc655d8c09f7c0623d51ba77a1133f6be1533e))
+* **mcp:** keep other devices' App Function calls across a restart, and one null branch ([#408](https://github.com/yschimke/android-simulator/issues/408)) ([0f86d0f](https://github.com/yschimke/android-simulator/commit/0f86d0f27f5bac3b7a705163201a00f7507a91f9))
+
+
+### Performance Improvements
+
+* **simulator:** answer reads without a UI settle and wait less for stillness ([#414](https://github.com/yschimke/android-simulator/issues/414)) ([045526f](https://github.com/yschimke/android-simulator/commit/045526fca90fa201380eaddf32f4d5f9f0acd6f4))
+
 ## [0.34.0](https://github.com/yschimke/android-simulator/compare/v0.33.0...v0.34.0) (2026-12-06)
 
 
