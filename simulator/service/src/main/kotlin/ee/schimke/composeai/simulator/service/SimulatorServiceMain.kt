@@ -277,7 +277,7 @@ private constructor(
         SimulatorStartupShots(config.stateDir.resolve("startup-shots"), onLog = onLog)
       sessions.onStartupFrame = { session, frame ->
         if (!session.appId.startsWith("build:")) {
-          startupShots.offer(session.appId, session.version, frame)
+          startupShots.offer(session.appId, session.version, frame, session.profile(frame.device))
         }
       }
       // And, while nobody else is using the host, from sessions of its own for apps none has had.

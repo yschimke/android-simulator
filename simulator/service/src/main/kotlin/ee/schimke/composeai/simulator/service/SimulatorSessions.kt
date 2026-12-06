@@ -294,6 +294,11 @@ class SimulatorSessions(
     /** Setups given as deferred devices started, in place of the launch's: kept for a wake. */
     internal val setupOverrides = ConcurrentHashMap<SimulatorDevice, SimulatorDeviceSetup>()
 
+    /** The display [device] runs: the profile its setup names, else the device's default. */
+    internal fun profile(device: SimulatorDevice): SimulatorDeviceProfile =
+      SimulatorDeviceProfile.of((setupOverrides[device] ?: launch.setups[device])?.profile)
+        ?: SimulatorDeviceProfile.default(device)
+
     /** Bumped when a device joins the screen: a viewer is sent the new lane. */
     internal val laneVersion = AtomicInteger(0)
 

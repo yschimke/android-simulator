@@ -33,6 +33,12 @@ internal fun simulatorViewerBody(
   banner: String? = null,
   /** The API levels a device may run here, the default first ([SimulatorRuntime.sdks]). */
   sdks: List<Int> = emptyList(),
+  /**
+   * The app's startup screens this caller may load, by name, each when it was taken
+   * ([SimulatorAppSummaryV1.startupShots]): for a page that learns nothing from the app list (an
+   * embed). Null leaves the page to learn them there.
+   */
+  startupShots: Map<String, Long>? = null,
 ): String {
   val config = buildJsonObject {
     put("sdks", JsonArray(sdks.map(::JsonPrimitive)))
@@ -57,6 +63,9 @@ internal fun simulatorViewerBody(
     label?.let { put("label", it) }
     put("modes", JsonArray(modes.map(::JsonPrimitive)))
     put("versions", JsonArray(versions.map(::JsonPrimitive)))
+    startupShots?.let { shots ->
+      put("startupShots", buildJsonObject { shots.forEach { (name, at) -> put(name, at) } })
+    }
     put("api", SIMULATOR_API)
     put("adminHeader", SIMULATOR_ADMIN_HEADER)
     startPath?.let { put("startPath", it) }

@@ -45,7 +45,7 @@ class SimulatorStartupShotFillerTest {
         onLog = {},
       )
     shots = SimulatorStartupShots(File(dir.toFile(), "shots"), clock = now::get, onLog = {})
-    pool.onStartupFrame = { s, f -> shots.store(s.appId, s.version, f) }
+    pool.onStartupFrame = { s, f -> shots.store(s.appId, s.version, f, s.profile(f.device)) }
     filler =
       SimulatorStartupShotFiller(
         pool,
@@ -62,23 +62,57 @@ class SimulatorStartupShotFillerTest {
       )
   }
 
+  private val phones = SimulatorDeviceProfile.forDevice(SimulatorDevice.PHONE)
+  private val watches = SimulatorDeviceProfile.forDevice(SimulatorDevice.WATCH)
+
   @Test
-  fun `boots each app missing a shot, once, in the mode that covers its devices`() {
+  fun `boots each app at every display missing a shot, in the mode that covers its devices`() {
     setUp()
     assertEquals(
       listOf(
-        SimulatorStartupShotFiller.Wanted("paired", null, SimulatorMode.PAIRED),
-        SimulatorStartupShotFiller.Wanted("watchonly", null, SimulatorMode.WATCH),
+        SimulatorStartupShotFiller.Wanted(
+          "paired",
+          null,
+          SimulatorMode.PAIRED,
+          mapOf(SimulatorDevice.PHONE to "phone", SimulatorDevice.WATCH to "watch-large"),
+        ),
+        SimulatorStartupShotFiller.Wanted(
+          "watchonly",
+          null,
+          SimulatorMode.WATCH,
+          mapOf(SimulatorDevice.WATCH to "watch-large"),
+        ),
       ),
       filler.wanted(),
     )
-    assertEquals(2, filler.pass())
-    assertNotNull(shots.png("paired", SimulatorDevice.PHONE))
-    assertNotNull(shots.png("paired", SimulatorDevice.WATCH))
-    assertNotNull(shots.png("watchonly", SimulatorDevice.WATCH))
+    // The paired app takes a session per phone display (the watch's ride along), the other one
+    // per watch display.
+    assertEquals(phones.size + watches.size, filler.pass())
+    for (p in phones + watches) assertNotNull(shots.png("paired", p.device, p), p.id)
+    for (p in watches) assertNotNull(shots.png("watchonly", p.device, p), p.id)
+    assertEquals(null, shots.png("watchonly", SimulatorDevice.PHONE))
+    assertEquals(
+      1,
+      runtime.launches.count { it.setups[SimulatorDevice.PHONE]?.profile == "tablet" },
+      "one session started on the tablet",
+    )
     assertTrue(pool.all().all { it.stage.ended }, "its sessions are ended once shot")
     assertEquals(emptyList(), filler.wanted(), "nothing left to fill")
     assertEquals(0, filler.pass())
+  }
+
+  @Test
+  fun `a display that fails is left alone, the app's others are still shot`() {
+    setUp()
+    // The tablet does not start: its session fails, and the app's other displays are still shot.
+    runtime.failsToStart = { launch -> launch.setups[SimulatorDevice.PHONE]?.profile == "tablet" }
+    filler.pass()
+    // The pass gives the rest of an app with a failed session up to the next one.
+    filler.pass()
+    val tablet = SimulatorDeviceProfile.of("tablet")!!
+    assertEquals(null, shots.png("paired", SimulatorDevice.PHONE, tablet))
+    for (p in phones - tablet) assertNotNull(shots.png("paired", p.device, p), p.id)
+    assertEquals(emptyList(), filler.wanted(), "the tablet waits out its back-off")
   }
 
   @Test
@@ -92,7 +126,7 @@ class SimulatorStartupShotFillerTest {
     assertEquals(0, filler.pass())
     assertEquals(1, pool.all().size, "started nothing beside the visitor's session")
     pool.close(visitor.id)
-    assertEquals(2, filler.pass())
+    assertEquals(phones.size + watches.size, filler.pass())
   }
 
   @Test
