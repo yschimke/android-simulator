@@ -184,9 +184,13 @@ public final class GmsScanner {
   private final ee.schimke.composeai.simulator.EngineBaseline baseline =
       ee.schimke.composeai.simulator.EngineBaseline.take("scanner");
 
+  /**
+   * Points the document scanner back at its default page and PDF. Their files are written only when
+   * something reads them ({@link #writeDefaultFixtures}), not at every launch of every app.
+   */
   private void resetDefaultDocumentFixtures() {
-    String jpegUri = ensureDefaultJpegFixture();
-    String pdfUri = ensureDefaultPdfFixture();
+    String jpegUri = fixtureUri(DEFAULT_JPEG);
+    String pdfUri = fixtureUri(DEFAULT_PDF);
     synchronized (documentPages) {
       documentPages.clear();
       documentPages.add(jpegUri);
@@ -205,9 +209,20 @@ public final class GmsScanner {
     if (base == null) {
       base = new java.io.File(System.getProperty("java.io.tmpdir", "/tmp"));
     }
-    java.io.File dir = new java.io.File(base, "sim-scanner");
-    dir.mkdirs();
-    return dir;
+    return new java.io.File(base, "sim-scanner");
+  }
+
+  private static final String DEFAULT_JPEG = "page-1.jpg";
+  private static final String DEFAULT_PDF = "document.pdf";
+
+  private String fixtureUri(String name) {
+    return new java.io.File(fixtureDir(), name).toURI().toString();
+  }
+
+  /** Writes the default page and PDF, where they are missing, before a result or state names them. */
+  private void writeDefaultFixtures() {
+    ensureDefaultJpegFixture();
+    ensureDefaultPdfFixture();
   }
 
   private String ensureDefaultJpegFixture() {
@@ -228,7 +243,7 @@ public final class GmsScanner {
           0x00, 0x00, 0x00, 0x00, 0x00, 0x00, (byte) 0xFF, (byte) 0xDA, 0x00, 0x08, 0x01, 0x01,
           0x00, 0x00, 0x3F, 0x00, 0x37, (byte) 0xFF, (byte) 0xD9
         };
-    return writeFixture("page-1.jpg", jpeg);
+    return writeFixture(DEFAULT_JPEG, jpeg);
   }
 
   private String ensureDefaultPdfFixture() {
@@ -240,12 +255,13 @@ public final class GmsScanner {
                 + "trailer<</Root 1 0 R>>\n"
                 + "%%EOF\n")
             .getBytes(StandardCharsets.US_ASCII);
-    return writeFixture("document.pdf", pdf);
+    return writeFixture(DEFAULT_PDF, pdf);
   }
 
   private String writeFixture(String name, byte[] bytes) {
     java.io.File out = new java.io.File(fixtureDir(), name);
     try {
+      out.getParentFile().mkdirs();
       if (!out.isFile() || out.length() == 0) {
         try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
           fos.write(bytes);
@@ -559,6 +575,7 @@ public final class GmsScanner {
    * #buildDocumentScanningResult(int, ClassLoader)} without Robolectric {@code PendingIntent}.
    */
   int recordDocumentResult(DocumentScanOptions options) {
+    writeDefaultFixtures();
     List<String> snapshot;
     synchronized (documentPages) {
       snapshot = new ArrayList<>(documentPages);
@@ -934,6 +951,7 @@ public final class GmsScanner {
   }
 
   public JSONObject stateJson() {
+    writeDefaultFixtures();
     JSONArray pages = new JSONArray();
     synchronized (documentPages) {
       for (String p : documentPages) pages.put(p);

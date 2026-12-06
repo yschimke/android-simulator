@@ -40,10 +40,13 @@ final class SimulatorPluginHost {
   private volatile Application beforeProvidersApp;
   private volatile Application beforeApplicationCreateApp;
   private volatile boolean sessionStarted;
+  /** Nanoseconds each plugin's start-up hooks took, by index into {@link #plugins}. */
+  private final long[] startupNanos;
 
   SimulatorPluginHost(PluginEnvironment environment, List<SimulatorPlugin> plugins) {
     this.environment = Objects.requireNonNull(environment, "environment");
     this.plugins = Collections.unmodifiableList(new ArrayList<>(plugins));
+    this.startupNanos = new long[this.plugins.size()];
   }
 
   /** Discovers and initializes the active plugins inside the sandbox class loader. */
@@ -84,8 +87,10 @@ final class SimulatorPluginHost {
     if (beforeProvidersApp == app && app != null) return;
     beforeProvidersApp = app;
     PluginStartupContext context = new StartupContext(app, environment);
-    for (SimulatorPlugin plugin : plugins) {
-      plugin.onBeforeProviders(context);
+    for (int i = 0; i < plugins.size(); i++) {
+      long start = System.nanoTime();
+      plugins.get(i).onBeforeProviders(context);
+      startupNanos[i] += System.nanoTime() - start;
     }
   }
 
@@ -94,8 +99,10 @@ final class SimulatorPluginHost {
     if (beforeApplicationCreateApp == app && app != null) return;
     beforeApplicationCreateApp = app;
     PluginStartupContext context = new StartupContext(app, environment);
-    for (SimulatorPlugin plugin : plugins) {
-      plugin.onBeforeApplicationCreate(context);
+    for (int i = 0; i < plugins.size(); i++) {
+      long start = System.nanoTime();
+      plugins.get(i).onBeforeApplicationCreate(context);
+      startupNanos[i] += System.nanoTime() - start;
     }
   }
 
@@ -103,8 +110,10 @@ final class SimulatorPluginHost {
   synchronized void onSessionStart(Application app, Navigator navigator, Protocol protocol) {
     sessionStarted = true;
     PluginSessionContext context = new SessionContext(app, environment, navigator, protocol);
-    for (SimulatorPlugin plugin : plugins) {
-      plugin.onSessionStart(context);
+    for (int i = 0; i < plugins.size(); i++) {
+      long start = System.nanoTime();
+      plugins.get(i).onSessionStart(context);
+      startupNanos[i] += System.nanoTime() - start;
     }
   }
 
@@ -112,12 +121,19 @@ final class SimulatorPluginHost {
     return sessionStarted;
   }
 
-  /** Returns whether any active plugin reports {@code commandName} as changing UI state. */
-  boolean changesUi(String commandName) {
+  /**
+   * Whether the plugin that handles {@code (commandName, payload)} reports it as changing UI state,
+   * or null when no plugin handles it. Only that plugin is asked: one whose {@code changesUi}
+   * answers for every name must not hold every other command (a read such as {@code info} or {@code
+   * hierarchy}) for a settle.
+   */
+  Boolean changesUi(String commandName, JSONObject payload) {
     for (SimulatorPlugin plugin : plugins) {
-      if (plugin.changesUi(commandName)) return true;
+      if (plugin.handlesCommand(commandName, payload)) {
+        return plugin.changesUi(commandName, payload);
+      }
     }
-    return false;
+    return null;
   }
 
   /**
@@ -163,7 +179,10 @@ final class SimulatorPluginHost {
   /** JSON summary returned by the {@code plugins} control-channel command. */
   JSONObject describe() {
     JSONArray list = new JSONArray();
-    for (SimulatorPlugin plugin : plugins) {
+    long totalNanos = 0;
+    for (int i = 0; i < plugins.size(); i++) {
+      SimulatorPlugin plugin = plugins.get(i);
+      totalNanos += startupNanos[i];
       List<String> commands = new ArrayList<>(plugin.commandNames());
       Collections.sort(commands);
       JSONArray cmdArray = new JSONArray();
@@ -181,11 +200,20 @@ final class SimulatorPluginHost {
           new Protocol.Json()
               .put("id", plugin.id())
               .put("order", plugin.order())
-              .put("commands", cmdArray);
+              .put("commands", cmdArray)
+              .put("startupMs", millis(startupNanos[i]));
       if (described) entry.put("usage", usage.object());
       list.put(entry.object());
     }
-    return new Protocol.Json().put("plugins", list).object();
+    return new Protocol.Json()
+        .put("plugins", list)
+        .put("startupMs", millis(totalNanos))
+        .object();
+  }
+
+  /** [nanos] as milliseconds to a tenth. */
+  private static double millis(long nanos) {
+    return Math.round(nanos / 100_000.0) / 10.0;
   }
 
   private static class StartupContext implements PluginStartupContext {
