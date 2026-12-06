@@ -466,6 +466,7 @@
 
   async function discover() {
     if (cfg.modes.length) {
+      if (cfg.startupShots) startupShots = cfg.startupShots;
       setModes(cfg.modes); setVersions(cfg.versions || []);
       if (thisBuild && !cfg.embed) {
         // The app this build is of, if the visitor may run it: its releases and other builds.

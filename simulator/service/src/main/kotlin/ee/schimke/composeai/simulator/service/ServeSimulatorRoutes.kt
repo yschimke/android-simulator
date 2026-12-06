@@ -1528,19 +1528,24 @@ internal fun Route.installSimulatorRoutes(
     )
   }
 
+  // Whether [call]'s caller may see [appId]'s startup screens: whoever could start it, from the
+  // index or from an embed anyone may start without a token.
+  suspend fun startupShotsVisible(call: ApplicationCall, appId: String): Boolean {
+    if (!enabled) return false
+    if (registry.get(appId)?.config?.embed?.let { it.enabled && it.anonymous } == true) return true
+    val operator = isOperator(call)
+    return startable(operator, signedIn = !operator && signedInActor(call) != null).any {
+      it.appId == appId
+    }
+  }
+
   // An app's startup screen on one device, for the index and for the viewer before it starts: a
   // device's id for its default display, or a display's profile id. Only to whoever could start
   // the app.
   get("/simulator/{appId}/startup/{device}.png") {
     val appId = call.parameters["appId"].orEmpty()
     val named = SimulatorStartupShots.named(call.parameters["device"].orEmpty())
-    val operator = isOperator(call)
-    val visible =
-      enabled &&
-        named != null &&
-        startable(operator, signedIn = !operator && signedInActor(call) != null).any {
-          it.appId == appId
-        }
+    val visible = named != null && startupShotsVisible(call, appId)
     val png =
       if (visible)
         withContext(Dispatchers.IO) {
@@ -1598,6 +1603,11 @@ internal fun Route.installSimulatorRoutes(
           label = app.config.label ?: appId,
           modes = app.modes,
           versions = app.versions.map { it.version },
+          // This page never reads the app list: the shots it may show come with it, none when
+          // this caller could not load them.
+          startupShots =
+            if (startupShotsVisible(call, appId)) simulator.startupShots?.shots(appId).orEmpty()
+            else emptyMap(),
         ),
       ),
       ContentType.Text.Html,

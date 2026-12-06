@@ -124,7 +124,7 @@ class WebPreviewShots {
                   listOf("--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"),
                 ),
             )
-        walk(browser, "http://127.0.0.1:$port", out)
+        walk(browser, "http://127.0.0.1:$port", out, registry)
         browser.close()
       }
     } finally {
@@ -136,7 +136,7 @@ class WebPreviewShots {
     assertTrue(errors.isEmpty(), "the pages reported errors: $errors")
   }
 
-  private fun walk(browser: Browser, base: String, out: File) {
+  private fun walk(browser: Browser, base: String, out: File, registry: SimulatorAppRegistry) {
     fun contextOptions() =
       Browser.NewContextOptions()
         .setViewportSize(1100, 820)
@@ -467,6 +467,35 @@ class WebPreviewShots {
       "the device was not told the microphone stopped",
     )
     microphone.close()
+
+    // Last, as it changes the app's config: an embed anyone may start, seen by a visitor who is
+    // neither signed in nor the operator, its phone switched to a foldable before it starts.
+    registry.putConfig(
+      "demo",
+      SimulatorAppConfig(
+        label = "Demo",
+        embed =
+          SimulatorEmbedPolicy(
+            enabled = true,
+            anonymous = true,
+            origins = listOf("https://docs.example.com"),
+          ),
+      ),
+    )
+    page =
+      browser
+        .newContext(
+          Browser.NewContextOptions()
+            .setViewportSize(1100, 820)
+            .setDeviceScaleFactor(2.0)
+            .setReducedMotion(com.microsoft.playwright.options.ReducedMotion.REDUCE),
+        )
+        .newPage()
+    watch(page)
+    page.navigate("$base/simulator/embed/demo")
+    await(".device.pending.phone button.go")
+    page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "foldable")
+    shot("embed-start-foldable", "Embed: an anonymous embed's phone switched to a foldable")
   }
 
   private fun frame(device: SimulatorDevice, png: ByteArray): SimulatorSessions.Frame {
