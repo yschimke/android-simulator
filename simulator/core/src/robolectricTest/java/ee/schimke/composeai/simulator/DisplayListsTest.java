@@ -365,6 +365,29 @@ public class DisplayListsTest {
     assertEquals("rect", ops.getJSONArray(ops.length() - 2).getString(0));
   }
 
+  /** A bitmap changed after it was drawn in a filtered layer leaves the layer as it was drawn. */
+  @Test
+  public void aFilteredLayerKeepsABitmapAsItWasDrawn() throws Exception {
+    Paint layer = new Paint();
+    layer.setColorFilter(
+        new android.graphics.ColorMatrixColorFilter(new android.graphics.ColorMatrix()));
+    int differing =
+        roundTrip(
+            100,
+            100,
+            canvas -> {
+              // Each canvas its own bitmap: the scene changes it.
+              Bitmap swatch = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888);
+              swatch.eraseColor(Color.RED);
+              canvas.drawColor(Color.WHITE);
+              canvas.saveLayer(0, 0, 100, 100, layer);
+              canvas.drawBitmap(swatch, 30, 30, null);
+              swatch.eraseColor(Color.BLUE);
+              canvas.restore();
+            });
+    assertTrue("" + differing, differing < 20);
+  }
+
   /** A draw that is pixels is drawn at the canvas's density, as it is drawn directly. */
   @Test
   public void aRasterIsDrawnAtTheCanvasesDensity() throws Exception {

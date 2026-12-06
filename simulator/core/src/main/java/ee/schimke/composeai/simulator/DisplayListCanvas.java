@@ -981,8 +981,21 @@ public final class DisplayListCanvas extends Canvas {
   /** [bitmap]'s image id, the bitmap kept while a filtered layer may draw it again. */
   private int imageId(Bitmap bitmap) {
     int id = images.id(bitmap);
-    if (!filtered.isEmpty()) layerImages.put(String.valueOf(id), bitmap);
+    // Its pixels as drawn, not the bitmap: the app may change it before the layer is restored. A
+    // bitmap changed within the frame takes a new id, so one copy per id is enough.
+    if (!filtered.isEmpty()) layerImages.computeIfAbsent(String.valueOf(id), key -> snapshot(bitmap));
     return id;
+  }
+
+  /** [bitmap]'s pixels now, in a bitmap of their own a software canvas can draw. */
+  private static Bitmap snapshot(Bitmap bitmap) {
+    Bitmap.Config config = bitmap.getConfig();
+    if (config == null
+        || (android.os.Build.VERSION.SDK_INT >= 26 && config == Bitmap.Config.HARDWARE)) {
+      config = Bitmap.Config.ARGB_8888;
+    }
+    Bitmap copy = bitmap.copy(config, false);
+    return copy != null ? copy : bitmap;
   }
 
   /** A shape drawn with [paint]: as an op the frontend draws, or as pixels it cannot. */
