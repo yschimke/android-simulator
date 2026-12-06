@@ -1002,8 +1002,8 @@ internal class EmulatorGrpc(
       xrHeadY = head?.get("y")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
       xrHeadZ = head?.get("z")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: DEFAULT_XR_HEAD_Z
       xrDefaultHeadZ = xrHeadZ
-      xrHeadYawDeg = reply?.get("yaw")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
-      xrHeadPitchDeg = reply?.get("pitch")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+      xrHeadYawDeg = head?.get("yaw")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
+      xrHeadPitchDeg = head?.get("pitch")?.jsonPrimitive?.doubleOrNull?.toFloat() ?: 0f
       xrPoseSyncedLink = sim
     }
 

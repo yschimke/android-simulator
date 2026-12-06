@@ -77,48 +77,56 @@ internal class PhoneCalls(private val device: VirtualDevice) {
 
   fun initCall(raw: String): Outcome {
     val number = normalize(raw) ?: return Outcome.BAD_NUMBER
-    synchronized(this) {
-      if (number in calls) return Outcome.INVALID_ACTION
-      calls[number] = State.INCOMING
-    }
-    updateTelephonyState("RINGING", number)
+    val nextState =
+      synchronized(this) {
+        if (number in calls) return Outcome.INVALID_ACTION
+        calls[number] = State.INCOMING
+        aggregateCallStateLocked() ?: ("IDLE" to null)
+      }
+    updateTelephonyState(nextState.first, nextState.second)
     return Outcome.OK
   }
 
   fun accept(raw: String): Outcome {
     val number = normalize(raw) ?: return Outcome.BAD_NUMBER
-    synchronized(this) {
-      val current = calls[number] ?: return Outcome.INVALID_ACTION
-      if (current != State.INCOMING && current != State.HELD) return Outcome.INVALID_ACTION
-      for ((other, state) in calls.entries) {
-        if (other != number && state == State.ACTIVE) calls[other] = State.HELD
+    val nextState =
+      synchronized(this) {
+        val current = calls[number] ?: return Outcome.INVALID_ACTION
+        if (current != State.INCOMING && current != State.HELD) return Outcome.INVALID_ACTION
+        for ((other, state) in calls.entries) {
+          if (other != number && state == State.ACTIVE) calls[other] = State.HELD
+        }
+        calls[number] = State.ACTIVE
+        aggregateCallStateLocked() ?: ("IDLE" to null)
       }
-      calls[number] = State.ACTIVE
-    }
-    updateTelephonyState("OFFHOOK", number)
+    updateTelephonyState(nextState.first, nextState.second)
     return Outcome.OK
   }
 
   fun hold(raw: String): Outcome {
     val number = normalize(raw) ?: return Outcome.BAD_NUMBER
-    synchronized(this) {
-      if (calls[number] != State.ACTIVE) return Outcome.INVALID_ACTION
-      calls[number] = State.HELD
-    }
-    updateTelephonyState("OFFHOOK", number)
+    val nextState =
+      synchronized(this) {
+        if (calls[number] != State.ACTIVE) return Outcome.INVALID_ACTION
+        calls[number] = State.HELD
+        aggregateCallStateLocked() ?: ("IDLE" to null)
+      }
+    updateTelephonyState(nextState.first, nextState.second)
     return Outcome.OK
   }
 
   fun resume(raw: String): Outcome {
     val number = normalize(raw) ?: return Outcome.BAD_NUMBER
-    synchronized(this) {
-      if (calls[number] != State.HELD) return Outcome.INVALID_ACTION
-      for ((other, state) in calls.entries) {
-        if (other != number && state == State.ACTIVE) calls[other] = State.HELD
+    val nextState =
+      synchronized(this) {
+        if (calls[number] != State.HELD) return Outcome.INVALID_ACTION
+        for ((other, state) in calls.entries) {
+          if (other != number && state == State.ACTIVE) calls[other] = State.HELD
+        }
+        calls[number] = State.ACTIVE
+        aggregateCallStateLocked() ?: ("IDLE" to null)
       }
-      calls[number] = State.ACTIVE
-    }
-    updateTelephonyState("OFFHOOK", number)
+    updateTelephonyState(nextState.first, nextState.second)
     return Outcome.OK
   }
 

@@ -165,9 +165,9 @@ class EmulatorExtendedServicesTest {
               if "passthroughOpacity" in msg:
                   state["passthroughOpacity"] = float(msg["passthroughOpacity"])
               result["passthroughOpacity"] = state["passthroughOpacity"]
-              result["yaw"] = 0.0
-              result["pitch"] = 0.0
-              result["head"] = {"x": 0.0, "y": 0.0, "z": 1.5}
+              result["yaw"] = 12.0
+              result["pitch"] = -4.0
+              result["head"] = {"x": 0.0, "y": 0.0, "z": 1.5, "yaw": 0.0, "pitch": 0.0}
           elif cmd == "screenshot":
               result["png"] = "$tinyPngB64"
           elif cmd == "snapshotData":
@@ -337,8 +337,29 @@ class EmulatorExtendedServicesTest {
         val states = telephonyCmds.mapNotNull { it["callState"]?.jsonPrimitive?.contentOrNull }
         assertEquals(listOf("RINGING", "OFFHOOK", "OFFHOOK", "OFFHOOK", "IDLE"), states)
 
-        // Rebooting the simulator replays both the configured phone number and any tracked call
-        // state into the replacement runtime so TelephonyManager stays in sync with PhoneCalls.
+        // Holding an active call while a second call is incoming must keep RINGING precedence.
+        assertEquals(
+          PhoneResponse.Response.OK,
+          stub
+            .sendPhone(
+              PhoneCall.newBuilder()
+                .setOperation(PhoneCall.Operation.InitCall)
+                .setNumber("555-0150")
+                .build(),
+            )
+            .response,
+        )
+        assertEquals(
+          PhoneResponse.Response.OK,
+          stub
+            .sendPhone(
+              PhoneCall.newBuilder()
+                .setOperation(PhoneCall.Operation.AcceptCall)
+                .setNumber("555-0150")
+                .build(),
+            )
+            .response,
+        )
         assertEquals(
           PhoneResponse.Response.OK,
           stub
@@ -350,6 +371,17 @@ class EmulatorExtendedServicesTest {
             )
             .response,
         )
+        assertEquals("OK", sendConsole(console.port, "gsm hold 555-0150").single())
+        val afterHold =
+          commands().last {
+            it["cmd"]?.jsonPrimitive?.contentOrNull == "telephony" && it["callState"] != null
+          }
+        assertEquals("RINGING", afterHold["callState"]?.jsonPrimitive?.contentOrNull)
+        assertEquals("555-0200", afterHold["incomingNumber"]?.jsonPrimitive?.contentOrNull)
+        assertEquals("OK", sendConsole(console.port, "gsm cancel 555-0150").single())
+
+        // Rebooting the simulator replays both the configured phone number and any tracked call
+        // state into the replacement runtime so TelephonyManager stays in sync with PhoneCalls.
         device.reboot()
         val deadline = System.currentTimeMillis() + 3_000
         while (
@@ -468,15 +500,15 @@ class EmulatorExtendedServicesTest {
         )
         input.onNext(
           InputEvent.newBuilder()
-            .setXrHeadRotationEvent(
-              RotationRadian.newBuilder().setX(0.1f).setY(0.5f).build(),
+            .setXrHeadMovementEvent(
+              Translation.newBuilder().setDeltaX(0.2f).setDeltaY(0.1f).setDeltaZ(-0.5f).build(),
             )
             .build(),
         )
         input.onNext(
           InputEvent.newBuilder()
-            .setXrHeadMovementEvent(
-              Translation.newBuilder().setDeltaX(0.2f).setDeltaY(0.1f).setDeltaZ(-0.5f).build(),
+            .setXrHeadRotationEvent(
+              RotationRadian.newBuilder().setX(0.1f).setY(0.5f).build(),
             )
             .build(),
         )
@@ -527,12 +559,13 @@ class EmulatorExtendedServicesTest {
           xrCommands.any { it["passthroughOpacity"]?.jsonPrimitive?.doubleOrNull == 0.75 },
           xrCommands.toString(),
         )
-        // First rotation after runtime sync must keep z=1.5 (not teleport to 0).
+        // First translation after runtime sync must start from z=1.5 (1.5 - 0.5 = 1.0) and keep
+        // head yaw/pitch at 0.0 (not the top-level orbit-camera yaw=12 / pitch=-4).
         val headUpdates = xrCommands.filter { it["head"] != null && it["action"] == null }
-        assertEquals(
-          1.5,
-          headUpdates.first()["head"]?.jsonObject?.get("z")?.jsonPrimitive?.doubleOrNull,
-        )
+        val firstHead = headUpdates.first()["head"]!!.jsonObject
+        assertEquals(1.0, firstHead["z"]?.jsonPrimitive?.doubleOrNull)
+        assertEquals(0.0, firstHead["yaw"]?.jsonPrimitive?.doubleOrNull)
+        assertEquals(0.0, firstHead["pitch"]?.jsonPrimitive?.doubleOrNull)
         // Continuous velocity integration produced multiple advancing Z updates.
         val velUpdates = xrCommands.filter { it["head"] != null }.drop(beforeVelCount)
         assertTrue(velUpdates.size >= 2, "expected >=2 velocity ticks, got ${velUpdates.size}")
