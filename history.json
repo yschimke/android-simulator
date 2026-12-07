@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "c20c0be8c1d5e72289508daab3b7f019301b2afe",
+    "generatedFrom": "fa4f9b9f07d1a172f8aa7750a3fe492153d7d028",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -87,6 +87,21 @@
                 }
             ],
             "observations": 3,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.TvRemotePanelPreview_TV remote": {
+            "path": "renders/simulator-controls-previews/TvRemotePanelPreview_TV_remote-71893d17.png",
+            "versions": [
+                {
+                    "blob": "50c02b323ea6f5368e86adb219faf10a30392c50",
+                    "commit": "fa4f9b9f07d1a172f8aa7750a3fe492153d7d028",
+                    "date": "2026-12-07T14:14:03Z",
+                    "sourceSha": "6a6e57ad",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
             "unstable": false,
             "flapCount": 0
         },
