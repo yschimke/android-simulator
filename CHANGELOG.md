@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.0](https://github.com/yschimke/android-simulator/compare/v0.37.0...v0.38.0) (2026-12-07)
+
+
+### Features
+
+* **simulator:** lay out the TV remote and car panels like real controllers ([#440](https://github.com/yschimke/android-simulator/issues/440)) ([7ffb7f6](https://github.com/yschimke/android-simulator/commit/7ffb7f61d70de47f25f2b894a7b944357d61cecc))
+
 ## [0.37.0](https://github.com/yschimke/android-simulator/compare/v0.36.1...v0.37.0) (2026-12-07)
 
 
