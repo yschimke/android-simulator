@@ -71,9 +71,29 @@ public final class BuiltInControlPanels {
               ControlSpec.action("lap", "Lap").inGroup("Exercise"),
               ControlSpec.action("end", "End exercise").inGroup("Exercise")));
 
+  /**
+   * A TV's remote: its D-pad, select, Back, Home and play/pause, each pressed as the {@code key}
+   * command presses it, and the last key pressed. On a TV launch, whose app has no touchscreen.
+   */
+  public static final ControlPanelSpec TV_REMOTE =
+      new ControlPanelSpec(
+          "tv-remote",
+          "TV remote",
+          5,
+          Arrays.asList(
+              ControlSpec.action("DPAD_UP", "▲").inGroup("D-pad"),
+              ControlSpec.action("DPAD_LEFT", "◀").inGroup("D-pad"),
+              ControlSpec.action("DPAD_CENTER", "● Select").inGroup("D-pad"),
+              ControlSpec.action("DPAD_RIGHT", "▶").inGroup("D-pad"),
+              ControlSpec.action("DPAD_DOWN", "▼").inGroup("D-pad"),
+              ControlSpec.action("BACK", "Back").inGroup("Buttons"),
+              ControlSpec.action("HOME", "Home").inGroup("Buttons"),
+              ControlSpec.action("MEDIA_PLAY_PAUSE", "Play / pause").inGroup("Buttons"),
+              ControlSpec.status("lastKey", "Last key")));
+
   /** Every built-in panel, in display order. */
   public static final List<ControlPanelSpec> ALL =
-      Collections.unmodifiableList(Arrays.asList(LOCATION, HEALTH_SERVICES));
+      Collections.unmodifiableList(Arrays.asList(TV_REMOTE, LOCATION, HEALTH_SERVICES));
 
   private BuiltInControlPanels() {}
 }

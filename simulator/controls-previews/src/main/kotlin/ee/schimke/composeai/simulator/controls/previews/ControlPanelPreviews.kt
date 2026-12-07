@@ -65,6 +65,13 @@ internal fun Played(panel: JsonObject) {
   ControlPanelPlayer(document, controls, named, onSet = { _, _ -> })
 }
 
+/** A TV's remote, after the D-pad moved the focus down. */
+@Preview(name = "TV remote", widthDp = 360, heightDp = 592, showBackground = true)
+@Composable
+fun TvRemotePanelPreview() {
+  Played(builtIn(BuiltInControlPanels.TV_REMOTE, mapOf("lastKey" to "▼")))
+}
+
 /** The device's location: a fix at Westminster, walking east. */
 @Preview(name = "Location", widthDp = 360, heightDp = 464, showBackground = true)
 @Composable

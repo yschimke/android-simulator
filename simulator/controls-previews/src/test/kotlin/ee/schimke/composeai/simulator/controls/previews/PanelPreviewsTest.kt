@@ -59,6 +59,7 @@ class PanelPreviewsTest {
         "car" to 2,
         "whs" to 13,
         "location" to 7,
+        "tv-remote" to 9,
       )
     for (spec in all) {
       assertEquals(
