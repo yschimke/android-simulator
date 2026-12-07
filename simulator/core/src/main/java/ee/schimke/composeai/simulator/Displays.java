@@ -457,7 +457,9 @@ public final class Displays {
   }
 
   private static void applyCarTouchscreen(boolean touchscreen) {
-    for (Root root : roots(Display.DEFAULT_DISPLAY, hidden())) {
+    // Every window on the display, a stopped activity's too: touch mode is the display's, so a
+    // window brought back later shows the mode the toggle left.
+    for (Root root : roots(Display.DEFAULT_DISPLAY, Collections.emptySet())) {
       if (!root.focusable()) continue;
       if (touchscreen) {
         if (!root.view.isInTouchMode()) enterTouchMode(root);
