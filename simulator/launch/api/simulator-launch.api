@@ -567,6 +567,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_DEVICE_PRESET Ljava/lang/String;
 	public static final field PROPERTY_DEVICE_SDCARD Ljava/lang/String;
 	public static final field PROPERTY_DISABLE_PLUGINS Ljava/lang/String;
+	public static final field PROPERTY_EXTRACTORS_DIR Ljava/lang/String;
 	public static final field PROPERTY_FORM_FACTOR Ljava/lang/String;
 	public static final field PROPERTY_LAUNCHER Ljava/lang/String;
 	public static final field PROPERTY_LAUNCH_ACTIVITY Ljava/lang/String;
