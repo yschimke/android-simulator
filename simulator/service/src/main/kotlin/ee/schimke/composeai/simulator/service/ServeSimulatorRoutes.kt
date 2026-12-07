@@ -69,6 +69,8 @@ class ServeSimulator(
   /** Embed starts each client address may make per [embedWindowMillis]. */
   internal val embedStartsPerWindow: Int = 6,
   internal val embedWindowMillis: Long = 10 * 60_000L,
+  /** The largest APK an operator may upload: [SimulatorAppRegistry.MAX_APK_BYTES], but in tests. */
+  internal val maxApkBytes: Long = SimulatorAppRegistry.MAX_APK_BYTES,
   private val clock: () -> Long = System::currentTimeMillis,
 ) : AutoCloseable {
   private val embedStarts = ConcurrentHashMap<String, ArrayDeque<Long>>()
@@ -565,20 +567,29 @@ internal fun Route.installSimulatorRoutes(
           "simulator_device_unknown",
           "device is phone or watch",
         )
-    val bytes =
-      withContext(Dispatchers.IO) {
-        call.receiveStream().use { readCapped(it, SimulatorAppRegistry.MAX_APK_BYTES) }
-      }
-        ?: return@put call.problem(
+    // The body goes to disk as it arrives, never whole into this process's heap: an APK can be
+    // most of it. The registry takes the file, or it is deleted here.
+    val apk = withContext(Dispatchers.IO) { registry.stagingFile() }
+    try {
+      val fits =
+        withContext(Dispatchers.IO) {
+          call.receiveStream().use { copyCapped(it, apk, simulator.maxApkBytes) }
+        }
+      if (!fits) {
+        return@put call.problem(
           HttpStatusCode.PayloadTooLarge,
           "simulator_apk_too_large",
-          "an APK may be at most ${SimulatorAppRegistry.MAX_APK_BYTES / (1024 * 1024)} MB",
+          "an APK may be at most ${simulator.maxApkBytes / (1024 * 1024)} MB",
         )
-    call.registryResult(
-      withContext(Dispatchers.IO) {
-        registry.installApk(call.parameters["appId"].orEmpty(), device, bytes)
-      },
-    )
+      }
+      call.registryResult(
+        withContext(Dispatchers.IO) {
+          registry.installApk(call.parameters["appId"].orEmpty(), device, apk)
+        },
+      )
+    } finally {
+      apk.delete()
+    }
   }
   delete("/admin/simulator/apps/{appId}/apks/{device}") {
     if (call.rejectNonOperator()) return@delete
@@ -2552,6 +2563,25 @@ private fun endedMessage(session: SimulatorSessions.Session): String = buildJson
 
 /** The most app state one handoff carries, zipped: what a runner frame holds as base64. */
 internal const val MAX_HANDOFF_BYTES: Long = 10L * 1024 * 1024
+
+/**
+ * Copy [input] to [target] through a small buffer, stopping as soon as it passes [max] bytes: false
+ * then, with what was copied left in [target] for the caller to delete.
+ */
+internal fun copyCapped(input: InputStream, target: java.io.File, max: Long): Boolean {
+  val buf = ByteArray(64 * 1024)
+  var total = 0L
+  target.outputStream().use { out ->
+    while (true) {
+      val n = input.read(buf)
+      if (n < 0) break
+      total += n
+      if (total > max) return false
+      out.write(buf, 0, n)
+    }
+  }
+  return true
+}
 
 internal fun readCapped(input: InputStream, max: Long): ByteArray? {
   val out = java.io.ByteArrayOutputStream()

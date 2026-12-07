@@ -102,6 +102,8 @@ dependencies {
   testImplementation(libs.asm.commons)
   testImplementation(libs.apksig)
   testImplementation(libs.okhttp)
+  // AndroidPbeProvider reaches Bouncy Castle reflectively; lib-robolectric/ has it at run time.
+  testRuntimeOnly(libs.bouncycastle.bcprov)
 }
 
 tasks.withType<Test>().configureEach {

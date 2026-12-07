@@ -731,6 +731,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       PlayServicesPackages.sync(app);
       // AndroidKeyStore, which encrypted preferences open at startup, and voice input's activity.
       AndroidKeyStoreProvider.install();
+      // Password-based encryption from Bouncy Castle, as on a device, not SunJCE (8-byte salts only).
+      AndroidPbeProvider.install();
       SystemPrompts.install(app);
       Alarms.grantExact(app);
       // The app's signing certificates, from its APK, as an app checking its own signature reads.

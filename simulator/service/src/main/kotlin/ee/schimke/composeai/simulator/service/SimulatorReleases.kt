@@ -1,11 +1,11 @@
 package ee.schimke.composeai.simulator.service
 
+import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Executors
@@ -37,9 +37,10 @@ interface SimulatorReleaseHost {
   fun releases(repository: String): List<SimulatorRelease>
 
   /**
-   * The bytes of [asset] in the release tagged [tag]; [IOException] past [maxBytes] or on error.
+   * Write [asset] of the release tagged [tag] to [target], streamed, never whole in memory;
+   * [IOException] past [maxBytes] or on error, with [target] then the caller's to delete.
    */
-  fun download(repository: String, tag: String, asset: String, maxBytes: Long): ByteArray
+  fun download(repository: String, tag: String, asset: String, maxBytes: Long, target: File)
 }
 
 /**
@@ -118,7 +119,13 @@ class GithubReleaseHost(
       }
   }
 
-  override fun download(repository: String, tag: String, asset: String, maxBytes: Long): ByteArray {
+  override fun download(
+    repository: String,
+    tag: String,
+    asset: String,
+    maxBytes: Long,
+    target: File,
+  ) {
     var uri = URI("$web/$repository/releases/download/${segment(tag)}/${segment(asset)}")
     repeat(MAX_REDIRECTS + 1) {
       val request =
@@ -143,19 +150,21 @@ class GithubReleaseHost(
                 downloadTimeout.toMillis(),
                 TimeUnit.MILLISECONDS,
               )
-            val bytes =
+            val fits =
               try {
-                readCapped(body, maxBytes)
+                copyCapped(body, target, maxBytes)
               } catch (e: IOException) {
-                if (expired.get()) null else throw e
+                if (expired.get()) false else throw e
               } finally {
                 deadline.cancel(false)
               }
             if (expired.get()) {
               throw IOException("$asset of $repository $tag took longer than $downloadTimeout")
             }
-            return bytes
-              ?: throw IOException("$asset of $repository $tag is larger than $maxBytes bytes")
+            if (!fits) {
+              throw IOException("$asset of $repository $tag is larger than $maxBytes bytes")
+            }
+            return
           }
           301,
           302,
@@ -345,33 +354,56 @@ class SimulatorReleaseSync(
       have = null
     }
     // Every asset is fetched and checked before any is installed, so a release that fails part
-    // way is never offered with only some of its devices.
-    val fetched = mutableListOf<Triple<SimulatorDevice, String, ByteArray>>()
+    // way is never offered with only some of its devices. Each waits on disk, not in memory; any
+    // the registry has not taken by the end goes, however this ends.
+    val fetched = mutableListOf<Triple<SimulatorDevice, String, File>>()
+    try {
+      return installFetched(appId, source, release, assets, have, fetched)
+    } finally {
+      fetched.forEach { it.third.delete() }
+    }
+  }
+
+  private fun installFetched(
+    appId: String,
+    source: SimulatorReleaseSource,
+    release: SimulatorRelease,
+    assets: Map<SimulatorDevice, String>,
+    have: SimulatorAppVersionV1?,
+    fetched: MutableList<Triple<SimulatorDevice, String, File>>,
+  ): String? {
     for ((device, pattern) in assets) {
       val name = SimulatorReleaseSource.assetName(pattern, release.tag)
       val asset = release.assets.first { it.name == name }
       val current = have?.apks?.firstOrNull { it.device == device.id }
       if (current != null && (asset.sha256 == null || asset.sha256 == current.sha256)) continue
       if (asset.sizeBytes > SimulatorAppRegistry.MAX_APK_BYTES) return "$name is too large"
-      val bytes =
-        try {
-          host.download(source.repository, release.tag, name, SimulatorAppRegistry.MAX_APK_BYTES)
-        } catch (e: IOException) {
-          return e.message ?: "$name could not be fetched"
-        }
-      if (asset.sha256 != null && sha256(bytes) != asset.sha256) {
+      val file = registry.stagingFile()
+      // Added before the download, so a failure of it or of the digest leaves nothing behind.
+      fetched += Triple(device, name, file)
+      try {
+        host.download(
+          source.repository,
+          release.tag,
+          name,
+          SimulatorAppRegistry.MAX_APK_BYTES,
+          file,
+        )
+      } catch (e: IOException) {
+        return e.message ?: "$name could not be fetched"
+      }
+      if (asset.sha256 != null && SimulatorAppRegistry.sha256(file) != asset.sha256) {
         return "$name does not match the digest GitHub gives for it"
       }
-      fetched += Triple(device, name, bytes)
     }
-    for ((device, name, bytes) in fetched) {
+    for ((device, name, file) in fetched) {
       val problem =
         when (
           val result =
             registry.installApk(
               appId,
               device,
-              bytes,
+              file,
               version = release.tag,
               publishedAtEpochMillis = release.publishedAtEpochMillis,
               source = source,
@@ -392,7 +424,4 @@ class SimulatorReleaseSync(
   override fun close() {
     executor.shutdownNow()
   }
-
-  private fun sha256(bytes: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }

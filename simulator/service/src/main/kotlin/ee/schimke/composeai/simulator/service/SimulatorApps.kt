@@ -374,6 +374,27 @@ class SimulatorAppRegistry(
    */
   @Volatile internal var onApksChanged: () -> Unit = {}
 
+  /**
+   * Where an APK is written on its way in (an upload's body, a release's download) before
+   * [installApk] takes it: beside the apps, so installing it is a rename, and not an app's own
+   * directory, which an app id that does not validate must never create. Whatever a process that
+   * died mid-upload left here goes when the registry starts.
+   */
+  private val staging = File(root, STAGING_DIR)
+
+  init {
+    staging.listFiles().orEmpty().forEach { it.delete() }
+  }
+
+  /**
+   * A new empty file for an APK on its way to [installApk], which consumes it. A caller that does
+   * not hand it on deletes it.
+   */
+  fun stagingFile(): File {
+    staging.mkdirs()
+    return Files.createTempFile(staging.toPath(), ".upload-", ".apk.tmp").toFile()
+  }
+
   /** Every app's current APK files, each device's: what [SimulatorPrewarm] keeps converted. */
   fun currentApkFiles(): List<File> =
     list().flatMap { app -> SimulatorDevice.entries.mapNotNull { apkFile(app.appId, it) } }
@@ -503,18 +524,42 @@ class SimulatorAppRegistry(
     publishedAtEpochMillis: Long? = null,
     source: SimulatorReleaseSource? = null,
   ): Result {
-    if (!isAppId(appId)) return Result.Invalid(APP_ID_RULE)
-    if (version != null && !isVersion(version)) return Result.Invalid(VERSION_RULE)
-    if (bytes.isEmpty()) return Result.Invalid("request body is empty; expected an APK")
-    return synchronized(lock) {
-      if (source != null && !source.sameFiles(read(appId)?.config?.release)) return Result.NotFound
-      val dir = appDir(appId).apply { mkdirs() }
-      val blobs = File(dir, APK_DIR).apply { mkdirs() }
-      val temp = Files.createTempFile(blobs.toPath(), ".upload-", ".apk.tmp").toFile()
-      try {
-        temp.writeBytes(bytes)
+    val apk = stagingFile()
+    try {
+      apk.writeBytes(bytes)
+    } catch (e: java.io.IOException) {
+      apk.delete()
+      throw e
+    }
+    return installApk(appId, device, apk, version, publishedAtEpochMillis, source)
+  }
+
+  /**
+   * [installApk] from a file, which this consumes whatever the outcome: on success it is renamed
+   * into place (best from [stagingFile], on the same file system), and otherwise deleted. The APK
+   * is never read into memory whole.
+   */
+  fun installApk(
+    appId: String,
+    device: SimulatorDevice,
+    apk: File,
+    version: String? = null,
+    publishedAtEpochMillis: Long? = null,
+    source: SimulatorReleaseSource? = null,
+  ): Result {
+    try {
+      if (!isAppId(appId)) return Result.Invalid(APP_ID_RULE)
+      if (version != null && !isVersion(version)) return Result.Invalid(VERSION_RULE)
+      val size = apk.length()
+      if (size == 0L) return Result.Invalid("request body is empty; expected an APK")
+      return synchronized(lock) {
+        if (source != null && !source.sameFiles(read(appId)?.config?.release)) {
+          return Result.NotFound
+        }
+        val dir = appDir(appId).apply { mkdirs() }
+        File(dir, APK_DIR).mkdirs()
         val info =
-          inspectApk(temp)
+          inspectApk(apk)
             ?: return Result.Invalid(
               "not an APK: expected a zip with AndroidManifest.xml and classes*.dex",
             )
@@ -526,15 +571,15 @@ class SimulatorAppRegistry(
         if (device != SimulatorDevice.WATCH && info.watch) {
           return Result.Invalid("${info.packageName} is a Wear OS app; install it as the watch app")
         }
-        val sha = sha256(temp)
+        val sha = sha256(apk)
         val previous = readApk(appId, device, version)
-        move(temp, blob(appId, sha))
+        move(apk, blob(appId, sha))
         val meta =
           SimulatorApkV1(
             device = device.id,
             packageName = info.packageName,
             sha256 = sha,
-            sizeBytes = bytes.size.toLong(),
+            sizeBytes = size,
             installedAtEpochMillis = clock(),
             version = version,
           )
@@ -562,9 +607,9 @@ class SimulatorAppRegistry(
             "sha256=$sha${version?.let { " ($it)" }.orEmpty()}",
         )
         Result.Ok(read(appId)!!)
-      } finally {
-        temp.delete()
       }
+    } finally {
+      apk.delete()
     }
   }
 
@@ -716,6 +761,7 @@ class SimulatorAppRegistry(
     internal const val MAX_MANIFEST_BYTES: Int = 4 * 1024 * 1024
     private const val CONFIG_FILE = "config.json"
     private const val APK_DIR = "apks"
+    private const val STAGING_DIR = ".staging"
     private const val VERSIONS_DIR = "versions"
 
     /** How long a superseded APK file stays, for a session that was just handed it. */
@@ -772,7 +818,8 @@ class SimulatorAppRegistry(
     }
       .getOrNull()
 
-    private fun sha256(file: File): String {
+    /** [file]'s SHA-256 in lowercase hex, read through a small buffer. */
+    internal fun sha256(file: File): String {
       val md = MessageDigest.getInstance("SHA-256")
       file.inputStream().use { input ->
         val buf = ByteArray(64 * 1024)

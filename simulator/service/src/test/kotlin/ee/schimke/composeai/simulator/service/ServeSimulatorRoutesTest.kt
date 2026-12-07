@@ -64,8 +64,13 @@ class ServeSimulatorRoutesTest {
             )
           }
 
-      override fun download(repository: String, tag: String, asset: String, maxBytes: Long) =
-        SimulatorFixtures.phoneApk("com.example.r" + tag.filter(Char::isDigit))
+      override fun download(
+        repository: String,
+        tag: String,
+        asset: String,
+        maxBytes: Long,
+        target: java.io.File,
+      ) = target.writeBytes(SimulatorFixtures.phoneApk("com.example.r" + tag.filter(Char::isDigit)))
     }
 
   @AfterTest
@@ -79,6 +84,7 @@ class ServeSimulatorRoutesTest {
     maxSessions: Int = 4,
     maxQueued: Int = 8,
     signIn: SimulatorSignIn? = null,
+    maxApkBytes: Long = SimulatorAppRegistry.MAX_APK_BYTES,
   ) {
     val registry = SimulatorAppRegistry(File(dir.toFile(), "apps"), onLog = {})
     val sim =
@@ -102,6 +108,7 @@ class ServeSimulatorRoutesTest {
         embedTokens = SimulatorEmbedTokens("k".repeat(32).toByteArray()),
         releases = SimulatorReleaseSync(registry, releaseHost, onLog = {}),
         startupShots = SimulatorStartupShots(File(dir.toFile(), "shots"), onLog = {}),
+        maxApkBytes = maxApkBytes,
       )
     simulator = sim
     val engine =
@@ -237,6 +244,42 @@ class ServeSimulatorRoutesTest {
     assertEquals(400, code, text)
     assertTrue("not a fixture command" in text, text)
   }
+
+  @Test
+  fun `an upload past the cap is refused and leaves nothing behind`() {
+    val apk = SimulatorFixtures.phoneApk()
+    start(maxApkBytes = apk.size - 1L)
+    val (code, text) = call("/admin/simulator/apps/demo/apks/phone", "PUT", apk, admin = true)
+    assertEquals(413, code, text)
+    assertEquals("simulator_apk_too_large", json(text)["code"]!!.jsonPrimitive.content)
+    assertEquals(emptyList(), stagedApks())
+    assertFalse(File(dir.toFile(), "apps/demo").exists(), "no app is created")
+  }
+
+  @Test
+  fun `an upload is installed from disk and leaves nothing staged`() {
+    val apk = SimulatorFixtures.phoneApk()
+    start(maxApkBytes = apk.size.toLong())
+    val (code, text) = call("/admin/simulator/apps/demo/apks/phone", "PUT", apk, admin = true)
+    assertEquals(200, code, text)
+    val installed = assertNotNull(simulator!!.registry.apkFile("demo", SimulatorDevice.PHONE))
+    assertContentEquals(apk, installed.readBytes())
+    assertEquals(emptyList(), stagedApks())
+    // Refused uploads, of a non-APK and to a bad app id, leave nothing behind either.
+    assertEquals(
+      400,
+      call("/admin/simulator/apps/demo/apks/phone", "PUT", "nope".toByteArray(), admin = true)
+        .first,
+    )
+    assertEquals(
+      400,
+      call("/admin/simulator/apps/Bad_Id/apks/phone", "PUT", apk, admin = true).first,
+    )
+    assertEquals(emptyList(), stagedApks())
+  }
+
+  private fun stagedApks(): List<String> =
+    File(dir.toFile(), "apps/.staging").listFiles().orEmpty().map { it.name }
 
   @Test
   fun `the registry is the operator's alone`() {
