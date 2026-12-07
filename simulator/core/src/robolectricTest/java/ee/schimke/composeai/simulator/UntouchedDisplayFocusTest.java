@@ -24,14 +24,15 @@ import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
- * A window on the glasses' display starts out of touch mode, so its first layout focuses its
- * default view, as on a display nobody touches: a Glimmer card shows its focused highlight before
- * any touchpad stroke. A phone's window stays in touch mode, with nothing focused.
+ * A window on a display with no touchscreen (the glasses', a TV's) starts out of touch mode, so its
+ * first layout focuses its default view: a Glimmer card shows its focused highlight before any
+ * touchpad stroke, and a TV app's first item is focused before any D-pad press. A phone's or a
+ * car's window, on a touchscreen, stays in touch mode with nothing focused.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35, shadows = SimulatorShadowViewRootImpl.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE) // as the simulator runs: windows start in touch mode
-public class GlassesInitialFocusTest {
+public class UntouchedDisplayFocusTest {
 
   private String previousFormFactor;
 
@@ -42,7 +43,7 @@ public class GlassesInitialFocusTest {
     // assigns no focus. (The test app's target SDK would otherwise assign it everywhere.)
     ReflectionHelpers.setStaticField(
         ReflectionHelpers.loadClass(
-            GlassesInitialFocusTest.class.getClassLoader(), "android.view.ViewRootImpl"),
+            UntouchedDisplayFocusTest.class.getClassLoader(), "android.view.ViewRootImpl"),
         "sAlwaysAssignFocus",
         false);
   }
@@ -78,9 +79,8 @@ public class GlassesInitialFocusTest {
     return activity;
   }
 
-  @Test
-  public void aGlassesWindowStartsWithItsFirstViewFocused() {
-    System.setProperty(FormFactor.PROPERTY, "glimmer");
+  private void assertStartsFocused(String formFactor) {
+    System.setProperty(FormFactor.PROPERTY, formFactor);
     TwoButtons activity = launch();
     View decor = activity.getWindow().getDecorView();
     assertFalse(decor.isInTouchMode());
@@ -88,12 +88,31 @@ public class GlassesInitialFocusTest {
     assertEquals(activity.first, decor.findFocus());
   }
 
-  @Test
-  public void aPhoneWindowStaysInTouchModeWithNothingFocused() {
-    System.setProperty(FormFactor.PROPERTY, "phone");
+  private void assertStartsInTouchMode(String formFactor) {
+    System.setProperty(FormFactor.PROPERTY, formFactor);
     TwoButtons activity = launch();
     View decor = activity.getWindow().getDecorView();
     assertTrue(decor.isInTouchMode());
     assertNull(decor.findFocus());
+  }
+
+  @Test
+  public void aGlassesWindowStartsWithItsFirstViewFocused() {
+    assertStartsFocused("glimmer");
+  }
+
+  @Test
+  public void aTvWindowStartsWithItsFirstViewFocused() {
+    assertStartsFocused("tv");
+  }
+
+  @Test
+  public void aPhoneWindowStaysInTouchModeWithNothingFocused() {
+    assertStartsInTouchMode("phone");
+  }
+
+  @Test
+  public void aCarWindowStaysInTouchModeWithNothingFocused() {
+    assertStartsInTouchMode("car");
   }
 }

@@ -581,7 +581,10 @@ deliver them as touches.
 UI mode with `dpad` navigation, and `PackageManager` reports `android.software.leanback` and
 `android.hardware.type.television`. Launch resolves `CATEGORY_LEANBACK_LAUNCHER` before falling back
 to `CATEGORY_LAUNCHER`, so a phone app that adds a separate TV activity stays a phone by default and
-starts its TV activity under `--form-factor tv`.
+starts its TV activity under `--form-factor tv`. A TV has no touchscreen, so its windows start out
+of touch mode: each window's first layout gives its default view focus, and the first focusable
+item shows its focused state before any D-pad press. (A car's panel is a touchscreen: its windows
+start in touch mode, as a phone's do.)
 
 **Glimmer.** Jetpack Compose Glimmer is plain Compose: the app runs as is, on the glasses display, a
 pure-black additive canvas, and its cards and list items answer `tap`. On glasses a person
