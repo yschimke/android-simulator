@@ -4327,6 +4327,13 @@ collection frees, and an app idling on an animated screen makes too little garba
 Confetti grew from 850 MB to 2.3 GB in two idle minutes before, and stays near 1 GB with it. A pair
 runs two JVMs; `--max-heap 1g` suits a phone app and `768m` a watch.
 
+For a faster launch, a simulator JVM compiles with C1 only (`-XX:TieredStopAtLevel=1`) and does not
+verify the bytecode its class loaders define (`-XX:-BytecodeVerificationRemote`): together about a
+second of a six-second launch, with no loss once the app runs. A later `--jvm-opt` wins, such as
+`--jvm-opt -XX:TieredStopAtLevel=4` for the full compiler. A headless simulator also leaves out
+Robolectric's Swing frame listener, which built a panel no window showed and copied every frame into
+it (`-Dcomposeai.simulator.headlessUi.enabled=false` keeps it).
+
 ## Restart and update
 
 `launch --control stdio` keeps the simulator JVM behind a supervisor in the CLI, so the app can be
