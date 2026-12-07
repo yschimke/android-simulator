@@ -284,6 +284,8 @@ public final class Session {
     // Control panels (location, Health Services, plugins') are this session's: start empty.
     SimulatorControls.reset();
     SimulatorControls.register(new LocationControls(app, state));
+    // A TV has no touchscreen: its remote is a panel.
+    if (FormFactor.current() == FormFactor.TV) SimulatorControls.register(new TvRemoteControls());
     this.displays = new Displays(app, navigator, protocol);
     // A glasses app's phone half: its glasses are connected, for it to project onto.
     boolean glasses = ProjectedGlasses.enabled(app);

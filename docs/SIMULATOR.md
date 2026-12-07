@@ -584,7 +584,11 @@ to `CATEGORY_LAUNCHER`, so a phone app that adds a separate TV activity stays a 
 starts its TV activity under `--form-factor tv`. A TV has no touchscreen, so its windows start out
 of touch mode: each window's first layout gives its default view focus, and the first focusable
 item shows its focused state before any D-pad press. (A car's panel is a touchscreen: its windows
-start in touch mode, as a phone's do, until the **Car** panel turns its touchscreen off: see "The car panel" below.)
+start in touch mode, as a phone's do, until the **Car** panel turns its touchscreen off: see "The car panel" below.) The **TV remote** control panel, on every TV launch,
+presses the remote's keys as `key` does: the D-pad (▲ ◀ ● Select ▶ ▼), Back, Home (which goes home
+only with `--launcher`) and Play / pause, with the last key pressed beneath them. An agent presses
+one with `{"cmd":"controls","op":"set","panel":"tv-remote","key":"DPAD_DOWN","value":true}`, or
+with `key` directly.
 
 **Glimmer.** Jetpack Compose Glimmer is plain Compose: the app runs as is, on the glasses display, a
 pure-black additive canvas, and its cards and list items answer `tap`. On glasses a person
