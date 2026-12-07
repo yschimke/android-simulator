@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "fa4f9b9f07d1a172f8aa7750a3fe492153d7d028",
+    "generatedFrom": "1985d1ff79ded0354942d2e8d6c70b5a3adc5745",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -94,6 +94,13 @@
             "path": "renders/simulator-controls-previews/TvRemotePanelPreview_TV_remote-71893d17.png",
             "versions": [
                 {
+                    "blob": "abe69e797b387b217929d27c4baf1fc16801fff0",
+                    "commit": "1985d1ff79ded0354942d2e8d6c70b5a3adc5745",
+                    "date": "2026-12-07T15:19:45Z",
+                    "sourceSha": "7ffb7f61",
+                    "commits": 1
+                },
+                {
                     "blob": "50c02b323ea6f5368e86adb219faf10a30392c50",
                     "commit": "fa4f9b9f07d1a172f8aa7750a3fe492153d7d028",
                     "date": "2026-12-07T14:14:03Z",
@@ -101,7 +108,7 @@
                     "commits": 1
                 }
             ],
-            "observations": 1,
+            "observations": 2,
             "unstable": false,
             "flapCount": 0
         },
@@ -226,6 +233,13 @@
             "path": "renders/simulator-controls-previews/CarRotaryPanelPreview_Car_rotary_only-ffd75577.png",
             "versions": [
                 {
+                    "blob": "4b51ece50b9d3646e9cd2d4d3deb16f171ed10b3",
+                    "commit": "1985d1ff79ded0354942d2e8d6c70b5a3adc5745",
+                    "date": "2026-12-07T15:19:45Z",
+                    "sourceSha": "7ffb7f61",
+                    "commits": 1
+                },
+                {
                     "blob": "5b74425abc93b1e84a872b4a3244d474127ae20a",
                     "commit": "c20c0be8c1d5e72289508daab3b7f019301b2afe",
                     "date": "2026-12-07T13:47:04Z",
@@ -233,13 +247,20 @@
                     "commits": 1
                 }
             ],
-            "observations": 1,
+            "observations": 2,
             "unstable": false,
             "flapCount": 0
         },
         "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CarTouchscreenPanelPreview_Car, touchscreen": {
             "path": "renders/simulator-controls-previews/CarTouchscreenPanelPreview_Car_touchscreen-892c6b72.png",
             "versions": [
+                {
+                    "blob": "39d6695e14f4456b5a73b5baa64074f13956f29c",
+                    "commit": "1985d1ff79ded0354942d2e8d6c70b5a3adc5745",
+                    "date": "2026-12-07T15:19:45Z",
+                    "sourceSha": "7ffb7f61",
+                    "commits": 1
+                },
                 {
                     "blob": "1bd831dc3a8aad0ba839b85f493fb25ed0a7401c",
                     "commit": "c20c0be8c1d5e72289508daab3b7f019301b2afe",
@@ -248,7 +269,7 @@
                     "commits": 1
                 }
             ],
-            "observations": 1,
+            "observations": 2,
             "unstable": false,
             "flapCount": 0
         },
