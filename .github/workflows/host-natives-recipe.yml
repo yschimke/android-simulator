@@ -51,19 +51,17 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      # Linux builds in manylinux_2_28 (above); macOS on Apple silicon only (arm64, Apple's
+      # toolchain; Intel Macs are not supported), unless the recipe is Linux-only (`macos: false`).
+      # The list is built here, not filtered with `exclude`: GitHub applies `include` after
+      # `exclude`, so an excluded `include` entry comes back.
       matrix:
-        include:
-          - runner: ubuntu-latest
-            platform: linux-x86_64
-            container: quay.io/pypa/manylinux_2_28_x86_64
-            timeout: ${{ inputs.linux-timeout }}
-          # Apple silicon only (arm64), built with Apple's toolchain; Intel Macs are not supported.
-          - runner: macos-latest
-            platform: macos-arm64
-            container: ''
-            timeout: ${{ inputs.macos-timeout }}
-        exclude:
-          - platform: ${{ inputs.macos && 'none' || 'macos-arm64' }}
+        include: >-
+          ${{ fromJSON(format(
+            '[{{"runner":"ubuntu-latest","platform":"linux-x86_64","container":"quay.io/pypa/manylinux_2_28_x86_64","timeout":{0}}}{1}]',
+            inputs.linux-timeout,
+            inputs.macos && format(',{{"runner":"macos-latest","platform":"macos-arm64","container":"","timeout":{0}}}', inputs.macos-timeout) || ''
+          )) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
