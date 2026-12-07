@@ -56,6 +56,16 @@ public object SimulatorJvm {
   public const val PROPERTY_PROJECTED_GLASSES: String = "composeai.simulator.projectedGlasses"
   public const val PROPERTY_CONTROL: String = "composeai.simulator.control"
   public const val PROPERTY_NETWORK: String = "composeai.simulator.network"
+
+  /**
+   * A paired watch's network, from the launch's [network] (the phone's): Bluetooth to its phone,
+   * which proxies its traffic, so it has internet only while the phone does; airplane mode is both
+   * devices'. A state file's `devices.watch.network` puts the watch on Wi-Fi of its own.
+   */
+  public fun pairedWatchNetwork(network: String?): String =
+    if (network?.split(',')?.any { it.trim() == "airplane" } == true) "bluetooth,airplane"
+    else "bluetooth"
+
   /** Default startup location: a city name (e.g. `London`), `lat,lng`, or `none`. */
   public const val PROPERTY_LOCATION: String = "composeai.simulator.location"
   public const val PROPERTY_LAUNCHER: String = "composeai.simulator.launcher"

@@ -766,7 +766,9 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
         try {
           DataLayer.start(app);
         } catch (LinkageError e) {
-          // The app has no play-services-wearable / play-services-base.
+          // The app has no play-services-wearable / play-services-base: the device is paired all
+          // the same, and its network (a watch's Bluetooth through its phone) still is.
+          NetworkBeacon.start(app);
         }
       } else if ((app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
           == Configuration.UI_MODE_TYPE_WATCH) {

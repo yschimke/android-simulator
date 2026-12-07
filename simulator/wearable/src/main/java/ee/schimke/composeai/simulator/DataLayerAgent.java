@@ -64,12 +64,16 @@ final class DataLayerAgent {
                       ? new JSONArray()
                       : c.getJSONArray("capabilities"))
                   .put("nearby", c.optBoolean("nearby", true))
+                  .put("internet", c.optBoolean("internet", true))
                   .put("reply", false);
           node.inject(hello);
           break;
         }
       case "disconnect":
         node.inject(frame("bye", peer(c)));
+        break;
+      case "network":
+        node.inject(frame("network", peer(c)).put("internet", c.getBoolean("internet")));
         break;
       case "capabilities":
         node.inject(

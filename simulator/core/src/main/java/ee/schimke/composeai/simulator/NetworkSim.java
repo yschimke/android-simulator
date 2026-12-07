@@ -117,6 +117,9 @@ public final class NetworkSim {
   private long latencyMs;
   private long kbps;
   private List<String> blocked = Collections.emptyList();
+
+  /** The home network's own names: a name or {@code *.suffix} to its address, or null. */
+  private Map<String, String> lanHosts = new LinkedHashMap<>();
   private boolean dataSaver;
   private boolean dozeRestricted;
 
@@ -159,6 +162,109 @@ public final class NetworkSim {
       } catch (JSONException e) {
         throw new IllegalStateException("invalid launch state 'network': " + e.getMessage(), e);
       }
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The phone a watch's Bluetooth goes through
+
+  /** Each connected Data Layer peer's own network: whether it reaches the internet. */
+  private static final Map<String, Boolean> peerInternet = new LinkedHashMap<>();
+
+  private static final List<Runnable> listeners =
+      new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  /**
+   * Runs [listener] after each change of this device's networks (on the main thread), so the Data
+   * Layer can tell a watch its phone went offline.
+   */
+  public static void addListener(Runnable listener) {
+    listeners.add(listener);
+  }
+
+  public static void removeListener(Runnable listener) {
+    listeners.remove(listener);
+  }
+
+  /** Whether this device's default network reaches the internet, as its peers hear it. */
+  public static boolean sharesInternet() {
+    NetworkSim sim = instance;
+    // A watch on Bluetooth borrows its phone's link; it has none of its own to share.
+    return sim == null || (sim.model.internet() && sim.model.mode != Mode.BLUETOOTH);
+  }
+
+  /**
+   * A Data Layer peer [node] connected, or its network changed: [internet] is whether its own
+   * network reaches the internet; null when it left. A watch's {@code bluetooth} network is up while
+   * a peer is connected, and reaches the internet while one of them does. Call on the main thread.
+   */
+  public static void peerNetwork(String node, Boolean internet) {
+    synchronized (peerInternet) {
+      if (internet == null) peerInternet.remove(node);
+      else peerInternet.put(node, internet);
+    }
+    NetworkSim sim = instance;
+    if (sim == null) return;
+    boolean connectedBefore = sim.model.phoneConnected;
+    boolean internetBefore = sim.model.phoneInternet;
+    sim.readPeers();
+    if (sim.model.mode != Mode.BLUETOOTH) return;
+    if (connectedBefore != sim.model.phoneConnected || internetBefore != sim.model.phoneInternet) {
+      sim.apply(true);
+    }
+  }
+
+  private static void runListeners() {
+    for (Runnable listener : listeners) {
+      try {
+        listener.run();
+      } catch (RuntimeException e) {
+        System.err.println("network: a listener failed: " + e);
+      }
+    }
+  }
+
+  /**
+   * The Bluetooth radio went [on] or off: a watch's {@code bluetooth} network goes with it, and a
+   * phone's peers hear that their Bluetooth link to it did.
+   */
+  void bluetoothRadioChanged(boolean on) {
+    if (model.mode != Mode.BLUETOOTH) {
+      runListeners();
+      return;
+    }
+    if (model.bluetoothRadio != on) apply(true);
+  }
+
+  /** Whether this device's Bluetooth radio is on, as its peers hear it: their link to it. */
+  public static boolean sharesBluetooth() {
+    NetworkSim sim = instance;
+    return sim == null || sim.bluetooth == null || sim.bluetooth.isOn();
+  }
+
+  /**
+   * A peer's {@code hello} or {@code network} [frame]: its {@code internet}, and whether its
+   * Bluetooth radio is on ({@code bluetooth}), without which no watch reaches it over Bluetooth.
+   * Call on the main thread.
+   */
+  public static void peerFrame(String node, JSONObject frame) {
+    boolean internet = frame.optBoolean("internet", true);
+    peerNetwork(node, frame.optBoolean("bluetooth", true) ? internet : null);
+  }
+
+  /** The hub went away: no peer is connected any more. Call on the main thread. */
+  static void forgetPeers() {
+    List<String> nodes;
+    synchronized (peerInternet) {
+      nodes = new java.util.ArrayList<>(peerInternet.keySet());
+    }
+    for (String node : nodes) peerNetwork(node, null);
+  }
+
+  private void readPeers() {
+    synchronized (peerInternet) {
+      model.phoneConnected = !peerInternet.isEmpty();
+      model.phoneInternet = peerInternet.containsValue(Boolean.TRUE);
     }
   }
 
@@ -215,6 +321,18 @@ public final class NetworkSim {
       blocked = list;
     }
     if (c.has("dataSaver")) setDataSaver(c.getBoolean("dataSaver"));
+    if (c.has("lanHosts")) {
+      Map<String, String> hosts = new LinkedHashMap<>();
+      if (!c.isNull("lanHosts")) {
+        JSONObject names = c.getJSONObject("lanHosts");
+        java.util.Iterator<String> keys = names.keys();
+        while (keys.hasNext()) {
+          String name = keys.next();
+          hosts.put(name, names.isNull(name) ? null : names.getString(name));
+        }
+      }
+      lanHosts = hosts;
+    }
     try {
       ee.schimke.composeai.simulator.inspect.HttpReplay.applyCommand(c);
     } catch (java.io.IOException e) {
@@ -312,6 +430,8 @@ public final class NetworkSim {
    * [notify], else on the next cycle).
    */
   void apply(boolean notify) {
+    readPeers();
+    model.bluetoothRadio = bluetooth == null || bluetooth.isOn();
     SimNetwork oldDefault = defaultNetwork();
     List<SimNetwork> next = new ArrayList<>();
     for (Transport transport : model.networks()) {
@@ -331,6 +451,7 @@ public final class NetworkSim {
     }
 
     NetworkGate.configure(model.internet() && !dozeRestricted, latencyMs, kbps, blocked);
+    NetworkGate.configureLan(model.onLan(), lanHosts);
     telephony();
     wifi.refresh();
     if (oldDefault != newDefault) {
@@ -342,6 +463,7 @@ public final class NetworkSim {
       app.sendBroadcast(change);
     }
     if (notify) sync();
+    runListeners();
   }
 
   /** Restricts or restores app network access when Doze mode enters or leaves a maintenance window. */
@@ -372,6 +494,9 @@ public final class NetworkSim {
         break;
       case ETHERNET:
         shadow.addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET);
+        break;
+      case BLUETOOTH:
+        shadow.addTransportType(NetworkCapabilities.TRANSPORT_BLUETOOTH);
         break;
       case VPN:
         // A VPN's capabilities carry its underlying network's transport too.
@@ -446,6 +571,8 @@ public final class NetworkSim {
         return "ETHERNET";
       case ConnectivityManager.TYPE_VPN:
         return "VPN";
+      case ConnectivityManager.TYPE_BLUETOOTH:
+        return "BLUETOOTH";
       default:
         return "WIFI";
     }
@@ -503,6 +630,11 @@ public final class NetworkSim {
         down = 1_000_000;
         up = 1_000_000;
         break;
+      case BLUETOOTH:
+        // A watch's proxy over Bluetooth LE to its phone: well under a megabit.
+        down = 700;
+        up = 300;
+        break;
       default:
         down = 60_000;
         up = 30_000;
@@ -524,6 +656,8 @@ public final class NetworkSim {
         return ConnectivityManager.TYPE_ETHERNET;
       case VPN:
         return ConnectivityManager.TYPE_VPN;
+      case BLUETOOTH:
+        return ConnectivityManager.TYPE_BLUETOOTH;
       default:
         return ConnectivityManager.TYPE_WIFI;
     }
@@ -562,11 +696,18 @@ public final class NetworkSim {
         address = "10.8.0.2";
         prefix = 24;
         break;
+      case BLUETOOTH:
+        link.setInterfaceName("bt-pan");
+        address = "192.168.44.2";
+        prefix = 24;
+        break;
       default:
         link.setInterfaceName("wlan0");
         address = "192.168.1.23";
         prefix = 24;
     }
+    // The home network's router answers its DNS, its own names included; elsewhere a public one.
+    String dns = t == Transport.WIFI ? "192.168.1.1" : t == Transport.ETHERNET ? "192.168.0.1" : "8.8.8.8";
     try {
       InetAddress ip = InetAddress.getByName(address);
       // LinkAddress(InetAddress, int) is hidden; the framework's own code is here.
@@ -577,7 +718,7 @@ public final class NetworkSim {
       LinkProperties.class
           .getMethod("addLinkAddress", android.net.LinkAddress.class)
           .invoke(link, linkAddress);
-      link.setDnsServers(Arrays.asList(InetAddress.getByName("8.8.8.8")));
+      link.setDnsServers(Arrays.asList(InetAddress.getByName(dns)));
     } catch (ReflectiveOperationException | java.net.UnknownHostException | RuntimeException e) {
       // The interface name alone.
     }
@@ -813,6 +954,7 @@ public final class NetworkSim {
         .put("bluetooth", bluetooth == null ? null : bluetooth.isOn())
         .put("connected", def != null)
         .put("internet", model.internet())
+        .put("lan", model.onLan())
         .put("default", def == null ? null : def.transport.name().toLowerCase(Locale.ROOT))
         .put("metered", isActiveNetworkMetered())
         .put("cellular", cellular)

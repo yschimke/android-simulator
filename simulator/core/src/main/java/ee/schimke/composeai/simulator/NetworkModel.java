@@ -27,7 +27,13 @@ public final class NetworkModel {
     /** A VPN over Wi-Fi: the VPN is the default network, Wi-Fi beneath it. */
     VPN,
     /** Wi-Fi behind a captive portal: connected, never validated, no internet. */
-    CAPTIVE;
+    CAPTIVE,
+    /**
+     * A watch's Bluetooth link to its phone, the phone proxying its traffic: up while the phone is
+     * connected, with internet only while the phone has it, and never the home network's names,
+     * which the watch's own DNS does not resolve.
+     */
+    BLUETOOTH;
 
     String id() {
       return name().toLowerCase(Locale.ROOT);
@@ -45,13 +51,15 @@ public final class NetworkModel {
         if (id.equalsIgnoreCase("mobile") || id.equalsIgnoreCase("data")) return CELLULAR;
         if (id.equalsIgnoreCase("none")) return OFFLINE;
         throw new IllegalArgumentException(
-            "network mode is offline, wifi, cellular, ethernet, vpn or captive, not " + id);
+            "network mode is offline, wifi, cellular, ethernet, vpn, captive or bluetooth, not "
+                + id);
       }
     }
   }
 
   /** One network's transport, in the order a device ranks them for the default. */
   enum Transport {
+    BLUETOOTH,
     CELLULAR,
     WIFI,
     ETHERNET,
@@ -72,6 +80,15 @@ public final class NetworkModel {
   Boolean metered;
 
   private boolean wifiBeforeAirplane = true;
+
+  /** Whether a phone is connected over the Data Layer: the far end of {@link Mode#BLUETOOTH}. */
+  boolean phoneConnected;
+
+  /** Whether that phone's own default network reaches the internet. */
+  boolean phoneInternet;
+
+  /** Whether this device's Bluetooth radio is on: {@link Mode#BLUETOOTH} rides it. */
+  boolean bluetoothRadio = true;
 
   /** Switches to [mode]; Wi-Fi associates when the mode is over Wi-Fi, and drops otherwise. */
   void mode(Mode mode) {
@@ -113,6 +130,9 @@ public final class NetworkModel {
       case ETHERNET:
         up.add(Transport.ETHERNET);
         break;
+      case BLUETOOTH:
+        if (!airplane && bluetoothRadio && phoneConnected) up.add(Transport.BLUETOOTH);
+        break;
       case OFFLINE:
         break;
     }
@@ -126,7 +146,18 @@ public final class NetworkModel {
 
   /** Whether the default network reaches the internet (and so passes validation). */
   boolean internet() {
-    return defaultTransport() != null && mode != Mode.CAPTIVE;
+    if (defaultTransport() == null || mode == Mode.CAPTIVE) return false;
+    return mode != Mode.BLUETOOTH || phoneInternet;
+  }
+
+  /**
+   * Whether the default network is the home network, whose DNS answers its own names ({@code
+   * homeassistant.local}): Wi-Fi (a captive portal's too), Ethernet, or a VPN over Wi-Fi. Cellular
+   * and a watch's Bluetooth proxy are not.
+   */
+  boolean onLan() {
+    Transport t = defaultTransport();
+    return t == Transport.WIFI || t == Transport.ETHERNET || t == Transport.VPN;
   }
 
   /** {@code BluetoothAdapter.STATE_OFF} / {@code STATE_ON}. */

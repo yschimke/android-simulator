@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.simulator.launch.ApkConversionCache
+import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -1051,6 +1052,16 @@ class LaunchCommandTest {
     assertTrue(watchOptions.globalStatusBar)
     assertEquals("com.example.watch/.AnalogFace", watchOptions.watchface)
     assertEquals(listOf(".WeatherTile"), watchOptions.tiles)
+    // The watch reaches the internet over Bluetooth through its phone.
+    assertNull(phoneOptions.network)
+    assertEquals("bluetooth", watchOptions.network)
+  }
+
+  @Test
+  fun `a paired watch is on Bluetooth, in airplane mode when the phone is`() {
+    assertEquals("bluetooth", SimulatorJvm.pairedWatchNetwork(null))
+    assertEquals("bluetooth", SimulatorJvm.pairedWatchNetwork("cellular"))
+    assertEquals("bluetooth,airplane", SimulatorJvm.pairedWatchNetwork("wifi,airplane"))
   }
 
   @Test

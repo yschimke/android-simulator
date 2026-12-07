@@ -31,6 +31,7 @@ final class DataLayerFrames {
       case "hello":
       case "bye":
       case "capabilities":
+      case "network":
         return true;
       default:
         return framePackage.equals(ownPackage);

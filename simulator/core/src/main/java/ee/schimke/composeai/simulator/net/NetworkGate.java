@@ -57,6 +57,15 @@ public final class NetworkGate {
   private static volatile long latencyMs;
   private static volatile long kbps;
   private static volatile List<String> blocked = Collections.emptyList();
+  private static volatile boolean lan = true;
+  private static volatile Map<String, String> lanHosts = Collections.emptyMap();
+
+  /**
+   * The suffixes of names only the home network's own DNS (or mDNS) answers: {@code .local}
+   * (mDNS, RFC 6762), {@code .home.arpa} (RFC 8375), and the {@code .lan} and {@code .internal}
+   * that home routers hand out.
+   */
+  static final List<String> LAN_SUFFIXES = List.of(".local", ".home.arpa", ".lan", ".internal");
 
   private static boolean installed;
   private static final List<String> seams = new ArrayList<>();
@@ -115,9 +124,60 @@ public final class NetworkGate {
     return state();
   }
 
+  private static final List<Runnable> lanLost = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  /**
+   * Runs [listener] when the device leaves its home network: for connections this gate does not
+   * see the destination of (the sandbox's proxy relay, whose tunnels end on its own loopback).
+   */
+  public static void onLanLost(Runnable listener) {
+    lanLost.add(listener);
+  }
+
+  /** Whether [host] is a home network name: one {@code lanHosts} names, or a home suffix. */
+  public static boolean isHomeName(String host) {
+    return host != null && isLanName(host.toLowerCase(Locale.ROOT));
+  }
+
+  /**
+   * Whether the device is on the home network ([onLan]: Wi-Fi, Ethernet, a VPN over Wi-Fi), and
+   * the names only that network resolves ([hosts]: a name, or {@code *.suffix}, to the address its
+   * DNS answers, or to null for the host's own resolver to answer). Off it (cellular, or a watch's
+   * Bluetooth proxied through its phone), those names and every {@link #LAN_SUFFIXES} name fail to
+   * resolve as on a device: {@code UnknownHostException: Unable to resolve host "…": No address
+   * associated with hostname}. Addresses are still reachable: only the name does not resolve.
+   */
+  public static synchronized Map<String, Object> configureLan(
+      boolean onLan, Map<String, String> hosts) {
+    boolean leaving = lan && !onLan;
+    lan = onLan;
+    Map<String, String> next = new LinkedHashMap<>();
+    for (Map.Entry<String, String> e : hosts.entrySet()) {
+      next.put(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
+    }
+    lanHosts = Collections.unmodifiableMap(next);
+    Resolver.clearCache();
+    if (leaving) {
+      List<GatedSocketImpl> sockets;
+      synchronized (open) {
+        sockets = new ArrayList<>(open);
+      }
+      for (GatedSocketImpl socket : sockets) {
+        if (refusal(socket.host(), socket.remote()) != null) {
+          socket.cut();
+          cut.incrementAndGet();
+        }
+      }
+      for (Runnable listener : lanLost) listener.run();
+    }
+    return state();
+  }
+
   public static Map<String, Object> state() {
     Map<String, Object> state = new LinkedHashMap<>();
     state.put("internet", internet);
+    state.put("lan", lan);
+    state.put("lanHosts", new LinkedHashMap<>(lanHosts));
     state.put("latencyMs", latencyMs);
     state.put("kbps", kbps);
     state.put("blocked", new ArrayList<>(blocked));
@@ -178,6 +238,7 @@ public final class NetworkGate {
     if (host == null) return !internet;
     String name = host.toLowerCase(Locale.ROOT);
     if (isBlocked(name)) return true;
+    if (isLanName(name)) return !lan;
     if (internet) return false;
     return !isLocalName(name) && !isEmulatorHostAlias(name);
   }
@@ -195,6 +256,62 @@ public final class NetworkGate {
     return false;
   }
 
+  /**
+   * Whether [host] is a name only the home network resolves: a configured LAN host (or one under a
+   * configured {@code *.suffix}), or a {@link #LAN_SUFFIXES} name.
+   */
+  static boolean isLanName(String host) {
+    if (host == null || isLiteral(host)) return false;
+    String name = host.toLowerCase(Locale.ROOT);
+    if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
+    if (lanAddressRule(name) != null) return true;
+    for (String suffix : LAN_SUFFIXES) {
+      if (name.endsWith(suffix)) return true;
+    }
+    return false;
+  }
+
+  /** The configured LAN host rule [name] matches, or null. */
+  private static String lanAddressRule(String name) {
+    Map<String, String> hosts = lanHosts;
+    if (hosts.containsKey(name)) return name;
+    for (String rule : hosts.keySet()) {
+      if (rule.startsWith("*.")
+          && (name.endsWith(rule.substring(1)) || name.equals(rule.substring(2)))) {
+        return rule;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The address the home network's DNS answers for [host], when it is a configured LAN host with
+   * one and the device is on the home network; else null (the host's resolver answers).
+   */
+  static InetAddress lanAddress(String host) throws UnknownHostException {
+    if (host == null || !lan) return null;
+    String name = host.toLowerCase(Locale.ROOT);
+    if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
+    String rule = lanAddressRule(name);
+    String address = rule == null ? null : lanHosts.get(rule);
+    if (address == null) return null;
+    InetAddress literal = InetAddress.getByName(address);
+    return InetAddress.getByAddress(host, literal.getAddress());
+  }
+
+  /**
+   * The address literal a home name [host] maps to on the home network ({@code lanHosts}), or null:
+   * for the sandbox's proxy relay, which names the address to the host's proxy in its place.
+   */
+  public static String lanTarget(String host) {
+    try {
+      InetAddress address = lanAddress(host);
+      return address == null ? null : address.getHostAddress();
+    } catch (UnknownHostException e) {
+      return null;
+    }
+  }
+
   private static boolean isLocalName(String host) {
     return host.equals("localhost") || host.endsWith(".localhost");
   }
@@ -207,6 +324,7 @@ public final class NetworkGate {
   static IOException refusal(String host, InetSocketAddress address) {
     boolean literal = host == null || isLiteral(host);
     if (!literal && isBlocked(host)) return unknownHost(host);
+    if (!literal && isLanName(host) && !lan) return unknownHost(host);
     InetAddress ip = address == null ? null : address.getAddress();
     if (ip != null && isBlocked(ip.getHostAddress())) return unreachable(ip, address.getPort());
     if (internet) return null;
@@ -288,6 +406,7 @@ public final class NetworkGate {
     public List<java.net.Proxy> select(URI uri) {
       if (delegate == null
           || unreachable(uri.getHost())
+          || (isLanName(uri.getHost()) && !hostAliasViaProxy)
           || (isEmulatorHostAlias(uri.getHost()) && !hostAliasViaProxy)) {
         return Collections.singletonList(java.net.Proxy.NO_PROXY);
       }
@@ -324,9 +443,14 @@ public final class NetworkGate {
                 type.getClassLoader(),
                 new Class<?>[] {type},
                 (proxy, method, args) -> {
-                  if (method.equals(lookupByName) && unreachable((String) args[0])) {
-                    countRefusal();
-                    throw unknownHost((String) args[0]);
+                  if (method.equals(lookupByName)) {
+                    String host = (String) args[0];
+                    if (unreachable(host)) {
+                      countRefusal();
+                      throw unknownHost(host);
+                    }
+                    InetAddress mapped = lanAddress(host);
+                    if (mapped != null) return java.util.stream.Stream.of(mapped);
                   }
                   try {
                     return method.invoke(builtin, args);

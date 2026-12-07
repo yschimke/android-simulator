@@ -2012,7 +2012,7 @@ class SimulatorMcp(
             "path":{"type":"string"},"to":{"type":"string"},"from":{"type":"string"},"recursive":{"type":"boolean"},
             "values":{"type":["object","array"]},"filters":{"type":"object"},"default":{"type":"string"},"regex":{"type":"string"},"tail":{"type":"integer"},
             "wifi":{"type":"boolean"},"airplane":{"type":"boolean"},"data":{"type":["boolean","string"],"description":"network: mobile data on/off; dataLayer: payload bytes, base64"},
-            "mode":{"type":"string","anyOf":[{"enum":["wifi","cellular","ethernet","vpn","captive","offline","gesture","buttons","none"]},{"type":"string"}],"description":"network: wifi|cellular|ethernet|vpn|captive|offline; navigationBar: gesture|buttons|none; a plugin's own modes"},"metered":{"type":["boolean","null"]},
+            "mode":{"type":"string","anyOf":[{"enum":["wifi","cellular","ethernet","vpn","captive","bluetooth","offline","gesture","buttons","none"]},{"type":"string"}],"description":"network: wifi|cellular|ethernet|vpn|captive|bluetooth|offline; navigationBar: gesture|buttons|none; a plugin's own modes"},"metered":{"type":["boolean","null"]},
             "cellular":{"type":"string","enum":["5g","lte","3g","2g"]},"downKbps":{"type":"integer"},"upKbps":{"type":"integer"},
             "latencyMs":{"type":"integer"},"kbps":{"type":"integer"},"block":{"type":"array","items":{"type":"string"}},"dataSaver":{"type":"boolean"},
             "networks":{"type":"array","items":{"type":"object"}},"ssid":{"type":"string"},"bssid":{"type":"string"},"rssi":{"type":"integer"},

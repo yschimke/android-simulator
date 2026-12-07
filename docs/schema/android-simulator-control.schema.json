@@ -582,7 +582,7 @@
       },
       "network": {
         "description": "the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state",
-        "x-arguments": "`mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `dataSaver`?",
+        "x-arguments": "`mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `bluetooth` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `lanHosts`? (name → address), `dataSaver`?",
         "properties": {
           "mode": {
             "enum": [
@@ -591,6 +591,7 @@
               "ethernet",
               "vpn",
               "captive",
+              "bluetooth",
               "offline"
             ]
           },
@@ -607,6 +608,9 @@
           "kbps": {},
           "block": {
             "description": "hosts"
+          },
+          "lanHosts": {
+            "description": "name → address"
           },
           "dataSaver": {}
         }

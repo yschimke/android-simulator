@@ -3654,7 +3654,7 @@ class AndroidSimulatorCommand(
      * control channel's `network` command switches between at run time.
      */
     val NETWORK_MODES =
-      listOf("wifi", "cellular", "ethernet", "vpn", "captive", "offline", "airplane")
+      listOf("wifi", "cellular", "ethernet", "vpn", "captive", "bluetooth", "offline", "airplane")
 
     /**
      * The display's size in pixels and its density, from Robolectric qualifiers
@@ -3908,6 +3908,9 @@ class AndroidSimulatorCommand(
       }
       if (watch && own.watchface != null) {
         own = own.copy(launcher = true, noLaunch = true)
+      }
+      if (watch && topology.any { !LaunchTopology.isWatch(it.device) }) {
+        own = own.copy(network = SimulatorJvm.pairedWatchNetwork(own.network))
       }
       // A paired watch puts its app's complication sources and Wear Widgets on its face and in
       // its carousel, as a watch launched alone does.

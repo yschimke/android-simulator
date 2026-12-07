@@ -886,7 +886,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `query` | `uri`, `projection`?, `selection`?, `args`?, `sort`?, `limit`? | a content provider query |
 | `content` | `op` (`query` / `insert` / `update` / `delete`), `uri`, `values`?, as `query` | provider reads and writes; `values` is `{"col":value}` or `{"col":{"type":"long","value":1}}` |
 | `settings` | `op` (`get` / `put` / `delete`), `namespace` (`system` / `secure` / `global`), `key`, `value`? | `Settings.*`; a put the system acts on is applied (below) |
-| `network` | `mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `dataSaver`? | the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state |
+| `network` | `mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `bluetooth` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `lanHosts`? (name → address), `dataSaver`? | the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state |
 | `wifi` | `op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`? | access points in range, the one associated with, and the app's peer-to-peer requests |
 | `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `rfcomm` / `rfcommClose` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `uuids`? / `rfcomm`?, `socket`?, `battery`? / `level`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each, classic audio devices (headphones) connecting over A2DP and HFP, and RFCOMM sockets to them ([below](#network-wi-fi-and-bluetooth)) |
 | `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
@@ -2029,7 +2029,7 @@ string[] int[]`).
 ### Network, Wi-Fi and Bluetooth
 
 The device's radios and what it is connected through, as an app sees them and as its traffic meets
-them. `launch --network wifi|cellular|ethernet|vpn|captive|offline` (with `,airplane`, or
+them. `launch --network wifi|cellular|ethernet|vpn|captive|bluetooth|offline` (with `,airplane`, or
 `airplane` alone) starts in a mode; `network` changes it at run time.
 
 **Networks.** `ConnectivityManager` answers from the simulator's networks, each with consistent
@@ -2043,6 +2043,7 @@ transports, capabilities, link properties (`wlan0`, `rmnet_data0`, `eth0`, `tun0
 | `ethernet` | Ethernet, unmetered | stays in airplane mode |
 | `vpn` | a VPN (`TRANSPORT_VPN` and Wi-Fi, no `NOT_VPN`) over a Wi-Fi network | a `NOT_VPN` request (the default `NetworkRequest`) sees the Wi-Fi network |
 | `captive` | Wi-Fi behind a captive portal: `CAPTIVE_PORTAL`, never `VALIDATED`; no internet | |
+| `bluetooth` | a watch's Bluetooth link to its phone, which proxies its traffic: `TRANSPORT_BLUETOOTH`, unmetered, about 700 / 300 kbps, `bt-pan` | a paired watch's default. Up only while a phone is connected over the Data Layer, and `VALIDATED` with internet only while the phone's own network has it: a phone offline, captive or in airplane mode leaves the watch connected with nothing reachable, and the phone leaving takes the network away (`onLost`). Off the home network: its names do not resolve ([below](#home-network-names)). Gone in airplane mode |
 | `offline` | none: `getActiveNetwork()` and `getActiveNetworkInfo()` are null | |
 
 `metered` overrides metering (a metered hotspot, an unmetered plan); `downKbps` / `upKbps` override
@@ -2056,6 +2057,14 @@ and `onBlockedStatusChanged`; one that changes is `onCapabilitiesChanged`; one t
 `CONNECTIVITY_ACTION` is sent when the default network changes, and `isActiveNetworkMetered`,
 `getNetworkCapabilities` and `NetworkInfo` agree with the callbacks. `dataSaver` sets
 `getRestrictBackgroundStatus` and sends `ACTION_RESTRICT_BACKGROUND_CHANGED`.
+
+**A paired watch** is on `bluetooth`: `--network` names the phone's network (airplane mode is
+both devices'), and the watch reaches the internet only through it, so `--network offline`, or a
+`network` command taking the phone offline at run time, cuts the watch off too. Each device tells
+the other over the Data Layer when its network gains or loses the internet (the hub's frames, not
+seen by apps); the agent playing the phone (`--data-layer agent`) says so with `connect`'s
+`internet` (default true) and `{"cmd":"dataLayer","action":"network","internet":false}`. A watch
+with Wi-Fi of its own is `devices: { watch: { network: { mode: wifi } } }` in a state file.
 
 **Radios.** `wifi`, `data` and `airplane` are the device's switches, and `airplane_mode_on`,
 `wifi_on`, `mobile_data` and `bluetooth_on` in `Settings.Global` follow them (a `settings put` of
@@ -2077,6 +2086,32 @@ still fails on the name; the JVM's `InetAddress` resolver, wrapped; and a `Socke
 the platform's sockets. Clients on `java.net.Socket` — OkHttp, `HttpURLConnection`, Ktor's OkHttp
 and Android engines — are covered; NIO channels (Ktor CIO, `java.net.http.HttpClient`) and SOCKS
 proxies see only the resolver. The reply's `traffic` counts what was `refused` and `cut`.
+
+#### Home network names
+
+A name only the home network answers resolves only on it, as on a device: `homeassistant.local`
+(mDNS), a router's `nas.lan`, a `*.home.arpa` or `*.internal` name, and any name the `network`
+command's `lanHosts` names. On Wi-Fi (a captive portal's too), Ethernet or a VPN over Wi-Fi the
+device is on the home network (`lan` in the reply); on `cellular`, and on a watch's `bluetooth`
+(its phone proxies the traffic but not the phone's DNS), it is not, and such a name fails with
+`UnknownHostException: Unable to resolve host "…": No address associated with hostname`, before any
+socket opens. Its address still connects: only the name is lost, as a Wear OS app talking to
+`http://homeassistant.local:8123` over Bluetooth finds (an app can ask the phone to resolve it over
+the Data Layer, and connect to the address it answers). Leaving the home network cuts connections
+open to such a name.
+
+`lanHosts` maps a name (or `*.suffix`) to the address the home network's DNS answers, so a test
+can serve one from this machine; `null` leaves the name to the host's own resolver. The home
+network's DNS server is its router (`192.168.1.1` on Wi-Fi, `192.168.0.1` on Ethernet) in the link
+properties, and `8.8.8.8` elsewhere. Set it for both devices of a pair, the watch off the home
+network:
+
+```yaml
+network: { lanHosts: { homeassistant.local: 10.0.2.2 } }   # Home Assistant on this machine's 8123
+devices:
+  watch:
+    network: { mode: bluetooth }
+```
 
 #### Inspecting traffic
 
@@ -4886,9 +4921,10 @@ on either side is also a `datalayer` event of kind `channel` (`state` `opened`, 
 
 | `action` | Arguments | The peer… |
 | --- | --- | --- |
-| `connect` | `node?` (its id; `phone-agent` / `watch-agent`), `name?`, `package?`, `capabilities?`, `nearby?` | joins: `getConnectedNodes`, capability listeners, then receives the app's data items |
+| `connect` | `node?` (its id; `phone-agent` / `watch-agent`), `name?`, `package?`, `capabilities?`, `nearby?`, `internet?` (its own network's, default true) | joins: `getConnectedNodes`, capability listeners, then receives the app's data items |
 | `disconnect` | `node?` | leaves |
 | `capabilities` | `node?`, `capabilities` | changes its capabilities |
+| `network` | `node?`, `internet` | its own network gains or loses the internet: a watch on `bluetooth` follows it |
 | `put` / `delete` | `node?`, `path`, a payload, `assets?` | writes or deletes a data item, delivered to listeners and services |
 | `message` / `request` | `node?`, `path`, a payload | sends a message, or a request the app answers (a `send` event of type `response`) |
 | `reply` | `requestId`, a payload or `error`; `result` for a remote activity; `responseUrl` for OAuth | answers the app's request |

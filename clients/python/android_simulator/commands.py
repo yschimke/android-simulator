@@ -1008,6 +1008,7 @@ class Commands:
         latency_ms: Any = None,
         kbps: Any = None,
         block: Any = None,
+        lan_hosts: Any = None,
         data_saver: Any = None,
         device: str | None = None,
         timeout: float = 120,
@@ -1015,9 +1016,10 @@ class Commands:
         **args: Any,
     ) -> Any:
         """`network`: the networks, radios and the app's real traffic (below); returns the state
-          mode: wifi / cellular / ethernet / vpn / captive / offline
+          mode: wifi / cellular / ethernet / vpn / captive / bluetooth / offline
           cellular: `5g` / `lte` / `3g` / `2g`
           block: hosts
+          lan_hosts: name → address
         """
         return self._send(
             "network",
@@ -1033,6 +1035,7 @@ class Commands:
                 "latencyMs": latency_ms,
                 "kbps": kbps,
                 "block": block,
+                "lanHosts": lan_hosts,
                 "dataSaver": data_saver,
             },
             device,

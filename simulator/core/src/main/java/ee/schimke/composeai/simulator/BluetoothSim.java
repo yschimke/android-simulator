@@ -246,6 +246,9 @@ public final class BluetoothSim {
         rfcomm.disconnected(p.device);
       }
     }
+    // A watch on Bluetooth reaches its phone, and the internet through it, only on the radio.
+    NetworkSim sim = NetworkSim.peek();
+    if (sim != null) sim.bluetoothRadioChanged(on);
   }
 
   private void stateChanged(int from, int to) {

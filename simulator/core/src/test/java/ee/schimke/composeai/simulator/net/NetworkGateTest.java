@@ -16,7 +16,9 @@ import java.net.Socket;
 import java.net.UnknownHostException;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
@@ -31,6 +33,65 @@ public class NetworkGateTest {
   @After
   public void online() {
     NetworkGate.configure(true, 0, 0, Collections.emptyList());
+    NetworkGate.configureLan(true, Collections.emptyMap());
+  }
+
+  @Test
+  public void homeNetworkNamesAreUnreachableOffTheHomeNetwork() throws IOException {
+    NetworkGate.configureLan(
+        true, Map.of("homeassistant.local", "10.0.2.2", "*.home.example", "192.168.1.40"));
+    assertTrue(NetworkGate.isLanName("homeassistant.local"));
+    assertTrue(NetworkGate.isLanName("nas.home.example"));
+    assertTrue(NetworkGate.isLanName("printer.lan"));
+    assertTrue(NetworkGate.isLanName("router.home.arpa"));
+    assertTrue(!NetworkGate.isLanName("example.com"));
+    assertTrue(!NetworkGate.isLanName("192.168.1.40"));
+    assertTrue(!NetworkGate.unreachable("homeassistant.local"));
+    assertEquals("10.0.2.2", NetworkGate.lanAddress("homeassistant.local").getHostAddress());
+    assertEquals("homeassistant.local", NetworkGate.lanAddress("homeassistant.local").getHostName());
+    assertEquals("192.168.1.40", NetworkGate.lanAddress("nas.home.example").getHostAddress());
+    assertNull(NetworkGate.lanAddress("printer.lan"));
+
+    // A watch on Bluetooth, or a phone on cellular: the names are gone, the addresses are not.
+    NetworkGate.configureLan(false, Map.of("homeassistant.local", "10.0.2.2"));
+    assertTrue(NetworkGate.unreachable("homeassistant.local"));
+    assertTrue(NetworkGate.unreachable("printer.lan"));
+    assertTrue(!NetworkGate.unreachable("example.com"));
+    assertNull(NetworkGate.lanAddress("homeassistant.local"));
+    InetSocketAddress ha =
+        new InetSocketAddress(InetAddress.getByAddress(new byte[] {10, 0, 2, 2}), 8123);
+    IOException byName = NetworkGate.refusal("homeassistant.local", ha);
+    assertTrue(byName instanceof UnknownHostException);
+    assertEquals(
+        "Unable to resolve host \"homeassistant.local\": No address associated with hostname",
+        byName.getMessage());
+    assertNull(NetworkGate.refusal("10.0.2.2", ha));
+  }
+
+  @Test
+  public void theResolverAnswersHomeNamesOnlyOnTheHomeNetwork() throws Exception {
+    // The resolver seam needs Java 18+.
+    Assume.assumeTrue(NetworkGate.install().contains("resolver"));
+    NetworkGate.configureLan(true, Map.of("homeassistant.local", "10.0.2.2"));
+    InetAddress ha = InetAddress.getByName("homeassistant.local");
+    assertEquals("10.0.2.2", ha.getHostAddress());
+    assertEquals("homeassistant.local", ha.getHostName());
+    NetworkGate.configureLan(false, Map.of("homeassistant.local", "10.0.2.2"));
+    try {
+      InetAddress.getByName("homeassistant.local");
+      fail("resolved off the home network");
+    } catch (UnknownHostException e) {
+      assertTrue(e.getMessage(), e.getMessage().contains("No address associated with hostname"));
+    }
+    try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      Thread echo = echo(server);
+      NetworkGate.configureLan(true, Map.of("echo.local", "127.0.0.1"));
+      try (Socket socket = new Socket("echo.local", server.getLocalPort())) {
+        socket.getOutputStream().write(7);
+        assertEquals(7, socket.getInputStream().read());
+      }
+      echo.join(5_000);
+    }
   }
 
   @Test

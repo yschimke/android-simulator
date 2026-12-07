@@ -166,7 +166,8 @@ data class SimulatorAppConfig(
     val ACCESS_LEVELS = listOf(ACCESS_OPERATOR, ACCESS_SIGNED_IN)
 
     /** `android-simulator --network`, without `airplane` (a person can turn that on). */
-    val NETWORK_MODES = listOf("offline", "wifi", "cellular", "ethernet", "vpn", "captive")
+    val NETWORK_MODES =
+      listOf("offline", "wifi", "cellular", "ethernet", "vpn", "captive", "bluetooth")
 
     const val MAX_SESSION_MINUTES = 120
 
