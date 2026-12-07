@@ -115,6 +115,34 @@ class SimulatorAppRegistryTest {
   }
 
   @Test
+  fun `a Watch Face Format face has no code and is still an APK`() {
+    fun face(name: String, extra: String, watchfaceXml: Boolean): File {
+      val out = java.io.ByteArrayOutputStream()
+      java.util.zip.ZipOutputStream(out).use { zip ->
+        zip.putNextEntry(java.util.zip.ZipEntry("AndroidManifest.xml"))
+        zip.write(SimulatorFixtures.binaryManifest("com.example.face", extra))
+        zip.closeEntry()
+        if (watchfaceXml) {
+          zip.putNextEntry(java.util.zip.ZipEntry("res/raw/watchface.xml"))
+          zip.write("<WatchFace/>".toByteArray())
+          zip.closeEntry()
+        }
+      }
+      return File(dir.toFile(), name).apply { writeBytes(out.toByteArray()) }
+    }
+    val byXml = face("xml.apk", "android.hardware.type.watch", watchfaceXml = true)
+    val info = assertNotNull(SimulatorAppRegistry.inspectApk(byXml))
+    assertEquals("com.example.face", info.packageName)
+    assertTrue(info.watch)
+    assertIs<Result.Ok>(registry.installApk("face", SimulatorDevice.WATCH, byXml))
+    val byProperty =
+      face("prop.apk", "com.google.wear.watchface.format.version", watchfaceXml = false)
+    assertEquals("com.example.face", SimulatorAppRegistry.inspectApk(byProperty)?.packageName)
+    val neither = face("none.apk", "android.hardware.type.watch", watchfaceXml = false)
+    assertNull(SimulatorAppRegistry.inspectApk(neither))
+  }
+
+  @Test
   fun `an APK whose manifest inflates past the cap is not an APK`() {
     // A highly compressed manifest would otherwise inflate into sim-web's heap.
     val manifest =
