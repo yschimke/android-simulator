@@ -5,6 +5,7 @@ import java.io.File
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -53,6 +54,40 @@ class SimulatorAppRegistryTest {
     )
     val watchOnly = assertIs<Result.Ok>(registry.removeApk("demo", SimulatorDevice.PHONE))
     assertEquals(listOf("watch"), watchOnly.app.modes)
+  }
+
+  @Test
+  fun `an APK is installed from a file, which it consumes`() {
+    val bytes = SimulatorFixtures.phoneApk()
+    val staged = registry.stagingFile().apply { writeBytes(bytes) }
+    val ok = assertIs<Result.Ok>(registry.installApk("demo", SimulatorDevice.PHONE, staged))
+    val apk = ok.app.apks.single()
+    assertEquals(bytes.size.toLong(), apk.sizeBytes)
+    val installed = assertNotNull(registry.apkFile("demo", SimulatorDevice.PHONE))
+    assertEquals("${apk.sha256}.apk", installed.name)
+    assertTrue(bytes.contentEquals(installed.readBytes()))
+    assertFalse(staged.exists(), "the staged file is moved into place")
+
+    // A refused one is deleted, whatever refused it.
+    for (appId in listOf("demo", "../etc")) {
+      val bad = registry.stagingFile().apply { writeBytes("not a zip".toByteArray()) }
+      assertIs<Result.Invalid>(registry.installApk(appId, SimulatorDevice.PHONE, bad))
+      assertFalse(bad.exists())
+    }
+    val empty = registry.stagingFile()
+    assertIs<Result.Invalid>(registry.installApk("demo", SimulatorDevice.PHONE, empty))
+    assertFalse(empty.exists())
+    assertEquals(emptyList(), File(dir.toFile(), ".staging").list().orEmpty().toList())
+  }
+
+  @Test
+  fun `what a dead process left staged goes when the registry starts`() {
+    val leftover = File(dir.toFile(), ".staging/.upload-1.apk.tmp")
+    leftover.parentFile.mkdirs()
+    leftover.writeBytes(ByteArray(16))
+    SimulatorAppRegistry(dir.toFile(), onLog = {})
+    assertFalse(leftover.exists())
+    assertEquals(emptyList(), registry.list(), "staging is not an app")
   }
 
   @Test

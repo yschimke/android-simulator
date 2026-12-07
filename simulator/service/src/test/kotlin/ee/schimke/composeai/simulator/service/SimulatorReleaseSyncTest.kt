@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.service
 
 import com.sun.net.httpserver.HttpServer
+import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Path
@@ -36,6 +37,9 @@ class SimulatorReleaseSyncTest {
     var down = false
     var onDownload: () -> Unit = {}
 
+    /** An asset (`tag/name`) whose download breaks off after writing part of itself. */
+    var breaksOff: String? = null
+
     fun release(
       tag: String,
       at: Long,
@@ -66,10 +70,16 @@ class SimulatorReleaseSyncTest {
       tag: String,
       asset: String,
       maxBytes: Long,
-    ): ByteArray {
+      target: File,
+    ) {
       downloads += "$tag/$asset"
       onDownload().also { onDownload = {} }
-      return files["$tag/$asset"] ?: throw IOException("no $asset in $tag")
+      val bytes = files["$tag/$asset"] ?: throw IOException("no $asset in $tag")
+      if (breaksOff == "$tag/$asset") {
+        target.writeBytes(bytes.copyOf(bytes.size / 2))
+        throw IOException("connection reset")
+      }
+      target.writeBytes(bytes)
     }
   }
 
@@ -171,7 +181,51 @@ class SimulatorReleaseSyncTest {
     assertContains(outcome.message.orEmpty(), "digest")
     assertContains(outcome.message.orEmpty(), "Wear OS")
     assertEquals(listOf("v1.0.0"), registry.get("demo")!!.versions.map { it.version })
+    assertNoStagedApks()
   }
+
+  @Test
+  fun `an asset whose digest does not match leaves nothing behind`() {
+    configure()
+    host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    host.files["v1.0.0/app-1.0.0.apk"] = phone("swapped")
+
+    val outcome = sync.sync("demo")
+    assertFalse(outcome.ok)
+    assertContains(outcome.message.orEmpty(), "does not match the digest")
+    assertEquals(emptyList(), registry.get("demo")!!.versions)
+    assertNoStagedApks()
+    assertEquals(
+      emptyList(),
+      dir.resolve("demo/apks").toFile().listFiles().orEmpty().map { it.name },
+    )
+  }
+
+  @Test
+  fun `a download that fails part way leaves nothing behind`() {
+    configure(watch = "wear-{version}.apk")
+    host.release(
+      "v1.0.0",
+      100,
+      assets =
+        arrayOf("app-1.0.0.apk" to phone("one"), "wear-1.0.0.apk" to SimulatorFixtures.watchApk()),
+    )
+    // The phone's asset arrives; the watch's breaks off after writing some of itself.
+    host.breaksOff = "v1.0.0/wear-1.0.0.apk"
+
+    val outcome = sync.sync("demo")
+    assertFalse(outcome.ok)
+    assertContains(outcome.message.orEmpty(), "connection reset")
+    assertEquals(listOf("v1.0.0/app-1.0.0.apk", "v1.0.0/wear-1.0.0.apk"), host.downloads.sorted())
+    assertNoStagedApks()
+  }
+
+  /** Every APK fetched on its way in was installed or deleted: none is left staged. */
+  private fun assertNoStagedApks() =
+    assertEquals(
+      emptyList(),
+      dir.resolve(".staging").toFile().listFiles().orEmpty().map { it.name },
+    )
 
   @Test
   fun `a release with one bad asset is not offered with the other`() {
@@ -376,13 +430,21 @@ class SimulatorReleaseSyncTest {
       assertEquals(1767323045000, release.publishedAtEpochMillis)
       assertEquals(sha256(apk), release.assets.first().sha256)
       assertNull(release.assets.last().sha256)
-      assertContentEquals(apk, releases.download("acme/app", "v1.0.0", "app-1.0.0.apk", 1 shl 20))
-      assertFailsWith<IOException> { releases.download("acme/app", "v1.0.0", "app-1.0.0.apk", 8) }
-      assertFailsWith<IOException> { releases.download("acme/app", "v9", "app-9.apk", 1 shl 20) }
+      val target = dir.resolve("download.apk").toFile()
+      releases.download("acme/app", "v1.0.0", "app-1.0.0.apk", 1 shl 20, target)
+      assertContentEquals(apk, target.readBytes())
+      val capped =
+        assertFailsWith<IOException> {
+          releases.download("acme/app", "v1.0.0", "app-1.0.0.apk", 8, target)
+        }
+      assertContains(capped.message.orEmpty(), "larger than 8 bytes")
+      assertFailsWith<IOException> {
+        releases.download("acme/app", "v9", "app-9.apk", 1 shl 20, target)
+      }
       redirect = "http://example.com/app.apk"
       val refused =
         assertFailsWith<IOException> {
-          releases.download("acme/app", "v1.0.0", "app-1.0.0.apk", 1 shl 20)
+          releases.download("acme/app", "v1.0.0", "app-1.0.0.apk", 1 shl 20, target)
         }
       assertContains(refused.message.orEmpty(), "leaves GitHub")
       assertFailsWith<IOException> { releases.releases("acme/other") }
@@ -391,7 +453,7 @@ class SimulatorReleaseSyncTest {
       val started = System.nanoTime()
       val stalled =
         assertFailsWith<IOException> {
-          impatient.download("acme/app", "v1.0.0", "slow.apk", 1 shl 20)
+          impatient.download("acme/app", "v1.0.0", "slow.apk", 1 shl 20, target)
         }
       assertContains(stalled.message.orEmpty(), "took longer")
       assertTrue(System.nanoTime() - started < 3_000_000_000, "the stalled body is given up on")
