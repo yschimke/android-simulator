@@ -283,6 +283,19 @@ public final class NetworkGate {
     return InetAddress.getByAddress(host, literal.getAddress());
   }
 
+  /**
+   * The address literal a home name [host] maps to on the home network ({@code lanHosts}), or null:
+   * for the sandbox's proxy relay, which names the address to the host's proxy in its place.
+   */
+  public static String lanTarget(String host) {
+    try {
+      InetAddress address = lanAddress(host);
+      return address == null ? null : address.getHostAddress();
+    } catch (UnknownHostException e) {
+      return null;
+    }
+  }
+
   private static boolean isLocalName(String host) {
     return host.equals("localhost") || host.endsWith(".localhost");
   }

@@ -135,7 +135,9 @@ final class ProxyRelay {
       down.setDaemon(true);
       down.start();
       try {
-        local.getInputStream().transferTo(toShell);
+        InputStream fromClient = local.getInputStream();
+        toShell.write(requestHead(fromClient));
+        fromClient.transferTo(toShell);
       } catch (IOException ignored) {
         // Either side closed.
       }
@@ -144,5 +146,47 @@ final class ProxyRelay {
     } catch (IOException | InterruptedException e) {
       // The connection ends; the app sees it closed.
     }
+  }
+
+  /** The most of a request head the relay reads to rewrite its target. */
+  private static final int MAX_HEAD = 16 * 1024;
+
+  /**
+   * The proxy request's first line, read from [in], its target rewritten: a home name the home
+   * network maps ({@code lanHosts}) is named to the host's proxy by its address, which the host
+   * can reach where it cannot resolve the name. Anything else passes as it came.
+   */
+  static byte[] requestHead(InputStream in) throws IOException {
+    java.io.ByteArrayOutputStream line = new java.io.ByteArrayOutputStream();
+    int b;
+    while ((b = in.read()) >= 0) {
+      line.write(b);
+      if (b == '\n' || line.size() >= MAX_HEAD) break;
+    }
+    return rewriteRequestLine(line.toString(java.nio.charset.StandardCharsets.ISO_8859_1))
+        .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+  }
+
+  /** [line] (a request line, {@code CONNECT host:443 HTTP/1.1}) with a mapped home name replaced. */
+  static String rewriteRequestLine(String line) {
+    String[] parts = line.split(" ", 3);
+    if (parts.length < 3) return line;
+    String target = parts[1];
+    int start;
+    if (parts[0].equals("CONNECT")) {
+      start = 0;
+    } else {
+      int scheme = target.indexOf("://");
+      if (scheme < 0) return line;
+      start = scheme + 3;
+    }
+    int end = start;
+    while (end < target.length() && ":/?#".indexOf(target.charAt(end)) < 0) end++;
+    String host = target.substring(start, end);
+    String address = ee.schimke.composeai.simulator.net.NetworkGate.lanTarget(host);
+    if (address == null) return line;
+    if (address.indexOf(':') >= 0) address = "[" + address + "]";
+    return parts[0] + " " + target.substring(0, start) + address + target.substring(end) + " "
+        + parts[2];
   }
 }
