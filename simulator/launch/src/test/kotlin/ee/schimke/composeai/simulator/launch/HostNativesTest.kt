@@ -127,4 +127,40 @@ class HostNativesTest {
       HostNatives.parseIndex("""{"schema": "other/v9", "libraries": []}""")
     }
   }
+
+  @Test
+  fun `a versioned load name gets the nearest build aliased under its own name, outside the directory`() {
+    val root = tmp.newFolder("zstd")
+    val sha = "c".repeat(64)
+    File(root, HostNatives.PROVISIONED_INDEX)
+      .writeText(
+        """
+        {"schema": "${HostNatives.SCHEMA}", "libraries": [
+          {"library": "zstd-jni", "libraryPattern": "zstd-jni-(.+)",
+           "artifact": "com.github.luben:zstd-jni",
+           "builds": [{"version": "1.6.0-1", "platforms": {"linux-x86_64": {
+             "url": "https://x/zstd.jar", "sha256": "$sha",
+             "entry": "linux/amd64/libzstd-jni-1.6.0-1.so"}}}]}]}
+        """,
+      )
+    File(root, "files/$sha/linux-x86_64").mkdirs()
+    File(root, "files/$sha/linux-x86_64/libzstd-jni-1.6.0-1.so").writeText("elf")
+    val apk = apk("zstd.apk", "lib/arm64-v8a/libzstd-jni-1.5.7-18.so" to "")
+    val before = root.walkTopDown().map { it.path }.toSet()
+
+    val logs = mutableListOf<String>()
+    assertEquals(
+      HostNatives.Resolution.NONE,
+      HostNatives.fromDirectory(root, apk, 35, "linux-x86_64") { logs += it },
+      "never served under a name the app does not load",
+    )
+    assertTrue(logs.any { it.contains("no file of its name") }, logs.toString())
+
+    val aliases = tmp.newFolder("aliases")
+    val resolution = HostNatives.fromDirectory(root, apk, 35, "linux-x86_64", aliasRoot = aliases)
+    val dir = resolution.dirs.single()
+    assertEquals(File(aliases, "files/$sha/linux-x86_64"), dir)
+    assertEquals("elf", File(dir, "libzstd-jni-1.5.7-18.so").readText())
+    assertEquals(before, root.walkTopDown().map { it.path }.toSet(), "the directory is untouched")
+  }
 }

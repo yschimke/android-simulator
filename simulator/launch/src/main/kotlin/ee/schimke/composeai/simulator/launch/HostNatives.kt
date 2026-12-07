@@ -428,17 +428,22 @@ public object HostNatives {
 
   /**
    * The host builds for [apk] at [sdk] from a provisioned, read-only directory [root] (its
-   * [PROVISIONED_INDEX] and `files/`), fetching and writing nothing. Chosen as [plan] chooses,
-   * among the builds the directory holds: a directory filled with each library's newest build
-   * serves an APK at an older version that newest one, with a note that it may not match.
-   * [Resolution.NONE] when the APK has no native code, the directory has no index, or [platform] is
-   * null.
+   * [PROVISIONED_INDEX] and `files/`), fetching nothing and writing nothing there. Chosen as [plan]
+   * chooses, among the builds the directory holds: a directory filled with each library's newest
+   * build serves an APK at an older version that newest one, with a note that it may not match.
+   *
+   * A library whose load name carries its version (zstd-jni's `zstd-jni-1.5.7-18`) asks for a file
+   * of that name, which a nearer build in [root] is not called: such a build is copied under the
+   * APK's name into [aliasRoot]'s `files/<sha256>/<platform>/` (the CLI cache's layout), and
+   * skipped, with a note, when there is none. [Resolution.NONE] when the APK has no native code,
+   * the directory has no index, or [platform] is null.
    */
   public fun fromDirectory(
     root: File,
     apk: File,
     sdk: Int,
     platform: String? = currentPlatformToken(),
+    aliasRoot: File? = null,
     log: (String) -> Unit = {},
   ): Resolution {
     val natives = readApk(apk) ?: return Resolution.NONE
@@ -454,7 +459,57 @@ public object HostNatives {
         log("host-natives: no $loadName build for $platform is provisioned in $root; skipping")
       }
     }
-    return resolution(choices) { choice -> buildDir(root, choice, platform) }
+    return resolution(choices) { choice ->
+      val dir = buildDir(root, choice, platform)
+      if (isComplete(dir, choice, platform)) return@resolution dir
+      val alias = aliasRoot?.let { aliasUnderLoadName(dir, it, choice, platform) }
+      if (alias == null) {
+        log(
+          "host-natives: ${choice.loadName} has no file of its name in $root and no writable " +
+            "directory to alias it in; skipping",
+        )
+      }
+      alias
+    }
+  }
+
+  /**
+   * [choice]'s build, provisioned in [dir] under its own load name, copied with the files beside it
+   * into [aliasRoot] under the APK's: the directory, or null when it cannot be.
+   */
+  private fun aliasUnderLoadName(
+    dir: File,
+    aliasRoot: File,
+    choice: Choice,
+    platform: String,
+  ): File? = runCatching {
+    val target = buildDir(aliasRoot, choice, platform)
+    if (isComplete(target, choice, platform)) return@runCatching target
+    val own = File(dir, fileName(loadNameOf(choice.library, choice.entry), platform))
+    if (!own.isFile) return@runCatching null
+    target.mkdirs()
+    for (name in choice.entry.files.map { it.substringAfterLast('/') }) {
+      copyReplacing(File(dir, name), File(target, name))
+    }
+    // The library last: its arrival marks the alias complete.
+    copyReplacing(own, File(target, fileName(choice.loadName, platform)))
+    target
+  }
+    .getOrNull()
+
+  private fun copyReplacing(from: File, to: File) {
+    val tmp = File(to.parentFile, ".${to.name}-${System.nanoTime()}")
+    try {
+      from.copyTo(tmp, overwrite = true)
+      java.nio.file.Files.move(
+        tmp.toPath(),
+        to.toPath(),
+        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+      )
+    } finally {
+      tmp.delete()
+    }
   }
 
   private val json = Json { ignoreUnknownKeys = true }

@@ -348,8 +348,8 @@ public final class ee/schimke/composeai/simulator/launch/HostNatives {
 	public final fun currentUnsupportedHost ()Ljava/lang/String;
 	public final fun elfBuildId ([B)Ljava/lang/String;
 	public final fun fileName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
-	public final fun fromDirectory (Ljava/io/File;Ljava/io/File;ILjava/lang/String;Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
-	public static synthetic fun fromDirectory$default (Lee/schimke/composeai/simulator/launch/HostNatives;Ljava/io/File;Ljava/io/File;ILjava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
+	public final fun fromDirectory (Ljava/io/File;Ljava/io/File;ILjava/lang/String;Ljava/io/File;Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
+	public static synthetic fun fromDirectory$default (Lee/schimke/composeai/simulator/launch/HostNatives;Ljava/io/File;Ljava/io/File;ILjava/lang/String;Ljava/io/File;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
 	public final fun isComplete (Ljava/io/File;Lee/schimke/composeai/simulator/launch/HostNatives$Choice;Ljava/lang/String;)Z
 	public final fun loadNameOf (Lee/schimke/composeai/simulator/launch/HostNatives$Library;Lee/schimke/composeai/simulator/launch/HostNatives$Entry;)Ljava/lang/String;
 	public final fun parseIndex (Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/HostNatives$Index;

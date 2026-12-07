@@ -662,4 +662,58 @@ class HostNativesProvisionTest {
     val failing = HostNativesProvision.retrying({ _, _ -> error("HTTP 404") }, sleep = {})
     assertTrue(runCatching { failing.fetchTo("https://x/z.jar", dest) }.isFailure)
   }
+
+  @Test
+  fun `host-natives --dir --apk keeps each build under its own load name`() {
+    val jar = zip(File(tmp, "served/zstd.jar"), "linux/amd64/libzstd-jni-1.6.0-1.so" to "elf")
+    val indexFile =
+      File(tmp, "zstd-index.json").apply {
+        writeText(
+          """
+          {"schema": "${HostNatives.SCHEMA}", "libraries": [
+            {"library": "zstd-jni", "libraryPattern": "zstd-jni-(.+)",
+             "artifact": "com.github.luben:zstd-jni",
+             "builds": [{"version": "1.6.0-1", "platforms": {"linux-x86_64": {
+               "url": "https://x/zstd.jar", "sha256": "${sha256(jar)}",
+               "entry": "linux/amd64/libzstd-jni-1.6.0-1.so"}}}]}]}
+          """,
+        )
+      }
+    val apk = zip(File(tmp, "zstd.apk"), "lib/arm64-v8a/libzstd-jni-1.5.7-18.so" to "")
+    val provisioned = File(tmp, "out")
+    assertEquals(
+      provisioned,
+      HostNativesProvision.provisionAll(
+        apks = listOf(apk),
+        fetcher = { _, dest -> jar.copyTo(dest, true) },
+        env = { null },
+        log = {},
+        noNetwork = false,
+        platform = "linux-x86_64",
+        dir = provisioned,
+        indexLocation = indexFile.path,
+      ),
+    )
+    val build = File(provisioned, "files/${sha256(jar)}/linux-x86_64")
+    assertEquals(listOf("libzstd-jni-1.6.0-1.so"), build.list()!!.toList())
+    // A launch of that APK reads it, aliased in the cache under the name the APK loads.
+    val resolution =
+      HostNativesProvision.resolve(
+        apk,
+        35,
+        { url, _ -> error("fetched $url") },
+        env = {
+          when (it) {
+            HostNativesProvision.HOST_NATIVES_DIR_ENV -> provisioned.path
+            "XDG_CACHE_HOME" -> cache.path
+            else -> null
+          }
+        },
+        log = {},
+        noNetwork = true,
+        platform = "linux-x86_64",
+      )
+    assertEquals("elf", File(resolution.dirs.single(), "libzstd-jni-1.5.7-18.so").readText())
+    assertTrue(resolution.dirs.single().startsWith(cache))
+  }
 }

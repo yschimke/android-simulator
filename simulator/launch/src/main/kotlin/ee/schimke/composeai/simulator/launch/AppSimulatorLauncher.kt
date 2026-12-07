@@ -770,9 +770,12 @@ public object AppSimulatorLauncher {
       SimulatorJvm.PROPERTY_NO_LAUNCH to "true",
     )
 
+  private fun cacheRoot(host: AppSimulatorHost): File =
+    host.cacheDir?.absoluteFile ?: composeAiCacheDir("simulator").absoluteFile
+
   private fun cache(host: AppSimulatorHost): ApkConversionCache =
     ApkConversionCache(
-      host.cacheDir?.absoluteFile ?: composeAiCacheDir("simulator").absoluteFile,
+      cacheRoot(host),
       keepApks = host.cacheKeepApks,
       maxBytes = host.cacheMaxBytes,
     )
@@ -1240,8 +1243,13 @@ public object AppSimulatorLauncher {
    */
   private fun hostNatives(host: AppSimulatorHost, apk: File, sdk: Int): HostNatives.Resolution {
     val dir = host.hostNativesDir?.absoluteFile ?: return HostNatives.Resolution.NONE
+    // A library aliased under the APK's own load name goes beside the converted-APK cache, where
+    // the CLI keeps its host natives (`<cache>/composeai/host-natives`).
+    val aliases = File(cacheRoot(host).parentFile, "host-natives")
     return runCatching {
-        HostNatives.fromDirectory(dir, apk, sdk) { System.err.println("app-simulator: $it") }
+        HostNatives.fromDirectory(dir, apk, sdk, aliasRoot = aliases) {
+          System.err.println("app-simulator: $it")
+        }
       }
       .getOrDefault(HostNatives.Resolution.NONE)
   }

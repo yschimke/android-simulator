@@ -322,7 +322,8 @@ object HostNativesProvision {
       return Resolution.NONE
     }
     provisionedDir(env)?.let {
-      return HostNatives.fromDirectory(it, apk, sdk, platform, log)
+      // The cache takes a build aliased under the APK's own load name; the directory stays as is.
+      return HostNatives.fromDirectory(it, apk, sdk, platform, cacheRoot(env, userHome), log)
     }
     val root = cacheRoot(env, userHome)
     val index = loadIndex(root, fetcher, env, noNetwork, log) ?: return Resolution.NONE
@@ -496,8 +497,17 @@ object HostNativesProvision {
       dir.mkdirs()
       File(dir, HostNatives.PROVISIONED_INDEX).writeText(text)
     }
+    var choices = provisionChoices(index, platform, apks, allVersions, log)
+    if (dir != null) {
+      // A provisioned directory holds each build under its own load name, whatever APK asked for
+      // it: a launch that wants another name (a versioned one) aliases it outside the directory.
+      choices =
+        choices
+          .map { it.copy(loadName = HostNatives.loadNameOf(it.library, it.entry)) }
+          .distinctBy { it.entry.sha256 }
+    }
     var ok = true
-    for (choice in provisionChoices(index, platform, apks, allVersions, log)) {
+    for (choice in choices) {
       if (ensureFile(root, choice, platform, fetcher, noNetwork, log) == null) ok = false
     }
     return root.takeIf { ok }
