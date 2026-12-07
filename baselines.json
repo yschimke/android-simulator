@@ -71,6 +71,22 @@
     "sha256": "b7df209d1277656b95d7b42b4afe80e008d8ee367ce0260be12867dcd4bdf474",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CarRotaryPanelPreview_Car, rotary only": {
+    "captureLabel": "",
+    "functionName": "CarRotaryPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "CarRotaryPanelPreview_Car_rotary_only-ffd75577.png",
+    "sha256": "f65e9e374253646bf1f501f7db51127a0cc8ac74cde6a1c24f7fba93bc43a621",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CarTouchscreenPanelPreview_Car, touchscreen": {
+    "captureLabel": "",
+    "functionName": "CarTouchscreenPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "CarTouchscreenPanelPreview_Car_touchscreen-892c6b72.png",
+    "sha256": "afb879ef26735867d9d435a463760d1923a8381f271b8bc4c0762c5601794e09",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CastPanelPreview_Cast": {
     "captureLabel": "",
     "functionName": "CastPanelPreview",
