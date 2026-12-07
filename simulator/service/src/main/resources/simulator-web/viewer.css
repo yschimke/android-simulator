@@ -128,7 +128,7 @@ button.fav[aria-pressed=true]{color:#e8a400}
 .apps .thumb-link{flex:none;padding-right:6px}.apps .thumb .shot.phone{height:200px;border-radius:12px}
 .apps .thumb .shot.watch{width:120px;height:120px;margin:0}
 .apps .thumb .shot.tv,.apps .thumb .shot.car,.apps .thumb .shot.xr,.apps .thumb .shot.quest,.apps .thumb .shot.glimmer{width:180px}
-.apps .thumb .badge.watch{width:60px;height:60px}.apps .thumb .badge.tv,.apps .thumb .badge.car,.apps .thumb .badge.xr{width:72px}.apps .thumb .badge.glimmer{width:56px}
+.apps .thumb .badge.watch{width:60px;height:60px}.apps .thumb .badge.tv,.apps .thumb .badge.car,.apps .thumb .badge.xr{width:72px}.apps .thumb .badge.glimmer{width:56px}.apps .thumb .badge.icon{width:30px}
 .apps .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
 .apps .head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .apps .head a{text-decoration:none;font-size:15px}.apps p{margin:0}

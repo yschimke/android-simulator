@@ -19,7 +19,8 @@ private val LAUNCH_JSON = Json {
  * simulator's own `startup` marks (`Startup.java`), so they follow its JVM as it goes.
  *
  * [defaultMillis] is what a phase is expected to take before any launch of the app has been timed:
- * a typical Compose app on a warm runner.
+ * measured on a small sample app (`samples/sysui`) on a cold runner: 0.2 s to `main`, 11.4 s
+ * loading Android, 4.7 s starting the app, 3.0 s to its first frame.
  */
 enum class SimulatorBootPhase(val id: String, val label: String, val defaultMillis: Long) {
   /** Waiting in the pool's queue: how long depends on others, so it is not in the progress. */
@@ -31,9 +32,9 @@ enum class SimulatorBootPhase(val id: String, val label: String, val defaultMill
   /** The simulator's JVM starting, up to its `main`. */
   JVM("jvm", "Starting the simulator's JVM", 1_500),
   /** Robolectric's sandbox: the Android framework loaded and instrumented. */
-  SANDBOX("sandbox", "Loading Android", 6_000),
+  SANDBOX("sandbox", "Loading Android", 10_000),
   /** The app's providers and `Application.onCreate()`. */
-  APPLICATION("application", "Starting the app", 3_000),
+  APPLICATION("application", "Starting the app", 4_000),
   /** The first activity, to its first frame. */
   FIRST_ACTIVITY("firstActivity", "Drawing the first screen", 3_000),
   /** The service's own set-up once it is up: test data, restored screens, a start link. */
