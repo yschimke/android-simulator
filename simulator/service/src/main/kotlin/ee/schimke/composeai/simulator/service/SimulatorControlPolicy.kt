@@ -550,6 +550,9 @@ object SimulatorControlPolicy {
       // The Compose tree; counting recompositions only times the app's own composition.
       "composition" to Spec(Tier.VIEWER, mapOf("count" to Arg.Flag)),
       "theme" to Spec(Tier.VIEWER),
+      // compose-preview-daemon's data products, by kind (`layout/inspector`), read off the screen.
+      "data" to
+        Spec(Tier.VIEWER, mapOf("kind" to Arg.Matching(Regex("[a-z0-9][a-z0-9/._-]*"), 64))),
       "find" to Spec(Tier.VIEWER, SELECTOR),
       "activities" to Spec(Tier.VIEWER),
       "wait" to

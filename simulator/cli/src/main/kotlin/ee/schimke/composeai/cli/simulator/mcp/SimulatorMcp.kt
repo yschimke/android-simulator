@@ -2374,6 +2374,7 @@ class SimulatorMcp(
         "hierarchy",
         "composition",
         "theme",
+        "data",
         "find",
         "tap",
         "longPress",

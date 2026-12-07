@@ -882,6 +882,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `displayList` | `path`?, `display`?, `reset`?, `whole`? | the frame as drawing operations ([`displaylist/1`](design/SIMULATOR_DISPLAY_LISTS.md)), a frontend redraws at its own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A display's images are sent once; `reset` sends them all again. A frame's `stream` and `seq` number a display's frames: a gap is a frame another reader took. `whole` is a frame of its own, every image in it, leaving the display's images as they were |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `composition` | `count`? (true starts counting recompositions from zero, false stops), `display`? | the Compose tree (the Layout Inspector's): each Compose view's composables on screen, `name`, `file`, `line`, `package`, `lib` (a library's), `bounds`, `children`, and while counting `count`, the times each composed since counting began (per call site) |
+| `data` | `kind`?, `display`? | compose-preview-daemon's data products, read off the screen by the daemon's own extractors (the jars in `lib-extractors/`, each a `DataExtractor` it finds by `ServiceLoader`, run in the app's classloader): without `kind`, `kinds`, each with its `schemaVersion`; with it, `roots`, one per Compose root on screen, each with its `name`, its `bounds` on screen and that kind's `payload` (as the daemon writes it, for example `layout/inspector`'s layout tree) or an `error` |
 | `theme` | `display`? | the Material themes and fonts on screen, in compose-preview-daemon's `compose/theme` and `fonts/used` shapes: `themes`, each a `MaterialTheme` the layouts on screen were composed under (the most used first), with its `system` (`material3`, `material`, `wear-material3`, `wear-material`), `resolvedTokens` (`colorScheme` role to `#AARRGGBB`, `typography` role to its style, `shapes` role to its description), `nodes` and `bounds`; and `fonts.fonts`, each family, weight and style the text on screen resolved, with `uses` and a few `samples` |
 | `find` | selector | matching nodes |
 | `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
@@ -2291,6 +2292,19 @@ pointer and names it in the status line, and a click selects it in the tree; whi
 window's clicks go to the inspector, not the app, and Escape cancels. `nodeAt` is the same pick for
 an agent. Studio's own Layout Inspector
 needs a device's app-inspection agent and does not attach (see [debugging](#as-a-device-adb-and-android-studio)).
+
+compose-preview-daemon's data products read the screen too, through `data`. Each extractor jar in
+the distribution's `lib-extractors/` (or `-Dcomposeai.cli.libExtractorsDir`) registers a
+`DataExtractor` (the daemon's `data-extractor-api`) for one kind, `layout/inspector` first, and
+`data` finds them by `ServiceLoader`: without `kind` it lists them, and with one it runs that kind
+on each Compose root on screen and returns the payload the daemon would write for a preview. The
+extractors are the daemon's own code, run against the app's own Compose: they load in a class
+loader over the app's, which reads only their own classes and kotlinx serialization from the jars
+first, and their calls into the app are renamed as they load to the names its dex-converted classes
+have (`getX_impl` for `getX-impl`). A new kind is a new jar. The web viewer's Inspect shows
+`layout/inspector` as Layout: each layout node named for the composable that wrote it, with its size,
+modifiers and the design tokens they resolve to. The distribution ships the extractors when the
+build's `composeai.extractorsVersion` names a daemon release that has them.
 
 **Wi-Fi.** `WifiManager` reports the radio (`WIFI_STATE_CHANGED` when it changes), the access point
 (SSID `AndroidWifi` unless `wifi connect` names another; `NETWORK_STATE_CHANGED` on each

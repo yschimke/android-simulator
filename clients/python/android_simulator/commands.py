@@ -208,6 +208,25 @@ class Commands:
             args,
         )
 
+    def data(
+        self,
+        *,
+        kind: Any = None,
+        display: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`data`: compose-preview-daemon's data products, read off the screen by the daemon's own
+        extractors (the jars in `lib-extractors/`, each a `DataExtractor` it finds by
+        `ServiceLoader`, run in the app's classloader): without `kind`, `kinds`, each with its
+        `schemaVersion`; with it, `roots`, one per Compose root on screen, each with its `name`, its
+        `bounds` on screen and that kind's `payload` (as the daemon writes it, for example
+        `layout/inspector`'s layout tree) or an `error`
+        """
+        return self._send("data", {"kind": kind, "display": display}, device, timeout, check, args)
+
     def theme(
         self,
         *,

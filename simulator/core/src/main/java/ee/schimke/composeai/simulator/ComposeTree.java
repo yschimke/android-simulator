@@ -160,6 +160,11 @@ public final class ComposeTree {
     return json.object();
   }
 
+  /** The {@code Composer} of a Compose host view, or null; see {@link Walk#composerOf}. */
+  static Object composerOf(View host) {
+    return new Walk().composerOf(host);
+  }
+
   /** One read of the tree: what it has visited, and the reflection it resolved on the way. */
   private static final class Walk {
     final Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
