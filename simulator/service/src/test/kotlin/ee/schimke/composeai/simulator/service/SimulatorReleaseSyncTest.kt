@@ -26,7 +26,10 @@ class SimulatorReleaseSyncTest {
   private var now = 1_000L
   private val registry by lazy { SimulatorAppRegistry(dir.toFile(), clock = { now }, onLog = {}) }
   private val host = FakeHost()
-  private val sync by lazy { SimulatorReleaseSync(registry, host, onLog = {}) }
+  // A fresh listing every sync, as each test adds releases between them; sharing has its own test.
+  private val sync by lazy {
+    SimulatorReleaseSync(registry, host, onLog = {}, listingTtlMillis = 0, clock = { now })
+  }
 
   @AfterTest fun tearDown() = sync.close()
 
@@ -60,7 +63,10 @@ class SimulatorReleaseSyncTest {
         )
     }
 
+    val listed = mutableListOf<String>()
+
     override fun releases(repository: String): List<SimulatorRelease> {
+      listed += repository
       if (down) throw IOException("GitHub answered 503")
       return releases.toList()
     }
@@ -101,6 +107,39 @@ class SimulatorReleaseSyncTest {
   }
 
   private fun phone(marker: String) = SimulatorFixtures.phoneApk("com.example.$marker")
+
+  @Test
+  fun `apps on one repository share its listing, which a pass refreshes`() {
+    val shared =
+      SimulatorReleaseSync(registry, host, onLog = {}, listingTtlMillis = 60_000, clock = { now })
+    for (app in listOf("demo", "other")) {
+      assertTrue(
+        registry.putConfig(
+          app,
+          SimulatorAppConfig(release = SimulatorReleaseSource("acme/app", "$app-{version}.apk")),
+        ) is SimulatorAppRegistry.Result.Ok,
+      )
+    }
+    host.release(
+      "v1.0.0",
+      100,
+      assets = arrayOf("demo-1.0.0.apk" to phone("demo"), "other-1.0.0.apk" to phone("other")),
+    )
+    shared.use {
+      it.syncAll()
+      assertEquals(listOf("acme/app"), host.listed, "one listing for both apps")
+      assertEquals("v1.0.0", registry.get("other")!!.apks.single().version)
+
+      // A sync within the TTL reuses it; past the TTL, or in a new pass, it lists again.
+      it.sync("demo")
+      assertEquals(1, host.listed.size)
+      now += 60_000
+      it.sync("demo")
+      assertEquals(2, host.listed.size)
+      it.syncAll()
+      assertEquals(3, host.listed.size, "a pass starts from a fresh listing")
+    }
+  }
 
   @Test
   fun `the newest releases are installed and the newest runs by default`() {

@@ -244,6 +244,13 @@ class SimulatorReleaseSync(
   private val registry: SimulatorAppRegistry,
   private val host: SimulatorReleaseHost,
   private val onLog: (String) -> Unit = { System.err.println(it) },
+  /**
+   * How long one listing of a repository's releases serves every app that names it. Many apps can
+   * share one repository (compose-preview-imports-out holds dozens), and GitHub allows this host 60
+   * unauthenticated requests an hour: listing it once per app, every pass, ran out of them.
+   */
+  private val listingTtlMillis: Long = LISTING_TTL_MILLIS,
+  private val clock: () -> Long = System::currentTimeMillis,
 ) : AutoCloseable {
   /** What a sync did: [versions] are the releases now installed, newest first. */
   data class Outcome(
@@ -256,6 +263,16 @@ class SimulatorReleaseSync(
     Thread(r, "simulator-release-sync").apply { isDaemon = true }
   }
   private val lock = Any()
+
+  /** Each repository's releases as last listed, and when: guarded by [lock]. */
+  private val listings = HashMap<String, Pair<Long, List<SimulatorRelease>>>()
+
+  /** [repository]'s releases: the listing of the last [listingTtlMillis], else a fresh one. */
+  private fun releases(repository: String): List<SimulatorRelease> {
+    val now = clock()
+    listings[repository]?.let { (at, releases) -> if (now - at < listingTtlMillis) return releases }
+    return host.releases(repository).also { listings[repository] = now to it }
+  }
 
   /** Sync every app now, then every [intervalMinutes]; 0 leaves it to [request] and [sync]. */
   fun start(intervalMinutes: Long) {
@@ -274,6 +291,8 @@ class SimulatorReleaseSync(
   fun syncAll() {
     // Never throws: a scheduled run that did would be the last.
     runCatching {
+      // A pass starts from fresh listings, then lists each repository once for all its apps.
+      synchronized(lock) { listings.clear() }
       for (app in registry.list()) {
         if (app.config.release != null) runCatching { sync(app.appId) }
       }
@@ -303,8 +322,7 @@ class SimulatorReleaseSync(
       return this.assets.any { it.name == name }
     }
     val wanted =
-      host
-        .releases(source.repository)
+      releases(source.repository)
         .asSequence()
         .filter { source.prereleases || !it.prerelease }
         .filter { SimulatorAppRegistry.isVersion(it.tag) }
@@ -423,5 +441,10 @@ class SimulatorReleaseSync(
 
   override fun close() {
     executor.shutdownNow()
+  }
+
+  companion object {
+    /** Long enough for one pass over every app, short enough that a new release shows soon. */
+    const val LISTING_TTL_MILLIS: Long = 5 * 60_000L
   }
 }
