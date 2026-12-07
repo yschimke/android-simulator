@@ -435,10 +435,13 @@ public final class ComposeTheme {
         Object family = getter(style, "getFontFamily");
         Object fontWeight = getter(style, "getFontWeight");
         Object fontStyle = getter(style, "getFontStyle");
-        // An AnnotatedString's spans may set their own family, weight or style: each is a font
-        // of its own, over the base style's where it leaves one unset. The base counts where some
-        // text is left in it.
-        boolean[] spanned = new boolean[string.length()];
+        // An AnnotatedString's spans may set their own family, weight or style. As Compose does,
+        // the text is split where a span starts or ends, and each piece takes the base style
+        // overridden by every span over it, in order; each font is counted once per text.
+        List<Object[]> fontSpans = new ArrayList<>();
+        java.util.TreeSet<Integer> cuts = new java.util.TreeSet<>();
+        cuts.add(0);
+        cuts.add(string.length());
         Object spans = text == null ? null : call(text, "getSpanStyles");
         if (spans instanceof List) {
           for (Object range : (List<?>) spans) {
@@ -450,18 +453,39 @@ public final class ComposeTheme {
             int start = clamp(call(range, "getStart"), string.length());
             int end = clamp(call(range, "getEnd"), string.length());
             if (end <= start) continue;
-            for (int i = start; i < end; i++) spanned[i] = true;
-            font(
-                f != null ? f : family,
-                w != null ? w : fontWeight,
-                st != null ? st : fontStyle,
-                resolver,
-                sample(string.substring(start, end)));
+            fontSpans.add(new Object[] {start, end, f, w, st});
+            cuts.add(start);
+            cuts.add(end);
           }
         }
-        boolean base = string.isEmpty();
-        for (boolean b : spanned) base |= !b;
-        if (base) font(family, fontWeight, fontStyle, resolver, sample(string));
+        Map<List<Object>, String> seen = new LinkedHashMap<>();
+        Map<List<Object>, Object[]> faces = new LinkedHashMap<>();
+        Integer from = null;
+        for (int cut : cuts) {
+          if (from != null && cut > from) {
+            Object[] face = {family, fontWeight, fontStyle};
+            for (Object[] span : fontSpans) {
+              if ((Integer) span[0] > from || (Integer) span[1] < cut) continue;
+              for (int k = 0; k < 3; k++) if (span[k + 2] != null) face[k] = span[k + 2];
+            }
+            List<Object> key = Arrays.asList(face);
+            String piece = string.substring(from, cut);
+            if (!seen.containsKey(key)) {
+              seen.put(key, piece);
+              faces.put(key, face);
+            } else if (seen.get(key).trim().isEmpty()) {
+              seen.put(key, piece);
+            }
+          }
+          from = cut;
+        }
+        if (faces.isEmpty()) {
+          font(family, fontWeight, fontStyle, resolver, "");
+        }
+        for (Map.Entry<List<Object>, Object[]> e : faces.entrySet()) {
+          Object[] face = e.getValue();
+          font(face[0], face[1], face[2], resolver, sample(seen.get(e.getKey())));
+        }
         return;
       }
     }
