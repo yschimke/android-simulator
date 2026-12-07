@@ -56,6 +56,17 @@ class SimulatorLaunchTimingTest {
   }
 
   @Test
+  fun `a conversion joining the launch does not take progress back`() {
+    val timeline = SimulatorLaunchTimeline(0)
+    timeline.enter(SimulatorBootPhase.STARTING, 0)
+    val before = timeline.progress(500)!!.fraction
+    timeline.enter(SimulatorBootPhase.CONVERTING, 500)
+    val seen = listOf(before) + (500L..60_500L step 5_000).map { timeline.progress(it)!!.fraction }
+    assertEquals(seen, seen.sorted(), "never backwards: $seen")
+    assertTrue(seen.last() > before, "and it moves on as the conversion runs: $seen")
+  }
+
+  @Test
   fun `conversion counts only for a launch that converts`() {
     val plain = SimulatorLaunchTimeline(0).apply { enter(SimulatorBootPhase.STARTING, 0) }
     val converting =

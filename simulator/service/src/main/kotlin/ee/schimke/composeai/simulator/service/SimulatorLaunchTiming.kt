@@ -157,7 +157,8 @@ class SimulatorLaunchTimeline(startedAtMillis: Long, val wake: Boolean = false) 
    * How far along it is, 0 to 1, from what each counted phase is expected to take: the phases done
    * count in full, the current one by how long it has run. A phase running over its time slows
    * towards its end rather than passing it, so the bar never runs backwards or claims more than is
-   * done. Null while queued: that wait is others' boots, not this one's.
+   * done; nor does a phase the launch turns out to need (a conversion) take back what was shown.
+   * Null while queued: that wait is others' boots, not this one's.
    */
   @Synchronized
   fun progress(now: Long): Progress? {
@@ -185,8 +186,15 @@ class SimulatorLaunchTimeline(startedAtMillis: Long, val wake: Boolean = false) 
         else -> remaining += w
       }
     }
-    return Progress((done / total).coerceIn(0.0, 1.0), remaining.roundToLong())
+    // Never less than it said before: a conversion joining the launch adds its time to the whole,
+    // which would otherwise pull the share already shown back. The bar waits for the work instead.
+    val fraction = maxOf(reported, (done / total).coerceIn(0.0, 1.0))
+    reported = fraction
+    return Progress(fraction, remaining.roundToLong())
   }
+
+  /** The most [progress] has reported: what it never goes back below. */
+  private var reported = 0.0
 
   data class Progress(val fraction: Double, val remainingMillis: Long)
 
