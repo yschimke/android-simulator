@@ -31,6 +31,14 @@
     "sha256": "69dd9606b07be91ced2467f4cc8775139b68f0ef4d0701011ebd024e85c8d670",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt"
   },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.TvRemotePanelPreview_TV remote": {
+    "captureLabel": "",
+    "functionName": "TvRemotePanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "TvRemotePanelPreview_TV_remote-71893d17.png",
+    "sha256": "ca6c407b27da853e171dc9fcc5b986fc4d5ad7b330d0532d2cade73be377d7e2",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt"
+  },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.NativePanelPreviewsKt.HealthServicesDefaultNativePanelPreview_Health Services, default": {
     "captureLabel": "",
     "functionName": "HealthServicesDefaultNativePanelPreview",
