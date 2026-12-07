@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "b946eb25e41290bca7c115ad2c894c814604350c",
+    "generatedFrom": "c20c0be8c1d5e72289508daab3b7f019301b2afe",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -200,6 +200,36 @@
                     "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
                     "date": "2026-12-03T00:03:26Z",
                     "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CarRotaryPanelPreview_Car, rotary only": {
+            "path": "renders/simulator-controls-previews/CarRotaryPanelPreview_Car_rotary_only-ffd75577.png",
+            "versions": [
+                {
+                    "blob": "5b74425abc93b1e84a872b4a3244d474127ae20a",
+                    "commit": "c20c0be8c1d5e72289508daab3b7f019301b2afe",
+                    "date": "2026-12-07T13:47:04Z",
+                    "sourceSha": "70ebadaf",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CarTouchscreenPanelPreview_Car, touchscreen": {
+            "path": "renders/simulator-controls-previews/CarTouchscreenPanelPreview_Car_touchscreen-892c6b72.png",
+            "versions": [
+                {
+                    "blob": "1bd831dc3a8aad0ba839b85f493fb25ed0a7401c",
+                    "commit": "c20c0be8c1d5e72289508daab3b7f019301b2afe",
+                    "date": "2026-12-07T13:47:04Z",
+                    "sourceSha": "70ebadaf",
                     "commits": 1
                 }
             ],
