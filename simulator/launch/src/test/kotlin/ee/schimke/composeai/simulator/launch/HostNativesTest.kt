@@ -119,7 +119,12 @@ class HostNativesTest {
       val entry = HostNatives.Entry("https://x/$name.tar.gz", "d".repeat(64), "lib$name.so")
       val build = HostNatives.Build("1.0", mapOf("linux-x86_64" to entry))
       return HostNatives.Choice(
-        HostNatives.Library(name, artifact = "g:$name", properties = properties, builds = listOf(build)),
+        HostNatives.Library(
+          name,
+          artifact = "g:$name",
+          properties = properties,
+          builds = listOf(build),
+        ),
         name,
         build,
         entry,
@@ -131,7 +136,10 @@ class HostNativesTest {
     val b = choice("b", mapOf("jna.library.path" to "{dir}", "x" to "{dir}"))
     val resolution = HostNatives.resolution(listOf(a, b)) { File("/h/${it.loadName}") }
     assertEquals(
-      mapOf("jna.library.path" to listOf("/h/a", "/h/b").joinToString(File.pathSeparator), "x" to "/h/b"),
+      mapOf(
+        "jna.library.path" to listOf("/h/a", "/h/b").joinToString(File.pathSeparator),
+        "x" to "/h/b",
+      ),
       resolution.properties,
     )
   }

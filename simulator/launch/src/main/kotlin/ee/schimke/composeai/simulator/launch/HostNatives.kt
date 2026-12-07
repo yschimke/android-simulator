@@ -426,7 +426,12 @@ public object HostNatives {
         val before = properties[key]
         properties[key] =
           if (before == null || !key.endsWith(".library.path")) filled
-          else before.split(File.pathSeparator).plus(filled).distinct().joinToString(File.pathSeparator)
+          else
+            before
+              .split(File.pathSeparator)
+              .plus(filled)
+              .distinct()
+              .joinToString(File.pathSeparator)
       }
     }
     return Resolution(dirs, properties, served)
