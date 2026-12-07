@@ -56,7 +56,7 @@ class PanelPreviewsTest {
         "play-install-referrer" to 6,
         "glasses" to 20,
         "xr" to 10,
-        "car" to 2,
+        "car" to 11,
         "whs" to 13,
         "location" to 7,
         "tv-remote" to 9,

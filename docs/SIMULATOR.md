@@ -585,7 +585,8 @@ starts its TV activity under `--form-factor tv`. A TV has no touchscreen, so its
 of touch mode: each window's first layout gives its default view focus, and the first focusable
 item shows its focused state before any D-pad press. (A car's panel is a touchscreen: its windows
 start in touch mode, as a phone's do, until the **Car** panel turns its touchscreen off: see "The car panel" below.) The **TV remote** control panel, on every TV launch,
-presses the remote's keys as `key` does: the D-pad (▲ ◀ ● Select ▶ ▼), Back, Home (which goes home
+is laid out like a remote and presses its keys as `key` does: the round D-pad with OK in the middle
+(`DPAD_UP`, `DPAD_LEFT`, `DPAD_CENTER`, `DPAD_RIGHT`, `DPAD_DOWN`), then Back, Home (which goes home
 only with `--launcher`) and Play / pause, with the last key pressed beneath them. An agent presses
 one with `{"cmd":"controls","op":"set","panel":"tv-remote","key":"DPAD_DOWN","value":true}`, or
 with `key` directly.
@@ -777,6 +778,14 @@ default view focus, so the first item shows focused, and new windows start out o
 ```
 → {"id":1,"cmd":"controls","op":"set","panel":"car","key":"touchscreen","value":false}
 ```
+
+Under the toggle, the panel draws the car's rotary controller from above: a round pad that nudges
+the knob four ways (`nudgeUp`, `nudgeLeft`, `nudgeRight`, `nudgeDown`, sent as the D-pad keys) and
+pushes it to select (`select`, `DPAD_CENTER`), a turn either side of it (`rotateLeft`,
+`rotateRight`) and Back (`back`), with the last one pressed beneath. A turn moves the focus to the
+previous or next item, which is what Android Automotive's rotary service makes of one; the simulator
+has no rotary service, so it sends Shift+Tab and Tab. Each is an action:
+`{"cmd":"controls","op":"set","panel":"car","key":"rotateRight","value":true}`.
 
 A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `Place`, plotted
 on a Web-Mercator map fitted to them and labelled with the place's marker label (else the row's
