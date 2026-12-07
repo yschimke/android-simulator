@@ -1408,7 +1408,24 @@
       "release": {
         "recipe": "sqlcipher"
       },
-      "builds": []
+      "builds": [
+        {
+          "version": "4.20.0",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-sqlcipher-4.20.0/host-natives-sqlcipher-4.20.0-linux-x86_64.tar.gz",
+              "sha256": "211cba9af3fb967ce917bef0989851dced6d247289b4c14628032fdd6d9e3542",
+              "entry": "libsqlcipher.so"
+            }
+          },
+          "androidBuildIds": [
+            "1167e1d930b71c86a75780d2ff410fbf45921f56",
+            "1b348706fdfc4606ad9f48c4ac0ff32a7c668004",
+            "bb0c7af1a27eb135809da9327280970f84ca9108",
+            "ceaabb9fcee70dedb7c87c93d0542ae10d2aa5ec"
+          ]
+        }
+      ]
     },
     {
       "library": "gdx",
