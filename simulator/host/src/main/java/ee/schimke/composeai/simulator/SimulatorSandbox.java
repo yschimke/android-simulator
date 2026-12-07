@@ -577,7 +577,9 @@ public final class SimulatorSandbox {
     }
     builder
         .doNotAcquireClass("org.robolectric.shadow.api.ShadowPicker")
-        .doNotAcquireClass("org.robolectric.simulator.SimulatorPanelRegistry");
+        .doNotAcquireClass("org.robolectric.simulator.SimulatorPanelRegistry")
+        // One HeadlessUi: the class loader rewrites Simulator with it, the sandbox calls it.
+        .doNotAcquireClass("ee.schimke.composeai.simulator.HeadlessUi");
     builder
         // macOS's look and feel lives in java.desktop. Swing loads it through the context class
         // loader, the sandbox's on the AWT thread; a sandbox copy cannot reach sun.awt, and the

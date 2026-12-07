@@ -138,6 +138,7 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
 
   @Override
   protected InputStream getClassBytesFromAlternateClassLoader(String classResName) {
+    if (HeadlessUi.wants(classResName)) return headlessUi(classResName);
     InputStream app = appClassBytes(classResName);
     if (app == null) return null;
     boolean wantOkHttp = OkHttpHook.wants(classResName);
@@ -160,6 +161,17 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       return new ByteArrayInputStream(bytes);
     } catch (IOException e) {
       return appClassBytes(classResName);
+    }
+  }
+
+  /** Robolectric's {@code Simulator}, rewritten by {@link HeadlessUi}; null to load it as is. */
+  private static InputStream headlessUi(String classResName) {
+    try {
+      ClassLoader runtime = SimulatorSandboxClassLoader.class.getClassLoader();
+      byte[] bytes = readAll(runtime.getResourceAsStream(classResName));
+      return bytes == null ? null : new ByteArrayInputStream(HeadlessUi.rewrite(bytes));
+    } catch (IOException e) {
+      return null;
     }
   }
 
