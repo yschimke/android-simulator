@@ -23,7 +23,7 @@ public final class NetworkBeacon {
   private final java.util.Map<String, java.util.Set<String>> peers = new java.util.HashMap<>();
   private final Handler main = new Handler(Looper.getMainLooper());
   private volatile DataLayerLink link;
-  private volatile Boolean shared;
+  private volatile String shared;
 
   private NetworkBeacon(Application app) {
     packageName = app.getPackageName();
@@ -45,20 +45,23 @@ public final class NetworkBeacon {
     NetworkSim.addListener(beacon::share);
   }
 
+  private static String network() {
+    return NetworkSim.sharesInternet() + "/" + NetworkSim.sharesBluetooth();
+  }
+
   private Protocol.Json frame(String type) {
-    boolean internet = NetworkSim.sharesInternet();
-    shared = internet;
+    shared = network();
     return new Protocol.Json()
         .put("type", type)
         .put("from", localId)
         .put("package", packageName)
         .put("beacon", true)
-        .put("internet", internet);
+        .put("internet", NetworkSim.sharesInternet())
+        .put("bluetooth", NetworkSim.sharesBluetooth());
   }
 
   private void share() {
-    boolean internet = NetworkSim.sharesInternet();
-    if (shared != null && shared == internet) return;
+    if (network().equals(shared)) return;
     send(frame("network"));
   }
 
@@ -87,8 +90,7 @@ public final class NetworkBeacon {
         }
         // fall through: a hello carries the peer's network.
       case "network":
-        boolean internet = frame.optBoolean("internet", true);
-        main.post(() -> NetworkSim.peerNetwork(from, internet));
+        main.post(() -> NetworkSim.peerFrame(from, frame));
         break;
       case "bye":
         boolean gone;

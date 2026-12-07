@@ -10,7 +10,9 @@ import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The sandboxed simulator's way to the network ({@code android-simulator --desktop} under a
@@ -136,8 +138,18 @@ final class ProxyRelay {
       down.start();
       try {
         InputStream fromClient = local.getInputStream();
-        toShell.write(requestHead(fromClient));
-        fromClient.transferTo(toShell);
+        String head = requestLine(fromClient);
+        // A tunnel to a home name ends when the device leaves its home network, as the gate cuts
+        // its own sockets: it sees only this relay's loopback.
+        boolean home =
+            ee.schimke.composeai.simulator.net.NetworkGate.isHomeName(targetHost(head));
+        if (home) homeTunnels.add(local);
+        try {
+          toShell.write(rewriteRequestLine(head).getBytes(StandardCharsets.ISO_8859_1));
+          fromClient.transferTo(toShell);
+        } finally {
+          homeTunnels.remove(local);
+        }
       } catch (IOException ignored) {
         // Either side closed.
       }
@@ -151,37 +163,68 @@ final class ProxyRelay {
   /** The most of a request head the relay reads to rewrite its target. */
   private static final int MAX_HEAD = 16 * 1024;
 
-  /**
-   * The proxy request's first line, read from [in], its target rewritten: a home name the home
-   * network maps ({@code lanHosts}) is named to the host's proxy by its address, which the host
-   * can reach where it cannot resolve the name. Anything else passes as it came.
-   */
-  static byte[] requestHead(InputStream in) throws IOException {
+  /** The relay's connections to home names, cut when the device leaves its home network. */
+  private static final java.util.Set<Socket> homeTunnels = ConcurrentHashMap.newKeySet();
+
+  static {
+    ee.schimke.composeai.simulator.net.NetworkGate.onLanLost(
+        () -> {
+          for (Socket tunnel : homeTunnels) {
+            try {
+              tunnel.close();
+            } catch (IOException ignored) {
+              // Already closed.
+            }
+          }
+        });
+  }
+
+  /** The proxy request's first line, read from [in]. */
+  static String requestLine(InputStream in) throws IOException {
     java.io.ByteArrayOutputStream line = new java.io.ByteArrayOutputStream();
     int b;
     while ((b = in.read()) >= 0) {
       line.write(b);
       if (b == '\n' || line.size() >= MAX_HEAD) break;
     }
-    return rewriteRequestLine(line.toString(java.nio.charset.StandardCharsets.ISO_8859_1))
-        .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+    return line.toString(StandardCharsets.ISO_8859_1);
   }
 
-  /** [line] (a request line, {@code CONNECT host:443 HTTP/1.1}) with a mapped home name replaced. */
-  static String rewriteRequestLine(String line) {
+  /** The host a request line ({@code CONNECT host:443 HTTP/1.1}, {@code GET http://host/…}) names. */
+  static String targetHost(String line) {
+    int[] span = targetSpan(line);
+    return span == null ? null : line.split(" ", 3)[1].substring(span[0], span[1]);
+  }
+
+  private static int[] targetSpan(String line) {
     String[] parts = line.split(" ", 3);
-    if (parts.length < 3) return line;
+    if (parts.length < 3) return null;
     String target = parts[1];
     int start;
     if (parts[0].equals("CONNECT")) {
       start = 0;
     } else {
       int scheme = target.indexOf("://");
-      if (scheme < 0) return line;
+      if (scheme < 0) return null;
       start = scheme + 3;
     }
     int end = start;
     while (end < target.length() && ":/?#".indexOf(target.charAt(end)) < 0) end++;
+    return new int[] {start, end};
+  }
+
+  /**
+   * [line] with its target rewritten: a home name the home network maps ({@code lanHosts}) is
+   * named to the host's proxy by its address, which the host can reach where it cannot resolve the
+   * name. Anything else passes as it came.
+   */
+  static String rewriteRequestLine(String line) {
+    int[] span = targetSpan(line);
+    if (span == null) return line;
+    String[] parts = line.split(" ", 3);
+    String target = parts[1];
+    int start = span[0];
+    int end = span[1];
     String host = target.substring(start, end);
     String address = ee.schimke.composeai.simulator.net.NetworkGate.lanTarget(host);
     if (address == null) return line;

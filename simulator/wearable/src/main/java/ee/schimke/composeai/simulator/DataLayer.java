@@ -37,6 +37,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -684,8 +685,7 @@ public final class DataLayer {
           break;
         case "network":
           {
-            boolean internet = frame.optBoolean("internet", true);
-            onMain(() -> NetworkSim.peerNetwork(from, internet));
+            onMain(() -> NetworkSim.peerFrame(from, frame));
           }
           break;
         case "capabilities":
@@ -726,9 +726,11 @@ public final class DataLayer {
     String id = frame.getString("from");
     if (frame.optBoolean("beacon")) {
       // A device whose app has no Data Layer: its network only, never a node an app sees.
+      synchronized (this) {
+        beaconApps.computeIfAbsent(id, k -> new LinkedHashSet<>()).add(packageOf(frame));
+      }
       if (!frame.optBoolean("reply")) send(hello(true).put("to", id));
-      boolean beaconInternet = frame.optBoolean("internet", true);
-      onMain(() -> NetworkSim.peerNetwork(id, beaconInternet));
+      onMain(() -> NetworkSim.peerFrame(id, frame));
       return;
     }
     boolean known;
@@ -775,8 +777,7 @@ public final class DataLayer {
       }
     }
     // The peer's own network: a watch's Bluetooth reaches the internet only through it.
-    boolean peerInternet = frame.optBoolean("internet", true);
-    onMain(() -> NetworkSim.peerNetwork(id, peerInternet));
+    onMain(() -> NetworkSim.peerFrame(id, frame));
     log("peer " + id + " (" + peer.packageName + ") connected, capabilities " + peer.capabilities);
     CompanionDevices.peerConnected(id, peer.name, isWatch(app));
     PeerPresence.peerConnected(id);
@@ -804,8 +805,14 @@ public final class DataLayer {
     synchronized (this) {
       peer = peers.get(id);
       if (peer == null) {
-        // A network beacon (an app without a Data Layer) left: only its network goes.
-        onMain(() -> NetworkSim.peerNetwork(id, null));
+        // A network beacon (an app without a Data Layer) left: its node's network goes with the
+        // last of them.
+        Set<String> apps = beaconApps.get(id);
+        if (apps != null && pkg != null) apps.remove(pkg);
+        if (apps == null || apps.isEmpty() || pkg == null) {
+          beaconApps.remove(id);
+          onMain(() -> NetworkSim.peerNetwork(id, null));
+        }
         return;
       }
       if (pkg != null) {
@@ -857,8 +864,11 @@ public final class DataLayer {
     List<String> gone;
     synchronized (this) {
       gone = new ArrayList<>(peers.keySet());
+      beaconApps.clear();
     }
     for (String id : gone) onBye(id, null);
+    // The network beacons' nodes go too.
+    onMain(NetworkSim::forgetPeers);
   }
 
   private void onCapabilities(String from, String pkg, JSONArray capabilities)
@@ -1524,12 +1534,23 @@ public final class DataLayer {
             .put("package", app.getPackageName())
             .put("capabilities", capabilitiesJson())
             .put("reply", reply);
-    if (!agent) hello.put("internet", sharedInternet = NetworkSim.sharesInternet());
+    if (!agent) {
+      String shared = sharedNetwork();
+      hello.put("internet", NetworkSim.sharesInternet()).put("bluetooth", NetworkSim.sharesBluetooth());
+      sharedNetwork = shared;
+    }
     return hello;
   }
 
-  /** Whether the peers last heard this device reaches the internet. */
-  private volatile Boolean sharedInternet;
+  /** What the peers last heard of this device's network: its internet and Bluetooth radio. */
+  private volatile String sharedNetwork;
+
+  private static String sharedNetwork() {
+    return NetworkSim.sharesInternet() + "/" + NetworkSim.sharesBluetooth();
+  }
+
+  /** The apps of each node on the hub only as a network beacon (no Data Layer of their own). */
+  private final Map<String, Set<String>> beaconApps = new HashMap<>();
 
   /**
    * Tells the peers when this device's own network gains or loses the internet: a watch on {@code
@@ -1537,10 +1558,13 @@ public final class DataLayer {
    */
   private void shareNetwork() {
     if (agent) return;
-    boolean internet = NetworkSim.sharesInternet();
-    if (sharedInternet != null && sharedInternet == internet) return;
-    sharedInternet = internet;
-    send(frame("network").put("internet", internet));
+    String shared = sharedNetwork();
+    if (shared.equals(sharedNetwork)) return;
+    sharedNetwork = shared;
+    send(
+        frame("network")
+            .put("internet", NetworkSim.sharesInternet())
+            .put("bluetooth", NetworkSim.sharesBluetooth()));
   }
 
   private void send(JSONObjectBuilder frame) {

@@ -124,6 +124,21 @@ public final class NetworkGate {
     return state();
   }
 
+  private static final List<Runnable> lanLost = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  /**
+   * Runs [listener] when the device leaves its home network: for connections this gate does not
+   * see the destination of (the sandbox's proxy relay, whose tunnels end on its own loopback).
+   */
+  public static void onLanLost(Runnable listener) {
+    lanLost.add(listener);
+  }
+
+  /** Whether [host] is a home network name: one {@code lanHosts} names, or a home suffix. */
+  public static boolean isHomeName(String host) {
+    return host != null && isLanName(host.toLowerCase(Locale.ROOT));
+  }
+
   /**
    * Whether the device is on the home network ([onLan]: Wi-Fi, Ethernet, a VPN over Wi-Fi), and
    * the names only that network resolves ([hosts]: a name, or {@code *.suffix}, to the address its
@@ -153,6 +168,7 @@ public final class NetworkGate {
           cut.incrementAndGet();
         }
       }
+      for (Runnable listener : lanLost) listener.run();
     }
     return state();
   }

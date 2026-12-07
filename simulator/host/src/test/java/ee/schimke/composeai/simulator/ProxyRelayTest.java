@@ -30,6 +30,24 @@ public class ProxyRelayTest {
   }
 
   @Test
+  public void aRequestLineNamesItsHost() {
+    assertEquals("homeassistant.local", ProxyRelay.targetHost("CONNECT homeassistant.local:443 HTTP/1.1\r\n"));
+    assertEquals("example.com", ProxyRelay.targetHost("GET http://example.com/a HTTP/1.1\r\n"));
+    assertEquals(null, ProxyRelay.targetHost("garbage"));
+  }
+
+  @Test
+  public void leavingTheHomeNetworkTellsTheRelay() {
+    NetworkGate.configureLan(true, Collections.emptyMap());
+    java.util.concurrent.atomic.AtomicInteger lost = new java.util.concurrent.atomic.AtomicInteger();
+    NetworkGate.onLanLost(lost::incrementAndGet);
+    NetworkGate.configureLan(true, Collections.emptyMap());
+    assertEquals(0, lost.get());
+    NetworkGate.configureLan(false, Collections.emptyMap());
+    assertEquals(1, lost.get());
+  }
+
+  @Test
   public void offTheHomeNetworkNothingIsRewritten() {
     NetworkGate.configureLan(false, Map.of("homeassistant.local", "10.0.2.2"));
     assertEquals(

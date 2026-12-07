@@ -214,10 +214,42 @@ public final class NetworkSim {
     }
   }
 
-  /** The Bluetooth radio went [on] or off: a watch's {@code bluetooth} network goes with it. */
+  private static void runListeners() {
+    for (Runnable listener : listeners) {
+      try {
+        listener.run();
+      } catch (RuntimeException e) {
+        System.err.println("network: a listener failed: " + e);
+      }
+    }
+  }
+
+  /**
+   * The Bluetooth radio went [on] or off: a watch's {@code bluetooth} network goes with it, and a
+   * phone's peers hear that their Bluetooth link to it did.
+   */
   void bluetoothRadioChanged(boolean on) {
-    if (model.mode != Mode.BLUETOOTH || model.bluetoothRadio == on) return;
-    apply(true);
+    if (model.mode != Mode.BLUETOOTH) {
+      runListeners();
+      return;
+    }
+    if (model.bluetoothRadio != on) apply(true);
+  }
+
+  /** Whether this device's Bluetooth radio is on, as its peers hear it: their link to it. */
+  public static boolean sharesBluetooth() {
+    NetworkSim sim = instance;
+    return sim == null || sim.bluetooth == null || sim.bluetooth.isOn();
+  }
+
+  /**
+   * A peer's {@code hello} or {@code network} [frame]: its {@code internet}, and whether its
+   * Bluetooth radio is on ({@code bluetooth}), without which no watch reaches it over Bluetooth.
+   * Call on the main thread.
+   */
+  public static void peerFrame(String node, JSONObject frame) {
+    boolean internet = frame.optBoolean("internet", true);
+    peerNetwork(node, frame.optBoolean("bluetooth", true) ? internet : null);
   }
 
   /** The hub went away: no peer is connected any more. Call on the main thread. */
@@ -431,13 +463,7 @@ public final class NetworkSim {
       app.sendBroadcast(change);
     }
     if (notify) sync();
-    for (Runnable listener : listeners) {
-      try {
-        listener.run();
-      } catch (RuntimeException e) {
-        System.err.println("network: a listener failed: " + e);
-      }
-    }
+    runListeners();
   }
 
   /** Restricts or restores app network access when Doze mode enters or leaves a maintenance window. */

@@ -424,6 +424,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public final fun defaultMaxHeap (Ljava/lang/Long;)Ljava/lang/String;
 	public final fun getJVM_ARGS ()Ljava/util/List;
 	public final fun getROBOLECTRIC_JVM_ARGS ()Ljava/util/List;
+	public final fun pairedWatchNetwork (Ljava/lang/String;)Ljava/lang/String;
 	public final fun resolvePluginJars (Ljava/util/List;)Ljava/util/List;
 }
 
