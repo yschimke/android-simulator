@@ -2365,7 +2365,7 @@
   // ---- Inspect: the view hierarchy, its nodes drawn on the screen -------------------------------
   // Views: the windows' views and Compose semantics (`hierarchy`). Compose: the composables
   // (`composition`), each with the screen its layouts take and, while counting, its compositions.
-  const inspect = { device: null, windows: null, nodes: [], sel: null, picking: false, busy: false, mode: 'views', compose: null, lib: false, poll: 0 };
+  const inspect = { device: null, windows: null, nodes: [], sel: null, picking: false, busy: false, again: null, mode: 'views', compose: null, lib: false, poll: 0 };
   const INSPECT_EMPTY = { views: 'Refresh to read what is on screen, then hover a row to see it on the device.', compose: 'Refresh to read the composables on screen, then hover a row to see it on the device.' };
   function inspectReset() { inspect.windows = null; inspect.compose = null; inspect.nodes = []; inspect.sel = null; inspectPicking(false); highlight(null); $('sim-inspect-node').hidden = true; $('sim-inspect-note').textContent = ''; $('sim-inspect-tree').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY[inspect.mode] + '</p>'; }
   function inspectPicking(on) {
@@ -2385,13 +2385,16 @@
   // A path of names and sibling places, which picks the same node again after a refresh.
   function inspectPath(n, parent, i) { return (parent ? parent + '/' : '') + (n.name || n.cls || '?') + '#' + i; }
   async function inspectRefresh(args) {
-    if (inspect.busy || !session) return;
+    // One read at a time; one asked for meanwhile (a switch of tree, a count) runs after it.
+    if (inspect.busy) { inspect.again = args || inspect.again || {}; return; }
+    if (!session) return;
     inspect.device = inspect.device || $('sim-inspect-device').value || focused;
     $('sim-inspect-device').value = inspect.device;
     const mode = inspect.mode;
     inspect.busy = true;
     let r;
     try { r = await command(mode === 'compose' ? 'composition' : 'hierarchy', args || {}, inspect.device); } finally { inspect.busy = false; }
+    if (inspect.again) { const next = inspect.again; inspect.again = null; inspectRefresh(next); if (mode !== inspect.mode || Object.keys(next).length) return; }
     if (mode !== inspect.mode) return;
     const tree = $('sim-inspect-tree');
     if (!r || !r.ok || !r.result) { tree.innerHTML = ''; tree.appendChild(el('p', 'muted empty', 'Could not read the screen: ' + ((r && r.error) || 'no answer'))); return; }
@@ -2483,7 +2486,7 @@
     const add = (k, v) => { if (v == null || v === '') return; dl.append(el('dt', null, k), el('dd', null, String(v))); };
     if (inspect.mode === 'compose') {
       add('Composable', node.name); add('Package', node.package); add('Source', node.file ? node.file + (node.line ? ':' + node.line : '') : null);
-      if (node.count != null) add('Compositions', node.count + ' since counting began' + (node.count > 1 ? ' (' + (node.count - 1) + ' after the first)' : ''));
+      if (node.count != null && inspect.compose && inspect.compose.counting) add('Compositions', node.count + ' since counting began' + (node.count > 1 ? ' (' + (node.count - 1) + ' after the first)' : ''));
     } else {
       add('Class', node.cls); add('Text', node.text); add('Description', node.desc); add('Resource id', node.resourceId);
       add('Hint', node.hint); add('State', node.state);

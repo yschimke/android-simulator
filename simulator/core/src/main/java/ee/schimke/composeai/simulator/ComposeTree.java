@@ -166,7 +166,7 @@ public final class ComposeTree {
     final Map<Class<?>, Map<String, Method>> methods = new HashMap<>();
     Map<String, String> packages;
     ClassLoader loader;
-    Method boundsInRoot;
+    Method boundsInWindow;
     int count;
     int visited;
     boolean named;
@@ -194,8 +194,12 @@ public final class ComposeTree {
           loader = view.getClass().getClassLoader();
           int[] at = new int[2];
           view.getLocationOnScreen(at);
-          offsetX = at[0];
-          offsetY = at[1];
+          // Bounds are read in window coordinates, which a ComposeView nested in an AndroidView
+          // (a composition this one holds) shares with it; the window's place on screen is added.
+          int[] inWindow = new int[2];
+          view.getLocationInWindow(inWindow);
+          offsetX = at[0] - inWindow[0];
+          offsetY = at[1] - inWindow[1];
           Out top = new Out();
           composition(composer, top, 0);
           if (!top.nodes.isEmpty()) {
@@ -335,15 +339,15 @@ public final class ComposeTree {
       Object coordinates = call(node, "getCoordinates");
       if (coordinates == null || !Boolean.TRUE.equals(call(coordinates, "isAttached"))) return null;
       try {
-        if (boundsInRoot == null) {
+        if (boundsInWindow == null) {
           ClassLoader l = node.getClass().getClassLoader();
-          boundsInRoot =
+          boundsInWindow =
               Class.forName("androidx.compose.ui.layout.LayoutCoordinatesKt", false, l)
                   .getMethod(
-                      "boundsInRoot",
+                      "boundsInWindow",
                       Class.forName("androidx.compose.ui.layout.LayoutCoordinates", false, l));
         }
-        Object rect = boundsInRoot.invoke(null, coordinates);
+        Object rect = boundsInWindow.invoke(null, coordinates);
         float l = (Float) call(rect, "getLeft");
         float t = (Float) call(rect, "getTop");
         float r = (Float) call(rect, "getRight");

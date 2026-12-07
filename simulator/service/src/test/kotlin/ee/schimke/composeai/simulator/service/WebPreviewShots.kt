@@ -291,6 +291,19 @@ class WebPreviewShots {
     page.click("#sim-inspect-tree .row:has-text(\"TaskRow\")")
     await(".device.live.phone .screen .hl.sel")
     shot("viewer-inspect-compose", "Viewer: Inspect's Compose tree, counting recompositions")
+    // Not counting, with the libraries' composables shown under the app's.
+    runtime.answers["composition"] =
+      Json.parseToJsonElement(COMPOSITION.replace("\"counting\":true", "\"counting\":false"))
+    page.click("#sim-inspect-refresh")
+    await("#sim-inspect-tree:not(:has(.cnt))")
+    page.click("#sim-inspect-lib")
+    await("#sim-inspect-tree .row:has-text(\"LazyColumn\")")
+    page.click("#sim-inspect-tree .row:has-text(\"TaskList\")")
+    shot(
+      "viewer-inspect-compose-library",
+      "Viewer: Inspect's Compose tree with library composables",
+    )
+    page.click("#sim-inspect-lib")
     page.click("#sim-inspect-views")
     runtime.answers.remove("composition")
 
