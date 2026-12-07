@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.36.1](https://github.com/yschimke/android-simulator/compare/v0.36.0...v0.36.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **service:** list each release repository once for all its apps ([#433](https://github.com/yschimke/android-simulator/issues/433)) ([afafacd](https://github.com/yschimke/android-simulator/commit/afafacdf3bcbd4130f80df8a35d74d0e748577ba))
+* **service:** load apps' native code in jailed simulators from a provisioned host-natives directory ([#434](https://github.com/yschimke/android-simulator/issues/434)) ([99282ce](https://github.com/yschimke/android-simulator/commit/99282ce000ea29baaa9642241d560deec5c680e8))
+* stream APKs to disk in sim-web; PBES1 ciphers from Bouncy Castle ([#431](https://github.com/yschimke/android-simulator/issues/431)) ([8bde897](https://github.com/yschimke/android-simulator/commit/8bde897ff4c50ef27a23b3d2a0a82bd81fef40dc))
+
 ## [0.36.0](https://github.com/yschimke/android-simulator/compare/v0.35.0...v0.36.0) (2026-12-07)
 
 
