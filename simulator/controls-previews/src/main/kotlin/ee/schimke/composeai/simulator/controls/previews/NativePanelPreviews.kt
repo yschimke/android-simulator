@@ -34,7 +34,7 @@ private val WHS_VALUES =
 
 /** Plays [document] for [panel], as the desktop's Controls window would. */
 @Composable
-private fun PlayedNative(panel: JsonObject, document: (JsonObject) -> ByteArray) {
+internal fun PlayedNative(panel: JsonObject, document: (JsonObject) -> ByteArray) {
   val bytes = remember(panel) { document(panel) }
   val controls = remember(panel) { NativeControlPanelDocument.controls(panel) }
   val named =

@@ -1,6 +1,8 @@
 package ee.schimke.composeai.simulator.controls
 
+import ee.schimke.composeai.simulator.controls.panels.CarPanel
 import ee.schimke.composeai.simulator.controls.panels.HealthServicesPanel
+import ee.schimke.composeai.simulator.controls.panels.TvRemotePanel
 import java.io.File
 import kotlin.system.exitProcess
 
@@ -17,7 +19,12 @@ object PanelDocuments {
   const val RESOURCE_DIR = "simulator-panels"
 
   /** Each panel id's capture. */
-  val captures: Map<String, () -> ByteArray> = mapOf("whs" to HealthServicesPanel::capture)
+  val captures: Map<String, () -> ByteArray> =
+    mapOf(
+      "whs" to HealthServicesPanel::capture,
+      "tv-remote" to TvRemotePanel::capture,
+      "car" to CarPanel::capture,
+    )
 
   /** Writes every panel in [captures] (or those in [ids]) to `[out]/simulator-panels/<id>.rc`. */
   fun write(out: File, ids: Collection<String> = captures.keys) {

@@ -39,6 +39,12 @@ final class TvRemoteControls implements ControlPanel {
     return PANEL.controls;
   }
 
+  /** The panel's own document, laid out like a remote (`TvRemotePanel`), captured at build time. */
+  @Override
+  public byte[] document() {
+    return ControlPanel.bundledDocument(TvRemoteControls.class, PANEL.id);
+  }
+
   @Override
   public JSONObject values() {
     try {
