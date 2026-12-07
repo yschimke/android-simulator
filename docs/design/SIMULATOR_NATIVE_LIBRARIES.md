@@ -126,7 +126,7 @@ libraries.
 
 | Library (artifact, version) | Natives (ABIs) | Load site and handler | Host build | Strategy |
 | --- | --- | --- | --- | --- |
-| SQLCipher (`net.zetetic:sqlcipher-android` 4.20.0; legacy `android-database-sqlcipher` 4.5.4) | `libsqlcipher.so` (4 ABIs) | No load in the library's classes; the app loads it | None | C candidate ([#6421](https://github.com/yschimke/compose-ai-tools/issues/6421)) |
+| SQLCipher (`net.zetetic:sqlcipher-android` 4.20.0; legacy `android-database-sqlcipher` 4.5.4) | `libsqlcipher.so` (4 ABIs) | No load in the library's classes; the app loads it (Element X: `SqlCipherDriverFactory.<clinit>`, while `Application.onCreate` runs) | None | **C: built here** for `sqlcipher-android` (`host-natives/sqlcipher`, Linux x86_64; [the sqlcipher host build](#the-sqlcipher-host-build)); the legacy artifact is not covered |
 | MMKV (`com.tencent:mmkv` / `mmkv-static` 2.4.3) | `libmmkv.so` (**arm64-v8a, x86_64 only**) | `MMKV.tryLoadNativeLib`, no handler | None | C candidate ([#6420](https://github.com/yschimke/compose-ai-tools/issues/6420)) |
 | Realm Java (`io.realm:realm-android-library` 10.19.0) | `librealm-jni.so` | `RealmCore.loadCorrectLibrary` catches `Throwable`, tries variants | None | Out of scope (SDK deprecated) |
 | Realm Kotlin (`io.realm.kotlin:cinterop-android` 3.0.0) | `librealmc.so` | `loadAndroidNativeLibs`, no handler | `cinterop-jvm` 3.0.0: linux, macOS, windows, same name `realmc` | B (SDK deprecated; [#6419](https://github.com/yschimke/compose-ai-tools/issues/6419)) |
@@ -439,16 +439,32 @@ bindings, which load it with JNA.
   `host-natives/verify`'s `MatrixSdkFfiTest` in Robolectric against the release's own bindings:
   `Android.init`, every UniFFI component's checksums, the commit the library reports, and calls
   into Rust.
-- **Not covered.** Element X's other Rust libraries load later, not at startup:
-  `libmatrix_rtc_ffi` (calls), `libuniffi_wysiwyg_composer` (the rich text editor), and the
-  non-Rust `libsqlcipher`, `libmaplibre`, `libzxingcpp_android`, `libopuscodec`.
+- **Element X.** With this build and [SQLCipher's](#the-sqlcipher-host-build), Element X starts in
+  the simulator to its onboarding screen. Its startup also binds Element Classic's service (another
+  app, to offer migrating its session); the simulator now fails a bind nothing on the device serves,
+  as a device does, rather than Robolectric's `onServiceConnected(null, null)`.
+- **Not covered.** Element X's other native libraries are not loaded at startup and have no host
+  build: `libmatrix_rtc_ffi` (calls), `libuniffi_wysiwyg_composer` (the rich text editor),
+  `libmaplibre`, `libzxingcpp_android`, `libopuscodec`.
+
+## The sqlcipher host build
+
+[`host-natives/sqlcipher/`](../../host-natives/sqlcipher) builds `libsqlcipher` from
+sqlcipher-android's sources at the release's tag, as its `ndk-build` does: the SQLCipher
+amalgamation, generated from its `sqlcipher` submodule (which needs Tcl), with the `Android.mk`'s
+flags, over libtomcrypt (the published AAR's provider, so no OpenSSL), and the JNI layer, AOSP's
+`android.database.sqlite` bindings, which registers its natives in `JNI_OnLoad`. The sources are
+unchanged; only `<android/log.h>` is a host stand-in, logging to stderr. The library exports only
+`JNI_OnLoad` and binds its own SQLite (`-Bsymbolic`), as the JVM can have another SQLite loaded. A
+later release reuses the build through `index.py watch` only where its native API is unchanged.
+`host-natives-sqlcipher.yml`'s `verify-sqlcipher` job writes an encrypted database through the
+release's own classes in Robolectric, reads it back, and checks a wrong key is refused.
 
 ## Strategy C candidates beyond graphics-path
 
 | Library | Why it might work | Why it might not |
 | --- | --- | --- |
 | MMKV ([#6420](https://github.com/yschimke/compose-ai-tools/issues/6420)) | Hard failure at startup in apps that use it; open-source C++ with a POSIX core | The JNI layer may use Android-only APIs (ashmem, `android/log`); not inspected |
-| SQLCipher ([#6421](https://github.com/yschimke/compose-ai-tools/issues/6421)) | Open-source C; Android-only binaries | The JNI glue derives from AOSP's SQLite bindings and their helpers; the app loads the library itself, so the name has to match |
 | DataStore shared counter | About four POSIX calls; sqlite-bundled is an AndroidX precedent for host targets | Not needed while the Kotlin fallback survives R8; better upstreamed into AndroidX |
 
 Each needs the same discipline as graphics-path: a recipe beside `host-natives/graphics-path/`, with

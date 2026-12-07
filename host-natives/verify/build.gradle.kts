@@ -63,12 +63,26 @@ val matrixSdkFfiAar =
     )
   }
 // What the bindings need at run time off Android: JNA's desktop jar (with its own jnidispatch),
-// Kotlin and coroutines.
+// Kotlin and coroutines (sqlcipher-android needs Kotlin too).
 val matrixSdkFfiRuntime =
   configurations.create("matrixSdkFfiRuntime") {
     dependencies.add(project.dependencies.create("net.java.dev.jna:jna:5.18.1"))
     dependencies.add(project.dependencies.create(libs.kotlinx.coroutines.core.get()))
   }
+// The sqlcipher-android release host-natives/sqlcipher builds libsqlcipher from: its JNI_OnLoad
+// registers the natives of exactly that release's classes. They implement androidx.sqlite's
+// SupportSQLiteDatabase.
+val sqlCipherVersion = recipeProperty("sqlcipher", "version")
+val sqlCipherAars =
+  configurations.create("sqlCipherAars") {
+    isTransitive = false
+    dependencies.add(project.dependencies.create("net.zetetic:sqlcipher-android:$sqlCipherVersion@aar"))
+    dependencies.add(project.dependencies.create("androidx.sqlite:sqlite-android:2.7.0@aar"))
+  }
+val sqlCipherDir: File =
+  (findProperty("sqlCipherDir") as String?)?.let(::File)
+    ?: rootDir.resolve("../build/sqlcipher/linux-x86_64")
+
 val matrixSdkFfiDir: File =
   (findProperty("matrixSdkFfiDir") as String?)?.let(::File)
     ?: rootDir.resolve("../build/matrix-sdk-ffi/linux-x86_64")
@@ -115,6 +129,7 @@ fun aarClasses(name: String, from: Configuration): FileCollection {
 val monitorClasses = aarClasses("monitor", aar)
 val filamentClasses = aarClasses("filament", filamentAar)
 val matrixSdkFfiClasses = aarClasses("matrixSdkFfi", matrixSdkFfiAar)
+val sqlCipherClasses = aarClasses("sqlCipher", sqlCipherAars)
 val graphicsPathClasses = graphicsPathAars.mapValues { (name, conf) -> aarClasses(name, conf) }
 
 dependencies {
@@ -122,6 +137,7 @@ dependencies {
   testCompileOnly(graphicsPathClasses.getValue("pinnedByCompose"))
   testCompileOnly(filamentClasses)
   testCompileOnly(matrixSdkFfiClasses)
+  testCompileOnly(sqlCipherClasses)
 }
 
 tasks.test { enabled = false }
@@ -153,6 +169,7 @@ fun verification(name: String, graphicsPath: String, libraryDir: Provider<File>,
     filter {
       excludeTestsMatching("*FilamentTest")
       excludeTestsMatching("*MatrixSdkFfiTest")
+      excludeTestsMatching("*SqlCipherTest")
     }
     systemProperty("hostNatives.expect", expect)
     systemProperty("hostNatives.graphicsPath", graphicsPathVersions.getValue(graphicsPath))
@@ -243,6 +260,38 @@ tasks.register<Test>("verifyMatrixSdkFfi") {
     systemProperty("jna.library.path", matrixSdkFfiDir.absolutePath)
   }
   systemProperty("matrixSdkFfi.commit", recipeProperty("matrix-sdk-ffi", "commit"))
+  systemProperty("robolectric.logging", "stdout")
+  mavenCache?.let { (url, user, token) ->
+    systemProperty("robolectric.dependency.repo.url", "${url.trimEnd('/')}/central")
+    systemProperty("robolectric.dependency.repo.username", user)
+    systemProperty("robolectric.dependency.repo.password", token)
+  }
+  testLogging {
+    events("passed", "failed")
+    showStandardStreams = true
+    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+  }
+}
+
+// host-natives/sqlcipher: an encrypted database through the release's own classes.
+tasks.register<Test>("verifySqlCipher") {
+  group = "verification"
+  description = "Checks the libsqlcipher build in -PsqlCipherDir against Robolectric."
+  testClassesDirs = sourceSets.test.get().output.classesDirs
+  classpath = sourceSets.test.get().runtimeClasspath + sqlCipherClasses + matrixSdkFfiRuntime
+  filter { includeTestsMatching("*SqlCipherTest") }
+  jvmArgs(
+    "--add-opens=java.base/java.nio=ALL-UNNAMED",
+    "--add-opens=java.base/java.io=ALL-UNNAMED",
+    "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+  )
+  inputs.dir(sqlCipherDir).withPropertyName("sqlCipherDir")
+  doFirst {
+    check(sqlCipherDir.resolve("host-natives.properties").isFile) {
+      "no host-natives sqlcipher build in $sqlCipherDir; run host-natives/build.sh sqlcipher first"
+    }
+    systemProperty("java.library.path", sqlCipherDir.absolutePath)
+  }
   systemProperty("robolectric.logging", "stdout")
   mavenCache?.let { (url, user, token) ->
     systemProperty("robolectric.dependency.repo.url", "${url.trimEnd('/')}/central")

@@ -1399,6 +1399,18 @@
       "builds": []
     },
     {
+      "library": "sqlcipher",
+      "artifact": "net.zetetic:sqlcipher-android",
+      "android": {
+        "artifact": "net.zetetic:sqlcipher-android",
+        "repository": "https://repo1.maven.org/maven2"
+      },
+      "release": {
+        "recipe": "sqlcipher"
+      },
+      "builds": []
+    },
+    {
       "library": "gdx",
       "artifact": "com.badlogicgames.gdx:gdx",
       "android": {

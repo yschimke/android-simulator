@@ -6,11 +6,14 @@ import android.app.Instrumentation;
 import android.app.Instrumentation.ActivityResult;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.Display;
 import ee.schimke.composeai.simulator.DevicePeers;
 import ee.schimke.composeai.simulator.TestRunnerApplication;
+import java.util.concurrent.Executor;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadow.api.Shadow;
@@ -25,8 +28,9 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  * written into the start's options, as {@code ActivityOptions.setLaunchDisplayId} would, unless
  * the caller named one. Also notifies {@link TestRunnerApplication} when a custom test runner calls
  * static {@code Instrumentation.newApplication(Class, Context)}, and refuses a start of another of
- * the device's apps' activities that is not exported to it ({@link DevicePeers}). Added to the shadow map by name,
- * by {@link SimulatorSandbox}.
+ * the device's apps' activities that is not exported to it ({@link DevicePeers}). A {@code
+ * bindService} that nothing on the device serves returns false, as on a device ({@link
+ * #nothingServes}). Added to the shadow map by name, by {@link SimulatorSandbox}.
  */
 @Implements(className = "android.app.Instrumentation")
 public class SimulatorShadowInstrumentation extends ShadowInstrumentation {
@@ -87,6 +91,45 @@ public class SimulatorShadowInstrumentation extends ShadowInstrumentation {
     DevicePeers.checkActivityStart(who, intent);
     return super.execStartActivity(
         who, contextThread, token, target, intent, requestCode, onCallersDisplay(who, options));
+  }
+
+  /**
+   * Robolectric answers a bind that nothing registered a binder for with a connection to no
+   * component: {@code onServiceConnected(null, null)}, which no device ever delivers and which apps
+   * written in Kotlin fail on at once (a non-null {@code ComponentName} parameter). Element X binds
+   * Element Classic's service, another app, to offer migrating its session. Where neither a binder
+   * is registered for the intent nor any installed package declares a service for it, the bind
+   * fails as on a device: {@code bindService} returns false and the connection is never called.
+   * ({@link SimulatorShadowContextImpl} has already given the simulator's own services and
+   * stand-ins their chance to register.)
+   */
+  @Override
+  protected boolean bindService(Intent intent, ServiceConnection connection, int flags) {
+    if (nothingServes(intent)) return false;
+    return super.bindService(intent, connection, flags);
+  }
+
+  @Override
+  protected boolean bindService(
+      Intent intent, int flags, Executor executor, ServiceConnection connection) {
+    if (nothingServes(intent)) return false;
+    return super.bindService(intent, flags, executor, connection);
+  }
+
+  private boolean nothingServes(Intent intent) {
+    if (intent == null) return false;
+    ServiceConnectionDataWrapper data = getServiceConnectionDataWrapper(intent);
+    if (data != null && (data.componentNameForBindService != null || data.binderForBindService != null)) {
+      return false;
+    }
+    Application app = RuntimeEnvironment.getApplication();
+    if (app == null) return false;
+    try {
+      return app.getPackageManager().resolveService(intent, 0) == null
+          && app.getPackageManager().queryIntentServices(intent, 0).isEmpty();
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 
   /** [options], launching on [who]'s display when that is a secondary one and none is named. */
