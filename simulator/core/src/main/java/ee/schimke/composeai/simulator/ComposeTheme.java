@@ -182,7 +182,8 @@ public final class ComposeTheme {
     used.sort(
         Comparator.comparing((Font f) -> f.requested)
             .thenComparingInt(f -> f.weight)
-            .thenComparing(f -> f.style));
+            .thenComparing(f -> f.style)
+            .thenComparing(f -> String.valueOf(f.sourceFile)));
     for (Font font : used) fonts.put(font.json());
     Protocol.Json out =
         new Protocol.Json()
@@ -261,7 +262,8 @@ public final class ComposeTheme {
     /** By the identity of the three token objects. */
     final Map<List<Object>, Theme> themes = new LinkedHashMap<>();
 
-    final Map<String, Font> fonts = new LinkedHashMap<>();
+    /** By the family itself (its faces, by value), weight and style. */
+    final Map<List<Object>, Font> fonts = new LinkedHashMap<>();
     ClassLoader loader;
     /** Per system: its three {@code CompositionLocal}s, or null where the app has not got it. */
     List<Object[]> locals;
@@ -427,28 +429,61 @@ public final class ComposeTheme {
         if (!name.endsWith("Element")) continue;
         Object style = ComposeTree.field(modifier, "style");
         if (style == null) continue;
-        font(style, ComposeTree.field(modifier, "fontFamilyResolver"), sample(modifier));
+        Object resolver = ComposeTree.field(modifier, "fontFamilyResolver");
+        Object text = ComposeTree.field(modifier, "text");
+        String string = text == null ? "" : text.toString();
+        Object family = getter(style, "getFontFamily");
+        Object fontWeight = getter(style, "getFontWeight");
+        Object fontStyle = getter(style, "getFontStyle");
+        // An AnnotatedString's spans may set their own family, weight or style: each is a font
+        // of its own, over the base style's where it leaves one unset. The base counts where some
+        // text is left in it.
+        boolean[] spanned = new boolean[string.length()];
+        Object spans = text == null ? null : call(text, "getSpanStyles");
+        if (spans instanceof List) {
+          for (Object range : (List<?>) spans) {
+            Object span = call(range, "getItem");
+            Object f = getter(span, "getFontFamily");
+            Object w = getter(span, "getFontWeight");
+            Object st = getter(span, "getFontStyle");
+            if (f == null && w == null && st == null) continue;
+            int start = clamp(call(range, "getStart"), string.length());
+            int end = clamp(call(range, "getEnd"), string.length());
+            if (end <= start) continue;
+            for (int i = start; i < end; i++) spanned[i] = true;
+            font(
+                f != null ? f : family,
+                w != null ? w : fontWeight,
+                st != null ? st : fontStyle,
+                resolver,
+                sample(string.substring(start, end)));
+          }
+        }
+        boolean base = string.isEmpty();
+        for (boolean b : spanned) base |= !b;
+        if (base) font(family, fontWeight, fontStyle, resolver, sample(string));
         return;
       }
     }
 
-    String sample(Object modifier) {
-      Object text = ComposeTree.field(modifier, "text");
-      if (text == null) return null;
-      String s = text.toString().replace('\n', ' ').trim();
+    int clamp(Object value, int length) {
+      int v = value instanceof Integer ? (Integer) value : 0;
+      return Math.max(0, Math.min(length, v));
+    }
+
+    String sample(String text) {
+      String s = text.replace('\n', ' ').trim();
       return s.length() > 40 ? s.substring(0, 40) + "…" : s;
     }
 
-    void font(Object style, Object resolver, String sample) {
-      Object family = getter(style, "getFontFamily");
-      Object fontWeight = getter(style, "getFontWeight");
-      Object fontStyle = getter(style, "getFontStyle");
+    void font(Object family, Object fontWeight, Object fontStyle, Object resolver, String sample) {
       int weight = 400;
       Object w = fontWeight == null ? null : call(fontWeight, "getWeight");
       if (w instanceof Integer) weight = (Integer) w;
       String italic = fontStyle != null && fontStyle.toString().contains("Italic") ? "italic" : "normal";
       String requested = requestedFamily(family);
-      String key = requested + "|" + weight + "|" + italic;
+      // The family itself, not its label: two families can share a first face and differ after.
+      List<Object> key = Arrays.asList(family == null ? "" : family, weight, italic);
       Font font = fonts.get(key);
       if (font == null) {
         font = new Font();
