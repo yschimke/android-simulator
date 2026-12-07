@@ -13,6 +13,33 @@ import org.junit.Test;
 public class NetworkModelTest {
 
   @Test
+  public void aWatchOnBluetoothReachesTheInternetOnlyThroughItsPhone() {
+    NetworkModel m = new NetworkModel();
+    assertTrue(m.onLan());
+    m.mode(Mode.BLUETOOTH);
+    // No phone connected: no link at all.
+    assertNull(m.defaultTransport());
+    assertFalse(m.internet());
+    // The phone connects, but is offline itself: connected, nothing reachable.
+    m.phoneConnected = true;
+    assertEquals(Transport.BLUETOOTH, m.defaultTransport());
+    assertFalse(m.internet());
+    m.phoneInternet = true;
+    assertEquals(Transport.BLUETOOTH, m.defaultTransport());
+    assertTrue(m.internet());
+    assertFalse(m.onLan());
+    assertFalse(m.isMetered(Transport.BLUETOOTH));
+    assertEquals(Mode.BLUETOOTH, Mode.of("bluetooth"));
+    m.airplane(true);
+    assertNull(m.defaultTransport());
+    m.airplane(false);
+    m.mode(Mode.CELLULAR);
+    assertFalse(m.onLan());
+    m.mode(Mode.VPN);
+    assertTrue(m.onLan());
+  }
+
+  @Test
   public void wifiByDefault() {
     NetworkModel m = new NetworkModel();
     assertEquals(Transport.WIFI, m.defaultTransport());

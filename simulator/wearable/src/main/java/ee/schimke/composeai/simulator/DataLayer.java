@@ -157,6 +157,7 @@ public final class DataLayer {
         DataLayer created = new DataLayer(app);
         instance = created;
         created.connect();
+        NetworkSim.addListener(created::shareNetwork);
       }
       return instance;
     }
@@ -681,6 +682,12 @@ public final class DataLayer {
         case "bye":
           onBye(from, DataLayerFrames.text(frame.opt("package")));
           break;
+        case "network":
+          {
+            boolean internet = frame.optBoolean("internet", true);
+            onMain(() -> NetworkSim.peerNetwork(from, internet));
+          }
+          break;
         case "capabilities":
           onCapabilities(
               from, DataLayerFrames.text(frame.opt("package")), frame.optJSONArray("capabilities"));
@@ -760,6 +767,9 @@ public final class DataLayer {
                 .put("assetBytes", assetBytes));
       }
     }
+    // The peer's own network: a watch's Bluetooth reaches the internet only through it.
+    boolean peerInternet = frame.optBoolean("internet", true);
+    onMain(() -> NetworkSim.peerNetwork(id, peerInternet));
     log("peer " + id + " (" + peer.packageName + ") connected, capabilities " + peer.capabilities);
     CompanionDevices.peerConnected(id, peer.name, isWatch(app));
     PeerPresence.peerConnected(id);
@@ -799,6 +809,7 @@ public final class DataLayer {
       return;
     }
     log("peer " + id + " disconnected");
+    onMain(() -> NetworkSim.peerNetwork(id, null));
     channels.disconnected(id);
     CompanionDevices.peerDisconnected(id);
     PeerPresence.peerDisconnected(id);
@@ -1496,11 +1507,29 @@ public final class DataLayer {
   }
 
   private JSONObjectBuilder hello(boolean reply) {
-    return frame("hello")
-        .put("name", localName)
-        .put("package", app.getPackageName())
-        .put("capabilities", capabilitiesJson())
-        .put("reply", reply);
+    JSONObjectBuilder hello =
+        frame("hello")
+            .put("name", localName)
+            .put("package", app.getPackageName())
+            .put("capabilities", capabilitiesJson())
+            .put("reply", reply);
+    if (!agent) hello.put("internet", sharedInternet = NetworkSim.sharesInternet());
+    return hello;
+  }
+
+  /** Whether the peers last heard this device reaches the internet. */
+  private volatile Boolean sharedInternet;
+
+  /**
+   * Tells the peers when this device's own network gains or loses the internet: a watch on {@code
+   * bluetooth} reaches it only through its phone. Not in agent mode, where the agent is the peer.
+   */
+  private void shareNetwork() {
+    if (agent) return;
+    boolean internet = NetworkSim.sharesInternet();
+    if (sharedInternet != null && sharedInternet == internet) return;
+    sharedInternet = internet;
+    send(frame("network").put("internet", internet));
   }
 
   private void send(JSONObjectBuilder frame) {

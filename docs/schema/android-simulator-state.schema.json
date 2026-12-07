@@ -284,7 +284,7 @@
     "networkEntry": {
       "type": "object",
       "properties": {
-        "mode": { "enum": ["wifi", "cellular", "ethernet", "vpn", "captive", "offline"] },
+        "mode": { "enum": ["wifi", "cellular", "ethernet", "vpn", "captive", "bluetooth", "offline"] },
         "wifi": { "type": "boolean" },
         "data": { "type": "boolean" },
         "airplane": { "type": "boolean" },
@@ -296,6 +296,10 @@
         "kbps": { "type": "integer" },
         "block": { "type": "array", "items": { "type": "string" } },
         "dataSaver": { "type": "boolean" },
+        "lanHosts": {
+          "type": ["object", "null"],
+          "additionalProperties": { "type": ["string", "null"] }
+        },
         "routes": { "type": ["array", "null"], "items": { "$ref": "#/$defs/networkRoute" } },
         "addRoute": { "$ref": "#/$defs/networkRoute" },
         "clearRoutes": { "type": "boolean" },

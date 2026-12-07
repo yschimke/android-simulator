@@ -84,7 +84,10 @@ public data class AppSimulatorDeviceSetup(
 public data class AppSimulatorLaunch(
   /** The APK for each device to run: one entry, or [AppSimulatorDevice.PHONE] and `WATCH` both. */
   public val apks: Map<AppSimulatorDevice, File>,
-  /** `--network`: `wifi`, `cellular`, `ethernet`, `vpn`, `captive` or `offline`; null is wifi. */
+  /**
+   * `--network`: `wifi`, `cellular`, `ethernet`, `vpn`, `captive`, `bluetooth` or `offline`; null
+   * is wifi. A paired watch is on `bluetooth` through its phone.
+   */
   public val network: String? = null,
   /** `--launcher`: a home screen (phone) or the watch face and system UI (watch) under the app. */
   public val launcher: Boolean = false,
@@ -1170,7 +1173,10 @@ public object AppSimulatorLauncher {
           launch.setups[device]?.preset?.let { put(SimulatorJvm.PROPERTY_DEVICE_PRESET, it) }
           put(SimulatorJvm.PROPERTY_CONTROL, "stdio")
           put(SimulatorJvm.PROPERTY_SHOW_AGENT, "false")
-          launch.network?.let { put(SimulatorJvm.PROPERTY_NETWORK, it) }
+          val paired = device == AppSimulatorDevice.WATCH && hubAddress != null
+          (if (paired) SimulatorJvm.pairedWatchNetwork(launch.network) else launch.network)?.let {
+            put(SimulatorJvm.PROPERTY_NETWORK, it)
+          }
           // A background app or secondary process has no screen of its own: the app on screen
           // is the one whose widgets and sources the watch shows.
           val background = deviceProperties[SimulatorJvm.PROPERTY_DEVICE_BACKGROUND] == "true"
