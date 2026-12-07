@@ -679,6 +679,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       BackOptIn.apply(app);
       hostAbis();
       lenientTracing();
+      // Composables' names, for the Compose tree, from the app's first composition on.
+      ComposeTree.collectSourceInformation(app.getClassLoader());
       nativeLibraryDir(app);
       // Which of the app's processes this is, and their shared data directory, before a file opens.
       AppProcesses.install(app);

@@ -182,6 +182,32 @@ class Commands:
         """
         return self._send("hierarchy", {"flat": flat, "path": path}, device, timeout, check, args)
 
+    def composition(
+        self,
+        *,
+        count: Any = None,
+        display: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`composition`: the Compose tree (the Layout Inspector's): each Compose view's composables on
+        screen, `name`, `file`, `line`, `package`, `lib` (a library's), `bounds`, `children`, and
+        while counting `count`, the times each composed since counting began (per call site)
+        """
+        return self._send(
+            "composition",
+            {
+                "count": count,
+                "display": display,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
     def find(
         self,
         *,

@@ -547,6 +547,8 @@ object SimulatorControlPolicy {
       "info" to Spec(Tier.VIEWER),
       "ping" to Spec(Tier.VIEWER),
       "hierarchy" to Spec(Tier.VIEWER, mapOf("flat" to Arg.Flag)),
+      // The Compose tree; counting recompositions only times the app's own composition.
+      "composition" to Spec(Tier.VIEWER, mapOf("count" to Arg.Flag)),
       "find" to Spec(Tier.VIEWER, SELECTOR),
       "activities" to Spec(Tier.VIEWER),
       "wait" to

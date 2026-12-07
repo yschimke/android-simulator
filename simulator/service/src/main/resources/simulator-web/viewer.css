@@ -258,6 +258,12 @@ dialog::backdrop{background:rgba(10,12,16,.35)}
 .tree{font:12px/1.5 ui-monospace,monospace;max-height:calc(100vh - 380px);min-height:160px;overflow:auto;border:1px solid var(--edge);border-radius:8px;padding:4px 0}
 .tree .row{display:flex;gap:6px;padding:1px 8px;white-space:nowrap;cursor:default}
 .tree .row:hover{background:var(--hover)}.tree .row.sel{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.inspect-bar .seg{display:inline-flex;border:1px solid var(--edge);border-radius:8px;overflow:hidden}.inspect-bar .seg[hidden]{display:none}
+.inspect-bar .seg button{border:0;border-radius:0;padding:5px 10px;font-size:12px}.inspect-bar .seg button[aria-pressed=true]{background:var(--accent);color:#fff}
+.inspect-bar .note{font-size:12px}.inspect-bar[hidden]{display:none}
+.tree .row.host .cls{color:var(--muted)}
+.tree .cnt{margin-left:auto;padding:0 6px;border-radius:8px;color:var(--muted);font-variant-numeric:tabular-nums}
+.tree .cnt.re{color:#b06000;background:rgba(232,113,10,.14)}
 .tree .cls{color:var(--fg)}.tree .txt{color:#1e8e3e;overflow:hidden;text-overflow:ellipsis}.tree .rid{color:var(--muted)}
 .node{margin-top:10px}
 /* App: the operator's tools for the app and the device's state. */

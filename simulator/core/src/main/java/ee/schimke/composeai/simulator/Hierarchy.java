@@ -137,6 +137,27 @@ final class Hierarchy {
     boolean spatialActive = SimulatorHooks.spatialDisplayActive(displayId);
     if (spatialActive) SimulatorHooks.beginSpatialHierarchy(displayId);
     List<Node> windows = new ArrayList<>();
+    for (View root : shownRoots(hiddenWindowTokens, displayId)) {
+      Node node = view(root, 0);
+      if (node != null) {
+        markTextOverlaps(node);
+        if (spatialActive && SimulatorHooks.isSpatialPanelRoot(root)) {
+          if (!projectSpatialTree(root, node)) continue;
+        }
+        windows.add(node);
+      }
+    }
+    return windows;
+  }
+
+  /**
+   * The window roots a person sees on display [displayId], bottom-most first: not a stopped
+   * activity's, nor its dialogs'. The view hierarchy and the Compose tree ({@link ComposeTree}) both
+   * read these.
+   */
+  static List<View> shownRoots(Set<Object> hiddenWindowTokens, int displayId) {
+    boolean spatialActive = SimulatorHooks.spatialDisplayActive(displayId);
+    List<View> roots = new ArrayList<>();
     for (View root : WindowInspector.getGlobalWindowViews()) {
       if (!root.isShown()) continue;
       if (Displays.displayOf(root) != displayId) continue;
@@ -148,16 +169,9 @@ final class Hierarchy {
         continue;
       }
       if (spatialActive && SimulatorHooks.isSpatialHiddenMainRoot(root)) continue;
-      Node node = view(root, 0);
-      if (node != null) {
-        markTextOverlaps(node);
-        if (spatialActive && SimulatorHooks.isSpatialPanelRoot(root)) {
-          if (!projectSpatialTree(root, node)) continue;
-        }
-        windows.add(node);
-      }
+      roots.add(root);
     }
-    return windows;
+    return roots;
   }
 
   private static boolean projectSpatialTree(View root, Node node) {

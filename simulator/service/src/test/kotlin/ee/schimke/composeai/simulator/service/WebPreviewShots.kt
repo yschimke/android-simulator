@@ -284,6 +284,16 @@ class WebPreviewShots {
     shot("viewer-inspect", "Viewer: Inspect, a node of the phone's hierarchy chosen")
     runtime.answers.remove("hierarchy")
 
+    // Inspect's Compose tree: the app's composables, counting recompositions, one chosen.
+    runtime.answers["composition"] = Json.parseToJsonElement(COMPOSITION)
+    page.click("#sim-inspect-compose")
+    await("#sim-inspect-tree .row:has-text(\"TaskCard\") .cnt.re")
+    page.click("#sim-inspect-tree .row:has-text(\"TaskRow\")")
+    await(".device.live.phone .screen .hl.sel")
+    shot("viewer-inspect-compose", "Viewer: Inspect's Compose tree, counting recompositions")
+    page.click("#sim-inspect-views")
+    runtime.answers.remove("composition")
+
     // App: the operator's tools for the app's lifecycle and the device's state.
     page.click("#sim-tab-app")
     await("#sim-app section")
@@ -629,6 +639,29 @@ class WebPreviewShots {
             {"cls":"Card","text":"Book a table","bounds":[27,349,513,439],"flags":["clickable"]},
             {"cls":"Card","text":"Water the plants","bounds":[27,457,513,547],"flags":["clickable"]}]},
           {"cls":"FloatingActionButton","desc":"Add a task","bounds":[421,826,507,912],"flags":["clickable"]}]}]}]}
+      """
+
+    /** A `composition` answer, counting: the same screen's composables, library ones marked. */
+    const val COMPOSITION =
+      """
+      {"counting":true,"countingSince":0,"named":true,"roots":[
+        {"name":"ComposeView","view":true,"bounds":[0,0,540,960],"children":[
+          {"name":"MaterialTheme","package":"androidx.compose.material3","lib":true,"file":"MaterialTheme.kt","bounds":[0,0,540,960],"count":1,"children":[
+          {"name":"TasksScreen","package":"com.example.demo","file":"TasksScreen.kt","line":31,"bounds":[0,0,540,960],"count":1,"children":[
+            {"name":"Scaffold","package":"androidx.compose.material3","lib":true,"file":"Scaffold.kt","bounds":[0,0,540,960],"count":2,"children":[
+              {"name":"TopBar","package":"com.example.demo","file":"TasksScreen.kt","line":58,"bounds":[0,0,540,107],"count":1,"children":[
+                {"name":"Text","package":"androidx.compose.material3","lib":true,"file":"Text.kt","bounds":[27,40,140,80],"count":1}]},
+              {"name":"TaskList","package":"com.example.demo","file":"TaskList.kt","line":22,"bounds":[27,133,513,640],"count":3,"children":[
+                {"name":"LazyColumn","package":"androidx.compose.foundation.lazy","lib":true,"file":"LazyDsl.kt","bounds":[27,133,513,640],"count":3,"children":[
+                  {"name":"TaskRow","package":"com.example.demo","file":"TaskList.kt","line":41,"bounds":[27,133,513,223],"count":4,"children":[
+                    {"name":"TaskCard","package":"com.example.demo","file":"TaskCard.kt","line":17,"bounds":[27,133,513,223],"count":9}]},
+                  {"name":"TaskRow","package":"com.example.demo","file":"TaskList.kt","line":41,"bounds":[27,241,513,331],"count":4,"children":[
+                    {"name":"TaskCard","package":"com.example.demo","file":"TaskCard.kt","line":17,"bounds":[27,241,513,331],"count":9}]},
+                  {"name":"TaskRow","package":"com.example.demo","file":"TaskList.kt","line":41,"bounds":[27,349,513,439],"count":4,"children":[
+                    {"name":"TaskCard","package":"com.example.demo","file":"TaskCard.kt","line":17,"bounds":[27,349,513,439],"count":9}]},
+                  {"name":"TaskRow","package":"com.example.demo","file":"TaskList.kt","line":41,"bounds":[27,457,513,547],"count":4,"children":[
+                    {"name":"TaskCard","package":"com.example.demo","file":"TaskCard.kt","line":17,"bounds":[27,457,513,547],"count":9}]}]}]},
+              {"name":"AddTaskButton","package":"com.example.demo","file":"TasksScreen.kt","line":77,"bounds":[421,826,507,912],"count":1}]}]}]}]}]}
       """
 
     /** A `logcat` `dump` answer: a few lines of each level, starting over each time. */

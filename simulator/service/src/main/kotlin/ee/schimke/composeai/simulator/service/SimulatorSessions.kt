@@ -2018,6 +2018,7 @@ class SimulatorSessions(
         "back",
         "find",
         "hierarchy",
+        "composition",
         "nodeAt",
         "wait",
         "displayList",
