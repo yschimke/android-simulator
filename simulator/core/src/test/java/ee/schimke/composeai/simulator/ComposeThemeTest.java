@@ -37,4 +37,17 @@ public class ComposeThemeTest {
     // TextUnit.Unspecified: no type, NaN.
     assertNull(ComposeTheme.textUnit(Float.floatToIntBits(Float.NaN) & 0xFFFFFFFFL));
   }
+
+  @Test
+  public void fontMatchingAsCompose() {
+    int[] w = {400, 700};
+    boolean[] n = {false, false};
+    assertEquals(1, ComposeTheme.match(w, n, 600, false));
+    assertEquals(0, ComposeTheme.match(w, n, 300, false));
+    assertEquals(0, ComposeTheme.match(w, n, 450, false));
+    assertEquals(0, ComposeTheme.match(new int[] {300, 700}, n, 450, false));
+    // Style first: an italic request takes the italic face over a regular one of its weight.
+    assertEquals(1, ComposeTheme.match(new int[] {400, 700}, new boolean[] {false, true}, 400, true));
+    assertEquals(-1, ComposeTheme.match(new int[0], new boolean[0], 400, false));
+  }
 }

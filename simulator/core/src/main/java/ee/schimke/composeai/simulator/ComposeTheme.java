@@ -384,19 +384,25 @@ public final class ComposeTheme {
       if (localGet == null || locals.isEmpty()) return;
       Object map = call(node, "getCompositionLocalMap");
       if (map == null) return;
+      // A map that is a Map says which locals were provided: a local that was not answers its
+      // default, so an app with two Material libraries would otherwise report the first's.
+      Map<?, ?> provided = map instanceof Map ? (Map<?, ?>) map : null;
       for (Object[] system : locals) {
+        if (provided != null && !provided.containsKey(system[1])) continue;
         Object colors = get(map, system[1]);
         if (colors == null) continue;
         Object typography = get(map, system[2]);
         Object shapes = get(map, system[3]);
-        List<Object> key = Arrays.asList(new Identity(colors), new Identity(typography), new Identity(shapes));
+        List<Object> key =
+            Arrays.asList(new Identity(colors), new Identity(typography), new Identity(shapes));
         Theme theme =
             themes.computeIfAbsent(
                 key, k -> new Theme((String) system[0], colors, typography, shapes));
         theme.nodes++;
         if (theme.bounds == null) theme.bounds = new Rect(bounds);
         else theme.bounds.union(bounds);
-        return;
+        // Without a map that says, the first system answering stands for the node.
+        if (provided == null) return;
       }
     }
 
@@ -452,12 +458,8 @@ public final class ComposeTheme {
         Object matched = matching(family, weight, italic);
         font.resolved = resolve(resolver, family, fontWeight, fontStyle, matched, requested);
         font.sourceFile = sourceFile(matched);
-        List<String> chain = new ArrayList<>();
-        for (Object f : fontList(family)) {
-          String label = label(f);
-          if (!chain.contains(label) && !label.equals(font.resolved)) chain.add(label);
-        }
-        font.fellBackFrom = chain.size() > 1 ? chain.subList(0, Math.min(5, chain.size())) : null;
+        // fellBackFrom stays unset: which faces failed to load is the resolver's to know, and the
+        // family's other faces are other weights, not fallbacks.
         fonts.put(key, font);
       }
       font.uses++;
@@ -487,15 +489,16 @@ public final class ComposeTheme {
 
     Object matching(Object family, int weight, String style) {
       List<?> fonts = fontList(family);
-      Object byWeight = null;
-      for (Object f : fonts) {
-        Object w = call(call(f, "getWeight"), "getWeight");
-        if (!(w instanceof Integer) || (Integer) w != weight) continue;
-        if (fontStyle(f).equals(style)) return f;
-        if (byWeight == null) byWeight = f;
+      if (fonts.isEmpty()) return null;
+      int[] weights = new int[fonts.size()];
+      boolean[] italic = new boolean[fonts.size()];
+      for (int i = 0; i < weights.length; i++) {
+        Object w = call(call(fonts.get(i), "getWeight"), "getWeight");
+        weights[i] = w instanceof Integer ? (Integer) w : 400;
+        italic[i] = fontStyle(fonts.get(i)).equals("italic");
       }
-      if (byWeight != null) return byWeight;
-      return fonts.isEmpty() ? null : fonts.get(0);
+      int at = match(weights, italic, weight, style.equals("italic"));
+      return at < 0 ? null : fonts.get(at);
     }
 
     String fontStyle(Object font) {
@@ -805,6 +808,39 @@ public final class ComposeTheme {
       }
     }
     return name;
+  }
+
+  /**
+   * The face Compose's {@code FontMatcher} picks (CSS's font matching): the exact weight and style;
+   * else among the faces of the style (all, where none is), below 400 the nearest lighter, above
+   * 500 the nearest heavier, and between, the nearest up to 500 before the rest. -1 for no faces.
+   */
+  static int match(int[] weights, boolean[] italic, int weight, boolean wantItalic) {
+    for (int i = 0; i < weights.length; i++) {
+      if (weights[i] == weight && italic[i] == wantItalic) return i;
+    }
+    boolean anyStyle = false;
+    for (boolean b : italic) anyStyle |= b == wantItalic;
+    int below = -1;
+    int above = -1;
+    int belowTo500 = -1;
+    int aboveTo500 = -1;
+    for (int i = 0; i < weights.length; i++) {
+      if (anyStyle && italic[i] != wantItalic) continue;
+      int w = weights[i];
+      if (w == weight) return i;
+      if (w < weight && (below < 0 || w > weights[below])) below = i;
+      if (w > weight && (above < 0 || w < weights[above])) above = i;
+      if (w <= 500) {
+        if (w < weight && (belowTo500 < 0 || w > weights[belowTo500])) belowTo500 = i;
+        if (w > weight && (aboveTo500 < 0 || w < weights[aboveTo500])) aboveTo500 = i;
+      }
+    }
+    if (weight < 400) return below >= 0 ? below : above;
+    if (weight > 500) return above >= 0 ? above : below;
+    if (aboveTo500 >= 0) return aboveTo500;
+    if (belowTo500 >= 0) return belowTo500;
+    return above;
   }
 
   /** [names] in Material's order, then the rest by name. */
