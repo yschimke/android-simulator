@@ -415,11 +415,56 @@ public final class Displays {
 
   /**
    * Whether display [id] has no touchscreen, so its windows start out of touch mode: the glasses'
-   * display, and a TV's. A car's panel, like a phone's, is a touchscreen and starts in touch mode.
+   * display, a TV's, and a car's when its touchscreen is off ({@link #setCarTouchscreen}). A car's
+   * panel is a touchscreen by default, as the AAOS emulator's is, and starts in touch mode as a
+   * phone's does.
    */
   public static boolean untouched(int id) {
     if (GlassesTouchpad.isGlassesDisplay(id)) return true;
-    return id == Display.DEFAULT_DISPLAY && FormFactor.current() == FormFactor.TV;
+    if (id != Display.DEFAULT_DISPLAY) return false;
+    FormFactor formFactor = FormFactor.current();
+    return formFactor == FormFactor.TV || (formFactor == FormFactor.CAR && !carTouchscreen);
+  }
+
+  /** Whether the car's display is a touchscreen: the car panel's Touchscreen toggle. */
+  private static volatile boolean carTouchscreen = true;
+
+  /** Whether the car's display is a touchscreen (the default) rather than rotary-only. */
+  public static boolean carTouchscreen() {
+    return carTouchscreen;
+  }
+
+  /**
+   * Turns the car's touchscreen on or off. Off, as in a car with a rotary controller alone, the
+   * default display's windows leave touch mode, so each focuses its default view and shows it
+   * focused, and new windows start out of touch mode. On, they return to touch mode, as a touch
+   * puts them.
+   */
+  public static void setCarTouchscreen(boolean touchscreen) throws Exception {
+    carTouchscreen = touchscreen;
+    if (Looper.myLooper() != Looper.getMainLooper()) {
+      FutureTask<Void> task =
+          new FutureTask<>(
+              () -> {
+                applyCarTouchscreen(touchscreen);
+                return null;
+              });
+      new Handler(Looper.getMainLooper()).post(task);
+      task.get();
+      return;
+    }
+    applyCarTouchscreen(touchscreen);
+  }
+
+  private static void applyCarTouchscreen(boolean touchscreen) {
+    for (Root root : roots(Display.DEFAULT_DISPLAY, hidden())) {
+      if (!root.focusable()) continue;
+      if (touchscreen) {
+        if (!root.view.isInTouchMode()) enterTouchMode(root);
+      } else if (root.view.isInTouchMode()) {
+        leaveTouchMode(root);
+      }
+    }
   }
 
   /** The display each activity was launched on, as {@link #placeOn} placed it. */
@@ -999,6 +1044,18 @@ public final class Displays {
       System.err.println("simulator: cannot leave touch mode: " + e);
     }
     if (root.view.findFocus() == null) root.view.restoreDefaultFocus();
+  }
+
+  /** Puts [root]'s window in touch mode, as a touch on its display does. */
+  static void enterTouchMode(Root root) {
+    try {
+      ReflectionHelpers.callInstanceMethod(
+          root.impl,
+          "ensureTouchModeLocally",
+          ReflectionHelpers.ClassParameter.from(boolean.class, true));
+    } catch (RuntimeException e) {
+      System.err.println("simulator: cannot enter touch mode: " + e);
+    }
   }
 
   /** Gesture navigation's Back swipe, on a phone; null where the device has none. */

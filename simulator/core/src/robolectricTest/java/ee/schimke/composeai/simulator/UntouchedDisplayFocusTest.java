@@ -27,7 +27,8 @@ import org.robolectric.util.ReflectionHelpers;
  * A window on a display with no touchscreen (the glasses', a TV's) starts out of touch mode, so its
  * first layout focuses its default view: a Glimmer card shows its focused highlight before any
  * touchpad stroke, and a TV app's first item is focused before any D-pad press. A phone's or a
- * car's window, on a touchscreen, stays in touch mode with nothing focused.
+ * car's window, on a touchscreen, stays in touch mode with nothing focused; the car panel's
+ * Touchscreen toggle turns a car's touchscreen off, as in a car with a rotary controller alone.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35, shadows = SimulatorShadowViewRootImpl.class)
@@ -49,7 +50,8 @@ public class UntouchedDisplayFocusTest {
   }
 
   @After
-  public void tearDown() {
+  public void tearDown() throws Exception {
+    Displays.setCarTouchscreen(true);
     if (previousFormFactor == null) System.clearProperty(FormFactor.PROPERTY);
     else System.setProperty(FormFactor.PROPERTY, previousFormFactor);
   }
@@ -114,5 +116,27 @@ public class UntouchedDisplayFocusTest {
   @Test
   public void aCarWindowStaysInTouchModeWithNothingFocused() {
     assertStartsInTouchMode("car");
+  }
+
+  @Test
+  public void aCarWithItsTouchscreenOffStartsWithItsFirstViewFocused() throws Exception {
+    Displays.setCarTouchscreen(false);
+    assertStartsFocused("car");
+  }
+
+  @Test
+  public void theCarTouchscreenToggleMovesARunningWindowInAndOutOfTouchMode() throws Exception {
+    System.setProperty(FormFactor.PROPERTY, "car");
+    TwoButtons activity = launch();
+    View decor = activity.getWindow().getDecorView();
+    assertTrue(decor.isInTouchMode());
+
+    Displays.setCarTouchscreen(false);
+    assertFalse(decor.isInTouchMode());
+    assertEquals(activity.first, decor.findFocus());
+
+    Displays.setCarTouchscreen(true);
+    assertTrue(decor.isInTouchMode());
+    assertNull(decor.findFocus());
   }
 }
