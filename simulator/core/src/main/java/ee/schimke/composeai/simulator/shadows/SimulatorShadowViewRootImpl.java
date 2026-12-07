@@ -1,12 +1,19 @@
 package ee.schimke.composeai.simulator.shadows;
 
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Display;
+import android.view.View;
+import android.view.WindowManager;
+import ee.schimke.composeai.simulator.GlassesTouchpad;
 import java.util.List;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowViewRootImpl;
 import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /**
  * Robolectric's {@code ViewRootImpl}, with {@code ViewTreeObserver.registerFrameCommitCallback}
@@ -15,9 +22,33 @@ import org.robolectric.util.ReflectionHelpers;
  * does (from API 36), so a wait on a commit, as screenshot code and tests do after a draw, never
  * ended. Here they are taken from the tree observer the same way and run on the main thread once
  * the frame being drawn is done. Added to the shadow map by name, by {@code SimulatorSandbox}.
+ *
+ * <p>A window added to the glasses' display starts out of touch mode, as on a display with no
+ * touchscreen: its first traversal then gives the window's default view focus, so a Glimmer card
+ * is focused (and shows its focused border and ambient highlight) before any touchpad stroke.
  */
 @Implements(className = "android.view.ViewRootImpl", isInAndroidSdk = false)
 public class SimulatorShadowViewRootImpl extends ShadowViewRootImpl {
+
+  @Implementation(minSdk = Build.VERSION_CODES.R)
+  protected void setView(
+      View view, WindowManager.LayoutParams attrs, View panelParentView, int userId) {
+    Object root = ReflectionHelpers.getField(this, "realObject");
+    Shadow.directlyOn(
+        root,
+        "android.view.ViewRootImpl",
+        "setView",
+        ClassParameter.from(View.class, view),
+        ClassParameter.from(WindowManager.LayoutParams.class, attrs),
+        ClassParameter.from(View.class, panelParentView),
+        ClassParameter.from(int.class, userId));
+    Display display = ReflectionHelpers.getField(root, "mDisplay");
+    if (display != null && GlassesTouchpad.isGlassesDisplay(display.getDisplayId())) {
+      // The window manager answers an add with the display's touch mode, which the first
+      // traversal applies; nobody touches the glasses' display, so it is not in touch mode.
+      ReflectionHelpers.setField(root, "mAddedTouchMode", false);
+    }
+  }
 
   @Implementation
   protected void addFrameCommitCallbackIfNeeded() {

@@ -609,10 +609,12 @@ display (`projection-vnt-N`: sources `TOUCHPAD | TOUCH_NAVIGATION`, raw X 0–15
 `y`, in touchpad coordinates, from a touchpad registered with those ranges, so Compose takes X as
 the stroke's primary axis. The `SOURCE_TOUCH_NAVIGATION` events go to the focused view of the
 display's focused window, by default the connected glasses' display, else the default display.
-That window leaves touch mode, as on a display nobody touches, so it has a focused view. Compose
-turns the stroke into an indirect pointer event for the focused node: a Glimmer list moves its
-focus on a swipe forward or backward (about two items for the default 220-pixel swipe) and clicks
-the focused item on a tap; the first stroke focuses the first item. `adb shell input
+A window on the glasses' display starts out of touch mode, as on a display nobody touches, so its
+first layout gives its default view focus: the first focusable Glimmer card or list item is
+focused, with its focused border and ambient highlight, before any stroke. Compose turns the
+stroke into an indirect pointer event for the focused node: a Glimmer list moves its focus on a
+swipe forward or backward (about two items for the default 220-pixel swipe) and clicks the
+focused item on a tap. `adb shell input
 touchnavigation tap|swipe` sends the same.
 
 ```
