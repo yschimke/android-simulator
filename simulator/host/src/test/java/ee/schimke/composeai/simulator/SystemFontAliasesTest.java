@@ -95,6 +95,15 @@ public final class SystemFontAliasesTest {
         SystemFontAliases.resolveVariable(cacheDir, "google-sans-flex", "Google Sans Flex", true));
   }
 
+  @Test
+  public void rateLimitsAndServerErrorsAreNotRememberedAsAMissingFont() {
+    assertTrue(SystemFontAliases.transientStatus(429));
+    assertTrue(SystemFontAliases.transientStatus(408));
+    assertTrue(SystemFontAliases.transientStatus(503));
+    assertFalse(SystemFontAliases.transientStatus(400));
+    assertFalse(SystemFontAliases.transientStatus(404));
+  }
+
   private static byte[] sfnt(String... tags) {
     byte[] bytes = new byte[12 + tags.length * 16];
     bytes[5] = (byte) tags.length;

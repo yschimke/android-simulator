@@ -346,8 +346,9 @@ final class SystemFontAliases {
     conn.setRequestProperty("User-Agent", "Mozilla/5.0 (compatible; compose-ai-tools)");
     try {
       int code = conn.getResponseCode();
-      // A client error is an answer (no such family or weight); a server error is not.
-      if (code >= 500) throw new IOException("HTTP " + code + " from " + urlString);
+      // A client error is an answer (no such family or weight); a server error, a rate limit or a
+      // timeout is not, and is asked again next launch.
+      if (transientStatus(code)) throw new IOException("HTTP " + code + " from " + urlString);
       if (code != 200) return "";
       try (InputStream in = conn.getInputStream()) {
         return new String(in.readAllBytes(), StandardCharsets.UTF_8);
@@ -355,6 +356,11 @@ final class SystemFontAliases {
     } finally {
       conn.disconnect();
     }
+  }
+
+  /** Whether HTTP [code] says nothing about the font: try again later rather than remember it. */
+  static boolean transientStatus(int code) {
+    return code >= 500 || code == 408 || code == 429;
   }
 
   /** The body; null for a client error (no such file). Throws when there was no answer. */
@@ -365,7 +371,7 @@ final class SystemFontAliases {
     conn.setRequestProperty("User-Agent", "compose-ai-tools-fonts");
     try {
       int code = conn.getResponseCode();
-      if (code >= 500) throw new IOException("HTTP " + code + " from " + urlString);
+      if (transientStatus(code)) throw new IOException("HTTP " + code + " from " + urlString);
       if (code != 200) return null;
       try (InputStream in = conn.getInputStream()) {
         return in.readAllBytes();
