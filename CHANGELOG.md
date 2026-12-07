@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.37.0](https://github.com/yschimke/android-simulator/compare/v0.36.1...v0.37.0) (2026-12-07)
+
+
+### Features
+
+* **simulator:** car panel with a Touchscreen toggle for rotary-only cars ([#438](https://github.com/yschimke/android-simulator/issues/438)) ([70ebada](https://github.com/yschimke/android-simulator/commit/70ebadafcbfd57436d4d101e430e2a076a70fe56))
+* **simulator:** TV remote control panel ([#439](https://github.com/yschimke/android-simulator/issues/439)) ([6a6e57a](https://github.com/yschimke/android-simulator/commit/6a6e57ada01dae7ae08daf0d946229711d6027b8))
+
+
+### Bug Fixes
+
+* **service:** accept code-free Watch Face Format faces ([#437](https://github.com/yschimke/android-simulator/issues/437)) ([49b0328](https://github.com/yschimke/android-simulator/commit/49b03284cfbade331c10e40077b92ea23bc3c0a0))
+* **simulator:** start glasses windows out of touch mode ([#435](https://github.com/yschimke/android-simulator/issues/435)) ([96f6acd](https://github.com/yschimke/android-simulator/commit/96f6acd2c26d2b814e24646fdb7f581df7355ebc))
+
 ## [0.36.1](https://github.com/yschimke/android-simulator/compare/v0.36.0...v0.36.1) (2026-12-07)
 
 
