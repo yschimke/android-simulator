@@ -17,6 +17,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -1249,6 +1250,29 @@ class ServeSimulatorRoutesTest {
     // The launcher wraps the command in the jail before this builder sees it: no prefix here.
     val builder = host.processBuilder(listOf("bwrap", "--", "/jdk/bin/java"))
     assertEquals(listOf("bwrap", "--", "/jdk/bin/java"), builder.command())
+  }
+
+  @Test
+  fun `a provisioned host-natives directory reaches the launcher, and its path is redacted`() {
+    val root = dir.toFile()
+    val natives = File(root, "opt/host-natives").apply { mkdirs() }
+    fun runtime(hostNativesDir: File?) =
+      LauncherSimulatorRuntime(
+        home = { File(root, "android-simulator") },
+        androidSdk = { null },
+        javaHome = File("/jdk"),
+        stateDir = File(root, "state"),
+        appsDir = File(root, "apps"),
+        hostNativesDir = hostNativesDir,
+      )
+    val withNatives = runtime(natives)
+    assertEquals(natives, withNatives.host(File(root, "android-simulator")).hostNativesDir)
+    assertTrue(natives.absolutePath in withNatives.hostRoots())
+    assertNull(runtime(null).host(File(root, "android-simulator")).hostNativesDir)
+    assertNull(
+      runtime(File(root, "missing")).host(File(root, "android-simulator")).hostNativesDir,
+      "a directory that is not there is none",
+    )
   }
 
   @Test

@@ -85,6 +85,14 @@ data class SimulatorServiceConfig(
    * `London`, `lat,lng`, or `none`). Null uses the simulator's default (`Mountain View`).
    */
   val defaultLocation: String? = null,
+  /**
+   * `SIM_HOST_NATIVES_DIR`: host builds of apps' native libraries (AndroidX `sqlite-bundled`'s
+   * `sqliteJni`, graphics-path, Ink, …), filled ahead of time by `android-simulator host-natives
+   * --dir` for this host's platform. Each simulator reads the builds its APK needs there,
+   * read-only, since a jail has no network to download them. Null: an app's native code does not
+   * load.
+   */
+  val hostNativesDir: File? = null,
 ) {
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
@@ -259,6 +267,11 @@ data class SimulatorServiceConfig(
           },
         maxHeap = value("SIM_MAX_HEAP"),
         robolectricDepsDir = value("SIM_ROBOLECTRIC_DEPS_DIR")?.let(::File),
+        hostNativesDir =
+          value("SIM_HOST_NATIVES_DIR")?.let {
+            require(it.startsWith("/")) { "SIM_HOST_NATIVES_DIR is an absolute directory" }
+            File(it)
+          },
         egressProxy =
           value("SIM_EGRESS_PROXY")?.let {
             require(it.startsWith("/")) { "SIM_EGRESS_PROXY is an absolute socket path" }

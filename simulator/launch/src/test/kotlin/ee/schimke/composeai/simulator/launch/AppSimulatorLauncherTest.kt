@@ -43,6 +43,44 @@ class AppSimulatorLauncherTest {
       .associate { it.removePrefix("-D").substringBefore('=') to it.substringAfter('=') }
 
   @Test
+  fun `host builds of native libraries go ahead of the JVM's own library path`() {
+    val natives =
+      HostNatives.Resolution(
+        listOf(File("/opt/host-natives/files/ab/linux-x86_64")),
+        mapOf("jna.boot.library.path" to "/opt/host-natives/files/cd/linux-x86_64"),
+      )
+    val path = AppSimulatorLauncher.libraryPath(natives, default = "/usr/lib64:/lib")
+    assertEquals(listOf("/opt/host-natives/files/ab/linux-x86_64", "/usr/lib64", "/lib"), path)
+    assertEquals(
+      emptyList(),
+      AppSimulatorLauncher.libraryPath(HostNatives.Resolution.NONE, "/usr/lib64"),
+      "none leaves the JVM's default as it is",
+    )
+    val command =
+      AppSimulatorLauncher.command(
+        environment,
+        AppSimulatorLaunch(mapOf(AppSimulatorDevice.PHONE to File("/apps/phone.apk"))),
+        AppSimulatorDevice.PHONE,
+        File("/apps/phone.apk"),
+        File("/cache/classes.jar"),
+        hubAddress = null,
+        robolectricProperties = emptyMap(),
+        physicalMemoryBytes = 16L shl 30,
+        deviceProperties = natives.properties,
+        pluginJars = emptyList(),
+        libraryPath = path,
+      )
+    assertEquals(
+      "/opt/host-natives/files/ab/linux-x86_64:/usr/lib64:/lib",
+      properties(command)["java.library.path"],
+    )
+    assertEquals(
+      "/opt/host-natives/files/cd/linux-x86_64",
+      properties(command)["jna.boot.library.path"],
+    )
+  }
+
+  @Test
   fun `a phone runs one simulator JVM with a control channel and no launcher JVM`() {
     val command =
       AppSimulatorLauncher.command(

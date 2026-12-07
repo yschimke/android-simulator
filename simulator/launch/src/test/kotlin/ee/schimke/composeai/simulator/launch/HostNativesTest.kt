@@ -1,0 +1,130 @@
+package ee.schimke.composeai.simulator.launch
+
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+
+/** [HostNatives.fromDirectory]: the launcher's read of a provisioned directory. */
+class HostNativesTest {
+  @get:Rule val tmp = TemporaryFolder()
+
+  private val sha271 = "a".repeat(64)
+  private val sha262 = "b".repeat(64)
+
+  private fun provisioned(name: String = "host-natives"): File {
+    val root = tmp.newFolder(name)
+    File(root, HostNatives.PROVISIONED_INDEX)
+      .writeText(
+        """
+        {"schema": "${HostNatives.SCHEMA}", "libraries": [
+          {"library": "sqliteJni", "artifact": "androidx.sqlite:sqlite-bundled",
+           "upstream": {"ignored": true},
+           "builds": [
+             {"version": "2.6.2", "platforms": {"linux-x86_64": {
+               "url": "https://x/262.jar", "sha256": "$sha262", "entry": "libsqliteJni.so"}}},
+             {"version": "2.7.1", "platforms": {"linux-x86_64": {
+               "url": "https://x/271.jar", "sha256": "$sha271", "entry": "libsqliteJni.so"}}}]},
+          {"library": "jnidispatch", "artifact": "net.java.dev.jna:jna",
+           "properties": {"jna.boot.library.path": "{dir}"}, "builds": []}]}
+        """,
+      )
+    File(root, "files/$sha271/linux-x86_64").mkdirs()
+    File(root, "files/$sha271/linux-x86_64/libsqliteJni.so").writeText("elf")
+    return root
+  }
+
+  private fun apk(name: String, vararg entries: Pair<String, String>): File =
+    tmp.newFile(name).also { file ->
+      ZipOutputStream(file.outputStream()).use { zip ->
+        for ((entry, content) in entries) {
+          zip.putNextEntry(ZipEntry(entry))
+          zip.write(content.toByteArray())
+          zip.closeEntry()
+        }
+      }
+    }
+
+  @Test
+  fun `an APK gets its exact build from the directory`() {
+    val root = provisioned()
+    val bikeshare =
+      apk(
+        "bikeshare.apk",
+        "lib/arm64-v8a/libsqliteJni.so" to "",
+        "lib/x86_64/libsqliteJni.so" to "",
+        "META-INF/androidx.sqlite_sqlite-bundled.version" to "2.7.1",
+      )
+    val resolution = HostNatives.fromDirectory(root, bikeshare, 35, "linux-x86_64")
+    assertEquals(listOf(File(root, "files/$sha271/linux-x86_64")), resolution.dirs)
+    assertEquals(setOf("libsqliteJni.so"), resolution.served)
+  }
+
+  @Test
+  fun `an older APK gets the nearest build the directory holds, and nothing is written`() {
+    val root = provisioned()
+    val older =
+      apk(
+        "older.apk",
+        "lib/arm64-v8a/libsqliteJni.so" to "",
+        "META-INF/androidx.sqlite_sqlite-bundled.version" to "2.6.2",
+      )
+    val before = root.walkTopDown().map { it.path }.toSet()
+    val logs = mutableListOf<String>()
+    val resolution = HostNatives.fromDirectory(root, older, 35, "linux-x86_64") { logs += it }
+    assertEquals(listOf(File(root, "files/$sha271/linux-x86_64")), resolution.dirs)
+    assertTrue(logs.single().contains("may not match"), logs.toString())
+    assertEquals(before, root.walkTopDown().map { it.path }.toSet())
+  }
+
+  @Test
+  fun `a library the directory holds no build of is skipped with a note`() {
+    val root = provisioned()
+    File(root, "files/$sha271").deleteRecursively()
+    val logs = mutableListOf<String>()
+    val bikeshare = apk("bikeshare.apk", "lib/arm64-v8a/libsqliteJni.so" to "")
+    assertEquals(
+      HostNatives.Resolution.NONE,
+      HostNatives.fromDirectory(root, bikeshare, 35, "linux-x86_64") { logs += it },
+    )
+    assertTrue(logs.single().contains("no sqliteJni build"), logs.toString())
+  }
+
+  @Test
+  fun `no index, no native code, or no platform is nothing`() {
+    val plain = apk("plain.apk", "classes.dex" to "")
+    val native = apk("native.apk", "lib/x86_64/libsqliteJni.so" to "")
+    assertEquals(
+      HostNatives.Resolution.NONE,
+      HostNatives.fromDirectory(provisioned(), plain, 35, "linux-x86_64"),
+    )
+    assertEquals(
+      HostNatives.Resolution.NONE,
+      HostNatives.fromDirectory(tmp.newFolder("empty"), native, 35, "linux-x86_64"),
+    )
+    assertEquals(
+      HostNatives.Resolution.NONE,
+      HostNatives.fromDirectory(provisioned("other"), native, 35, null),
+    )
+  }
+
+  @Test
+  fun `the index parser keeps every field and rejects another schema`() {
+    val index =
+      HostNatives.parseIndex(File(provisioned(), HostNatives.PROVISIONED_INDEX).readText())
+    assertEquals(listOf("sqliteJni", "jnidispatch"), index.libraries.map { it.library })
+    assertEquals(
+      mapOf("jna.boot.library.path" to "{dir}"),
+      index.libraries[1].properties,
+    )
+    assertEquals(listOf("2.6.2", "2.7.1"), index.libraries[0].builds.map { it.version })
+    assertFailsWith<IllegalArgumentException> {
+      HostNatives.parseIndex("""{"schema": "other/v9", "libraries": []}""")
+    }
+  }
+}
