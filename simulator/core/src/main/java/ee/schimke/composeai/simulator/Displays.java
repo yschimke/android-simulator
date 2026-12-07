@@ -413,6 +413,15 @@ public final class Displays {
     ReflectionHelpers.setField(activity, "mCurrentConfig", new Configuration(config));
   }
 
+  /**
+   * Whether display [id] has no touchscreen, so its windows start out of touch mode: the glasses'
+   * display, and a TV's. A car's panel, like a phone's, is a touchscreen and starts in touch mode.
+   */
+  public static boolean untouched(int id) {
+    if (GlassesTouchpad.isGlassesDisplay(id)) return true;
+    return id == Display.DEFAULT_DISPLAY && FormFactor.current() == FormFactor.TV;
+  }
+
   /** The display each activity was launched on, as {@link #placeOn} placed it. */
   private static final java.util.Map<Activity, Integer> launchedOn = new java.util.WeakHashMap<>();
 
