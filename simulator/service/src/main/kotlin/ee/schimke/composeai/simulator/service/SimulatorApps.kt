@@ -561,7 +561,8 @@ class SimulatorAppRegistry(
         val info =
           inspectApk(apk)
             ?: return Result.Invalid(
-              "not an APK: expected a zip with AndroidManifest.xml and classes*.dex",
+              "not an APK: expected a zip with AndroidManifest.xml and classes*.dex " +
+                "(or a Watch Face Format face)",
             )
         if (device == SimulatorDevice.WATCH && !info.watch) {
           return Result.Invalid(
@@ -802,13 +803,14 @@ class SimulatorAppRegistry(
           zip.entries().asSequence().any {
             !it.isDirectory && it.name.startsWith("classes") && it.name.endsWith(".dex")
           }
-        if (!hasDex) return null
         // Read with a cap: the entry's declared size can lie, and a highly compressed manifest
         // would
         // otherwise inflate into this process's heap.
         val bytes = zip.getInputStream(manifest).use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
         if (bytes.size > MAX_MANIFEST_BYTES) return null
         if (!ApkManifest.isBinaryXml(bytes)) return null
+        // A Watch Face Format face has no code: it runs on the DWF runtime instead.
+        if (!hasDex && !isWatchFaceFormat(zip, bytes)) return null
         val pkg = ApkManifest.readBinaryXmlPackageName(bytes)?.takeIf { it.isNotBlank() }
         ApkInfo(
           packageName = pkg ?: return null,
@@ -817,6 +819,16 @@ class SimulatorAppRegistry(
       }
     }
       .getOrNull()
+
+    private const val WATCH_FACE_FORMAT_PROPERTY = "com.google.wear.watchface.format.version"
+
+    /**
+     * Whether the APK is a Watch Face Format face: its manifest names the format's version
+     * property, or it carries `res/raw/watchface.xml`. Such a face is resources only.
+     */
+    private fun isWatchFaceFormat(zip: ZipFile, manifest: ByteArray): Boolean =
+      ApkManifest.binaryXmlContainsString(manifest, WATCH_FACE_FORMAT_PROPERTY) ||
+        zip.getEntry("res/raw/watchface.xml") != null
 
     /** [file]'s SHA-256 in lowercase hex, read through a small buffer. */
     internal fun sha256(file: File): String {
