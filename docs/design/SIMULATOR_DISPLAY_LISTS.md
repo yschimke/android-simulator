@@ -224,6 +224,12 @@ still flow, as the signal.
 rc-players 4.5.2 reads every bitmap as inline bytes, URL ones included. The page teaches its paint
 context URLs and keeps each image it has seen across documents, as the player should.
 
+Streaming, so that a frame sends what changed rather than a whole document, is designed in
+rc-players, beside the edit lists and players it uses:
+[RC streams](https://github.com/yschimke/rc-players/blob/main/docs/design/RC_STREAM.md). It
+replaces this repository's earlier `SIMULATOR_RC_STREAMING.md`. The service will keep one stream
+per device screen and send its messages over the session socket.
+
 ### Cost and fidelity
 
 `display_list_benchmark.py --rc` writes each scene's frame and steady-state frame as documents and,
