@@ -444,30 +444,48 @@ fun WidgetsPanelPreview() {
   )
 }
 
-@Preview(name = "Car, touchscreen", widthDp = 360, heightDp = 144, showBackground = true)
+/** The car's panel, laid out like its rotary controller, on a touchscreen car. */
+@Preview(
+  name = "Car, touchscreen",
+  widthDp = 360,
+  heightDp = ee.schimke.composeai.simulator.controls.panels.CarPanel.HEIGHT_DP,
+  showBackground = true,
+)
 @Composable
 fun CarTouchscreenPanelPreview() {
-  Played(
+  PlayedNative(
     builtIn(
       ee.schimke.composeai.simulator.car.CarControlsSpec.SPEC,
       mapOf(
         "touchscreen" to true,
         "input" to "touchscreen, in touch mode",
+        "lastKey" to "none yet",
       ),
     ),
-  )
+  ) {
+    ee.schimke.composeai.simulator.controls.panels.CarPanel.capture()
+  }
 }
 
-@Preview(name = "Car, rotary only", widthDp = 360, heightDp = 144, showBackground = true)
+/** A rotary-only car, after the controller was turned to the next item. */
+@Preview(
+  name = "Car, rotary only",
+  widthDp = 360,
+  heightDp = ee.schimke.composeai.simulator.controls.panels.CarPanel.HEIGHT_DP,
+  showBackground = true,
+)
 @Composable
 fun CarRotaryPanelPreview() {
-  Played(
+  PlayedNative(
     builtIn(
       ee.schimke.composeai.simulator.car.CarControlsSpec.SPEC,
       mapOf(
         "touchscreen" to false,
         "input" to "rotary only, first item focused",
+        "lastKey" to "Turn right",
       ),
     ),
-  )
+  ) {
+    ee.schimke.composeai.simulator.controls.panels.CarPanel.capture()
+  }
 }

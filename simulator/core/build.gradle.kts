@@ -106,6 +106,22 @@ dependencies {
   testRuntimeOnly(libs.bouncycastle.bcprov)
 }
 
+// The TV remote and Car panels draw themselves like the controllers they stand for: their
+// documents are captured at build time by `:simulator-controls-rc` and shipped here as the
+// resources `simulator-panels/<id>.rc`, which `TvRemoteControls.document()` and the car plugin's
+// panel return (the car plugin is on this module's classpath).
+val panelDocuments =
+  configurations.create("panelDocuments") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+  }
+
+dependencies {
+  panelDocuments(project(path = ":simulator-controls-rc", configuration = "panelDocuments"))
+}
+
+sourceSets["main"].resources.srcDir(panelDocuments)
+
 tasks.withType<Test>().configureEach {
   jvmArgs(
     "--add-opens=java.base/java.net=ALL-UNNAMED",
