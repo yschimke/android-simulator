@@ -206,6 +206,9 @@ class WebPreviewShots {
     page.setViewportSize(560, 820)
     shot("index-narrow", "Index: a narrow window, the apps' row wrapping rather than scrolling")
     page.setViewportSize(1100, 820)
+    page.click(".repo h2 .toggle")
+    await(".repo .apps li.app")
+    shot("index-expanded", "Index: a repository opened, each app's devices and run buttons")
 
     page.navigate("$base/simulator/demo")
     await(".device.pending.phone button.go")
@@ -219,6 +222,20 @@ class WebPreviewShots {
     page.click(".device.pending.phone button.go")
     await(".device.pending.phone .status:has-text(\"Starting the simulator\")")
     shot("viewer-booting", "Viewer: the phone starting")
+    // The simulator's own startup marks: the card follows its phase, with the time it has to go.
+    for (mark in listOf("launched", "main")) {
+      runtime.processes
+        .last()
+        .emit(
+          SimulatorDevice.PHONE,
+          buildJsonObject {
+            put("event", "startup")
+            put("phase", mark)
+          },
+        )
+    }
+    await(".device.pending.phone .status:has-text(\"Loading Android\")")
+    shot("viewer-booting-phase", "Viewer: the phone loading Android, its progress and time to go")
 
     ready(SimulatorDevice.PHONE)
     await(".device.live.phone")

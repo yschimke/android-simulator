@@ -110,6 +110,8 @@ class SimulatorSessions(
   /** How a session's process tree is measured; Linux `/proc` by default. */
   private val meter: (List<Long>) -> ProcessMeter.Sample? = ProcessMeter::sample,
   private val onLog: (String) -> Unit = { System.err.println(it) },
+  /** Every launch's phases: logged for analysis, and learned from for the next one's progress. */
+  val timings: SimulatorLaunchTimings = SimulatorLaunchTimings(onLog = onLog),
 ) : AutoCloseable {
 
   /** What this host lends the simulator. */
@@ -185,6 +187,14 @@ class SimulatorSessions(
 
     @Volatile
     var stageAtMillis: Long = createdAtMillis
+      internal set
+
+    /**
+     * Its current launch's phases ([SimulatorBootPhase]): from its request, or from the input that
+     * woke it, to live.
+     */
+    @Volatile
+    var timeline: SimulatorLaunchTimeline = SimulatorLaunchTimeline(createdAtMillis)
       internal set
 
     @Volatile
@@ -883,6 +893,8 @@ class SimulatorSessions(
         queue.remove(next)
         next.stage = SimulatorStage.STARTING
         next.stageAtMillis = clock()
+        next.timeline.expected = timings.expected(next.appId, next.mode, next.resuming)
+        next.timeline.enter(SimulatorBootPhase.STARTING, next.stageAtMillis)
         admitted += next
       }
     }
@@ -948,6 +960,7 @@ class SimulatorSessions(
       if (!session.stage.ended) {
         session.stage = SimulatorStage.LIVE
         session.stageAtMillis = clock()
+        finishLaunch(session, "live")
         session.lastInputMillis = clock()
         session.lastActivityMillis = clock()
         if (session.firstLiveAtMillis == null && !session.resuming) {
@@ -1101,11 +1114,19 @@ class SimulatorSessions(
 
   private fun onEvent(session: Session, device: SimulatorDevice, event: JsonObject) {
     when ((event["event"] as? JsonPrimitive)?.contentOrNull) {
-      "conversion" ->
+      "conversion" -> {
         if (session.stage == SimulatorStage.STARTING) setStage(session, SimulatorStage.CONVERTING)
+        session.timeline.enter(SimulatorBootPhase.CONVERTING, clock())
+      }
+      "startup" ->
+        SimulatorBootPhase.ofStartupMark((event["phase"] as? JsonPrimitive)?.contentOrNull)?.let {
+          session.timeline.reach(device, it, session.devices, clock())
+        }
       "ready" -> {
         if (session.stage.booting) setStage(session, SimulatorStage.BOOTING)
         session.ready += device
+        (event["startup"] as? JsonObject)?.let { session.timeline.childStartup(device, it) }
+        session.timeline.reach(device, SimulatorBootPhase.SETUP, session.devices, clock())
       }
     }
     session.responders?.let { engine ->
@@ -1171,6 +1192,47 @@ class SimulatorSessions(
       .onFailure { session.draining.set(false) }
   }
 
+  /**
+   * [session]'s launch ended ([outcome]: `live`, `failed`, `closed`): logged as a line an operator
+   * can read and as a record the timings keep and learn from. Only the first end of a launch
+   * counts.
+   */
+  private fun finishLaunch(session: Session, outcome: String, code: String? = null) {
+    val timeline = session.timeline
+    val now = clock()
+    val last = timeline.phase()
+    if (!timeline.finish(outcome, now)) return
+    val phases = timeline.phases(now)
+    val record =
+      SimulatorLaunchRecordV1(
+        sessionId = session.id,
+        appId = session.appId,
+        mode = session.mode.id,
+        version = session.version,
+        devices = session.devices.map { it.id },
+        wake = timeline.wake,
+        guest = session.guest,
+        outcome = outcome,
+        code = code,
+        startedAtEpochMillis = timeline.startedAtMillis,
+        totalMillis = now - timeline.startedAtMillis,
+        lastPhase = last.id,
+        phases = phases,
+        childStartup = timeline.childStartup(),
+      )
+    runCatching { timings.record(record) }.onFailure { onLog("serve: launch timing: $it") }
+    val breakdown =
+      phases
+        .filter { it.durationMillis != null }
+        .joinToString(", ") { "${it.phase} ${"%.1f".format(it.durationMillis!! / 1000.0)}s" }
+    onLog(
+      "serve: simulator ${session.id}: ${session.appId}/${session.mode.id} " +
+        (if (timeline.wake) "wake " else "launch ") +
+        "$outcome${code?.let { " ($it)" }.orEmpty()} in " +
+        "${"%.1f".format(record.totalMillis / 1000.0)}s: $breakdown",
+    )
+  }
+
   private fun setStage(session: Session, stage: SimulatorStage) {
     if (session.stage.ended) return
     session.stage = stage
@@ -1222,6 +1284,7 @@ class SimulatorSessions(
     session.failureReason = reason
     session.diagnostics = condenseDiagnostics(diagnostics, MAX_DIAGNOSTICS)
     setStage(session, SimulatorStage.FAILED)
+    finishLaunch(session, "failed", code)
     onLog("serve: simulator session ${session.id} failed: $code $reason")
     runCatching { session.process?.close() }
     pump()
@@ -1333,6 +1396,7 @@ class SimulatorSessions(
             if (session.resumable) session.deadlineMillis += clock() - session.stageAtMillis
             session.stage = SimulatorStage.QUEUED
             session.stageAtMillis = clock()
+            session.timeline = SimulatorLaunchTimeline(session.stageAtMillis, wake = true)
             session.resuming = true
             session.ready.clear()
             queue.addLast(session)
@@ -1834,6 +1898,7 @@ class SimulatorSessions(
     synchronized(this) { queue.remove(session) }
     session.stage = SimulatorStage.CLOSED
     session.stageAtMillis = clock()
+    finishLaunch(session, "closed")
     runCatching { session.process?.close() }
     session.listeners.clear()
     onLog("serve: simulator session $id ended (was ${was.id}): $why")
@@ -2133,6 +2198,19 @@ data class SimulatorSessionStatusV1(
   val deviceStates: Map<String, String> = emptyMap(),
   /** Why a device asked for later did not start, by device; it is `waiting` again. */
   val deviceErrors: Map<String, String> = emptyMap(),
+  /**
+   * Where its launch is ([SimulatorBootPhase]): finer than [stage] while it boots, `live` once up.
+   */
+  val phase: String? = null,
+  /**
+   * How far its launch is, 0 to 1, by what this app's launches usually take in each phase; absent
+   * while it waits in the queue and once it is up. It never goes back.
+   */
+  val progress: Double? = null,
+  /** About how long its launch has to go, by the same measure; absent with [progress]. */
+  val etaMillis: Long? = null,
+  /** Its launch's phases so far: when each began, from the request (or wake), and for how long. */
+  val launchPhases: List<SimulatorLaunchPhaseV1> = emptyList(),
 )
 
 @kotlinx.serialization.Serializable
@@ -2141,8 +2219,16 @@ data class SimulatorDisplayV1(val widthPx: Int, val heightPx: Int, val round: Bo
 internal fun SimulatorSessions.Session.status(
   now: Long,
   queueAhead: Int? = null,
-): SimulatorSessionStatusV1 =
-  SimulatorSessionStatusV1(
+): SimulatorSessionStatusV1 {
+  val launch = timeline
+  val phase = launch.phase()
+  val progress = if (stage == SimulatorStage.QUEUED || stage.booting) launch.progress(now) else null
+  // Past the runtime's own start, the simulator's phase says more than "starting".
+  val bootLabel =
+    phase.label.takeIf {
+      phase.ordinal >= SimulatorBootPhase.JVM.ordinal && phase != SimulatorBootPhase.LIVE
+    }
+  return SimulatorSessionStatusV1(
     sessionId = id,
     appId = appId,
     mode = mode.id,
@@ -2160,11 +2246,13 @@ internal fun SimulatorSessions.Session.status(
               else "Waiting for a free simulator (next in line)"
             else -> "Waiting for a free simulator ($queueAhead ahead)"
           }
-        SimulatorStage.STARTING -> if (resuming) "Waking the app" else "Starting the simulator"
-        SimulatorStage.CONVERTING -> "Converting the app (first launch of this build)"
+        SimulatorStage.STARTING ->
+          bootLabel ?: if (resuming) "Waking the app" else "Starting the simulator"
+        SimulatorStage.CONVERTING -> bootLabel ?: "Converting the app (first launch of this build)"
         SimulatorStage.BOOTING ->
-          if (devices.size > 1) "Booting the phone and the watch"
-          else "Booting the ${devices.firstOrNull()?.id ?: mode.id}"
+          bootLabel
+            ?: if (devices.size > 1) "Booting the phone and the watch"
+            else "Booting the ${devices.firstOrNull()?.id ?: mode.id}"
         SimulatorStage.LIVE -> "Live"
         SimulatorStage.PAUSED -> "Paused while idle; touch to resume"
         SimulatorStage.HIBERNATED -> "Asleep; touch to wake it where it was"
@@ -2188,7 +2276,12 @@ internal fun SimulatorSessions.Session.status(
     hibernations = hibernations.get(),
     deviceStates = deviceStates().mapKeys { it.key.id },
     deviceErrors = deviceFailures.mapKeys { it.key.id },
+    phase = phase.id,
+    progress = progress?.fraction?.let { Math.round(it * 1000) / 1000.0 },
+    etaMillis = progress?.remainingMillis,
+    launchPhases = launch.phases(now),
   )
+}
 
 /**
  * Signed, short-lived permission to embed one app: what an embedding site's backend mints with the

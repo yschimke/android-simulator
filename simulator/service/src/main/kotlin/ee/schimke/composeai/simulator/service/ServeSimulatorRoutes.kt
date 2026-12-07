@@ -661,6 +661,20 @@ internal fun Route.installSimulatorRoutes(
       ),
     )
   }
+  // Recent launches' phases, newest first (`?appId=` for one app's, `?limit=`), and what each
+  // app's phases are now expected to take. The full history is the state dir's launch log.
+  get("/admin/simulator/launches") {
+    if (call.rejectNonOperator()) return@get
+    val appId = call.request.queryParameters["appId"]
+    val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 200) ?: 200
+    call.json(
+      HttpStatusCode.OK,
+      SIM_JSON.encodeToString(
+        SimulatorLaunchesV1.serializer(),
+        sessions.timings.snapshot(appId, limit),
+      ),
+    )
+  }
   get("/admin/simulator/capacity") {
     if (call.rejectNonOperator()) return@get
     call.json(
