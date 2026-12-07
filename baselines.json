@@ -36,7 +36,7 @@
     "functionName": "TvRemotePanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "TvRemotePanelPreview_TV_remote-71893d17.png",
-    "sha256": "ca6c407b27da853e171dc9fcc5b986fc4d5ad7b330d0532d2cade73be377d7e2",
+    "sha256": "343520cb7a5aa7135d13aaac0f9f984512c35d39e83f61b6372eb80dbac3299c",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.NativePanelPreviewsKt.HealthServicesDefaultNativePanelPreview_Health Services, default": {
@@ -84,7 +84,7 @@
     "functionName": "CarRotaryPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "CarRotaryPanelPreview_Car_rotary_only-ffd75577.png",
-    "sha256": "f65e9e374253646bf1f501f7db51127a0cc8ac74cde6a1c24f7fba93bc43a621",
+    "sha256": "0c1b66b08002f39aa3d912de21e55e925f00dfb70e752a8eb2203884d2c30e72",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CarTouchscreenPanelPreview_Car, touchscreen": {
@@ -92,7 +92,7 @@
     "functionName": "CarTouchscreenPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "CarTouchscreenPanelPreview_Car_touchscreen-892c6b72.png",
-    "sha256": "afb879ef26735867d9d435a463760d1923a8381f271b8bc4c0762c5601794e09",
+    "sha256": "a2466bc1353ecd9e2b700b46e5b8e34efc1e0272458e7cce74c97581e53e80f8",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CastPanelPreview_Cast": {
