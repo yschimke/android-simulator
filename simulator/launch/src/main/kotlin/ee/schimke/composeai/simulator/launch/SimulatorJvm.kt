@@ -204,6 +204,16 @@ public object SimulatorJvm {
       PROPERTY_DATALAYER_NAME to "Simulated ${device.replaceFirstChar { it.uppercase() }}",
     )
 
+  /** Where `:simulator-core`'s `DataExtractors` reads the extractor jars from. */
+  public const val PROPERTY_EXTRACTORS_DIR: String = "composeai.cli.libExtractorsDir"
+
+  /** `lib-extractors/` of the distribution whose `lib-simulator/` is on [classpath], if any is. */
+  internal fun extractorsDir(classpath: List<File>): File? =
+    classpath
+      .firstOrNull { it.parentFile?.name == "lib-simulator" }
+      ?.parentFile
+      ?.resolveSibling("lib-extractors")
+
   /**
    * The launched JVM's command line. Pure, for tests.
    *
@@ -241,6 +251,11 @@ public object SimulatorJvm {
     add("--add-opens=java.base/java.net=ALL-UNNAMED")
     if (headless) add("-Djava.awt.headless=true")
     for ((key, value) in properties) add("-D$key=$value")
+    // The `data` command's extractor jars, `lib-extractors/` beside `lib-simulator/`: named, so a
+    // sandbox that reads only the paths its command names reads them too.
+    if (PROPERTY_EXTRACTORS_DIR !in properties) {
+      extractorsDir(classpath)?.let { add("-D$PROPERTY_EXTRACTORS_DIR=${it.path}") }
+    }
     add("-cp")
     add(classpath.joinToString(File.pathSeparator) { it.path })
     add(LAUNCH_MAIN)

@@ -351,6 +351,14 @@ class WebPreviewShots {
     page.click("#sim-inspect-tree .row:has-text(\"Card\")")
     await(".device.live.phone .screen .hl.sel")
     shot("viewer-inspect-layout", "Viewer: Inspect's Layout, a card's size, modifiers and tokens")
+    // A distribution without the extractors says so, rather than that the screen is empty.
+    runtime.answers["data"] =
+      Json.parseToJsonElement(
+        """{"kinds":[],"reason":"no extractor jars (lib-extractors/, or -Dcomposeai.cli.libExtractorsDir)"}""",
+      )
+    page.click("#sim-inspect-refresh")
+    await("#sim-inspect-tree .empty:has-text(\"extractors\")")
+    shot("viewer-inspect-layout-unavailable", "Viewer: Inspect's Layout without the extractor jars")
     runtime.answers.remove("data")
 
     // Inspect's Theme: the Material theme on screen (colours, type, shapes) and the fonts in use.

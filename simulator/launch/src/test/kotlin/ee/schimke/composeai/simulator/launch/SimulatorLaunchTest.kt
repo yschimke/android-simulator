@@ -4,6 +4,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class SimulatorLaunchTest {
   @Test
@@ -93,6 +94,26 @@ class SimulatorLaunchTest {
         "/c.jar",
       ),
       command,
+    )
+  }
+
+  @Test
+  fun `the extractor jars beside lib-simulator are named, so a sandbox reads them`() {
+    fun command(properties: Map<String, String>) =
+      SimulatorJvm.command(
+        java = File("/jdk/bin/java"),
+        classpath = listOf(File("/d/lib-simulator/simulator-host-1.jar")),
+        apk = File("/a.apk"),
+        classes = emptyList(),
+        robolectricJvmArgs = emptyList(),
+        properties = properties,
+      )
+    assertTrue("-Dcomposeai.cli.libExtractorsDir=/d/lib-extractors" in command(emptyMap()))
+    // One the caller names is the one passed.
+    val named = command(mapOf(SimulatorJvm.PROPERTY_EXTRACTORS_DIR to "/x"))
+    assertEquals(
+      listOf("-Dcomposeai.cli.libExtractorsDir=/x"),
+      named.filter { "libExtractorsDir" in it },
     )
   }
 

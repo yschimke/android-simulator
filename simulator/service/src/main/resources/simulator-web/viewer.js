@@ -2452,9 +2452,12 @@
   // the root's own), named for the composable that wrote each layout.
   function layoutRoots(result) {
     const out = [];
+    // Why there is nothing to show (no extractors, or one that failed), shown in place of the tree.
+    inspect.problem = result.error ? 'The layout inspector could not load: ' + result.error
+      : result.reason ? 'Layout needs compose-preview-daemon\'s extractors, which this simulator does not have (' + result.reason + ').' : null;
     (result.roots || []).forEach((root) => {
       const [ox, oy] = root.bounds || [0, 0];
-      if (root.error) $('sim-inspect-note').textContent = 'A layout could not be read: ' + root.error;
+      if (root.error && !root.payload) inspect.problem = 'A layout could not be read: ' + root.error;
       // The root layout is the Compose view's own: named for it.
       const node = (n, top) => {
         const b = n.bounds || {};
@@ -2507,7 +2510,9 @@
     tree.replaceChildren(frag);
     tree.scrollTop = top;
     if (!inspect.nodes.length) {
-      tree.appendChild(el('p', 'muted empty', compose ? 'No composables are on screen.' : layout ? 'No Compose layouts are on screen.' : 'Nothing is on screen.'));
+      tree.appendChild(el('p', 'muted empty', compose ? 'No composables are on screen.' : layout ? inspect.problem || 'No Compose layouts are on screen.' : 'Nothing is on screen.'));
+    } else if (layout && inspect.problem) {
+      tree.prepend(el('p', 'muted note', inspect.problem));
     }
     if (again) selectNode(again, true); else { $('sim-inspect-node').hidden = true; highlight(null); }
   }
