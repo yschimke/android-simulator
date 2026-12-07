@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.36.0](https://github.com/yschimke/android-simulator/compare/v0.35.0...v0.36.0) (2026-12-07)
+
+
+### Features
+
+* **service:** experimental Remote Compose player for display lists ([#426](https://github.com/yschimke/android-simulator/issues/426)) ([ea68c67](https://github.com/yschimke/android-simulator/commit/ea68c675d617b4ab45842e2c04491fce593a769c))
+* **simulator:** realistic DNS for a paired watch on Bluetooth ([#429](https://github.com/yschimke/android-simulator/issues/429)) ([a8ff956](https://github.com/yschimke/android-simulator/commit/a8ff9568c96a72ee3f12807695ae30257efc111f))
+
+
+### Bug Fixes
+
+* **service:** keep a startup screen per display size, not one per device ([#421](https://github.com/yschimke/android-simulator/issues/421)) ([6dcbefa](https://github.com/yschimke/android-simulator/commit/6dcbefa91184ecd57f279200e0bb3545d776674e))
+* **service:** show an embed the startup screen of the size it picks ([#422](https://github.com/yschimke/android-simulator/issues/422)) ([4e030e5](https://github.com/yschimke/android-simulator/commit/4e030e5abba1a4c2c40c1f242ec0ff2ebfc8e2e2))
+* **simulator:** record vector drawables in display lists as their pixels ([#427](https://github.com/yschimke/android-simulator/issues/427)) ([2801f87](https://github.com/yschimke/android-simulator/commit/2801f8752496d36d01db4c43d969bc50925a9dc6))
+
+
+### Performance Improvements
+
+* **simulator:** draw gradients as display-list operations ([#425](https://github.com/yschimke/android-simulator/issues/425)) ([bf807a7](https://github.com/yschimke/android-simulator/commit/bf807a721ca37f583beb0efd5d35e199700019b1))
+* **simulator:** send each display-list raster once, by id ([#424](https://github.com/yschimke/android-simulator/issues/424)) ([9b14e96](https://github.com/yschimke/android-simulator/commit/9b14e9627a11c78087c26fbb45b7fb13ad96420d))
+
 ## [0.35.0](https://github.com/yschimke/android-simulator/compare/v0.34.0...v0.35.0) (2026-12-06)
 
 
