@@ -724,6 +724,13 @@ public final class DataLayer {
 
   private void onHello(JSONObject frame) throws JSONException {
     String id = frame.getString("from");
+    if (frame.optBoolean("beacon")) {
+      // A device whose app has no Data Layer: its network only, never a node an app sees.
+      if (!frame.optBoolean("reply")) send(hello(true).put("to", id));
+      boolean beaconInternet = frame.optBoolean("internet", true);
+      onMain(() -> NetworkSim.peerNetwork(id, beaconInternet));
+      return;
+    }
     boolean known;
     Peer peer =
         new Peer(
@@ -796,7 +803,11 @@ public final class DataLayer {
     Set<String> changed = null;
     synchronized (this) {
       peer = peers.get(id);
-      if (peer == null) return;
+      if (peer == null) {
+        // A network beacon (an app without a Data Layer) left: only its network goes.
+        onMain(() -> NetworkSim.peerNetwork(id, null));
+        return;
+      }
       if (pkg != null) {
         peer.byPackage.remove(pkg);
         if (!peer.byPackage.isEmpty()) changed = peer.recompute();

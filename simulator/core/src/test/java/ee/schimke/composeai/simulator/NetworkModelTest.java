@@ -30,6 +30,10 @@ public class NetworkModelTest {
     assertFalse(m.onLan());
     assertFalse(m.isMetered(Transport.BLUETOOTH));
     assertEquals(Mode.BLUETOOTH, Mode.of("bluetooth"));
+    // The radio off: the phone is out of reach.
+    m.bluetoothRadio = false;
+    assertNull(m.defaultTransport());
+    m.bluetoothRadio = true;
     m.airplane(true);
     assertNull(m.defaultTransport());
     m.airplane(false);

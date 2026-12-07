@@ -87,6 +87,9 @@ public final class NetworkModel {
   /** Whether that phone's own default network reaches the internet. */
   boolean phoneInternet;
 
+  /** Whether this device's Bluetooth radio is on: {@link Mode#BLUETOOTH} rides it. */
+  boolean bluetoothRadio = true;
+
   /** Switches to [mode]; Wi-Fi associates when the mode is over Wi-Fi, and drops otherwise. */
   void mode(Mode mode) {
     this.mode = mode;
@@ -128,7 +131,7 @@ public final class NetworkModel {
         up.add(Transport.ETHERNET);
         break;
       case BLUETOOTH:
-        if (!airplane && phoneConnected) up.add(Transport.BLUETOOTH);
+        if (!airplane && bluetoothRadio && phoneConnected) up.add(Transport.BLUETOOTH);
         break;
       case OFFLINE:
         break;

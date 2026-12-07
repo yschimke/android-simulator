@@ -377,7 +377,7 @@ public final class NetworkGate {
     public List<java.net.Proxy> select(URI uri) {
       if (delegate == null
           || unreachable(uri.getHost())
-          || isLanName(uri.getHost())
+          || (isLanName(uri.getHost()) && !hostAliasViaProxy)
           || (isEmulatorHostAlias(uri.getHost()) && !hostAliasViaProxy)) {
         return Collections.singletonList(java.net.Proxy.NO_PROXY);
       }

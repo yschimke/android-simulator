@@ -214,6 +214,21 @@ public final class NetworkSim {
     }
   }
 
+  /** The Bluetooth radio went [on] or off: a watch's {@code bluetooth} network goes with it. */
+  void bluetoothRadioChanged(boolean on) {
+    if (model.mode != Mode.BLUETOOTH || model.bluetoothRadio == on) return;
+    apply(true);
+  }
+
+  /** The hub went away: no peer is connected any more. Call on the main thread. */
+  static void forgetPeers() {
+    List<String> nodes;
+    synchronized (peerInternet) {
+      nodes = new java.util.ArrayList<>(peerInternet.keySet());
+    }
+    for (String node : nodes) peerNetwork(node, null);
+  }
+
   private void readPeers() {
     synchronized (peerInternet) {
       model.phoneConnected = !peerInternet.isEmpty();
@@ -384,6 +399,7 @@ public final class NetworkSim {
    */
   void apply(boolean notify) {
     readPeers();
+    model.bluetoothRadio = bluetooth == null || bluetooth.isOn();
     SimNetwork oldDefault = defaultNetwork();
     List<SimNetwork> next = new ArrayList<>();
     for (Transport transport : model.networks()) {

@@ -638,7 +638,7 @@ object SimulatorControlPolicy {
         Spec(
           Tier.OPERATOR,
           mapOf(
-            "mode" to Arg.Text(8, SimulatorAppConfig.NETWORK_MODES.toSet()),
+            "mode" to Arg.Text(9, SimulatorAppConfig.NETWORK_MODES.toSet()),
             "wifi" to Arg.Flag,
             "data" to Arg.Flag,
             "airplane" to Arg.Flag,
