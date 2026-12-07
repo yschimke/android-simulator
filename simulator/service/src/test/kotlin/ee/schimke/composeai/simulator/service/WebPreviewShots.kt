@@ -87,6 +87,24 @@ class WebPreviewShots {
     for (device in listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH)) {
       startupShots.store("demo", null, frame(device, splash(device)))
     }
+    // Apps on the other form factors, for the index's corner badges: a TV and glasses with their
+    // own startup screens, a car without one yet (its icon), and an XR app alone.
+    val others =
+      listOf(
+        Triple("tvdemo", "Living Room", SimulatorDevice.TV),
+        Triple("cardemo", "Road Trip", SimulatorDevice.CAR),
+        Triple("glassesdemo", "Glance", SimulatorDevice.GLIMMER),
+      )
+    for ((id, label, device) in others) {
+      registry.installApk(id, SimulatorDevice.PHONE, SimulatorFixtures.phoneApk("com.example.$id"))
+      registry.installApk(id, device, SimulatorFixtures.phoneApk("com.example.$id"))
+      registry.putConfig(id, SimulatorAppConfig(label = label))
+      startupShots.store(id, null, frame(SimulatorDevice.PHONE, splash(SimulatorDevice.PHONE)))
+    }
+    startupShots.store("tvdemo", null, frame(SimulatorDevice.TV, landscape(960 to 540)))
+    startupShots.store("glassesdemo", null, frame(SimulatorDevice.GLIMMER, glasses()))
+    registry.installApk("xrdemo", SimulatorDevice.XR, SimulatorFixtures.phoneApk("com.example.xr"))
+    registry.putConfig("xrdemo", SimulatorAppConfig(label = "Spaces"))
     // The foldable's own startup screen, at its own shape: the viewer shows it, not the phone's.
     val foldable = SimulatorDeviceProfile.of("foldable")!!
     startupShots.store(
@@ -184,7 +202,10 @@ class WebPreviewShots {
 
     page.navigate("$base/")
     await("text=Demo")
-    shot("index", "Index: the apps an operator can start")
+    shot("index", "Index: the apps an operator can start, other devices badged in the corner")
+    page.setViewportSize(560, 820)
+    shot("index-narrow", "Index: a narrow window, the apps' row wrapping rather than scrolling")
+    page.setViewportSize(1100, 820)
 
     page.navigate("$base/simulator/demo")
     await(".device.pending.phone button.go")
@@ -521,6 +542,16 @@ class WebPreviewShots {
       g.fill(Ellipse2D.Double(w / 2.0 - r, h / 2.0 - r * 1.4, 2.0 * r, 2.0 * r))
       g.font = Font(Font.SANS_SERIF, Font.BOLD, w / 12)
       centered(g, "Demo", w, (h / 2 + r * 1.2).toInt())
+    }
+
+  /** A landscape display's startup screen (a TV's): the app's colour and name. */
+  private fun landscape(size: Pair<Int, Int>): ByteArray =
+    draw(SimulatorDevice.TV, size) { g, w, h ->
+      g.color = ACCENT
+      g.fillRect(0, 0, w, h)
+      g.color = Color.WHITE
+      g.font = Font(Font.SANS_SERIF, Font.BOLD, h / 8)
+      centered(g, "Living Room", w, h / 2 + h / 16)
     }
 
   /** The app running on [device]. */
