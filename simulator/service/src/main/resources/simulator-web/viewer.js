@@ -1459,6 +1459,18 @@
     s.screen.style.height = Math.round(s.h * scale) + 'px';
   }
   window.addEventListener('resize', () => screens.forEach(size));
+  // The devices' column also changes width without the window doing so: the tools panel beside it
+  // takes 320 to 400 px as its content asks (a long Inspect tree). Without sizing again, the flex
+  // row squeezes a screen's width alone and the picture is drawn stretched.
+  if (window.ResizeObserver) {
+    let lastW = 0;
+    new ResizeObserver((entries) => {
+      const w = Math.round(entries[0].contentRect.width);
+      if (w === lastW) return;
+      lastW = w; screens.forEach(size);
+      if (sideTab === 'inspect' && inspect.sel) highlight(inspect.sel, true);
+    }).observe($('sim-devices'));
+  }
 
   function key(device, name) { return command('key', { key: name }, device); }
 
@@ -2344,6 +2356,9 @@
     const c = new Set(m.commands || []);
     tabButton('controls').hidden = !c.has('controls');
     tabButton('inspect').hidden = !c.has('hierarchy');
+    // The Compose tree, where this tier may read it: else the view hierarchy alone.
+    $('sim-inspect-mode').hidden = !c.has('composition');
+    if (!c.has('composition') && inspect.mode === 'compose') inspectMode('views');
     tabButton('app').hidden = !APP_COMMANDS.some((x) => c.has(x));
     fillDevices($('sim-inspect-device'), m); fillDevices($('sim-app-device'), m);
     inspect.device = $('sim-inspect-device').value;
@@ -2367,52 +2382,118 @@
   }
 
   // ---- Inspect: the view hierarchy, its nodes drawn on the screen -------------------------------
-  const inspect = { device: null, windows: null, nodes: [], sel: null, picking: false, busy: false };
-  function inspectReset() { inspect.windows = null; inspect.nodes = []; inspect.sel = null; inspectPicking(false); highlight(null); $('sim-inspect-node').hidden = true; $('sim-inspect-tree').innerHTML = '<p class="muted empty">Refresh to read what is on screen, then hover a row to see it on the device.</p>'; }
+  // Views: the windows' views and Compose semantics (`hierarchy`). Compose: the composables
+  // (`composition`), each with the screen its layouts take and, while counting, its compositions.
+  const inspect = { device: null, windows: null, nodes: [], sel: null, picking: false, busy: false, again: null, mode: 'views', compose: null, lib: false, poll: 0 };
+  const INSPECT_EMPTY = { views: 'Refresh to read what is on screen, then hover a row to see it on the device.', compose: 'Refresh to read the composables on screen, then hover a row to see it on the device.' };
+  function inspectReset() { inspect.windows = null; inspect.compose = null; inspect.nodes = []; inspect.sel = null; inspectPicking(false); highlight(null); $('sim-inspect-node').hidden = true; $('sim-inspect-note').textContent = ''; $('sim-inspect-tree').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY[inspect.mode] + '</p>'; }
   function inspectPicking(on) {
     inspect.picking = on; $('sim-inspect-pick').checked = on;
     screens.forEach((s) => s.screen.classList.toggle('picking', on && s.device === inspect.device));
     if (!on) highlight(inspect.sel, true);
   }
-  async function inspectRefresh() {
-    if (inspect.busy || !session) return;
+  function inspectMode(mode) {
+    if (mode === inspect.mode) return;
+    inspect.mode = mode;
+    $('sim-inspect-views').setAttribute('aria-pressed', String(mode === 'views'));
+    $('sim-inspect-compose').setAttribute('aria-pressed', String(mode === 'compose'));
+    $('sim-inspect-compose-bar').hidden = mode !== 'compose';
+    $('sim-inspect-tree').setAttribute('aria-label', mode === 'compose' ? 'Compose tree' : 'View hierarchy');
+    inspectReset(); inspectRefresh();
+  }
+  // A path of names and sibling places, which picks the same node again after a refresh.
+  function inspectPath(n, parent, i) { return (parent ? parent + '/' : '') + (n.name || n.cls || '?') + '#' + i; }
+  async function inspectRefresh(args) {
+    // One read at a time; one asked for meanwhile (a switch of tree, a count) runs after it.
+    if (inspect.busy) { inspect.again = args || inspect.again || {}; return; }
+    if (!session) return;
     inspect.device = inspect.device || $('sim-inspect-device').value || focused;
     $('sim-inspect-device').value = inspect.device;
+    const mode = inspect.mode;
     inspect.busy = true;
     let r;
-    try { r = await command('hierarchy', {}, inspect.device); } finally { inspect.busy = false; }
+    try { r = await command(mode === 'compose' ? 'composition' : 'hierarchy', args || {}, inspect.device); } finally { inspect.busy = false; }
+    if (inspect.again) { const next = inspect.again; inspect.again = null; inspectRefresh(next); if (mode !== inspect.mode || Object.keys(next).length) return; }
+    if (mode !== inspect.mode) return;
     const tree = $('sim-inspect-tree');
     if (!r || !r.ok || !r.result) { tree.innerHTML = ''; tree.appendChild(el('p', 'muted empty', 'Could not read the screen: ' + ((r && r.error) || 'no answer'))); return; }
-    inspect.windows = Array.isArray(r.result.windows) ? r.result.windows : [];
+    if (mode === 'compose') { inspect.compose = r.result; inspectCountUi(); }
+    else inspect.windows = Array.isArray(r.result.windows) ? r.result.windows : [];
+    inspectRender();
+  }
+  // The tree as shown: in Compose, a library's composables are left out unless asked for, their
+  // own under the composable that called them.
+  function inspectShown() {
+    if (inspect.mode !== 'compose') return inspect.windows;
+    const keep = (n, parent, out) => {
+      const kids = []; (n.children || []).forEach((c) => keep(c, parent, kids));
+      if (n.lib && !inspect.lib && !n.view) { out.push(...kids); return; }
+      out.push(Object.assign({}, n, { children: kids }));
+    };
+    const out = []; ((inspect.compose && inspect.compose.roots) || []).forEach((n) => keep(n, '', out));
+    return out;
+  }
+  function inspectRender() {
+    const tree = $('sim-inspect-tree');
+    const was = inspect.sel && inspect.sel._path;
+    if (inspect.mode === 'views' && inspect.windows === null) return;
+    if (inspect.mode === 'compose') inspect.windows = inspectShown();
+    const compose = inspect.mode === 'compose';
+    const counting = compose && inspect.compose && inspect.compose.counting;
     inspect.nodes = []; inspect.sel = null;
     const frag = document.createDocumentFragment();
-    const walk = (n, depth) => {
-      const i = inspect.nodes.length; inspect.nodes.push(n); n._i = i;
-      const row = el('div', 'row'); row.setAttribute('role', 'treeitem'); row.dataset.i = String(i); row.style.paddingLeft = (8 + depth * 12) + 'px';
-      row.append(el('span', 'cls', String(n.cls || '?').split('.').pop()));
-      if (n.text) row.append(el('span', 'txt', '"' + String(n.text).slice(0, 40) + '"'));
-      else if (n.desc) row.append(el('span', 'txt', '[' + String(n.desc).slice(0, 40) + ']'));
-      if (n.resourceId) row.append(el('span', 'rid', '#' + String(n.resourceId).split('/').pop()));
+    let again = null;
+    const walk = (n, depth, parent, at) => {
+      const i = inspect.nodes.length; inspect.nodes.push(n); n._i = i; n._path = inspectPath(n, parent, at);
+      if (n._path === was) again = n;
+      const row = el('div', 'row' + (n.view ? ' host' : '')); row.setAttribute('role', 'treeitem'); row.dataset.i = String(i); row.style.paddingLeft = (8 + depth * 12) + 'px';
+      if (compose) {
+        row.append(el('span', 'cls', String(n.name || '?')));
+        if (n.file) row.append(el('span', 'rid', n.file + (n.line ? ':' + n.line : '')));
+        if (counting && n.count != null) { const c = el('span', 'cnt' + (n.count > 1 ? ' re' : ''), String(n.count)); c.title = n.count + (n.count === 1 ? ' composition' : ' compositions') + ' since counting began'; row.append(c); }
+      } else {
+        row.append(el('span', 'cls', String(n.cls || '?').split('.').pop()));
+        if (n.text) row.append(el('span', 'txt', '"' + String(n.text).slice(0, 40) + '"'));
+        else if (n.desc) row.append(el('span', 'txt', '[' + String(n.desc).slice(0, 40) + ']'));
+        if (n.resourceId) row.append(el('span', 'rid', '#' + String(n.resourceId).split('/').pop()));
+      }
       frag.appendChild(row);
-      (n.children || []).forEach((c) => walk(c, depth + 1));
+      (n.children || []).forEach((c, k) => walk(c, depth + 1, n._path, k));
     };
-    inspect.windows.forEach((w) => walk(w, 0));
+    (inspect.windows || []).forEach((w, k) => walk(w, 0, '', k));
+    const top = tree.scrollTop;
     tree.replaceChildren(frag);
-    if (!inspect.nodes.length) tree.appendChild(el('p', 'muted empty', 'Nothing is on screen.'));
-    $('sim-inspect-node').hidden = true;
+    tree.scrollTop = top;
+    if (!inspect.nodes.length) {
+      tree.appendChild(el('p', 'muted empty', compose ? 'No composables are on screen.' : 'Nothing is on screen.'));
+    }
+    if (again) selectNode(again, true); else { $('sim-inspect-node').hidden = true; highlight(null); }
+  }
+  function inspectCountUi() {
+    const c = inspect.compose || {};
+    $('sim-inspect-count').checked = !!c.counting;
+    $('sim-inspect-note').textContent = c.truncated ? 'Only the first composables are shown.' : c.named === false && (c.roots || []).length ? 'Names come from Compose 1.10 or later; counting names the rest as they compose.' : '';
+    clearInterval(inspect.poll); inspect.poll = 0;
+    // While counting, the counts are read again every few seconds the tab is in view.
+    if (c.counting) inspect.poll = setInterval(() => {
+      if (inspect.mode !== 'compose' || sideTab !== 'inspect' || $('sim-side').hidden || document.hidden || !session) return;
+      inspectRefresh();
+    }, 3000);
   }
   function highlight(node, sel) {
     screens.forEach((s) => s.screen.querySelectorAll('.hl').forEach((h) => h.remove()));
     const s = screens.get(inspect.device);
     if (!node || !s || !Array.isArray(node.bounds) || !s.w) return;
-    const k = s.screen.clientWidth / s.w;
+    // Each axis on its own, as a touch is mapped (wireInput): the screen is drawn at the size its
+    // box has, which a layout can squeeze on one axis before the next size() runs.
+    const kx = s.screen.clientWidth / s.w, ky = s.screen.clientHeight / (s.h || s.w);
     const [l, t, r, b] = node.bounds;
     const box = el('div', 'hl' + (sel ? ' sel' : ''));
-    box.style.left = (l * k) + 'px'; box.style.top = (t * k) + 'px';
-    box.style.width = Math.max(1, (r - l) * k) + 'px'; box.style.height = Math.max(1, (b - t) * k) + 'px';
+    box.style.left = (l * kx) + 'px'; box.style.top = (t * ky) + 'px';
+    box.style.width = Math.max(1, (r - l) * kx) + 'px'; box.style.height = Math.max(1, (b - t) * ky) + 'px';
     s.screen.appendChild(box);
   }
-  function selectNode(node) {
+  function selectNode(node, keepScroll) {
     inspect.sel = node;
     const tree = $('sim-inspect-tree');
     tree.querySelectorAll('.row.sel').forEach((r) => r.classList.remove('sel'));
@@ -2420,10 +2501,15 @@
     highlight(node, true);
     if (!node) return;
     const row = tree.querySelector('.row[data-i="' + node._i + '"]');
-    if (row) { row.classList.add('sel'); row.scrollIntoView({ block: 'nearest' }); }
+    if (row) { row.classList.add('sel'); if (!keepScroll) row.scrollIntoView({ block: 'nearest' }); }
     const add = (k, v) => { if (v == null || v === '') return; dl.append(el('dt', null, k), el('dd', null, String(v))); };
-    add('Class', node.cls); add('Text', node.text); add('Description', node.desc); add('Resource id', node.resourceId);
-    add('Hint', node.hint); add('State', node.state);
+    if (inspect.mode === 'compose') {
+      add('Composable', node.name); add('Package', node.package); add('Source', node.file ? node.file + (node.line ? ':' + node.line : '') : null);
+      if (node.count != null && inspect.compose && inspect.compose.counting) add('Compositions', node.count + ' since counting began' + (node.count > 1 ? ' (' + (node.count - 1) + ' after the first)' : ''));
+    } else {
+      add('Class', node.cls); add('Text', node.text); add('Description', node.desc); add('Resource id', node.resourceId);
+      add('Hint', node.hint); add('State', node.state);
+    }
     if (Array.isArray(node.bounds)) { const [l, t, r, b] = node.bounds; add('Bounds', '[' + l + ',' + t + '][' + r + ',' + b + '] · ' + (r - l) + '×' + (b - t) + ' px'); }
     if (node.flags && node.flags.length) add('Flags', node.flags.join(', '));
   }
@@ -2452,6 +2538,10 @@
   $('sim-inspect-refresh').onclick = inspectRefresh;
   $('sim-inspect-pick').onchange = (e) => { inspect.device = $('sim-inspect-device').value; inspectPicking(e.target.checked); if (e.target.checked && !inspect.windows) inspectRefresh(); };
   $('sim-inspect-device').onchange = (e) => { inspect.device = e.target.value; inspectReset(); inspectRefresh(); };
+  $('sim-inspect-views').onclick = () => inspectMode('views');
+  $('sim-inspect-compose').onclick = () => inspectMode('compose');
+  $('sim-inspect-count').onchange = (e) => inspectRefresh({ count: e.target.checked });
+  $('sim-inspect-lib').onchange = (e) => { inspect.lib = e.target.checked; inspectRender(); };
 
   // ---- App: the app's lifecycle and the device's state, as an operator tests them ----------------
   const appDevice = () => $('sim-app-device').value || focused;

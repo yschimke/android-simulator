@@ -2372,6 +2372,7 @@ class SimulatorMcp(
       listOf(
         "info",
         "hierarchy",
+        "composition",
         "find",
         "tap",
         "longPress",

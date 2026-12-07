@@ -1053,6 +1053,13 @@ public final class Session {
           for (Hierarchy.Node window : windows) array.put(window.toJson(true));
           return new Protocol.Json().put("windows", array).object();
         }
+      case "composition":
+        {
+          // The Compose tree (the Layout Inspector's), with recomposition counts once counting.
+          if (c.has("count")) ComposeTree.count(c.getBoolean("count"), app.getClassLoader());
+          return ComposeTree.snapshot(
+              Hierarchy.shownRoots(navigator.hiddenWindowTokens(), displays.target(c)));
+        }
       case "nodeAt":
         {
           // The layout inspector's pick, for agents: the node drawn at a device pixel.

@@ -442,6 +442,7 @@ class ScenarioRecorder(
         "ping",
         "info",
         "hierarchy",
+        "composition",
         "nodeAt",
         "find",
         "screenshot",

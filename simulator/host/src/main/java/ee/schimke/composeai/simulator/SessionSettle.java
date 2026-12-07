@@ -31,6 +31,7 @@ final class SessionSettle {
       Set.of(
           "info",
           "hierarchy",
+          "composition",
           "screenshot",
           "displayList",
           "plugins",
