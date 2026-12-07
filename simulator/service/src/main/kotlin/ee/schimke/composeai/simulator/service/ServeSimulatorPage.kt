@@ -447,9 +447,15 @@ private val SIMULATOR_MODE_ICONS: Map<String, String> = run {
   fun headset() =
     """<path d="M3 7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2.5l-1.5-2h-2l-1.5 2H5a2 2 0 0 1-2-2z" """ +
       """fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>"""
+  // A side view: cabin with its window split, body, and two wheels.
   fun car() =
-    """<path d="M3 12l1.5-4.5A2 2 0 0 1 6.4 6h7.2a2 2 0 0 1 1.9 1.5L17 12v4h-2v-1.5H5V16H3z" """ +
-      """fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>"""
+    """<path d="M4.3 14H2.6v-3.1a1 1 0 0 1 .7-1L5.6 9.2l2-2.6A1.6 1.6 0 0 1 8.9 6h3.8a1.6 1.6 0 0 1 """ +
+      """1.2.5L16.4 9.3l.9.3a1 1 0 0 1 .7.9V14h-1.7M7.7 14h4.6" fill="none" stroke="currentColor" """ +
+      """stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>""" +
+      """<path d="M5.6 9.3h10.8M10.6 6.2v3.1" fill="none" stroke="currentColor" stroke-width="1.2" """ +
+      """stroke-linecap="round"/>""" +
+      """<circle cx="6" cy="14" r="1.7" fill="none" stroke="currentColor" stroke-width="1.5"/>""" +
+      """<circle cx="14" cy="14" r="1.7" fill="none" stroke="currentColor" stroke-width="1.5"/>"""
   fun svg(body: String) =
     """<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">$body</svg>"""
   mapOf(
