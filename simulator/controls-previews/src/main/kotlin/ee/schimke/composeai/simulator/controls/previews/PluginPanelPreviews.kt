@@ -32,6 +32,7 @@ internal val PLUGIN_PANELS: List<ControlPanelSpec> =
     ee.schimke.composeai.simulator.gms.utilities.InstallReferrerControlsSpec.SPEC,
     ee.schimke.composeai.simulator.glasses.GlassesControlsSpec.SPEC,
     ee.schimke.composeai.simulator.xr.XrControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.car.CarControlsSpec.SPEC,
   )
 
 @Preview(name = "Fused location", widthDp = 360, heightDp = 464, showBackground = true)
@@ -439,6 +440,34 @@ fun WidgetsPanelPreview() {
     builtIn(
       WIDGETS_EXAMPLE,
       mapOf("item0" to true, "item1" to false, "carousel" to "1 widget"),
+    ),
+  )
+}
+
+@Preview(name = "Car, touchscreen", widthDp = 360, heightDp = 144, showBackground = true)
+@Composable
+fun CarTouchscreenPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.car.CarControlsSpec.SPEC,
+      mapOf(
+        "touchscreen" to true,
+        "input" to "touchscreen, in touch mode",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Car, rotary only", widthDp = 360, heightDp = 144, showBackground = true)
+@Composable
+fun CarRotaryPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.car.CarControlsSpec.SPEC,
+      mapOf(
+        "touchscreen" to false,
+        "input" to "rotary only, first item focused",
+      ),
     ),
   )
 }

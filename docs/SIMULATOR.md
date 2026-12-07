@@ -584,7 +584,7 @@ to `CATEGORY_LAUNCHER`, so a phone app that adds a separate TV activity stays a 
 starts its TV activity under `--form-factor tv`. A TV has no touchscreen, so its windows start out
 of touch mode: each window's first layout gives its default view focus, and the first focusable
 item shows its focused state before any D-pad press. (A car's panel is a touchscreen: its windows
-start in touch mode, as a phone's do.)
+start in touch mode, as a phone's do, until the **Car** panel turns its touchscreen off: see "The car panel" below.)
 
 **Glimmer.** Jetpack Compose Glimmer is plain Compose: the app runs as is, on the glasses display, a
 pure-black additive canvas, and its cards and list items answer `tap`. On glasses a person
@@ -762,6 +762,17 @@ checked change, a tab selection, search/input submit, or a selectable list's sel
 to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's `invalidate()`
 and screen-stack changes draw the new template. `CarToast` shows as a toast. `samples/car` is a
 small app to try it on.
+
+**The car panel.** A car is a touchscreen by default, as the AAOS emulator is: its windows start in
+touch mode, with nothing focused. The **Car** control panel's **Touchscreen** toggle turns it off,
+for a car driven by a rotary controller alone: the car's windows leave touch mode, each gives its
+default view focus, so the first item shows focused, and new windows start out of touch mode.
+`key` (`DPAD_UP`, `DPAD_DOWN`, …) then moves the focus, as a controller's nudges do. Turning it back on returns the windows to touch mode. Agents set it with
+`controls`:
+
+```
+→ {"id":1,"cmd":"controls","op":"set","panel":"car","key":"touchscreen","value":false}
+```
 
 A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `Place`, plotted
 on a Web-Mercator map fitted to them and labelled with the place's marker label (else the row's
