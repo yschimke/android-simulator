@@ -1383,6 +1383,34 @@
       ]
     },
     {
+      "library": "matrix_sdk_ffi",
+      "artifact": "org.matrix.rustcomponents:sdk-android",
+      "properties": {
+        "jna.library.path": "{dir}"
+      },
+      "buildIdOnly": true,
+      "android": {
+        "artifact": "org.matrix.rustcomponents:sdk-android",
+        "repository": "https://repo1.maven.org/maven2"
+      },
+      "release": {
+        "recipe": "matrix-sdk-ffi"
+      },
+      "builds": []
+    },
+    {
+      "library": "sqlcipher",
+      "artifact": "net.zetetic:sqlcipher-android",
+      "android": {
+        "artifact": "net.zetetic:sqlcipher-android",
+        "repository": "https://repo1.maven.org/maven2"
+      },
+      "release": {
+        "recipe": "sqlcipher"
+      },
+      "builds": []
+    },
+    {
       "library": "gdx",
       "artifact": "com.badlogicgames.gdx:gdx",
       "android": {

@@ -1,0 +1,6 @@
+SQLCipher and sqlcipher-android are Copyright (c) Zetetic LLC, under a BSD-style licence
+(licenses/sqlcipher.txt, licenses/sqlcipher-android.txt). SQLite is in the public domain.
+LibTomCrypt is public domain / WTFPL (licenses/libtomcrypt.txt). The JNI layer derives from the
+Android Open Source Project's android.database.sqlite bindings (Apache License 2.0). One header is
+added for the host: host/include/android/log.h (android-simulator, Apache-2.0), which writes
+Android's log calls to stderr.

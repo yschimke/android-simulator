@@ -481,6 +481,20 @@ class WatchRecipes(unittest.TestCase):
         self.assertEqual(builds[-1]["platforms"], builds[0]["platforms"])
         self.assertEqual(index.validate(idx), [])
 
+    def test_a_build_id_only_library_is_never_reused(self):
+        idx = self.library()
+        idx["libraries"][0]["buildIdOnly"] = True
+        idx["libraries"][0]["builds"][0]["androidBuildIds"] = ["aaaa1111"]
+        added, rebuild = index.watch_recipes(
+            idx,
+            fetch_versions=lambda repo, art: ["1.0.1", "1.0.2"],
+            fetch_bytes=lambda url: self.fail(f"fetched {url}"),
+        )
+        self.assertEqual(added, [])
+        self.assertEqual(len(rebuild), 1, rebuild)
+        self.assertIn("1.0.2", rebuild[0])
+        self.assertEqual(len(idx["libraries"][0]["builds"]), 1)
+
 
 class Survey(unittest.TestCase):
     def test_reads_a_zip_listing_from_its_tail(self):

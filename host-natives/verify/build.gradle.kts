@@ -45,6 +45,48 @@ val filamentDir: File =
   (findProperty("filamentDir") as String?)?.let(::File)
     ?: rootDir.resolve("../build/filament/linux-x86_64")
 
+// The sdk-android release host-natives/matrix-sdk-ffi builds libmatrix_sdk_ffi for: its UniFFI
+// bindings check the library's checksums, so they have to be that release's.
+fun recipeProperty(recipe: String, key: String): String =
+  rootDir
+    .resolve("../$recipe/recipe.properties")
+    .readLines()
+    .first { it.startsWith("$key=") }
+    .removePrefix("$key=")
+
+val matrixSdkFfiVersion = recipeProperty("matrix-sdk-ffi", "version")
+val matrixSdkFfiAar =
+  configurations.create("matrixSdkFfiAar") {
+    isTransitive = false
+    dependencies.add(
+      project.dependencies.create("org.matrix.rustcomponents:sdk-android:$matrixSdkFfiVersion@aar")
+    )
+  }
+// What the bindings need at run time off Android: JNA's desktop jar (with its own jnidispatch),
+// Kotlin and coroutines (sqlcipher-android needs Kotlin too).
+val matrixSdkFfiRuntime =
+  configurations.create("matrixSdkFfiRuntime") {
+    dependencies.add(project.dependencies.create("net.java.dev.jna:jna:5.18.1"))
+    dependencies.add(project.dependencies.create(libs.kotlinx.coroutines.core.get()))
+  }
+// The sqlcipher-android release host-natives/sqlcipher builds libsqlcipher from: its JNI_OnLoad
+// registers the natives of exactly that release's classes. They implement androidx.sqlite's
+// SupportSQLiteDatabase.
+val sqlCipherVersion = recipeProperty("sqlcipher", "version")
+val sqlCipherAars =
+  configurations.create("sqlCipherAars") {
+    isTransitive = false
+    dependencies.add(project.dependencies.create("net.zetetic:sqlcipher-android:$sqlCipherVersion@aar"))
+    dependencies.add(project.dependencies.create("androidx.sqlite:sqlite-android:2.7.0@aar"))
+  }
+val sqlCipherDir: File =
+  (findProperty("sqlCipherDir") as String?)?.let(::File)
+    ?: rootDir.resolve("../build/sqlcipher/linux-x86_64")
+
+val matrixSdkFfiDir: File =
+  (findProperty("matrixSdkFfiDir") as String?)?.let(::File)
+    ?: rootDir.resolve("../build/matrix-sdk-ffi/linux-x86_64")
+
 val graphicsPathAars =
   graphicsPathVersions.mapValues { (name, version) ->
     configurations.create("graphicsPath${name.replaceFirstChar(Char::uppercase)}") {
@@ -86,12 +128,16 @@ fun aarClasses(name: String, from: Configuration): FileCollection {
 
 val monitorClasses = aarClasses("monitor", aar)
 val filamentClasses = aarClasses("filament", filamentAar)
+val matrixSdkFfiClasses = aarClasses("matrixSdkFfi", matrixSdkFfiAar)
+val sqlCipherClasses = aarClasses("sqlCipher", sqlCipherAars)
 val graphicsPathClasses = graphicsPathAars.mapValues { (name, conf) -> aarClasses(name, conf) }
 
 dependencies {
   testImplementation(monitorClasses)
   testCompileOnly(graphicsPathClasses.getValue("pinnedByCompose"))
   testCompileOnly(filamentClasses)
+  testCompileOnly(matrixSdkFfiClasses)
+  testCompileOnly(sqlCipherClasses)
 }
 
 tasks.test { enabled = false }
@@ -120,7 +166,11 @@ fun verification(name: String, graphicsPath: String, libraryDir: Provider<File>,
       systemProperty("robolectric.dependency.repo.username", user)
       systemProperty("robolectric.dependency.repo.password", token)
     }
-    filter { excludeTestsMatching("*FilamentTest") }
+    filter {
+      excludeTestsMatching("*FilamentTest")
+      excludeTestsMatching("*MatrixSdkFfiTest")
+      excludeTestsMatching("*SqlCipherTest")
+    }
     systemProperty("hostNatives.expect", expect)
     systemProperty("hostNatives.graphicsPath", graphicsPathVersions.getValue(graphicsPath))
     testLogging {
@@ -173,6 +223,75 @@ tasks.register<Test>("verifyFilament") {
   }
   // Filament's native log goes to android.util.Log (host/HostSurface.cpp); print it, so a failure
   // such as an Engine that cannot be created shows its reason.
+  systemProperty("robolectric.logging", "stdout")
+  mavenCache?.let { (url, user, token) ->
+    systemProperty("robolectric.dependency.repo.url", "${url.trimEnd('/')}/central")
+    systemProperty("robolectric.dependency.repo.username", user)
+    systemProperty("robolectric.dependency.repo.password", token)
+  }
+  testLogging {
+    events("passed", "failed")
+    showStandardStreams = true
+    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+  }
+}
+
+// host-natives/matrix-sdk-ffi: Element X's startup (org.matrix.rustsdk.Android.init) and every
+// UniFFI component of the sdk-android release it is built for, loaded through JNA.
+tasks.register<Test>("verifyMatrixSdkFfi") {
+  group = "verification"
+  description = "Checks the libmatrix_sdk_ffi build in -PmatrixSdkFfiDir against Robolectric."
+  testClassesDirs = sourceSets.test.get().output.classesDirs
+  classpath = sourceSets.test.get().runtimeClasspath + matrixSdkFfiClasses + matrixSdkFfiRuntime
+  filter { includeTestsMatching("*MatrixSdkFfiTest") }
+  jvmArgs(
+    "--add-opens=java.base/java.nio=ALL-UNNAMED",
+    "--add-opens=java.base/java.io=ALL-UNNAMED",
+    "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+  )
+  inputs.dir(matrixSdkFfiDir).withPropertyName("matrixSdkFfiDir")
+  doFirst {
+    check(matrixSdkFfiDir.resolve("host-natives.properties").isFile) {
+      "no host-natives matrix-sdk-ffi build in $matrixSdkFfiDir; run host-natives/build.sh matrix-sdk-ffi first"
+    }
+    // As the simulator launches an app with this build: System.loadLibrary from
+    // java.library.path, and JNA from jna.library.path (the index's property for it).
+    systemProperty("java.library.path", matrixSdkFfiDir.absolutePath)
+    systemProperty("jna.library.path", matrixSdkFfiDir.absolutePath)
+  }
+  systemProperty("matrixSdkFfi.commit", recipeProperty("matrix-sdk-ffi", "commit"))
+  systemProperty("robolectric.logging", "stdout")
+  mavenCache?.let { (url, user, token) ->
+    systemProperty("robolectric.dependency.repo.url", "${url.trimEnd('/')}/central")
+    systemProperty("robolectric.dependency.repo.username", user)
+    systemProperty("robolectric.dependency.repo.password", token)
+  }
+  testLogging {
+    events("passed", "failed")
+    showStandardStreams = true
+    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+  }
+}
+
+// host-natives/sqlcipher: an encrypted database through the release's own classes.
+tasks.register<Test>("verifySqlCipher") {
+  group = "verification"
+  description = "Checks the libsqlcipher build in -PsqlCipherDir against Robolectric."
+  testClassesDirs = sourceSets.test.get().output.classesDirs
+  classpath = sourceSets.test.get().runtimeClasspath + sqlCipherClasses + matrixSdkFfiRuntime
+  filter { includeTestsMatching("*SqlCipherTest") }
+  jvmArgs(
+    "--add-opens=java.base/java.nio=ALL-UNNAMED",
+    "--add-opens=java.base/java.io=ALL-UNNAMED",
+    "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+  )
+  inputs.dir(sqlCipherDir).withPropertyName("sqlCipherDir")
+  doFirst {
+    check(sqlCipherDir.resolve("host-natives.properties").isFile) {
+      "no host-natives sqlcipher build in $sqlCipherDir; run host-natives/build.sh sqlcipher first"
+    }
+    systemProperty("java.library.path", sqlCipherDir.absolutePath)
+  }
   systemProperty("robolectric.logging", "stdout")
   mavenCache?.let { (url, user, token) ->
     systemProperty("robolectric.dependency.repo.url", "${url.trimEnd('/')}/central")

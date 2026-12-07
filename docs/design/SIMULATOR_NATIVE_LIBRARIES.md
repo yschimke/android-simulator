@@ -126,7 +126,7 @@ libraries.
 
 | Library (artifact, version) | Natives (ABIs) | Load site and handler | Host build | Strategy |
 | --- | --- | --- | --- | --- |
-| SQLCipher (`net.zetetic:sqlcipher-android` 4.20.0; legacy `android-database-sqlcipher` 4.5.4) | `libsqlcipher.so` (4 ABIs) | No load in the library's classes; the app loads it | None | C candidate ([#6421](https://github.com/yschimke/compose-ai-tools/issues/6421)) |
+| SQLCipher (`net.zetetic:sqlcipher-android` 4.20.0; legacy `android-database-sqlcipher` 4.5.4) | `libsqlcipher.so` (4 ABIs) | No load in the library's classes; the app loads it (Element X: `SqlCipherDriverFactory.<clinit>`, while `Application.onCreate` runs) | None | **C: built here** for `sqlcipher-android` (`host-natives/sqlcipher`, Linux x86_64; [the sqlcipher host build](#the-sqlcipher-host-build)); the legacy artifact is not covered |
 | MMKV (`com.tencent:mmkv` / `mmkv-static` 2.4.3) | `libmmkv.so` (**arm64-v8a, x86_64 only**) | `MMKV.tryLoadNativeLib`, no handler | None | C candidate ([#6420](https://github.com/yschimke/compose-ai-tools/issues/6420)) |
 | Realm Java (`io.realm:realm-android-library` 10.19.0) | `librealm-jni.so` | `RealmCore.loadCorrectLibrary` catches `Throwable`, tries variants | None | Out of scope (SDK deprecated) |
 | Realm Kotlin (`io.realm.kotlin:cinterop-android` 3.0.0) | `librealmc.so` | `loadAndroidNativeLibs`, no handler | `cinterop-jvm` 3.0.0: linux, macOS, windows, same name `realmc` | B (SDK deprecated; [#6419](https://github.com/yschimke/compose-ai-tools/issues/6419)) |
@@ -144,6 +144,7 @@ artifact's library works under its own name.
 | --- | --- | --- | --- | --- |
 | Conscrypt (`org.conscrypt:conscrypt-android` 2.8.0) | `libconscrypt_jni.so` | `NativeCryptoJni.init` from `NativeCrypto.<clinit>`, which catches `UnsatisfiedLinkError` | `conscrypt-openjdk-uber` 2.8.0: linux x86_64/aarch_64, osx x86_64/aarch_64, windows; library named `conscrypt_openjdk_jni-<os>-<arch>` | **Not needed**: the simulator uses Robolectric's own Conscrypt |
 | libsignal (`org.signal:libsignal-android` 0.86.5) | `libsignal_jni.so` | In the shared client classes | `libsignal-client` 0.86.5: linux amd64, macOS amd64/aarch64, windows; arch-suffixed names | **B: served**, saved under the Android name (0.86.1–0.86.5) |
+| Matrix Rust SDK (`org.matrix.rustcomponents:sdk-android` 26.12.02), Element X | `libmatrix_sdk_ffi.so`, loaded by `System.loadLibrary` (Element X's `org.matrix.rustsdk.Android`) and through JNA (UniFFI) | `Android.<clinit>` from `PlatformInitializer`, whose `runCatchingExceptions` lets `UnsatisfiedLinkError` through | None | **C: built here** (`host-natives/matrix-sdk-ffi`, Linux x86_64), one build per sdk-android release ([the matrix-sdk-ffi host build](#the-matrix-sdk-ffi-host-build)) |
 | lazysodium (`com.goterl:lazysodium-android` 5.2.0) | `libsodium.so`, loaded through JNA | Through JNA | `lazysodium-java` 5.2.0 bundles libsodium for linux, macOS, windows | B (with JNA) |
 | RootBeer (`com.scottyab:rootbeer-lib` 0.1.2) | `libtoolChecker.so` | `RootBeerNative.<clinit>` catches `UnsatisfiedLinkError` | None | A (native check skipped) |
 | Tink (`tink-android` 1.24.0), Play Integrity 1.6.0, SafetyNet 18.1.0 | None | | | Not affected |
@@ -409,12 +410,61 @@ to Canvas wherever its GPU renderer does not start, emulators included.
     is unverified.
   - Audio: miniaudio loads the host's audio backend at run time; not exercised.
 
+## The matrix-sdk-ffi host build
+
+Element X is the Matrix Rust SDK behind UniFFI: `libmatrix_sdk_ffi` holds the client, its crypto,
+its stores (SQLite) and its HTTP stack (rustls over aws-lc). The app's `Application.onCreate`
+first calls its own `org.matrix.rustsdk.Android.init(context)`, a JNI function the library exports
+for rustls-platform-verifier, and from then on calls the library through the UniFFI Kotlin
+bindings, which load it with JNA.
+
+- **The library.** [`host-natives/matrix-sdk-ffi/`](../../host-natives/matrix-sdk-ffi) builds
+  `bindings/matrix-sdk-ffi` for `x86_64-unknown-linux-gnu` at the matrix-rust-sdk commit the
+  sdk-android release was built from (matrix-rust-components-kotlin's `sdk-v<version>` tag names
+  it), with the same `cargo rustc --crate-type cdylib`, Kotlin features and
+  `small-release-stripped` profile as `cargo xtask kotlin build-android-library`. The sources are
+  unchanged but for one added module: a no-op `Java_org_matrix_rustsdk_Android_init`, which the
+  Android build has from its Android-only `android_platform.rs`. Off Android the SDK verifies TLS
+  with its own roots, logs to stderr, and links only glibc.
+- **Exactly one release per build.** UniFFI checks its contract version and every function's
+  checksum against the library when each component initializes, so a build from another commit,
+  or with other features, fails at first use. The index library is `buildIdOnly`: a build serves
+  only an APK whose `libmatrix_sdk_ffi.so` has one of the Android build IDs of the release it was
+  made for, and `index.py watch` asks for a recipe bump for each new release instead of reusing a
+  build.
+- **Loading.** `System.loadLibrary` finds the build on `java.library.path`; JNA does not read that,
+  so the index sets `jna.library.path` to the build's directory (a `*.library.path` property joins
+  every library's directory, for APKs with several UniFFI libraries).
+- **Verification.** `host-natives-matrix-sdk-ffi.yml`'s `verify-matrix-sdk-ffi` job runs
+  `host-natives/verify`'s `MatrixSdkFfiTest` in Robolectric against the release's own bindings:
+  `Android.init`, every UniFFI component's checksums, the commit the library reports, and calls
+  into Rust.
+- **Element X.** With this build and [SQLCipher's](#the-sqlcipher-host-build), Element X starts in
+  the simulator to its onboarding screen. Its startup also binds Element Classic's service (another
+  app, to offer migrating its session); the simulator now fails a bind nothing on the device serves,
+  as a device does, rather than Robolectric's `onServiceConnected(null, null)`.
+- **Not covered.** Element X's other native libraries are not loaded at startup and have no host
+  build: `libmatrix_rtc_ffi` (calls), `libuniffi_wysiwyg_composer` (the rich text editor),
+  `libmaplibre`, `libzxingcpp_android`, `libopuscodec`.
+
+## The sqlcipher host build
+
+[`host-natives/sqlcipher/`](../../host-natives/sqlcipher) builds `libsqlcipher` from
+sqlcipher-android's sources at the release's tag, as its `ndk-build` does: the SQLCipher
+amalgamation, generated from its `sqlcipher` submodule (which needs Tcl), with the `Android.mk`'s
+flags, over libtomcrypt (the published AAR's provider, so no OpenSSL), and the JNI layer, AOSP's
+`android.database.sqlite` bindings, which registers its natives in `JNI_OnLoad`. The sources are
+unchanged; only `<android/log.h>` is a host stand-in, logging to stderr. The library exports only
+`JNI_OnLoad` and binds its own SQLite (`-Bsymbolic`), as the JVM can have another SQLite loaded. A
+later release reuses the build through `index.py watch` only where its native API is unchanged.
+`host-natives-sqlcipher.yml`'s `verify-sqlcipher` job writes an encrypted database through the
+release's own classes in Robolectric, reads it back, and checks a wrong key is refused.
+
 ## Strategy C candidates beyond graphics-path
 
 | Library | Why it might work | Why it might not |
 | --- | --- | --- |
 | MMKV ([#6420](https://github.com/yschimke/compose-ai-tools/issues/6420)) | Hard failure at startup in apps that use it; open-source C++ with a POSIX core | The JNI layer may use Android-only APIs (ashmem, `android/log`); not inspected |
-| SQLCipher ([#6421](https://github.com/yschimke/compose-ai-tools/issues/6421)) | Open-source C; Android-only binaries | The JNI glue derives from AOSP's SQLite bindings and their helpers; the app loads the library itself, so the name has to match |
 | DataStore shared counter | About four POSIX calls; sqlite-bundled is an AndroidX precedent for host targets | Not needed while the Kotlin fallback survives R8; better upstreamed into AndroidX |
 
 Each needs the same discipline as graphics-path: a recipe beside `host-natives/graphics-path/`, with

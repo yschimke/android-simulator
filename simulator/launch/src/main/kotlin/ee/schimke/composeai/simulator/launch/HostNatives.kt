@@ -409,7 +409,9 @@ public object HostNatives {
 
   /**
    * What [plan] chose, from the [choices] [dirOf] finds a build of: the directories in order, each
-   * once, and the libraries' properties with `{dir}` filled in.
+   * once, and the libraries' properties with `{dir}` filled in. A search path (a property named
+   * `*.library.path`, such as JNA's `jna.library.path`, which several UniFFI libraries in one APK
+   * each need) joins every library's value, in order, rather than keeping the last.
    */
   public fun resolution(choices: List<Choice>, dirOf: (Choice) -> File?): Resolution {
     val dirs = mutableListOf<File>()
@@ -420,7 +422,16 @@ public object HostNatives {
       served += "lib${choice.loadName}.so"
       if (dir !in dirs) dirs += dir
       for ((key, value) in choice.library.properties) {
-        properties[key] = value.replace("{dir}", dir.absolutePath)
+        val filled = value.replace("{dir}", dir.absolutePath)
+        val before = properties[key]
+        properties[key] =
+          if (before == null || !key.endsWith(".library.path")) filled
+          else
+            before
+              .split(File.pathSeparator)
+              .plus(filled)
+              .distinct()
+              .joinToString(File.pathSeparator)
       }
     }
     return Resolution(dirs, properties, served)
