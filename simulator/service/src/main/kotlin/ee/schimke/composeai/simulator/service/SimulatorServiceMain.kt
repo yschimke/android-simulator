@@ -242,6 +242,8 @@ private constructor(
               maxGuestUsers = config.guests?.maxUsers ?: 0,
               guestSessionMinutes = config.guests?.sessionMinutes ?: 5,
             ),
+          // Every launch's phases, kept for analysis and to learn each app's progress from.
+          timings = SimulatorLaunchTimings(config.stateDir.resolve("sim-launches.jsonl")),
         )
       val githubApp: SimulatorGithubClient? =
         if (config.githubAppId != null && config.githubAppPrivateKeyPem != null) {

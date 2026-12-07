@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.simulator.stdio.ProcessStreams;
 import java.lang.management.ManagementFactory;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -12,6 +13,9 @@ import org.json.JSONObject;
  * <p>The marks are system properties (epoch milliseconds), not fields: this class is loaded both
  * by {@link LaunchMain}'s class loader and by the sandbox's, and both must see one set. The CLI
  * adds {@value #CLI_PROPERTY}, the moment it started the JVM, so the JVM's own start-up counts.
+ *
+ * <p>Each mark is also reported as it happens, as a {@code startup} event naming its phase, so a
+ * launch's progress can be shown while it starts rather than only summed up once it is ready.
  */
 final class Startup {
 
@@ -37,7 +41,28 @@ final class Startup {
   static final String RESTORE_AGENT_PROPERTY = "composeai.simulator.restoreAgent";
 
   static void mark(String name) {
-    System.setProperty(PREFIX + name, Long.toString(System.currentTimeMillis()));
+    long now = System.currentTimeMillis();
+    System.setProperty(PREFIX + name, Long.toString(now));
+    // As it happens, for whoever shows a launch's progress: the ready event reports its own.
+    if (!READY.equals(name)) progress(name, now);
+  }
+
+  /**
+   * A {@code startup} event, {@code {"event":"startup","phase":"sandbox","atMs":...}}, on the
+   * control channel. Built without {@code org.json}: {@link LaunchMain} marks outside the sandbox,
+   * where it is {@code android.jar}'s stub. No-op when the control channel is off.
+   */
+  static void progress(String phase, long atMillis) {
+    if (!"stdio".equals(System.getProperty(Protocol.CONTROL_PROPERTY))) return;
+    ProcessStreams.OUT.println(progressLine(phase, atMillis));
+  }
+
+  static String progressLine(String phase, long atMillis) {
+    return "{\"event\":\"startup\",\"phase\":"
+        + Protocol.quote(phase)
+        + ",\"atMs\":"
+        + atMillis
+        + "}";
   }
 
   /**

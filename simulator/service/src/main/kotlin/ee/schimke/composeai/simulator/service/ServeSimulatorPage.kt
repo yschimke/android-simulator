@@ -312,32 +312,46 @@ private fun simulatorRepoGroups(
 }
 
 /**
- * An app's startup screen: the phone's, with the watch's beside it for an app with both, or a
- * placeholder shaped like its first device until a session has booted it.
+ * An app's startup screen on its first device (the phone, else the watch, else the one it has),
+ * with a badge in the corner for each other device it runs on: that device's own startup screen
+ * once a session has taken one, else the device's icon. A placeholder shaped like the first device
+ * stands in for its screen until a session has booted it.
  */
 private fun simulatorThumb(app: SimulatorAppSummaryV1, taken: Map<String, Long>): String {
-  fun img(device: String) =
-    """<img class="shot $device" loading="lazy" alt="" """ +
+  fun img(device: String, cls: String) =
+    """<img class="$cls $device" loading="lazy" alt="" """ +
       """src="/simulator/${html(app.appId)}/startup/$device.png?t=${taken.getValue(device)}">"""
-  val pairedDevices = listOf("phone", "watch").filter { it in taken }
-  val devices =
-    if (pairedDevices.isNotEmpty()) pairedDevices
-    else SimulatorDevice.entries.map { it.id }.filter { it in taken }.take(1)
-  val primaryDevice =
+  val runsOn =
+    SimulatorDevice.entries
+      .map { it.id }
+      .filter { d ->
+        d in app.packages ||
+          app.modes.any { m -> SimulatorMode.of(m)?.devices?.any { it.id == d } == true }
+      }
+  val primary =
     when {
-      "phone" in app.packages || "phone" in app.modes -> "phone"
-      "watch" in app.packages || "watch" in app.modes -> "watch"
-      else -> app.packages.keys.firstOrNull() ?: app.modes.firstOrNull() ?: "phone"
+      "phone" in runsOn -> "phone"
+      "watch" in runsOn -> "watch"
+      else -> runsOn.firstOrNull { it in taken } ?: runsOn.firstOrNull() ?: "phone"
     }
-  val inner =
-    when {
-      devices.isEmpty() ->
-        """<span class="shot $primaryDevice none">${html(app.label.take(1).uppercase())}</span>"""
-      else -> devices.joinToString("") { img(it) }
-    }
-  val kind = if (devices.size == 2) " pair" else ""
-  return """<span class="thumb$kind" aria-hidden="true">$inner</span>"""
+  val main =
+    if (primary in taken) img(primary, "shot")
+    else """<span class="shot $primary none">${html(app.label.take(1).uppercase())}</span>"""
+  val badges =
+    runsOn
+      .filter { it != primary && it in SIMULATOR_BADGE_DEVICES }
+      .joinToString("") { d ->
+        if (d in taken) img(d, "badge")
+        else
+          """<span class="badge $d icon" title="${html(SIMULATOR_MODE_BUTTONS[d] ?: d)}">""" +
+            """${SIMULATOR_MODE_ICONS[d].orEmpty()}</span>"""
+      }
+  val corner = if (badges.isEmpty()) "" else """<span class="badges">$badges</span>"""
+  return """<span class="thumb $primary" aria-hidden="true">$main$corner</span>"""
 }
+
+/** The devices an app's thumbnail marks with a corner badge when it also runs on them. */
+private val SIMULATOR_BADGE_DEVICES = setOf("watch", "tv", "car", "glimmer", "xr")
 
 /** One app in a collapsed repository's row: its startup screen and name, linked to its page. */
 private fun simulatorAppTile(app: SimulatorAppSummaryV1, taken: Map<String, Long>): String =
@@ -433,9 +447,15 @@ private val SIMULATOR_MODE_ICONS: Map<String, String> = run {
   fun headset() =
     """<path d="M3 7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2.5l-1.5-2h-2l-1.5 2H5a2 2 0 0 1-2-2z" """ +
       """fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>"""
+  // A side view: cabin with its window split, body, and two wheels.
   fun car() =
-    """<path d="M3 12l1.5-4.5A2 2 0 0 1 6.4 6h7.2a2 2 0 0 1 1.9 1.5L17 12v4h-2v-1.5H5V16H3z" """ +
-      """fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>"""
+    """<path d="M4.3 14H2.6v-3.1a1 1 0 0 1 .7-1L5.6 9.2l2-2.6A1.6 1.6 0 0 1 8.9 6h3.8a1.6 1.6 0 0 1 """ +
+      """1.2.5L16.4 9.3l.9.3a1 1 0 0 1 .7.9V14h-1.7M7.7 14h4.6" fill="none" stroke="currentColor" """ +
+      """stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>""" +
+      """<path d="M5.6 9.3h10.8M10.6 6.2v3.1" fill="none" stroke="currentColor" stroke-width="1.2" """ +
+      """stroke-linecap="round"/>""" +
+      """<circle cx="6" cy="14" r="1.7" fill="none" stroke="currentColor" stroke-width="1.5"/>""" +
+      """<circle cx="14" cy="14" r="1.7" fill="none" stroke="currentColor" stroke-width="1.5"/>"""
   fun svg(body: String) =
     """<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">$body</svg>"""
   mapOf(

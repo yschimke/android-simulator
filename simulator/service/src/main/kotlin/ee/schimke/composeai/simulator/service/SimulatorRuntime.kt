@@ -307,6 +307,8 @@ class LauncherSimulatorRuntime(
         cleanUp()
         throw e
       }
+    // The build is ready: what follows is the simulator's own JVM starting.
+    for (device in launch.apks.keys - launch.deferred) onEvent(device, LAUNCHED_EVENT)
     val launchProperties =
       defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty()
     val session =
@@ -512,6 +514,12 @@ class LauncherSimulatorRuntime(
     const val DEFAULT_CACHE_MAX_BYTES: Long = 8L shl 30
 
     private val CONVERSION_EVENT = JsonObject(mapOf("event" to JsonPrimitive("conversion")))
+
+    /** A `startup` mark of the runtime's own: the simulator's JVM is being started. */
+    private val LAUNCHED_EVENT =
+      JsonObject(
+        mapOf("event" to JsonPrimitive("startup"), "phase" to JsonPrimitive("launched")),
+      )
 
     /** Where the image installs the `android-simulator` distribution. */
     val DEFAULT_HOME = File("/opt/android-simulator")

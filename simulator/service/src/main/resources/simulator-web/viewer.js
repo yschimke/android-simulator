@@ -328,15 +328,33 @@
     $('sim-start').textContent = idle.length > 2 ? 'Start all' : 'Start both';
   }
 
+  // How far the launch is, 0 to 1, between the server's stage messages (one a second): its last
+  // progress, moved on at the rate its time left implies, but never past the next tenth of the way,
+  // so a slow phase does not run ahead of the server. Null when it gave none (queued, or an older
+  // server).
+  function launchProgress() {
+    const m = stageInfo;
+    if (!m || typeof m.progress !== 'number') return null;
+    const since = Date.now() - (m.receivedAt || Date.now());
+    const rate = m.etaMillis > 0 ? (1 - m.progress) / m.etaMillis : 0;
+    return Math.min(0.995, m.progress + Math.min(0.1, rate * since));
+  }
+
   function tickCard(d) {
     const p = plan.get(d), c = cards.get(d);
     if (!c || !c.status) return;
     c.status.textContent = progressText(d, p);
     const boot = p.initial && stageInfo && p.state !== 'starting';
-    if (boot) { c.bar.max = stageInfo.steps; c.bar.value = stageInfo.step; } else c.bar.removeAttribute('value');
-    c.elapsed.textContent = Math.round((Date.now() - (p.since || Date.now())) / 1000) + ' s';
+    const frac = boot ? launchProgress() : null;
+    if (frac != null) { c.bar.max = 1000; c.bar.value = Math.max(c.shown || 0, Math.round(frac * 1000)); c.shown = c.bar.value; }
+    else if (boot && stageInfo.stage !== 'queued') { c.bar.max = stageInfo.steps; c.bar.value = stageInfo.step; }
+    else c.bar.removeAttribute('value');
+    const secs = Math.round((Date.now() - (p.since || Date.now())) / 1000) + ' s';
+    // Its time left, once it is worth saying: not while a phase runs over what it usually takes.
+    const left = frac != null && stageInfo.etaMillis != null ? Math.round((stageInfo.etaMillis - (Date.now() - stageInfo.receivedAt)) / 1000) : 0;
+    c.elapsed.textContent = left >= 1 ? secs + ' · about ' + left + ' s to go' : secs;
   }
-  setInterval(() => available.forEach(tickCard), 1000);
+  setInterval(() => available.forEach(tickCard), 250);
 
   // Start [list]: with no session, a session that starts them (and holds the app's other devices,
   // waiting); with one, each joins it once it is live.
@@ -397,6 +415,7 @@
 
   // A stage message: each device's own state, for a device asked for after the launch.
   function onDeviceStates(m) {
+    m.receivedAt = Date.now();
     stageInfo = m;
     const states = m.deviceStates || {}, errors = m.deviceErrors || {};
     for (const d of available) {
@@ -770,7 +789,7 @@
         $('sim-progress').value = m.step; $('sim-progress').max = m.steps;
         $('sim-stage-elapsed').textContent = Math.round(m.elapsedMillis / 1000) + ' s';
         if (m.stage === 'failed' && m.diagnostics) log(m.diagnostics.join('\n'));
-        toParent('stage', { stage: m.stage, label: m.label, step: m.step, steps: m.steps });
+        toParent('stage', { stage: m.stage, label: m.label, step: m.step, steps: m.steps, phase: m.phase, progress: m.progress, etaMillis: m.etaMillis });
         break;
       }
       case 'lane': {

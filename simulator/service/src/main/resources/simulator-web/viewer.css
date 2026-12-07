@@ -96,7 +96,8 @@ a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .repo h2 button.fav{margin-top:1px}
 button.fav{border:0;background:none;padding:0 2px;font-size:18px;line-height:1;color:var(--muted)}
 button.fav[aria-pressed=true]{color:#e8a400}
-.strip{list-style:none;margin:0;padding:2px 2px 6px;display:flex;gap:12px;overflow-x:auto}
+/* A repository's row wraps onto more lines rather than scrolling sideways. */
+.strip{list-style:none;margin:0;padding:2px 2px 6px;display:flex;flex-wrap:wrap;gap:12px}
 .strip[hidden],.apps[hidden]{display:none}
 .tile{position:relative;flex:none;width:176px}
 .tile a{display:flex;flex-direction:column;align-items:center;gap:6px;text-decoration:none;color:var(--fg)}
@@ -109,12 +110,25 @@ button.fav[aria-pressed=true]{color:#e8a400}
 .thumb .shot{display:block;background:#000;border:3px solid #23262b;object-fit:contain}
 .thumb .shot.phone{height:280px;width:auto;aspect-ratio:auto 9/16;border-radius:14px}
 .thumb .shot.watch{width:150px;height:150px;border-radius:50%;margin:65px 0}
-.thumb.pair .shot.watch{position:absolute;right:-16px;bottom:-6px;width:84px;height:84px;margin:0;border-width:2px}
+/* A landscape or near-square display (TV, car, XR, glasses) as an app's first device: as wide as the tile allows. */
+.thumb .shot.tv,.thumb .shot.car,.thumb .shot.xr,.thumb .shot.quest,.thumb .shot.glimmer{width:164px;height:auto;max-height:200px;aspect-ratio:auto 16/9;border-radius:10px}
+.thumb .shot.glimmer{aspect-ratio:auto 8/7}
+/* In a row, every thumbnail is the phone's height, its display centred, so mixed shapes line up. */
+.strip .thumb{height:286px;align-items:center}.strip .thumb .shot.watch{margin:0}
+/* The other devices an app runs on, in the thumbnail's corner: inside the tile, so nothing scrolls. */
+.thumb .badges{position:absolute;right:-6px;bottom:-6px;display:flex;flex-direction:column-reverse;align-items:flex-end;gap:4px}
+.thumb .badge{display:block;background:#000;border:2px solid #23262b;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.thumb .badge.watch{width:84px;height:84px;border-radius:50%}
+.thumb .badge.tv,.thumb .badge.car,.thumb .badge.xr{width:96px;height:auto;max-height:64px;border-radius:8px}
+.thumb .badge.glimmer{width:72px;height:auto;max-height:64px;border-radius:10px}
+.thumb .badge.icon{display:grid;place-items:center;width:30px;height:30px;max-height:none;border-radius:50%;background:var(--panel);color:var(--fg);border:1px solid var(--edge)}
 .thumb .shot.none{display:grid;place-items:center;background:var(--bg);border:1px dashed var(--edge);color:var(--muted);font-size:22px;font-weight:600}
 .apps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .apps li.app{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px;display:flex;gap:16px;align-items:flex-start}
 .apps .thumb-link{flex:none;padding-right:6px}.apps .thumb .shot.phone{height:200px;border-radius:12px}
-.apps .thumb .shot.watch{width:120px;height:120px;margin:0}.apps .thumb.pair .shot.watch{width:60px;height:60px}
+.apps .thumb .shot.watch{width:120px;height:120px;margin:0}
+.apps .thumb .shot.tv,.apps .thumb .shot.car,.apps .thumb .shot.xr,.apps .thumb .shot.quest,.apps .thumb .shot.glimmer{width:180px}
+.apps .thumb .badge.watch{width:60px;height:60px}.apps .thumb .badge.tv,.apps .thumb .badge.car,.apps .thumb .badge.xr{width:72px}.apps .thumb .badge.glimmer{width:56px}.apps .thumb .badge.icon{width:30px}
 .apps .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
 .apps .head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .apps .head a{text-decoration:none;font-size:15px}.apps p{margin:0}

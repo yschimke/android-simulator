@@ -198,6 +198,16 @@ An app's config may name where its APKs come from, instead of an upload:
   (`{"type":"hello","binary":true,"codecs":["jpeg","png"],"ack":true}`), `frameAck` (`{"type":"frameAck","seq":…}`),
   `command` (`{"type":"command","cmd":"touch","action":"down","x":…,"y":…,"device":"watch"}`; with
   an `id` it is answered), `visibility`, `wake`, `requestFrame`, `view`.
+- While a launch boots, its `stage` (and `GET …/sessions/{id}`) also carries `phase`: `queued`,
+  `starting`, `converting`, `jvm` (the simulator's JVM starting), `sandbox` (Robolectric loading
+  Android), `application` (providers and `Application.onCreate()`), `firstActivity` (to its first
+  frame), `setup` (fixture, restored screens, start link), then `live`. The simulator reports each
+  of its own as it reaches it (a `startup` event, `{"event":"startup","phase":"main"}`), and a
+  paired launch is in a phase once both its devices are. `progress` (0–1) and `etaMillis` weigh
+  each phase by what that app's launches took before, a moving average learned from every launch
+  (defaults until then), so the bar moves at the app's own pace; a phase running long slows
+  towards its end rather than passing it, and the bar never goes back. `launchPhases` lists each
+  phase so far with its start and duration.
 - A device with more than one display (a phone with a pair of AI glasses connected) lists them in
   its lane entry, `displays` (`id`, `name`, `widthPx`, `heightPx`), with the one it shows as
   `display`. `{"type":"view","device":"phone","display":1}` switches what the page shows of that
@@ -386,6 +396,13 @@ resource that bounds a host.
 - `GET /admin/simulator/capacity` reports budget, charged memory, running / live / booting / paused /
   hibernated / queued counts, total CPU and the per-app estimates; `GET /admin/simulator/sessions`
   each session's RSS, CPU, pauses and hibernations.
+- Every launch and wake, live, failed or closed before it was up, is appended to
+  `$SIM_STATE_DIR/sim-launches.jsonl` (`compose-preview/simulator-launch/v1`: app, mode, version,
+  outcome and failure code, the phase it ended in, each phase's start and duration, and each
+  device's own `startup` breakdown from its `ready`), moved to `sim-launches.jsonl.1` past 16 MB, and
+  read back on start. `GET /admin/simulator/launches[?appId=…&limit=…]` gives the latest 200, newest
+  first, with each app's learned phase times. The log also has one line per launch:
+  `serve: simulator … nowinandroid/phone launch live in 14.2s: queued 0.0s, starting 0.3s, …`.
 
 **Capacity, worked**: a 16 GB, 4-core host lending the simulator 8 GB holds about 13 trivial or 8 real
 phone sessions, or 4–7 pairs, *at once*; CPU allows ~20 actively viewed phones. With pausing and

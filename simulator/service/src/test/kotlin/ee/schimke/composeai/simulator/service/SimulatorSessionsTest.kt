@@ -75,6 +75,71 @@ class SimulatorSessionsTest {
   }
 
   @Test
+  fun `a launch reports its phases as the slowest device reaches them, then logs them`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start(mode = SimulatorMode.PAIRED)
+    awaitStage(s, SimulatorStage.STARTING)
+    val process = processOf(s)
+    fun mark(device: SimulatorDevice, phase: String) =
+      process.emit(
+        device,
+        kotlinx.serialization.json.buildJsonObject {
+          put("event", JsonPrimitive("startup"))
+          put("phase", JsonPrimitive(phase))
+        },
+      )
+    fun status() = s.status(now.get())
+
+    assertEquals("starting", status().phase)
+    val atStart = status().progress!!
+    for (d in listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH)) mark(d, "launched")
+    now.addAndGet(1_000)
+    mark(SimulatorDevice.PHONE, "main")
+    assertEquals("jvm", status().phase, "the watch is still starting its JVM")
+    now.addAndGet(500)
+    mark(SimulatorDevice.WATCH, "main")
+    assertEquals("sandbox", status().phase)
+    assertEquals("Loading Android", status().label)
+    now.addAndGet(4_000)
+    val mid = status()
+    assertTrue(mid.progress!! > atStart, "${mid.progress} after $atStart")
+    assertTrue(mid.etaMillis!! > 0)
+    for (d in listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH)) {
+      mark(d, "sandbox")
+      mark(d, "application")
+    }
+    assertEquals("firstActivity", status().phase)
+    now.addAndGet(2_000)
+    boot(s)
+    assertEquals("live", status().phase)
+    assertNull(status().progress)
+
+    val record = pool.timings.snapshot("demo").launches.single()
+    assertEquals("live", record.outcome)
+    assertEquals(
+      listOf(
+        "queued",
+        "starting",
+        "jvm",
+        "sandbox",
+        "application",
+        "firstActivity",
+        "setup",
+        "live",
+      ),
+      record.phases.map { it.phase },
+    )
+    assertEquals(0, record.phases.first { it.phase == "application" }.durationMillis)
+    assertEquals(1_500, record.phases.first { it.phase == "jvm" }.durationMillis)
+    assertEquals(4_000, record.phases.first { it.phase == "sandbox" }.durationMillis)
+    assertEquals(
+      4_000,
+      pool.timings.expected("demo", SimulatorMode.PAIRED, wake = false)[SimulatorBootPhase.SANDBOX],
+      "the next launch of this app expects what this one took",
+    )
+  }
+
+  @Test
   fun `a fresh session offers each device's startup screen once, after it settles`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
     val offered = mutableListOf<Pair<String, SimulatorDevice>>()
