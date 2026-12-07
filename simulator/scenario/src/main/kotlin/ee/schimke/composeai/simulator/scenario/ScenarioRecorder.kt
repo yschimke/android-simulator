@@ -443,6 +443,7 @@ class ScenarioRecorder(
         "info",
         "hierarchy",
         "composition",
+        "theme",
         "nodeAt",
         "find",
         "screenshot",

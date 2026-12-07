@@ -208,6 +208,25 @@ class Commands:
             args,
         )
 
+    def theme(
+        self,
+        *,
+        display: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`theme`: the Material themes and fonts on screen, in compose-preview-daemon's
+        `compose/theme` and `fonts/used` shapes: `themes`, each a `MaterialTheme` the layouts on
+        screen were composed under (the most used first), with its `system` (`material3`,
+        `material`, `wear-material3`, `wear-material`), `resolvedTokens` (`colorScheme` role to
+        `#AARRGGBB`, `typography` role to its style, `shapes` role to its description), `nodes` and
+        `bounds`; and `fonts.fonts`, each family, weight and style the text on screen resolved, with
+        `uses` and a few `samples`
+        """
+        return self._send("theme", {"display": display}, device, timeout, check, args)
+
     def find(
         self,
         *,

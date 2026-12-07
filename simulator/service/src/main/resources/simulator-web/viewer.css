@@ -274,12 +274,24 @@ dialog::backdrop{background:rgba(10,12,16,.35)}
 .tree .row:hover{background:var(--hover)}.tree .row.sel{background:color-mix(in srgb,var(--accent) 18%,transparent)}
 .inspect-bar .seg{display:inline-flex;border:1px solid var(--edge);border-radius:8px;overflow:hidden}.inspect-bar .seg[hidden]{display:none}
 .inspect-bar .seg button{border:0;border-radius:0;padding:5px 10px;font-size:12px}.inspect-bar .seg button[aria-pressed=true]{background:var(--accent);color:#fff}
-.inspect-bar .note{font-size:12px}.inspect-bar[hidden]{display:none}
+.inspect-bar .note{font-size:12px}.inspect-bar[hidden],.inspect-bar .check[hidden]{display:none}
 .tree .row.host .cls{color:var(--muted)}
+.theme{max-height:calc(100vh - 340px);min-height:160px;overflow:auto;border:1px solid var(--edge);border-radius:8px;padding:8px 10px;font-size:12px}.theme[hidden]{display:none}
+.theme-head{display:flex;gap:8px;align-items:baseline;padding:4px 0 2px;border-bottom:1px solid var(--edge);margin:4px 0 6px}.theme-head:not(:first-child){margin-top:14px}
+.theme-part h4{margin:10px 0 6px;font-size:12px;font-weight:600;color:var(--muted)}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 10px}
+.swatch{display:grid;grid-template-columns:22px 1fr;grid-template-rows:auto auto;column-gap:6px;align-items:center;min-width:0}
+.swatch .chip{grid-row:span 2;width:22px;height:22px;border-radius:6px;border:1px solid var(--edge)}
+.swatch .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.swatch code,.shape code{font-size:10px;color:var(--muted)}
+.type-row{display:flex;gap:10px;align-items:baseline;padding:2px 0;border-bottom:1px dashed color-mix(in srgb,var(--edge) 60%,transparent);min-width:0}
+.type-row .sample{white-space:nowrap;line-height:1.15;flex:none}.type-row .spec{margin-left:auto;text-align:right;font-size:11px}
+.shapes{display:flex;gap:12px;flex-wrap:wrap}.shape{display:grid;justify-items:center;gap:2px;width:72px;text-align:center}
+.shape .tile{width:44px;height:44px;background:color-mix(in srgb,var(--accent) 22%,transparent);border:1px solid var(--accent)}
+.font-row{padding:4px 0;border-bottom:1px dashed color-mix(in srgb,var(--edge) 60%,transparent)}.font-row .sample{font-size:15px;margin:2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.font-row .meta{font-size:11px;overflow-wrap:anywhere}
 .tree .cnt{margin-left:auto;padding:0 6px;border-radius:8px;color:var(--muted);font-variant-numeric:tabular-nums}
 .tree .cnt.re{color:#b06000;background:rgba(232,113,10,.14)}
 .tree .cls{color:var(--fg)}.tree .txt{color:#1e8e3e;overflow:hidden;text-overflow:ellipsis}.tree .rid{color:var(--muted)}
-.node{margin-top:10px}
+.node{margin-top:10px}.details[hidden]{display:none}
 /* App: the operator's tools for the app and the device's state. */
 .app-tools{display:flex;flex-direction:column;gap:14px}
 .app-tools section h3{margin:0 0 6px;font-size:13px}

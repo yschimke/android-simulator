@@ -342,8 +342,18 @@ class WebPreviewShots {
       "Viewer: Inspect's Compose tree with library composables",
     )
     page.click("#sim-inspect-lib")
-    page.click("#sim-inspect-views")
     runtime.answers.remove("composition")
+
+    // Inspect's Theme: the Material theme on screen (colours, type, shapes) and the fonts in use.
+    runtime.answers["theme"] = Json.parseToJsonElement(THEME)
+    page.click("#sim-inspect-theme-mode")
+    await("#sim-inspect-theme .swatch")
+    shot("viewer-inspect-theme", "Viewer: Inspect's Theme, the Material 3 colours, type and shapes")
+    page.evaluate("document.querySelector('#sim-inspect-theme .fonts').scrollIntoView()")
+    page.waitForTimeout(200.0)
+    shot("viewer-inspect-theme-fonts", "Viewer: Inspect's Theme, the shapes and the fonts in use")
+    page.click("#sim-inspect-views")
+    runtime.answers.remove("theme")
 
     // App: the operator's tools for the app's lifecycle and the device's state.
     page.click("#sim-tab-app")
@@ -723,6 +733,48 @@ class WebPreviewShots {
                   {"name":"TaskRow","package":"com.example.demo","file":"TaskList.kt","line":41,"bounds":[27,457,513,547],"count":4,"children":[
                     {"name":"TaskCard","package":"com.example.demo","file":"TaskCard.kt","line":17,"bounds":[27,457,513,547],"count":9}]}]}]},
               {"name":"AddTaskButton","package":"com.example.demo","file":"TasksScreen.kt","line":77,"bounds":[421,826,507,912],"count":1}]}]}]}]}]}
+      """
+
+    /**
+     * A `theme` answer: Material 3's baseline scheme, as the adaptive sample reads, and its fonts.
+     */
+    const val THEME =
+      """
+      {"themes":[{"system":"material3","nodes":64,"bounds":[0,0,540,960],"consumers":[],"resolvedTokens":{
+        "colorScheme":{
+          "primary":"#FF6750A4","onPrimary":"#FFFFFFFF","primaryContainer":"#FFEADDFF","onPrimaryContainer":"#FF21005D",
+          "inversePrimary":"#FFD0BCFF","primaryFixed":"#FFEADDFF","primaryFixedDim":"#FFD0BCFF","onPrimaryFixed":"#FF21005D",
+          "onPrimaryFixedVariant":"#FF4F378B","secondary":"#FF625B71","onSecondary":"#FFFFFFFF","secondaryContainer":"#FFE8DEF8",
+          "onSecondaryContainer":"#FF1D192B","secondaryFixed":"#FFE8DEF8","secondaryFixedDim":"#FFCCC2DC","onSecondaryFixed":"#FF1D192B",
+          "onSecondaryFixedVariant":"#FF4A4458","tertiary":"#FF7D5260","onTertiary":"#FFFFFFFF","tertiaryContainer":"#FFFFD8E4",
+          "onTertiaryContainer":"#FF31111D","tertiaryFixed":"#FFFFD8E4","tertiaryFixedDim":"#FFEFB8C8","onTertiaryFixed":"#FF31111D",
+          "onTertiaryFixedVariant":"#FF633B48","background":"#FFFEF7FF","onBackground":"#FF1D1B20","surface":"#FFFEF7FF",
+          "onSurface":"#FF1D1B20","surfaceVariant":"#FFE7E0EC","onSurfaceVariant":"#FF49454F","surfaceTint":"#FF6750A4",
+          "inverseSurface":"#FF322F35","inverseOnSurface":"#FFF5EFF7","error":"#FFB3261E","onError":"#FFFFFFFF",
+          "errorContainer":"#FFF9DEDC","onErrorContainer":"#FF410E0B","outline":"#FF79747E","outlineVariant":"#FFCAC4D0",
+          "scrim":"#FF000000","surfaceBright":"#FFFEF7FF","surfaceDim":"#FFDED8E1","surfaceContainer":"#FFF3EDF7",
+          "surfaceContainerHigh":"#FFECE6F0","surfaceContainerHighest":"#FFE6E0E9","surfaceContainerLow":"#FFF7F2FA","surfaceContainerLowest":"#FFFFFFFF"},
+        "typography":{
+          "displayLarge":{"fontFamily":"FontFamily.SansSerif","fontSize":57,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=400)","lineHeight":64,"lineHeightUnit":"Sp","letterSpacing":-0.20000000298023224,"letterSpacingUnit":"Sp"},
+          "displayMedium":{"fontFamily":"FontFamily.SansSerif","fontSize":45,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=400)","lineHeight":52,"lineHeightUnit":"Sp","letterSpacing":0,"letterSpacingUnit":"Sp"},
+          "displaySmall":{"fontFamily":"FontFamily.SansSerif","fontSize":36,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=400)","lineHeight":44,"lineHeightUnit":"Sp","letterSpacing":0,"letterSpacingUnit":"Sp"},
+          "headlineLarge":{"fontFamily":"FontFamily.SansSerif","fontSize":32,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=400)","lineHeight":40,"lineHeightUnit":"Sp","letterSpacing":0,"letterSpacingUnit":"Sp"},
+          "headlineMedium":{"fontFamily":"FontFamily.SansSerif","fontSize":28,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=400)","lineHeight":36,"lineHeightUnit":"Sp","letterSpacing":0,"letterSpacingUnit":"Sp"},
+          "headlineSmall":{"fontFamily":"FontFamily.SansSerif","fontSize":24,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=400)","lineHeight":32,"lineHeightUnit":"Sp","letterSpacing":0,"letterSpacingUnit":"Sp"},
+          "titleLarge":{"fontFamily":"FontFamily.SansSerif","fontSize":22,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=400)","lineHeight":28,"lineHeightUnit":"Sp","letterSpacing":0,"letterSpacingUnit":"Sp"},
+          "titleMedium":{"fontFamily":"FontFamily.SansSerif","fontSize":16,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=500)","lineHeight":24,"lineHeightUnit":"Sp","letterSpacing":0.20000000298023224,"letterSpacingUnit":"Sp"},
+          "titleSmall":{"fontFamily":"FontFamily.SansSerif","fontSize":14,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=500)","lineHeight":20,"lineHeightUnit":"Sp","letterSpacing":0.10000000149011612,"letterSpacingUnit":"Sp"},
+          "bodyLarge":{"fontFamily":"FontFamily.SansSerif","fontSize":16,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=400)","lineHeight":24,"lineHeightUnit":"Sp","letterSpacing":0.5,"letterSpacingUnit":"Sp"},
+          "bodyMedium":{"fontFamily":"FontFamily.SansSerif","fontSize":14,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=400)","lineHeight":20,"lineHeightUnit":"Sp","letterSpacing":0.20000000298023224,"letterSpacingUnit":"Sp"},
+          "bodySmall":{"fontFamily":"FontFamily.SansSerif","fontSize":12,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=400)","lineHeight":16,"lineHeightUnit":"Sp","letterSpacing":0.4000000059604645,"letterSpacingUnit":"Sp"},
+          "labelLarge":{"fontFamily":"FontFamily.SansSerif","fontSize":14,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=500)","lineHeight":20,"lineHeightUnit":"Sp","letterSpacing":0.10000000149011612,"letterSpacingUnit":"Sp"},
+          "labelMedium":{"fontFamily":"FontFamily.SansSerif","fontSize":12,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=500)","lineHeight":16,"lineHeightUnit":"Sp","letterSpacing":0.5,"letterSpacingUnit":"Sp"},
+          "labelSmall":{"fontFamily":"FontFamily.SansSerif","fontSize":11,"fontSizeUnit":"Sp","fontWeight":"FontWeight(weight=500)","lineHeight":16,"lineHeightUnit":"Sp","letterSpacing":0.5,"letterSpacingUnit":"Sp"}},
+        "shapes":{"extraSmall":"RoundedCornerShape(topStart = CornerSize(size = 4.0.dp), topEnd = CornerSize(size = 4.0.dp), bottomEnd = CornerSize(size = 4.0.dp), bottomStart = CornerSize(size = 4.0.dp))","small":"RoundedCornerShape(topStart = CornerSize(size = 8.0.dp), topEnd = CornerSize(size = 8.0.dp), bottomEnd = CornerSize(size = 8.0.dp), bottomStart = CornerSize(size = 8.0.dp))","medium":"RoundedCornerShape(topStart = CornerSize(size = 12.0.dp), topEnd = CornerSize(size = 12.0.dp), bottomEnd = CornerSize(size = 12.0.dp), bottomStart = CornerSize(size = 12.0.dp))","large":"RoundedCornerShape(topStart = CornerSize(size = 16.0.dp), topEnd = CornerSize(size = 16.0.dp), bottomEnd = CornerSize(size = 16.0.dp), bottomStart = CornerSize(size = 16.0.dp))","extraLarge":"RoundedCornerShape(topStart = CornerSize(size = 28.0.dp), topEnd = CornerSize(size = 28.0.dp), bottomEnd = CornerSize(size = 28.0.dp), bottomStart = CornerSize(size = 28.0.dp))"}}}],
+      "fonts":{"fonts":[
+        {"requestedFamily":"R.font.lexend_semibold","resolvedFamily":"R.font.lexend_semibold","weight":600,"style":"normal","sourceFile":"res/font/lexend_semibold.ttf","consumerNodeIds":[],"uses":2,"samples":["Tasks","Today"]},
+        {"requestedFamily":"sans-serif","resolvedFamily":"sans-serif","weight":400,"style":"normal","consumerNodeIds":[],"uses":9,"samples":["Call the bank","Book a table","Water the plants"]},
+        {"requestedFamily":"sans-serif","resolvedFamily":"sans-serif","weight":500,"style":"normal","consumerNodeIds":[],"uses":1,"samples":["Add a task"]}]}}
       """
 
     /** A `logcat` `dump` answer: a few lines of each level, starting over each time. */

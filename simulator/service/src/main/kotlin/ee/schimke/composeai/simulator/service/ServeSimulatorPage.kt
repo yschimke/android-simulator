@@ -155,9 +155,10 @@ internal fun simulatorViewerBody(
         </div>
       </section>
       <section id="sim-pane-inspect" class="pane" role="tabpanel" aria-labelledby="sim-tab-inspect" hidden>
-        <div class="inspect-bar"><span id="sim-inspect-mode" class="seg" role="group" aria-label="Tree" hidden><button id="sim-inspect-views" type="button" aria-pressed="true">Views</button><button id="sim-inspect-compose" type="button" aria-pressed="false">Compose</button></span><select id="sim-inspect-device" aria-label="Device"></select><button id="sim-inspect-refresh" type="button">Refresh</button><label class="check"><input id="sim-inspect-pick" type="checkbox"> Pick on screen</label></div>
+        <div class="inspect-bar"><span id="sim-inspect-mode" class="seg" role="group" aria-label="Tree" hidden><button id="sim-inspect-views" type="button" aria-pressed="true">Views</button><button id="sim-inspect-compose" type="button" aria-pressed="false">Compose</button><button id="sim-inspect-theme-mode" type="button" aria-pressed="false">Theme</button></span><select id="sim-inspect-device" aria-label="Device"></select><button id="sim-inspect-refresh" type="button">Refresh</button><label class="check"><input id="sim-inspect-pick" type="checkbox"> Pick on screen</label></div>
         <div id="sim-inspect-compose-bar" class="inspect-bar" hidden><label class="check" title="Count each composable's compositions from now on"><input id="sim-inspect-count" type="checkbox"> Count recompositions</label><label class="check" title="Show the composables of Compose and other libraries"><input id="sim-inspect-lib" type="checkbox"> Library composables</label><span id="sim-inspect-note" class="muted note"></span></div>
         <div id="sim-inspect-tree" class="tree" role="tree" aria-label="View hierarchy"><p class="muted empty">Refresh to read what is on screen, then hover a row to see it on the device.</p></div>
+        <div id="sim-inspect-theme" class="theme" aria-label="Theme" hidden></div>
         <dl id="sim-inspect-node" class="details node" hidden></dl>
       </section>
       <section id="sim-pane-app" class="pane" role="tabpanel" aria-labelledby="sim-tab-app" hidden>

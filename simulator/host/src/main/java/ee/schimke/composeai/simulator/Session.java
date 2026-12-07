@@ -1060,6 +1060,10 @@ public final class Session {
           return ComposeTree.snapshot(
               Hierarchy.shownRoots(navigator.hiddenWindowTokens(), displays.target(c)));
         }
+      case "theme":
+        // The Material themes and fonts on screen, as compose/theme and fonts/used report them.
+        return ComposeTheme.snapshot(
+            Hierarchy.shownRoots(navigator.hiddenWindowTokens(), displays.target(c)), app);
       case "nodeAt":
         {
           // The layout inspector's pick, for agents: the node drawn at a device pixel.
