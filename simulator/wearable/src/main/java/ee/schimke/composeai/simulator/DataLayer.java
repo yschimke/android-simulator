@@ -816,6 +816,9 @@ public final class DataLayer {
         return;
       }
       if (pkg != null) {
+        // A beacon app of a node whose Data Layer apps remain leaves too.
+        Set<String> apps = beaconApps.get(id);
+        if (apps != null && apps.remove(pkg) && apps.isEmpty()) beaconApps.remove(id);
         peer.byPackage.remove(pkg);
         if (!peer.byPackage.isEmpty()) changed = peer.recompute();
       }
