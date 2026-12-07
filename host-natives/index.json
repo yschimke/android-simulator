@@ -1396,7 +1396,24 @@
       "release": {
         "recipe": "matrix-sdk-ffi"
       },
-      "builds": []
+      "builds": [
+        {
+          "version": "26.12.02",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-matrix-sdk-ffi-26.12.02/host-natives-matrix-sdk-ffi-26.12.02-linux-x86_64.tar.gz",
+              "sha256": "49e3152fea6945584cad7def1da8abd392965265719c229250a4d2e8198a8b60",
+              "entry": "libmatrix_sdk_ffi.so"
+            }
+          },
+          "androidBuildIds": [
+            "4988fbde8f29d66d683f8196b1679fb436829c91",
+            "75bf157f89f21387245ed2f59341f755affd87dd",
+            "cf2fc4f6dc68c193a8e314c22845d60c4321f8f9",
+            "d5993d23fc5a39b94ef1709dbfcfc32c8cc70df6"
+          ]
+        }
+      ]
     },
     {
       "library": "sqlcipher",
