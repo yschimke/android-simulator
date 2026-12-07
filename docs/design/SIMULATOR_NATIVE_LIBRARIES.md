@@ -144,6 +144,7 @@ artifact's library works under its own name.
 | --- | --- | --- | --- | --- |
 | Conscrypt (`org.conscrypt:conscrypt-android` 2.8.0) | `libconscrypt_jni.so` | `NativeCryptoJni.init` from `NativeCrypto.<clinit>`, which catches `UnsatisfiedLinkError` | `conscrypt-openjdk-uber` 2.8.0: linux x86_64/aarch_64, osx x86_64/aarch_64, windows; library named `conscrypt_openjdk_jni-<os>-<arch>` | **Not needed**: the simulator uses Robolectric's own Conscrypt |
 | libsignal (`org.signal:libsignal-android` 0.86.5) | `libsignal_jni.so` | In the shared client classes | `libsignal-client` 0.86.5: linux amd64, macOS amd64/aarch64, windows; arch-suffixed names | **B: served**, saved under the Android name (0.86.1–0.86.5) |
+| Matrix Rust SDK (`org.matrix.rustcomponents:sdk-android` 26.12.02), Element X | `libmatrix_sdk_ffi.so`, loaded by `System.loadLibrary` (Element X's `org.matrix.rustsdk.Android`) and through JNA (UniFFI) | `Android.<clinit>` from `PlatformInitializer`, whose `runCatchingExceptions` lets `UnsatisfiedLinkError` through | None | **C: built here** (`host-natives/matrix-sdk-ffi`, Linux x86_64), one build per sdk-android release ([the matrix-sdk-ffi host build](#the-matrix-sdk-ffi-host-build)) |
 | lazysodium (`com.goterl:lazysodium-android` 5.2.0) | `libsodium.so`, loaded through JNA | Through JNA | `lazysodium-java` 5.2.0 bundles libsodium for linux, macOS, windows | B (with JNA) |
 | RootBeer (`com.scottyab:rootbeer-lib` 0.1.2) | `libtoolChecker.so` | `RootBeerNative.<clinit>` catches `UnsatisfiedLinkError` | None | A (native check skipped) |
 | Tink (`tink-android` 1.24.0), Play Integrity 1.6.0, SafetyNet 18.1.0 | None | | | Not affected |
@@ -408,6 +409,39 @@ to Canvas wherever its GPU renderer does not start, emulators included.
     `/system/fonts`, which a host doesn't have, so text that needs glyphs its `.riv` doesn't embed
     is unverified.
   - Audio: miniaudio loads the host's audio backend at run time; not exercised.
+
+## The matrix-sdk-ffi host build
+
+Element X is the Matrix Rust SDK behind UniFFI: `libmatrix_sdk_ffi` holds the client, its crypto,
+its stores (SQLite) and its HTTP stack (rustls over aws-lc). The app's `Application.onCreate`
+first calls its own `org.matrix.rustsdk.Android.init(context)`, a JNI function the library exports
+for rustls-platform-verifier, and from then on calls the library through the UniFFI Kotlin
+bindings, which load it with JNA.
+
+- **The library.** [`host-natives/matrix-sdk-ffi/`](../../host-natives/matrix-sdk-ffi) builds
+  `bindings/matrix-sdk-ffi` for `x86_64-unknown-linux-gnu` at the matrix-rust-sdk commit the
+  sdk-android release was built from (matrix-rust-components-kotlin's `sdk-v<version>` tag names
+  it), with the same `cargo rustc --crate-type cdylib`, Kotlin features and
+  `small-release-stripped` profile as `cargo xtask kotlin build-android-library`. The sources are
+  unchanged but for one added module: a no-op `Java_org_matrix_rustsdk_Android_init`, which the
+  Android build has from its Android-only `android_platform.rs`. Off Android the SDK verifies TLS
+  with its own roots, logs to stderr, and links only glibc.
+- **Exactly one release per build.** UniFFI checks its contract version and every function's
+  checksum against the library when each component initializes, so a build from another commit,
+  or with other features, fails at first use. The index library is `buildIdOnly`: a build serves
+  only an APK whose `libmatrix_sdk_ffi.so` has one of the Android build IDs of the release it was
+  made for, and `index.py watch` asks for a recipe bump for each new release instead of reusing a
+  build.
+- **Loading.** `System.loadLibrary` finds the build on `java.library.path`; JNA does not read that,
+  so the index sets `jna.library.path` to the build's directory (a `*.library.path` property joins
+  every library's directory, for APKs with several UniFFI libraries).
+- **Verification.** `host-natives-matrix-sdk-ffi.yml`'s `verify-matrix-sdk-ffi` job runs
+  `host-natives/verify`'s `MatrixSdkFfiTest` in Robolectric against the release's own bindings:
+  `Android.init`, every UniFFI component's checksums, the commit the library reports, and calls
+  into Rust.
+- **Not covered.** Element X's other Rust libraries load later, not at startup:
+  `libmatrix_rtc_ffi` (calls), `libuniffi_wysiwyg_composer` (the rich text editor), and the
+  non-Rust `libsqlcipher`, `libmaplibre`, `libzxingcpp_android`, `libopuscodec`.
 
 ## Strategy C candidates beyond graphics-path
 

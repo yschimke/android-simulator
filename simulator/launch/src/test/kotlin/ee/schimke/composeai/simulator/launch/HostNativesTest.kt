@@ -114,6 +114,29 @@ class HostNativesTest {
   }
 
   @Test
+  fun `search path properties join every library's directory, others keep the last`() {
+    fun choice(name: String, properties: Map<String, String>): HostNatives.Choice {
+      val entry = HostNatives.Entry("https://x/$name.tar.gz", "d".repeat(64), "lib$name.so")
+      val build = HostNatives.Build("1.0", mapOf("linux-x86_64" to entry))
+      return HostNatives.Choice(
+        HostNatives.Library(name, artifact = "g:$name", properties = properties, builds = listOf(build)),
+        name,
+        build,
+        entry,
+        null,
+        HostNatives.Match.BUILD_ID,
+      )
+    }
+    val a = choice("a", mapOf("jna.library.path" to "{dir}", "x" to "{dir}"))
+    val b = choice("b", mapOf("jna.library.path" to "{dir}", "x" to "{dir}"))
+    val resolution = HostNatives.resolution(listOf(a, b)) { File("/h/${it.loadName}") }
+    assertEquals(
+      mapOf("jna.library.path" to listOf("/h/a", "/h/b").joinToString(File.pathSeparator), "x" to "/h/b"),
+      resolution.properties,
+    )
+  }
+
+  @Test
   fun `the index parser keeps every field and rejects another schema`() {
     val index =
       HostNatives.parseIndex(File(provisioned(), HostNatives.PROVISIONED_INDEX).readText())

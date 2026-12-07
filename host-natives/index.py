@@ -603,7 +603,8 @@ def native_api(archive: bytes) -> list[str]:
 def watch_recipes(index: dict, fetch_versions=None, fetch_bytes=fetch) -> tuple[list[str], list[str]]:
     """New stable versions of built-here libraries, below `fixedIn`: one whose native API matches
     the build it would otherwise fall back to is added reusing that build (`sameAs`); one whose API
-    changed is reported, since it needs a recipe bump and a new release."""
+    changed is reported, since it needs a recipe bump and a new release. A `buildIdOnly` library's
+    new versions are always reported, never reused."""
     fetch_versions = fetch_versions or maven_versions
     added, rebuild = [], []
     for library in index["libraries"]:
@@ -617,6 +618,10 @@ def watch_recipes(index: dict, fetch_versions=None, fetch_bytes=fetch) -> tuple[
         fixed = library.get("fixedIn")
         newest = max(version_key(b["version"]) for b in library["builds"])
         api_cache: dict[str, list[str]] = {}
+        # A buildIdOnly library's build serves only the Android build it was made for (UniFFI's
+        # bindings check every function's checksum against the library), so a new version always
+        # needs its own release, whatever its JNI surface.
+        exact = library.get("buildIdOnly", False)
 
         def api(version: str) -> list[str]:
             if version not in api_cache:
@@ -630,6 +635,12 @@ def watch_recipes(index: dict, fetch_versions=None, fetch_bytes=fetch) -> tuple[
             if version in have or not STABLE_RE.match(version) or key < newest:
                 continue
             if fixed and key >= version_key(fixed):
+                continue
+            if exact:
+                rebuild.append(
+                    f"{label(library)} {version}: builds serve only their own version; "
+                    f"bump host-natives/{release['recipe']}/recipe.properties to release a build"
+                )
                 continue
             base = max(
                 (b for b in library["builds"] if version_key(b["version"]) < key),

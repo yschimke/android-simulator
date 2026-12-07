@@ -1,0 +1,5 @@
+The Matrix Rust SDK is licensed under the Apache License, Version 2.0; its licence is in
+licenses/matrix-rust-sdk.txt. The library links the Rust crates matrix-sdk-ffi depends on, under
+their own licences (MIT, Apache-2.0, BSD, ISC and similar), as listed in its Cargo.lock at the commit
+above. One file is added for the host: host_platform.rs (android-simulator, Apache-2.0), a no-op
+org.matrix.rustsdk.Android.init.

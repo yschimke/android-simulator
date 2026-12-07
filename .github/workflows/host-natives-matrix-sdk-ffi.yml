@@ -1,0 +1,47 @@
+name: Host Natives Matrix SDK FFI
+
+# Builds, verifies and (on main) publishes the matrix-sdk-ffi host-natives recipe (Linux x86_64
+# only), through host-natives-recipe.yml. It runs only when the recipe or what builds or verifies
+# it changes. Each sdk-android release needs its own build (its UniFFI checksums), so a recipe
+# bump is a new release; after a change the path filters don't see, run it by hand
+# (workflow_dispatch).
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'host-natives/matrix-sdk-ffi/**'
+      - 'host-natives/verify/**'
+      - 'host-natives/build.sh'
+      - '.github/workflows/host-natives-recipe.yml'
+      - '.github/workflows/host-natives-matrix-sdk-ffi.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'host-natives/matrix-sdk-ffi/**'
+      - 'host-natives/verify/**'
+      - 'host-natives/build.sh'
+      - '.github/workflows/host-natives-recipe.yml'
+      - '.github/workflows/host-natives-matrix-sdk-ffi.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  matrix-sdk-ffi:
+    uses: ./.github/workflows/host-natives-recipe.yml
+    # The publish job, on main, creates the release and opens the index PR.
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    with:
+      recipe: matrix-sdk-ffi
+      macos: false
+      # LTO over the whole SDK, on a 4-core runner.
+      linux-timeout: 150
