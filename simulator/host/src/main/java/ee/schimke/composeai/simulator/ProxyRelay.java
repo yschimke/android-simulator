@@ -135,7 +135,6 @@ final class ProxyRelay {
               },
               "proxy-relay-down");
       down.setDaemon(true);
-      down.start();
       try {
         InputStream fromClient = local.getInputStream();
         String head = requestLine(fromClient);
@@ -145,7 +144,22 @@ final class ProxyRelay {
             ee.schimke.composeai.simulator.net.NetworkGate.isHomeName(targetHost(head));
         if (home) homeTunnels.add(local);
         try {
-          toShell.write(rewriteRequestLine(head).getBytes(StandardCharsets.ISO_8859_1));
+          String tunnel = tunnelTarget(head);
+          if (tunnel != null) {
+            // Plain HTTP to a mapped home name: the shell's proxy would name the address as the
+            // request's Host. Tunnel to the address instead, and send the request as it came.
+            String connect = "CONNECT " + tunnel + " HTTP/1.1\r\nHost: " + tunnel + "\r\n\r\n";
+            toShell.write(connect.getBytes(StandardCharsets.ISO_8859_1));
+            String answer = responseHead(fromShell);
+            if (!answer.matches("HTTP/1\\.[01] 200[\\s\\S]*")) {
+              local.getOutputStream().write(answer.getBytes(StandardCharsets.ISO_8859_1));
+              return;
+            }
+            toShell.write(originForm(head).getBytes(StandardCharsets.ISO_8859_1));
+          } else {
+            toShell.write(rewriteRequestLine(head).getBytes(StandardCharsets.ISO_8859_1));
+          }
+          down.start();
           fromClient.transferTo(toShell);
         } finally {
           homeTunnels.remove(local);
@@ -154,7 +168,7 @@ final class ProxyRelay {
         // Either side closed.
       }
       shell.shutdownOutput();
-      down.join();
+      if (down.isAlive()) down.join();
     } catch (IOException | InterruptedException e) {
       // The connection ends; the app sees it closed.
     }
@@ -188,6 +202,58 @@ final class ProxyRelay {
       if (b == '\n' || line.size() >= MAX_HEAD) break;
     }
     return line.toString(StandardCharsets.ISO_8859_1);
+  }
+
+  /** The proxy's answer to a {@code CONNECT}: its head, through the blank line. */
+  static String responseHead(InputStream in) throws IOException {
+    java.io.ByteArrayOutputStream head = new java.io.ByteArrayOutputStream();
+    int b;
+    while ((b = in.read()) >= 0) {
+      head.write(b);
+      byte[] bytes = head.toByteArray();
+      int n = bytes.length;
+      if (n >= 4 && bytes[n - 4] == '\r' && bytes[n - 3] == '\n' && bytes[n - 2] == '\r'
+          && bytes[n - 1] == '\n') {
+        break;
+      }
+      if (n >= MAX_HEAD) break;
+    }
+    return head.toString(StandardCharsets.ISO_8859_1);
+  }
+
+  /**
+   * For a plain HTTP request line to a home name the home network maps, the {@code address:port}
+   * to tunnel to; null for any other request.
+   */
+  static String tunnelTarget(String line) {
+    int[] span = targetSpan(line);
+    if (span == null || line.startsWith("CONNECT ")) return null;
+    String target = line.split(" ", 3)[1];
+    String address =
+        ee.schimke.composeai.simulator.net.NetworkGate.lanTarget(
+            target.substring(span[0], span[1]));
+    if (address == null) return null;
+    if (address.indexOf(':') >= 0) address = "[" + address + "]";
+    int port = 80;
+    if (span[1] < target.length() && target.charAt(span[1]) == ':') {
+      int end = span[1] + 1;
+      while (end < target.length() && Character.isDigit(target.charAt(end))) end++;
+      port = Integer.parseInt(target.substring(span[1] + 1, end));
+    }
+    return address + ":" + port;
+  }
+
+  /** [line] in origin form: {@code GET http://host:8123/api HTTP/1.1} as {@code GET /api HTTP/1.1}. */
+  static String originForm(String line) {
+    int[] span = targetSpan(line);
+    if (span == null) return line;
+    String[] parts = line.split(" ", 3);
+    String rest = parts[1].substring(span[1]);
+    int path = 0;
+    while (path < rest.length() && "/?#".indexOf(rest.charAt(path)) < 0) path++;
+    String origin = rest.substring(path);
+    if (origin.isEmpty() || origin.charAt(0) != '/') origin = "/" + origin;
+    return parts[0] + " " + origin + " " + parts[2];
   }
 
   /** The host a request line ({@code CONNECT host:443 HTTP/1.1}, {@code GET http://host/…}) names. */

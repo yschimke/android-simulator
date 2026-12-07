@@ -827,7 +827,13 @@ public final class DataLayer {
       return;
     }
     log("peer " + id + " disconnected");
-    onMain(() -> NetworkSim.peerNetwork(id, null));
+    boolean beaconsRemain;
+    synchronized (this) {
+      if (pkg == null) beaconApps.remove(id);
+      beaconsRemain = beaconApps.containsKey(id);
+    }
+    // A node whose apps without a Data Layer are still on the hub keeps its network.
+    if (!beaconsRemain) onMain(() -> NetworkSim.peerNetwork(id, null));
     channels.disconnected(id);
     CompanionDevices.peerDisconnected(id);
     PeerPresence.peerDisconnected(id);

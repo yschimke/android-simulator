@@ -30,6 +30,18 @@ public class ProxyRelayTest {
   }
 
   @Test
+  public void plainHttpToAMappedHomeNameTunnelsToItsAddressAndKeepsItsHost() {
+    NetworkGate.configureLan(true, Map.of("homeassistant.local", "10.0.2.2"));
+    String line = "GET http://homeassistant.local:8123/api/?a=1 HTTP/1.1\r\n";
+    assertEquals("10.0.2.2:8123", ProxyRelay.tunnelTarget(line));
+    assertEquals("10.0.2.2:80", ProxyRelay.tunnelTarget("GET http://homeassistant.local/ HTTP/1.1\r\n"));
+    assertEquals("GET /api/?a=1 HTTP/1.1\r\n", ProxyRelay.originForm(line));
+    assertEquals("GET / HTTP/1.1\r\n", ProxyRelay.originForm("GET http://homeassistant.local HTTP/1.1\r\n"));
+    assertEquals(null, ProxyRelay.tunnelTarget("CONNECT homeassistant.local:443 HTTP/1.1\r\n"));
+    assertEquals(null, ProxyRelay.tunnelTarget("GET http://example.com/ HTTP/1.1\r\n"));
+  }
+
+  @Test
   public void aRequestLineNamesItsHost() {
     assertEquals("homeassistant.local", ProxyRelay.targetHost("CONNECT homeassistant.local:443 HTTP/1.1\r\n"));
     assertEquals("example.com", ProxyRelay.targetHost("GET http://example.com/a HTTP/1.1\r\n"));
