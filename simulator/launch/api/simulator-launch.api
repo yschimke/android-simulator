@@ -135,12 +135,14 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorHost {
 	public final fun getCacheKeepApks ()I
 	public final fun getCacheMaxBytes ()J
 	public final fun getHome ()Ljava/io/File;
+	public final fun getHostNativesDir ()Ljava/io/File;
 	public final fun getJava ()Ljava/io/File;
 	public final fun getProcessBuilder ()Lkotlin/jvm/functions/Function1;
 	public final fun getRobolectricDepsDir ()Ljava/io/File;
 	public final fun getSandbox ()Lee/schimke/composeai/simulator/launch/AppSimulatorSandbox;
 	public final fun setCacheKeepApks (I)V
 	public final fun setCacheMaxBytes (J)V
+	public final fun setHostNativesDir (Ljava/io/File;)V
 }
 
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorLaunch {
@@ -332,6 +334,172 @@ public final class ee/schimke/composeai/simulator/launch/DataLayerHub$Companion 
 public final class ee/schimke/composeai/simulator/launch/FileFacts {
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/FileFacts;
 	public final fun remember (Ljava/io/File;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/HostNatives {
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/HostNatives;
+	public static final field INTEL_MAC_UNSUPPORTED Ljava/lang/String;
+	public static final field PROVISIONED_INDEX Ljava/lang/String;
+	public static final field SCHEMA Ljava/lang/String;
+	public final fun buildDir (Ljava/io/File;Lee/schimke/composeai/simulator/launch/HostNatives$Choice;Ljava/lang/String;)Ljava/io/File;
+	public final fun chooseBuild (Ljava/util/List;Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/HostNatives$Build;
+	public final fun compareVersions (Ljava/lang/String;Ljava/lang/String;)I
+	public final fun currentPlatformToken ()Ljava/lang/String;
+	public final fun currentUnsupportedHost ()Ljava/lang/String;
+	public final fun elfBuildId ([B)Ljava/lang/String;
+	public final fun fileName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun fromDirectory (Ljava/io/File;Ljava/io/File;ILjava/lang/String;Ljava/io/File;Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
+	public static synthetic fun fromDirectory$default (Lee/schimke/composeai/simulator/launch/HostNatives;Ljava/io/File;Ljava/io/File;ILjava/lang/String;Ljava/io/File;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
+	public final fun isComplete (Ljava/io/File;Lee/schimke/composeai/simulator/launch/HostNatives$Choice;Ljava/lang/String;)Z
+	public final fun loadNameOf (Lee/schimke/composeai/simulator/launch/HostNatives$Library;Lee/schimke/composeai/simulator/launch/HostNatives$Entry;)Ljava/lang/String;
+	public final fun parseIndex (Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/HostNatives$Index;
+	public final fun plan (Lee/schimke/composeai/simulator/launch/HostNatives$ApkNatives;ILee/schimke/composeai/simulator/launch/HostNatives$Index;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Ljava/util/List;
+	public static synthetic fun plan$default (Lee/schimke/composeai/simulator/launch/HostNatives;Lee/schimke/composeai/simulator/launch/HostNatives$ApkNatives;ILee/schimke/composeai/simulator/launch/HostNatives$Index;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/util/List;
+	public final fun platformToken (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun provisionedOnly (Lee/schimke/composeai/simulator/launch/HostNatives$Index;Ljava/io/File;Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/HostNatives$Index;
+	public final fun readApk (Ljava/io/File;)Lee/schimke/composeai/simulator/launch/HostNatives$ApkNatives;
+	public final fun resolution (Ljava/util/List;Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
+	public final fun unsupportedHost (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/HostNatives$ApkNatives {
+	public fun <init> (Ljava/util/Map;Ljava/util/Map;)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun component2 ()Ljava/util/Map;
+	public final fun copy (Ljava/util/Map;Ljava/util/Map;)Lee/schimke/composeai/simulator/launch/HostNatives$ApkNatives;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/HostNatives$ApkNatives;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$ApkNatives;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBuildIds ()Ljava/util/Map;
+	public final fun getLibraries ()Ljava/util/Set;
+	public final fun getVersions ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/HostNatives$Build {
+	public fun <init> (Ljava/lang/String;Ljava/util/Map;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Map;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/Map;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/Map;Ljava/util/List;)Lee/schimke/composeai/simulator/launch/HostNatives$Build;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/HostNatives$Build;Ljava/lang/String;Ljava/util/Map;Ljava/util/List;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Build;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAndroidBuildIds ()Ljava/util/List;
+	public final fun getPlatforms ()Ljava/util/Map;
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/HostNatives$Choice {
+	public fun <init> (Lee/schimke/composeai/simulator/launch/HostNatives$Library;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/HostNatives$Build;Lee/schimke/composeai/simulator/launch/HostNatives$Entry;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/HostNatives$Match;)V
+	public final fun component1 ()Lee/schimke/composeai/simulator/launch/HostNatives$Library;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lee/schimke/composeai/simulator/launch/HostNatives$Build;
+	public final fun component4 ()Lee/schimke/composeai/simulator/launch/HostNatives$Entry;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Lee/schimke/composeai/simulator/launch/HostNatives$Match;
+	public final fun copy (Lee/schimke/composeai/simulator/launch/HostNatives$Library;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/HostNatives$Build;Lee/schimke/composeai/simulator/launch/HostNatives$Entry;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/HostNatives$Match;)Lee/schimke/composeai/simulator/launch/HostNatives$Choice;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/HostNatives$Choice;Lee/schimke/composeai/simulator/launch/HostNatives$Library;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/HostNatives$Build;Lee/schimke/composeai/simulator/launch/HostNatives$Entry;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/HostNatives$Match;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Choice;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getApkVersion ()Ljava/lang/String;
+	public final fun getBuild ()Lee/schimke/composeai/simulator/launch/HostNatives$Build;
+	public final fun getEntry ()Lee/schimke/composeai/simulator/launch/HostNatives$Entry;
+	public final fun getLibrary ()Lee/schimke/composeai/simulator/launch/HostNatives$Library;
+	public final fun getLoadName ()Ljava/lang/String;
+	public final fun getMatch ()Lee/schimke/composeai/simulator/launch/HostNatives$Match;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/HostNatives$Entry {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lee/schimke/composeai/simulator/launch/HostNatives$Entry;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/HostNatives$Entry;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Entry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntry ()Ljava/lang/String;
+	public final fun getFiles ()Ljava/util/List;
+	public final fun getSha256 ()Ljava/lang/String;
+	public final fun getUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/HostNatives$Index {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lee/schimke/composeai/simulator/launch/HostNatives$Index;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/HostNatives$Index;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Index;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLibraries ()Ljava/util/List;
+	public final fun getSchema ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/HostNatives$Library {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/util/Map;ZLjava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/util/Map;ZLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()I
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/util/Map;
+	public final fun component7 ()Z
+	public final fun component8 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/util/Map;ZLjava/util/List;)Lee/schimke/composeai/simulator/launch/HostNatives$Library;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/HostNatives$Library;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/util/Map;ZLjava/util/List;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Library;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArtifact ()Ljava/lang/String;
+	public final fun getBuildIdOnly ()Z
+	public final fun getBuilds ()Ljava/util/List;
+	public final fun getFixedIn ()Ljava/lang/String;
+	public final fun getLibrary ()Ljava/lang/String;
+	public final fun getLibraryPattern ()Ljava/lang/String;
+	public final fun getMinSdk ()I
+	public final fun getProperties ()Ljava/util/Map;
+	public final fun getVersionMarker ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun match (Ljava/lang/String;)Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/HostNatives$Match : java/lang/Enum {
+	public static final field BUILD_ID Lee/schimke/composeai/simulator/launch/HostNatives$Match;
+	public static final field NEAREST Lee/schimke/composeai/simulator/launch/HostNatives$Match;
+	public static final field VERSION Lee/schimke/composeai/simulator/launch/HostNatives$Match;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/HostNatives$Match;
+	public static fun values ()[Lee/schimke/composeai/simulator/launch/HostNatives$Match;
+}
+
+public final class ee/schimke/composeai/simulator/launch/HostNatives$Resolution {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/HostNatives$Resolution$Companion;
+	public fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/Map;
+	public final fun component3 ()Ljava/util/Set;
+	public final fun copy (Ljava/util/List;Ljava/util/Map;Ljava/util/Set;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;Ljava/util/List;Ljava/util/Map;Ljava/util/Set;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDirs ()Ljava/util/List;
+	public final fun getProperties ()Ljava/util/Map;
+	public final fun getServed ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/HostNatives$Resolution$Companion {
+	public final fun getNONE ()Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
 }
 
 public final class ee/schimke/composeai/simulator/launch/OomCounters {

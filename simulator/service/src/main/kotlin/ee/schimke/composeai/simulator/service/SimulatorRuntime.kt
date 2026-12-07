@@ -199,6 +199,12 @@ class LauncherSimulatorRuntime(
    * to fetch it. Null lets the launcher look where it does by default.
    */
   private val robolectricDepsDir: File? = null,
+  /**
+   * `SIM_HOST_NATIVES_DIR`: host builds of apps' native libraries, provisioned ahead of time
+   * ([AppSimulatorHost.hostNativesDir]); a jail reads the ones its app needs, read-only. Null: an
+   * app's native code does not load.
+   */
+  private val hostNativesDir: File? = null,
   /** Each simulator JVM's `-Xmx`; null lets the launcher choose (an eighth of the machine). */
   private val maxHeap: String? = null,
   /**
@@ -260,6 +266,7 @@ class LauncherSimulatorRuntime(
     listOfNotNull(
       stateDir.absolutePath,
       appsDir.absolutePath,
+      hostNativesDir?.absolutePath,
       home()?.absolutePath,
       androidSdk()?.absolutePath,
       javaHome.absolutePath,
@@ -416,6 +423,7 @@ class LauncherSimulatorRuntime(
       .also {
         it.cacheKeepApks = cacheKeepApks
         it.cacheMaxBytes = cacheMaxBytes
+        it.hostNativesDir = hostNativesDir?.takeIf(File::isDirectory)
       }
   }
 

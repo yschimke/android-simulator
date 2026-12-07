@@ -5869,8 +5869,12 @@ What does not, or not yet:
   build ID as the APK's, else the one at the APK's version, else the nearest, with a warning. It
   downloads that build once into `${XDG_CACHE_HOME:-~/.cache}/composeai/host-natives` and puts it
   on the simulator's `java.library.path`. `COMPOSE_PREVIEW_HOST_NATIVES_INDEX` points at another
-  index (a URL or a file). Ahead of an offline run, `compose-preview provision --host-natives`
-  fetches the index and either what each `--apk` needs or each library's newest build. Which common
+  index (a URL or a file). Ahead of an offline run, `android-simulator host-natives` fetches the
+  index and either what each `--apk` needs or each library's newest build (`--all-versions`: every
+  build), checking each sha256. With `--dir <dir>` (and `--platform`, `--ref <release tag>` for a
+  pinned index) it fills a directory instead of the cache, which `COMPOSE_PREVIEW_HOST_NATIVES_DIR`
+  then serves read-only, fetching nothing; a simulator service reads it as `SIM_HOST_NATIVES_DIR`
+  ([`SIMULATOR_SERVICE.md`](SIMULATOR_SERVICE.md#apps-with-native-code)). Which common
   libraries are affected, and the plan for the rest:
   [`design/SIMULATOR_NATIVE_LIBRARIES.md`](design/SIMULATOR_NATIVE_LIBRARIES.md).
 

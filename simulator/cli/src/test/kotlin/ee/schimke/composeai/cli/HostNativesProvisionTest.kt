@@ -1,7 +1,8 @@
 package ee.schimke.composeai.cli
 
-import ee.schimke.composeai.cli.HostNativesProvision.Build
-import ee.schimke.composeai.cli.HostNativesProvision.Entry
+import ee.schimke.composeai.simulator.launch.HostNatives
+import ee.schimke.composeai.simulator.launch.HostNatives.Build
+import ee.schimke.composeai.simulator.launch.HostNatives.Entry
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -26,21 +27,21 @@ class HostNativesProvisionTest {
 
   @Test
   fun `platform tokens name os and architecture`() {
-    assertEquals("linux-x86_64", HostNativesProvision.platformToken("Linux", "amd64"))
-    assertEquals("linux-arm64", HostNativesProvision.platformToken("Linux", "aarch64"))
-    assertEquals("macos-arm64", HostNativesProvision.platformToken("Mac OS X", "aarch64"))
+    assertEquals("linux-x86_64", HostNatives.platformToken("Linux", "amd64"))
+    assertEquals("linux-arm64", HostNatives.platformToken("Linux", "aarch64"))
+    assertEquals("macos-arm64", HostNatives.platformToken("Mac OS X", "aarch64"))
     // Intel Macs are not supported: no token, and a reason to say so.
-    assertNull(HostNativesProvision.platformToken("Mac OS X", "x86_64"))
+    assertNull(HostNatives.platformToken("Mac OS X", "x86_64"))
     assertEquals(
-      HostNativesProvision.INTEL_MAC_UNSUPPORTED,
-      HostNativesProvision.unsupportedHost("Mac OS X", "x86_64"),
+      HostNatives.INTEL_MAC_UNSUPPORTED,
+      HostNatives.unsupportedHost("Mac OS X", "x86_64"),
     )
-    assertNull(HostNativesProvision.unsupportedHost("Mac OS X", "aarch64"))
-    assertNull(HostNativesProvision.unsupportedHost("Linux", "amd64"))
-    assertEquals("windows-x86_64", HostNativesProvision.platformToken("Windows 11", "amd64"))
-    assertNull(HostNativesProvision.platformToken("Linux", "riscv64"))
-    assertEquals("libsqliteJni.dylib", HostNativesProvision.fileName("sqliteJni", "macos-arm64"))
-    assertEquals("sqliteJni.dll", HostNativesProvision.fileName("sqliteJni", "windows-x86_64"))
+    assertNull(HostNatives.unsupportedHost("Mac OS X", "aarch64"))
+    assertNull(HostNatives.unsupportedHost("Linux", "amd64"))
+    assertEquals("windows-x86_64", HostNatives.platformToken("Windows 11", "amd64"))
+    assertNull(HostNatives.platformToken("Linux", "riscv64"))
+    assertEquals("libsqliteJni.dylib", HostNatives.fileName("sqliteJni", "macos-arm64"))
+    assertEquals("sqliteJni.dll", HostNatives.fileName("sqliteJni", "windows-x86_64"))
   }
 
   private fun build(version: String) = Build(version, emptyMap())
@@ -48,19 +49,19 @@ class HostNativesProvisionTest {
   @Test
   fun `the exact version wins, else the nearest older, else the nearest newer`() {
     val builds = listOf(build("2.5.0"), build("2.6.2"), build("2.7.1"))
-    assertEquals("2.6.2", HostNativesProvision.chooseBuild(builds, "2.6.2")?.version)
-    assertEquals("2.7.1", HostNativesProvision.chooseBuild(builds, "2.8.0-alpha03")?.version)
-    assertEquals("2.6.2", HostNativesProvision.chooseBuild(builds, "2.7.0")?.version)
-    assertEquals("2.5.0", HostNativesProvision.chooseBuild(builds, "2.4.0")?.version)
-    assertEquals("2.7.1", HostNativesProvision.chooseBuild(builds, null)?.version)
-    assertNull(HostNativesProvision.chooseBuild(emptyList(), "1.0.0"))
+    assertEquals("2.6.2", HostNatives.chooseBuild(builds, "2.6.2")?.version)
+    assertEquals("2.7.1", HostNatives.chooseBuild(builds, "2.8.0-alpha03")?.version)
+    assertEquals("2.6.2", HostNatives.chooseBuild(builds, "2.7.0")?.version)
+    assertEquals("2.5.0", HostNatives.chooseBuild(builds, "2.4.0")?.version)
+    assertEquals("2.7.1", HostNatives.chooseBuild(builds, null)?.version)
+    assertNull(HostNatives.chooseBuild(emptyList(), "1.0.0"))
   }
 
   private val index =
-    HostNativesProvision.Index(
-      HostNativesProvision.SCHEMA,
+    HostNatives.Index(
+      HostNatives.SCHEMA,
       listOf(
-        HostNativesProvision.Library(
+        HostNatives.Library(
           library = "androidx.graphics.path",
           artifact = "androidx.graphics:graphics-path",
           minSdk = 34,
@@ -73,7 +74,7 @@ class HostNativesProvisionTest {
               ),
             ),
         ),
-        HostNativesProvision.Library(
+        HostNatives.Library(
           library = "sqliteJni",
           artifact = "androidx.sqlite:sqlite-bundled",
           builds =
@@ -96,7 +97,7 @@ class HostNativesProvisionTest {
     versions: Map<String, String> = emptyMap(),
     buildIds: Map<String, Set<String>> = emptyMap(),
   ) =
-    HostNativesProvision.ApkNatives(
+    HostNatives.ApkNatives(
       libraries.associateWith { buildIds[it] ?: emptySet() },
       versions,
     )
@@ -112,14 +113,14 @@ class HostNativesProvisionTest {
           "META-INF/androidx.sqlite_sqlite-bundled.version" to "2.7.1",
         ),
       )
-    val plan = HostNativesProvision.plan(apk, 35, index, "linux-x86_64") { logs += it }
+    val plan = HostNatives.plan(apk, 35, index, "linux-x86_64") { logs += it }
     assertEquals(listOf("1.0.1", "2.6.2"), plan.map { it.build.version })
     // 2.7.1 has no Linux build, so the nearest that does, said out loud.
     assertTrue(logs.single().contains("using 2.6.2's"), logs.toString())
     // Below graphics-path's minSdk only sqlite remains.
     assertEquals(
       listOf("sqliteJni"),
-      HostNativesProvision.plan(apk, 33, index, "linux-x86_64").map { it.loadName },
+      HostNatives.plan(apk, 33, index, "linux-x86_64").map { it.loadName },
     )
     // graphics-path 1.1.0 loads nothing off Android.
     val fixed =
@@ -127,13 +128,13 @@ class HostNativesProvisionTest {
         setOf("androidx.graphics.path"),
         mapOf("META-INF/androidx.graphics_graphics-path.version" to "1.1.0"),
       )
-    assertEquals(emptyList(), HostNativesProvision.plan(fixed, 35, index, "linux-x86_64"))
+    assertEquals(emptyList(), HostNatives.plan(fixed, 35, index, "linux-x86_64"))
   }
 
   @Test
   fun `a build ID names the exact build, a pattern carries the version, else the newest`() {
     val conscrypt =
-      HostNativesProvision.Library(
+      HostNatives.Library(
         library = "conscrypt_jni",
         artifact = "org.conscrypt:conscrypt-android",
         builds =
@@ -143,22 +144,22 @@ class HostNativesProvisionTest {
           ),
       )
     val zstd =
-      HostNativesProvision.Library(
+      HostNatives.Library(
         library = "zstd-jni",
         libraryPattern = "zstd-jni-(.+)",
         artifact = "com.github.luben:zstd-jni",
         builds = listOf(Build("1.5.7-9", linux("z1")), Build("1.5.7-25", linux("z2"))),
       )
-    val idx = HostNativesProvision.Index(HostNativesProvision.SCHEMA, listOf(conscrypt, zstd))
+    val idx = HostNatives.Index(HostNatives.SCHEMA, listOf(conscrypt, zstd))
     val logs = mutableListOf<String>()
-    fun plan(apk: HostNativesProvision.ApkNatives) =
-      HostNativesProvision.plan(apk, 35, idx, "linux-x86_64") { logs += it }
+    fun plan(apk: HostNatives.ApkNatives) =
+      HostNatives.plan(apk, 35, idx, "linux-x86_64") { logs += it }
 
     // The older build, by the ID the APK's arm64 copy carries: no version needed.
     val byId =
       plan(natives(setOf("conscrypt_jni"), buildIds = mapOf("conscrypt_jni" to setOf("aaaa1111"))))
         .single()
-    assertEquals("2.7.0" to HostNativesProvision.Match.BUILD_ID, byId.build.version to byId.match)
+    assertEquals("2.7.0" to HostNatives.Match.BUILD_ID, byId.build.version to byId.match)
     // Unknown: the newest, said out loud.
     assertEquals("2.8.0", plan(natives(setOf("conscrypt_jni"))).single().build.version)
     assertTrue(logs.single().contains("version unknown"), logs.toString())
@@ -166,7 +167,7 @@ class HostNativesProvisionTest {
     val named = plan(natives(setOf("zstd-jni-1.5.7-9"))).single()
     assertEquals("zstd-jni-1.5.7-9", named.loadName)
     assertEquals(
-      "1.5.7-9" to HostNativesProvision.Match.VERSION,
+      "1.5.7-9" to HostNatives.Match.VERSION,
       named.build.version to named.match,
     )
   }
@@ -174,7 +175,7 @@ class HostNativesProvisionTest {
   @Test
   fun `a build-ID-only library serves only the exact build`() {
     val reactNative =
-      HostNativesProvision.Library(
+      HostNatives.Library(
         library = "reactnative",
         artifact = "com.facebook.react:react-android",
         buildIdOnly = true,
@@ -184,10 +185,10 @@ class HostNativesProvisionTest {
             Build("0.88.1", linux("r2"), androidBuildIds = listOf("bbbb2222")),
           ),
       )
-    val idx = HostNativesProvision.Index(HostNativesProvision.SCHEMA, listOf(reactNative))
+    val idx = HostNatives.Index(HostNatives.SCHEMA, listOf(reactNative))
     val logs = mutableListOf<String>()
     fun plan(ids: Set<String>) =
-      HostNativesProvision.plan(
+      HostNatives.plan(
         natives(setOf("reactnative"), buildIds = mapOf("reactnative" to ids)),
         35,
         idx,
@@ -206,9 +207,9 @@ class HostNativesProvisionTest {
   fun `versions order numeric suffixes after their release and as numbers`() {
     val sorted =
       listOf("1.5.7-10", "1.5.7", "1.5.7-9", "1.5.7-rc1", "1.5.6")
-        .sortedWith(HostNativesProvision::compareVersions)
+        .sortedWith(HostNatives::compareVersions)
     assertEquals(listOf("1.5.6", "1.5.7-rc1", "1.5.7", "1.5.7-9", "1.5.7-10"), sorted)
-    assertTrue(HostNativesProvision.compareVersions("2.8.0-alpha03", "2.7.1") > 0)
+    assertTrue(HostNatives.compareVersions("2.8.0-alpha03", "2.7.1") > 0)
   }
 
   @Test
@@ -225,8 +226,8 @@ class HostNativesProvisionTest {
     elf.putInt(64, 4).putLong(64 + 8, 120).putLong(64 + 32, 20)
     elf.position(120)
     elf.put(note.array(), 0, 20)
-    assertEquals("deadbeef", HostNativesProvision.elfBuildId(elf.array()))
-    assertNull(HostNativesProvision.elfBuildId(ByteArray(80)))
+    assertEquals("deadbeef", HostNatives.elfBuildId(elf.array()))
+    assertNull(HostNatives.elfBuildId(ByteArray(80)))
   }
 
   private fun linux(name: String) =
@@ -254,7 +255,7 @@ class HostNativesProvisionTest {
     val jar = zip(File(tmp, "served/sqlite.jar"), "natives/linux_x64/libsqliteJni.so" to "elf")
     val indexJson =
       """
-      {"schema": "${HostNativesProvision.SCHEMA}", "libraries": [
+      {"schema": "${HostNatives.SCHEMA}", "libraries": [
         {"library": "sqliteJni", "artifact": "androidx.sqlite:sqlite-bundled",
          "upstream": {"ignored": true}, "properties": {"sqlite.dir": "{dir}"},
          "builds": [{"version": "2.6.2", "platforms": {"linux-x86_64": {
@@ -317,7 +318,7 @@ class HostNativesProvisionTest {
     assertEquals(0, tar.waitFor(), tar.inputStream.bufferedReader().readText())
     val indexJson =
       """
-      {"schema": "${HostNativesProvision.SCHEMA}", "libraries": [
+      {"schema": "${HostNatives.SCHEMA}", "libraries": [
         {"library": "filament-jni", "artifact": "com.google.android.filament:filament-android",
          "builds": [{"version": "1.77.3", "platforms": {"macos-arm64": {
            "url": "https://x/filament.tar.gz", "sha256": "${sha256(tarball)}",
@@ -363,13 +364,13 @@ class HostNativesProvisionTest {
     val jar = zip(File(tmp, "served/x.jar"), "lib.so" to "elf")
     val logs = mutableListOf<String>()
     val choice =
-      HostNativesProvision.Choice(
+      HostNatives.Choice(
         index.libraries[1],
         "sqliteJni",
         index.libraries[1].builds[0],
         Entry("https://x/x.jar", "0".repeat(64), "lib.so"),
         "2.6.2",
-        HostNativesProvision.Match.VERSION,
+        HostNatives.Match.VERSION,
       )
     assertNull(
       HostNativesProvision.ensureFile(
@@ -387,7 +388,7 @@ class HostNativesProvisionTest {
     var fetches = 0
     val plain = zip(File(tmp, "plain.apk"), "classes.dex" to "")
     assertEquals(
-      HostNativesProvision.Resolution.NONE,
+      HostNatives.Resolution.NONE,
       HostNativesProvision.resolve(
         plain,
         35,
@@ -402,7 +403,7 @@ class HostNativesProvisionTest {
 
     val native = zip(File(tmp, "native.apk"), "lib/x86_64/libsqliteJni.so" to "")
     assertEquals(
-      HostNativesProvision.Resolution.NONE,
+      HostNatives.Resolution.NONE,
       HostNativesProvision.resolve(
         native,
         35,
@@ -420,7 +421,7 @@ class HostNativesProvisionTest {
     val fetched = mutableListOf<String>()
     val fetcher = HostNativesProvision.Fetcher { url, dest ->
       fetched += url
-      dest.writeText("""{"schema": "${HostNativesProvision.SCHEMA}", "libraries": []}""")
+      dest.writeText("""{"schema": "${HostNatives.SCHEMA}", "libraries": []}""")
     }
     fun load(url: String?) =
       HostNativesProvision.loadIndex(
@@ -447,7 +448,7 @@ class HostNativesProvisionTest {
     val fetcher = HostNativesProvision.Fetcher { _, dest ->
       fetches++
       if (failing) error("HTTP 503")
-      dest.writeText("{\"schema\": \"${HostNativesProvision.SCHEMA}\", \"libraries\": []}")
+      dest.writeText("{\"schema\": \"${HostNatives.SCHEMA}\", \"libraries\": []}")
     }
     fun load(now: Long, noNetwork: Boolean = false) =
       HostNativesProvision.loadIndex(
@@ -513,7 +514,7 @@ class HostNativesProvisionTest {
     val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
     val v1 =
       json.decodeFromString(V1Index.serializer(), File(dir, "host-natives/index.json").readText())
-    assertEquals(HostNativesProvision.SCHEMA, v1.schema)
+    assertEquals(HostNatives.SCHEMA, v1.schema)
     assertTrue(v1.libraries.any { it.library == "sqliteJni" && it.builds.isNotEmpty() })
   }
 
@@ -521,7 +522,198 @@ class HostNativesProvisionTest {
   fun `the checked-in index parses`() {
     var dir = File("").absoluteFile
     while (!File(dir, "host-natives/index.json").isFile) dir = dir.parentFile ?: return
-    val parsed = HostNativesProvision.parseIndex(File(dir, "host-natives/index.json").readText())
+    val parsed = HostNatives.parseIndex(File(dir, "host-natives/index.json").readText())
     assertTrue(parsed.libraries.any { it.library == "androidx.graphics.path" })
+  }
+
+  @Test
+  fun `host-natives --dir fills a directory a launch then reads read-only, fetching nothing`() {
+    val jar = zip(File(tmp, "served/sqlite.jar"), "natives/linux_x64/libsqliteJni.so" to "elf")
+    val indexFile =
+      File(tmp, "pinned-index.json").apply {
+        writeText(
+          """
+          {"schema": "${HostNatives.SCHEMA}", "libraries": [
+            {"library": "sqliteJni", "artifact": "androidx.sqlite:sqlite-bundled",
+             "properties": {"sqlite.dir": "{dir}"},
+             "builds": [{"version": "2.7.1", "platforms": {
+               "linux-x86_64": {"url": "https://maven/sqlite.jar", "sha256": "${sha256(jar)}",
+                 "entry": "natives/linux_x64/libsqliteJni.so"},
+               "macos-arm64": {"url": "https://maven/other.jar", "sha256": "${"0".repeat(64)}",
+                 "entry": "natives/mac/libsqliteJni.dylib"}}}]}]}
+          """,
+        )
+      }
+    val fetched = mutableListOf<String>()
+    val provisioned = File(tmp, "opt/host-natives")
+    val root =
+      HostNativesProvision.provisionAll(
+        fetcher = { url, dest ->
+          fetched += url
+          jar.copyTo(dest, true)
+        },
+        env = { null },
+        log = {},
+        noNetwork = false,
+        platform = "linux-x86_64",
+        dir = provisioned,
+        indexLocation = indexFile.path,
+        allVersions = true,
+      )
+    assertEquals(provisioned, root)
+    assertEquals(listOf("https://maven/sqlite.jar"), fetched, "this platform's build only")
+    assertEquals(indexFile.readText(), File(provisioned, HostNatives.PROVISIONED_INDEX).readText())
+    assertTrue(!File(cache, "composeai").exists(), "the cache is untouched")
+
+    // Read-only from here on, as a jail binds it: a launch reads it in place, offline or not.
+    provisioned.walkTopDown().forEach { it.setWritable(false, false) }
+    try {
+      val apk =
+        zip(
+          File(tmp, "bikeshare.apk"),
+          "lib/arm64-v8a/libsqliteJni.so" to "",
+          "META-INF/androidx.sqlite_sqlite-bundled.version" to "2.7.1",
+        )
+      val resolution =
+        HostNativesProvision.resolve(
+          apk,
+          35,
+          { url, _ -> error("fetched $url") },
+          env = { if (it == HostNativesProvision.HOST_NATIVES_DIR_ENV) provisioned.path else null },
+          log = {},
+          noNetwork = false,
+          platform = "linux-x86_64",
+        )
+      val dir = resolution.dirs.single()
+      assertEquals("elf", File(dir, "libsqliteJni.so").readText())
+      assertEquals(mapOf("sqlite.dir" to dir.absolutePath), resolution.properties)
+      assertEquals(
+        resolution,
+        HostNatives.fromDirectory(provisioned, apk, 35, "linux-x86_64"),
+        "the launcher's lookup finds the same",
+      )
+      // A platform the directory was not filled for has nothing, and fetches nothing.
+      val logs = mutableListOf<String>()
+      assertEquals(
+        HostNatives.Resolution.NONE,
+        HostNatives.fromDirectory(provisioned, apk, 35, "macos-arm64") { logs += it },
+      )
+      assertTrue(logs.single().contains("no sqliteJni build"), logs.toString())
+    } finally {
+      provisioned.walkTopDown().forEach { it.setWritable(true, false) }
+    }
+  }
+
+  @Test
+  fun `host-natives --dir fails on a build whose sha256 is not the index's`() {
+    val jar = zip(File(tmp, "served/x.jar"), "lib.so" to "elf")
+    val indexFile =
+      File(tmp, "index.json").apply {
+        writeText(
+          """
+          {"schema": "${HostNatives.SCHEMA}", "libraries": [
+            {"library": "x", "artifact": "a:x", "builds": [{"version": "1.0.0", "platforms": {
+              "linux-x86_64": {"url": "https://x/x.jar", "sha256": "${"1".repeat(64)}",
+                "entry": "lib.so"}}}]}]}
+          """,
+        )
+      }
+    val logs = mutableListOf<String>()
+    assertNull(
+      HostNativesProvision.provisionAll(
+        fetcher = { _, dest -> jar.copyTo(dest, true) },
+        env = { null },
+        log = { logs += it },
+        noNetwork = false,
+        platform = "linux-x86_64",
+        dir = File(tmp, "out"),
+        indexLocation = indexFile.path,
+      ),
+    )
+    assertTrue(logs.any { it.contains("the index says") }, logs.toString())
+    assertTrue(!File(tmp, "out/files/${"1".repeat(64)}/linux-x86_64/libx.so").exists())
+  }
+
+  @Test
+  fun `a pinned index is read at the release tag`() {
+    assertEquals(
+      "https://raw.githubusercontent.com/yschimke/android-simulator/v0.37.0/host-natives/index.json",
+      HostNativesProvision.pinnedIndexUrl("v0.37.0"),
+    )
+  }
+
+  @Test
+  fun `provisioning retries a rate-limited download, then gives up`() {
+    var calls = 0
+    val slept = mutableListOf<Long>()
+    val flaky =
+      HostNativesProvision.retrying(
+        { _, dest ->
+          if (++calls < 3) error("HTTP 429")
+          dest.writeText("ok")
+        },
+        sleep = { slept += it },
+      )
+    val dest = File(tmp, "fetched")
+    flaky.fetchTo("https://x/y.jar", dest)
+    assertEquals("ok", dest.readText())
+    assertEquals(listOf(2_000L, 4_000L), slept)
+
+    val failing = HostNativesProvision.retrying({ _, _ -> error("HTTP 404") }, sleep = {})
+    assertTrue(runCatching { failing.fetchTo("https://x/z.jar", dest) }.isFailure)
+  }
+
+  @Test
+  fun `host-natives --dir --apk keeps each build under its own load name`() {
+    val jar = zip(File(tmp, "served/zstd.jar"), "linux/amd64/libzstd-jni-1.6.0-1.so" to "elf")
+    val indexFile =
+      File(tmp, "zstd-index.json").apply {
+        writeText(
+          """
+          {"schema": "${HostNatives.SCHEMA}", "libraries": [
+            {"library": "zstd-jni", "libraryPattern": "zstd-jni-(.+)",
+             "artifact": "com.github.luben:zstd-jni",
+             "builds": [{"version": "1.6.0-1", "platforms": {"linux-x86_64": {
+               "url": "https://x/zstd.jar", "sha256": "${sha256(jar)}",
+               "entry": "linux/amd64/libzstd-jni-1.6.0-1.so"}}}]}]}
+          """,
+        )
+      }
+    val apk = zip(File(tmp, "zstd.apk"), "lib/arm64-v8a/libzstd-jni-1.5.7-18.so" to "")
+    val provisioned = File(tmp, "out")
+    assertEquals(
+      provisioned,
+      HostNativesProvision.provisionAll(
+        apks = listOf(apk),
+        fetcher = { _, dest -> jar.copyTo(dest, true) },
+        env = { null },
+        log = {},
+        noNetwork = false,
+        platform = "linux-x86_64",
+        dir = provisioned,
+        indexLocation = indexFile.path,
+      ),
+    )
+    val build = File(provisioned, "files/${sha256(jar)}/linux-x86_64")
+    assertEquals(listOf("libzstd-jni-1.6.0-1.so"), build.list()!!.toList())
+    // A launch of that APK reads it, aliased in the cache under the name the APK loads.
+    val resolution =
+      HostNativesProvision.resolve(
+        apk,
+        35,
+        { url, _ -> error("fetched $url") },
+        env = {
+          when (it) {
+            HostNativesProvision.HOST_NATIVES_DIR_ENV -> provisioned.path
+            "XDG_CACHE_HOME" -> cache.path
+            else -> null
+          }
+        },
+        log = {},
+        noNetwork = true,
+        platform = "linux-x86_64",
+      )
+    assertEquals("elf", File(resolution.dirs.single(), "libzstd-jni-1.5.7-18.so").readText())
+    assertTrue(resolution.dirs.single().startsWith(cache))
   }
 }

@@ -116,6 +116,24 @@ That host-side proxy is `simulator-service egress`: the same `SandboxProxy`, ser
 resolving each name itself and refusing private, link-local, shared and local addresses and every
 port but 80 and 443. It holds no secret.
 
+## Apps with native code
+
+A jailed simulator has no network to download host builds of an app's native libraries (AndroidX
+`sqlite-bundled`'s `sqliteJni`, graphics-path, Ink, JNA, …), which `android-simulator` fetches on
+first use. A runner reads them instead from `SIM_HOST_NATIVES_DIR`, an absolute directory filled
+ahead of time for its platform, for example when its image is built:
+
+```sh
+android-simulator host-natives --dir /opt/host-natives --platform linux-x86_64 --ref v0.37.0
+```
+
+`--ref` reads the index as of that release tag, so the image is reproducible; every build's sha256
+is checked against it, and the index is kept as `/opt/host-natives/index.json`. Each simulator
+gets the builds its APK needs on its `java.library.path` (the one at the APK's version, else the
+nearest the directory holds), bound into its jail read-only; nothing is fetched or written. Without
+it, an app whose native code loads at startup exits with `cannot load Android native code`.
+`--apk <apk>` provisions only what an APK needs; `--all-versions` every build (hundreds of MB).
+
 ## Watch Face Format faces
 
 A watch app whose APK is a Watch Face Format face (resource-only, declaring

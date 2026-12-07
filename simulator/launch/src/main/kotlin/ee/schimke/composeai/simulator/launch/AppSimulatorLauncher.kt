@@ -345,6 +345,15 @@ public class AppSimulatorHost(
 
   /** The converted-APK cache's size cap, in bytes; see [cacheKeepApks]. */
   public var cacheMaxBytes: Long = ApkConversionCache.DEFAULT_MAX_BYTES
+
+  /**
+   * A directory of host builds of native libraries, filled ahead of time by `android-simulator
+   * host-natives --dir` ([HostNatives.fromDirectory]): each simulator's APK gets the builds of the
+   * libraries it carries on its `java.library.path`, with their system properties, and a jail reads
+   * them in place. Nothing is fetched. Null: an app's native code does not load, unless
+   * [AppSimulatorLaunch.properties] names a `java.library.path`.
+   */
+  public var hostNativesDir: File? = null
 }
 
 /**
@@ -481,9 +490,9 @@ public interface AppSimulatorSession : AutoCloseable {
  * `lib-daemon-android/`); `-Dcomposeai.cli.lib<Name>Dir` overrides any one of them, as for the CLI.
  * `android.jar` comes from `ANDROID_HOME` / `ANDROID_SDK_ROOT`.
  *
- * Not carried over from the CLI: host builds of an app's native libraries, live reload, the virtual
- * adb device and scenario runs. Pass `java.library.path` in [AppSimulatorLaunch.properties] for an
- * app whose native code must load.
+ * Host builds of an app's native libraries come only from a provisioned directory
+ * ([AppSimulatorHost.hostNativesDir]); the CLI's download of them is not carried over, nor live
+ * reload, the virtual adb device or scenario runs.
  */
 public object AppSimulatorLauncher {
   /** `COMPOSE_PREVIEW_SIMULATOR_JAVA`: a Java 21+ home or `java` binary for the simulator JVMs. */
@@ -761,9 +770,12 @@ public object AppSimulatorLauncher {
       SimulatorJvm.PROPERTY_NO_LAUNCH to "true",
     )
 
+  private fun cacheRoot(host: AppSimulatorHost): File =
+    host.cacheDir?.absoluteFile ?: composeAiCacheDir("simulator").absoluteFile
+
   private fun cache(host: AppSimulatorHost): ApkConversionCache =
     ApkConversionCache(
-      host.cacheDir?.absoluteFile ?: composeAiCacheDir("simulator").absoluteFile,
+      cacheRoot(host),
       keepApks = host.cacheKeepApks,
       maxBytes = host.cacheMaxBytes,
     )
@@ -992,6 +1004,7 @@ public object AppSimulatorLauncher {
               ?: emptyMap()) +
             (restoreOf(device, apk)?.let { mapOf(RESTORE_DATA_PROPERTY to it.path) } ?: emptyMap())
         val classes = conversion(i).classesJar
+        val natives = hostNatives(host, apk, launchNow.sdkOf(device))
         // The jail is the JVM's own, closed with it: a restart gets a new one, and the old one
         // goes.
         val jail = host.sandbox?.simulator()
@@ -1015,8 +1028,9 @@ public object AppSimulatorLauncher {
               classes = classes,
               hubAddress = dataLayer?.address,
               robolectricProperties = robolectric,
-              deviceProperties = deviceProperties + jailProperties,
+              deviceProperties = natives.properties + deviceProperties + jailProperties,
               pluginJars = pluginJars,
+              libraryPath = libraryPath(natives),
             )
           check(!closed.get()) { "the session closed" }
           // A jail reaches its hubs by their sockets, bound in, and writes the /sdcard and data
@@ -1042,7 +1056,9 @@ public object AppSimulatorLauncher {
                   // A watch face the runtime installs and draws.
                   listOfNotNull(faces[device to apk]) +
                   // The app data it starts from.
-                  listOfNotNull(restoreOf(device, apk)),
+                  listOfNotNull(restoreOf(device, apk)) +
+                  // Host builds of its native libraries.
+                  natives.dirs,
               sockets = setOfNotNull(dataLayer?.socket, buses[device]?.socket),
               extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
             ) ?: command
@@ -1162,6 +1178,7 @@ public object AppSimulatorLauncher {
     physicalMemoryBytes: Long? = physicalMemoryBytes(),
     deviceProperties: Map<String, String> = emptyMap(),
     pluginJars: List<File> = SimulatorJvm.resolvePluginJars(launch.plugins),
+    libraryPath: List<String> = emptyList(),
   ): List<String> {
     val properties =
       SimulatorJvm.baseProperties(
@@ -1214,9 +1231,42 @@ public object AppSimulatorLauncher {
       robolectricJvmArgs = SimulatorJvm.ROBOLECTRIC_JVM_ARGS,
       properties = properties,
       maxHeap = launch.maxHeap ?: SimulatorJvm.defaultMaxHeap(physicalMemoryBytes),
+      // A launch's own java.library.path wins: it is a property, after this on the command line.
+      libraryPath = libraryPath,
       headless = true,
     )
   }
+
+  /**
+   * The host builds for [apk] at [sdk] from [host]'s provisioned directory; none without one. A
+   * failure to read it costs the app its native code, never the launch.
+   */
+  private fun hostNatives(host: AppSimulatorHost, apk: File, sdk: Int): HostNatives.Resolution {
+    val dir = host.hostNativesDir?.absoluteFile ?: return HostNatives.Resolution.NONE
+    // A library aliased under the APK's own load name goes beside the converted-APK cache, where
+    // the CLI keeps its host natives (`<cache>/composeai/host-natives`).
+    val aliases = File(cacheRoot(host).parentFile, "host-natives")
+    return runCatching {
+        HostNatives.fromDirectory(dir, apk, sdk, aliasRoot = aliases) {
+          System.err.println("app-simulator: $it")
+        }
+      }
+      .getOrDefault(HostNatives.Resolution.NONE)
+  }
+
+  /**
+   * [natives]' directories ahead of this JVM's default `java.library.path`, so the system's
+   * libraries still load. Empty when there are none, leaving the JVM's default as it is. Pure, for
+   * tests.
+   */
+  internal fun libraryPath(
+    natives: HostNatives.Resolution,
+    default: String? = System.getProperty("java.library.path"),
+  ): List<String> =
+    if (natives.dirs.isEmpty()) emptyList()
+    else
+      natives.dirs.map { it.absolutePath } +
+        default.orEmpty().split(File.pathSeparator).filter { it.isNotEmpty() }
 
   /**
    * What joins an app to its device's other apps, as the CLI's `--install`: the bus they talk over,

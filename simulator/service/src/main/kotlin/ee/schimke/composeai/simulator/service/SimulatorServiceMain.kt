@@ -213,6 +213,7 @@ private constructor(
         appsDir = config.stateDir.resolve("runner-apks"),
         sandbox = sandbox,
         robolectricDepsDir = config.robolectricDepsDir,
+        hostNativesDir = config.hostNativesDir,
         maxHeap = config.maxHeap,
         egress = config.egressProxy,
         dwfRuntime = config.dwfRuntimeApk,

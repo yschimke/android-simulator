@@ -57,6 +57,19 @@ class SimulatorServiceConfigTest {
   }
 
   @Test
+  fun `host natives are an operator's directory, named absolutely`() {
+    assertNull(config("SIM_ADMIN_TOKEN" to token).hostNativesDir)
+    assertEquals(
+      File("/opt/host-natives"),
+      config("SIM_ADMIN_TOKEN" to token, "SIM_HOST_NATIVES_DIR" to "/opt/host-natives")
+        .hostNativesDir,
+    )
+    assertTrue(
+      "absolute" in refused("SIM_ADMIN_TOKEN" to token, "SIM_HOST_NATIVES_DIR" to "host-natives"),
+    )
+  }
+
+  @Test
   fun `the DWF runtime is an operator's file, named absolutely`() {
     assertNull(config("SIM_ADMIN_TOKEN" to token).dwfRuntimeApk)
     val apk = File(dir.toFile(), "DeclarativeWatchFaceRuntime.apk").apply { writeText("apk") }
