@@ -2357,8 +2357,10 @@
     tabButton('controls').hidden = !c.has('controls');
     tabButton('inspect').hidden = !c.has('hierarchy');
     // The Compose tree, where this tier may read it: else the view hierarchy alone.
-    $('sim-inspect-mode').hidden = !c.has('composition');
-    if (!c.has('composition') && inspect.mode === 'compose') inspectMode('views');
+    $('sim-inspect-mode').hidden = !c.has('composition') && !c.has('theme');
+    $('sim-inspect-compose').hidden = !c.has('composition');
+    $('sim-inspect-theme-mode').hidden = !c.has('theme');
+    if (!c.has(inspect.mode === 'compose' ? 'composition' : inspect.mode) && inspect.mode !== 'views') inspectMode('views');
     tabButton('app').hidden = !APP_COMMANDS.some((x) => c.has(x));
     fillDevices($('sim-inspect-device'), m); fillDevices($('sim-app-device'), m);
     inspect.device = $('sim-inspect-device').value;
@@ -2384,9 +2386,10 @@
   // ---- Inspect: the view hierarchy, its nodes drawn on the screen -------------------------------
   // Views: the windows' views and Compose semantics (`hierarchy`). Compose: the composables
   // (`composition`), each with the screen its layouts take and, while counting, its compositions.
-  const inspect = { device: null, windows: null, nodes: [], sel: null, picking: false, busy: false, again: null, mode: 'views', compose: null, lib: false, poll: 0 };
-  const INSPECT_EMPTY = { views: 'Refresh to read what is on screen, then hover a row to see it on the device.', compose: 'Refresh to read the composables on screen, then hover a row to see it on the device.' };
-  function inspectReset() { inspect.windows = null; inspect.compose = null; inspect.nodes = []; inspect.sel = null; inspectPicking(false); highlight(null); $('sim-inspect-node').hidden = true; $('sim-inspect-note').textContent = ''; $('sim-inspect-tree').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY[inspect.mode] + '</p>'; }
+  // Theme: the Material themes and fonts on screen (`theme`), their colours, type, shapes.
+  const inspect = { device: null, windows: null, nodes: [], sel: null, picking: false, busy: false, again: null, mode: 'views', compose: null, lib: false, poll: 0, theme: null };
+  const INSPECT_EMPTY = { views: 'Refresh to read what is on screen, then hover a row to see it on the device.', compose: 'Refresh to read the composables on screen, then hover a row to see it on the device.', theme: 'Refresh to read the Material theme and the fonts on screen.' };
+  function inspectReset() { inspect.windows = null; inspect.compose = null; inspect.theme = null; inspect.nodes = []; inspect.sel = null; inspectPicking(false); highlight(null); $('sim-inspect-node').hidden = true; $('sim-inspect-note').textContent = ''; $('sim-inspect-tree').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY[inspect.mode] + '</p>'; $('sim-inspect-theme').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY.theme + '</p>'; }
   function inspectPicking(on) {
     inspect.picking = on; $('sim-inspect-pick').checked = on;
     screens.forEach((s) => s.screen.classList.toggle('picking', on && s.device === inspect.device));
@@ -2397,7 +2400,11 @@
     inspect.mode = mode;
     $('sim-inspect-views').setAttribute('aria-pressed', String(mode === 'views'));
     $('sim-inspect-compose').setAttribute('aria-pressed', String(mode === 'compose'));
+    $('sim-inspect-theme-mode').setAttribute('aria-pressed', String(mode === 'theme'));
     $('sim-inspect-compose-bar').hidden = mode !== 'compose';
+    $('sim-inspect-tree').hidden = mode === 'theme';
+    $('sim-inspect-theme').hidden = mode !== 'theme';
+    $('sim-inspect-pick').parentElement.hidden = mode === 'theme';
     $('sim-inspect-tree').setAttribute('aria-label', mode === 'compose' ? 'Compose tree' : 'View hierarchy');
     inspectReset(); inspectRefresh();
   }
@@ -2412,11 +2419,12 @@
     const mode = inspect.mode;
     inspect.busy = true;
     let r;
-    try { r = await command(mode === 'compose' ? 'composition' : 'hierarchy', args || {}, inspect.device); } finally { inspect.busy = false; }
+    try { r = await command({ compose: 'composition', theme: 'theme' }[mode] || 'hierarchy', args || {}, inspect.device); } finally { inspect.busy = false; }
     if (inspect.again) { const next = inspect.again; inspect.again = null; inspectRefresh(next); if (mode !== inspect.mode || Object.keys(next).length) return; }
     if (mode !== inspect.mode) return;
-    const tree = $('sim-inspect-tree');
+    const tree = $(mode === 'theme' ? 'sim-inspect-theme' : 'sim-inspect-tree');
     if (!r || !r.ok || !r.result) { tree.innerHTML = ''; tree.appendChild(el('p', 'muted empty', 'Could not read the screen: ' + ((r && r.error) || 'no answer'))); return; }
+    if (mode === 'theme') { inspect.theme = r.result; themeRender(); return; }
     if (mode === 'compose') { inspect.compose = r.result; inspectCountUi(); }
     else inspect.windows = Array.isArray(r.result.windows) ? r.result.windows : [];
     inspectRender();
@@ -2469,6 +2477,96 @@
     }
     if (again) selectNode(again, true); else { $('sim-inspect-node').hidden = true; highlight(null); }
   }
+  // ---- Theme: compose/theme's tokens and fonts/used's fonts, as a designer reads them -----------
+  const SYSTEMS = { material3: 'Material 3', material: 'Material', 'wear-material3': 'Wear Material 3', 'wear-material': 'Wear Material' };
+  // `#AARRGGBB` as CSS (`#RRGGBBAA`).
+  function cssColor(argb) { const h = String(argb || '').replace('#', ''); return h.length === 8 ? '#' + h.slice(2) + h.slice(0, 2) : '#' + h; }
+  // A role as words: onPrimaryContainer → on primary container.
+  function roleWords(name) { return String(name).replace(/([A-Z])/g, ' $1').toLowerCase(); }
+  function fontWeight(w) { const m = /(\d+)/.exec(String(w || '')); return m ? +m[1] : 400; }
+  function unit(v, u) { return v == null ? null : (Math.round(v * 100) / 100) + (u === 'Em' ? ' em' : ' sp'); }
+  // A shape's corners from its description (`RoundedCornerShape(topStart = CornerSize(size = 12.0.dp), …)`).
+  function corners(desc) {
+    const sizes = []; const re = /size = ([0-9.]+)\.dp|([0-9.]+)%|CornerSize\(size = ([0-9.]+)px/g; let m;
+    while ((m = re.exec(desc))) sizes.push(m[1] != null ? m[1] + ' dp' : m[2] != null ? m[2] + '%' : m[3] + ' px');
+    return sizes;
+  }
+  function themeRender() {
+    const box = $('sim-inspect-theme');
+    $('sim-inspect-node').hidden = true;
+    const t = inspect.theme || {};
+    const themes = t.themes || [];
+    const fonts = (t.fonts && t.fonts.fonts) || [];
+    const frag = document.createDocumentFragment();
+    const section = (title, cls) => { const s = el('section', 'theme-part' + (cls ? ' ' + cls : '')); s.append(el('h4', null, title)); frag.append(s); return s; };
+    if (!themes.length) frag.append(el('p', 'muted empty', 'No Material theme is on screen: a MaterialTheme from Material 3, Material or Wear provides one.'));
+    themes.forEach((th, i) => {
+      const tok = th.resolvedTokens || {};
+      const head = el('div', 'theme-head'); head.dataset.theme = String(i);
+      head.append(el('strong', null, (SYSTEMS[th.system] || th.system) + ' theme'), el('span', 'muted', (themes.length > 1 ? (i + 1) + ' of ' + themes.length + ' · ' : '') + th.nodes + (th.nodes === 1 ? ' layout' : ' layouts')));
+      head.title = 'Hover to see where it applies';
+      frag.append(head);
+      const colors = Object.entries(tok.colorScheme || {});
+      if (colors.length) {
+        const s = section('Colours · ' + colors.length); const grid = el('div', 'swatches'); grid.dataset.theme = String(i);
+        colors.forEach(([name, hex]) => {
+          const sw = el('div', 'swatch'); sw.title = name + ' ' + hex;
+          const chip = el('span', 'chip'); chip.style.background = cssColor(hex);
+          sw.append(chip, el('span', 'name', roleWords(name)), el('code', null, hex));
+          grid.append(sw);
+        });
+        s.append(grid);
+      }
+      const type = Object.entries(tok.typography || {});
+      if (type.length) {
+        const s = section('Typography · ' + type.length); s.dataset.theme = String(i);
+        type.forEach(([name, st]) => {
+          const row = el('div', 'type-row');
+          const sample = el('span', 'sample', roleWords(name).replace(/^./, (c) => c.toUpperCase()));
+          if (st.fontSize != null) sample.style.fontSize = Math.min(st.fontSize, 40) * (st.fontSizeUnit === 'Em' ? 14 : 1) + 'px';
+          sample.style.fontWeight = String(fontWeight(st.fontWeight));
+          if (/Italic/.test(st.fontStyle || '')) sample.style.fontStyle = 'italic';
+          if (/Serif\b/.test(st.fontFamily || '') && !/SansSerif/.test(st.fontFamily)) sample.style.fontFamily = 'serif';
+          else if (/Monospace/.test(st.fontFamily || '')) sample.style.fontFamily = 'monospace';
+          const spec = [unit(st.fontSize, st.fontSizeUnit), st.lineHeight != null ? 'line ' + unit(st.lineHeight, st.lineHeightUnit) : null, String(fontWeight(st.fontWeight)), st.letterSpacing ? 'tracking ' + unit(st.letterSpacing, st.letterSpacingUnit) : null, st.fontFamily && st.fontFamily !== 'FontFamily.Default' ? String(st.fontFamily).replace('FontFamily.', '') : null].filter(Boolean).join(' · ');
+          row.title = name;
+          row.append(sample, el('span', 'spec muted', spec));
+          s.append(row);
+        });
+      }
+      const shapes = Object.entries(tok.shapes || {});
+      if (shapes.length) {
+        const s = section('Shapes · ' + shapes.length); const grid = el('div', 'shapes'); grid.dataset.theme = String(i);
+        shapes.forEach(([name, desc]) => {
+          const c = corners(desc); const same = c.length && c.every((x) => x === c[0]);
+          const sh = el('div', 'shape'); sh.title = desc;
+          const tile = el('span', 'tile');
+          if (/Cut/.test(desc)) tile.classList.add('cut');
+          if (c.length === 4) tile.style.borderRadius = c.map((x) => /%$/.test(x) ? x : (parseFloat(x) / 2).toFixed(1) + 'px').join(' ');
+          sh.append(tile, el('span', 'name', roleWords(name)), el('code', null, same ? c[0] : c.length ? c.join(' ') : desc.replace(/\(.*$/, '')));
+          grid.append(sh);
+        });
+        s.append(grid);
+      }
+    });
+    const f = section(fonts.length ? 'Fonts in use · ' + fonts.length : 'Fonts in use', 'fonts');
+    if (!fonts.length) f.append(el('p', 'muted', 'No Compose text is on screen.'));
+    fonts.forEach((x) => {
+      const row = el('div', 'font-row');
+      const name = el('div', 'family');
+      name.append(el('strong', null, x.requestedFamily), el('span', 'muted', ' ' + x.weight + (x.style === 'italic' ? ' italic' : '')));
+      if (x.resolvedFamily && x.resolvedFamily !== x.requestedFamily) name.append(el('span', 'muted', ' → ' + x.resolvedFamily));
+      const sample = el('div', 'sample', (x.samples || []).join(' · '));
+      sample.style.fontWeight = String(x.weight); if (x.style === 'italic') sample.style.fontStyle = 'italic';
+      const meta = [x.uses + (x.uses === 1 ? ' text' : ' texts'), x.sourceFile, x.fellBackFrom && x.fellBackFrom.length ? 'falls back from ' + x.fellBackFrom.join(', ') : null].filter(Boolean).join(' · ');
+      row.append(name, sample, el('div', 'muted meta', meta));
+      f.append(row);
+    });
+    if (t.truncated) frag.append(el('p', 'muted', 'Only the first layouts were read.'));
+    const top = box.scrollTop;
+    box.replaceChildren(frag);
+    box.scrollTop = top;
+  }
   function inspectCountUi() {
     const c = inspect.compose || {};
     $('sim-inspect-count').checked = !!c.counting;
@@ -2494,6 +2592,7 @@
     s.screen.appendChild(box);
   }
   function selectNode(node, keepScroll) {
+    if (inspect.mode === 'theme') return;
     inspect.sel = node;
     const tree = $('sim-inspect-tree');
     tree.querySelectorAll('.row.sel').forEach((r) => r.classList.remove('sel'));
@@ -2528,6 +2627,7 @@
   async function inspectAt(device, pt) {
     inspect.device = device; $('sim-inspect-device').value = device;
     openTab('inspect');
+    if (inspect.mode === 'theme') inspectMode('views');
     await inspectRefresh();
     selectNode(nodeAt(pt));
   }
@@ -2540,6 +2640,10 @@
   $('sim-inspect-device').onchange = (e) => { inspect.device = e.target.value; inspectReset(); inspectRefresh(); };
   $('sim-inspect-views').onclick = () => inspectMode('views');
   $('sim-inspect-compose').onclick = () => inspectMode('compose');
+  $('sim-inspect-theme-mode').onclick = () => inspectMode('theme');
+  const themeBox = $('sim-inspect-theme');
+  themeBox.addEventListener('mouseover', (e) => { const t = e.target.closest('[data-theme]'); highlight(t ? ((inspect.theme && inspect.theme.themes) || [])[+t.dataset.theme] : null, false); });
+  themeBox.addEventListener('mouseleave', () => highlight(null));
   $('sim-inspect-count').onchange = (e) => inspectRefresh({ count: e.target.checked });
   $('sim-inspect-lib').onchange = (e) => { inspect.lib = e.target.checked; inspectRender(); };
 
