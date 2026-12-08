@@ -1885,7 +1885,7 @@ does for an agent, from `com.android.shell` (as `adb shell cmd app_function exec
 does), with `params` as the parameter document (strings, numbers, booleans, objects, arrays of
 one of them), and replies with the result document's properties (`androidAppfunctionsReturnValue`
 for androidx's) or the function's error; a function that answers later sends an `appFunction`
-event. It needs `--sdk 36`, where the platform type exists.
+event. It needs API 36 or later, where the platform type exists; the default level, 37, has it.
 
 The metadata is every XML asset whose root is `<appfunctions>`: androidx.appfunctions 1.0 names
 each service's file (`appFunctionXmlFileName`, which the service's `android.app.appfunctions.v2`
@@ -1929,8 +1929,8 @@ Nothing is exposed otherwise; a launch can opt out with `appFunctions: false`.
   `notifications/tools/list_changed` as they come with a launch, are read again after
   `simulator_restart` / `simulator_update` / `simulator_reload`, and go with `simulator_stop` or
   an exit. With `install` or `pair`, every app's functions are tools, each called on its device.
-- `appFunctions` implies `sdk: 36` unless the launch names another level; below 36 the launch says
-  why there are no tools.
+- `appFunctions` needs API 36 or later, which the default level (37) is; a launch that names a
+  level below 36 says why there are no tools.
 - What the simulator does not do: the system's enabled state (`setAppFunctionEnabled`; a function
   not enabled by default says so in its description but still runs), functions an app registers
   at run time rather than from a service, and `Parcelable` parameters, which JSON cannot carry.
@@ -4428,7 +4428,8 @@ identical to the cold launch's:
 | Watch system UI sample | 5.3 s | 2.5 s |
 
 Preparing a pooled JVM takes about 2.1 s, and a waiting one holds about 250 MB. The CLI and the
-service do not keep a pool yet.
+service do not keep a pool yet. A launch that names no `--sdk` runs the default level, API 37, so a
+pool of the default level's JVMs serves most launches.
 
 Why a new JVM rather than a new class loader in this one: Robolectric's sandbox and the framework's
 classes belong to a class loader, so a fresh sandbox costs almost what a fresh JVM does. Starting the
@@ -6131,5 +6132,5 @@ What does not, or not yet:
   do, and there is no projection from a phone app.
 - **Stack traces say `Unknown Source`** for app frames (dex2jar keeps line numbers, not the source
   file attribute).
-- **SDK level.** One of Robolectric's supported levels (`--sdk`, default 36), fetched as
+- **SDK level.** One of Robolectric's supported levels (`--sdk`, default 37), fetched as
   `android-all-instrumented` on first use like any Robolectric run.

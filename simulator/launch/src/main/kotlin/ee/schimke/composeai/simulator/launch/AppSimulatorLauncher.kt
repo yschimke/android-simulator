@@ -270,7 +270,7 @@ public data class AppSimulatorLaunch(
     public const val MIN_SDK: Int = 33
 
     /** The level `android-simulator` simulates when not told otherwise. */
-    public const val DEFAULT_SDK: Int = 36
+    public const val DEFAULT_SDK: Int = 37
 
     /** The highest API level the bundled Robolectric supports (Android 17, API 37). */
     public const val MAX_SDK: Int = 37
