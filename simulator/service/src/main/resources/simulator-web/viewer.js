@@ -2421,7 +2421,8 @@
     inspectReset(); inspectRefresh();
   }
   // A path of names and sibling places, which picks the same node again after a refresh.
-  function inspectPath(n, parent, i) { return (parent ? parent + '/' : '') + (n.name || n.cls || '?') + '#' + i; }
+  // Recompose's rows are sorted by a count that changes, so they are kept by their scope's id.
+  function inspectPath(n, parent, i) { return n.key || (parent ? parent + '/' : '') + (n.name || n.cls || '?') + '#' + i; }
   async function inspectRefresh(args) {
     // One read at a time; one asked for meanwhile (a switch of tree, a count) runs after it.
     if (inspect.busy) { inspect.again = args || inspect.again || {}; return; }
@@ -2484,12 +2485,12 @@
     h.problem = result.error ? 'The recomposition counter could not load: ' + result.error
       : result.reason ? 'Recompose needs compose-preview-daemon\'s extractors, which this simulator does not have (' + result.reason + ').' : null;
     const nodes = [];
-    (result.roots || []).forEach((root) => {
+    (result.roots || []).forEach((root, r) => {
       const [ox, oy] = root.bounds || [0, 0];
       if (root.error) h.problem = (ask.record ? 'Recording could not start: ' : 'The counts could not be read: ') + root.error;
       ((root.payload && root.payload.nodes) || []).forEach((n) => {
         const b = n.bounds;
-        nodes.push({ name: n.functionName || null, file: n.sourceFile, count: n.count, reason: n.reason, id: n.nodeId, bounds: b ? [b.x + ox, b.y + oy, b.x + ox + b.width, b.y + oy + b.height] : null });
+        nodes.push({ key: 'heat:' + r + ':' + n.nodeId, name: n.functionName || null, file: n.sourceFile, count: n.count, reason: n.reason, id: n.nodeId, bounds: b ? [b.x + ox, b.y + oy, b.x + ox + b.width, b.y + oy + b.height] : null });
       });
     });
     // A read just after Record started answers with no counts yet: keep what was shown.
