@@ -1065,11 +1065,14 @@ public final class Session {
         return ComposeTheme.snapshot(
             Hierarchy.shownRoots(navigator.hiddenWindowTokens(), displays.target(c)), app);
       case "data":
-        // compose-preview-daemon's data products (lib-extractors/), by kind, per Compose root.
+        // compose-preview-daemon's data products (lib-extractors/), by kind, per Compose root;
+        // `record` starts (true) or stops (false) one that accrues while the app runs.
         return DataExtractors.command(
             Hierarchy.shownRoots(navigator.hiddenWindowTokens(), displays.target(c)),
             app.getClassLoader(),
-            c.has("kind") ? c.getString("kind") : null);
+            c.has("kind") ? c.getString("kind") : null,
+            c.has("record") ? c.getBoolean("record") : null,
+            c.optBoolean("reset", false));
       case "nodeAt":
         {
           // The layout inspector's pick, for agents: the node drawn at a device pixel.

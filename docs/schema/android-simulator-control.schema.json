@@ -183,11 +183,17 @@
         }
       },
       "data": {
-        "description": "compose-preview-daemon's data products, read off the screen by the daemon's own extractors (the jars in `lib-extractors/`, each a `DataExtractor` it finds by `ServiceLoader`, run in the app's classloader): without `kind`, `kinds`, each with its `schemaVersion`; with it, `roots`, one per Compose root on screen, each with its `name`, its `bounds` on screen and that kind's `payload` (as the daemon writes it, for example `layout/inspector`'s layout tree) or an `error`",
-        "x-arguments": "`kind`?, `display`?",
+        "description": "compose-preview-daemon's data products, read off the screen by the daemon's own extractors (the jars in `lib-extractors/`, each a `DataExtractor` it finds by `ServiceLoader`, run in the app's classloader): without `kind`, `kinds`, each with its `schemaVersion`; with it, `roots`, one per Compose root on screen, each with its `name`, its `bounds` on screen and that kind's `payload` (as the daemon writes it, for example `layout/inspector`'s layout tree) or an `error`. A kind that accrues while the app runs (`compose/recomposition`) is recorded: `record` true starts it on each Compose root on screen (each root says whether it is `recording`), false stops it; while it records, a read answers with `recording` and the payload since it started, or with `reset` since the last read",
+        "x-arguments": "`kind`?, `record`?, `reset`?, `display`?",
         "properties": {
           "kind": {
             "type": "string"
+          },
+          "record": {
+            "type": "boolean"
+          },
+          "reset": {
+            "type": "boolean"
           },
           "display": {}
         }
