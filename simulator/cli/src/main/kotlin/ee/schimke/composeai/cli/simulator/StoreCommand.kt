@@ -801,8 +801,20 @@ internal class StoreCommand(
 
     private val prettyJson = Json { prettyPrint = true }
 
+    internal fun resolveJavaExecutable(
+      javaHome: String? = System.getProperty("java.home"),
+      osName: String = System.getProperty("os.name", ""),
+    ): String {
+      if (!javaHome.isNullOrBlank()) {
+        val isWindows = osName.contains("win", ignoreCase = true)
+        val candidate = File(javaHome, if (isWindows) "bin/java.exe" else "bin/java")
+        if (candidate.isFile) return candidate.absolutePath
+      }
+      return ProcessHandle.current().info().command().orElse("java")
+    }
+
     private fun launchSimulatorSubprocess(cliArgs: List<String>): Int {
-      val java = ProcessHandle.current().info().command().orElse("java")
+      val java = resolveJavaExecutable()
       val jvmArgs = ManagementFactory.getRuntimeMXBean().inputArguments
       val command =
         listOf(java) +
