@@ -127,9 +127,11 @@ public final class DataExtractors {
     JSONArray payloads = new JSONArray();
     if (recorded != null) {
       out.put("recording", true);
+      // Only the roots this command reads (its display's, shown): another display's recording
+      // is neither read nor reset.
       for (Recording r : recorded) {
         View host = r.host.get();
-        if (host != null && host.isAttachedToWindow()) payloads.put(read(r.recording, host, reset));
+        if (host != null && seen.contains(host)) payloads.put(read(r.recording, host, reset));
       }
     } else {
       for (View host : hosts) payloads.put(run(extractor, host));
