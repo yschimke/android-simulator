@@ -906,14 +906,50 @@ public object AppSimulatorLauncher {
       // Set when the session closes: a lazy start still converting then takes no hold and starts no
       // JVM, since close() has already released what the session held.
       val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+      // A launch of one app on one device may start its app's first process on a pooled JVM
+      // ([AppSimulatorPool]); an app's other processes start as any launch's, when called. It is
+      // taken now, since the session's shared files go in its jail's share.
+      // A jail's JVM sees itself as pid 2, as every other jail's does: each of the session's is
+      // told
+      // one of its own, which its device's other apps and processes know it by.
+      val jailPids = java.util.concurrent.atomic.AtomicInteger(JAIL_FIRST_PID)
+      val pooledIndex: Int? =
+        firsts.singleOrNull()?.takeIf { i ->
+          pool != null &&
+            launch.apks.size == 1 &&
+            apps0.size == 1 &&
+            launch.plugins.isEmpty() &&
+            bundle[i].first !in launch.deferred &&
+            launch.properties.keys.none(::fixedWhenPooled)
+        }
+      val pooledJvm =
+        java.util.concurrent.atomic.AtomicReference(
+          pooledIndex?.let { i ->
+            val (device, apk) = bundle[i]
+            val natives = hostNatives(host, apk, launch.sdkOf(device))
+            if (natives.dirs.all { dir -> nativeRoots(host).any { dir.startsWith(it) } }) {
+              pool!!.take(poolKey(launch, device), host.sandbox)
+            } else null
+          },
+        )
+      // Never bound (the session failed first): it ends with the session.
+      held += Closeable {
+        pooledJvm.getAndSet(null)?.let { jvm ->
+          runCatching { jvm.process.destroyForcibly() }
+          jvm.jail?.let { runCatching { it.close() } }
+        }
+      }
       // Sandboxed, what a session's JVMs share lives in a directory of its own under the sandbox's:
       // the hubs' Unix sockets (a jail has a loopback of its own, not this host's) and each
       // device's /sdcard. Deleted with the session, without following links an app left there.
+      // On a pooled JVM, that directory is its jail's share, made writable to it before its app was
+      // known.
       val shared =
         host.sandbox?.let { sandbox ->
-          sandbox.workDir.absoluteFile
-            .also(File::mkdirs)
-            .let { java.nio.file.Files.createTempDirectory(it.toPath(), "s-").toFile() }
+          (pooledJvm.get()?.jail?.adoptShare()
+              ?: sandbox.workDir.absoluteFile.also(File::mkdirs).let {
+                java.nio.file.Files.createTempDirectory(it.toPath(), "s-").toFile()
+              })
             .also { dir -> held += Closeable { SandboxFiles.deleteTree(dir) } }
         }
       fun sharedDir(name: String): File =
@@ -975,16 +1011,6 @@ public object AppSimulatorLauncher {
       // Only a device's own app restores the data handed over, never an install beside it.
       fun restoreOf(device: AppSimulatorDevice, apk: File): File? =
         launch.restoreData[device]?.takeIf { launch.apks[device] == apk }
-      // A pooled JVM serves a launch of one app, whose JVM shares nothing with another's.
-      val poolable =
-        pool != null &&
-          bundle.size == 1 &&
-          faces.isEmpty() &&
-          launch.plugins.isEmpty() &&
-          dataLayer == null &&
-          buses.isEmpty() &&
-          processData.isEmpty() &&
-          launch.properties.keys.none(::fixedWhenPooled)
       fun launchApp(i: Int): DeviceProcess {
         val (device, apk) = bundle[i]
         val launchNow = launch.copy(setups = setups.toMap())
@@ -1014,11 +1040,15 @@ public object AppSimulatorLauncher {
             } ?: emptyMap()) +
             (faces[device to apk]?.let { face -> watchFaceProperties(face, packageOf(face)) }
               ?: emptyMap()) +
-            (restoreOf(device, apk)?.let { mapOf(RESTORE_DATA_PROPERTY to it.path) } ?: emptyMap())
+            (restoreOf(device, apk)?.let { mapOf(RESTORE_DATA_PROPERTY to it.path) }
+              ?: emptyMap()) +
+            (if (host.sandbox == null) emptyMap()
+            else mapOf(PROPERTY_PID to "${jailPids.getAndIncrement()}"))
         val classes = conversion(i).classesJar
         val natives = hostNatives(host, apk, launchNow.sdkOf(device))
-        if (poolable && natives.dirs.all { dir -> nativeRoots(host).any { dir.startsWith(it) } }) {
-          pool!!.take(poolKey(launchNow, device), host.sandbox)?.let { jvm ->
+        // Only the first start of the pooled app: a restart is a JVM of its own.
+        if (i == pooledIndex) {
+          pooledJvm.getAndSet(null)?.let { jvm ->
             return bindPooled(
               jvm,
               app = apps[i],
@@ -1030,6 +1060,7 @@ public object AppSimulatorLauncher {
               robolectricProperties = robolectric,
               deviceProperties = natives.properties + deviceProperties,
               restore = restoreOf(device, apk),
+              face = faces[device to apk],
               libraryPath = libraryPath(natives),
               network = host.sandbox?.network,
             )
@@ -1178,6 +1209,12 @@ public object AppSimulatorLauncher {
     } else {
       emptyMap()
     }
+
+  /** A jailed JVM's pid as its device sees it (the simulator's `AppProcesses.PID_PROPERTY`). */
+  internal const val PROPERTY_PID: String = "composeai.simulator.pid"
+
+  /** The first pid a session's jailed JVMs are given: clear of a jail's own few. */
+  internal const val JAIL_FIRST_PID: Int = 1000
 
   /** `composeai.simulator.autoSurfaces`: `false` adds none of a Wear app's widgets or sources. */
   internal const val PROPERTY_AUTO_SURFACES: String = "composeai.simulator.autoSurfaces"
@@ -1359,6 +1396,7 @@ public object AppSimulatorLauncher {
     robolectricProperties: Map<String, String>,
     deviceProperties: Map<String, String>,
     restore: File?,
+    face: File?,
     libraryPath: List<String>,
     network: AppSimulatorNetwork?,
   ): DeviceProcess {
@@ -1366,6 +1404,8 @@ public object AppSimulatorLauncher {
     try {
       val slot = jail?.slot
       val apkIn = slot?.let { SlotFiles.link(apk, File(it, "app.apk")) } ?: apk
+      // A Watch Face Format face the runtime installs and draws, from the slot.
+      val faceIn = face?.let { f -> slot?.let { SlotFiles.link(f, File(it, "face.apk")) } ?: f }
       val classesIn = slot?.let { SlotFiles.link(classes, File(it, "classes.jar")) } ?: classes
       val restoreIn = restore?.let { dir ->
         slot?.let { SlotFiles.linkTree(dir, File(it, "restore")) } ?: dir
@@ -1380,6 +1420,7 @@ public object AppSimulatorLauncher {
           hubAddress = null,
           robolectricProperties,
           deviceProperties +
+            (faceIn?.let { mapOf(SimulatorJvm.PROPERTY_WFF_APKS to it.path) } ?: emptyMap()) +
             (restoreIn?.let { mapOf(RESTORE_DATA_PROPERTY to it.path) } ?: emptyMap()) +
             jail?.properties.orEmpty() +
             (mavenDir?.let { mapOf(MAVEN_REPO_PROPERTY to mavenRepository(it).path) }
