@@ -4441,9 +4441,14 @@ identical to the cold launch's:
 | Network sample | 5.0 s | 2.8 s |
 | Watch system UI sample | 5.3 s | 2.5 s |
 
-Preparing a pooled JVM takes about 2.1 s, and a waiting one holds about 250 MB. The CLI and the
-service do not keep a pool yet. A launch that names no `--sdk` runs the default level, API 37, so a
-pool of the default level's JVMs serves most launches.
+Preparing a pooled JVM takes about 2.1 s, and a waiting one holds about 250 MB. A launch that
+names no `--sdk` runs the default level, API 37, so a pool of the default level's JVMs serves most
+launches. `simulator-launch`'s `AppSimulatorPool` keeps them, by device, level, WebView mode and
+heap, and `AppSimulatorLauncher.start(launch, host, pool)` starts a launch of one app on one when it
+has one; the service keeps one phone's and one watch's (`SIM_POOL`, in
+[SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md)). Jailed, a pooled JVM's jail has a slot directory it
+may only read, bound before its app is known, where the app's files are hard-linked at the bind;
+its network is set up then. The CLI does not keep a pool yet.
 
 Why a new JVM rather than a new class loader in this one: Robolectric's sandbox and the framework's
 classes belong to a class loader, so a fresh sandbox costs almost what a fresh JVM does. Starting the

@@ -93,6 +93,13 @@ data class SimulatorServiceConfig(
    * load.
    */
   val hostNativesDir: File? = null,
+  /**
+   * `SIM_POOL`: simulator JVMs kept prepared before their app is known, by device id (`phone`,
+   * `phone:2,watch:1`), or `none`; one phone and one watch by default. A session of one app on one
+   * of those devices starts on one, in about half the time; each waiting JVM holds about 250 MB,
+   * outside [memoryBudgetMb].
+   */
+  val pool: Map<String, Int> = DEFAULT_POOL,
 ) {
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
@@ -104,6 +111,35 @@ data class SimulatorServiceConfig(
     const val MIN_ADMIN_TOKEN_CHARS = 32
     const val DEFAULT_RELEASE_REFRESH_MINUTES = 30L
     const val DEFAULT_STARTUP_SHOT_FILL_MINUTES = 30L
+
+    /**
+     * One phone and one watch JVM prepared: what most sessions run. Other devices are prepared only
+     * when `SIM_POOL` names them.
+     */
+    val DEFAULT_POOL: Map<String, Int> = mapOf("phone" to 1, "watch" to 1)
+
+    /** The devices `SIM_POOL` may name. */
+    val POOL_DEVICES: Set<String> = setOf("phone", "watch", "tv", "car", "xr", "glimmer", "quest")
+
+    /** `SIM_POOL`'s value: `none`, or `device[:n]` entries, comma-separated. */
+    internal fun pool(raw: String?): Map<String, Int> {
+      if (raw == null) return DEFAULT_POOL
+      if (raw == "none") return emptyMap()
+      return raw
+        .split(',')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .associate { entry ->
+          val device = entry.substringBefore(':')
+          require(device in POOL_DEVICES) {
+            "SIM_POOL names devices (${POOL_DEVICES.joinToString()}), not $device"
+          }
+          val n = if (':' in entry) entry.substringAfter(':').toIntOrNull() else 1
+          require(n != null && n in 0..8) { "SIM_POOL's count for $device is 0..8, not $entry" }
+          device to n
+        }
+        .filterValues { it > 0 }
+    }
 
     /** What `sim-run` must never be given: every secret the web service holds. */
     val RUNNER_FORBIDDEN: List<String> =
@@ -299,6 +335,7 @@ data class SimulatorServiceConfig(
           int("SIM_STARTUP_SHOT_FILL_MINUTES", 0..7 * 24 * 60)?.toLong()
             ?: DEFAULT_STARTUP_SHOT_FILL_MINUTES,
         defaultLocation = value("SIM_LOCATION"),
+        pool = pool(value("SIM_POOL")),
       )
     }
 
