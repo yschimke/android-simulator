@@ -4451,11 +4451,20 @@ identical to the cold launch's:
 Preparing a pooled JVM takes about 2.1 s, and a waiting one holds about 250 MB. A launch that
 names no `--sdk` runs the default level, API 37, so a pool of the default level's JVMs serves most
 launches. `simulator-launch`'s `AppSimulatorPool` keeps them, by device, level, WebView mode and
-heap, and `AppSimulatorLauncher.start(launch, host, pool)` starts a launch of one app on one when it
-has one; the service keeps one phone's and one watch's (`SIM_POOL`, in
-[SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md)). Jailed, a pooled JVM's jail has a slot directory it
-may only read, bound before its app is known, where the app's files are hard-linked at the bind;
-its network is set up then. The CLI does not keep a pool yet.
+heap, and `AppSimulatorLauncher.start(launch, host, pool)` starts a launch of one app on one device
+on one when it has one; the service keeps one phone's and one watch's (`SIM_POOL`, in
+[SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md)). A Watch Face Format face counts as one app: the DWF
+runtime is bound, and the face installed beside it. An app of several processes binds its default
+process; its others start as any launch's, when something calls into them. A paired phone and
+watch, a launch with plugins, and a launch of several apps start cold.
+
+Jailed, a pooled JVM's jail has a slot directory it may only read, bound before its app is known,
+where the app's files (and a face) are hard-linked at the bind, and a share it may write, which the
+session takes for what its JVMs share: its device's bus socket, its `/sdcard`, an app's data
+directory across its processes. Its network is set up at the bind. A jail is a pid namespace of
+its own, so every jailed JVM is pid 2 there: the launcher gives each of a session's another
+(`composeai.simulator.pid`, from 1000), which `Process.myPid()` and the device's bus report. The
+CLI does not keep a pool yet.
 
 Why a new JVM rather than a new class loader in this one: Robolectric's sandbox and the framework's
 classes belong to a class loader, so a fresh sandbox costs almost what a fresh JVM does. Starting the

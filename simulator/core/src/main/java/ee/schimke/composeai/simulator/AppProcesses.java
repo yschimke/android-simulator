@@ -56,6 +56,17 @@ public final class AppProcesses {
   /** The data directory the app's processes share. */
   static final String DATA_PROPERTY = "composeai.simulator.process.data";
 
+  /**
+   * This JVM's pid as its device sees it, where the launcher names one: a jailed JVM is in a pid
+   * namespace of its own, so every jail's JVM is pid 2, and the processes of one app would share it.
+   */
+  static final String PID_PROPERTY = "composeai.simulator.pid";
+
+  /** [PID_PROPERTY], else the JVM's own pid. */
+  static int ownPid() {
+    return Integer.getInteger(PID_PROPERTY, (int) ProcessHandle.current().pid());
+  }
+
   private static volatile String packageName;
   private static volatile Application app;
 
@@ -156,9 +167,9 @@ public final class AppProcesses {
   public static void install(Application app) {
     AppProcesses.app = app;
     packageName = app.getPackageName();
-    // The JVM's own pid, where Robolectric's is 0 for all: each app and process on a device has
+    // The JVM's pid ([ownPid]), where Robolectric's is 0 for all: each app and process on a device has
     // one, and the others see it as Binder.getCallingPid() of its calls (each bus frame's pid).
-    if (multi() || DeviceBus.enabled()) ShadowProcess.setPid((int) ProcessHandle.current().pid());
+    if (multi() || DeviceBus.enabled()) ShadowProcess.setPid(ownPid());
     if (!multi()) return;
     String name = current();
     ShadowProcess.setProcessName(name);

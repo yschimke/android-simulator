@@ -203,7 +203,7 @@ public final class DeviceBus {
   static final String LIFE = Long.toHexString(new java.security.SecureRandom().nextLong());
 
   /** This JVM's pid, which each request carries: its {@code Binder.getCallingPid()} elsewhere. */
-  private static final int PID = (int) ProcessHandle.current().pid();
+  private static final int PID = AppProcesses.ownPid();
 
   /** The pids of the apps and processes heard from, by address. */
   private static final Map<String, Integer> pids = new ConcurrentHashMap<>();

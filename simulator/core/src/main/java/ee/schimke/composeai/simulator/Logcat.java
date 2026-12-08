@@ -166,7 +166,7 @@ final class Logcat {
    * the simulator JVM's own is the app's process here.
    */
   private static final int PID =
-      Process.myPid() != 0 ? Process.myPid() : (int) ProcessHandle.current().pid();
+      Process.myPid() != 0 ? Process.myPid() : AppProcesses.ownPid();
 
   static String format(ShadowLog.LogItem item) {
     int pid = PID;

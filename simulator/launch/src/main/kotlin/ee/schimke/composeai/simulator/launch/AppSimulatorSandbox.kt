@@ -189,6 +189,28 @@ public class AppSimulatorSandbox(
       if (!pooled) null
       else Files.createTempDirectory(owner.workDir.absoluteFile.toPath(), "slot-").toFile()
 
+    /**
+     * A pooled jail's writable share, beside [dir]: what a session's JVMs share (its device's bus
+     * socket, `/sdcard`, an app's data directory across its processes) once the session that takes
+     * this jail [adoptShare]s it. Bound in before the app is known, as an empty directory.
+     */
+    private val share: File? =
+      if (!pooled) null
+      else Files.createTempDirectory(owner.workDir.absoluteFile.toPath(), "s-").toFile()
+
+    @Volatile private var shareAdopted = false
+
+    /**
+     * [share], now its session's: deleted with the session rather than this jail, since a JVM of
+     * the session that restarts later gets a jail of its own and still writes there.
+     */
+    fun adoptShare(): File {
+      val dir = checkNotNull(share) { "only a pooled jail has a share" }
+      check(!shareAdopted) { "the share is adopted once" }
+      shareAdopted = true
+      return dir
+    }
+
     @Volatile private var proxy: SandboxProxy? = if (pooled) null else startProxy(owner.network)
 
     private fun startProxy(network: AppSimulatorNetwork): SandboxProxy? =
@@ -252,7 +274,7 @@ public class AppSimulatorSandbox(
         command,
         SandboxPolicy(
           read = owner.read + reads + setOfNotNull(slot),
-          write = setOf(dir) + extraWrite,
+          write = setOfNotNull(dir, share) + extraWrite,
           network = SandboxPolicy.Network.NONE,
           home = home,
           environment = owner.environment,
@@ -267,6 +289,7 @@ public class AppSimulatorSandbox(
       runCatching { SandboxFiles.deleteTree(dir) }
       // Links to the host's files: deleted, never the files they link.
       slot?.let { runCatching { SandboxFiles.deleteTree(it) } }
+      if (!shareAdopted) share?.let { runCatching { SandboxFiles.deleteTree(it) } }
     }
   }
 

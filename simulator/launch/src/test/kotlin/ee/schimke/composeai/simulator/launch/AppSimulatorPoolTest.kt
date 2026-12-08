@@ -3,6 +3,10 @@ package ee.schimke.composeai.simulator.launch
 import ee.schimke.composeai.simulator.launch.sandbox.Bubblewrap
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
 import java.io.File
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.ByteBuffer
+import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
@@ -168,6 +172,63 @@ class AppSimulatorPoolTest {
   }
 
   /**
+   * A pooled jail's share: what a session makes there once it adopts it, after the JVM started (its
+   * device's bus socket, its `/sdcard`), the jailed JVM connects to and writes. Adopted, it
+   * outlives the jail, for the session's later JVMs; never adopted, it goes with the jail.
+   */
+  @Test
+  fun `a pooled jail's share is the session's, made after its JVM started`() {
+    assumeTrue("needs bubblewrap", Bubblewrap.probe() == null)
+    val source = tmp.newFolder("app").resolve("Share.java")
+    source.writeText(SHARE_USER)
+    val java = File(System.getProperty("java.home"), "bin/java").absolutePath
+    val sandbox = AppSimulatorSandbox(Bubblewrap(), tmp.newFolder("work"))
+    val unadopted = sandbox.pooledSimulator().use { sandbox.workDir.listFiles()!!.toSet() }
+    assertTrue(
+      sandbox.workDir.listFiles()!!.none { it in unadopted },
+      "a share never adopted goes with its jail",
+    )
+    lateinit var share: File
+    sandbox.pooledSimulator().use { jail ->
+      val process =
+        ProcessBuilder(
+            jail.wrap(
+              listOf(java, source.absolutePath),
+              reads = setOfNotNull(SandboxPolicy.jdkOf(File(java)), source),
+            ),
+          )
+          .redirectErrorStream(true)
+          .start()
+      share = jail.adoptShare()
+      val socket = File(share, "bus.sock")
+      val server =
+        ServerSocketChannel.open(StandardProtocolFamily.UNIX).apply {
+          bind(UnixDomainSocketAddress.of(socket.toPath()))
+        }
+      val sdcard = File(share, "sdcard").apply { mkdirs() }
+      process.outputStream.bufferedWriter().apply {
+        write(socket.path)
+        newLine()
+        write(sdcard.path)
+        newLine()
+        flush()
+      }
+      val heard = server.use { listening ->
+        listening.accept().use { client ->
+          val buffer = ByteBuffer.allocate(16)
+          while (client.read(buffer) >= 0) Unit
+          String(buffer.array(), 0, buffer.position())
+        }
+      }
+      val text = process.inputStream.bufferedReader().readText()
+      assertTrue(process.waitFor(2, TimeUnit.MINUTES))
+      assertEquals("hello", heard, text)
+      assertEquals("written", File(sdcard, "file").readText(), text)
+    }
+    assertTrue(File(share, "sdcard/file").isFile, "an adopted share outlives its jail")
+  }
+
+  /**
    * A launch served by a pooled JVM, jailed when bubblewrap runs here: as quick as the pool makes
    * it, and the same app as a launch of its own. Off unless `APP_SIMULATOR_E2E_DIR` holds
    * `phone.apk` (see [AppSimulatorLauncherTest]); writes `pool-results.json` and the two
@@ -236,6 +297,161 @@ class AppSimulatorPoolTest {
       .writeText(JsonObject(results.mapValues { JsonPrimitive(it.value) }).toString())
   }
 
+  /**
+   * An app of two processes on a pooled JVM: its default process binds to the pooled JVM, and
+   * `:remote` starts as any launch's when the default process calls into it. Off unless
+   * `APP_SIMULATOR_E2E_DIR` holds `multiprocess.apk` (`samples/multiprocess`).
+   */
+  @Test
+  fun `a pooled JVM runs the default process of an app of several`() {
+    val apk = e2eApk("multiprocess.apk")
+    val launch = AppSimulatorLaunch(mapOf(AppSimulatorDevice.PHONE to apk), network = "offline")
+    // Unjailed: in a jail, the app's own startup calls between its processes (from
+    // Application.onCreate) fail with or without a pool. What a jail adds to a pooled JVM, its
+    // share, is the test below.
+    onPooledJvm(launch, AppSimulatorDevice.PHONE, listOf(apk), jailed = false) { session ->
+      val (main, remote) = session.apps
+      assertEquals("com.example.multi:remote", remote.process)
+      awaitTrue(
+        ":remote never started: ${session.stderrTail(AppSimulatorDevice.PHONE).takeLast(40).joinToString("\n")}",
+      ) {
+        session.isRunning(remote)
+      }
+      fun lines(): List<String> =
+        ((session.command(
+            main,
+            buildJsonObject {
+              put("cmd", "logcat")
+              put("op", "dump")
+              put("filters", buildJsonObject { put("Multi", "V") })
+              put("default", "S")
+            },
+          ) as JsonObject)["entries"]
+            as JsonArray)
+          .map { (it.jsonObject["message"] as JsonPrimitive).content }
+      session.command(
+        main,
+        buildJsonObject {
+          put("cmd", "permissions")
+          put("grant", JsonArray(listOf(JsonPrimitive("android.permission.READ_CONTACTS"))))
+        },
+      )
+      for (attempt in 1..3) {
+        session.command(
+          main,
+          buildJsonObject {
+            put("cmd", "tap")
+            put("text", "Run")
+          },
+        )
+        if (
+          runCatching { awaitTrue("Run never started", 10_000) { lines().isNotEmpty() } }.isSuccess
+        )
+          break
+      }
+      awaitTrue("the checks never finished: ${lines().takeLast(5)}") {
+        lines().any { it.startsWith("DONE remote ") }
+      }
+      val results = lines()
+      assertEquals(emptyList(), results.filter { it.startsWith("FAIL") }, "$results")
+      assertTrue(
+        session.pids(remote).isNotEmpty() && session.pids(main).none { it in session.pids(remote) },
+        "a JVM for each process",
+      )
+    }
+  }
+
+  /**
+   * A Watch Face Format face on a pooled watch JVM: the DWF runtime is the app, and the face,
+   * linked into the jail's slot at the bind, is installed beside it. Off unless
+   * `APP_SIMULATOR_E2E_DIR` holds `face.apk` (a WFF face) and `dwf-runtime.apk`.
+   */
+  @Test
+  fun `a pooled JVM runs a Watch Face Format face`() {
+    val face = e2eApk("face.apk")
+    val runtime = e2eApk("dwf-runtime.apk")
+    val launch = AppSimulatorLaunch(mapOf(AppSimulatorDevice.WATCH to face), dwfRuntime = runtime)
+    onPooledJvm(launch, AppSimulatorDevice.WATCH, listOf(runtime)) { session ->
+      // The runtime names the face it draws (its renderer's banner, in logcat).
+      val log =
+        session
+          .command(
+            AppSimulatorDevice.WATCH,
+            buildJsonObject {
+              put("cmd", "logcat")
+              put("op", "dump")
+            },
+          )
+          .toString()
+      val pkg = assertNotNull(ApkPackage.name(face))
+      assertTrue(pkg in log, "the runtime drew $pkg")
+      val shot = session.command(AppSimulatorDevice.WATCH, cmd("screenshot")) as JsonObject
+      File(face.parentFile, "pool-face.png")
+        .writeBytes(Base64.getDecoder().decode((shot["png"] as JsonPrimitive).content))
+    }
+  }
+
+  private fun e2eApk(name: String): File {
+    val e2e = System.getenv("APP_SIMULATOR_E2E_DIR")?.let(::File)
+    assumeTrue("APP_SIMULATOR_E2E_DIR has no $name", e2e != null && File(e2e!!, name).isFile)
+    return File(e2e, name)
+  }
+
+  /** [launch] started from a pool of one prepared JVM, jailed where bubblewrap runs; [check]ed. */
+  private fun onPooledJvm(
+    launch: AppSimulatorLaunch,
+    device: AppSimulatorDevice,
+    convert: List<File>,
+    jailed: Boolean = true,
+    check: (AppSimulatorSession) -> Unit,
+  ) {
+    val sandbox =
+      if (jailed && Bubblewrap.probe() == null) {
+        AppSimulatorSandbox(Bubblewrap(), tmp.newFolder("work"))
+      } else null
+    val host =
+      AppSimulatorHost(
+        processBuilder = { command ->
+          ProcessBuilder(command).also {
+            it.environment().clear()
+            it.environment()["PATH"] = "/usr/bin:/bin"
+          }
+        },
+        sandbox = sandbox,
+      )
+    convert.forEach { AppSimulatorLauncher.prepare(it, host) }
+    val key = AppSimulatorLauncher.poolKey(launch, device)
+    AppSimulatorPool(host, mapOf(key to 1)).start().use { pool ->
+      awaitTrue("the pool never prepared a JVM", 60_000) { pool.idle()[key] == 1 }
+      val events = CopyOnWriteArrayList<JsonObject>()
+      AppSimulatorLauncher.start(launch, host, pool) { _, event -> events += event }
+        .use { session ->
+          assertTrue(
+            session.awaitReady(180_000),
+            "never ready: ${session.stderrTail(device).takeLast(10)}",
+          )
+          // The first process's: an app's other process, started meanwhile, says ready too.
+          val first = session.apps.first().address
+          fun ready() = events.firstOrNull {
+            it["event"] == JsonPrimitive("ready") &&
+              (it["app"] ?: JsonPrimitive(first)) == JsonPrimitive(first)
+          }
+          awaitTrue("no ready event from $first", 10_000) { ready() != null }
+          val startup = ready()!!["startup"] as JsonObject
+          assertEquals(JsonPrimitive(true), startup["pooled"], "on the pooled JVM: $startup")
+          check(session)
+        }
+    }
+  }
+
+  private fun awaitTrue(message: String, timeoutMillis: Long = 60_000, condition: () -> Boolean) {
+    val until = System.currentTimeMillis() + timeoutMillis
+    while (!condition()) {
+      check(System.currentTimeMillis() < until) { message }
+      Thread.sleep(200)
+    }
+  }
+
   private fun cmd(name: String) = buildJsonObject { put("cmd", name) }
 
   private fun texts(session: AppSimulatorSession): List<String> {
@@ -253,6 +469,24 @@ class AppSimulatorPoolTest {
   }
 
   private companion object {
+    /** Reads a socket's path and a directory's from stdin, then says hello there and writes. */
+    const val SHARE_USER =
+      """
+      import java.nio.file.*;
+      public class Share {
+        public static void main(String[] a) throws Exception {
+          var in = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));
+          String socket = in.readLine();
+          String dir = in.readLine();
+          try (var c = java.nio.channels.SocketChannel.open(java.net.UnixDomainSocketAddress.of(socket))) {
+            c.write(java.nio.ByteBuffer.wrap("hello".getBytes()));
+          }
+          Files.writeString(Path.of(dir, "file"), "written");
+          System.out.println("done");
+        }
+      }
+      """
+
     /** Reads a path from stdin, then the file there, then tries to write it. */
     const val SLOT_READER =
       """
