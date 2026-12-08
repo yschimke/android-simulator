@@ -2520,13 +2520,14 @@
     const h = inspect.heat;
     const s = screens.get(inspect.device);
     if (inspect.mode !== 'heat' || !h || !s || !s.w || !$('sim-inspect-heat-show').checked) return;
-    const kx = s.screen.clientWidth / s.w, ky = s.screen.clientHeight / (s.h || s.w);
+    // In percent of the screen, so a resize (the window, the side panel) keeps them in place.
+    const px = 100 / s.w, py = 100 / (s.h || s.w);
     const frag = document.createDocumentFragment();
     h.nodes.filter((n) => n.bounds).slice().reverse().forEach((n) => {
       const [l, t, r, b] = n.bounds;
       const box = el('div', 'heat');
-      box.style.left = (l * kx) + 'px'; box.style.top = (t * ky) + 'px';
-      box.style.width = Math.max(1, (r - l) * kx) + 'px'; box.style.height = Math.max(1, (b - t) * ky) + 'px';
+      box.style.left = (l * px) + '%'; box.style.top = (t * py) + '%';
+      box.style.width = ((r - l) * px) + '%'; box.style.height = ((b - t) * py) + '%';
       box.style.background = heatColor(n.count, 0.45);
       frag.append(box);
     });
