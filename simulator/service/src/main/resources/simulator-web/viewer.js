@@ -2301,7 +2301,8 @@
   // ---- the side panel ----------------------------------------------------------------------------
   const SIDE_KEY = 'sim-side-closed';
   let sideTab = 'controls';
-  let sideClosed = (() => { try { return localStorage.getItem(SIDE_KEY) === '1'; } catch (_) { return false; } })();
+  // Closed until the person opens it (the Tools button, Alt+B or a command); then it is remembered.
+  let sideClosed = (() => { try { return localStorage.getItem(SIDE_KEY) !== '0'; } catch (_) { return true; } })();
   const TABS = ['controls', 'logcat', 'inspect', 'app', 'events'];
   const tabButton = (name) => $('sim-tab-' + name);
   const visibleTabs = () => TABS.filter((t) => tabButton(t) && !tabButton(t).hidden);
@@ -2311,8 +2312,10 @@
     side.hidden = !on;
     $('sim-workspace').classList.toggle('with-side', on);
     if (!reopen) {
-      reopen = el('button', 'reopen-side', 'Tools'); reopen.type = 'button'; reopen.title = 'Show the tools panel (' + keyLabel('Alt+KeyB') + ')';
-      reopen.onclick = () => setSideClosed(false); document.body.appendChild(reopen);
+      // Opened from the status bar, out of the way: the panel is for when it is wanted.
+      reopen = $('sim-status-tools'); reopen.title = 'Show the tools panel: controls, Logcat, Inspect, App';
+      reopen.querySelector('kbd').textContent = keyLabel('Alt+KeyB');
+      reopen.onclick = () => setSideClosed(false);
     }
     reopen.hidden = on || !session || !visibleTabs().length;
     if (on && sideTab === 'logcat') logcatStart(); else if (!on) logcatStop();

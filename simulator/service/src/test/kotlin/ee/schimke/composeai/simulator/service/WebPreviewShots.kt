@@ -240,7 +240,7 @@ class WebPreviewShots {
     ready(SimulatorDevice.PHONE)
     await(".device.live.phone")
     page.waitForTimeout(500.0)
-    shot("viewer-live", "Viewer: the phone running")
+    shot("viewer-live", "Viewer: the phone running, the tools panel closed until it is opened")
 
     page.selectOption("#sim-add select.add", "watch-small")
     await(".device.pending.watch .status:has-text(\"Booting the watch\")")
@@ -271,6 +271,9 @@ class WebPreviewShots {
     await(".device.pending.phone button.go")
     page.click(".device.pending.phone button.go")
     await(".device.live.phone")
+    // The tools panel starts closed; the status bar's Tools opens it.
+    assertTrue(page.isHidden("#sim-side"), "the tools panel is open before it was asked for")
+    page.click("#sim-status-tools")
     await("#sim-controls details.active canvas.rc")
     page.waitForTimeout(800.0)
     shot("viewer-controls", "Viewer: the control panel the app uses, the others in a menu")
