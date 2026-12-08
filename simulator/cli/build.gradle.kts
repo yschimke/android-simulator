@@ -55,6 +55,15 @@ val simulatorDex2jar =
     isCanBeConsumed = false
   }
 
+// compose-preview-daemon's data extractors, as `lib-extractors/`: the `data` command loads them in
+// a class loader over the app's (DataExtractors), never on the simulator's classpath. Compose is
+// theirs to take from the app, so it is not among their dependencies.
+val simulatorExtractors =
+  configurations.create("simulatorExtractors") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+  }
+
 // The desktop's 3D device view renderer and Filament's Java classes, as `lib-filament/`: loaded in
 // a class loader of their own (FilamentDeviceView), never on the CLI's classpath. Kotlin's
 // standard library and the bodies come from the CLI's own `lib/`.
@@ -119,6 +128,11 @@ dependencies {
     isTransitive = false
   }
   add("simulatorDex2jar", libs.dex2jar.tools)
+  providers
+    .gradleProperty("composeai.extractorsVersion")
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+    ?.let { add("simulatorExtractors", "ee.schimke.composeai:data-layoutinspector-extractor:$it") }
   add("filamentSidecar", project(":simulator-device-filament"))
   // What `:simulator-host` and the modules it wires compile against but leave to the runtime.
   add("simulatorRobolectric", libs.robolectric)
@@ -394,6 +408,7 @@ distributions {
       into("lib-simulator") { from(simulatorSidecar) }
       into("lib-robolectric") { from(stageRobolectric) }
       into("lib-dex2jar") { from(simulatorDex2jar) }
+      into("lib-extractors") { from(simulatorExtractors) }
       into("lib-filament") { from(filamentSidecar) }
       if (includeSystemApps) into("lib-apps") { from(stageSystemApps) }
       if (includeBionic) into("lib-bionic") { from(stageBionic) }
@@ -537,6 +552,7 @@ abstract class PackageInstallerTask : DefaultTask() {
               "lib-simulator",
               "lib-robolectric",
               "lib-dex2jar",
+              "lib-extractors",
               "lib-filament",
               "lib-apps",
               "lib-bionic",

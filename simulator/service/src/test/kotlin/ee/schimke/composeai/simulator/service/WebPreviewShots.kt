@@ -344,6 +344,23 @@ class WebPreviewShots {
     page.click("#sim-inspect-lib")
     runtime.answers.remove("composition")
 
+    // Inspect's Layout: the daemon's layout inspector, each layout's size, modifiers and tokens.
+    runtime.answers["data"] = Json.parseToJsonElement(LAYOUT)
+    page.click("#sim-inspect-layout-mode")
+    await("#sim-inspect-tree .row:has-text(\"Card\") .chip")
+    page.click("#sim-inspect-tree .row:has-text(\"Card\")")
+    await(".device.live.phone .screen .hl.sel")
+    shot("viewer-inspect-layout", "Viewer: Inspect's Layout, a card's size, modifiers and tokens")
+    // A distribution without the extractors says so, rather than that the screen is empty.
+    runtime.answers["data"] =
+      Json.parseToJsonElement(
+        """{"kinds":[],"reason":"no extractor jars (lib-extractors/, or -Dcomposeai.cli.libExtractorsDir)"}""",
+      )
+    page.click("#sim-inspect-refresh")
+    await("#sim-inspect-tree .empty:has-text(\"extractors\")")
+    shot("viewer-inspect-layout-unavailable", "Viewer: Inspect's Layout without the extractor jars")
+    runtime.answers.remove("data")
+
     // Inspect's Theme: the Material theme on screen (colours, type, shapes) and the fonts in use.
     runtime.answers["theme"] = Json.parseToJsonElement(THEME)
     page.click("#sim-inspect-theme-mode")
@@ -733,6 +750,34 @@ class WebPreviewShots {
                   {"name":"TaskRow","package":"com.example.demo","file":"TaskList.kt","line":41,"bounds":[27,457,513,547],"count":4,"children":[
                     {"name":"TaskCard","package":"com.example.demo","file":"TaskCard.kt","line":17,"bounds":[27,457,513,547],"count":9}]}]}]},
               {"name":"AddTaskButton","package":"com.example.demo","file":"TasksScreen.kt","line":77,"bounds":[421,826,507,912],"count":1}]}]}]}]}]}
+      """
+
+    /**
+     * A `data` answer for `layout/inspector`: the layouts of [COMPOSITION]'s screen, as
+     * compose-preview-daemon's extractor reads them, with the tokens their modifiers resolve to.
+     */
+    const val LAYOUT =
+      """
+      {"kind":"layout/inspector","schemaVersion":19,"roots":[{"name":"AndroidComposeView","bounds":[0,0,540,960],"payload":{"root":
+        {"nodeId":"1","component":"RootMeasurePolicy","bounds":{"left":0,"top":0,"right":540,"bottom":960},"size":{"width":540,"height":960},"children":[
+        {"nodeId":"2","component":"BoxMeasurePolicy","displayName":"Scaffold","bounds":{"left":0,"top":0,"right":540,"bottom":960},"size":{"width":540,"height":960},
+          "modifiers":[{"name":"BackgroundElement"}],"tokens":{"backgroundColor":"#FFFEF7FF","paintBox":{"left":0,"top":0,"right":540,"bottom":960}},"children":[
+          {"nodeId":"3","component":"RowMeasurePolicy","displayName":"TopBar","bounds":{"left":0,"top":0,"right":540,"bottom":107},"size":{"width":540,"height":107},
+            "modifiers":[{"name":"FillElement"},{"name":"PaddingElement"}],"tokens":{"padding":{"start":"18.0dp","top":"24.0dp","end":"18.0dp","bottom":"0.0dp"}},"children":[
+            {"nodeId":"4","component":"EmptyMeasurePolicy","displayName":"Text","bounds":{"left":27,"top":40,"right":140,"bottom":80},"size":{"width":113,"height":40}}]},
+          {"nodeId":"5","component":"LazyLayoutMeasurePolicy","displayName":"LazyColumn","bounds":{"left":27,"top":133,"right":513,"bottom":640},"size":{"width":486,"height":507},
+            "modifiers":[{"name":"PaddingElement"}],"tokens":{"gap":"12.0dp","clipsContent":true},"children":[
+            {"nodeId":"6","component":"ColumnMeasurePolicy","displayName":"Card","bounds":{"left":27,"top":133,"right":513,"bottom":223},"size":{"width":486,"height":90},
+              "modifiers":[{"name":"ShadowGraphicsLayerElement"},{"name":"BackgroundElement"},{"name":"PaddingElement"}],
+              "tokens":{"backgroundColor":"#FFF3EDF7","cornerRadius":"12.0dp","shape":"rounded","padding":{"start":"16.0dp","top":"12.0dp","end":"16.0dp","bottom":"12.0dp"},"clipsContent":true},"children":[
+              {"nodeId":"7","component":"EmptyMeasurePolicy","displayName":"Text","bounds":{"left":51,"top":151,"right":250,"bottom":181},"size":{"width":199,"height":30}}]},
+            {"nodeId":"8","component":"ColumnMeasurePolicy","displayName":"Card","bounds":{"left":27,"top":241,"right":513,"bottom":331},"size":{"width":486,"height":90},
+              "tokens":{"backgroundColor":"#FFF3EDF7","cornerRadius":"12.0dp","shape":"rounded"},"children":[
+              {"nodeId":"9","component":"EmptyMeasurePolicy","displayName":"Text","bounds":{"left":51,"top":259,"right":230,"bottom":289},"size":{"width":179,"height":30}}]},
+            {"nodeId":"10","component":"ColumnMeasurePolicy","displayName":"Card","bounds":{"left":27,"top":349,"right":513,"bottom":439},"size":{"width":486,"height":90},
+              "tokens":{"backgroundColor":"#FFF3EDF7","cornerRadius":"12.0dp","shape":"rounded"}}]},
+          {"nodeId":"11","component":"BoxMeasurePolicy","displayName":"FloatingActionButton","bounds":{"left":421,"top":826,"right":507,"bottom":912},"size":{"width":86,"height":86},
+            "tokens":{"backgroundColor":"#FFEADDFF","cornerRadius":"16.0dp","shape":"rounded"}}]}]}}}]}
       """
 
     /**

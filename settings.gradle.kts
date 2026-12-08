@@ -30,6 +30,11 @@ dependencyResolutionManagement {
       forRepository { maven("https://repo.gradle.org/gradle/libs-releases") }
       filter { includeModule("org.gradle", "gradle-tooling-api") }
     }
+    // A snapshot of compose-preview-daemon's extractors (`lib-extractors/`), published from its
+    // checkout with `publishToMavenLocal`, for trying one before it is released.
+    if (providers.gradleProperty("composeai.extractorsVersion").orNull?.endsWith("-SNAPSHOT") == true) {
+      mavenLocal { content { includeGroup("ee.schimke.composeai") } }
+    }
   }
 }
 

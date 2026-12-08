@@ -2357,10 +2357,11 @@
     tabButton('controls').hidden = !c.has('controls');
     tabButton('inspect').hidden = !c.has('hierarchy');
     // The Compose tree, where this tier may read it: else the view hierarchy alone.
-    $('sim-inspect-mode').hidden = !c.has('composition') && !c.has('theme');
+    $('sim-inspect-mode').hidden = !c.has('composition') && !c.has('data') && !c.has('theme');
     $('sim-inspect-compose').hidden = !c.has('composition');
+    $('sim-inspect-layout-mode').hidden = !c.has('data');
     $('sim-inspect-theme-mode').hidden = !c.has('theme');
-    if (!c.has(inspect.mode === 'compose' ? 'composition' : inspect.mode) && inspect.mode !== 'views') inspectMode('views');
+    if (inspect.mode !== 'views' && !c.has(INSPECT_COMMANDS[inspect.mode])) inspectMode('views');
     tabButton('app').hidden = !APP_COMMANDS.some((x) => c.has(x));
     fillDevices($('sim-inspect-device'), m); fillDevices($('sim-app-device'), m);
     inspect.device = $('sim-inspect-device').value;
@@ -2386,9 +2387,12 @@
   // ---- Inspect: the view hierarchy, its nodes drawn on the screen -------------------------------
   // Views: the windows' views and Compose semantics (`hierarchy`). Compose: the composables
   // (`composition`), each with the screen its layouts take and, while counting, its compositions.
+  // Layout: compose-preview-daemon's layout inspector (`data`, `layout/inspector`), each layout node
+  // with its size, its modifiers and the design tokens they resolve to.
   // Theme: the Material themes and fonts on screen (`theme`), their colours, type, shapes.
   const inspect = { device: null, windows: null, nodes: [], sel: null, picking: false, busy: false, again: null, mode: 'views', compose: null, lib: false, poll: 0, theme: null };
-  const INSPECT_EMPTY = { views: 'Refresh to read what is on screen, then hover a row to see it on the device.', compose: 'Refresh to read the composables on screen, then hover a row to see it on the device.', theme: 'Refresh to read the Material theme and the fonts on screen.' };
+  const INSPECT_COMMANDS = { views: 'hierarchy', compose: 'composition', layout: 'data', theme: 'theme' };
+  const INSPECT_EMPTY = { views: 'Refresh to read what is on screen, then hover a row to see it on the device.', compose: 'Refresh to read the composables on screen, then hover a row to see it on the device.', layout: 'Refresh to read the layouts on screen, then hover a row to see it on the device.', theme: 'Refresh to read the Material theme and the fonts on screen.' };
   function inspectReset() { inspect.windows = null; inspect.compose = null; inspect.theme = null; inspect.nodes = []; inspect.sel = null; inspectPicking(false); highlight(null); $('sim-inspect-node').hidden = true; $('sim-inspect-note').textContent = ''; $('sim-inspect-tree').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY[inspect.mode] + '</p>'; $('sim-inspect-theme').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY.theme + '</p>'; }
   function inspectPicking(on) {
     inspect.picking = on; $('sim-inspect-pick').checked = on;
@@ -2400,12 +2404,13 @@
     inspect.mode = mode;
     $('sim-inspect-views').setAttribute('aria-pressed', String(mode === 'views'));
     $('sim-inspect-compose').setAttribute('aria-pressed', String(mode === 'compose'));
+    $('sim-inspect-layout-mode').setAttribute('aria-pressed', String(mode === 'layout'));
     $('sim-inspect-theme-mode').setAttribute('aria-pressed', String(mode === 'theme'));
     $('sim-inspect-compose-bar').hidden = mode !== 'compose';
     $('sim-inspect-tree').hidden = mode === 'theme';
     $('sim-inspect-theme').hidden = mode !== 'theme';
     $('sim-inspect-pick').parentElement.hidden = mode === 'theme';
-    $('sim-inspect-tree').setAttribute('aria-label', mode === 'compose' ? 'Compose tree' : 'View hierarchy');
+    $('sim-inspect-tree').setAttribute('aria-label', { compose: 'Compose tree', layout: 'Layout tree' }[mode] || 'View hierarchy');
     inspectReset(); inspectRefresh();
   }
   // A path of names and sibling places, which picks the same node again after a refresh.
@@ -2419,13 +2424,15 @@
     const mode = inspect.mode;
     inspect.busy = true;
     let r;
-    try { r = await command({ compose: 'composition', theme: 'theme' }[mode] || 'hierarchy', args || {}, inspect.device); } finally { inspect.busy = false; }
+    const ask = mode === 'layout' ? Object.assign({ kind: 'layout/inspector' }, args || {}) : args || {};
+    try { r = await command(INSPECT_COMMANDS[mode], ask, inspect.device); } finally { inspect.busy = false; }
     if (inspect.again) { const next = inspect.again; inspect.again = null; inspectRefresh(next); if (mode !== inspect.mode || Object.keys(next).length) return; }
     if (mode !== inspect.mode) return;
     const tree = $(mode === 'theme' ? 'sim-inspect-theme' : 'sim-inspect-tree');
     if (!r || !r.ok || !r.result) { tree.innerHTML = ''; tree.appendChild(el('p', 'muted empty', 'Could not read the screen: ' + ((r && r.error) || 'no answer'))); return; }
     if (mode === 'theme') { inspect.theme = r.result; themeRender(); return; }
     if (mode === 'compose') { inspect.compose = r.result; inspectCountUi(); }
+    else if (mode === 'layout') inspect.windows = layoutRoots(r.result);
     else inspect.windows = Array.isArray(r.result.windows) ? r.result.windows : [];
     inspectRender();
   }
@@ -2441,12 +2448,37 @@
     const out = []; ((inspect.compose && inspect.compose.roots) || []).forEach((n) => keep(n, '', out));
     return out;
   }
+  // `layout/inspector`'s trees, one per Compose root, as rows: bounds on screen (the payload's are
+  // the root's own), named for the composable that wrote each layout.
+  function layoutRoots(result) {
+    const out = [];
+    // Why there is nothing to show (no extractors, or one that failed), shown in place of the tree.
+    inspect.problem = result.error ? 'The layout inspector could not load: ' + result.error
+      : result.reason ? 'Layout needs compose-preview-daemon\'s extractors, which this simulator does not have (' + result.reason + ').' : null;
+    (result.roots || []).forEach((root) => {
+      const [ox, oy] = root.bounds || [0, 0];
+      if (root.error && !root.payload) inspect.problem = 'A layout could not be read: ' + root.error;
+      // The root layout is the Compose view's own: named for it.
+      const node = (n, top) => {
+        const b = n.bounds || {};
+        return { name: n.displayName || (top ? root.name : n.component), component: n.component, source: n.source, size: n.size, tokens: n.tokens, modifiers: (n.modifiers || []).map((m) => m.name), bounds: [b.left + ox, b.top + oy, b.right + ox, b.bottom + oy], children: (n.children || []).map((c) => node(c, false)) };
+      };
+      if (root.payload && root.payload.root) out.push(node(root.payload.root, true));
+    });
+    return out;
+  }
+  // A token's value as it reads: a colour's hex, a size, else its JSON.
+  function tokenText(v) {
+    if (v == null || typeof v !== 'object') return String(v);
+    return Object.entries(v).map(([k, x]) => k + ' ' + (x != null && typeof x === 'object' ? JSON.stringify(x) : x)).join(' · ');
+  }
   function inspectRender() {
     const tree = $('sim-inspect-tree');
     const was = inspect.sel && inspect.sel._path;
     if (inspect.mode === 'views' && inspect.windows === null) return;
     if (inspect.mode === 'compose') inspect.windows = inspectShown();
     const compose = inspect.mode === 'compose';
+    const layout = inspect.mode === 'layout';
     const counting = compose && inspect.compose && inspect.compose.counting;
     inspect.nodes = []; inspect.sel = null;
     const frag = document.createDocumentFragment();
@@ -2459,6 +2491,11 @@
         row.append(el('span', 'cls', String(n.name || '?')));
         if (n.file) row.append(el('span', 'rid', n.file + (n.line ? ':' + n.line : '')));
         if (counting && n.count != null) { const c = el('span', 'cnt' + (n.count > 1 ? ' re' : ''), String(n.count)); c.title = n.count + (n.count === 1 ? ' composition' : ' compositions') + ' since counting began'; row.append(c); }
+      } else if (layout) {
+        row.append(el('span', 'cls', String(n.name || '?')));
+        if (n.size) row.append(el('span', 'rid', n.size.width + '×' + n.size.height));
+        const bg = n.tokens && n.tokens.backgroundColor;
+        if (bg) { const chip = el('span', 'chip'); chip.style.background = cssColor(bg); chip.title = 'background ' + bg; row.append(chip); }
       } else {
         row.append(el('span', 'cls', String(n.cls || '?').split('.').pop()));
         if (n.text) row.append(el('span', 'txt', '"' + String(n.text).slice(0, 40) + '"'));
@@ -2473,7 +2510,9 @@
     tree.replaceChildren(frag);
     tree.scrollTop = top;
     if (!inspect.nodes.length) {
-      tree.appendChild(el('p', 'muted empty', compose ? 'No composables are on screen.' : 'Nothing is on screen.'));
+      tree.appendChild(el('p', 'muted empty', compose ? 'No composables are on screen.' : layout ? inspect.problem || 'No Compose layouts are on screen.' : 'Nothing is on screen.'));
+    } else if (layout && inspect.problem) {
+      tree.prepend(el('p', 'muted note', inspect.problem));
     }
     if (again) selectNode(again, true); else { $('sim-inspect-node').hidden = true; highlight(null); }
   }
@@ -2605,6 +2644,12 @@
     if (inspect.mode === 'compose') {
       add('Composable', node.name); add('Package', node.package); add('Source', node.file ? node.file + (node.line ? ':' + node.line : '') : null);
       if (node.count != null && inspect.compose && inspect.compose.counting) add('Compositions', node.count + ' since counting began' + (node.count > 1 ? ' (' + (node.count - 1) + ' after the first)' : ''));
+    } else if (inspect.mode === 'layout') {
+      add('Composable', node.name); add('Layout', node.component !== node.name ? node.component : null); add('Source', node.source);
+      if (node.size) add('Size', node.size.width + '×' + node.size.height + ' px');
+      if (node.modifiers && node.modifiers.length) add('Modifiers', node.modifiers.join(', '));
+      // The box a node paints is its bounds, shown already.
+      Object.entries(node.tokens || {}).filter(([k]) => k !== 'paintBox').forEach(([k, v]) => add(roleWords(k).replace(/^./, (c) => c.toUpperCase()), tokenText(v)));
     } else {
       add('Class', node.cls); add('Text', node.text); add('Description', node.desc); add('Resource id', node.resourceId);
       add('Hint', node.hint); add('State', node.state);
@@ -2640,6 +2685,7 @@
   $('sim-inspect-device').onchange = (e) => { inspect.device = e.target.value; inspectReset(); inspectRefresh(); };
   $('sim-inspect-views').onclick = () => inspectMode('views');
   $('sim-inspect-compose').onclick = () => inspectMode('compose');
+  $('sim-inspect-layout-mode').onclick = () => inspectMode('layout');
   $('sim-inspect-theme-mode').onclick = () => inspectMode('theme');
   const themeBox = $('sim-inspect-theme');
   themeBox.addEventListener('mouseover', (e) => { const t = e.target.closest('[data-theme]'); highlight(t ? ((inspect.theme && inspect.theme.themes) || [])[+t.dataset.theme] : null, false); });

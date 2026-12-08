@@ -1064,6 +1064,12 @@ public final class Session {
         // The Material themes and fonts on screen, as compose/theme and fonts/used report them.
         return ComposeTheme.snapshot(
             Hierarchy.shownRoots(navigator.hiddenWindowTokens(), displays.target(c)), app);
+      case "data":
+        // compose-preview-daemon's data products (lib-extractors/), by kind, per Compose root.
+        return DataExtractors.command(
+            Hierarchy.shownRoots(navigator.hiddenWindowTokens(), displays.target(c)),
+            app.getClassLoader(),
+            c.has("kind") ? c.getString("kind") : null);
       case "nodeAt":
         {
           // The layout inspector's pick, for agents: the node drawn at a device pixel.

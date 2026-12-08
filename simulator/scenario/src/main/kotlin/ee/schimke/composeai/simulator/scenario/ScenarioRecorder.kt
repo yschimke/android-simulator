@@ -444,6 +444,7 @@ class ScenarioRecorder(
         "hierarchy",
         "composition",
         "theme",
+        "data",
         "nodeAt",
         "find",
         "screenshot",

@@ -182,6 +182,16 @@
           "display": {}
         }
       },
+      "data": {
+        "description": "compose-preview-daemon's data products, read off the screen by the daemon's own extractors (the jars in `lib-extractors/`, each a `DataExtractor` it finds by `ServiceLoader`, run in the app's classloader): without `kind`, `kinds`, each with its `schemaVersion`; with it, `roots`, one per Compose root on screen, each with its `name`, its `bounds` on screen and that kind's `payload` (as the daemon writes it, for example `layout/inspector`'s layout tree) or an `error`",
+        "x-arguments": "`kind`?, `display`?",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "display": {}
+        }
+      },
       "theme": {
         "description": "the Material themes and fonts on screen, in compose-preview-daemon's `compose/theme` and `fonts/used` shapes: `themes`, each a `MaterialTheme` the layouts on screen were composed under (the most used first), with its `system` (`material3`, `material`, `wear-material3`, `wear-material`), `resolvedTokens` (`colorScheme` role to `#AARRGGBB`, `typography` role to its style, `shapes` role to its description), `nodes` and `bounds`; and `fonts.fonts`, each family, weight and style the text on screen resolved, with `uses` and a few `samples`",
         "x-arguments": "`display`?",

@@ -138,6 +138,26 @@ class SimulatorLaunchTest {
   }
 
   @Test
+  fun `the extractor jars beside lib-simulator are named, so a sandbox reads them`() {
+    fun command(properties: Map<String, String>) =
+      SimulatorJvm.command(
+        java = File("/jdk/bin/java"),
+        classpath = listOf(File("/d/lib-simulator/simulator-host-1.jar")),
+        apk = File("/a.apk"),
+        classes = emptyList(),
+        robolectricJvmArgs = emptyList(),
+        properties = properties,
+      )
+    assertTrue("-Dcomposeai.cli.libExtractorsDir=/d/lib-extractors" in command(emptyMap()))
+    // One the caller names is the one passed.
+    val named = command(mapOf(SimulatorJvm.PROPERTY_EXTRACTORS_DIR to "/x"))
+    assertEquals(
+      listOf("-Dcomposeai.cli.libExtractorsDir=/x"),
+      named.filter { "libExtractorsDir" in it },
+    )
+  }
+
+  @Test
   fun `resolvePluginJars accepts jars and directories and rejects invalid paths`() {
     val dir = java.nio.file.Files.createTempDirectory("sim-plugins-resolve").toFile()
     try {

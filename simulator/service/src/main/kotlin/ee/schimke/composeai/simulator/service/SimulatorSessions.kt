@@ -2085,6 +2085,7 @@ class SimulatorSessions(
         "hierarchy",
         "composition",
         "theme",
+        "data",
         "nodeAt",
         "wait",
         "displayList",
