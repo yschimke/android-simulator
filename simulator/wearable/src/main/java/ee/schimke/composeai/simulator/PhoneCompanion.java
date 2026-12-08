@@ -18,9 +18,10 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowPackageManager;
 
 /**
- * The phone's Wear OS companion app, as a paired phone has it: the Pixel Watch app ({@code
- * com.google.android.apps.wear.companion}), installed with one launcher activity. {@code
- * NodeClient.getCompanionPackageForNode} names it on the phone, as it does for a Pixel Watch, and
+ * The phone's Wear OS companion app, as a paired phone has it ({@link WearCompanionApp}): by
+ * default the Pixel Watch app ({@code com.google.android.apps.wear.companion}), else Samsung's
+ * Galaxy Wearable or the Wear OS app, installed with one launcher activity. {@code
+ * NodeClient.getCompanionPackageForNode} names it on the phone, as it does for a real watch, and
  * Horologist's {@code PhoneDataLayerAppHelper} relies on both: {@code startCompanion} launches it
  * ({@code getLaunchIntentForPackage}, so without it every call answered {@code
  * NO_COMPANION_FOUND}, from the phone and from the watch alike), and {@code
@@ -32,27 +33,26 @@ import org.robolectric.shadows.ShadowPackageManager;
  */
 public final class PhoneCompanion extends Activity {
 
-  /** The Pixel Watch app's package. */
-  static final String PACKAGE = "com.google.android.apps.wear.companion";
-
-  static final String LABEL = "Pixel Watch";
-
-  static final String VERSION = "2.1.0.576785526";
-
-  /** The app's deep links ({@code dest=tile_management_add}: the watch's tile editor). */
+  /** The Pixel Watch app's deep links ({@code dest=tile_management_add}: the tile editor). */
   static final String LINK_HOST = "madeby.google.com";
 
   static final String LINK_PATH = "/wear-companion/navigation";
 
   public PhoneCompanion() {}
 
-  /** Installs the companion app's package and launcher activity on the phone. */
-  static void install(Application app) {
+  /**
+   * Installs [kind]'s package and launcher activity on the phone; nothing for {@link
+   * WearCompanionApp.Kind#NONE}.
+   */
+  static void install(Application app, WearCompanionApp.Kind kind) {
+    if (!kind.installed()) return;
+    String packageName = kind.packageName;
+    String label = kind.label;
     ShadowPackageManager shadow = Shadow.extract(app.getPackageManager());
     ApplicationInfo application = new ApplicationInfo();
-    application.packageName = PACKAGE;
+    application.packageName = packageName;
     application.name = null;
-    application.nonLocalizedLabel = LABEL;
+    application.nonLocalizedLabel = label;
     application.enabled = true;
     application.flags = ApplicationInfo.FLAG_INSTALLED;
     application.sourceDir = app.getApplicationInfo().sourceDir;
@@ -61,9 +61,9 @@ public final class PhoneCompanion extends Activity {
 
     ActivityInfo activity = new ActivityInfo();
     activity.name = PhoneCompanion.class.getName();
-    activity.packageName = PACKAGE;
+    activity.packageName = packageName;
     activity.applicationInfo = application;
-    activity.nonLocalizedLabel = LABEL;
+    activity.nonLocalizedLabel = label;
     activity.exported = true;
     activity.enabled = true;
     activity.theme = android.R.style.Theme_Material_Light_NoActionBar;
@@ -71,20 +71,22 @@ public final class PhoneCompanion extends Activity {
     activity.flags |= ActivityInfo.FLAG_HARDWARE_ACCELERATED;
 
     PackageInfo info = new PackageInfo();
-    info.packageName = PACKAGE;
+    info.packageName = packageName;
     // Horologist's install-tile prompt needs at least this one, which deep links to tile editing.
-    info.versionName = VERSION;
+    info.versionName = kind.versionName;
     info.applicationInfo = application;
     try {
       // The package first, then its activity: Robolectric indexes a component's intent filters
       // only for one added on its own.
       shadow.installPackage(info);
-      ComponentName component = new ComponentName(PACKAGE, activity.name);
+      ComponentName component = new ComponentName(packageName, activity.name);
       shadow.addActivityIfNotPresent(component);
       shadow.addOrUpdateActivity(activity);
       IntentFilter launcher = new IntentFilter(Intent.ACTION_MAIN);
       launcher.addCategory(Intent.CATEGORY_LAUNCHER);
       shadow.addIntentFilterForActivity(component, launcher);
+      // Only the Pixel Watch app takes Horologist's tile-management deep links.
+      if (kind != WearCompanionApp.Kind.PIXEL) return;
       IntentFilter links = new IntentFilter(Intent.ACTION_VIEW);
       links.addCategory(Intent.CATEGORY_DEFAULT);
       links.addCategory(Intent.CATEGORY_BROWSABLE);
@@ -102,7 +104,8 @@ public final class PhoneCompanion extends Activity {
   protected void onCreate(Bundle savedInstanceState) {
     setTheme(android.R.style.Theme_Material_Light_NoActionBar);
     super.onCreate(savedInstanceState);
-    setTitle(LABEL);
+    String label = WearCompanionApp.current().label;
+    setTitle(label);
     float density = getResources().getDisplayMetrics().density;
     int pad = Math.round(24 * density);
     LinearLayout column = new LinearLayout(this);
@@ -110,10 +113,10 @@ public final class PhoneCompanion extends Activity {
     column.setGravity(Gravity.CENTER_HORIZONTAL);
     column.setPadding(pad, pad * 2, pad, pad);
     column.setBackgroundColor(Color.WHITE);
-    column.addView(text(this, LABEL, 26, 0xFF1F1F1F));
+    column.addView(text(this, label, 26, 0xFF1F1F1F));
     column.addView(
         text(this, "Simulated Wear OS companion app", 14, 0xFF5F6368));
-    DataLayer node = DataLayer.enabled() ? DataLayer.get() : null;
+    DataLayer node = DataLayer.started() ? DataLayer.get() : null;
     java.util.List<Node> watches =
         node != null ? node.connectedNodes() : java.util.Collections.<Node>emptyList();
     android.net.Uri link = getIntent() == null ? null : getIntent().getData();

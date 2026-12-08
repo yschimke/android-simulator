@@ -509,6 +509,7 @@ class SimulatorMcp(
         null -> {}
       }
       args.string("playServices")?.let { addAll(listOf("--play-services", it)) }
+      args.string("wearCompanion")?.let { addAll(listOf("--wear-companion", it)) }
       if (args.boolean("launcher") == true) add("--launcher")
       (args["widgets"] as? JsonArray)?.forEach { widget ->
         (widget as? JsonPrimitive)?.contentOrNull?.let { addAll(listOf("--widget", it)) }
@@ -1794,6 +1795,7 @@ class SimulatorMcp(
             "adb":{"type":"boolean","description":"Serve the simulator to adb and Android Studio as an emulator (emulator-5554 and up): `apk` becomes optional (the device boots to its home screen or watch face), an `apk` given is installed rather than started, and simulator_adb runs adb commands against it. The result's `device` holds its serial and ports. Not with project or pair."},
             "formFactor":{"type":"string","enum":["phone","wear","tv","glimmer","xr","quest","car"],"description":"The device's form factor; detected from the APK when there is one. With no apk, wear boots a watch and tv boots an Android TV."},
             "playServices":{"type":"string","enum":["installed","none","outdated","disabled","invalid"],"description":"Google Play services as the app's availability checks see it: installed (default, SUCCESS), or none / outdated / disabled / invalid to test the app's error paths. simulator_command playServices {state} changes it while the app runs."},
+            "wearCompanion":{"type":"string","enum":["none","pixel","samsung","wearos"],"description":"The phone's Wear OS companion app, without which a phone has no Wearable Data Layer: none (default for a phone launched alone: every Wearable call fails with API_NOT_CONNECTED, checkApiAvailability reports API_UNAVAILABLE), pixel (Pixel Watch app; default with pair or dataLayer agent), samsung (Galaxy Wearable) or wearos (Wear OS app). Its package is installed and is what getCompanionPackageForNode names. A watch always has the Data Layer."},
             "launcher":{"type":"boolean","description":"A system UI under the app. On a phone, a home screen: HOME and Back from the app's root go there, its icons reopen the app, a long press shows the app's shortcuts, and the app's widgets are placed, sized, updated and tapped there (simulator_command home, drawer, shortcuts, shortcut, widgets, widget, picker). On a Wear app, the watch's: a watch face, launcher, notification stream, tiles and widgets carousel and quick settings (simulator_command home, launcher, notifications, notification, ongoing, tiles, watchface, health, clock, weather, accel, quickSettings)."},
             "widgets":{"type":"array","items":{"type":"string"},"description":"Widget providers (a receiver class or its short name) to place on the home screen at launch: the app starts once, then the home screen shows with them. Implies launcher."},
             "tiles":{"type":"array","items":{"type":"string"},"description":"Wear: tile or Wear Widget services (a class or its short name) in the carousel at launch. Implies launcher."},

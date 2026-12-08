@@ -1035,6 +1035,12 @@ class AndroidSimulatorCommand(
           fail("--play-services takes ${PLAY_SERVICES_STATES.joinToString(" | ")}")
         }
       }
+    val wearCompanion =
+      args.flagValue("--wear-companion")?.trim()?.lowercase()?.also {
+        if (it !in WEAR_COMPANIONS) {
+          fail("--wear-companion takes ${WEAR_COMPANIONS.joinToString(" | ")}")
+        }
+      }
     val state = fixtures.state
     if (fixtures.services.isNotEmpty()) {
       // Up (and set up) before the simulator starts; stopped when this process exits.
@@ -1292,6 +1298,7 @@ class AndroidSimulatorCommand(
         location = location,
         image = image,
         playServices = playServices,
+        wearCompanion = wearCompanion,
         disablePlugins =
           args
             .flagValuesAll("--disable-plugin")
@@ -2986,6 +2993,11 @@ class AndroidSimulatorCommand(
     val image: String? = null,
     /** One of [PLAY_SERVICES_STATES]; derived from [image] when null. */
     val playServices: String? = null,
+    /**
+     * One of [WEAR_COMPANIONS]: the phone's Wear OS companion app. When null, none for a phone
+     * launched alone and `pixel` for one paired with a watch (`WearCompanionApp` decides).
+     */
+    val wearCompanion: String? = null,
     /** Plugin IDs disabled via `--disable-plugin` (`composeai.simulator.disablePlugins`). */
     val disablePlugins: List<String> = emptyList(),
     /** The merged `--state` files as one JSON document (see [StateFiles]); none when null. */
@@ -3758,6 +3770,9 @@ class AndroidSimulatorCommand(
      */
     val PLAY_SERVICES_STATES = listOf("installed", "none", "outdated", "disabled", "invalid")
 
+    /** What `--wear-companion` takes (`WearCompanionApp.Kind` in `:simulator-wearable`). */
+    val WEAR_COMPANIONS = listOf("none", "pixel", "samsung", "wearos")
+
     /** [dirs] ahead of the JVM's default `java.library.path` ([default], possibly empty). */
     fun withJvmLibraryPath(dirs: List<File>, default: String?): List<String> =
       dirs.map { it.path } + default.orEmpty().split(File.pathSeparator).filter { it.isNotEmpty() }
@@ -3781,6 +3796,7 @@ class AndroidSimulatorCommand(
       options.location?.let { properties[SimulatorJvm.PROPERTY_LOCATION] = it }
       options.image?.let { properties["composeai.simulator.image"] = it }
       options.playServices?.let { properties["composeai.simulator.playServices"] = it }
+      options.wearCompanion?.let { properties["composeai.simulator.wearCompanion"] = it }
       if (options.disablePlugins.isNotEmpty()) {
         properties[SimulatorJvm.PROPERTY_DISABLE_PLUGINS] = options.disablePlugins.joinToString(",")
       }
@@ -4165,6 +4181,14 @@ class AndroidSimulatorCommand(
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
                               app's error paths. With --pair, both devices.
+        --wear-companion <c>  The phone's Wear OS companion app, which the Wearable Data
+                              Layer needs on a phone: none, pixel (Pixel Watch app),
+                              samsung (Galaxy Wearable) or wearos (Wear OS app). Default:
+                              none for a phone launched alone, so every Wearable call
+                              fails with API_NOT_CONNECTED as on a phone with no watch
+                              app; pixel with --pair or --data-layer agent. The package
+                              is installed and is what getCompanionPackageForNode names.
+                              A watch always has the Data Layer.
         --state <file>        Start the device in a known state: a JSON or YAML file whose
                               keys are control commands and values their arguments
                               (`auth: {email: ...}`, `battery: {level: 12}`). Repeat to

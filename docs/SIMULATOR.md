@@ -2468,8 +2468,8 @@ availability is answered as follows:
 | `getApkVersion` | 254234035 (Play services 25.42.34) |
 | `verifyGooglePlayServicesIsAvailable`, `makeGooglePlayServicesAvailable` | succeed |
 | `PackageManager` | `com.google.android.gms` and `com.android.vending` installed, system, enabled, with no components |
-| `checkApiAvailability` (the `GoogleApi`, `HasApiKey` and `Executor` overloads) | the Wearable `DataClient`, `MessageClient`, `NodeClient` and `CapabilityClient` are available under `--pair` or `--data-layer agent` ([below](#a-paired-phone-and-watch)), with or without a peer connected; any other API (and every Wearable client of an unpaired launch) fails at once with an `AvailabilityException` of `API_UNAVAILABLE` |
-| Horologist `WearableApiAvailability.isAvailable`, `DataLayerAppHelper.isAvailable` | true when the Data Layer is simulated, false otherwise, from `checkApiAvailability` |
+| `checkApiAvailability` (the `GoogleApi`, `HasApiKey` and `Executor` overloads) | the Wearable `DataClient`, `MessageClient`, `NodeClient`, `CapabilityClient` and `ChannelClient` are available on a watch, and on a phone with a Wear OS companion app ([below](#no-companion-app-on-the-phone): by default under `--pair` or `--data-layer agent`, not on a phone launched alone), with or without a peer connected; any other API (and every Wearable client of a phone without a companion app) fails at once with an `AvailabilityException` of `API_UNAVAILABLE` |
+| Horologist `WearableApiAvailability.isAvailable`, `DataLayerAppHelper.isAvailable` | true when the device has the Data Layer, false otherwise, from `checkApiAvailability` |
 
 `launch --play-services none|outdated|disabled|invalid` (or `{"cmd":"playServices","state":…}`
 while the app runs) breaks it instead, to drive an app's error paths: every check reports
@@ -5031,6 +5031,28 @@ values `{"type":"long"|"float"|"double"|"bytes"|"string[]"|"stringList"|"intList
 "value":…}`, nested objects as `DataMap`s; `"list"` picks the list type from its elements). `node` defaults to the only connected peer; with none, the app's
 `sendMessage` / `sendRequest` fail with `TARGET_NODE_NOT_CONNECTED`.
 
+### No companion app on the phone
+
+On a real phone the Wearable Data Layer exists only once a Wear OS companion app is installed:
+Play services enables it for the Pixel Watch app, Samsung's Galaxy Wearable or the Wear OS app.
+Without one every `Wearable` client call fails, and apps that assume it never does crash or hang
+on most phones. `--wear-companion none|pixel|samsung|wearos` (MCP: `wearCompanion`) picks the
+phone's companion app:
+
+| `--wear-companion` | Package installed | The phone's Data Layer |
+| --- | --- | --- |
+| `none` (default for a phone launched alone) | none | every call of every Wearable client (`getConnectedNodes`, `putDataItem`, `addListener`, …) fails with `ApiException` `17: API: Wearable.API is not available on this device. Connection failed with: ConnectionResult{statusCode=API_UNAVAILABLE, …}` (`API_NOT_CONNECTED`), each reported as a `datalayer` event of kind `unavailable` naming the call; `checkApiAvailability` reports `API_UNAVAILABLE`; under `--pair` the watch never sees the phone |
+| `pixel` (default with `--pair`, `--app` devices or `--data-layer agent`) | `com.google.android.apps.wear.companion` (Pixel Watch, with its launcher activity and tile-editor deep link) | works; alone, no node is ever connected (`getConnectedNodes` is empty, `sendMessage` fails with `TARGET_NODE_NOT_CONNECTED`) |
+| `samsung` | `com.samsung.android.app.watchmanager` (Galaxy Wearable) | as `pixel` |
+| `wearos` | `com.google.android.wearable.app` (Wear OS) | as `pixel` |
+
+The installed package is what `PackageManager` lists and what `NodeClient.getCompanionPackageForNode`
+names for a connected watch, so Horologist's `startCompanion` launches it. A watch always has the
+Data Layer, alone too (no phone connected), and ignores the option. Play services that are
+missing or broken (`--play-services`) fail every Wearable call with their own status instead. The
+`dataLayer` command reports `wearableApi` (`available`, or the failing status), `companion` and
+`companionPackage` on the phone.
+
 `--fingerprint <f>` replaces Robolectric's `Build.FINGERPRINT` (`robolectric`), which some apps
 compare against to skip real work in tests and previews: MeshCore's watch shows canned preview
 data, and never touches the Data Layer, unless it is set.
@@ -5982,7 +6004,8 @@ What does not, or not yet:
 - **Google Play services, DRM** — Play services is reported installed but does not run
   ([above](#google-play-services)): its common clients (sign-in, Block Store, Restore Credentials,
   location, Maps, billing, Play Core, Cast, Nearby, Pay, ads, the scanner and more) are simulated
-  in its place, and the Wearable Data Layer under `--pair` or `--data-layer agent`; an API without
+  in its place, and the Wearable Data Layer (with peers under `--pair` or `--data-layer agent`,
+  and on a phone only with a [companion app](#no-companion-app-on-the-phone)); an API without
   one reports `API_UNAVAILABLE`. Firebase works
   against the real Local Emulator Suite (`--firebase-emulator`) plus local FCM, Remote Config,
   Analytics and Crashlytics support ([above](#firebase)).
@@ -6120,8 +6143,7 @@ What does not, or not yet:
   does not dim, shift for burn-in or cap the frame rate of an ambient app's drawing, ambient
   offload (`setAmbientOffloadEnabled`) and auto-resume are accepted and ignored, and the Wear SDK's
   `AmbientTransitionListener` is not called. Without `--pair` or `--data-layer agent` the Data Layer has no
-  paired phone: `checkApiAvailability` reports the `Wearable` clients `API_UNAVAILABLE`, as
-  Play services' other APIs.
+  paired phone: the `Wearable` clients are available, but no node is ever connected.
 - **Home screen.** Only with `--launcher` ([above](#home-screen-and-widgets)), and only the app's
   own widgets and shortcuts: there is one package. No wallpaper picker,
   keyguard or search widgets, or widget drag between cells (`widget add` takes `cellX`/`cellY`).

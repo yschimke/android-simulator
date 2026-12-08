@@ -764,19 +764,29 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       Navigator.registerBindableServices(app);
       // The host's audio codecs (ffmpeg), in MediaCodecList before the app looks.
       HostCodecs.install();
-      // DataLayer names Play services types: an unpaired app (or a bundled system app like
-      // com.android.settings on a paired device) may not have them on its classpath.
-      if (DataLayerLink.enabled()) {
+      // DataLayer names Play services types: an app (or a bundled system app like
+      // com.android.settings) may not have them on its classpath. Paired or not, an app that has
+      // them gets a node: alone, a watch's or a companion phone's has no peers, and a phone
+      // without a Wear OS companion app fails every Wearable call (WearCompanionApp).
+      boolean dataLayer = false;
+      if (SystemImageProfile.current()
+          .supports(SystemImageProfile.Capability.GMS, android.os.Build.VERSION.SDK_INT)) {
         try {
           DataLayer.start(app);
+          dataLayer = true;
         } catch (LinkageError e) {
-          // The app has no play-services-wearable / play-services-base: the device is paired all
-          // the same, and its network (a watch's Bluetooth through its phone) still is.
-          NetworkBeacon.start(app);
+          // The app has no play-services-wearable / play-services-base.
         }
-      } else if ((app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
-          == Configuration.UI_MODE_TYPE_WATCH) {
-        // A watch alone still has the Wear OS app's services; paired, DataLayer registers them.
+      }
+      if (!dataLayer && DataLayerLink.enabled()) {
+        // The device is paired all the same, and its network (a watch's Bluetooth through its
+        // phone) still is.
+        NetworkBeacon.start(app);
+      }
+      if (!dataLayer
+          && (app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
+              == Configuration.UI_MODE_TYPE_WATCH) {
+        // A watch still has the Wear OS app's services; with a node, DataLayer registers them.
         try {
           WearCompanion.install(app, null);
         } catch (LinkageError e) {

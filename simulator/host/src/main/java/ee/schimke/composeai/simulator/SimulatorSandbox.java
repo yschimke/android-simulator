@@ -242,9 +242,9 @@ public final class SimulatorSandbox {
         SystemImageProfile.Capability.CREDENTIAL_MANAGER_PLATFORM, apiLevel)) {
       shadows.addShadowClasses(SimulatorShadowCredentialManager.class);
     }
-    if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)
-        && DataLayerLink.enabled()) {
-      // A paired launch answers the app's Play services Wearable calls itself (DataLayer).
+    if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)) {
+      // The simulator answers the app's Play services Wearable calls itself (DataLayer): with its
+      // peers when paired, else alone, or failing as on a phone with no Wear OS companion app.
       shadows.addShadowClasses(ShadowWearable.class);
     }
     // Shadows contributed by discovered SimulatorPlugins (built-in GMS/Play/HealthConnect/Firebase
@@ -641,7 +641,9 @@ public final class SimulatorSandbox {
     // during scroll setup, so instrument the app-bundled signature classes and route the small
     // simulator-safe subset through explicit shadows. This is inert for phone apps.
     builder.addInstrumentedPackage("com.google.wear.");
-    if (DataLayerLink.enabled()) builder.addInstrumentedClass(ShadowWearable.WEARABLE);
+    if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)) {
+      builder.addInstrumentedClass(ShadowWearable.WEARABLE);
+    }
     builder
         .addInstrumentedPackage("dalvik.")
         .addInstrumentedPackage("libcore.")

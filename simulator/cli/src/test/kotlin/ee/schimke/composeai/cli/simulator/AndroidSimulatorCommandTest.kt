@@ -813,6 +813,36 @@ class LaunchCommandTest {
   }
 
   @Test
+  fun `a Wear OS companion app becomes a system property, decided in the simulator when unset`() {
+    fun command(wearCompanion: String?) =
+      AndroidSimulatorCommand.simulatorCommand(
+        java = File("java"),
+        classpath = emptyList(),
+        apk = File("app.apk"),
+        classes = emptyList(),
+        options =
+          AndroidSimulatorCommand.Options(
+            sdk = 35,
+            qualifiers = AndroidSimulatorCommand.DEFAULT_QUALIFIERS,
+            fontScale = null,
+            headless = true,
+            control = true,
+            installProviders = true,
+            wearCompanion = wearCompanion,
+          ),
+        robolectricProperties = emptyMap(),
+        robolectricJvmArgs = emptyList(),
+      )
+    assertTrue("-Dcomposeai.simulator.wearCompanion=samsung" in command("samsung"))
+    // Unset, the simulator picks: none for a phone alone, pixel when paired.
+    assertFalse(command(null).any { it.startsWith("-Dcomposeai.simulator.wearCompanion") })
+    assertEquals(
+      listOf("none", "pixel", "samsung", "wearos"),
+      AndroidSimulatorCommand.WEAR_COMPANIONS,
+    )
+  }
+
+  @Test
   fun `a Play services state becomes a system property, and installed is the default`() {
     fun command(playServices: String?) =
       AndroidSimulatorCommand.simulatorCommand(

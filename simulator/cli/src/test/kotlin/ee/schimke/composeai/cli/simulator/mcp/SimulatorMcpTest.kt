@@ -246,6 +246,18 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `a Wear OS companion app passes through to the launch`() {
+    call(
+      SimulatorMcp.LAUNCH,
+      buildJsonObject {
+        put("apk", apk().path)
+        put("wearCompanion", "samsung")
+      },
+    )
+    assertThat(started.single()).containsAtLeast("--wear-companion", "samsung").inOrder()
+  }
+
+  @Test
   fun `a home screen and its widgets pass through to the launch`() {
     call(
       SimulatorMcp.LAUNCH,

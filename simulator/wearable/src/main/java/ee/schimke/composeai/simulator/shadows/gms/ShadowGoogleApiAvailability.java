@@ -15,7 +15,7 @@ import org.robolectric.annotation.Implements;
 /**
  * {@code GoogleApiAvailability.checkApiAvailability}, answered at once from {@link PlayServices}:
  * success for the APIs the simulator implements (the Wearable clients of {@link DataLayerClients},
- * under {@code --pair} or {@code --data-layer agent}), {@code API_UNAVAILABLE} for any other, or
+ * on a watch or a phone with a Wear OS companion app), {@code API_UNAVAILABLE} for any other, or
  * Play services' own status for every API when {@code --play-services} makes it missing or broken.
  * Play services' implementation would connect each API to {@code com.google.android.gms}, which the
  * simulator does not have. Horologist's {@code WearableApiAvailability.isAvailable} (and with it
@@ -128,9 +128,9 @@ public class ShadowGoogleApiAvailability {
   }
 
   private static boolean simulated(Object api) {
-    // DataLayerClients names the app's Play services Wearable classes: loaded only when the launch
-    // simulates the Data Layer. Modular GMS simulators register themselves via PlayServices.
-    return (DataLayerLink.enabled() && DataLayerClients.simulated(api))
+    // DataLayerClients names the app's Play services Wearable classes: loaded only once the node
+    // exists. Modular GMS simulators register themselves via PlayServices.
+    return (DataLayerLink.started() && DataLayerClients.simulated(api))
         || PlayServices.isSimulatedApi(api);
   }
 
