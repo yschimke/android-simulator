@@ -23,7 +23,8 @@ import org.robolectric.internal.AndroidSandbox;
  * </ul>
  *
  * Arguments: the APK (Robolectric's resource APK, also on the classpath so its {@code
- * resources.arsc} opens), then extra classpath jars (the converted classes).
+ * resources.arsc} opens), then extra classpath jars (the converted classes). A pooled JVM ({@link
+ * PooledLaunch}) takes none: its app's arrive on stdin once the sandbox is ready.
  */
 public final class LaunchMain {
 
@@ -51,14 +52,9 @@ public final class LaunchMain {
     if (System.getProperty("org.bouncycastle.bks.enable_v1") == null) {
       System.setProperty("org.bouncycastle.bks.enable_v1", "true");
     }
-    // Before any app code builds an HTTP client: the simulated network decides what its traffic
-    // reaches (NetworkSim drives it). Online and untouched until then.
-    // In a sandbox with no network of its own: the app's traffic goes through the desktop shell's
-    // proxy. Set before NetworkGate and any client reads the proxy settings.
-    ProxyRelay.install();
-    ee.schimke.composeai.simulator.net.NetworkGate.install();
-    // --pcap: the app's connections from its first, before any app code runs.
-    ee.schimke.composeai.simulator.net.PcapCapture.startFromProperty();
+    boolean pooled = PooledLaunch.enabled();
+    // A pooled JVM learns its session's network when its app is bound, so it sets it up then.
+    if (!pooled) installNetwork();
     // The app's crash reporter (Crashlytics, for one) installs its own handler and chains to the
     // one it found, so set ours first: an app crash is printed instead of ending the process
     // silently. One on this thread (the sandbox failing to start, say) ends the simulator, which
@@ -78,19 +74,40 @@ public final class LaunchMain {
             System.exit(1);
           }
         });
-    if (args.length < 1) {
+    if (args.length < 1 && !pooled) {
       System.err.println("usage: LaunchMain <apk> [extra jars]");
       System.exit(2);
     }
-    File apk = new File(args[0]);
     List<Path> classpath = new ArrayList<>();
-    classpath.add(apk.toPath());
-    for (int i = 1; i < args.length; i++) classpath.add(Path.of(args[i]));
+    for (String arg : args) classpath.add(Path.of(arg));
     int sdk = Integer.parseInt(System.getProperty("robolectric.deviceconfig.sdk", "35"));
 
     Startup.mark(Startup.MAIN);
-    AndroidSandbox sandbox = SimulatorSandbox.build(classpath, sdk);
+    AndroidSandbox sandbox = SimulatorSandbox.build(pooled ? List.of() : classpath, sdk);
     Startup.mark(Startup.SANDBOX);
+    SimulatorSandboxClassLoader sandboxLoader =
+        (SimulatorSandboxClassLoader) sandbox.getRobolectricClassLoader();
+    PooledLaunch.recordWhenReady(sandboxLoader);
+    if (pooled) {
+      List<String> index = PooledLaunch.index();
+      int preloaded = PooledLaunch.preload(sandboxLoader, index);
+      System.err.println("android-simulator: pooled, " + preloaded + " classes preloaded");
+      String[] jars = awaitBind(sandbox);
+      classpath.clear();
+      for (String jar : jars) classpath.add(Path.of(jar));
+      sandboxLoader.bindApk(classpath);
+      List<String> shadowed = sandboxLoader.shadowedByApk(index);
+      if (!shadowed.isEmpty()) {
+        System.err.println(
+            "android-simulator: the APK carries "
+                + shadowed.size()
+                + " class(es) this pooled simulator loaded from its own jars first, which the app"
+                + " now shares: "
+                + shadowed.subList(0, Math.min(5, shadowed.size())));
+      }
+      installNetwork();
+    }
+    File apk = classpath.get(0).toFile();
     try {
       sandbox.runOnMainThread(
           () -> {
@@ -106,6 +123,34 @@ public final class LaunchMain {
       NativeCode.report(t);
       System.exit(1);
     }
+  }
+
+  /** The pooled JVM's wait for its app, in the sandbox ({@code PooledBind}): its jars. */
+  private static String[] awaitBind(AndroidSandbox sandbox) {
+    String[][] jars = new String[1][];
+    sandbox.runOnMainThread(
+        () -> {
+          try {
+            Class<?> bind = sandbox.bootstrappedClass(PooledBind.class);
+            jars[0] = (String[]) bind.getMethod("await").invoke(null);
+          } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+          }
+        });
+    return jars[0];
+  }
+
+  /**
+   * Before any app code builds an HTTP client: the simulated network decides what its traffic
+   * reaches (NetworkSim drives it). Online and untouched until then.
+   */
+  private static void installNetwork() {
+    // In a sandbox with no network of its own: the app's traffic goes through the desktop shell's
+    // proxy. Set before NetworkGate and any client reads the proxy settings.
+    ProxyRelay.install();
+    ee.schimke.composeai.simulator.net.NetworkGate.install();
+    // --pcap: the app's connections from its first, before any app code runs.
+    ee.schimke.composeai.simulator.net.PcapCapture.startFromProperty();
   }
 
   private LaunchMain() {}

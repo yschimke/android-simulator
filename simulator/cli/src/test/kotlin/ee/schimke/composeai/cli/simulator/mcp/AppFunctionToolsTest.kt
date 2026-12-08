@@ -124,8 +124,8 @@ class AppFunctionToolsTest {
       )
 
     assertThat(launch.isError).isNull()
-    // API 36 is where App Functions are.
-    assertThat(started.single()).containsAtLeast("--sdk", "36").inOrder()
+    // App Functions are API 36's, which the default level has: no level is named.
+    assertThat(started.single()).doesNotContain("--sdk")
     val exposed = launch.structuredContent!!["appFunctions"]!!.jsonObject["tools"]!!.jsonArray
     assertThat(exposed.map { it.jsonObject["tool"]!!.jsonPrimitive.content })
       .containsExactly("app_add", "app_fail")

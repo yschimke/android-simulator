@@ -1,6 +1,10 @@
 package ee.schimke.composeai.simulator.launch
 
 import java.io.File
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * The simulator JVM's command line: `:simulator-host`'s `LaunchMain` on Robolectric, shaped the way
@@ -16,7 +20,18 @@ public object SimulatorJvm {
   public const val HOST_JAR_PREFIX: String = "simulator-host"
 
   /**
-   * Collector settings for every simulator JVM.
+   * Settings for every simulator JVM: launch speed, then the collector's.
+   *
+   * A launch is class loading and one-off code: Robolectric's sandbox defines and instruments some
+   * 20,000 classes before the first frame. The JVM's second compiler (C2) spends most of that time
+   * competing for the CPU on code that has finished running before it is compiled, so the simulator
+   * stops at C1 (`-XX:TieredStopAtLevel=1`): 0.6 s off a 6.4 s launch, and no slower once running
+   * (screenshots and hierarchy dumps were 10% faster). Verifying the bytecode of every class the
+   * sandbox defines is another 0.4 s: the platform's own classes, Robolectric's instrumented
+   * copies, and the app's (`-XX:-BytecodeVerificationRemote`, which the JDK's own classes never get
+   * either). A reference to a class nobody has then fails where it runs, as on ART, not when its
+   * caller loads. Together, 1.1 s. A later `--jvm-opt` wins: `-XX:TieredStopAtLevel=4` brings C2
+   * back.
    *
    * Android's graphics objects — bitmaps, render nodes, canvases — are small on the Java heap and
    * own native memory that is freed only when the collector finds them unreachable. An app idling
@@ -25,7 +40,13 @@ public object SimulatorJvm {
    * with 116 MB of live heap, and to 5.4 GB in longer runs whatever its `-Xmx`. A periodic
    * collection, only when none has run for that long, keeps it flat (990 MB).
    */
-  public val JVM_ARGS: List<String> = listOf("-XX:G1PeriodicGCInterval=5000")
+  public val JVM_ARGS: List<String> =
+    listOf(
+      "-XX:TieredStopAtLevel=1",
+      "-XX:+UnlockDiagnosticVMOptions",
+      "-XX:-BytecodeVerificationRemote",
+      "-XX:G1PeriodicGCInterval=5000",
+    )
 
   /**
    * What Robolectric needs before anything initialises: native access and the `--add-opens` set for
@@ -233,6 +254,93 @@ public object SimulatorJvm {
     libraryPath: List<String> = emptyList(),
     jvmOptions: List<String> = emptyList(),
     headless: Boolean = true,
+  ): List<String> =
+    jvmCommand(
+      java,
+      classpath,
+      listOf(apk) + classes,
+      robolectricJvmArgs,
+      properties,
+      maxHeap,
+      libraryPath,
+      jvmOptions,
+      headless,
+    )
+
+  /**
+   * A pooled simulator JVM's command line: [command]'s, with no app. It builds the sandbox for
+   * [properties]' SDK, loads the framework's classes, prints `{"event":"pooled"}`, and waits for
+   * [bindLine] on its stdin. What it was started with is fixed for the app it is given: the SDK,
+   * the device, the heap, and every property the sandbox reads as it is built. Pure, for tests.
+   */
+  public fun pooledCommand(
+    java: File,
+    classpath: List<File>,
+    robolectricJvmArgs: List<String>,
+    properties: Map<String, String>,
+    maxHeap: String? = null,
+    jvmOptions: List<String> = emptyList(),
+    headless: Boolean = true,
+  ): List<String> =
+    jvmCommand(
+      java,
+      classpath,
+      emptyList(),
+      robolectricJvmArgs,
+      properties + (PROPERTY_POOLED to "true"),
+      maxHeap,
+      emptyList(),
+      jvmOptions,
+      headless,
+    )
+
+  /**
+   * The line that gives a pooled JVM its app: the APK, its converted classes, and the session's
+   * properties, set before anything of the app loads. [libraryPath] (the app's native libraries, as
+   * [command] takes it) becomes `java.library.path`, which the sandbox reads where a launch's JVM
+   * would have.
+   */
+  public fun bindLine(
+    apk: File,
+    classes: List<File>,
+    properties: Map<String, String>,
+    libraryPath: List<String> = emptyList(),
+  ): String = buildJsonObject {
+    put(
+      "bind",
+      buildJsonObject {
+        put("apk", apk.path)
+        put("classes", buildJsonArray { classes.forEach { add(JsonPrimitive(it.path)) } })
+        put(
+          "properties",
+          buildJsonObject {
+            for ((key, value) in properties) put(key, value)
+            if (libraryPath.isNotEmpty()) {
+              put("java.library.path", libraryPath.joinToString(File.pathSeparator))
+            }
+          },
+        )
+      },
+    )
+  }
+    .toString()
+
+  /** What a pooled JVM prints once it is ready for [bindLine]. */
+  public const val EVENT_POOLED: String = "pooled"
+
+  /** Set on a pooled JVM ([pooledCommand]); `:simulator-core`'s `PooledBind` reads it. */
+  public const val PROPERTY_POOLED: String = "composeai.simulator.pooled"
+
+  private fun jvmCommand(
+    java: File,
+    classpath: List<File>,
+    launchArgs: List<File>,
+    robolectricJvmArgs: List<String>,
+    properties: Map<String, String>,
+    maxHeap: String?,
+    libraryPath: List<String>,
+    jvmOptions: List<String>,
+    headless: Boolean,
   ): List<String> = buildList {
     add(java.path)
     addAll(robolectricJvmArgs)
@@ -259,7 +367,6 @@ public object SimulatorJvm {
     add("-cp")
     add(classpath.joinToString(File.pathSeparator) { it.path })
     add(LAUNCH_MAIN)
-    add(apk.path)
-    classes.forEach { add(it.path) }
+    launchArgs.forEach { add(it.path) }
   }
 }

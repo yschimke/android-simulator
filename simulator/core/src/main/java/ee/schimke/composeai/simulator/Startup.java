@@ -79,9 +79,19 @@ final class Startup {
     long application = time(APPLICATION, sandbox);
     long ready = time(READY, application);
     String go = System.getProperty(PREFIX + GO);
+    String bound = System.getProperty(PREFIX + PooledBind.BOUND);
     JSONObject out = new JSONObject();
     try {
-      if (go != null) {
+      if (bound != null) {
+        // A pooled JVM: the JVM, the sandbox and the framework's classes before any app was named.
+        long boundAt = Long.parseLong(bound);
+        long asked = time(PREFIX + "asked", boundAt);
+        out.put("pooled", true);
+        out.put("preparedMs", Math.max(0, time(PooledBind.POOLED, boundAt) - launched));
+        out.put("applicationMs", Math.max(0, application - boundAt));
+        out.put("firstActivityMs", Math.max(0, ready - application));
+        out.put("totalMs", Math.max(0, ready - asked));
+      } else if (go != null) {
         // A standby: everything up to the go was paid before anyone asked.
         long goAt = Long.parseLong(go);
         long asked = time(PREFIX + "asked", goAt);

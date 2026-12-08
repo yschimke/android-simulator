@@ -487,10 +487,8 @@ class SimulatorMcp(
       if (args.boolean("screenReader") == true) add("--screen-reader")
       args.string("qualifiers")?.let { addAll(listOf("--qualifiers", it)) }
       args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
-      // App Functions are API 36's: exposing them starts there unless the launch names a level.
-      (args.int("sdk") ?: if (exposeAppFunctions) APP_FUNCTIONS_SDK else null)?.let {
-        addAll(listOf("--sdk", it.toString()))
-      }
+      // App Functions are API 36's, which the default level (37) has.
+      args.int("sdk")?.let { addAll(listOf("--sdk", it.toString())) }
       args.string("network")?.let { addAll(listOf("--network", it)) }
       args.string("location")?.let { addAll(listOf("--location", it)) }
       args.string("networkReplay")?.let { addAll(listOf("--network-replay", it)) }
@@ -1775,8 +1773,8 @@ class SimulatorMcp(
             "screenReader":{"type":"boolean","description":"Start with the simulated screen reader enabled (TalkBack-style traversal, announcements, accessibility actions only)."},
             "qualifiers":{"type":"string","description":"Display resource qualifiers, Robolectric syntax, e.g. w411dp-h891dp-xxhdpi-night. Default w360dp-h640dp-hdpi."},
             "fontScale":{"type":"string","description":"Font scale, e.g. 1.3."},
-            "sdk":{"type":"integer","description":"Android API level to simulate (default 35; 36 with appFunctions)."},
-            "appFunctions":{"type":"boolean","description":"Expose the app's App Functions (its AppFunctionService's functions, from androidx.appfunctions' generated metadata) as MCP tools of their own, named app_<function>, with the function's parameters and return value as their schemas. Calling one runs it as Android does for an agent. The tool list changes (tools/list_changed) as simulators start and stop. Implies sdk 36. Off unless the server runs with --app-functions."},
+            "sdk":{"type":"integer","description":"Android API level to simulate (default 37; App Functions need 36 or later)."},
+            "appFunctions":{"type":"boolean","description":"Expose the app's App Functions (its AppFunctionService's functions, from androidx.appfunctions' generated metadata) as MCP tools of their own, named app_<function>, with the function's parameters and return value as their schemas. Calling one runs it as Android does for an agent. The tool list changes (tools/list_changed) as simulators start and stop. Needs sdk 36 or later, as the default is. Off unless the server runs with --app-functions."},
             "network":{"type":"string","description":"Start on wifi (default), cellular, ethernet, vpn, captive (no internet) or offline; append ,airplane (or just airplane) for airplane mode."},
             "location":{"type":"string","description":"Default startup location: a city name (e.g. London, New York, Tokyo), coordinates 'lat,lng', or 'none'. Default Mountain View (matching the Android Emulator)."},
             "networkReplay":{"type":"string","description":"Path to a HAR 1.2 recording to replay for matching OkHttp 5 requests without hitting the network."},
@@ -2315,9 +2313,6 @@ class SimulatorMcp(
     internal const val VIEWER_ASSET: String = "simulator.html"
     internal const val DEFAULT_INITIAL_SCREENSHOT_TIMEOUT_MS: Long = 3_000L
     const val DEFAULT_IDLE_TIMEOUT_MS: Long = 5L * 60L * 1000L
-
-    /** The API level App Functions start at (the platform's `AppFunctionService`). */
-    internal const val APP_FUNCTIONS_SDK: Int = 36
 
     /** `ANDROID_SIMULATOR_MCP_APP_FUNCTIONS` (or the system property) set to 1 / true. */
     internal fun defaultAppFunctions(

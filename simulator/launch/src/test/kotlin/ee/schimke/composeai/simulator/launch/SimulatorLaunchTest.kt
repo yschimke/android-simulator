@@ -65,6 +65,43 @@ class SimulatorLaunchTest {
   }
 
   @Test
+  fun `a pooled JVM is started with no app and told to wait for one`() {
+    val command =
+      SimulatorJvm.pooledCommand(
+        java = File("/jdk/bin/java"),
+        classpath = listOf(File("/l/simulator-host-1.jar")),
+        robolectricJvmArgs = emptyList(),
+        properties = linkedMapOf("k" to "v"),
+      )
+    assertEquals(SimulatorJvm.LAUNCH_MAIN, command.last())
+    assertTrue("-D${SimulatorJvm.PROPERTY_POOLED}=true" in command)
+    assertTrue("-Dk=v" in command)
+    assertTrue(command.none { it.startsWith("-Djava.library.path") })
+  }
+
+  @Test
+  fun `a bind line carries the app, its classes, the session's properties and its natives`() {
+    val line =
+      SimulatorJvm.bindLine(
+        apk = File("/a/app.apk"),
+        classes = listOf(File("/c/classes.jar")),
+        properties = linkedMapOf("composeai.simulator.network" to "offline"),
+        libraryPath = listOf("/n/linux-x86_64", "/usr/lib"),
+      )
+    val bind =
+      kotlinx.serialization.json.Json.parseToJsonElement(line)
+        .let { it as kotlinx.serialization.json.JsonObject }["bind"]
+        .toString()
+    assertEquals(
+      "{\"apk\":\"/a/app.apk\",\"classes\":[\"/c/classes.jar\"],\"properties\":" +
+        "{\"composeai.simulator.network\":\"offline\"," +
+        "\"java.library.path\":\"/n/linux-x86_64${File.pathSeparator}/usr/lib\"}}",
+      bind,
+    )
+    assertTrue('\n' !in line)
+  }
+
+  @Test
   fun `the simulator JVM's shape, around the caller's properties`() {
     val command =
       SimulatorJvm.command(
@@ -81,6 +118,9 @@ class SimulatorLaunchTest {
         "/jdk/bin/java",
         "-Dr=1",
         "-Xmx1g",
+        "-XX:TieredStopAtLevel=1",
+        "-XX:+UnlockDiagnosticVMOptions",
+        "-XX:-BytecodeVerificationRemote",
         "-XX:G1PeriodicGCInterval=5000",
         "--enable-native-access=ALL-UNNAMED",
         "-javaagent:/l/simulator-host-1.jar",
