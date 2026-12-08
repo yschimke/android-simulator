@@ -552,7 +552,14 @@ object SimulatorControlPolicy {
       "theme" to Spec(Tier.VIEWER),
       // compose-preview-daemon's data products, by kind (`layout/inspector`), read off the screen.
       "data" to
-        Spec(Tier.VIEWER, mapOf("kind" to Arg.Matching(Regex("[a-z0-9][a-z0-9/._-]*"), 64))),
+        Spec(
+          Tier.VIEWER,
+          mapOf(
+            "kind" to Arg.Matching(Regex("[a-z0-9][a-z0-9/._-]*"), 64),
+            "record" to Arg.Flag,
+            "reset" to Arg.Flag,
+          ),
+        ),
       "find" to Spec(Tier.VIEWER, SELECTOR),
       "activities" to Spec(Tier.VIEWER),
       "wait" to

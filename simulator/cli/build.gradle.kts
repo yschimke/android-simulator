@@ -132,7 +132,11 @@ dependencies {
     .gradleProperty("composeai.extractorsVersion")
     .orNull
     ?.takeIf { it.isNotBlank() }
-    ?.let { add("simulatorExtractors", "ee.schimke.composeai:data-layoutinspector-extractor:$it") }
+    ?.let { version ->
+      for (extractor in listOf("data-layoutinspector-extractor", "data-recomposition-extractor")) {
+        add("simulatorExtractors", "ee.schimke.composeai:$extractor:$version")
+      }
+    }
   add("filamentSidecar", project(":simulator-device-filament"))
   // What `:simulator-host` and the modules it wires compile against but leave to the runtime.
   add("simulatorRobolectric", libs.robolectric)

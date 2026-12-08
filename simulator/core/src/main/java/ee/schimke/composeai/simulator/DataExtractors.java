@@ -42,10 +42,27 @@ public final class DataExtractors {
 
   static final String SPI = "ee.schimke.composeai.data.extractor.DataExtractor";
 
+  static final String RECORDING = "ee.schimke.composeai.data.extractor.DataRecording";
+
   /** The packages read from the extractor jars before the app's. */
   private static final String[] OWN = {"ee.schimke.composeai.", "kotlinx.serialization."};
 
   private static final Map<ClassLoader, Map<String, Object>> loaded = new WeakHashMap<>();
+
+  /** The recordings under way, by extractor loader and kind: one per Compose root recorded. */
+  private static final Map<ClassLoader, Map<String, List<Recording>>> recordings =
+      new WeakHashMap<>();
+
+  /** A product a {@code DataRecording} accrues on one Compose root. */
+  private static final class Recording {
+    final java.lang.ref.WeakReference<View> host;
+    final Object recording;
+
+    Recording(View host, Object recording) {
+      this.host = new java.lang.ref.WeakReference<>(host);
+      this.recording = recording;
+    }
+  }
 
   private DataExtractors() {}
 
@@ -54,6 +71,17 @@ public final class DataExtractors {
    * [roots] (window roots, bottom-most first), with the root's place on screen.
    */
   public static JSONObject command(List<View> roots, ClassLoader app, String kind) {
+    return command(roots, app, kind, null, false);
+  }
+
+  /**
+   * As {@link #command(List, ClassLoader, String)}, for a kind that accrues while the app runs
+   * (how often each composable recomposed): [record] true starts recording it on each Compose root
+   * now on screen, false stops, and null reads it, from the recording while there is one (since it
+   * started, or with [reset] since the last read).
+   */
+  public static JSONObject command(
+      List<View> roots, ClassLoader app, String kind, Boolean record, boolean reset) {
     List<View> hosts = new ArrayList<>();
     Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
     for (View root : roots) composeHosts(root, hosts, seen);
@@ -88,24 +116,102 @@ public final class DataExtractors {
       throw new IllegalArgumentException(
           "no extractor for kind '" + kind + "'; there are " + extractors.keySet());
     }
+    out.put("kind", kind).put("schemaVersion", schemaVersion(extractor));
+    ClassLoader extractorLoader = extractor.getClass().getClassLoader();
+    if (record != null) {
+      stop(extractorLoader, kind);
+      if (!record) return out.put("recordingOn", false).object();
+      return out.put("roots", start(extractorLoader, kind, extractor, hosts)).object();
+    }
+    List<Recording> recorded = recordings(extractorLoader).get(kind);
     JSONArray payloads = new JSONArray();
-    for (View host : hosts) payloads.put(run(extractor, host));
-    return out.put("kind", kind)
-        .put("schemaVersion", schemaVersion(extractor))
-        .put("roots", payloads)
-        .object();
+    if (recorded != null) {
+      out.put("recordingOn", true);
+      // Only the roots this command reads (its display's, shown): another display's recording
+      // is neither read nor reset.
+      for (Recording r : recorded) {
+        View host = r.host.get();
+        if (host != null && seen.contains(host)) payloads.put(read(r.recording, host, reset));
+      }
+    } else {
+      for (View host : hosts) payloads.put(run(extractor, host));
+    }
+    return out.put("roots", payloads).object();
+  }
+
+  private static synchronized Map<String, List<Recording>> recordings(ClassLoader loader) {
+    return recordings.computeIfAbsent(loader, k -> new HashMap<>());
+  }
+
+  /** Starts recording [kind] on each of [hosts]; each root says whether it records, or its error. */
+  private static JSONArray start(ClassLoader loader, String kind, Object extractor, List<View> hosts) {
+    List<Recording> started = new ArrayList<>();
+    JSONArray roots = new JSONArray();
+    for (View host : hosts) {
+      Protocol.Json root = describe(host);
+      try {
+        Method record = extractor.getClass().getMethod("record", Map.class);
+        Object recording = record.invoke(extractor, context(host));
+        if (recording != null) started.add(new Recording(host, recording));
+        root.put("recordingOn", recording != null);
+      } catch (NoSuchMethodException e) {
+        root.put("recordingOn", false).put("error", "the extractor jars predate recording");
+      } catch (java.lang.reflect.InvocationTargetException e) {
+        root.put("recordingOn", false).put("error", describe(e.getCause()));
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+        root.put("recordingOn", false).put("error", describe(e));
+      }
+      roots.put(root.object());
+    }
+    if (!started.isEmpty()) recordings(loader).put(kind, started);
+    return roots;
+  }
+
+  /** Stops [kind]'s recording, if one is under way. */
+  private static void stop(ClassLoader loader, String kind) {
+    List<Recording> recorded = recordings(loader).remove(kind);
+    if (recorded == null) return;
+    for (Recording r : recorded) {
+      try {
+        ((AutoCloseable) r.recording).close();
+      } catch (Exception | LinkageError e) {
+        // Already gone with its composition.
+      }
+    }
+  }
+
+  private static JSONObject read(Object recording, View host, boolean reset) {
+    Protocol.Json root = describe(host);
+    try {
+      Map<String, Object> context = context(host);
+      if (reset) context.put("reset", true);
+      // The recording's class is the extractor's own (private); its interface is public.
+      Method extract =
+          Class.forName(RECORDING, false, recording.getClass().getClassLoader())
+              .getMethod("extract", Map.class);
+      String json = (String) extract.invoke(recording, context);
+      if (json != null) root.put("payload", new JSONTokener(json).nextValue());
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      root.put("error", describe(e.getCause()));
+    } catch (ReflectiveOperationException | JSONException | RuntimeException | LinkageError e) {
+      root.put("error", describe(e));
+    }
+    return root.object();
+  }
+
+  private static Protocol.Json describe(View host) {
+    int[] at = new int[2];
+    host.getLocationOnScreen(at);
+    return new Protocol.Json()
+        .put("name", host.getClass().getSimpleName())
+        .put(
+            "bounds",
+            new JSONArray(
+                Arrays.asList(at[0], at[1], at[0] + host.getWidth(), at[1] + host.getHeight())));
   }
 
   private static JSONObject run(Object extractor, View host) {
-    int[] at = new int[2];
-    host.getLocationOnScreen(at);
-    Protocol.Json root =
-        new Protocol.Json()
-            .put("name", host.getClass().getSimpleName())
-            .put(
-                "bounds",
-                new JSONArray(
-                    Arrays.asList(at[0], at[1], at[0] + host.getWidth(), at[1] + host.getHeight())));
+    Protocol.Json root = describe(host);
     try {
       Method extract = extractor.getClass().getMethod("extract", Map.class);
       String json = (String) extract.invoke(extractor, context(host));
@@ -131,9 +237,43 @@ public final class DataExtractors {
       Object tables = data.invoke(composer);
       if (tables != null) context.put("slotTables", Collections.singletonList(tables));
     }
+    Object recomposer = recomposerOf(composer);
+    if (recomposer != null) context.put("recomposers", Collections.singletonList(recomposer));
     context.put("density", host.getResources().getDisplayMetrics().density);
     context.put("fontScale", host.getResources().getConfiguration().fontScale);
     return context;
+  }
+
+  /**
+   * The {@code Recomposer} driving [composer]'s composition: its parent context, or, for a
+   * composition another holds (a ComposeView inside an AndroidView), its holder's, up the chain.
+   */
+  static Object recomposerOf(Object composer) {
+    for (int depth = 0; composer != null && depth < 16; depth++) {
+      Object parent = field(composer, "parentContext");
+      if (parent == null) return null;
+      for (Class<?> c = parent.getClass(); c != null; c = c.getSuperclass()) {
+        if (c.getName().equals("androidx.compose.runtime.Recomposer")) return parent;
+      }
+      // A CompositionContextImpl: an inner class of the composer holding that composition.
+      composer = field(parent, "this$0");
+    }
+    return null;
+  }
+
+  private static Object field(Object receiver, String name) {
+    for (Class<?> c = receiver.getClass(); c != null; c = c.getSuperclass()) {
+      try {
+        java.lang.reflect.Field f = c.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(receiver);
+      } catch (NoSuchFieldException e) {
+        // Up the hierarchy.
+      } catch (ReflectiveOperationException | RuntimeException e) {
+        return null;
+      }
+    }
+    return null;
   }
 
   /** The extractors in [jars], by kind, loaded once per app loader. */

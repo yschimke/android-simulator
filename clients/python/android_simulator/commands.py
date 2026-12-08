@@ -212,6 +212,8 @@ class Commands:
         self,
         *,
         kind: Any = None,
+        record: Any = None,
+        reset: Any = None,
         display: Any = None,
         device: str | None = None,
         timeout: float = 120,
@@ -223,9 +225,25 @@ class Commands:
         `ServiceLoader`, run in the app's classloader): without `kind`, `kinds`, each with its
         `schemaVersion`; with it, `roots`, one per Compose root on screen, each with its `name`, its
         `bounds` on screen and that kind's `payload` (as the daemon writes it, for example
-        `layout/inspector`'s layout tree) or an `error`
+        `layout/inspector`'s layout tree) or an `error`. A kind that accrues while the app runs
+        (`compose/recomposition`) is recorded: `record` true starts it on each Compose root on
+        screen (each root says whether it is: `recordingOn`), false stops it; while it records, a
+        read answers with `recordingOn` and the payload since it started, or with `reset` since the
+        last read
         """
-        return self._send("data", {"kind": kind, "display": display}, device, timeout, check, args)
+        return self._send(
+            "data",
+            {
+                "kind": kind,
+                "record": record,
+                "reset": reset,
+                "display": display,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
 
     def theme(
         self,

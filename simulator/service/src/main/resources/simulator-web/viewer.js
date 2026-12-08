@@ -2360,6 +2360,7 @@
     $('sim-inspect-mode').hidden = !c.has('composition') && !c.has('data') && !c.has('theme');
     $('sim-inspect-compose').hidden = !c.has('composition');
     $('sim-inspect-layout-mode').hidden = !c.has('data');
+    $('sim-inspect-heat-mode').hidden = !c.has('data');
     $('sim-inspect-theme-mode').hidden = !c.has('theme');
     if (inspect.mode !== 'views' && !c.has(INSPECT_COMMANDS[inspect.mode])) inspectMode('views');
     tabButton('app').hidden = !APP_COMMANDS.some((x) => c.has(x));
@@ -2389,11 +2390,15 @@
   // (`composition`), each with the screen its layouts take and, while counting, its compositions.
   // Layout: compose-preview-daemon's layout inspector (`data`, `layout/inspector`), each layout node
   // with its size, its modifiers and the design tokens they resolve to.
+  // Recompose: compose-preview-daemon's recomposition counts (`data`, `compose/recomposition`),
+  // recorded while the app runs: each composable that recomposed, how often and why, and the
+  // screen coloured by it.
   // Theme: the Material themes and fonts on screen (`theme`), their colours, type, shapes.
-  const inspect = { device: null, windows: null, nodes: [], sel: null, picking: false, busy: false, again: null, mode: 'views', compose: null, lib: false, poll: 0, theme: null };
-  const INSPECT_COMMANDS = { views: 'hierarchy', compose: 'composition', layout: 'data', theme: 'theme' };
-  const INSPECT_EMPTY = { views: 'Refresh to read what is on screen, then hover a row to see it on the device.', compose: 'Refresh to read the composables on screen, then hover a row to see it on the device.', layout: 'Refresh to read the layouts on screen, then hover a row to see it on the device.', theme: 'Refresh to read the Material theme and the fonts on screen.' };
-  function inspectReset() { inspect.windows = null; inspect.compose = null; inspect.theme = null; inspect.nodes = []; inspect.sel = null; inspectPicking(false); highlight(null); $('sim-inspect-node').hidden = true; $('sim-inspect-note').textContent = ''; $('sim-inspect-tree').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY[inspect.mode] + '</p>'; $('sim-inspect-theme').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY.theme + '</p>'; }
+  const inspect = { device: null, windows: null, nodes: [], sel: null, picking: false, busy: false, again: null, mode: 'views', compose: null, lib: false, poll: 0, theme: null, heat: null, heatPoll: 0 };
+  const INSPECT_COMMANDS = { views: 'hierarchy', compose: 'composition', layout: 'data', heat: 'data', theme: 'theme' };
+  const INSPECT_KINDS = { layout: 'layout/inspector', heat: 'compose/recomposition' };
+  const INSPECT_EMPTY = { views: 'Refresh to read what is on screen, then hover a row to see it on the device.', compose: 'Refresh to read the composables on screen, then hover a row to see it on the device.', layout: 'Refresh to read the layouts on screen, then hover a row to see it on the device.', heat: 'Record, then use the app: each composable that recomposes is listed, the most often first, and the screen is coloured by it.', theme: 'Refresh to read the Material theme and the fonts on screen.' };
+  function inspectReset() { inspect.windows = null; inspect.compose = null; inspect.theme = null; inspect.heat = null; inspect.nodes = []; inspect.sel = null; inspectPicking(false); highlight(null); heatDraw(); $('sim-inspect-node').hidden = true; $('sim-inspect-note').textContent = ''; $('sim-inspect-tree').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY[inspect.mode] + '</p>'; $('sim-inspect-theme').innerHTML = '<p class="muted empty">' + INSPECT_EMPTY.theme + '</p>'; }
   function inspectPicking(on) {
     inspect.picking = on; $('sim-inspect-pick').checked = on;
     screens.forEach((s) => s.screen.classList.toggle('picking', on && s.device === inspect.device));
@@ -2405,16 +2410,19 @@
     $('sim-inspect-views').setAttribute('aria-pressed', String(mode === 'views'));
     $('sim-inspect-compose').setAttribute('aria-pressed', String(mode === 'compose'));
     $('sim-inspect-layout-mode').setAttribute('aria-pressed', String(mode === 'layout'));
+    $('sim-inspect-heat-mode').setAttribute('aria-pressed', String(mode === 'heat'));
+    $('sim-inspect-heat-bar').hidden = mode !== 'heat';
     $('sim-inspect-theme-mode').setAttribute('aria-pressed', String(mode === 'theme'));
     $('sim-inspect-compose-bar').hidden = mode !== 'compose';
     $('sim-inspect-tree').hidden = mode === 'theme';
     $('sim-inspect-theme').hidden = mode !== 'theme';
     $('sim-inspect-pick').parentElement.hidden = mode === 'theme';
-    $('sim-inspect-tree').setAttribute('aria-label', { compose: 'Compose tree', layout: 'Layout tree' }[mode] || 'View hierarchy');
+    $('sim-inspect-tree').setAttribute('aria-label', { compose: 'Compose tree', layout: 'Layout tree', heat: 'Recompositions' }[mode] || 'View hierarchy');
     inspectReset(); inspectRefresh();
   }
   // A path of names and sibling places, which picks the same node again after a refresh.
-  function inspectPath(n, parent, i) { return (parent ? parent + '/' : '') + (n.name || n.cls || '?') + '#' + i; }
+  // Recompose's rows are sorted by a count that changes, so they are kept by their scope's id.
+  function inspectPath(n, parent, i) { return n.key || (parent ? parent + '/' : '') + (n.name || n.cls || '?') + '#' + i; }
   async function inspectRefresh(args) {
     // One read at a time; one asked for meanwhile (a switch of tree, a count) runs after it.
     if (inspect.busy) { inspect.again = args || inspect.again || {}; return; }
@@ -2424,7 +2432,7 @@
     const mode = inspect.mode;
     inspect.busy = true;
     let r;
-    const ask = mode === 'layout' ? Object.assign({ kind: 'layout/inspector' }, args || {}) : args || {};
+    const ask = INSPECT_KINDS[mode] ? Object.assign({ kind: INSPECT_KINDS[mode] }, args || {}) : args || {};
     try { r = await command(INSPECT_COMMANDS[mode], ask, inspect.device); } finally { inspect.busy = false; }
     if (inspect.again) { const next = inspect.again; inspect.again = null; inspectRefresh(next); if (mode !== inspect.mode || Object.keys(next).length) return; }
     if (mode !== inspect.mode) return;
@@ -2433,6 +2441,7 @@
     if (mode === 'theme') { inspect.theme = r.result; themeRender(); return; }
     if (mode === 'compose') { inspect.compose = r.result; inspectCountUi(); }
     else if (mode === 'layout') inspect.windows = layoutRoots(r.result);
+    else if (mode === 'heat') { heatRead(r.result, ask); if (ask.record === true || ask.reset) { inspectRefresh(); return; } }
     else inspect.windows = Array.isArray(r.result.windows) ? r.result.windows : [];
     inspectRender();
   }
@@ -2467,6 +2476,64 @@
     });
     return out;
   }
+  // `compose/recomposition`'s counts, one row per composable that recomposed, the most often
+  // first, with its bounds on screen (the payload's are its root's).
+  function heatRead(result, ask) {
+    const was = inspect.heat || {};
+    const recording = ask.record != null ? ask.record && (result.roots || []).some((x) => x.recordingOn) : !!result.recordingOn;
+    const h = { recording, problem: null, max: 0 };
+    h.problem = result.error ? 'The recomposition counter could not load: ' + result.error
+      : result.reason ? 'Recompose needs compose-preview-daemon\'s extractors, which this simulator does not have (' + result.reason + ').' : null;
+    const nodes = [];
+    (result.roots || []).forEach((root, r) => {
+      const [ox, oy] = root.bounds || [0, 0];
+      if (root.error) h.problem = (ask.record ? 'Recording could not start: ' : 'The counts could not be read: ') + root.error;
+      ((root.payload && root.payload.nodes) || []).forEach((n) => {
+        const b = n.bounds;
+        nodes.push({ key: 'heat:' + r + ':' + n.nodeId, name: n.functionName || null, file: n.sourceFile, count: n.count, reason: n.reason, id: n.nodeId, bounds: b ? [b.x + ox, b.y + oy, b.x + ox + b.width, b.y + oy + b.height] : null });
+      });
+    });
+    // A read just after Record started answers with no counts yet: keep what was shown.
+    if (ask.record === true) { h.nodes = []; } else h.nodes = nodes.sort((a, b) => b.count - a.count || String(a.name).localeCompare(String(b.name)));
+    if (ask.record === false) h.nodes = was.nodes || [];
+    h.max = h.nodes.reduce((m, n) => Math.max(m, n.count), 0);
+    inspect.heat = h;
+    inspect.windows = h.nodes;
+    $('sim-inspect-record').checked = recording;
+    $('sim-inspect-heat-reset').disabled = !recording;
+    $('sim-inspect-heat-note').textContent = recording ? 'Recording · ' + h.nodes.length + (h.nodes.length === 1 ? ' composable' : ' composables') : h.nodes.length ? 'Stopped' : '';
+    clearInterval(inspect.heatPoll); inspect.heatPoll = 0;
+    // While recording, the counts are read again every few seconds the tab is in view.
+    if (recording) inspect.heatPoll = setInterval(() => {
+      if (inspect.mode !== 'heat' || sideTab !== 'inspect' || $('sim-side').hidden || document.hidden || !session) return;
+      inspectRefresh();
+    }, 2000);
+  }
+  const REASONS = { STATE_READ: 'state it read changed', PARAMETER_CHANGE: 'its caller re-ran it', BOTH: 'state, and its caller', UNKNOWN: '' };
+  // How hot a count is: yellow for the coolest, red for the most recomposed.
+  function heatColor(count, alpha) {
+    const t = inspect.heat && inspect.heat.max > 1 ? (count - 1) / (inspect.heat.max - 1) : 1;
+    return 'hsla(' + Math.round(55 - 55 * t) + ',95%,50%,' + (alpha * (0.35 + 0.65 * t)).toFixed(2) + ')';
+  }
+  // The heat map on the device's screen: each recomposed composable's bounds, the hottest on top.
+  function heatDraw() {
+    screens.forEach((s) => s.screen.querySelectorAll('.heat').forEach((h) => h.remove()));
+    const h = inspect.heat;
+    const s = screens.get(inspect.device);
+    if (inspect.mode !== 'heat' || !h || !s || !s.w || !$('sim-inspect-heat-show').checked) return;
+    // In percent of the screen, so a resize (the window, the side panel) keeps them in place.
+    const px = 100 / s.w, py = 100 / (s.h || s.w);
+    const frag = document.createDocumentFragment();
+    h.nodes.filter((n) => n.bounds).slice().reverse().forEach((n) => {
+      const [l, t, r, b] = n.bounds;
+      const box = el('div', 'heat');
+      box.style.left = (l * px) + '%'; box.style.top = (t * py) + '%';
+      box.style.width = ((r - l) * px) + '%'; box.style.height = ((b - t) * py) + '%';
+      box.style.background = heatColor(n.count, 0.45);
+      frag.append(box);
+    });
+    s.screen.appendChild(frag);
+  }
   // A token's value as it reads: a colour's hex, a size, else its JSON.
   function tokenText(v) {
     if (v == null || typeof v !== 'object') return String(v);
@@ -2479,6 +2546,7 @@
     if (inspect.mode === 'compose') inspect.windows = inspectShown();
     const compose = inspect.mode === 'compose';
     const layout = inspect.mode === 'layout';
+    const heat = inspect.mode === 'heat';
     const counting = compose && inspect.compose && inspect.compose.counting;
     inspect.nodes = []; inspect.sel = null;
     const frag = document.createDocumentFragment();
@@ -2491,6 +2559,12 @@
         row.append(el('span', 'cls', String(n.name || '?')));
         if (n.file) row.append(el('span', 'rid', n.file + (n.line ? ':' + n.line : '')));
         if (counting && n.count != null) { const c = el('span', 'cnt' + (n.count > 1 ? ' re' : ''), String(n.count)); c.title = n.count + (n.count === 1 ? ' composition' : ' compositions') + ' since counting began'; row.append(c); }
+      } else if (heat) {
+        row.append(el('span', 'cls', n.name || 'lambda'));
+        if (n.file) row.append(el('span', 'rid', n.file));
+        if (REASONS[n.reason]) row.append(el('span', 'why', REASONS[n.reason]));
+        const c = el('span', 'cnt hot', String(n.count)); c.style.background = heatColor(n.count, 1); c.title = n.count + (n.count === 1 ? ' recomposition' : ' recompositions') + ' while recording';
+        row.append(c);
       } else if (layout) {
         row.append(el('span', 'cls', String(n.name || '?')));
         if (n.size) row.append(el('span', 'rid', n.size.width + '×' + n.size.height));
@@ -2510,10 +2584,12 @@
     tree.replaceChildren(frag);
     tree.scrollTop = top;
     if (!inspect.nodes.length) {
-      tree.appendChild(el('p', 'muted empty', compose ? 'No composables are on screen.' : layout ? inspect.problem || 'No Compose layouts are on screen.' : 'Nothing is on screen.'));
-    } else if (layout && inspect.problem) {
-      tree.prepend(el('p', 'muted note', inspect.problem));
+      const h = inspect.heat || {};
+      tree.appendChild(el('p', 'muted empty', compose ? 'No composables are on screen.' : layout ? inspect.problem || 'No Compose layouts are on screen.' : heat ? h.problem || (h.recording ? 'Recording: use the app, and what recomposes is listed here.' : INSPECT_EMPTY.heat) : 'Nothing is on screen.'));
+    } else if ((layout && inspect.problem) || (heat && inspect.heat && inspect.heat.problem)) {
+      tree.prepend(el('p', 'muted note', layout ? inspect.problem : inspect.heat.problem));
     }
+    heatDraw();
     if (again) selectNode(again, true); else { $('sim-inspect-node').hidden = true; highlight(null); }
   }
   // ---- Theme: compose/theme's tokens and fonts/used's fonts, as a designer reads them -----------
@@ -2644,6 +2720,10 @@
     if (inspect.mode === 'compose') {
       add('Composable', node.name); add('Package', node.package); add('Source', node.file ? node.file + (node.line ? ':' + node.line : '') : null);
       if (node.count != null && inspect.compose && inspect.compose.counting) add('Compositions', node.count + ' since counting began' + (node.count > 1 ? ' (' + (node.count - 1) + ' after the first)' : ''));
+    } else if (inspect.mode === 'heat') {
+      add('Composable', node.name || 'A composable lambda'); add('Source', node.file);
+      add('Recompositions', node.count + ' while recording');
+      add('Why', { STATE_READ: 'A state it read changed', PARAMETER_CHANGE: 'Its caller recomposed and called it again, with new arguments', BOTH: 'A state it read changed, and its caller called it again' }[node.reason]);
     } else if (inspect.mode === 'layout') {
       add('Composable', node.name); add('Layout', node.component !== node.name ? node.component : null); add('Source', node.source);
       if (node.size) add('Size', node.size.width + '×' + node.size.height + ' px');
@@ -2661,6 +2741,12 @@
     let best = null;
     const inside = (n) => Array.isArray(n.bounds) && pt.x >= n.bounds[0] && pt.x < n.bounds[2] && pt.y >= n.bounds[1] && pt.y < n.bounds[3];
     const walk = (n) => { if (!inside(n)) return; best = n; (n.children || []).forEach(walk); };
+    // Recompose's rows are a flat list: the smallest composable under the point is the one meant.
+    if (inspect.mode === 'heat') {
+      const area = (n) => (n.bounds[2] - n.bounds[0]) * (n.bounds[3] - n.bounds[1]);
+      (inspect.windows || []).forEach((n) => { if (inside(n) && (!best || area(n) < area(best))) best = n; });
+      return best;
+    }
     (inspect.windows || []).forEach(walk);
     return best;
   }
@@ -2687,6 +2773,10 @@
   $('sim-inspect-compose').onclick = () => inspectMode('compose');
   $('sim-inspect-layout-mode').onclick = () => inspectMode('layout');
   $('sim-inspect-theme-mode').onclick = () => inspectMode('theme');
+  $('sim-inspect-heat-mode').onclick = () => inspectMode('heat');
+  $('sim-inspect-record').onchange = (e) => inspectRefresh({ record: e.target.checked });
+  $('sim-inspect-heat-reset').onclick = () => inspectRefresh({ reset: true });
+  $('sim-inspect-heat-show').onchange = heatDraw;
   const themeBox = $('sim-inspect-theme');
   themeBox.addEventListener('mouseover', (e) => { const t = e.target.closest('[data-theme]'); highlight(t ? ((inspect.theme && inspect.theme.themes) || [])[+t.dataset.theme] : null, false); });
   themeBox.addEventListener('mouseleave', () => highlight(null));

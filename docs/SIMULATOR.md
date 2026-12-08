@@ -882,7 +882,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `displayList` | `path`?, `display`?, `reset`?, `whole`? | the frame as drawing operations ([`displaylist/1`](design/SIMULATOR_DISPLAY_LISTS.md)), a frontend redraws at its own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A display's images are sent once; `reset` sends them all again. A frame's `stream` and `seq` number a display's frames: a gap is a frame another reader took. `whole` is a frame of its own, every image in it, leaving the display's images as they were |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `composition` | `count`? (true starts counting recompositions from zero, false stops), `display`? | the Compose tree (the Layout Inspector's): each Compose view's composables on screen, `name`, `file`, `line`, `package`, `lib` (a library's), `bounds`, `children`, and while counting `count`, the times each composed since counting began (per call site) |
-| `data` | `kind`?, `display`? | compose-preview-daemon's data products, read off the screen by the daemon's own extractors (the jars in `lib-extractors/`, each a `DataExtractor` it finds by `ServiceLoader`, run in the app's classloader): without `kind`, `kinds`, each with its `schemaVersion`; with it, `roots`, one per Compose root on screen, each with its `name`, its `bounds` on screen and that kind's `payload` (as the daemon writes it, for example `layout/inspector`'s layout tree) or an `error` |
+| `data` | `kind`?, `record`?, `reset`?, `display`? | compose-preview-daemon's data products, read off the screen by the daemon's own extractors (the jars in `lib-extractors/`, each a `DataExtractor` it finds by `ServiceLoader`, run in the app's classloader): without `kind`, `kinds`, each with its `schemaVersion`; with it, `roots`, one per Compose root on screen, each with its `name`, its `bounds` on screen and that kind's `payload` (as the daemon writes it, for example `layout/inspector`'s layout tree) or an `error`. A kind that accrues while the app runs (`compose/recomposition`) is recorded: `record` true starts it on each Compose root on screen (each root says whether it is: `recordingOn`), false stops it; while it records, a read answers with `recordingOn` and the payload since it started, or with `reset` since the last read |
 | `theme` | `display`? | the Material themes and fonts on screen, in compose-preview-daemon's `compose/theme` and `fonts/used` shapes: `themes`, each a `MaterialTheme` the layouts on screen were composed under (the most used first), with its `system` (`material3`, `material`, `wear-material3`, `wear-material`), `resolvedTokens` (`colorScheme` role to `#AARRGGBB`, `typography` role to its style, `shapes` role to its description), `nodes` and `bounds`; and `fonts.fonts`, each family, weight and style the text on screen resolved, with `uses` and a few `samples` |
 | `find` | selector | matching nodes |
 | `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
@@ -2305,6 +2305,13 @@ have (`getX_impl` for `getX-impl`). A new kind is a new jar. The web viewer's In
 `layout/inspector` as Layout: each layout node named for the composable that wrote it, with its size,
 modifiers and the design tokens they resolve to. The distribution ships the extractors when the
 build's `composeai.extractorsVersion` names a daemon release that has them.
+
+A kind that accrues while the app runs is recorded instead of read: `compose/recomposition` counts
+how often each composable recomposed. `data` with `record: true` starts it on each Compose root on
+screen, observing the root's `Recomposer`; a read while it records returns the counts since then
+(with `reset`, since the last read), each scope named for its composable, with its file, its bounds
+in the root and why it recomposed (a state it read, or its caller re-running it with new
+arguments); `record: false` stops it. A window that opens while it records is not counted.
 
 **Wi-Fi.** `WifiManager` reports the radio (`WIFI_STATE_CHANGED` when it changes), the access point
 (SSID `AndroidWifi` unless `wifi connect` names another; `NETWORK_STATE_CHANGED` on each
