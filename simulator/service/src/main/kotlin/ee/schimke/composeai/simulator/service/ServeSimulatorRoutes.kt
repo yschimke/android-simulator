@@ -133,6 +133,7 @@ class ServeSimulator(
     releases?.close()
     sessions.close()
     startupShots?.close()
+    sessions.runtime.close()
   }
 
   private companion object {

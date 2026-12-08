@@ -85,6 +85,7 @@ class AppSimulatorPoolTest {
     )
     assertTrue(AppSimulatorLauncher.fixedWhenPooled("robolectric.offline"))
     assertTrue(AppSimulatorLauncher.fixedWhenPooled(SimulatorJvm.PROPERTY_FORM_FACTOR))
+    assertTrue(AppSimulatorLauncher.fixedWhenPooled(SimulatorJvm.PROPERTY_DISABLE_PLUGINS))
     assertFalse(AppSimulatorLauncher.fixedWhenPooled(SimulatorJvm.PROPERTY_LOCATION))
     assertFalse(AppSimulatorLauncher.fixedWhenPooled(SimulatorJvm.PROPERTY_QUALIFIERS))
   }

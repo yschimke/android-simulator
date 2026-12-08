@@ -122,7 +122,7 @@ interface SimulatorProcess : AutoCloseable {
  * How the server starts simulators. The production one is [LauncherSimulatorRuntime]; tests use a
  * fake.
  */
-interface SimulatorRuntime {
+interface SimulatorRuntime : AutoCloseable {
   sealed interface Availability {
     data object Ready : Availability
 
@@ -160,6 +160,9 @@ interface SimulatorRuntime {
    * that later starts from it then never converts. A runtime with nothing to convert does nothing.
    */
   fun prepare(apk: File) {}
+
+  /** Ends what this runtime keeps running between sessions, such as prepared JVMs. */
+  override fun close() {}
 
   companion object {
     const val UNAVAILABLE_SIMULATOR = "simulator_missing"
@@ -239,13 +242,15 @@ class LauncherSimulatorRuntime(
 
   /** The pool, started once the simulator can run here ([availability]); null with none asked. */
   @Volatile private var started: AppSimulatorPool? = null
+  @Volatile private var closed = false
 
   private fun pool(homeDir: File): AppSimulatorPool? {
-    if (poolSizes.isEmpty()) return null
+    if (poolSizes.isEmpty() || closed) return null
     started?.let {
       return it
     }
     return synchronized(this) {
+      if (closed) return null
       started
         ?: AppSimulatorPool(
             host(homeDir),
@@ -268,9 +273,10 @@ class LauncherSimulatorRuntime(
   fun pooled(): Map<AppSimulatorDevice, Int> =
     started?.idle()?.entries?.associate { (key, n) -> key.device to n }.orEmpty()
 
-  /** Ends the prepared JVMs. */
-  fun closePool() {
+  /** Ends the prepared JVMs; none are prepared again. */
+  override fun close() {
     synchronized(this) {
+      closed = true
       started?.close()
       started = null
     }

@@ -1298,6 +1298,8 @@ public object AppSimulatorLauncher {
           SimulatorJvm.PROPERTY_WEBVIEW,
           SimulatorJvm.PROPERTY_CONTROL,
           SimulatorJvm.PROPERTY_POOLED,
+          // Plugins are discovered and their shadows installed as the sandbox is built.
+          SimulatorJvm.PROPERTY_DISABLE_PLUGINS,
           "composeai.simulator.image",
           "composeai.simulator.instrument",
           "java.io.tmpdir",
