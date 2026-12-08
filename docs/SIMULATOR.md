@@ -5036,7 +5036,7 @@ values `{"type":"long"|"float"|"double"|"bytes"|"string[]"|"stringList"|"intList
 On a real phone the Wearable Data Layer exists only once a Wear OS companion app is installed:
 Play services enables it for the Pixel Watch app, Samsung's Galaxy Wearable or the Wear OS app.
 Without one every `Wearable` client call fails, and apps that assume it never does crash or hang
-on most phones. `--wear-companion none|pixel|samsung|wearos` (MCP: `wearCompanion`) picks the
+on most phones. `--wear-companion none|pixel|samsung` (MCP: `wearCompanion`) picks the
 phone's companion app:
 
 | `--wear-companion` | Package installed | The phone's Data Layer |
@@ -5044,7 +5044,11 @@ phone's companion app:
 | `none` (default for a phone launched alone) | none | every call of every Wearable client (`getConnectedNodes`, `putDataItem`, `addListener`, …) fails with `ApiException` `17: API: Wearable.API is not available on this device. Connection failed with: ConnectionResult{statusCode=API_UNAVAILABLE, …}` (`API_NOT_CONNECTED`), each reported as a `datalayer` event of kind `unavailable` naming the call; `checkApiAvailability` reports `API_UNAVAILABLE`; under `--pair` the watch never sees the phone |
 | `pixel` (default with `--pair`, `--app` devices or `--data-layer agent`) | `com.google.android.apps.wear.companion` (Pixel Watch, with its launcher activity and tile-editor deep link) | works; alone, no node is ever connected (`getConnectedNodes` is empty, `sendMessage` fails with `TARGET_NODE_NOT_CONNECTED`) |
 | `samsung` | `com.samsung.android.app.watchmanager` (Galaxy Wearable) | as `pixel` |
-| `wearos` | `com.google.android.wearable.app` (Wear OS) | as `pixel` |
+
+Only the Pixel Watch app takes Horologist's tile-install deep link, so `samsung` is where an
+app's install-tile prompt finds nothing to offer. A niche `--wear-companion wearos` installs the
+older Wear OS app (`com.google.android.wearable.app`) instead, behaving as `samsung`, for an app
+suspected of treating it differently.
 
 The installed package is what `PackageManager` lists and what `NodeClient.getCompanionPackageForNode`
 names for a connected watch, so Horologist's `startCompanion` launches it. A watch always has the

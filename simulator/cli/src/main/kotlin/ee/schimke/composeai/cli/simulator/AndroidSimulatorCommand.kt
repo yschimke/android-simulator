@@ -3770,7 +3770,10 @@ class AndroidSimulatorCommand(
      */
     val PLAY_SERVICES_STATES = listOf("installed", "none", "outdated", "disabled", "invalid")
 
-    /** What `--wear-companion` takes (`WearCompanionApp.Kind` in `:simulator-wearable`). */
+    /**
+     * What `--wear-companion` takes (`WearCompanionApp.Kind` in `:simulator-wearable`). `wearos`,
+     * the older Wear OS app, is accepted but not advertised: it behaves as `samsung`.
+     */
     val WEAR_COMPANIONS = listOf("none", "pixel", "samsung", "wearos")
 
     /** [dirs] ahead of the JVM's default `java.library.path` ([default], possibly empty). */
@@ -4182,12 +4185,12 @@ class AndroidSimulatorCommand(
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
                               app's error paths. With --pair, both devices.
         --wear-companion <c>  The phone's Wear OS companion app, which the Wearable Data
-                              Layer needs on a phone: none, pixel (Pixel Watch app),
-                              samsung (Galaxy Wearable) or wearos (Wear OS app). Default:
-                              none for a phone launched alone, so every Wearable call
-                              fails with API_NOT_CONNECTED as on a phone with no watch
-                              app; pixel with --pair or --data-layer agent. The package
-                              is installed and is what getCompanionPackageForNode names.
+                              Layer needs on a phone: none, pixel (Pixel Watch app) or
+                              samsung (Galaxy Wearable). Default: none for a phone
+                              launched alone, so every Wearable call fails with
+                              API_NOT_CONNECTED as on a phone with no watch app; pixel
+                              with --pair or --data-layer agent. The package is
+                              installed and is what getCompanionPackageForNode names.
                               A watch always has the Data Layer.
         --state <file>        Start the device in a known state: a JSON or YAML file whose
                               keys are control commands and values their arguments

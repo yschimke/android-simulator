@@ -34,7 +34,10 @@ public final class WearCompanionApp {
     /** Samsung's Galaxy Wearable, as a phone paired with a Galaxy Watch has it. */
     SAMSUNG(
         "samsung", "com.samsung.android.app.watchmanager", "Galaxy Wearable", "2.2.62.24101161"),
-    /** The Wear OS app ("Wear OS by Google"), the companion for other Wear OS watches. */
+    /**
+     * The older Wear OS app ("Wear OS by Google"), the companion for other Wear OS watches. Niche:
+     * accepted but not advertised, as it behaves as {@link #SAMSUNG} but for its package.
+     */
     WEAR_OS("wearos", "com.google.android.wearable.app", "Wear OS", "2.81.0.578312461");
 
     public final String id;
