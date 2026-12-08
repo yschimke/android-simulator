@@ -17,9 +17,11 @@ Needs JDK 21: set COMPOSE_PREVIEW_SIMULATOR_JAVA or pass --java.
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -39,9 +41,20 @@ def record(cli: Path, apk: Path, out: Path, java: str | None, timeout: float) ->
         command += ["--java", java]
     command.append(str(apk))
     sim = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                           stderr=subprocess.DEVNULL, text=True)
-    deadline = time.time() + timeout
+                           stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+
+    def kill() -> None:
+        # The CLI is a launcher script; its JVM is in the same process group.
+        try:
+            os.killpg(sim.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    # A watchdog, as reading the simulator's output blocks until it writes a line.
+    watchdog = threading.Timer(timeout, kill)
+    watchdog.start()
     try:
+        ready = False
         for line in sim.stdout:
             try:
                 event = json.loads(line).get("event")
@@ -50,21 +63,27 @@ def record(cli: Path, apk: Path, out: Path, java: str | None, timeout: float) ->
             if event == "error":
                 sys.exit(f"{apk.name}: the launch failed: {line.strip()}")
             if event == "ready":
+                ready = True
                 break
-            if time.time() > deadline:
-                sys.exit(f"{apk.name}: not ready in {timeout:.0f} s")
+        if not ready:
+            sys.exit(f"{apk.name}: exited, or not ready in {timeout:.0f} s")
         # The index is written 2 s after the ready mark, once the first frames have drawn.
         for _ in range(100):
             if out.exists() and out.stat().st_size > 0:
                 break
             time.sleep(0.1)
     finally:
+        watchdog.cancel()
         try:
             sim.stdin.write('{"id":1,"cmd":"quit"}\n')
-            sim.stdin.flush()
+            sim.stdin.close()
         except OSError:
             pass
-        sim.wait(timeout=30)
+        try:
+            sim.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            kill()
+            sim.wait()
     if not out.exists():
         sys.exit(f"{apk.name}: no index was written")
     return [name for name in out.read_text().split("\n") if name]
