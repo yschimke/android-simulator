@@ -120,13 +120,13 @@ public final class DataExtractors {
     ClassLoader extractorLoader = extractor.getClass().getClassLoader();
     if (record != null) {
       stop(extractorLoader, kind);
-      if (!record) return out.put("recording", false).object();
+      if (!record) return out.put("recordingOn", false).object();
       return out.put("roots", start(extractorLoader, kind, extractor, hosts)).object();
     }
     List<Recording> recorded = recordings(extractorLoader).get(kind);
     JSONArray payloads = new JSONArray();
     if (recorded != null) {
-      out.put("recording", true);
+      out.put("recordingOn", true);
       // Only the roots this command reads (its display's, shown): another display's recording
       // is neither read nor reset.
       for (Recording r : recorded) {
@@ -153,13 +153,13 @@ public final class DataExtractors {
         Method record = extractor.getClass().getMethod("record", Map.class);
         Object recording = record.invoke(extractor, context(host));
         if (recording != null) started.add(new Recording(host, recording));
-        root.put("recording", recording != null);
+        root.put("recordingOn", recording != null);
       } catch (NoSuchMethodException e) {
-        root.put("recording", false).put("error", "the extractor jars predate recording");
+        root.put("recordingOn", false).put("error", "the extractor jars predate recording");
       } catch (java.lang.reflect.InvocationTargetException e) {
-        root.put("recording", false).put("error", describe(e.getCause()));
+        root.put("recordingOn", false).put("error", describe(e.getCause()));
       } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-        root.put("recording", false).put("error", describe(e));
+        root.put("recordingOn", false).put("error", describe(e));
       }
       roots.put(root.object());
     }

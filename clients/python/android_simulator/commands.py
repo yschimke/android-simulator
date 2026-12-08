@@ -227,9 +227,9 @@ class Commands:
         `bounds` on screen and that kind's `payload` (as the daemon writes it, for example
         `layout/inspector`'s layout tree) or an `error`. A kind that accrues while the app runs
         (`compose/recomposition`) is recorded: `record` true starts it on each Compose root on
-        screen (each root says whether it is `recording`), false stops it; while it records, a read
-        answers with `recording` and the payload since it started, or with `reset` since the last
-        read
+        screen (each root says whether it is: `recordingOn`), false stops it; while it records, a
+        read answers with `recordingOn` and the payload since it started, or with `reset` since the
+        last read
         """
         return self._send(
             "data",

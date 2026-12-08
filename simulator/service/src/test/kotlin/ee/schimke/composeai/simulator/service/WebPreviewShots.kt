@@ -359,6 +359,22 @@ class WebPreviewShots {
     page.click("#sim-inspect-refresh")
     await("#sim-inspect-tree .empty:has-text(\"extractors\")")
     shot("viewer-inspect-layout-unavailable", "Viewer: Inspect's Layout without the extractor jars")
+
+    // Inspect's Recompose: what recomposed while recording, the screen coloured by it.
+    runtime.answers["data"] =
+      Json.parseToJsonElement(
+        """{"kind":"compose/recomposition","schemaVersion":2,"roots":[{"name":"AndroidComposeView","bounds":[0,0,540,960]}]}""",
+      )
+    page.click("#sim-inspect-heat-mode")
+    await("#sim-inspect-tree .empty:has-text(\"Record\")")
+    shot("viewer-inspect-recompose-idle", "Viewer: Inspect's Recompose before recording")
+    runtime.answers["data"] = Json.parseToJsonElement(RECOMPOSITION)
+    page.click("#sim-inspect-refresh")
+    await(".device.live.phone .screen .heat")
+    page.click("#sim-inspect-tree .row:has-text(\"TaskCard\")")
+    await(".device.live.phone .screen .hl.sel")
+    shot("viewer-inspect-recompose", "Viewer: Inspect's Recompose, a heat map of what recomposed")
+    page.click("#sim-inspect-views")
     runtime.answers.remove("data")
 
     // Inspect's Theme: the Material theme on screen (colours, type, shapes) and the fonts in use.
@@ -778,6 +794,22 @@ class WebPreviewShots {
               "tokens":{"backgroundColor":"#FFF3EDF7","cornerRadius":"12.0dp","shape":"rounded"}}]},
           {"nodeId":"11","component":"BoxMeasurePolicy","displayName":"FloatingActionButton","bounds":{"left":421,"top":826,"right":507,"bottom":912},"size":{"width":86,"height":86},
             "tokens":{"backgroundColor":"#FFEADDFF","cornerRadius":"16.0dp","shape":"rounded"}}]}]}}}]}
+      """
+
+    /**
+     * A `data` answer for `compose/recomposition` while recording: [COMPOSITION]'s screen after
+     * ticking a task a few times, each scope with its count, why it recomposed and its bounds.
+     */
+    const val RECOMPOSITION =
+      """
+      {"kind":"compose/recomposition","schemaVersion":2,"recordingOn":true,"roots":[{"name":"AndroidComposeView","bounds":[0,0,540,960],"payload":{"mode":"recording","nodes":[
+        {"nodeId":"a1","count":18,"reason":"STATE_READ","bounds":{"x":27,"y":133,"width":486,"height":90},"sourceFile":"TaskCard.kt","functionName":"TaskCard"},
+        {"nodeId":"a2","count":18,"reason":"PARAMETER_CHANGE","bounds":{"x":51,"y":151,"width":199,"height":30},"sourceFile":"Text.kt","functionName":"Text"},
+        {"nodeId":"a3","count":9,"reason":"BOTH","bounds":{"x":27,"y":241,"width":486,"height":90},"sourceFile":"TaskCard.kt","functionName":"TaskCard"},
+        {"nodeId":"a4","count":6,"reason":"PARAMETER_CHANGE","bounds":{"x":27,"y":133,"width":486,"height":90},"sourceFile":"TaskList.kt"},
+        {"nodeId":"a5","count":4,"reason":"STATE_READ","bounds":{"x":27,"y":133,"width":486,"height":507},"sourceFile":"TaskList.kt","functionName":"TaskList"},
+        {"nodeId":"a6","count":2,"reason":"PARAMETER_CHANGE","bounds":{"x":27,"y":349,"width":486,"height":90},"sourceFile":"TaskCard.kt","functionName":"TaskCard"},
+        {"nodeId":"a7","count":1,"reason":"STATE_READ","bounds":{"x":421,"y":826,"width":86,"height":86},"sourceFile":"TasksScreen.kt","functionName":"AddButton"}]}}]}
       """
 
     /**

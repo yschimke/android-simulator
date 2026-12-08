@@ -244,6 +244,7 @@ button.danger{color:var(--danger)}button.danger:hover{border-color:var(--danger)
 .device.focused .foot .name{color:var(--accent);font-weight:600}
 .screen .hl{position:absolute;pointer-events:none;border:2px solid #e8710a;background:rgba(232,113,10,.12);border-radius:2px;z-index:2}
 .screen .hl.sel{border-color:var(--accent);background:rgba(53,103,232,.14)}
+.screen .heat{position:absolute;pointer-events:none;border-radius:2px;z-index:1;mix-blend-mode:multiply}
 .screen.picking{cursor:crosshair}
 .device.dragover .screen{outline:3px dashed var(--accent);outline-offset:4px}
 /* The status bar: which device has the keyboard, and where the commands are. */
@@ -291,6 +292,8 @@ dialog::backdrop{background:rgba(10,12,16,.35)}
 .tree .cnt{margin-left:auto;padding:0 6px;border-radius:8px;color:var(--muted);font-variant-numeric:tabular-nums}
 .tree .cnt.re{color:#b06000;background:rgba(232,113,10,.14)}
 .tree .cls{color:var(--fg)}.tree .txt{color:#1e8e3e;overflow:hidden;text-overflow:ellipsis}.tree .rid{color:var(--muted)}
+.tree .why{font-size:11px;color:var(--muted);white-space:nowrap}
+.tree .cnt.hot{color:#fff}
 .tree .chip{flex:none;width:12px;height:12px;margin-left:auto;border-radius:3px;border:1px solid var(--edge)}
 .node{margin-top:10px}.details[hidden]{display:none}
 /* App: the operator's tools for the app and the device's state. */
