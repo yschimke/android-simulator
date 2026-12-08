@@ -10,6 +10,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Priority;
@@ -17,6 +20,7 @@ import javax.inject.Named;
 import org.robolectric.internal.bytecode.ClassInstrumentor;
 import org.robolectric.internal.bytecode.InstrumentationConfiguration;
 import org.robolectric.internal.bytecode.ResourceProvider;
+import org.robolectric.internal.bytecode.UrlResourceProvider;
 import org.robolectric.pluginapi.Sdk;
 import org.robolectric.simulator.SimulatorClassLoader;
 
@@ -104,6 +108,7 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       field.setAccessible(true);
       ResourceProvider sdk = (ResourceProvider) field.get(this);
       if (sdk == null) return;
+      sdkResources = sdk;
       field.set(
           this,
           new ResourceProvider() {
@@ -125,6 +130,122 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     } catch (ReflectiveOperationException | RuntimeException e) {
       System.err.println("android-simulator: the APK's own libraries cannot take precedence: " + e);
     }
+  }
+
+  /**
+   * Hands this loader the APK and its converted classes: a pooled simulator's sandbox was built
+   * with none ({@code PooledBind}). Robolectric's {@code SimulatorClassLoader} reads the app's jars
+   * through one field, set once when it is built; this replaces it, before any class of the app's
+   * has been asked for, so the app's classes come from them as in any launch.
+   */
+  void bindApk(List<Path> jars) {
+    URL[] urls = new URL[jars.size()];
+    try {
+      for (int i = 0; i < urls.length; i++) urls[i] = jars.get(i).toUri().toURL();
+      java.lang.reflect.Field field =
+          org.robolectric.simulator.SimulatorClassLoader.class.getDeclaredField("extraClassLoader");
+      field.setAccessible(true);
+      field.set(this, new UrlResourceProvider(urls));
+    } catch (ReflectiveOperationException | MalformedURLException e) {
+      throw new IllegalStateException("cannot bind the app's jars to the sandbox: " + e, e);
+    }
+  }
+
+  /**
+   * An app's native library from the directories {@code java.library.path} names now. The JVM
+   * reads that property once, when it starts; a pooled simulator learns the app's libraries only
+   * when its app is bound, and sets the property then. For any other launch the property is what
+   * the JVM read, and this finds what it would have.
+   */
+  @Override
+  protected String findLibrary(String libname) {
+    String found = libraryIn(System.getProperty("java.library.path", ""), libname);
+    return found != null ? found : super.findLibrary(libname);
+  }
+
+  /** [libname]'s file in the first directory of [path] that has it, or null. */
+  static String libraryIn(String path, String libname) {
+    String fileName = System.mapLibraryName(libname);
+    for (String dir : path.split(File.pathSeparator)) {
+      if (dir.isEmpty()) continue;
+      File library = new File(dir, fileName);
+      if (library.isFile()) return library.getAbsolutePath();
+    }
+    return null;
+  }
+
+  /** The classes read from the APK: never preloaded into a pooled simulator. */
+  private final Set<String> fromApk = ConcurrentHashMap.newKeySet();
+
+  /** The simulated SDK's jar, which the sandbox reads before the APK. */
+  private ResourceProvider sdkResources;
+
+  /**
+   * Whether class resource [name] comes from the same jar whatever the APK holds: the simulated
+   * SDK's (read before the APK, but for {@link #APK_FIRST}), the runtime's for {@link
+   * #runtimeFirst}, or Robolectric's and the simulator's own, which no app carries. Any other
+   * class the runtime served here was the runtime's only because this APK had none.
+   */
+  boolean servedAlikeForAnyApp(String name) {
+    if (runtimeFirst(name)) return true;
+    if (name.startsWith("org/robolectric/") || name.startsWith("ee/schimke/composeai/simulator/")) {
+      return true;
+    }
+    return !apkFirst(name) && sdkResources != null && sdkResources.getResource(name) != null;
+  }
+
+  /**
+   * Of [names], already loaded here, those the bound APK carries and would have served in a
+   * launch that started with it: a pooled simulator loaded the runtime's copy instead.
+   */
+  List<String> shadowedByApk(List<String> names) {
+    List<String> shadowed = new ArrayList<>();
+    for (String name : names) {
+      String resource = name.replace('.', '/') + ".class";
+      if (runtimeFirst(resource) || (!apkFirst(resource) && sdkResources != null
+          && sdkResources.getResource(resource) != null)) {
+        continue;
+      }
+      if (apkHas(resource)) shadowed.add(name);
+    }
+    return shadowed;
+  }
+
+  /**
+   * The classes this sandbox loaded that any app's launch would load the same way: from the
+   * simulated SDK or the simulator's own jars, never from the APK. A pooled simulator loads them
+   * before its app is named ({@code PooledLaunch}).
+   */
+  List<String> appIndependentClasses() {
+    List<String> names = new ArrayList<>();
+    for (String name : loadedClassNames()) {
+      String resource = name.replace('.', '/') + ".class";
+      if (fromApk.contains(resource) || !servedAlikeForAnyApp(resource)) continue;
+      names.add(name);
+    }
+    return names;
+  }
+
+  private List<String> loadedClassNames() {
+    synchronized (defined) {
+      return new ArrayList<>(defined);
+    }
+  }
+
+  /** The classes this loader defined, in order; kept only to record a preload index. */
+  private final java.util.LinkedHashSet<String> defined = new java.util.LinkedHashSet<>();
+
+  private final boolean recording = System.getProperty(PooledLaunch.RECORD_PROPERTY) != null;
+
+  @Override
+  public Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+    Class<?> loaded = super.loadClass(name, resolve);
+    if (recording && loaded.getClassLoader() == this) {
+      synchronized (defined) {
+        defined.add(name);
+      }
+    }
+    return loaded;
   }
 
   /** Whether the APK has resource [name]. */
@@ -195,7 +316,10 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       }
     }
     InputStream app = super.getClassBytesFromAlternateClassLoader(classResName);
-    if (app != null) return noting(app);
+    if (app != null) {
+      fromApk.add(classResName);
+      return noting(app);
+    }
     URL stub = platformStubUrl(classResName);
     if (stub != null) {
       try {

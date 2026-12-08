@@ -1885,7 +1885,7 @@ does for an agent, from `com.android.shell` (as `adb shell cmd app_function exec
 does), with `params` as the parameter document (strings, numbers, booleans, objects, arrays of
 one of them), and replies with the result document's properties (`androidAppfunctionsReturnValue`
 for androidx's) or the function's error; a function that answers later sends an `appFunction`
-event. It needs `--sdk 36`, where the platform type exists.
+event. It needs API 36 or later, where the platform type exists; the default level, 37, has it.
 
 The metadata is every XML asset whose root is `<appfunctions>`: androidx.appfunctions 1.0 names
 each service's file (`appFunctionXmlFileName`, which the service's `android.app.appfunctions.v2`
@@ -1929,8 +1929,8 @@ Nothing is exposed otherwise; a launch can opt out with `appFunctions: false`.
   `notifications/tools/list_changed` as they come with a launch, are read again after
   `simulator_restart` / `simulator_update` / `simulator_reload`, and go with `simulator_stop` or
   an exit. With `install` or `pair`, every app's functions are tools, each called on its device.
-- `appFunctions` implies `sdk: 36` unless the launch names another level; below 36 the launch says
-  why there are no tools.
+- `appFunctions` needs API 36 or later, which the default level (37) is; a launch that names a
+  level below 36 says why there are no tools.
 - What the simulator does not do: the system's enabled state (`setAppFunctionEnabled`; a function
   not enabled by default says so in its description but still runs), functions an app registers
   at run time rather than from a service, and `Parcelable` parameters, which JSON cannot carry.
@@ -4391,6 +4391,46 @@ A cold Sunflower restart's `startup` is 0.2 s of JVM, 1.2 s of sandbox, 3.7 s to
 2.3 s, with the rest paid ahead. Snapshotting and restoring the data takes about 30 ms, and
 stopping the old JVM 0.4 s. A waiting standby holds about 390 MB.
 
+**A pooled JVM** goes one step further back: it boots before its app is named, so one JVM can be
+kept warm for any app of an SDK and form factor. It starts with `-Dcomposeai.simulator.pooled=true`
+and no arguments, builds Robolectric's sandbox with no APK classes, loads (without initializing)
+the framework and runtime classes every launch loads, `preload-classes.txt` in `simulator-host`, and
+prints `{"event":"pooled"}`. It then reads one line from stdin:
+
+```json
+{"bind":{"apk":"/path/app.apk","classes":["/path/classes.jar"],"properties":{"java.library.path":"/path/natives"}}}
+```
+
+`properties` are set as system properties before anything reads them; `java.library.path` is read
+again for each native library, so an app's natives can be named at bind. The APK's jars are then
+put behind the sandbox's class loader and the launch goes on as any other, its control channel
+included. A bind line that cannot be read exits 2, and stdin closing first exits 0. `startup`
+reports `pooled: true`, `preparedMs` for the boot paid ahead, and `applicationMs` and `totalMs`
+from the bind. Properties read while the sandbox is built, such as the device and the SDK, are
+fixed when the JVM starts: a pool is kept per SDK, device and those properties. `SimulatorJvm`'s
+`pooledCommand` and `bindLine` build both halves.
+
+The index holds only classes that any app loads from the same jars: the framework's, Robolectric's
+and the simulator's own, but not androidx, Kotlin or anything else an APK can bring its own copy
+of. A class an APK does bring, which the index preloaded from the runtime, is named in a warning
+at bind. Regenerate the index after a Robolectric or SDK update with `scripts/preload_index.py`,
+which boots a phone and a watch with `-Dcomposeai.simulator.recordPreloadIndex=<file>` and merges
+what each loaded. `-Dcomposeai.simulator.preloadIndex=<file>` uses another index, or `none`.
+
+Measured from the bind line to `ready`, against a cold launch of the same APK, with screenshots
+identical to the cold launch's:
+
+| App | Cold launch | Pooled, bind to `ready` |
+| --- | --- | --- |
+| Phone system UI sample | 4.6 s | 2.2 to 2.5 s |
+| Interop sample | 4.9 s | 2.4 s |
+| Network sample | 5.0 s | 2.8 s |
+| Watch system UI sample | 5.3 s | 2.5 s |
+
+Preparing a pooled JVM takes about 2.1 s, and a waiting one holds about 250 MB. The CLI and the
+service do not keep a pool yet. A launch that names no `--sdk` runs the default level, API 37, so a
+pool of the default level's JVMs serves most launches.
+
 Why a new JVM rather than a new class loader in this one: Robolectric's sandbox and the framework's
 classes belong to a class loader, so a fresh sandbox costs almost what a fresh JVM does. Starting the
 JVM itself is about 0.3 s of the total. The native graphics runtime also binds to one class loader
@@ -6092,5 +6132,5 @@ What does not, or not yet:
   do, and there is no projection from a phone app.
 - **Stack traces say `Unknown Source`** for app frames (dex2jar keeps line numbers, not the source
   file attribute).
-- **SDK level.** One of Robolectric's supported levels (`--sdk`, default 36), fetched as
+- **SDK level.** One of Robolectric's supported levels (`--sdk`, default 37), fetched as
   `android-all-instrumented` on first use like any Robolectric run.

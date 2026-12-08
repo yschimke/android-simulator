@@ -13,7 +13,7 @@ internal object SimulatorRuntimeSupport {
   const val MAX_SDK: Int = 37
 
   /** Default SDK level when the user does not pass `--sdk`. */
-  const val DEFAULT_SDK: Int = 36
+  const val DEFAULT_SDK: Int = 37
 
   private const val CLI_SKIKO_DIR_PROPERTY = "composeai.cli.skikoDir"
   private const val CLI_SKIKO_PROVISIONER_CLASS_PROPERTY = "composeai.cli.skikoProvisionerClass"
