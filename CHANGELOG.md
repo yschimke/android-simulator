@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.39.0](https://github.com/yschimke/android-simulator/compare/v0.38.0...v0.39.0) (2026-12-08)
+
+
+### Features
+
+* **cli:** ship the layout and recomposition extractors from compose-preview-daemon 3.30.4 ([#454](https://github.com/yschimke/android-simulator/issues/454)) ([a832cf8](https://github.com/yschimke/android-simulator/commit/a832cf80de4f6f2315e4889c60354cec3c290190))
+* **host-natives:** libmatrix_sdk_ffi and libsqlcipher host builds, so Element X starts ([#442](https://github.com/yschimke/android-simulator/issues/442)) ([a0562fc](https://github.com/yschimke/android-simulator/commit/a0562fce1b1f3aa068fdef99d7adf74a7e4538a9))
+* **launch:** pool watch faces and the default process of multi-process apps ([#456](https://github.com/yschimke/android-simulator/issues/456)) ([881b388](https://github.com/yschimke/android-simulator/commit/881b388a439e51398869c966f6ce30e85cbb0997))
+* **service:** launch phase timing and progress; index device badges ([#446](https://github.com/yschimke/android-simulator/issues/446)) ([a115416](https://github.com/yschimke/android-simulator/commit/a115416ad2e034233ecf0b62740ce0fa9d59a44c))
+* **simulator:** Compose tree in Inspect, with recomposition counts; fix the highlight's offset ([#447](https://github.com/yschimke/android-simulator/issues/447)) ([5636c20](https://github.com/yschimke/android-simulator/commit/5636c2046b01d30d0a7fa8fbb2f1085d12012f23))
+* **simulator:** pooled simulator JVMs that boot before their app is named ([#451](https://github.com/yschimke/android-simulator/issues/451)) ([8d99c80](https://github.com/yschimke/android-simulator/commit/8d99c80b57e1736c6e2ed622af18285e4bdc03aa))
+* **simulator:** record compose/recomposition, and Inspect's Recompose heat map ([#452](https://github.com/yschimke/android-simulator/issues/452)) ([5689cc2](https://github.com/yschimke/android-simulator/commit/5689cc22b20659d2e9bc659cd0748a573394dfd0))
+* **simulator:** run compose-preview-daemon's data extractors on screen ([#450](https://github.com/yschimke/android-simulator/issues/450)) ([7ff4a2c](https://github.com/yschimke/android-simulator/commit/7ff4a2cffeaa04e5dd738a127d3e92fea7b1ad58))
+* **simulator:** simulate a phone without a Wear OS companion app ([#455](https://github.com/yschimke/android-simulator/issues/455)) ([fe0d177](https://github.com/yschimke/android-simulator/commit/fe0d1772afce7b040012188ae3b359ce11db6b7a))
+* **simulator:** the service keeps a phone and a watch simulator JVM prepared ([#453](https://github.com/yschimke/android-simulator/issues/453)) ([4b8d92f](https://github.com/yschimke/android-simulator/commit/4b8d92f500b98bb8ad80426d74e29a75337d0468))
+* **simulator:** Theme in Inspect, the Material theme and fonts on screen ([#448](https://github.com/yschimke/android-simulator/issues/448)) ([165b3d2](https://github.com/yschimke/android-simulator/commit/165b3d2cfd225a4bbdf0f5a6aa25026d32b62cf0))
+* **viewer:** the tools panel starts closed, opened from the status bar ([#457](https://github.com/yschimke/android-simulator/issues/457)) ([cdee5d6](https://github.com/yschimke/android-simulator/commit/cdee5d62d9128cd74a96aeb25c483a07a2bb8430))
+
+
+### Performance Improvements
+
+* **simulator:** launch ~2 s faster: no headless Swing listener, C1-only JVM, variable fonts ([#449](https://github.com/yschimke/android-simulator/issues/449)) ([e51dd28](https://github.com/yschimke/android-simulator/commit/e51dd282e3305af7bac961b1becf09ed27b22fc5))
+
 ## [0.38.0](https://github.com/yschimke/android-simulator/compare/v0.37.0...v0.38.0) (2026-12-07)
 
 
