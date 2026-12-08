@@ -13,15 +13,19 @@ import java.nio.file.StandardCopyOption
  */
 internal object SlotFiles {
 
-  /** [source] at [target], linked or copied; [target]. */
+  /**
+   * [source] at [target], linked or copied; [target]. A symbolic link is resolved first: a hard
+   * link to the link itself would dangle in the slot, or point outside what the jail may read.
+   */
   fun link(source: File, target: File): File {
     target.parentFile?.mkdirs()
+    val real = source.toPath().toRealPath()
     try {
-      Files.createLink(target.toPath(), source.toPath())
+      Files.createLink(target.toPath(), real)
     } catch (_: IOException) {
-      Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+      Files.copy(real, target.toPath(), StandardCopyOption.REPLACE_EXISTING)
     } catch (_: UnsupportedOperationException) {
-      Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+      Files.copy(real, target.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
     return target
   }

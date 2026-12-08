@@ -109,6 +109,12 @@ class AppSimulatorPoolTest {
       Files.getAttribute(linked.toPath(), "unix:ino"),
       "a hard link on one file system",
     )
+
+    val apks = tmp.newFolder("apks")
+    Files.createSymbolicLink(File(apks, "app.apk").toPath(), apks.toPath().relativize(jar.toPath()))
+    val viaLink = SlotFiles.link(File(apks, "app.apk"), File(slot, "app.apk"))
+    assertFalse(Files.isSymbolicLink(viaLink.toPath()), "a symbolic link is resolved first")
+    assertEquals("classes", viaLink.readText())
   }
 
   @Test
