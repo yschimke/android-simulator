@@ -106,8 +106,10 @@ internal class AdbDeviceServer(
               if (stream == null) {
                 send(Message(AdbWire.A_CLSE, 0, message.arg0))
               } else {
-                stream.received(message.data)
+                // OKAY first: once the data is queued, the stream's socket can reply or close,
+                // and its CLSE must not reach the host before this WRTE's OKAY.
                 send(Message(AdbWire.A_OKAY, stream.localId, stream.remoteId))
+                stream.received(message.data)
               }
             }
             AdbWire.A_CLSE -> streams.remove(message.arg1)?.closedByHost()
