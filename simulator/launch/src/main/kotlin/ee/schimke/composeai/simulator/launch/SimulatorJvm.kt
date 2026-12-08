@@ -16,7 +16,18 @@ public object SimulatorJvm {
   public const val HOST_JAR_PREFIX: String = "simulator-host"
 
   /**
-   * Collector settings for every simulator JVM.
+   * Settings for every simulator JVM: launch speed, then the collector's.
+   *
+   * A launch is class loading and one-off code: Robolectric's sandbox defines and instruments some
+   * 20,000 classes before the first frame. The JVM's second compiler (C2) spends most of that time
+   * competing for the CPU on code that has finished running before it is compiled, so the simulator
+   * stops at C1 (`-XX:TieredStopAtLevel=1`): 0.6 s off a 6.4 s launch, and no slower once running
+   * (screenshots and hierarchy dumps were 10% faster). Verifying the bytecode of every class the
+   * sandbox defines is another 0.4 s: the platform's own classes, Robolectric's instrumented
+   * copies, and the app's (`-XX:-BytecodeVerificationRemote`, which the JDK's own classes never get
+   * either). A reference to a class nobody has then fails where it runs, as on ART, not when its
+   * caller loads. Together, 1.1 s. A later `--jvm-opt` wins: `-XX:TieredStopAtLevel=4` brings C2
+   * back.
    *
    * Android's graphics objects — bitmaps, render nodes, canvases — are small on the Java heap and
    * own native memory that is freed only when the collector finds them unreachable. An app idling
@@ -25,7 +36,13 @@ public object SimulatorJvm {
    * with 116 MB of live heap, and to 5.4 GB in longer runs whatever its `-Xmx`. A periodic
    * collection, only when none has run for that long, keeps it flat (990 MB).
    */
-  public val JVM_ARGS: List<String> = listOf("-XX:G1PeriodicGCInterval=5000")
+  public val JVM_ARGS: List<String> =
+    listOf(
+      "-XX:TieredStopAtLevel=1",
+      "-XX:+UnlockDiagnosticVMOptions",
+      "-XX:-BytecodeVerificationRemote",
+      "-XX:G1PeriodicGCInterval=5000",
+    )
 
   /**
    * What Robolectric needs before anything initialises: native access and the `--add-opens` set for

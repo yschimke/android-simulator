@@ -96,6 +96,8 @@ dependencies {
   testImplementation(libs.robolectricSandbox) { isTransitive = false }
   testImplementation(libs.robolectricAnnotations) { isTransitive = false }
   testImplementation(libs.robolectricShadowapi) { isTransitive = false }
+  // HeadlessUiTest rewrites Robolectric's own Simulator class.
+  testImplementation(libs.robolectricSimulator) { isTransitive = false }
   testImplementation(libs.guava.android)
   testImplementation(libs.json.org)
   testImplementation(libs.dex2jar.tools)
