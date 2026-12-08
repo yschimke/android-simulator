@@ -5,7 +5,7 @@ Layer, which delivers only between the same package on each device:
 
 | Module | Shows | Does |
 | --- | --- | --- |
-| `:samples:datalayer-phone` | `Phone: <n> taps`, then `Phone: <n> sent to <nodes>` | its button counts taps and sends `hi <n>` to every connected node (alone, the node list never answers) |
+| `:samples:datalayer-phone` | `Phone: <n> taps`, then `Phone: <n> sent to <nodes>` | its button counts taps and sends `hi <n>` to every connected node (alone, the node list fails: a phone alone has no Wear OS companion app, `--wear-companion`) |
 | `:samples:datalayer-watch` | `Watch got <message>`, or `Watch: <n> taps` | shows each message it hears; its button counts taps |
 
 They are the fixtures for `AppSimulatorLauncherTest`'s paired and bundle runs: the phone's message

@@ -54,6 +54,21 @@ public final class DataLayerLink {
     return System.getProperty(HUB_PROPERTY) != null || agent();
   }
 
+  private static volatile boolean started;
+
+  /**
+   * Whether this simulator's {@code DataLayer} node exists: the app has Play services' Wearable
+   * classes, paired or not. Here, free of Play services types, for code loaded outside the sandbox.
+   */
+  public static boolean started() {
+    return started;
+  }
+
+  /** {@code DataLayer}'s word that its node exists. */
+  public static void markStarted() {
+    started = true;
+  }
+
   /** Whether the control channel, not another simulator, is the peer. */
   static boolean agent() {
     return Boolean.parseBoolean(System.getProperty(AGENT_PROPERTY));

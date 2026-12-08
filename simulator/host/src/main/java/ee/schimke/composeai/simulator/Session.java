@@ -333,11 +333,8 @@ public final class Session {
                 text -> text(text, android.view.Display.DEFAULT_DISPLAY, false))
             : null;
     if (phoneUi != null) screen.lockScreen(phoneUi.lockScreen);
-    // Only when paired: DataLayer needs the app's Play services classes to load at all.
-    SystemImageProfile imageProfile = SystemImageProfile.current();
-    int apiLevel = Build.VERSION.SDK_INT;
-    if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)
-        && DataLayerLink.enabled()) {
+    // Only once the node exists: DataLayer needs the app's Play services classes to load at all.
+    if (DataLayerLink.started()) {
       try {
         DataLayer.attach(protocol);
       } catch (LinkageError e) {
@@ -988,8 +985,8 @@ public final class Session {
         return deviceApps.splitCommand(c);
       case "dataLayer":
         try {
-          if (DataLayerLink.enabled() && c.has("action")) return DataLayer.agentCurrent(c);
-          if (DataLayerLink.enabled()) {
+          if (DataLayerLink.started() && c.has("action")) return DataLayer.agentCurrent(c);
+          if (DataLayerLink.started()) {
             // As if the app's android_wear_capabilities declared (or dropped) one: lets an agent
             // stand in for a capability an app forgot, and see what its peer does with it.
             if (c.has("addCapability")) {
@@ -1003,10 +1000,11 @@ public final class Session {
                   .answerAuth(c.getString("oauthResponse"), c.optInt("errorCode", -1));
             }
           }
-          JSONObject state = DataLayerLink.enabled() ? DataLayer.describeCurrent() : null;
+          JSONObject state = DataLayerLink.started() ? DataLayer.describeCurrent() : null;
           if (state == null) {
             throw new IllegalStateException(
-                "no data layer: launch with --pair <other.apk> or --data-layer agent");
+                "no data layer: the app does not include Play services Wearable, or the device"
+                    + " image has no Play services");
           }
           return state;
         } catch (LinkageError e) {

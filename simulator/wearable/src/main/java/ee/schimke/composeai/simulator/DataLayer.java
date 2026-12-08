@@ -78,8 +78,11 @@ import org.robolectric.RuntimeEnvironment;
  * wear://<node>/<path>} URI, created through {@link Navigator} as Play services would bind it.
  * Each delivery is reported on the control channel as a {@code datalayer} event.
  *
- * <p>Enabled by {@link #HUB_PROPERTY}, which the CLI sets for both simulators of {@code launch
- * --pair}; without it the app keeps Robolectric's behavior (no Play services).
+ * <p>Paired by {@link #HUB_PROPERTY}, which the CLI sets for both simulators of {@code launch
+ * --pair}, or by {@code --data-layer agent}. Without either the node still runs, alone: on a watch,
+ * or a phone with a Wear OS companion app ({@link WearCompanionApp}), the API works and no node is
+ * ever connected; on a phone without one, as by default for a phone launched alone, every client
+ * call fails as Play services fails it there ({@code API_NOT_CONNECTED}).
  */
 public final class DataLayer {
 
@@ -108,8 +111,17 @@ public final class DataLayer {
   private static volatile DataLayer instance;
   private static volatile Protocol protocol;
 
+  /** Whether this launch pairs the node with peers (a hub, or the agent). */
   static boolean enabled() {
     return DataLayerLink.enabled();
+  }
+
+  /**
+   * Whether the node exists: {@link #start} ran (the device has Play services and the app its
+   * Wearable classes).
+   */
+  static boolean started() {
+    return instance != null;
   }
 
   /** The control channel, once {@link Session} exists; null before. */
@@ -118,11 +130,12 @@ public final class DataLayer {
   }
 
   /**
-   * Starts the node before {@code Application.onCreate()}, so the peer sees it at once. Callers
-   * check {@link DataLayerLink#enabled()} first: loading this class needs the app's Play services.
+   * Starts the node before {@code Application.onCreate()}, so the peer sees it at once. Loading
+   * this class needs the app's Play services: callers catch the {@link LinkageError} of an app
+   * without them.
    */
   static void start(Application app) {
-    pairedDeviceType(app);
+    if (enabled()) pairedDeviceType(app);
     get(app);
   }
 
@@ -157,6 +170,7 @@ public final class DataLayer {
       if (instance == null) {
         DataLayer created = new DataLayer(app);
         instance = created;
+        DataLayerLink.markStarted();
         created.connect();
         NetworkSim.addListener(created::shareNetwork);
       }
@@ -268,6 +282,10 @@ public final class DataLayer {
   }
 
   private final Application app;
+  /** Whether this device is a watch, which always has the Wearable API. */
+  private final boolean watch;
+  /** The phone's companion app; {@link WearCompanionApp.Kind#NONE} leaves it without the API. */
+  final WearCompanionApp.Kind companion;
   private final Handler main = new Handler(Looper.getMainLooper());
   /** Where manifest services' callbacks run; started on first use. */
   private Handler listenerThread;
@@ -317,6 +335,8 @@ public final class DataLayer {
 
   private DataLayer(Application app) {
     this.app = app;
+    this.watch = isWatch(app);
+    this.companion = WearCompanionApp.current();
     this.localId = System.getProperty(NODE_PROPERTY, "sim-" + app.getPackageName());
     this.localName = System.getProperty(NAME_PROPERTY, localId);
     localCapabilities.addAll(manifestCapabilities(app));
@@ -338,8 +358,26 @@ public final class DataLayer {
     return result;
   }
 
+  /**
+   * Whether this device has the Data Layer at all: a watch, or a phone with a companion app. A
+   * phone without one never joins the hub nor takes a peer's frames: on a device no watch can pair
+   * with it.
+   */
+  boolean hasDataLayer() {
+    return watch || companion.installed();
+  }
+
   private void connect() {
-    if (!agent) {
+    if (!hasDataLayer()) {
+      log(
+          "node "
+              + localId
+              + " ("
+              + app.getPackageName()
+              + "): no Wear OS companion app on this phone, the Wearable API is unavailable");
+      return;
+    }
+    if (!agent && enabled()) {
       String hub = System.getProperty(HUB_PROPERTY);
       try {
         link = DataLayerLink.connect(hub, this::receive, this::hubClosed);
@@ -357,7 +395,7 @@ public final class DataLayer {
         // The app has no wear-phone-interactions.
       }
     } else {
-      PhoneCompanion.install(app);
+      PhoneCompanion.install(app, companion);
     }
     log("node " + localId + " (" + app.getPackageName() + ") capabilities " + localCapabilities);
   }
@@ -371,6 +409,40 @@ public final class DataLayer {
    */
   final DeferredTasks tasks =
       DeferredTasks.onMainWithUnblock(main::post, Looper.getMainLooper().getThread());
+
+  /**
+   * Whether the app's Wearable calls fail, as on a phone without a companion app or a device whose
+   * Play services are missing or broken ({@link WearCompanionApp#apiStatus}). Asked on every call,
+   * as the {@code playServices} command changes Play services while the app runs.
+   */
+  boolean off() {
+    return WearCompanionApp.apiStatus(watch) != 0;
+  }
+
+  /**
+   * The failed task every Wearable call gets when {@link #off}: Play services' {@code
+   * ApiException} {@code API_NOT_CONNECTED}, with its message; reported as a {@code datalayer}
+   * event of kind {@code unavailable} naming [call].
+   */
+  <T> Task<T> unavailable(String call) {
+    int status = WearCompanionApp.apiStatus(watch);
+    if (status == 0) status = PlayServices.API_UNAVAILABLE;
+    Protocol channel = protocol;
+    if (channel != null) {
+      channel.event(
+          "datalayer",
+          new Protocol.Json()
+              .put("kind", "unavailable")
+              .put("call", call)
+              .put("status", WearCompanionApp.statusName(status))
+              .put("companion", companion.id)
+              .object());
+    }
+    return laterFailure(
+        new ApiException(
+            new Status(
+                WearCompanionApp.API_NOT_CONNECTED, WearCompanionApp.unavailableMessage(status))));
+  }
 
   /** A task that completes on the main looper's next turn ({@link DeferredTasks}). */
   <T> Task<T> later(T value) {
@@ -423,15 +495,16 @@ public final class DataLayer {
   }
 
   /**
-   * The package of the app that manages [nodeId] on this side, as on a device: on the phone the
-   * Pixel Watch app ({@link PhoneCompanion}), on the watch the Wear OS app; null for a node that is
+   * The package of the app that manages [nodeId] on this side, as on a device: on the phone its
+   * companion app ({@link WearCompanionApp}: the Pixel Watch app, Galaxy Wearable or the Wear OS
+   * app; {@link PhoneCompanion}), on the watch the Wear OS app; null for a node that is
    * not connected. It is not the peer's own package: {@code
    * RemoteActivityHelper} addresses its broadcast to it, and Horologist's {@code startCompanion}
    * launches it.
    */
   synchronized String companionPackage(String nodeId) {
     if (!peers.containsKey(nodeId)) return null;
-    return isWatch(app) ? RemoteIntents.COMPANION_PACKAGE : PhoneCompanion.PACKAGE;
+    return watch ? RemoteIntents.COMPANION_PACKAGE : companion.packageName;
   }
 
   private synchronized List<String> peerIds() {
@@ -665,6 +738,7 @@ public final class DataLayer {
       System.err.println("datalayer: unreadable frame " + e);
       return;
     }
+    if (!hasDataLayer()) return;
     String from = frame.optString("from");
     String to = DataLayerFrames.text(frame.opt("to"));
     if (from.equals(localId) || (to != null && !to.equals(localId))) return;
@@ -1420,6 +1494,13 @@ public final class DataLayer {
     JSONArray itemArray = new JSONArray();
     synchronized (this) {
       json.put("node", nodeJson(localId, localName, app.getPackageName(), localCapabilities));
+      json.put("paired", enabled());
+      int status = WearCompanionApp.apiStatus(watch);
+      json.put("wearableApi", status == 0 ? "available" : WearCompanionApp.statusName(status));
+      if (!watch) {
+        json.put("companion", companion.id);
+        if (companion.installed()) json.put("companionPackage", companion.packageName);
+      }
       for (Peer peer : peers.values()) {
         peerArray.put(nodeJson(peer.id, peer.name, peer.packageName, peer.capabilities));
       }
