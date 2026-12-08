@@ -304,8 +304,11 @@ public final class PrefsInspector {
     }
     File parent = file.getParentFile();
     if (parent != null) parent.mkdirs();
-    Files.write(file.toPath(), encodePreferencesProto(map));
-    return getDataStore(context, new JSONObject().put("name", name));
+    byte[] updated = encodePreferencesProto(map);
+    Files.write(file.toPath(), updated);
+    boolean liveUpdated = DataStoreRegistry.tryLiveUpdate(file, updated);
+    return getDataStore(context, new JSONObject().put("name", name))
+        .put("liveUpdated", liveUpdated);
   }
 
   private static JSONObject removeDataStore(Context context, JSONObject c)
@@ -313,22 +316,35 @@ public final class PrefsInspector {
     String name = c.getString("name");
     String key = c.getString("key");
     File file = dataStoreFile(context, name);
+    boolean liveUpdated = false;
     if (file.isFile()) {
       Map<String, DsValue> map = decodePreferencesProto(Files.readAllBytes(file.toPath()));
       map.remove(key);
-      Files.write(file.toPath(), encodePreferencesProto(map));
+      byte[] updated = encodePreferencesProto(map);
+      Files.write(file.toPath(), updated);
+      liveUpdated = DataStoreRegistry.tryLiveUpdate(file, updated);
     }
-    return new JSONObject().put("name", name).put("store", "datastore").put("removed", key);
+    return new JSONObject()
+        .put("name", name)
+        .put("store", "datastore")
+        .put("removed", key)
+        .put("liveUpdated", liveUpdated);
   }
 
   private static JSONObject clearDataStore(Context context, JSONObject c)
       throws IOException, JSONException {
     String name = c.getString("name");
     File file = dataStoreFile(context, name);
+    boolean liveUpdated = false;
     if (file.isFile()) {
       Files.write(file.toPath(), new byte[0]);
+      liveUpdated = DataStoreRegistry.tryLiveUpdate(file, new byte[0]);
     }
-    return new JSONObject().put("name", name).put("store", "datastore").put("cleared", true);
+    return new JSONObject()
+        .put("name", name)
+        .put("store", "datastore")
+        .put("cleared", true)
+        .put("liveUpdated", liveUpdated);
   }
 
   // ---- Jetpack Proto DataStore (.pb) ----

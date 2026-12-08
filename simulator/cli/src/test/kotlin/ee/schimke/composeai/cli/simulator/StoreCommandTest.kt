@@ -208,4 +208,18 @@ class StoreCommandTest {
       dir.deleteRecursively()
     }
   }
+
+  @Test
+  fun resolveJavaExecutablePrefersJavaHomeOverLauncher() {
+    val dir = java.nio.file.Files.createTempDirectory("store-java-home").toFile()
+    try {
+      val bin = File(dir, "bin").apply { mkdirs() }
+      val unixJava = File(bin, "java").apply { writeText("") }
+      val winJava = File(bin, "java.exe").apply { writeText("") }
+      assertEquals(unixJava.absolutePath, StoreCommand.resolveJavaExecutable(dir.path, "Linux"))
+      assertEquals(winJava.absolutePath, StoreCommand.resolveJavaExecutable(dir.path, "Windows 11"))
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
 }
