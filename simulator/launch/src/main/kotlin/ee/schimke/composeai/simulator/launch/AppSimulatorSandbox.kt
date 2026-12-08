@@ -166,15 +166,33 @@ public class AppSimulatorSandbox(
    */
   internal fun simulator(): Jail = Jail(this)
 
-  internal class Jail(private val owner: AppSimulatorSandbox) : Closeable {
+  /**
+   * A pooled simulator's jail ([AppSimulatorPool]): started before its app is known, so its network
+   * is set up when the app is bound ([Jail.bindNetwork]), and it has a [Jail.slot], a directory it
+   * may only read, where the app's files are linked in at the bind.
+   */
+  internal fun pooledSimulator(): Jail = Jail(this, pooled = true)
+
+  internal class Jail(private val owner: AppSimulatorSandbox, pooled: Boolean = false) : Closeable {
     val dir: File =
       owner.workDir.absoluteFile.also(File::mkdirs).let {
         Files.createTempDirectory(it.toPath(), "sim-").toFile()
       }
     private val home = File(dir, "home").also(File::mkdirs)
     private val tmp = File(dir, "tmp").also(File::mkdirs)
-    private val proxy: SandboxProxy? =
-      (owner.network as? AppSimulatorNetwork.Proxy)?.let {
+
+    /**
+     * A pooled jail's app files, linked in by the host at the bind: beside [dir], not in it, since
+     * the app may write there, and these are the host's own files (hard links to its cache).
+     */
+    val slot: File? =
+      if (!pooled) null
+      else Files.createTempDirectory(owner.workDir.absoluteFile.toPath(), "slot-").toFile()
+
+    @Volatile private var proxy: SandboxProxy? = if (pooled) null else startProxy(owner.network)
+
+    private fun startProxy(network: AppSimulatorNetwork): SandboxProxy? =
+      (network as? AppSimulatorNetwork.Proxy)?.let {
         SandboxProxy(
             File(dir, "proxy.sock"),
             allow = it.allowHosts.map(String::lowercase).toSet(),
@@ -188,10 +206,11 @@ public class AppSimulatorSandbox(
 
     /**
      * Where the sandbox shares the host's loopback (Seatbelt), the one port of it the relay may
-     * listen on: fixed now, so the profile can allow it and nothing else there.
+     * listen on: fixed now, so the profile can allow it and nothing else there. A pooled jail,
+     * whose network is not known yet, always has one.
      */
     private val relayPort: Int? =
-      if (proxy != null && owner.sandbox.sharesHostLoopback) {
+      if ((pooled || proxy != null) && owner.sandbox.sharesHostLoopback) {
         java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
       } else null
 
@@ -200,8 +219,22 @@ public class AppSimulatorSandbox(
       put("java.io.tmpdir", tmp.path)
       // Java reads user.home from the account's passwd entry, not HOME: the jail's, too.
       put("user.home", home.path)
+      putAll(networkProperties())
+    }
+
+    private fun networkProperties(): Map<String, String> = buildMap {
       proxy?.let { put(SimulatorJvm.PROPERTY_PROXY_SOCKET, it.socket.path) }
-      relayPort?.let { put(SimulatorJvm.PROPERTY_PROXY_PORT, "$it") }
+      if (proxy != null) relayPort?.let { put(SimulatorJvm.PROPERTY_PROXY_PORT, "$it") }
+    }
+
+    /**
+     * A pooled jail's network, once its app is known: [network]'s proxy, on a socket in [dir], and
+     * what the simulator is told of it at the bind. Its sandbox must be this jail's own.
+     */
+    fun bindNetwork(network: AppSimulatorNetwork): Map<String, String> {
+      check(slot != null && proxy == null) { "only a pooled jail's network is bound, once" }
+      proxy = startProxy(network)
+      return networkProperties()
     }
 
     /**
@@ -218,7 +251,7 @@ public class AppSimulatorSandbox(
       owner.sandbox.wrap(
         command,
         SandboxPolicy(
-          read = owner.read + reads,
+          read = owner.read + reads + setOfNotNull(slot),
           write = setOf(dir) + extraWrite,
           network = SandboxPolicy.Network.NONE,
           home = home,
@@ -232,6 +265,8 @@ public class AppSimulatorSandbox(
       runCatching { proxy?.close() }
       // What the app wrote there may be links to anywhere: deleted, never followed.
       runCatching { SandboxFiles.deleteTree(dir) }
+      // Links to the host's files: deleted, never the files they link.
+      slot?.let { runCatching { SandboxFiles.deleteTree(it) } }
     }
   }
 

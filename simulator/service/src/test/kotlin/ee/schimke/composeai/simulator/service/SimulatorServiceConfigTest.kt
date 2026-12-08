@@ -70,6 +70,22 @@ class SimulatorServiceConfigTest {
   }
 
   @Test
+  fun `a phone and a watch JVM are kept prepared unless told otherwise`() {
+    assertEquals(mapOf("phone" to 1, "watch" to 1), config("SIM_ADMIN_TOKEN" to token).pool)
+    assertEquals(emptyMap(), config("SIM_ADMIN_TOKEN" to token, "SIM_POOL" to "none").pool)
+    assertEquals(
+      mapOf("phone" to 2, "watch" to 1),
+      config("SIM_ADMIN_TOKEN" to token, "SIM_POOL" to "phone:2, watch").pool,
+    )
+    assertEquals(
+      mapOf("watch" to 1),
+      config("SIM_ADMIN_TOKEN" to token, "SIM_POOL" to "phone:0,watch:1").pool,
+    )
+    assertTrue("names devices" in refused("SIM_ADMIN_TOKEN" to token, "SIM_POOL" to "tablet"))
+    assertTrue("0..8" in refused("SIM_ADMIN_TOKEN" to token, "SIM_POOL" to "phone:99"))
+  }
+
+  @Test
   fun `the DWF runtime is an operator's file, named absolutely`() {
     assertNull(config("SIM_ADMIN_TOKEN" to token).dwfRuntimeApk)
     val apk = File(dir.toFile(), "DeclarativeWatchFaceRuntime.apk").apply { writeText("apk") }

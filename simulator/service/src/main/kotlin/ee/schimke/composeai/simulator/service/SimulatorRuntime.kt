@@ -7,6 +7,7 @@ import ee.schimke.composeai.simulator.launch.AppSimulatorHost
 import ee.schimke.composeai.simulator.launch.AppSimulatorLaunch
 import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
 import ee.schimke.composeai.simulator.launch.AppSimulatorNetwork
+import ee.schimke.composeai.simulator.launch.AppSimulatorPool
 import ee.schimke.composeai.simulator.launch.AppSimulatorSandbox
 import ee.schimke.composeai.simulator.launch.AppSimulatorSession
 import ee.schimke.composeai.simulator.launch.ProcessDeath
@@ -121,7 +122,7 @@ interface SimulatorProcess : AutoCloseable {
  * How the server starts simulators. The production one is [LauncherSimulatorRuntime]; tests use a
  * fake.
  */
-interface SimulatorRuntime {
+interface SimulatorRuntime : AutoCloseable {
   sealed interface Availability {
     data object Ready : Availability
 
@@ -159,6 +160,9 @@ interface SimulatorRuntime {
    * that later starts from it then never converts. A runtime with nothing to convert does nothing.
    */
   fun prepare(apk: File) {}
+
+  /** Ends what this runtime keeps running between sessions, such as prepared JVMs. */
+  override fun close() {}
 
   companion object {
     const val UNAVAILABLE_SIMULATOR = "simulator_missing"
@@ -227,8 +231,56 @@ class LauncherSimulatorRuntime(
   private val dwfRuntime: File? = null,
   /** `SIM_LOCATION`: default startup location (`Mountain View`, `London`, `lat,lng`, or `none`). */
   private val defaultLocation: String? = null,
+  /**
+   * `SIM_POOL`: how many simulator JVMs to keep prepared for each device, before their app is known
+   * ([AppSimulatorPool]); a session of one app on one of them starts on one, in about half the
+   * time. Each waits at the default API level and [maxHeap], and holds about 250 MB.
+   */
+  private val poolSizes: Map<AppSimulatorDevice, Int> = emptyMap(),
   private val onLog: (String) -> Unit = { System.err.println(it) },
 ) : SimulatorRuntime {
+
+  /** The pool, started once the simulator can run here ([availability]); null with none asked. */
+  @Volatile private var started: AppSimulatorPool? = null
+  @Volatile private var closed = false
+
+  private fun pool(homeDir: File): AppSimulatorPool? {
+    if (poolSizes.isEmpty() || closed) return null
+    started?.let {
+      return it
+    }
+    return synchronized(this) {
+      if (closed) return null
+      started
+        ?: AppSimulatorPool(
+            host(homeDir),
+            poolSizes.mapKeys { (device, _) ->
+              AppSimulatorPool.Key(device, AppSimulatorLaunch.DEFAULT_SDK, maxHeap = maxHeap)
+            },
+            onLog,
+          )
+          .start()
+          .also {
+            started = it
+            onLog(
+              "serve: keeping ${poolSizes.entries.joinToString { "${it.value} ${it.key.id}" }} JVM(s) prepared",
+            )
+          }
+    }
+  }
+
+  /** How many prepared JVMs wait, by device. */
+  fun pooled(): Map<AppSimulatorDevice, Int> =
+    started?.idle()?.entries?.associate { (key, n) -> key.device to n }.orEmpty()
+
+  /** Ends the prepared JVMs; none are prepared again. */
+  override fun close() {
+    synchronized(this) {
+      closed = true
+      started?.close()
+      started = null
+    }
+  }
 
   /** The converted-APK cache: under [stateDir], the one path a jailed converter can write. */
   internal val cacheDir: File
@@ -259,6 +311,8 @@ class LauncherSimulatorRuntime(
     AppSimulatorLauncher.unavailableReason(host(homeDir))?.let {
       return SimulatorRuntime.Availability.Unavailable(SimulatorRuntime.UNAVAILABLE_SIMULATOR, it)
     }
+    // It can run: its prepared JVMs start now, ahead of the first session.
+    runCatching { pool(homeDir) }.onFailure { onLog("serve: no prepared JVMs: ${it.message}") }
     return SimulatorRuntime.Availability.Ready
   }
 
@@ -332,6 +386,7 @@ class LauncherSimulatorRuntime(
             restoreData = restored.mapKeys { (device, _) -> device.launcherDevice() },
           ),
           host,
+          pool = runCatching { pool(homeDir) }.getOrNull(),
         ) { device, event ->
           runCatching { onEvent(device.serverDevice(), event) }
             .onFailure { onLog("serve: simulator event: $it") }

@@ -128,6 +128,7 @@ class SimulatorRunner(
     connections.forEach { it.close() }
     watcher.shutdownNow()
     pool.shutdownNow()
+    runtime.close()
   }
 
   private inner class Connection(private val channel: SocketChannel) : Closeable {

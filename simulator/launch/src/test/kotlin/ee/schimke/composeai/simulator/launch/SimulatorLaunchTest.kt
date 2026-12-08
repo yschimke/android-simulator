@@ -94,11 +94,21 @@ class SimulatorLaunchTest {
         .toString()
     assertEquals(
       "{\"apk\":\"/a/app.apk\",\"classes\":[\"/c/classes.jar\"],\"properties\":" +
-        "{\"composeai.simulator.network\":\"offline\"," +
-        "\"java.library.path\":\"/n/linux-x86_64${File.pathSeparator}/usr/lib\"}}",
+        "{\"java.library.path\":\"/n/linux-x86_64${File.pathSeparator}/usr/lib\"," +
+        "\"composeai.simulator.network\":\"offline\"}}",
       bind,
     )
     assertTrue('\n' !in line)
+
+    val own =
+      SimulatorJvm.bindLine(
+        apk = File("/a/app.apk"),
+        classes = emptyList(),
+        properties = mapOf("java.library.path" to "/mine"),
+        libraryPath = listOf("/n/linux-x86_64"),
+      )
+    assertTrue("\"java.library.path\":\"/mine\"" in own, "a launch's own path wins, as when cold")
+    assertTrue("/n/linux-x86_64" !in own)
   }
 
   @Test

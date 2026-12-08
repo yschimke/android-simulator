@@ -339,6 +339,17 @@ resource that bounds a host.
 
 - **Boots are queued**, `maxConcurrentBoots` (half the cores) at a time; the rest wait as `queued`,
   shown with their position.
+- **Prepared JVMs** (`SIM_POOL`, `phone:1,watch:1` by default, or `none`): simulator JVMs started
+  before their app is known, at the default API level and `SIM_MAX_HEAP`, with Robolectric's sandbox
+  built and the framework's classes loaded ([pooled JVMs](SIMULATOR.md#restart-and-update)). A
+  session of one app on a phone or a watch starts on one, and the next is prepared 10 s later:
+  jailed, its boot measured 4.3 to 4.7 s to `ready` against 6.5 to 7.3 s cold. Each waits in a jail
+  of its own, made before its app is known: a slot directory it may only read, where the app's APK,
+  classes and restored data are hard-linked at the bind, and its network (the app's `allowHosts`
+  proxy) is set up then. A session of several apps or devices, an app of several processes, a watch
+  face, another API level or `memoryMb` starts its own JVM as before. Each waiting JVM holds about
+  250 MB, outside `SIM_MEMORY_BUDGET_MB`. Name another device (`phone:1,watch:1,tv:1`) once its
+  sessions are common.
 - **Admission is by memory**, not count: each running session is charged its measured RSS (or, before
   the first sample, the running average for that app and mode, seeded at 900 / 800 / 1700 MB), against
   `simulator.memoryBudgetMb` (default half the machine). `simulator.maxSessions` (default 8) is a

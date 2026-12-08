@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
 import ee.schimke.composeai.simulator.launch.AppSimulatorLaunch
 import ee.schimke.composeai.simulator.launch.AppSimulatorNetwork
 import ee.schimke.composeai.simulator.launch.AppSimulatorSandbox
@@ -218,6 +219,8 @@ private constructor(
         egress = config.egressProxy,
         dwfRuntime = config.dwfRuntimeApk,
         defaultLocation = config.defaultLocation,
+        poolSizes =
+          config.pool.mapKeys { (id, _) -> AppSimulatorDevice.entries.single { it.id == id } },
       )
     }
 

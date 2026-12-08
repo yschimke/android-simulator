@@ -298,7 +298,7 @@ public object SimulatorJvm {
    * The line that gives a pooled JVM its app: the APK, its converted classes, and the session's
    * properties, set before anything of the app loads. [libraryPath] (the app's native libraries, as
    * [command] takes it) becomes `java.library.path`, which the sandbox reads where a launch's JVM
-   * would have.
+   * would have, unless [properties] sets it, as on a cold launch's command line.
    */
   public fun bindLine(
     apk: File,
@@ -314,10 +314,11 @@ public object SimulatorJvm {
         put(
           "properties",
           buildJsonObject {
-            for ((key, value) in properties) put(key, value)
-            if (libraryPath.isNotEmpty()) {
+            // As on a cold command line, a launch's own properties come last and win.
+            if (libraryPath.isNotEmpty() && "java.library.path" !in properties) {
               put("java.library.path", libraryPath.joinToString(File.pathSeparator))
             }
+            for ((key, value) in properties) put(key, value)
           },
         )
       },

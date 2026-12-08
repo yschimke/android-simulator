@@ -512,10 +512,10 @@ public object AppSimulatorLauncher {
   private const val ROBOLECTRIC_DEPS_DIR_ENV = "COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR"
 
   private val JSON = Json { ignoreUnknownKeys = true }
-  private const val STDERR_LINES = 60
+  internal const val STDERR_LINES = 60
   /** `:simulator-host`'s `AppFiles.RESTORE_PROPERTY`: the snapshot an app's data starts from. */
   private const val RESTORE_DATA_PROPERTY = "composeai.simulator.restoreData"
-  private const val STDERR_LINE_BYTES = 2_000
+  internal const val STDERR_LINE_BYTES = 2_000
 
   /** The longest control line: a reply carrying a screenshot as base64. */
   internal const val MAX_CONTROL_LINE_BYTES = 16 * 1024 * 1024
@@ -770,7 +770,7 @@ public object AppSimulatorLauncher {
       SimulatorJvm.PROPERTY_NO_LAUNCH to "true",
     )
 
-  private fun cacheRoot(host: AppSimulatorHost): File =
+  internal fun cacheRoot(host: AppSimulatorHost): File =
     host.cacheDir?.absoluteFile ?: composeAiCacheDir("simulator").absoluteFile
 
   private fun cache(host: AppSimulatorHost): ApkConversionCache =
@@ -837,6 +837,8 @@ public object AppSimulatorLauncher {
   public fun start(
     launch: AppSimulatorLaunch,
     host: AppSimulatorHost = AppSimulatorHost(),
+    /** Pooled JVMs ([AppSimulatorPool]) a launch of one app may start on, instead of a new one. */
+    pool: AppSimulatorPool? = null,
     onEvent: (AppSimulatorDevice, JsonObject) -> Unit = { _, _ -> },
   ): AppSimulatorSession {
     val (environment, reason) = resolveEnvironment(host = host)
@@ -973,6 +975,16 @@ public object AppSimulatorLauncher {
       // Only a device's own app restores the data handed over, never an install beside it.
       fun restoreOf(device: AppSimulatorDevice, apk: File): File? =
         launch.restoreData[device]?.takeIf { launch.apks[device] == apk }
+      // A pooled JVM serves a launch of one app, whose JVM shares nothing with another's.
+      val poolable =
+        pool != null &&
+          bundle.size == 1 &&
+          faces.isEmpty() &&
+          launch.plugins.isEmpty() &&
+          dataLayer == null &&
+          buses.isEmpty() &&
+          processData.isEmpty() &&
+          launch.properties.keys.none(::fixedWhenPooled)
       fun launchApp(i: Int): DeviceProcess {
         val (device, apk) = bundle[i]
         val launchNow = launch.copy(setups = setups.toMap())
@@ -1005,6 +1017,24 @@ public object AppSimulatorLauncher {
             (restoreOf(device, apk)?.let { mapOf(RESTORE_DATA_PROPERTY to it.path) } ?: emptyMap())
         val classes = conversion(i).classesJar
         val natives = hostNatives(host, apk, launchNow.sdkOf(device))
+        if (poolable && natives.dirs.all { dir -> nativeRoots(host).any { dir.startsWith(it) } }) {
+          pool!!.take(poolKey(launchNow, device), host.sandbox)?.let { jvm ->
+            return bindPooled(
+              jvm,
+              app = apps[i],
+              environment = environment,
+              launch = launchNow,
+              device = device,
+              apk = apk,
+              classes = classes,
+              robolectricProperties = robolectric,
+              deviceProperties = natives.properties + deviceProperties,
+              restore = restoreOf(device, apk),
+              libraryPath = libraryPath(natives),
+              network = host.sandbox?.network,
+            )
+          }
+        }
         // The jail is the JVM's own, closed with it: a restart gets a new one, and the old one
         // goes.
         val jail = host.sandbox?.simulator()
@@ -1114,7 +1144,7 @@ public object AppSimulatorLauncher {
    * `android-all` (a directory with another level's would leave the simulator unable to start);
    * otherwise nothing, and Robolectric resolves the jar through Maven as it does by default.
    */
-  private fun robolectricProperties(
+  internal fun robolectricProperties(
     environment: Environment,
     host: AppSimulatorHost,
     sdk: Int,
@@ -1128,7 +1158,7 @@ public object AppSimulatorLauncher {
    * Robolectric's own Maven repository, where its resolver finds `android-all` when no provisioned
    * directory is named: read-only to a sandboxed simulator, which has no network to download it.
    */
-  private fun robolectricMavenDir(): File? =
+  internal fun robolectricMavenDir(): File? =
     (System.getProperty(MAVEN_REPO_PROPERTY)?.let(::File)
         ?: File(System.getProperty("user.home") ?: ".", ".m2/repository"))
       .absoluteFile
@@ -1179,47 +1209,8 @@ public object AppSimulatorLauncher {
     deviceProperties: Map<String, String> = emptyMap(),
     pluginJars: List<File> = SimulatorJvm.resolvePluginJars(launch.plugins),
     libraryPath: List<String> = emptyList(),
-  ): List<String> {
-    val properties =
-      SimulatorJvm.baseProperties(
-          launch.sdkOf(device),
-          launch.setups[device]?.qualifiers ?: device.qualifiers,
-          device.formFactor,
-        )
-        .apply {
-          launch.setups[device]?.preset?.let { put(SimulatorJvm.PROPERTY_DEVICE_PRESET, it) }
-          put(SimulatorJvm.PROPERTY_CONTROL, "stdio")
-          put(SimulatorJvm.PROPERTY_SHOW_AGENT, "false")
-          val paired = device == AppSimulatorDevice.WATCH && hubAddress != null
-          (if (paired) SimulatorJvm.pairedWatchNetwork(launch.network) else launch.network)?.let {
-            put(SimulatorJvm.PROPERTY_NETWORK, it)
-          }
-          // A background app or secondary process has no screen of its own: the app on screen
-          // is the one whose widgets and sources the watch shows.
-          val background = deviceProperties[SimulatorJvm.PROPERTY_DEVICE_BACKGROUND] == "true"
-          if (launch.launcher || (!background && showsWearSurfaces(launch, device, apk))) {
-            put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
-          }
-          if (
-            !background &&
-              (device == AppSimulatorDevice.PHONE || device == AppSimulatorDevice.GLIMMER)
-          ) {
-            val projected = ApkPackage.projectedActivity(apk)
-            if (projected != null) {
-              if (device == AppSimulatorDevice.GLIMMER) {
-                put(SimulatorJvm.PROPERTY_LAUNCH_ACTIVITY, projected)
-              } else {
-                put(SimulatorJvm.PROPERTY_PROJECTED_GLASSES, "true")
-              }
-            }
-          }
-          launch.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
-          hubAddress?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }
-          putAll(deviceProperties)
-          putAll(launch.properties)
-          putAll(robolectricProperties)
-        }
-    return SimulatorJvm.command(
+  ): List<String> =
+    SimulatorJvm.command(
       java = environment.java,
       classpath =
         environment.simulatorJars +
@@ -1229,12 +1220,180 @@ public object AppSimulatorLauncher {
       apk = apk,
       classes = listOf(classes),
       robolectricJvmArgs = SimulatorJvm.ROBOLECTRIC_JVM_ARGS,
-      properties = properties,
+      properties =
+        properties(launch, device, apk, hubAddress, robolectricProperties, deviceProperties),
       maxHeap = launch.maxHeap ?: SimulatorJvm.defaultMaxHeap(physicalMemoryBytes),
       // A launch's own java.library.path wins: it is a property, after this on the command line.
       libraryPath = libraryPath,
       headless = true,
     )
+
+  /**
+   * [device]'s JVM's system properties, for [apk] (read for its manifest's choices, wherever the
+   * JVM is given it). Pure, for tests.
+   */
+  internal fun properties(
+    launch: AppSimulatorLaunch,
+    device: AppSimulatorDevice,
+    apk: File,
+    hubAddress: String?,
+    robolectricProperties: Map<String, String>,
+    deviceProperties: Map<String, String> = emptyMap(),
+  ): Map<String, String> =
+    SimulatorJvm.baseProperties(
+        launch.sdkOf(device),
+        launch.setups[device]?.qualifiers ?: device.qualifiers,
+        device.formFactor,
+      )
+      .apply {
+        launch.setups[device]?.preset?.let { put(SimulatorJvm.PROPERTY_DEVICE_PRESET, it) }
+        put(SimulatorJvm.PROPERTY_CONTROL, "stdio")
+        put(SimulatorJvm.PROPERTY_SHOW_AGENT, "false")
+        val paired = device == AppSimulatorDevice.WATCH && hubAddress != null
+        (if (paired) SimulatorJvm.pairedWatchNetwork(launch.network) else launch.network)?.let {
+          put(SimulatorJvm.PROPERTY_NETWORK, it)
+        }
+        // A background app or secondary process has no screen of its own: the app on screen
+        // is the one whose widgets and sources the watch shows.
+        val background = deviceProperties[SimulatorJvm.PROPERTY_DEVICE_BACKGROUND] == "true"
+        if (launch.launcher || (!background && showsWearSurfaces(launch, device, apk))) {
+          put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
+        }
+        if (
+          !background &&
+            (device == AppSimulatorDevice.PHONE || device == AppSimulatorDevice.GLIMMER)
+        ) {
+          val projected = ApkPackage.projectedActivity(apk)
+          if (projected != null) {
+            if (device == AppSimulatorDevice.GLIMMER) {
+              put(SimulatorJvm.PROPERTY_LAUNCH_ACTIVITY, projected)
+            } else {
+              put(SimulatorJvm.PROPERTY_PROJECTED_GLASSES, "true")
+            }
+          }
+        }
+        launch.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
+        hubAddress?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }
+        putAll(deviceProperties)
+        putAll(launch.properties)
+        putAll(robolectricProperties)
+      }
+
+  /** The [AppSimulatorPool.Key] of [device]'s JVM in [launch]. */
+  internal fun poolKey(
+    launch: AppSimulatorLaunch,
+    device: AppSimulatorDevice,
+  ): AppSimulatorPool.Key =
+    AppSimulatorPool.Key(device, launch.sdkOf(device), launch.webview, launch.maxHeap)
+
+  /**
+   * Whether a JVM reads the system property [name] as its sandbox is built, before a pooled one has
+   * its app: a launch that sets one itself is not given a pooled JVM.
+   */
+  internal fun fixedWhenPooled(name: String): Boolean =
+    name.startsWith("robolectric.") ||
+      name in
+        setOf(
+          SimulatorJvm.PROPERTY_FORM_FACTOR,
+          SimulatorJvm.PROPERTY_WEBVIEW,
+          SimulatorJvm.PROPERTY_CONTROL,
+          SimulatorJvm.PROPERTY_POOLED,
+          // Plugins are discovered and their shadows installed as the sandbox is built.
+          SimulatorJvm.PROPERTY_DISABLE_PLUGINS,
+          "composeai.simulator.image",
+          "composeai.simulator.instrument",
+          "java.io.tmpdir",
+          "user.home",
+        )
+
+  /**
+   * A pooled JVM's command line, for [key]: what [command] starts with, without the app, its
+   * device's defaults and the properties every launch of [key] has. Pure, for tests.
+   */
+  internal fun pooledCommand(
+    environment: Environment,
+    key: AppSimulatorPool.Key,
+    robolectricProperties: Map<String, String>,
+    jailProperties: Map<String, String>,
+    physicalMemoryBytes: Long? = physicalMemoryBytes(),
+  ): List<String> =
+    SimulatorJvm.pooledCommand(
+      java = environment.java,
+      classpath = environment.simulatorJars + environment.robolectricJars + environment.androidJar,
+      robolectricJvmArgs = SimulatorJvm.ROBOLECTRIC_JVM_ARGS,
+      properties =
+        SimulatorJvm.baseProperties(key.sdk, key.device.qualifiers, key.device.formFactor).apply {
+          put(SimulatorJvm.PROPERTY_CONTROL, "stdio")
+          put(SimulatorJvm.PROPERTY_SHOW_AGENT, "false")
+          key.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
+          putAll(jailProperties)
+          putAll(robolectricProperties)
+        },
+      maxHeap = key.maxHeap ?: SimulatorJvm.defaultMaxHeap(physicalMemoryBytes),
+      headless = true,
+    )
+
+  /**
+   * Where a pooled jail reads host builds of native libraries: [host]'s provisioned directory and
+   * the aliases made from it, bound before any app's are known.
+   */
+  internal fun nativeRoots(host: AppSimulatorHost): List<File> {
+    val dir = host.hostNativesDir?.absoluteFile ?: return emptyList()
+    // Made now if need be: aliases made at a launch must land in what the jail already binds.
+    val aliases = File(cacheRoot(host).parentFile, "host-natives").absoluteFile.also(File::mkdirs)
+    return listOf(dir, aliases)
+  }
+
+  /**
+   * [app] on [jvm], a pooled JVM: its files linked into the jail's slot, its network set up, and
+   * the bind line sent. The JVM's output is read from here on as any launch's.
+   */
+  private fun bindPooled(
+    jvm: AppSimulatorPool.Jvm,
+    app: AppSimulatorApp,
+    environment: Environment,
+    launch: AppSimulatorLaunch,
+    device: AppSimulatorDevice,
+    apk: File,
+    classes: File,
+    robolectricProperties: Map<String, String>,
+    deviceProperties: Map<String, String>,
+    restore: File?,
+    libraryPath: List<String>,
+    network: AppSimulatorNetwork?,
+  ): DeviceProcess {
+    val jail = jvm.jail
+    try {
+      val slot = jail?.slot
+      val apkIn = slot?.let { SlotFiles.link(apk, File(it, "app.apk")) } ?: apk
+      val classesIn = slot?.let { SlotFiles.link(classes, File(it, "classes.jar")) } ?: classes
+      val restoreIn = restore?.let { dir ->
+        slot?.let { SlotFiles.linkTree(dir, File(it, "restore")) } ?: dir
+      }
+      val mavenDir =
+        if (jail != null && robolectricProperties.isEmpty()) robolectricMavenDir() else null
+      val properties =
+        properties(
+          launch,
+          device,
+          apk,
+          hubAddress = null,
+          robolectricProperties,
+          deviceProperties +
+            (restoreIn?.let { mapOf(RESTORE_DATA_PROPERTY to it.path) } ?: emptyMap()) +
+            jail?.properties.orEmpty() +
+            (mavenDir?.let { mapOf(MAVEN_REPO_PROPERTY to mavenRepository(it).path) }
+              ?: emptyMap()) +
+            (jail?.bindNetwork(network ?: AppSimulatorNetwork.None) ?: emptyMap()),
+        )
+      val process = DeviceProcess(app, jvm.process, jail, stderr = jvm.stderr)
+      process.send(SimulatorJvm.bindLine(apkIn, listOf(classesIn), properties, libraryPath))
+      return process
+    } catch (e: Throwable) {
+      runCatching { jvm.process.destroyForcibly() }
+      jail?.let { runCatching { it.close() } }
+      throw e
+    }
   }
 
   /**
@@ -1356,11 +1515,14 @@ public object AppSimulatorLauncher {
     val process: Process,
     /** The jail [process] runs in, closed once it has exited. */
     private val jail: Closeable? = null,
+    /** A pooled JVM's stderr, already being read since it started; null reads it from [start]. */
+    stderr: StderrTail? = null,
   ) {
     private val writer =
       BufferedWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8))
     private val pending = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
-    private val stderr = StderrTail(STDERR_LINES)
+    private val readsStderr = stderr == null
+    private val stderr = stderr ?: StderrTail(STDERR_LINES)
     /** The kernel's out-of-memory kill counts when this JVM started, to tell its death apart. */
     private val oomAtStart = OomCounters.read()
     val ready = CompletableFuture<Unit>()
@@ -1406,10 +1568,21 @@ public object AppSimulatorLauncher {
         pending.clear()
         ready.completeExceptionally(ended)
       }
-      daemon("app-simulator-$name-err") {
-        process.errorStream.use {
-          BoundedLines.read(it, STDERR_LINE_BYTES, truncate = true) { line -> stderr.add(line) }
+      if (readsStderr) {
+        daemon("app-simulator-$name-err") {
+          process.errorStream.use {
+            BoundedLines.read(it, STDERR_LINE_BYTES, truncate = true) { line -> stderr.add(line) }
+          }
         }
+      }
+    }
+
+    /** Writes [line] to the JVM's stdin: a pooled JVM's bind line, before any command. */
+    fun send(line: String) {
+      synchronized(writer) {
+        writer.write(line)
+        writer.newLine()
+        writer.flush()
       }
     }
 
@@ -1430,7 +1603,10 @@ public object AppSimulatorLauncher {
         return
       }
       if (!obj.containsKey("event")) return
-      if ((obj["event"] as? JsonPrimitive)?.contentOrNull == "ready") ready.complete(Unit)
+      val event = (obj["event"] as? JsonPrimitive)?.contentOrNull
+      // A pooled JVM's, before its app was bound: not the app's.
+      if (event == SimulatorJvm.EVENT_POOLED) return
+      if (event == "ready") ready.complete(Unit)
       runCatching { track(obj) }
       events.execute { runCatching { onEvent(obj) } }
     }
