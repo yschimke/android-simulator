@@ -2146,6 +2146,13 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   val clientAck = java.util.concurrent.atomic.AtomicBoolean(false)
   /** Whether this viewer shows a device's other displays (its glasses) beside its own. */
   val clientDisplays = java.util.concurrent.atomic.AtomicBoolean(false)
+  /**
+   * Whether this viewer draws the device's screen from its frames' pictures. One that draws it
+   * otherwise (an RC player, `?render=rc`) says `pictures: false`, and its frames carry only their
+   * header (`codec: "none"`): still the signal that the screen changed, without the image. Side
+   * displays always carry theirs.
+   */
+  val clientPictures = java.util.concurrent.atomic.AtomicBoolean(true)
   val clientAudio = java.util.concurrent.atomic.AtomicBoolean(false)
   val audioEnabled = java.util.concurrent.atomic.AtomicBoolean(false)
   val frameWake = Channel<Unit>(Channel.CONFLATED)
@@ -2341,10 +2348,11 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                     lastFrameSentAt = System.currentTimeMillis()
                   }
                 }
+                val picture = clientPictures.get()
                 if (clientBinary.get()) {
-                  send(Frame.Binary(true, binaryFramePacket(frame)))
+                  send(Frame.Binary(true, binaryFramePacket(frame, picture)))
                 } else {
-                  send(Frame.Text(frameMessage(frame)))
+                  send(Frame.Text(frameMessage(frame, picture)))
                 }
                 sent[device] = frame.seq
                 if (sessionRecording.get() != null) recordWake.trySend(Unit)
@@ -2398,6 +2406,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
             if ((message["displays"] as? JsonPrimitive)?.booleanOrNull == true) {
               clientDisplays.set(true)
             }
+            (message["pictures"] as? JsonPrimitive)?.booleanOrNull?.let { clientPictures.set(it) }
             if ((message["audio"] as? JsonPrimitive)?.booleanOrNull == true) {
               clientAudio.set(true)
               audioWake.trySend(Unit)
@@ -2527,6 +2536,15 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
           "requestFrame" -> {
             wantFrame.set(true)
             frameWake.trySend(Unit)
+          }
+          // Pictures on or off for this viewer's main screens (see clientPictures); turned on, the
+          // current one comes at once.
+          "pictures" -> {
+            val enabled = (message["enabled"] as? JsonPrimitive)?.booleanOrNull ?: continue
+            if (clientPictures.getAndSet(enabled) != enabled && enabled) {
+              wantFrame.set(true)
+              frameWake.trySend(Unit)
+            }
           }
           "view" -> {
             val device =
@@ -2713,19 +2731,20 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
 /**
  * Binary WebSocket frame packet: 2-byte big-endian UTF-8 JSON header length, followed by the header
  * JSON (`device`, `seq`, `codec`, `widthPx`, `heightPx`), followed by the raw encoded image bytes.
+ * Without its [picture], the codec is `none` and nothing follows the header.
  */
-internal fun binaryFramePacket(frame: SimulatorSessions.Frame): ByteArray {
+internal fun binaryFramePacket(frame: SimulatorSessions.Frame, picture: Boolean = true): ByteArray {
   val header = buildJsonObject {
     put("device", frame.device.id)
     frame.display?.let { put("display", it) }
     put("seq", frame.seq)
-    put("codec", frame.codec)
+    put("codec", if (picture) frame.codec else "none")
     put("widthPx", frame.widthPx)
     put("heightPx", frame.heightPx)
   }
     .toString()
     .toByteArray(Charsets.UTF_8)
-  val payload = frame.bytes
+  val payload = if (picture) frame.bytes else ByteArray(0)
   val out = ByteArray(2 + header.size + payload.size)
   out[0] = ((header.size ushr 8) and 0xFF).toByte()
   out[1] = (header.size and 0xFF).toByte()
@@ -2857,16 +2876,17 @@ private fun laneMessage(session: SimulatorSessions.Session): String = buildJsonO
 }
   .toString()
 
-private fun frameMessage(frame: SimulatorSessions.Frame): String = buildJsonObject {
-  put("type", "frame")
-  put("device", frame.device.id)
-  frame.display?.let { put("display", it) }
-  put("seq", frame.seq)
-  put("codec", frame.codec)
-  put("widthPx", frame.widthPx)
-  put("heightPx", frame.heightPx)
-  put("dataBase64", frame.pngBase64)
-}
+private fun frameMessage(frame: SimulatorSessions.Frame, picture: Boolean = true): String =
+  buildJsonObject {
+    put("type", "frame")
+    put("device", frame.device.id)
+    frame.display?.let { put("display", it) }
+    put("seq", frame.seq)
+    put("codec", if (picture) frame.codec else "none")
+    put("widthPx", frame.widthPx)
+    put("heightPx", frame.heightPx)
+    if (picture) put("dataBase64", frame.pngBase64)
+  }
   .toString()
 
 private fun endedMessage(session: SimulatorSessions.Session): String = buildJsonObject {
