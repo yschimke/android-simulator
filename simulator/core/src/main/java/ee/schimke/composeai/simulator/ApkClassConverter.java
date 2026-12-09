@@ -2478,6 +2478,35 @@ public final class ApkClassConverter {
             || "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;".equals(descriptor));
   }
 
+  private static final String APP_DATE_FORMATS = "ee/schimke/composeai/simulator/AppDateFormats";
+
+  /**
+   * Where a {@code SimpleDateFormat} call has its pattern, which may hold a letter ART accepts and
+   * the JDK rejects ({@link AppDateFormats}): 0 when the pattern is on top of the stack, 1 when it
+   * is just beneath (a {@code Locale} or {@code DateFormatSymbols} after it), -1 for any other
+   * call.
+   */
+  static int datePatternDepth(int opcode, String owner, String method, String descriptor) {
+    if (!"java/text/SimpleDateFormat".equals(owner)) return -1;
+    if (opcode == Opcodes.INVOKESPECIAL && "<init>".equals(method)) {
+      switch (descriptor) {
+        case "(Ljava/lang/String;)V":
+          return 0;
+        case "(Ljava/lang/String;Ljava/util/Locale;)V":
+        case "(Ljava/lang/String;Ljava/text/DateFormatSymbols;)V":
+          return 1;
+        default:
+          return -1;
+      }
+    }
+    if (opcode == Opcodes.INVOKEVIRTUAL
+        && ("applyPattern".equals(method) || "applyLocalizedPattern".equals(method))
+        && "(Ljava/lang/String;)V".equals(descriptor)) {
+      return 0;
+    }
+    return -1;
+  }
+
   private static final String SIMULATOR_CLOCK = "ee/schimke/composeai/simulator/SimulatorClock";
 
   /** {@code ZonedDateTime.now()}, which reads the host's clock rather than the simulated one. */
@@ -2764,6 +2793,18 @@ public final class ApkClassConverter {
                 if (isClassForName(opcode, owner, method, descriptor)) {
                   super.visitMethodInsn(Opcodes.INVOKESTATIC, APP_CLASSES, method, descriptor, false);
                   return;
+                }
+                int patternDepth = datePatternDepth(opcode, owner, method, descriptor);
+                if (patternDepth >= 0) {
+                  // Both operands are references, so SWAP reaches a pattern beneath the top.
+                  if (patternDepth == 1) super.visitInsn(Opcodes.SWAP);
+                  super.visitMethodInsn(
+                      Opcodes.INVOKESTATIC,
+                      APP_DATE_FORMATS,
+                      "pattern",
+                      "(Ljava/lang/String;)Ljava/lang/String;",
+                      false);
+                  if (patternDepth == 1) super.visitInsn(Opcodes.SWAP);
                 }
                 if (isDatagramSend(opcode, owner, method, descriptor)) {
                   super.visitMethodInsn(
