@@ -2931,7 +2931,7 @@ steps:
   as `?render=rc` shows it, with the images it names. What the viewer did is in it as input records
   (taps, touches, swipes, scrolls, rotary, keys and text, with typed text withheld: only its length),
   so a player shows what went on. They don't drive a replay: the recorded scenario goes in as assets
-  (`android-simulator:scenario/<name>.yaml`, and its `<name>.state.yaml`), and
+  (`android-simulator:scenario/<name>.yaml`, and `android-simulator:state/<name>.state.yaml`), and
   `--scenario <file>.rcrec` (and `scenario export`) unpacks them and replays the scenario's
   selectors.
 - **Crash matching (`expect.crash`)**: `expect: { crash: { exception: IllegalStateException,

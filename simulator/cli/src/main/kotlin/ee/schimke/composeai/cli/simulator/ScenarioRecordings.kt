@@ -10,8 +10,11 @@ import java.nio.file.Files
  * file names the scenario refers to. Any other file is the scenario itself.
  */
 internal object ScenarioRecordings {
-  /** The prefix of the assets the service keeps a recording's scenario files under. */
+  /** The prefix of the asset the service keeps a recording's scenario under, by file name. */
   const val SCENARIO_PREFIX: String = "android-simulator:scenario/"
+
+  /** The prefix of the assets the scenario's `--state` files are under, by file name. */
+  const val STATE_PREFIX: String = "android-simulator:state/"
 
   private val unpacked = HashMap<File, File>()
 
@@ -24,15 +27,16 @@ internal object ScenarioRecordings {
 
   /** Writes the scenario files in [recording] to a new temporary directory: the scenario's file. */
   fun unpack(recording: ByteArray, name: String = "recording.rcrec"): File {
-    val files =
-      RcStreamRecording.read(recording)
-        .assets
-        .filterKeys { it.startsWith(SCENARIO_PREFIX) }
-        .mapKeys { (url, _) -> url.removePrefix(SCENARIO_PREFIX) }
+    val assets = RcStreamRecording.read(recording).assets
+    fun files(prefix: String) =
+      assets
+        .filterKeys { it.startsWith(prefix) }
+        .mapKeys { (url, _) -> url.removePrefix(prefix) }
         .filterKeys { it.isNotEmpty() && '/' !in it && '\\' !in it && it != "." && it != ".." }
-    val scenario =
-      files.keys.singleOrNull { it.endsWith(".yaml") && !it.endsWith(".state.yaml") }
-        ?: error("$name has no recorded scenario")
+    val scenarios = files(SCENARIO_PREFIX)
+    val scenario = scenarios.keys.singleOrNull() ?: error("$name has no recorded scenario")
+    // The scenario wins a name both have: it is what runs.
+    val files = files(STATE_PREFIX) + scenarios
     val dir = Files.createTempDirectory("android-simulator-scenario-").toFile()
     dir.deleteOnExit()
     files.forEach { (fileName, asset) ->

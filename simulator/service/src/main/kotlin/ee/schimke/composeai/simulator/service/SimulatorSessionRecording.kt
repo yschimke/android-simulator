@@ -15,9 +15,9 @@ import kotlinx.serialization.json.doubleOrNull
  * A session recorded while a viewer records a scenario (the page's Record): each device's screen as
  * an `.rcrec` track (rc-players' `RC_STREAM_RECORDING.md`), with the images its documents name, and
  * what the viewer did to it as input records. When it stops, the scenario recorded beside it goes
- * in as assets ([SCENARIO_PREFIX] and its file name: `<name>.yaml`, and the `<name>.state.yaml` it
- * starts from when there is one), so `--scenario` replays the file with the scenario's selectors
- * rather than the recorded coordinates.
+ * in as assets ([SCENARIO_PREFIX] and its file name, `<name>.yaml`, and [STATE_PREFIX] and the
+ * `<name>.state.yaml` it starts from when there is one), so `--scenario` replays the file with the
+ * scenario's selectors rather than the recorded coordinates.
  *
  * The screen comes from the device's [SimulatorRemoteDisplay], as `?render=rc` draws it: a version
  * each time the device draws a new frame. Typed text is withheld from the input records, as a
@@ -71,10 +71,10 @@ internal class SimulatorSessionRecording(
   fun finish(name: String, scenarioYaml: String?, stateYaml: String?) {
     if (finished) return
     val micros = now()
-    fun keep(file: String, yaml: String) =
-      recorder.asset(micros, SCENARIO_PREFIX + file, "application/yaml", yaml.encodeToByteArray())
-    scenarioYaml?.let { keep("$name.yaml", it) }
-    stateYaml?.let { keep("$name.state.yaml", it) }
+    fun keep(url: String, yaml: String) =
+      recorder.asset(micros, url, "application/yaml", yaml.encodeToByteArray())
+    scenarioYaml?.let { keep("$SCENARIO_PREFIX$name.yaml", it) }
+    stateYaml?.let { keep("$STATE_PREFIX$name.state.yaml", it) }
     recorder.finish(micros)
     finished = true
     out.close()
@@ -95,10 +95,13 @@ internal class SimulatorSessionRecording(
 
   companion object {
     /**
-     * The scenario recorded beside a recording, and the `--state` it starts from: assets named by
-     * this and their file names, which `--scenario` unpacks side by side and replays.
+     * The scenario recorded beside a recording: an asset named by this and its file name, which
+     * `--scenario` unpacks and replays.
      */
     const val SCENARIO_PREFIX: String = "android-simulator:scenario/"
+
+    /** The `--state` the scenario starts from, unpacked beside it under its file name. */
+    const val STATE_PREFIX: String = "android-simulator:state/"
 
     /** Android's `KeyEvent` codes for the keys the viewer sends by name. */
     private val KEY_CODES =

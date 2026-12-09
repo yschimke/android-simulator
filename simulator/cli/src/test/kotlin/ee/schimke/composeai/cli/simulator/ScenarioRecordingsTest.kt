@@ -23,11 +23,12 @@ class ScenarioRecordingsTest {
   @Test
   fun unpacksTheScenarioAndItsState() {
     val p = ScenarioRecordings.SCENARIO_PREFIX
+    val st = ScenarioRecordings.STATE_PREFIX
     val scenario =
       ScenarioRecordings.unpack(
         recording(
           "/i/abc.png" to "not a scenario",
-          "${p}login.state.yaml" to "prefs: {}\n",
+          "${st}login.state.yaml" to "prefs: {}\n",
           "${p}login.yaml" to "name: login\n",
           "$p../escape.yaml" to "ignored",
         ),
@@ -36,6 +37,21 @@ class ScenarioRecordingsTest {
     assertEquals("name: login\n", scenario.readText())
     assertEquals("prefs: {}\n", scenario.resolveSibling("login.state.yaml").readText())
     assertEquals(setOf("login.yaml", "login.state.yaml"), scenario.parentFile.list()!!.toSet())
+    scenario.parentFile.deleteRecursively()
+  }
+
+  /** An app whose id ends in `.state` names its scenario `….state.yaml`: still the scenario. */
+  @Test
+  fun aScenarioMayEndInState() {
+    val scenario =
+      ScenarioRecordings.unpack(
+        recording(
+          "${ScenarioRecordings.SCENARIO_PREFIX}com.example.state.yaml" to "name: s\n",
+          "${ScenarioRecordings.STATE_PREFIX}com.example.state.state.yaml" to "prefs: {}\n",
+        ),
+      )
+    assertEquals("com.example.state.yaml", scenario.name)
+    assertEquals("prefs: {}\n", scenario.resolveSibling("com.example.state.state.yaml").readText())
     scenario.parentFile.deleteRecursively()
   }
 

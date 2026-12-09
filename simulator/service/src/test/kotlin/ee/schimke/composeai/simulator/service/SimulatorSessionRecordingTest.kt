@@ -107,7 +107,7 @@ class SimulatorSessionRecordingTest {
         .content
         .decodeToString(),
     )
-    assertTrue(SimulatorSessionRecording.SCENARIO_PREFIX + "login.state.yaml" in read2.assets)
+    assertTrue(SimulatorSessionRecording.STATE_PREFIX + "login.state.yaml" in read2.assets)
     dir.deleteRecursively()
   }
 }
