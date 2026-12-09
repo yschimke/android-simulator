@@ -161,6 +161,32 @@ internal fun sizeComposeWindowContent(
   )
 }
 
+/** The screen area [window] (or else the default screen) can use: less its panels and dock. */
+internal fun usableScreen(window: Window?): java.awt.Rectangle? {
+  val config =
+    window?.graphicsConfiguration
+      ?: runCatching {
+        java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+          .defaultScreenDevice
+          .defaultConfiguration
+      }
+        .getOrNull()
+      ?: return null
+  val bounds = config.bounds
+  val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(config)
+  return java.awt.Rectangle(
+    bounds.x + insets.left,
+    bounds.y + insets.top,
+    bounds.width - insets.left - insets.right,
+    bounds.height - insets.top - insets.bottom,
+  )
+}
+
+/** [size] no bigger than [area], when there is one. */
+internal fun cappedTo(size: java.awt.Dimension, area: java.awt.Rectangle?): java.awt.Dimension =
+  if (area == null) size
+  else java.awt.Dimension(minOf(size.width, area.width), minOf(size.height, area.height))
+
 /** A window [widthDp] x [heightDp] dp across, in window points: [HostUiScale.extra] a dp. */
 internal fun scaledSize(widthDp: Int, heightDp: Int, extra: Double = HostUiScale.extra) =
   java.awt.Dimension((widthDp * extra).roundToInt(), (heightDp * extra).roundToInt())
