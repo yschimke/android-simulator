@@ -613,6 +613,9 @@
 
   function ackFrame(seq) { if (seq != null) send({ type: 'frameAck', seq }); }
 
+  // What the screens drew, for a page that measures it (.github/benchmarks/viewer_frontends.js):
+  // `painted` counts the frames drawn to a screen, `paintedAt` is the latest's performance.now().
+  const frameStats = (window.simFrameStats = { painted: 0, paintedAt: 0 });
   function paintFrame(s, source, w, h, seq) {
     if (seq != null && seq < (s.drawnSeq || 0)) return;
     if (seq != null) s.drawnSeq = seq;
@@ -623,6 +626,7 @@
       }
       s.ctx.globalCompositeOperation = 'copy';
       s.ctx.drawImage(source, 0, 0);
+      frameStats.painted++; frameStats.paintedAt = performance.now();
     }
     const nw = w || source.width, nh = h || source.height;
     if (nw && nh && (s.w !== nw || s.h !== nh)) { s.w = nw; s.h = nh; size(s); }
@@ -634,7 +638,8 @@
   // screen changed; the screen comes as a stream of changesets (below). The
   // documents' images are URLs, which the player does not fetch yet (rc-players 4.5.2 reads every
   // bitmap as inline bytes): its paint context is taught to, keeping each image the page has seen.
-  const renderRc = new URLSearchParams(location.search).get('render') === 'rc';
+  const renderMode = new URLSearchParams(location.search).get('render');
+  const renderRc = renderMode === 'rc' || renderMode === 'cmp';
   const rcImages = new Map();
   function rcTeach(player) {
     const proto = Object.getPrototypeOf(player.paintContext);
@@ -667,7 +672,7 @@
   // page has acked what it shows, skipping the screens it missed. Where the stream cannot open
   // (no Wasm, no socket), each frame fetches a whole document (`displayList.rc`) instead.
   // `window.rcStreamStats` counts what came, for a test or a curious reader.
-  const rcStreamStats = (window.rcStreamStats = { documents: 0, changesets: 0, bytes: 0, shown: 0, errors: 0, fetched: 0 });
+  const rcStreamStats = (window.rcStreamStats = { documents: 0, changesets: 0, bytes: 0, shown: 0, shownAt: 0, errors: 0, fetched: 0 });
   let rcReceiver = null;
   function loadRcReceiver() {
     if (!rcReceiver) rcReceiver = import('/rc-player/edit-stream/rcEdits.mjs');
@@ -678,8 +683,10 @@
   // A frame that comes while one draws waits, as the latest one: its seq and its size (a rotation).
   function rcFrame(s, device, w, h, seq) {
     const rc = s.rc || (s.rc = { busy: false, again: false, seq: 0, w: 0, h: 0, chain: Promise.resolve() });
+    if (rc.dropped) return;
     if (seq != null && seq > rc.seq) rc.seq = seq;
     if (w && h) { rc.w = w; rc.h = h; }
+    if (renderMode === 'cmp' && rc.cmp !== null) { cmpFrame(s, rc, device); return; }
     if (rc.stream === undefined) { rcOpen(s, rc, device); return; }
     if (rc.stream === 'opening') return;
     if (rc.stream) {
@@ -693,30 +700,22 @@
       if (rc.again) { rc.again = false; rcFrame(s, device); }
     });
   }
-  // A screen dropped (the lane changed, the session ended) closes its stream, one still opening too.
-  function rcClose(s) {
-    const rc = s.rc;
-    if (!rc) return;
-    rc.closed = true;
-    if (rc.stream && rc.stream !== 'opening') { try { rc.stream.close(); } catch (_) {} }
-    rc.stream = null;
-  }
-  function closeScreens() { screens.forEach(rcClose); screens.clear(); }
   async function rcOpen(s, rc, device) {
     rc.stream = 'opening';
     let edits;
     try { edits = await loadRcReceiver(); } catch (e) {
-      if (rc.closed) return;
+      if (rc.dropped) return;
       log('render=rc: no stream receiver, fetching documents (' + (e && e.message || e) + ')');
       rc.stream = null;
       rcFrame(s, device);
       return;
     }
-    if (rc.closed || !session) return;
+    // The screen may have gone, or the session ended, while the receiver loaded.
+    if (rc.dropped || !session) return;
     const key = 'screen-' + (++rcStreams);
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(scheme + '//' + location.host + session.statusPath + '/displayList.rcstream?device=' +
-      encodeURIComponent(device) + '&secret=' + encodeURIComponent(session.secret));
+      encodeURIComponent(device) + '&viewer=1&secret=' + encodeURIComponent(session.secret));
     socket.binaryType = 'arraybuffer';
     let opened = false;
     const flush = () => {
@@ -725,7 +724,7 @@
       }
     };
     socket.onopen = () => {
-      if (rc.closed) { socket.close(); return; }
+      if (rc.dropped) { socket.close(); return; }
       opened = true; rc.stream = socket;
     };
     socket.onmessage = (e) => {
@@ -745,14 +744,15 @@
         }
         flush();
         await rcShow(s, rc, version.buffer.slice(version.byteOffset, version.byteOffset + version.byteLength), rc.seq);
-        rcStreamStats.shown++;
+        rcStreamStats.shown++; rcStreamStats.shownAt = performance.now();
         edits.rcStreamShown(key);
         flush();
       }).catch((err) => { rcStreamStats.errors++; log('render=rc: ' + (err && err.message || err)); });
     };
+    rc.socket = socket;
     socket.onclose = (e) => {
       edits.rcStreamClose(key);
-      if (rc.closed || (rc.stream !== socket && rc.stream !== 'opening')) return;
+      if (rc.dropped || (rc.stream !== socket && rc.stream !== 'opening')) return;
       // The service closed it on purpose (the session ended, or refused it): it stays closed.
       if (opened && (e.code === 1000 || e.code === 1008)) { rc.stream = null; return; }
       // A stream that never opened falls back to documents; one that ends reopens. Either way the
@@ -761,12 +761,65 @@
       if (session) rcFrame(s, device);
     };
   }
+  // Every screen's stream and framed player, closed as its screen goes: the screens are rebuilt
+  // when the devices change or the session socket reconnects.
+  function rcDropAll() {
+    screens.forEach((s) => {
+      const rc = s.rc;
+      if (!rc) return;
+      rc.dropped = true;
+      if (rc.socket && rc.socket.readyState <= 1) rc.socket.close();
+      if (rc.cmp && rc.cmp.remove) rc.cmp.remove();
+    });
+    screens.clear();
+  }
+  // Experimental (`?render=cmp`): the screen's RC stream played by rc-players' Compose
+  // Multiplatform player, a Wasm app the service serves from this origin (`/rc-player/cmp/`),
+  // framed over the screen. The player opens the stream itself and the service pushes each new
+  // screen to it, so a frame here only makes the frame: input stays on this page (the frame takes
+  // no pointer), and the picture beneath it stays hidden. Where the service has no CMP player,
+  // `?render=rc` instead. `window.rcPlayerStream` in the frame counts what came.
+  let cmpProbe = null;
+  function cmpShown(s) { return !!(s.rc && s.rc.cmp && s.rc.cmp.remove); }
+  function cmpRecording(s) { return !!recorder && cmpShown(s); }
+  function cmpFrame(s, rc, device) {
+    // The frame's size follows the device's (a rotation), as a drawn picture's would.
+    if (rc.w && rc.h && (s.w !== rc.w || s.h !== rc.h)) { s.w = rc.w; s.h = rc.h; size(s); }
+    if (rc.cmp) return;
+    if (rc.cmp === 'checking') return;
+    rc.cmp = 'checking';
+    if (!cmpProbe) cmpProbe = fetch('/rc-player/cmp/index.html', { cache: 'no-store' }).then((r) => r.ok, () => false);
+    cmpProbe.then((ok) => {
+      if (rc.dropped || !session) return;
+      if (!ok) {
+        log('render=cmp: the service has no CMP player; playing as render=rc');
+        rc.cmp = null;
+        rcFrame(s, device);
+        return;
+      }
+      const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const stream = scheme + '//' + location.host + session.statusPath + '/displayList.rcstream?device=' +
+        encodeURIComponent(device) + '&viewer=1&secret=' + encodeURIComponent(session.secret);
+      const frame = document.createElement('iframe');
+      frame.className = 'cmp';
+      frame.title = (NAMES[device] || device) + ' screen';
+      frame.setAttribute('tabindex', '-1');
+      frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;background:transparent';
+      frame.onload = () => { s.wait.hidden = true; };
+      frame.src = '/rc-player/cmp/index.html?stream=' + encodeURIComponent(stream);
+      if (s.canvas) s.canvas.style.visibility = 'hidden';
+      if (s.img) s.img.style.visibility = 'hidden';
+      s.screen.appendChild(frame);
+      rc.cmp = frame;
+    });
+  }
   async function rcFetch(s, rc, device) {
     const r = await fetch(session.statusPath + '/displayList.rc?device=' + encodeURIComponent(device), {
       headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     rcStreamStats.fetched++;
     await rcShow(s, rc, await r.arrayBuffer(), rc.seq);
+    rcStreamStats.shownAt = performance.now();
   }
   async function rcShow(s, rc, bytes, seq) {
     const RC = await loadRcPlayer();
@@ -805,7 +858,9 @@
     }
     const s = screens.get(screenKey(m.device, m.display));
     if (!s) { ackFrame(m.seq); return; }
-    if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); return; }
+    // `?render=cmp` draws in its frame, out of a recording's reach: while one runs, the picture is
+    // drawn too, unseen beneath it, for the recording to copy.
+    if (renderRc && m.display == null) { rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); if (!cmpRecording(s)) { ackFrame(m.seq); return; } }
     const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
     createImageBitmap(blob).then((bmp) => {
       if (s.canvas && s.canvas.isConnected) paintFrame(s, bmp, m.widthPx, m.heightPx, m.seq);
@@ -909,7 +964,7 @@
       }
       case 'frame': {
         const s = screens.get(screenKey(m.device, m.display)); if (!s) { ackFrame(m.seq); break; }
-        if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); break; }
+        if (renderRc && m.display == null) { rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); if (!cmpRecording(s)) { ackFrame(m.seq); break; } }
         const url = 'data:image/' + (m.codec || 'png') + ';base64,' + m.dataBase64;
         if (s.canvas) {
           const i = new Image();
@@ -1578,7 +1633,7 @@
 
   const foldState = new Map();
   function buildDevices(m) {
-    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); closeScreens();
+    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); rcDropAll();
     const allowed = new Set(m.commands);
     for (const d of m.devices) {
       const device = d.device;
@@ -1881,7 +1936,12 @@
     screens.forEach((s) => {
       if (typeof device === 'string' && s.device !== device) return;
       const name = fileStem() + (screens.size > 1 ? (s.fileKey || s.device) + '-' : '') + when + '.png';
-      if (s.canvas) {
+      if (cmpShown(s)) {
+        // The CMP player draws in its frame, which a page cannot read back: the device's own.
+        fetch(session.statusPath + '/screenshot?device=' + encodeURIComponent(s.device), {
+          headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' })
+          .then((r) => (r.ok ? r.blob() : null)).then((blob) => { if (blob) saveBlob(blob, name); }, () => {});
+      } else if (s.canvas) {
         if (!s.drawnSeq && s.wait && !s.wait.hidden) return;
         s.canvas.toBlob((blob) => { if (blob) saveBlob(blob, name); }, 'image/png');
       } else if (s.img && s.img.src) {
@@ -2018,7 +2078,7 @@
     if (fsOn) exitFull();
     stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; $('sim-desktop').hidden = true; sideReset(); closeMenus();
     $('sim-audio').hidden = true; $('sim-stop').hidden = true; $('sim-start').hidden = false; $('sim-start').disabled = false;
-    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); closeScreens();
+    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); rcDropAll();
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
     setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);

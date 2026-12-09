@@ -234,8 +234,12 @@ repository's earlier `SIMULATOR_RC_STREAMING.md`.
 - **The service** keeps one `RcStreamSource` per device screen (`SimulatorRemoteDisplay`), each
   document it writes a version of it. `…/sessions/{id}/displayList.rcstream?device=&secret=` is a
   WebSocket with a sender of that stream for one page: binary frames are the stream's messages both
-  ways, and the page's text `frame` says a frame came, so the service writes the screen and sends
-  what that page lacks. A page that has not acked what it holds is sent nothing more until it does,
+  ways. The service watches the device's frames itself (the same cached screenshot the session
+  socket uses) and, on each one whose pixels changed, writes the screen and sends what that page
+  lacks, so a player that holds only this socket needs nothing more. A page's text `frame` asks for
+  the same at once. Nothing is polled while no viewer shows the session. A socket on its own
+  counts as a viewer shown while it is open; the viewer page marks its own with `viewer=1`, since
+  its control socket already says whether the page is shown. A session that ends closes its streams. A page that has not acked what it holds is sent nothing more until it does,
   and then the newest screen: a page that draws slowly skips the screens it missed rather than
   queueing them.
 - **The page** applies each message with rc-players' stream receiver, a Wasm module
@@ -290,3 +294,131 @@ Open items:
   decorations (underline, strike-through, fake bold) are not written yet.
 - **A `saveLayer`** is a save whose alpha multiplies its draws until the restore. That differs from
   a layer where the draws overlap.
+
+### Viewer frontends in a browser
+
+Which frontend should show a device's screen? [`viewer_frontends.js`](../../.github/benchmarks/viewer_frontends.js)
+plays the same session four ways in Chromium (Playwright, 1280×900, DPR 1, cache cleared per run)
+and reads bytes and main-thread time from the DevTools protocol:
+
+- **picture**: the default; the session socket's frames, drawn to a canvas.
+- **rc-fetch**: `?render=rc` with the stream receiver blocked, so each frame fetches a whole
+  `displayList.rc` for the TypeScript player.
+- **rc-stream**: `?render=rc`; the RC stream above, played by the TypeScript player.
+- **cmp**: `?render=cmp`; rc-players' Compose Multiplatform player (Wasm, Skiko), served by the
+  service at `/rc-player/cmp/` and framed over the screen with `?stream=` pointing at the same
+  `displayList.rcstream`. Input stays on the viewer (the frame takes no pointer events).
+
+Two apps, five runs each, medians: the Data Layer sample's phone app (`demo`, a counter and a
+button) and the desktop sample (`desktop`, a status label, a 100-row list and an always-spinning
+square). A local service on one 4-core container, so absolute times are pessimistic; compare rows.
+"KB received" is everything the page received over its sockets. In every RC mode the session socket
+still carries the picture frames (they are the change signal and the fallback), so **the screen's
+own data is the "of it the screen" column**; image fetches (once per image, then cached) are in
+neither.
+
+**Startup** (Start → first drawn screen; assets are the page's own scripts, Wasm and fonts):
+
+| app | frontend | first screen ms | assets KB | first screen KB |
+|---|---|---:|---:|---:|
+| demo | picture | 255 | 251 | 26.9 |
+| demo | rc-fetch | 686 | 1,412 | 29.2 |
+| demo | rc-stream | 692 | 1,654 | 29.1 |
+| demo | cmp | 1,387 | 23,128 | 47.1 |
+| desktop | picture | 116 | 353 | 47.8 |
+| desktop | rc-fetch | 856 | 1,514 | 92.2 |
+| desktop | rc-stream | 699 | 1,756 | 92.4 |
+| desktop | cmp | 1,967 | 23,231 | 520.6 |
+
+**A tap** on the demo's button (5 taps × 5 runs; first pixels = the first screen change drawn after
+the pointer went down, settled = the last):
+
+| frontend | tap → first pixels ms | tap → settled ms | frames | KB received | of it the screen KB | main thread ms |
+|---|---:|---:|---:|---:|---:|---:|
+| picture | 260 | 1,269 | 3 | 63.9 | – | 69.8 |
+| rc-fetch | 751 | 1,288 | 3 | 68.5 | 4.5 | 83.0 |
+| rc-stream | 490 | 490 | 1 | 47.7 | 0.04 | 54.2 |
+| cmp | 759 | 761 | 1 | 47.9 | 0.04 | 75.8 |
+
+**Animation and scrolling** (desktop; 5 s with the spinner turning, then a 20-step drag of the
+list, which each run starts from the top):
+
+| scene | frontend | frames/s | KB/s received | of it the screen KB/s | main thread ms/s |
+|---|---|---:|---:|---:|---:|
+| animation | picture | 30.4 | 1,238 | – | 67.4 |
+| animation | rc-fetch | 32.6 | 1,437 | 84.8 | 167.0 |
+| animation | rc-stream | 35.6 | 1,028 | 2.3 | 142.2 |
+| animation | cmp | 12.2 | 1,027 | 0.8 | 233.6 |
+| scroll | picture | 3.2 | 131 | – | 33.4 |
+| scroll | rc-fetch | 3.2 | 139 | 8.3 | 44.6 |
+| scroll | rc-stream | 3.2 | 75 | 0.2 | 41.8 |
+| scroll | cmp | 1.8 | 75 | 0.1 | 50.3 |
+
+While the list scrolls the device itself draws about 3 frames a second, so every frontend but the
+CMP player shows all of them. (An earlier run let the list reach its end after a few drags, so most
+of its "scroll" was the spinner alone.)
+
+A quiet screen costs nothing in any mode (0 frames, 0 bytes, ~3 ms/s of main thread).
+
+**Memory and fidelity** (JS heap after the run; pixels differing by more than 24 levels from the
+same run's device screenshot, the screen cropped inside its border):
+
+| app | frontend | JS heap MB | differs from the device |
+|---|---|---:|---:|
+| demo | picture | 3.7 | 0.1% |
+| demo | rc-fetch | 6.2 | 6.0% |
+| demo | rc-stream | 6.4 | 6.2% |
+| demo | cmp | 32.7 | 10.3% |
+| desktop | picture | 2.5 | 0.7% |
+| desktop | rc-fetch | 14.0 | 3.3% |
+| desktop | rc-stream | 8.0 | 3.3% |
+| desktop | cmp | 30.1 | 7.4% |
+
+The screens below come from a separate `--evidence 1` run, after the CMP fixes described here.
+It takes each frontend's screen at `deviceScaleFactor: 2`, the scale this repository takes visual
+evidence at. The timings above are measured at 1, because a HiDPI page draws four times the pixels,
+and that cost falls on the frontends that draw in the page and not on the pictures. At 2, the
+pixels that differ from the device's screenshot are:
+
+| app | picture | rc-fetch | rc-stream | cmp |
+|---|---:|---:|---:|---:|
+| demo | 1.0% | 1.4% | 1.4% | 4.9% |
+| desktop | 4.1% | 4.8% | 4.9% | 6.8% |
+
+![demo: device screenshot, pictures, rc-stream, cmp](evidence/viewer-frontends/demo.png)
+
+![desktop: device screenshot, pictures, rc-stream, cmp](evidence/viewer-frontends/desktop.png)
+
+(Each column is its own capture, so the spinner's angle differs.) The RC drawings draw the title
+a weight lighter than the device. The CMP player letterboxes the screen in white where the frame's
+aspect differs from the display's, part of its extra difference.
+
+In the timed runs (the table above) the CMP player also dropped the demo button's background. That
+background is a URL image written as a path on the service (`/simulator/api/…/displayList/…png`).
+The player's Coil loader read a URL without a scheme as a file path, so it never requested it.
+rc-players#1126 resolves such URLs against the stream's address, and the CMP page's CSP allows
+`worker-src blob:` for the worker that decodes them. With both, the button draws as on the device,
+as above.
+
+What it says:
+- **The CMP Wasm player is not the better screen frontend today.** It loses on every measure but
+  bytes: a 23 MB first download (8.6 MB `skiko.wasm`, 4.4 MB `rcPlayer.wasm`, fonts) and 1.4–2 s to
+  a first screen; 760 ms from tap to pixels where the TypeScript player takes 490; 12 frames/s on
+  the spinner and 1.8 on a scroll where the others hold 30–36 and 3.2, because a Skiko frame costs
+  more of the main thread it shares with the page; 30 MB of heap against 3–14; and the lowest
+  fidelity. Its stream bytes are the TypeScript player's (both acknowledge after drawing, so a
+  slower player skips more screens and receives less).
+- **The RC stream with the TypeScript player is the best RC option**, and the case for RC at all:
+  the screen's own data is 2.3 KB/s while the spinner turns (whole documents take 85) against 1.2 MB/s of pictures (about
+  500× less), a tap's changeset is ~40 bytes, and a tap settles in 490 ms against the pictures'
+  1.27 s. It draws as many frames as the pictures at about twice their main-thread cost, and a
+  ~1.4 MB first download (the stream receiver's Wasm and the player).
+- **Pictures stay the default.** They show something first (260 ms after a tap, 116–255 ms at
+  start), draw the device's own pixels (0.1–0.7% off), and cost the least CPU and memory. Their
+  price is bandwidth while the screen moves.
+- **Bandwidth is only saved once the pictures stop.** Every RC mode still receives the session
+  socket's frames, so today the totals barely move. Next: once a page acks an RC stream, send it
+  frame notices without pixels (the `seq` alone) and pictures only for screenshots and recordings.
+- **The RC drawing skips in-between states.** A tap is one changeset to the final screen where the
+  pictures show the ripple on the way; this is the ack-gated stream working as designed, and is why
+  "settled" equals "first pixels" for RC.
