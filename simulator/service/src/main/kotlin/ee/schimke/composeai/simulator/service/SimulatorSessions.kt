@@ -963,17 +963,21 @@ class SimulatorSessions(
       if (!session.resuming) openStartLink(session, process)
       for (device in session.devices) runCatching { learnDisplay(session, device) }
       if (!session.stage.ended) {
-        session.stage = SimulatorStage.LIVE
-        session.stageAtMillis = clock()
+        // Everything going live sets is stamped with one time, and the stage is published last:
+        // whoever sees LIVE (a sweep, a viewer, a test's clock) sees its times too, not a moment
+        // where they still hold the boot's.
+        val at = clock()
+        session.stageAtMillis = at
         finishLaunch(session, "live")
-        session.lastInputMillis = clock()
-        session.lastActivityMillis = clock()
+        session.lastInputMillis = at
+        session.lastActivityMillis = at
         if (session.firstLiveAtMillis == null && !session.resuming) {
-          session.firstLiveAtMillis = clock()
+          session.firstLiveAtMillis = at
         }
         // Hidden-time counts from going live, not from the request: a boot is not idleness.
-        if (session.visibleSockets.get() == 0) session.hiddenSinceMillis = clock()
+        if (session.visibleSockets.get() == 0) session.hiddenSinceMillis = at
         session.resuming = false
+        if (!session.stage.ended) session.stage = SimulatorStage.LIVE
       }
     } finally {
       if (session.stage.ended) runCatching { process.close() }
@@ -1388,8 +1392,8 @@ class SimulatorSessions(
       synchronized(session) {
         if (session.stage == SimulatorStage.PAUSED) {
           runCatching { session.process?.resume() }
-          session.stage = SimulatorStage.LIVE
           session.stageAtMillis = clock()
+          session.stage = SimulatorStage.LIVE
         }
       }
     }
