@@ -374,8 +374,12 @@ same run's device screenshot, the screen cropped inside its border):
 | desktop | rc-stream | 8.7 | 3.2% |
 | desktop | cmp | 24.2 | 7.3% |
 
-In the timed runs the demo's device screenshot, taken after the taps, still shows the button's
-press highlight, which no RC drawing carries: most of the RC modes' 6% there.
+In the timed runs the demo's device screenshot, taken after the taps, still showed the button's
+ripple, part faded, which no RC drawing carried: most of the RC modes' 6% there. The RC drawings
+were right. A ripple's fade is a render-thread animation (`RenderNodeAnimator`), and Robolectric's
+renderer drew only when the main thread asked, so the fade stopped where it was. The simulator now
+draws frames while one runs (`SimulatorShadowRenderNodeAnimator`), and the ripple ends as on a
+device.
 
 The screens below come from a separate `--evidence 1` run, after the CMP fixes described here.
 It takes each frontend's screen at `deviceScaleFactor: 2`, the scale this repository takes visual
