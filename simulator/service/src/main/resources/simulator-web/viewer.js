@@ -639,7 +639,25 @@
   // screen changed; the screen comes as a stream of changesets (below). The
   // documents' images are URLs, which the player does not fetch yet (rc-players 4.5.2 reads every
   // bitmap as inline bytes): its paint context is taught to, keeping each image the page has seen.
-  const renderMode = new URLSearchParams(location.search).get('render');
+  //
+  // The choice is kept in a cookie (`sim-render`), so the next page draws the same way: a page's
+  // `?render=` (`rc`, `cmp`, or `pictures`, the default) wins and is kept, and a page without one
+  // takes the cookie's. An embed takes its address alone: it is in another site's page.
+  const RENDER_COOKIE = 'sim-render';
+  const RENDER_MODES = ['rc', 'cmp'];
+  const renderMode = (() => {
+    const asked = new URLSearchParams(location.search).get('render');
+    if (cfg.embed) return asked;
+    if (asked !== null) {
+      const keep = RENDER_MODES.includes(asked) ? asked : null;
+      document.cookie = RENDER_COOKIE + '=' + (keep || '') + '; path=/; SameSite=Lax; max-age='
+        + (keep ? 60 * 60 * 24 * 365 : 0);
+      return keep;
+    }
+    const kept = document.cookie.split('; ').find((c) => c.startsWith(RENDER_COOKIE + '='));
+    const mode = kept && kept.slice(RENDER_COOKIE.length + 1);
+    return RENDER_MODES.includes(mode) ? mode : null;
+  })();
   const renderRc = renderMode === 'rc' || renderMode === 'cmp';
   const rcImages = new Map();
   function rcTeach(player) {
@@ -2475,7 +2493,8 @@
     $('sim-status-keys').textContent = (screens.size > 1 ? 'Typing goes to the ' + (NAMES[s.device] || s.device).toLowerCase() + ' · ' : 'Click to tap, type to type · ') + 'right-click for more';
   }
   // A quiet way to try the screen drawn by rc-players' Wasm player (`?render=cmp`), and back. A
-  // link, not a switch: the reload wakes the same launch (`?launch=`). Shown only where the service
+  // link, not a switch: the reload wakes the same launch (`?launch=`), and the page it opens keeps
+  // the choice (`sim-render`, above), back being `?render=pictures`. Shown only where the service
   // has that player (the page's config says), and not in an embed, whose sessions do not outlive the page.
   function renderLink() {
     const a = $('sim-status-render');
@@ -2483,8 +2502,9 @@
     if (!cfg.cmpPlayer) return;
     // From the address as it is now: it gains `?launch=` once the session starts.
     const to = new URLSearchParams(params);
-    const cmp = renderMode === 'cmp';
-    if (cmp) to.delete('render'); else to.set('render', 'cmp');
+    // From either RC player, back to the pictures: the TypeScript one (`rc`) has no link of its own.
+    const cmp = renderMode !== null;
+    to.set('render', cmp ? 'pictures' : 'cmp');
     a.href = location.pathname + (to.toString() ? '?' + to : '') + location.hash;
     a.textContent = cmp ? 'Pictures' : 'Wasm player';
     a.title = cmp ? 'Show the device\'s own pictures again (the default)'
