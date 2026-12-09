@@ -253,7 +253,10 @@ class WebPreviewShots {
     await(".device.live.phone")
     await("#sim-status-render:has-text(\"Pictures\")")
     page.waitForTimeout(500.0)
-    shot("viewer-render-kept", "Viewer: the RC player kept from an earlier page, Pictures to go back (no RC stream here)")
+    shot(
+      "viewer-render-kept",
+      "Viewer: the RC player kept from an earlier page, Pictures to go back (no RC stream here)",
+    )
     context.clearCookies()
     page.reload()
     await(".device.live.phone")
