@@ -73,7 +73,8 @@ val rcStreamJs =
 
 // rc-players' Compose Multiplatform player built for the browser (`rcPlayer.mjs`, `rcPlayer.wasm`,
 // skiko and its fonts), for the viewer's `?render=cmp`: served as `/rc-player/cmp/…`. A release
-// zip from rc-players' GitHub Releases (see settings.gradle.kts); a snapshot has none, so a build on
+// zip from rc-players' GitHub Releases (see settings.gradle.kts); a snapshot has none, so a build
+// on
 // one stages a local `wasmPlayerDist` (a directory or a zip) named by `-PrcPlayerWasmDist=`, or
 // stages nothing and the viewer plays `?render=cmp` as `?render=rc`.
 val rcPlayerWasm =
