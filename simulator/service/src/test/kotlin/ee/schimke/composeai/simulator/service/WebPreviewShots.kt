@@ -4,6 +4,7 @@ import com.microsoft.playwright.Browser
 import com.microsoft.playwright.BrowserType
 import com.microsoft.playwright.Page
 import com.microsoft.playwright.Playwright
+import com.microsoft.playwright.options.Cookie
 import com.microsoft.playwright.options.ScreenshotAnimations
 import com.microsoft.playwright.options.ScreenshotCaret
 import com.microsoft.playwright.options.WaitForSelectorState
@@ -244,6 +245,19 @@ class WebPreviewShots {
     await(".device.live.phone")
     page.waitForTimeout(500.0)
     shot("viewer-live", "Viewer: the phone running, the tools panel closed until it is opened")
+
+    // The render mode an earlier page asked for (`?render=rc`), kept in its cookie: the page
+    // reopened without one draws with the TypeScript RC player and offers the pictures back.
+    context.addCookies(listOf(Cookie("sim-render", "rc").setUrl(base)))
+    page.reload()
+    await(".device.live.phone")
+    await("#sim-status-render:has-text(\"Pictures\")")
+    page.waitForTimeout(500.0)
+    shot("viewer-render-kept", "Viewer: the RC player kept from an earlier page, Pictures to go back (no RC stream here)")
+    context.clearCookies()
+    page.reload()
+    await(".device.live.phone")
+    await("#sim-status-render:has-text(\"Wasm player\")")
 
     page.selectOption("#sim-add select.add", "watch-small")
     await(".device.pending.watch .status:has-text(\"Booting the watch\")")
