@@ -1700,11 +1700,14 @@ internal fun Route.installSimulatorRoutes(
         var seen: Long? = null
         while (sessions.get(session.id) === session && !session.stage.ended) {
           // A hidden viewer is sent nothing: publishing counts as activity, and would keep the
-          // session from pausing as hidden. Polling resumes once a viewer shows it again.
+          // session from pausing as hidden. Polling resumes once a viewer shows it again. The
+          // format follows the session socket's (JPEG while the screen moves), so both share one
+          // cached screenshot rather than this asking for a PNG upgrade of each moving frame.
           val seq =
             if (session.stage == SimulatorStage.LIVE && session.hiddenSinceMillis == null) {
+              val format = if (sessions.isActive(session, device)) "jpeg" else "png"
               withContext(Dispatchers.IO) {
-                runCatching { sessions.frame(session, device)?.seq }.getOrNull()
+                runCatching { sessions.frame(session, device, format = format)?.seq }.getOrNull()
               }
             } else {
               null

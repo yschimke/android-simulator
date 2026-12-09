@@ -232,13 +232,14 @@ async function runOnce(context, a, app, launch, frontend, kind, run) {
     } else {
       // Every run starts with the list at the top: runs share one session, and drags up alone
       // would reach the list's end, leaving later runs to measure only the spinner. Quick flings
-      // down, each far past what the measured drag moves, then let it come to rest.
+      // down inside the list (on a phone, the screen's bottom strip, below the buttons), each far
+      // past what the measured drag moves, then let it come to rest.
       {
         const x = box.x + box.width / 2;
-        for (let f = 0; f < 8; f++) {
-          await page.mouse.move(x, box.y + box.height * 0.15);
+        for (let f = 0; f < 12; f++) {
+          await page.mouse.move(x, box.y + box.height * 0.84);
           await page.mouse.down();
-          for (let i = 1; i <= 4; i++) await page.mouse.move(x, box.y + box.height * (0.15 + (0.7 * i) / 4));
+          for (let i = 1; i <= 4; i++) await page.mouse.move(x, box.y + box.height * (0.84 + (0.14 * i) / 4));
           await page.mouse.up();
           await sleep(150);
         }
