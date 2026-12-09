@@ -206,7 +206,7 @@ constructor(private val archives: ArchiveOperations, private val objects: Object
 val stageRcPlayerWasm =
   tasks.register<StageRcPlayerWasm>("stageRcPlayerWasm") {
     dist.from(rcPlayerWasm)
-    dist.from(rcPlayerWasmLocal.map { rootProject.file(it) })
+    rcPlayerWasmLocal.orNull?.let { dist.from(rootProject.file(it)) }
     output.set(layout.buildDirectory.dir("generated/rc-player-wasm"))
   }
 
