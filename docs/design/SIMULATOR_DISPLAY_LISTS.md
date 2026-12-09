@@ -239,7 +239,7 @@ repository's earlier `SIMULATOR_RC_STREAMING.md`.
   lacks, so a player that holds only this socket needs nothing more. A page's text `frame` asks for
   the same at once. Nothing is polled while no viewer shows the session. A socket on its own
   counts as a viewer shown while it is open; the viewer page marks its own with `viewer=1`, since
-  its control socket already says whether the page is shown. A page that has not acked what it holds is sent nothing more until it does,
+  its control socket already says whether the page is shown. A session that ends closes its streams. A page that has not acked what it holds is sent nothing more until it does,
   and then the newest screen: a page that draws slowly skips the screens it missed rather than
   queueing them.
 - **The page** applies each message with rc-players' stream receiver, a Wasm module

@@ -723,7 +723,10 @@
         if (socket.readyState === 1) socket.send(up);
       }
     };
-    socket.onopen = () => { opened = true; rc.stream = socket; };
+    socket.onopen = () => {
+      if (rc.dropped) { socket.close(); return; }
+      opened = true; rc.stream = socket;
+    };
     socket.onmessage = (e) => {
       if (!(e.data instanceof ArrayBuffer)) return;
       const frame = new Uint8Array(e.data);
@@ -747,13 +750,15 @@
       }).catch((err) => { rcStreamStats.errors++; log('render=rc: ' + (err && err.message || err)); });
     };
     rc.socket = socket;
-    socket.onclose = () => {
+    socket.onclose = (e) => {
       edits.rcStreamClose(key);
       if (rc.dropped || (rc.stream !== socket && rc.stream !== 'opening')) return;
-      // A stream that never opened falls back to documents at once (a quiet screen sends no more
-      // frames to ask again); one that ends reopens on the next frame.
+      // The service closed it on purpose (the session ended, or refused it): it stays closed.
+      if (opened && (e.code === 1000 || e.code === 1008)) { rc.stream = null; return; }
+      // A stream that never opened falls back to documents; one that ends reopens. Either way the
+      // screen is drawn now: the frame that opened it is spent, and a still screen sends no other.
       rc.stream = opened && session ? undefined : null;
-      if (!opened && session) rcFrame(s, device);
+      if (session) rcFrame(s, device);
     };
   }
   // Every screen's stream and framed player, closed as its screen goes: the screens are rebuilt

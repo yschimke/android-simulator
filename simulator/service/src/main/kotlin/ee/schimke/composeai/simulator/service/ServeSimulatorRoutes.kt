@@ -1668,9 +1668,10 @@ internal fun Route.installSimulatorRoutes(
           send(messages)
         }
       }
+      // A session that ends closes its streams: a page that never closes its own keeps no sender.
       val watcher = launch {
         var seen: Long? = null
-        while (true) {
+        while (sessions.get(session.id) === session && !session.stage.ended) {
           // A hidden viewer is sent nothing: publishing counts as activity, and would keep the
           // session from pausing as hidden. Polling resumes once a viewer shows it again.
           val seq =
@@ -1685,9 +1686,9 @@ internal fun Route.installSimulatorRoutes(
             seen = seq
             frames.trySend(Unit)
           }
-          if (session.stage.ended) break
           delay(sessions.frameIntervalFor(session).coerceAtLeast(MIN_STREAM_POLL_MILLIS))
         }
+        close(CloseReason(CloseReason.Codes.NORMAL, "the session ended"))
       }
       for (frame in incoming) {
         when (frame) {
