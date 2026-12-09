@@ -663,7 +663,7 @@ internal fun Route.installSimulatorRoutes(
   }
   get("/admin/simulator/sessions") {
     if (call.rejectNonOperator()) return@get
-    val now = System.currentTimeMillis()
+    val now = sessions.now()
     call.json(
       HttpStatusCode.OK,
       SIM_JSON.encodeToString(
@@ -1340,7 +1340,7 @@ internal fun Route.installSimulatorRoutes(
       HttpStatusCode.OK,
       SIM_JSON.encodeToString(
         SimulatorSessionStatusV1.serializer(),
-        session.status(System.currentTimeMillis(), sessions.queuePosition(session)),
+        session.status(sessions.now(), sessions.queuePosition(session)),
       ),
     )
   }
@@ -1395,7 +1395,7 @@ internal fun Route.installSimulatorRoutes(
       HttpStatusCode.Accepted,
       SIM_JSON.encodeToString(
         SimulatorSessionStatusV1.serializer(),
-        session.status(System.currentTimeMillis(), sessions.queuePosition(session)),
+        session.status(sessions.now(), sessions.queuePosition(session)),
       ),
     )
   }
@@ -2293,8 +2293,8 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
             lane != lastLane && stage == SimulatorStage.LIVE && lastStage == SimulatorStage.LIVE
           ) {
             lastLane = lane
-            send(Frame.Text(stageMessage(sessions, session, tickStart)))
-            send(Frame.Text(laneMessage(session)))
+            send(Frame.Text(stageMessage(sessions, session)))
+            send(Frame.Text(laneMessage(session, sessions.now())))
             wantFrame.set(true)
             sentAt = tickStart
           }
@@ -2303,7 +2303,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
               (!stage.holdsMemory || stage.booting || session.startingDevices.isNotEmpty()) &&
                 tickStart - sentAt >= 1_000
           ) {
-            send(Frame.Text(stageMessage(sessions, session, tickStart)))
+            send(Frame.Text(stageMessage(sessions, session)))
             // The lane only when the session comes up: a progress tick while a device starts
             // would rebuild the screens of those running.
             if (
@@ -2312,7 +2312,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                 lastStage != SimulatorStage.PAUSED
             ) {
               lastLane = session.laneVersion.get()
-              send(Frame.Text(laneMessage(session)))
+              send(Frame.Text(laneMessage(session, sessions.now())))
               wantFrame.set(true)
               audioWake.trySend(Unit)
             }
@@ -2803,11 +2803,8 @@ private fun audioMessage(chunk: SimulatorSessions.AudioChunk, includePcm: Boolea
 
 private fun kotlinx.coroutines.Job.cancelChildren() = children.forEach { it.cancel() }
 
-private fun stageMessage(
-  sessions: SimulatorSessions,
-  session: SimulatorSessions.Session,
-  now: Long,
-): String {
+private fun stageMessage(sessions: SimulatorSessions, session: SimulatorSessions.Session): String {
+  val now = sessions.now()
   val status =
     SIM_JSON.encodeToJsonElement(
         SimulatorSessionStatusV1.serializer(),
@@ -2817,7 +2814,7 @@ private fun stageMessage(
   return JsonObject(mapOf("type" to JsonPrimitive("stage")) + status).toString()
 }
 
-private fun laneMessage(session: SimulatorSessions.Session): String = buildJsonObject {
+private fun laneMessage(session: SimulatorSessions.Session, now: Long): String = buildJsonObject {
   put("type", "lane")
   put("protocol", "composeai-simulator/1")
   put("mode", session.mode.id)
@@ -2836,7 +2833,7 @@ private fun laneMessage(session: SimulatorSessions.Session): String = buildJsonO
       session.deviceStates().filterValues { it != "running" }.keys.map { JsonPrimitive(it.id) },
     ),
   )
-  put("remainingMillis", (session.deadlineMillis - System.currentTimeMillis()).coerceAtLeast(0))
+  put("remainingMillis", (session.deadlineMillis - now).coerceAtLeast(0))
   put(
     "devices",
     kotlinx.serialization.json.JsonArray(

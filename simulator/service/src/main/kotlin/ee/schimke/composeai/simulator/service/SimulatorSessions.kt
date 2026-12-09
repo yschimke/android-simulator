@@ -804,6 +804,9 @@ class SimulatorSessions(
   }
 
   /** Where [session] is in the queue (0 = next), or null when it is not waiting. */
+  /** The time sessions are kept by: a status, its progress and time left read it, not the wall. */
+  internal fun now(): Long = clock()
+
   fun queuePosition(session: Session): Int? =
     synchronized(this) { queue.indexOf(session).takeIf { it >= 0 } }
 
