@@ -454,6 +454,10 @@ the APK when the APK has it.
 **Android's own Java internals.** An app that reaches `java.nio.NioUtils` by name (Apache Commons
 Compress through Material Files' zip support) gets `AndroidNioUtils`: the converter sends
 `Class.forName` through `AppClasses`, which names stand-ins for libcore classes the JDK has not got.
+A `SimpleDateFormat` pattern with `c`, the stand-alone day of the week, which Android accepts and the
+JDK rejects, gets `E`: the converter passes the pattern of each `SimpleDateFormat` constructor and
+`applyPattern` through `AppDateFormats`. Core library desugaring names `java.time`'s days with
+`cccc`, so an app below `minSdk` 26 that showed a `DayOfWeek`'s name crashed (JetLagged).
 Native code that asks JNI for `FileDescriptor.descriptor`, libcore's name for the JDK's `fd`, gets
 `fd`: the bionic loader wraps the JNI `GetFieldID` once, through JVMTI's JNI function table, so
 libarchive and its like no longer abort the process.
