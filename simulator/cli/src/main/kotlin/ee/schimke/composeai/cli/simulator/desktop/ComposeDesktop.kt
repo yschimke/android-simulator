@@ -103,7 +103,22 @@ internal fun captureComposeWindow(window: Window, scale: Int = 2): BufferedImage
   val menuH = menuBar?.height ?: 0
   val contentW = (layer?.width?.takeIf { it > 0 } ?: window.width).coerceAtLeast(1)
   val contentH = (layer?.height?.takeIf { it > 0 } ?: window.height).coerceAtLeast(1)
-  val shot = layer?.screenshot()?.toBufferedImage()
+  // Copied while the bitmap is held: toBufferedImage wraps its native pixels, which go with it
+  // once it is collected, and a later blit reads freed memory (a SIGSEGV in DirectDataBuffer).
+  val shot =
+    layer?.screenshot()?.let { bitmap ->
+      try {
+        val wrapped = bitmap.toBufferedImage()
+        BufferedImage(wrapped.width, wrapped.height, BufferedImage.TYPE_INT_ARGB).also {
+          val g = it.createGraphics()
+          g.drawImage(wrapped, 0, 0, null)
+          g.dispose()
+        }
+      } finally {
+        java.lang.ref.Reference.reachabilityFence(bitmap)
+        bitmap.close()
+      }
+    }
   val outW = contentW * scale
   val outH = (menuH + contentH) * scale
   BufferedImage(outW, outH, BufferedImage.TYPE_INT_RGB).also { out ->

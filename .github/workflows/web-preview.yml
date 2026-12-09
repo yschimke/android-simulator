@@ -153,6 +153,9 @@ jobs:
           # The 3D device view's shot: Filament renders headless on Mesa's EGL and OpenGL ES.
           dpkg -s libegl-mesa0 libgles2 >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri; }
           xvfb-run -a -s "-screen 0 1600x1200x24" ./gradlew :simulator-cli:desktopPreviews
+          # Again as a 150% Linux desktop shows them: the fraction Java's X11 toolkit drops.
+          xvfb-run -a -s "-screen 0 1600x1200x24" ./gradlew :simulator-cli:desktopPreviews \
+            -Pdesktop.previews.extraScale=1.5
 
       # The clock stopped (libfaketime), so the status bar, the date and notification times draw
       # the same on every run.
@@ -181,7 +184,7 @@ jobs:
         run: |
           python3 .github/web-preview/web_preview.py merge --out build/ui-previews \
             simulator/service/build/web-previews simulator/cli/build/desktop-previews \
-            build/sysui-previews build/wear-previews
+            simulator/cli/build/desktop-previews-scaled build/sysui-previews build/wear-previews
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -191,6 +194,7 @@ jobs:
             build/ui-previews
             simulator/service/build/web-previews
             simulator/cli/build/desktop-previews
+            simulator/cli/build/desktop-previews-scaled
             build/sysui-previews
             build/wear-previews
           if-no-files-found: ignore
