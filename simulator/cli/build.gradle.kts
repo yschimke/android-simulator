@@ -80,6 +80,8 @@ dependencies {
   implementation(project(":simulator-launch"))
   implementation(project(":simulator-world"))
   implementation(project(":simulator-scenario"))
+  // `--scenario` given a session's `.rcrec` (the service's `record`): the scenario in its assets.
+  implementation(libs.rc.player.edit.stream)
   // The 3D device view's bodies, camera and renderer contract; the renderer is `lib-filament/`.
   implementation(project(":simulator-device-body"))
   // `android-simulator check`: CommonChecks on the Kotlin client, over this CLI.

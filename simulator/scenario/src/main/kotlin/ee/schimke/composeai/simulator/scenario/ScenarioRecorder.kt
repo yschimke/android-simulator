@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator.scenario
 
 import java.io.File
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
@@ -238,10 +240,13 @@ class ScenarioRecorder(
     return result
   }
 
+  /** A coordinate the viewer sent: a page's pointer is in fractional pixels. */
+  private fun JsonPrimitive.pixel(): Int? = doubleOrNull?.takeIf { it.isFinite() }?.roundToInt()
+
   private fun handleTouch(command: JsonObject, preHierarchy: JsonObject?) {
     val action = (command["action"] as? JsonPrimitive)?.contentOrNull ?: return
-    val x = (command["x"] as? JsonPrimitive)?.intOrNull ?: return
-    val y = (command["y"] as? JsonPrimitive)?.intOrNull ?: return
+    val x = (command["x"] as? JsonPrimitive)?.pixel() ?: return
+    val y = (command["y"] as? JsonPrimitive)?.pixel() ?: return
     when (action) {
       "down" -> {
         downX = x
@@ -379,8 +384,8 @@ class ScenarioRecorder(
       }
       return JsonObject(existing)
     }
-    val x = (command["x"] as? JsonPrimitive)?.intOrNull
-    val y = (command["y"] as? JsonPrimitive)?.intOrNull
+    val x = (command["x"] as? JsonPrimitive)?.pixel()
+    val y = (command["y"] as? JsonPrimitive)?.pixel()
     if (x != null && y != null) {
       return resolveTapPoint(x, y, hierarchy)
     }

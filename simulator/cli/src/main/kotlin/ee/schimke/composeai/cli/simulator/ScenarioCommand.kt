@@ -73,7 +73,7 @@ internal class ScenarioCommand(private val args: List<String>) {
       exitProcess(2)
     }
     val spec = runCatching {
-      ScenarioRunner.parseScenarioFile(scenarioFile)
+      ScenarioRunner.parseScenarioFile(ScenarioRecordings.scenarioFile(scenarioFile))
     }
       .getOrElse {
         System.err.println("android-simulator scenario export: ${it.message}")

@@ -111,6 +111,10 @@ class AndroidSimulatorCommand(
       ?.let { File(it).absoluteFile }
       ?.takeIf { it.isFile }
       ?.let { file ->
+        runCatching { ScenarioRecordings.scenarioFile(file) }
+          .getOrElse { fail("--scenario $file: ${it.message}") }
+      }
+      ?.let { file ->
         runCatching { ScenarioRunner.parseScenarioFile(file) }
           .getOrElse { fail("--scenario $file: ${it.message}") }
       }
@@ -199,6 +203,10 @@ class AndroidSimulatorCommand(
         .flagValue("--scenario")
         ?.let { File(it).absoluteFile }
         ?.also { if (!it.isFile) fail("no such --scenario file: $it") }
+        ?.let {
+          runCatching { ScenarioRecordings.scenarioFile(it) }
+            .getOrElse { e -> fail("--scenario $it: ${e.message}") }
+        }
     val recordFile = args.flagValue("--record")?.let { File(it).absoluteFile }
     val reportDir =
       args.flagValue("--report-dir")?.let { File(it).absoluteFile }
