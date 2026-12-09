@@ -21,7 +21,8 @@
 //   static     a quiet screen: frames drawn and bytes received per second;
 //   tap        (--tap-app) clicks on its button: from the pointerdown to the first frame drawn
 //              after it, and to the last (the screen settled); bytes received for each;
-//   scroll     (--motion-app) a drag up its list: frames drawn per second and bytes while it moves;
+//   scroll     (--motion-app) a drag up its list, from the top: frames drawn per second and bytes
+//              while it moves;
 //   animation  (--motion-app) its always-on animation: frames drawn per second, bytes per second;
 //   cost       main-thread task time per second (Chrome's TaskDuration, the framed player's
 //              included: it shares the page's thread) and the JS heap after the scenarios;
@@ -229,6 +230,20 @@ async function runOnce(context, a, app, launch, frontend, kind, run) {
         });
       }
     } else {
+      // Every run starts with the list at the top: runs share one session, and drags up alone
+      // would reach the list's end, leaving later runs to measure only the spinner. Quick flings
+      // down, each far past what the measured drag moves, then let it come to rest.
+      {
+        const x = box.x + box.width / 2;
+        for (let f = 0; f < 8; f++) {
+          await page.mouse.move(x, box.y + box.height * 0.15);
+          await page.mouse.down();
+          for (let i = 1; i <= 4; i++) await page.mouse.move(x, box.y + box.height * (0.15 + (0.7 * i) / 4));
+          await page.mouse.up();
+          await sleep(150);
+        }
+        await sleep(2000);
+      }
       // A drag up the list, as a finger would: 400 ms, then watch until it settles.
       await settle(page, frontend, 300, 5000);
       const b = bytes.snapshot();
