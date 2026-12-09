@@ -138,14 +138,26 @@ internal class ControlsWindow(
     val panelsHeight = visible.sumOf { it.heightDp + 17 }
     val height = (idleHeader + panelsHeight + 16).coerceIn(MIN_HEIGHT, MAX_HEIGHT)
     val size = scaledSize(WINDOW_WIDTH, height)
-    dialog.size = Dimension(maxOf(dialog.width, size.width), size.height)
+    // At a fractional scale MAX_HEIGHT's points can pass the screen's: past it, the list scrolls.
+    val usable =
+      (dialog.graphicsConfiguration ?: owner.graphicsConfiguration)?.let { config ->
+        val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(config)
+        config.bounds.height - insets.top - insets.bottom
+      } ?: Int.MAX_VALUE
+    dialog.size = Dimension(maxOf(dialog.width, size.width), minOf(size.height, usable))
   }
 
   private fun reveal() {
     fit()
     if (!placed) {
       // Beside the device's window, on its right.
-      dialog.setLocation(owner.x + owner.width + GAP, owner.y)
+      // Raised as far as it must be for its bottom to stay on the screen.
+      val bottom =
+        owner.graphicsConfiguration?.let { config ->
+          val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(config)
+          config.bounds.y + config.bounds.height - insets.bottom
+        } ?: Int.MAX_VALUE
+      dialog.setLocation(owner.x + owner.width + GAP, minOf(owner.y, bottom - dialog.height))
       placed = true
     }
     dialog.isVisible = true
