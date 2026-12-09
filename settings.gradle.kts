@@ -255,6 +255,9 @@ include(":samples:watchface")
 // An OkHttp 5 app for the network inspector (`http`), not part of the published simulator.
 include(":samples:network")
 
+// The mocked backend sample's live poll server (samples/mocked-backend).
+include(":samples:mocked-backend:poll-server")
+
 // A Car App Library app for the car form factor (`--form-factor car`), not part of the published
 // simulator.
 include(":samples:car")

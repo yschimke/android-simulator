@@ -176,6 +176,34 @@ class SimulatorAppRegistryTest {
   }
 
   @Test
+  fun `an app's proxy is host and port, needs a network, and its CA a certificate`() {
+    fun config(
+      proxy: String? = "127.0.0.1:1080",
+      ca: String? = null,
+      network: String = "wifi",
+      hosts: List<String> = emptyList(),
+    ) =
+      registry.putConfig(
+        "demo",
+        SimulatorAppConfig(
+          network = network,
+          httpProxy = proxy,
+          proxyCaPem = ca,
+          allowHosts = hosts,
+        ),
+      )
+    val pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    assertIs<Result.Ok>(config())
+    assertIs<Result.Ok>(config("mockserver:1080", ca = pem))
+    assertIs<Result.Invalid>(config("mockserver"), "no port")
+    assertIs<Result.Invalid>(config("http://mockserver:1080"), "no scheme")
+    assertIs<Result.Invalid>(config(network = "offline"), "offline: no network")
+    assertIs<Result.Invalid>(config(hosts = listOf("example.com")), "one way out")
+    assertIs<Result.Invalid>(config(ca = "not a certificate"), "a PEM certificate")
+    assertIs<Result.Invalid>(config(ca = pem + "-----BEGIN PRIVATE KEY-----"), "no private key")
+  }
+
+  @Test
   fun `an app's hosts are names, a few of them, and need a network`() {
     fun config(vararg hosts: String, network: String = "wifi") =
       registry.putConfig("demo", SimulatorAppConfig(network = network, allowHosts = hosts.toList()))

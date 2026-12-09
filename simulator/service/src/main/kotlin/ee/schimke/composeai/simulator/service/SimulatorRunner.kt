@@ -262,6 +262,11 @@ class SimulatorRunner(
                     }
                     ?.toSet()
                     .orEmpty(),
+                httpProxy =
+                  frame["httpProxy"]?.jsonPrimitive?.contentOrNull?.also {
+                    require(SimulatorAppConfig.HTTP_PROXY.matches(it)) { "httpProxy: $it" }
+                  },
+                proxyCaPem = frame["proxyCaPem"]?.jsonPrimitive?.contentOrNull,
                 memoryMb =
                   frame["memoryMb"]?.jsonPrimitive?.contentOrNull?.let {
                     val mb = requireNotNull(it.toIntOrNull()) { "memoryMb: $it" }

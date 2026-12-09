@@ -38,6 +38,10 @@ data class SimulatorLaunch(
    * JVMs may use, MB. Null leaves the runner's default heap and the pool's measured charge.
    */
   val memoryMb: Int? = null,
+  /** The registered app's `httpProxy` ([SimulatorAppConfig.httpProxy]), or null. */
+  val httpProxy: String? = null,
+  /** The registered app's `proxyCaPem` ([SimulatorAppConfig.proxyCaPem]), or null. */
+  val proxyCaPem: String? = null,
   /** Each device's display and API level, where the session asked for other than the defaults. */
   val setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),
   /**
@@ -336,6 +340,8 @@ class LauncherSimulatorRuntime(
     stateDir.mkdirs()
     val host = host(homeDir, launchSandbox(launch))
     val apks = launch.apks.mapKeys { (device, _) -> device.launcherDevice() }
+    // Refused before anything is converted or unpacked, so a refusal leaves nothing behind.
+    val proxy = proxyProperties(launch)
     // The pool shows "converting" only while a conversion actually runs: a first conversion of a
     // build takes up to a minute, and [SimulatorPrewarm] has normally done it already, in which
     // case the cache answers at once and the session goes straight to booting.
@@ -364,7 +370,7 @@ class LauncherSimulatorRuntime(
     // The build is ready: what follows is the simulator's own JVM starting.
     for (device in launch.apks.keys - launch.deferred) onEvent(device, LAUNCHED_EVENT)
     val launchProperties =
-      defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty()
+      defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty() + proxy
     val session =
       try {
         AppSimulatorLauncher.start(
@@ -396,6 +402,35 @@ class LauncherSimulatorRuntime(
         throw e
       }
     return LauncherProcess(session, restoreDir.takeIf { restored.isNotEmpty() })
+  }
+
+  /**
+   * The app's `httpProxy` and its CA, as the simulator JVM's properties; the CA written where the
+   * JVM reads it, named by its content (a public certificate, kept for the next session). A jailed
+   * app has no route to an arbitrary proxy: refused.
+   */
+  internal fun proxyProperties(launch: SimulatorLaunch): Map<String, String> {
+    if (launch.httpProxy == null && launch.proxyCaPem == null) return emptyMap()
+    check(sandbox == null) {
+      "httpProxy needs a runner without a jail (SIM_SANDBOX=none): a jailed app reaches only its " +
+        "jail's proxy"
+    }
+    val ca =
+      launch.proxyCaPem?.let { pem ->
+        val sha =
+          java.security.MessageDigest.getInstance("SHA-256").digest(pem.toByteArray()).joinToString(
+            "",
+          ) {
+            "%02x".format(it)
+          }
+        File(stateDir, "proxy-ca/$sha.pem").apply {
+          if (!isFile) {
+            parentFile.mkdirs()
+            writeText(pem)
+          }
+        }
+      }
+    return SimulatorJvm.httpProxyProperties(launch.httpProxy, listOfNotNull(ca))
   }
 
   /** What [sdks] found: the provisioned levels do not change while the server runs. */

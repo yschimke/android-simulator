@@ -473,6 +473,23 @@ class AndroidSimulatorCommand(
           "sandbox and --sandbox-network proxy",
       )
     }
+    val httpProxyProperties = runCatching {
+      SimulatorJvm.httpProxyProperties(
+        args.flagValue("--http-proxy"),
+        args.flagValuesAll("--proxy-ca").map { File(it).absoluteFile },
+      )
+    }
+      .getOrElse { fail(it.message ?: "invalid --http-proxy") }
+    if (
+      SimulatorJvm.PROPERTY_HTTP_PROXY in httpProxyProperties &&
+        sandboxed &&
+        sandboxNetwork != "host"
+    ) {
+      fail(
+        "--http-proxy sends the app's traffic straight to your proxy; a sandboxed app reaches the " +
+          "network only through the shell's. Add --sandbox-network host, or --no-sandbox",
+      )
+    }
     if (allowHosts.isNotEmpty() && (!sandboxed || sandboxNetwork != "proxy")) {
       fail(
         "--allow-host lists the hosts a sandboxed app's proxy lets through; it needs the sandbox and --sandbox-network proxy",
@@ -1441,6 +1458,7 @@ class AndroidSimulatorCommand(
             audioProperties(args.flagValue("--audio"), args.flagValue("--audio-record")) +
             mapTilesProperties +
             assetLinksProperties +
+            httpProxyProperties +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -4122,6 +4140,12 @@ class AndroidSimulatorCommand(
                               What an unmatched request does under --network-replay: fail
                               (default, fails the call and emits an `error` event), pass
                               (hits the real network) or error (emits `error` and passes).
+        --http-proxy <host:port>
+                              Send all of the app's HTTP and HTTPS traffic to this proxy (a
+                              MockServer you program over its own API); the app's loopback
+                              stays direct. The simulated network still applies.
+        --proxy-ca <pem>      A CA the app trusts as well as the usual roots: the one your
+                              proxy signs its HTTPS answers with (repeatable).
         --pcap <file>         Write a Wireshark capture (pcapng) of the app's TCP connections
                               from launch; a named pipe streams it to a live Wireshark.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax

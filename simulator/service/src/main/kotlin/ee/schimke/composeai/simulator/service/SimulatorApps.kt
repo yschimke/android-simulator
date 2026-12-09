@@ -121,6 +121,18 @@ data class SimulatorAppConfig(
    * operator may always download.
    */
   val download: Boolean = false,
+  /**
+   * `host:port` of an HTTP proxy all of the app's HTTP and HTTPS traffic goes to, as
+   * `android-simulator --http-proxy`: a MockServer the operator programs over its own API, so every
+   * session sees the same made-up backend. Only on a runner without a jail (`SIM_SANDBOX=none`): a
+   * jailed app has no route but its jail's proxy. Needs a [network] other than `offline`.
+   */
+  val httpProxy: String? = null,
+  /**
+   * PEM certificates the app trusts besides the usual roots, as `--proxy-ca`: the CA [httpProxy]
+   * signs its HTTPS answers with (MockServer's `CertificateAuthorityCertificate.pem`).
+   */
+  val proxyCaPem: String? = null,
 ) {
   /** Why this config cannot be stored, or null. */
   fun problem(): String? {
@@ -144,6 +156,19 @@ data class SimulatorAppConfig(
       }
     if (allowHosts.isNotEmpty() && network == "offline") {
       return "allowHosts needs a network other than offline: the app would think it has none"
+    }
+    httpProxy?.let { proxy ->
+      val port = proxy.substringAfterLast(':', "").toIntOrNull()
+      if (!HTTP_PROXY.matches(proxy) || port == null || port !in 1..65535) {
+        return "httpProxy must be host:port"
+      }
+      if (allowHosts.isNotEmpty()) return "httpProxy and allowHosts are two ways out; pick one"
+      if (network == "offline") return "httpProxy needs a network other than offline"
+    }
+    proxyCaPem?.let { pem ->
+      if (pem.length > MAX_PROXY_CA_PEM) return "proxyCaPem is longer than $MAX_PROXY_CA_PEM"
+      if ("-----BEGIN CERTIFICATE-----" !in pem) return "proxyCaPem holds no PEM certificate"
+      if ("PRIVATE KEY" in pem) return "proxyCaPem holds a private key: give the certificate only"
     }
     if (memoryMb != null && memoryMb !in MEMORY_MB_RANGE) {
       return "memoryMb must be ${MEMORY_MB_RANGE.first}..${MEMORY_MB_RANGE.last}"
@@ -172,6 +197,12 @@ data class SimulatorAppConfig(
     const val MAX_SESSION_MINUTES = 120
 
     const val MAX_ALLOW_HOSTS = 20
+
+    /** [proxyCaPem]'s bound: a handful of certificates. */
+    const val MAX_PROXY_CA_PEM = 16_384
+
+    /** [httpProxy]: a name or IPv4 address, then a port. */
+    val HTTP_PROXY = Regex("""[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[0-9]{1,5}""")
 
     /** [memoryMb]'s bounds: a simulator JVM needs about 768 MB; 16 GB is a whole large host. */
     val MEMORY_MB_RANGE = 1_024..16_384

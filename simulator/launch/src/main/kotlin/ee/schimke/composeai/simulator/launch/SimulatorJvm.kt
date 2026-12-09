@@ -112,6 +112,38 @@ public object SimulatorJvm {
   public const val PROPERTY_PROXY_SOCKET: String = "composeai.simulator.proxySocket"
   /** The loopback port that relay listens on, where a sandbox shares the host's loopback. */
   public const val PROPERTY_PROXY_PORT: String = "composeai.simulator.proxyPort"
+  /**
+   * `--http-proxy host:port`: the HTTP proxy all of the app's HTTP and HTTPS traffic goes to (a
+   * MockServer, say). Read by the simulator's `UpstreamProxy`.
+   */
+  public const val PROPERTY_HTTP_PROXY: String = "composeai.simulator.httpProxy"
+  /** `--proxy-ca <pem>`: CA certificates the app trusts as well, path-separated PEM files. */
+  public const val PROPERTY_PROXY_CA: String = "composeai.simulator.proxyCa"
+
+  /**
+   * The properties for [proxy] (`host:port`) and [caFiles], checked: a malformed proxy or a missing
+   * CA file fails here, in the launcher, rather than in the app's JVM.
+   */
+  public fun httpProxyProperties(proxy: String?, caFiles: List<File>): Map<String, String> {
+    val out = LinkedHashMap<String, String>()
+    proxy
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+      ?.let {
+        val port = it.substringAfterLast(':', "").toIntOrNull()
+        require(it.lastIndexOf(':') > 0 && port != null && port in 1..65535) {
+          "--http-proxy is host:port, not $it"
+        }
+        out[PROPERTY_HTTP_PROXY] = it
+      }
+    if (caFiles.isNotEmpty()) {
+      val missing = caFiles.firstOrNull { !it.isFile }
+      require(missing == null) { "no such --proxy-ca file: ${missing!!.path}" }
+      out[PROPERTY_PROXY_CA] = caFiles.joinToString(File.pathSeparator) { it.absolutePath }
+    }
+    return out
+  }
+
   public const val PROPERTY_DATALAYER_HUB: String = "composeai.simulator.datalayer.hub"
   public const val PROPERTY_DATALAYER_AGENT: String = "composeai.simulator.datalayer.agent"
   public const val PROPERTY_DATALAYER_NODE: String = "composeai.simulator.datalayer.node"
