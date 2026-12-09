@@ -169,7 +169,9 @@ val stageRcStreamReceiver =
  * `rc-player/cmp/files.txt` for the route that serves them. Empty when there is no player to stage.
  */
 @CacheableTask
-abstract class StageRcPlayerWasm @Inject constructor(private val archives: ArchiveOperations) :
+abstract class StageRcPlayerWasm
+@Inject
+constructor(private val archives: ArchiveOperations, private val objects: ObjectFactory) :
   DefaultTask() {
   @get:InputFiles
   @get:PathSensitive(PathSensitivity.NAME_ONLY)
@@ -182,7 +184,7 @@ abstract class StageRcPlayerWasm @Inject constructor(private val archives: Archi
     val out = output.get().asFile.resolve("rc-player/cmp")
     out.deleteRecursively()
     val trees =
-      dist.files.map { if (it.isDirectory) archives.fileTree(it) else archives.zipTree(it) }
+      dist.files.map { if (it.isDirectory) objects.fileTree().from(it) else archives.zipTree(it) }
     if (trees.isEmpty()) return
     out.mkdirs()
     val names = mutableListOf<String>()
