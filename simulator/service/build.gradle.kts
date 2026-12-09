@@ -72,20 +72,22 @@ val rcStreamJs =
   }
 
 // rc-players' Compose Multiplatform player built for the browser (`rcPlayer.mjs`, `rcPlayer.wasm`,
-// skiko and its fonts), for the viewer's `?render=cmp`: served as `/rc-player/cmp/…`. Its version
-// is
-// its own: the release zip on rc-players' GitHub Releases (see settings.gradle.kts) plays a stream
-// (`?stream=`) only from the release after 4.8.0, so it is staged only when
-// `-PrcPlayerWasmVersion=`
-// names one. `-PrcPlayerWasmDist=` stages a local `wasmPlayerDist` (a directory or a zip) instead.
-// With neither, nothing is staged and the viewer plays `?render=cmp` as `?render=rc`.
+// skiko and its fonts), for the viewer's `?render=cmp`: served as `/rc-player/cmp/…`. It is not on
+// Maven Central but in the release zip on rc-players' GitHub Releases (see settings.gradle.kts),
+// staged at the catalog's `rc-player-wasm` version. `-PrcPlayerWasmVersion=` names another release,
+// or
+// `none` to stage nothing (the viewer then plays `?render=cmp` as `?render=rc` and shows no link to
+// it); `-PrcPlayerWasmDist=` stages a local `wasmPlayerDist` (a directory or a zip) instead.
 val rcPlayerWasm =
   configurations.create("rcPlayerWasm") {
     isCanBeResolved = true
     isCanBeConsumed = false
     isTransitive = false
   }
-val rcPlayerWasmVersion = providers.gradleProperty("rcPlayerWasmVersion")
+val rcPlayerWasmVersion =
+  providers.gradleProperty("rcPlayerWasmVersion").orElse(libs.versions.rc.player.wasm).filter {
+    it != "none"
+  }
 val rcPlayerWasmLocal = providers.gradleProperty("rcPlayerWasmDist")
 
 dependencies {
