@@ -80,7 +80,8 @@ internal class GlassesWindow(
    */
   fun show(beside: java.awt.Window?) {
     SwingUtilities.invokeLater {
-      sizeComposeWindowContent(frame, GlassesInput.WIDTH_DP, GlassesInput.HEIGHT_DP)
+      // The glasses' display is a fixed size: not enlarged by the host's fractional scale.
+      sizeComposeWindowContent(frame, GlassesInput.WIDTH_DP, GlassesInput.HEIGHT_DP, extra = 1.0)
       if (beside != null) {
         val screen = beside.graphicsConfiguration.bounds
         val left = beside.x - frame.width - GAP

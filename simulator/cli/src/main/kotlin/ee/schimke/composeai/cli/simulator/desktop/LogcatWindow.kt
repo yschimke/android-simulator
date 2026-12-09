@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ee.schimke.composeai.cli.simulator.device.LogcatEntry
 import ee.schimke.composeai.cli.simulator.device.LogcatOptions
-import java.awt.Dimension
 import java.awt.Frame
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
@@ -109,7 +108,7 @@ internal class LogcatWindow(
     onEdt {
       dialog.title = "Logcat"
       dialog.defaultCloseOperation = WindowConstants.HIDE_ON_CLOSE
-      dialog.size = Dimension(900, 420)
+      dialog.size = scaledSize(900, 420)
       dialog.addComponentListener(
         object : ComponentAdapter() {
           override fun componentShown(e: ComponentEvent) = syncTimer()

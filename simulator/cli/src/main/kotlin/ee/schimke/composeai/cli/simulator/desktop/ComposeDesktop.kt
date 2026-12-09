@@ -5,13 +5,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import java.awt.Component
 import java.awt.Container
 import java.awt.Window
 import java.awt.image.BufferedImage
 import javax.swing.JFrame
 import javax.swing.SwingUtilities
+import kotlin.math.roundToInt
 import org.jetbrains.skiko.SkiaLayer
 import org.jetbrains.skiko.toBufferedImage
 
@@ -37,20 +41,42 @@ private val DarkColors =
     outline = Color(0xFF49454F),
   )
 
-/** Shared Material 3 theme for the Compose Multiplatform desktop windows. */
+/**
+ * Shared Material 3 theme for the Compose Multiplatform desktop windows. With [scaled], a dp is
+ * [HostUiScale.extra] window points, so the window's text and controls take the host's whole scale,
+ * fraction included; a window sized in points ([sizeComposeWindowContent]) agrees.
+ */
 @Composable
 internal fun SimulatorDesktopTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
+  scaled: Boolean = true,
   content: @Composable () -> Unit,
 ) {
-  MaterialTheme(colorScheme = if (darkTheme) DarkColors else LightColors, content = content)
+  val extra = if (scaled) HostUiScale.extra else 1.0
+  val themed =
+    @Composable {
+      MaterialTheme(colorScheme = if (darkTheme) DarkColors else LightColors, content = content)
+    }
+  if (extra == 1.0) return themed()
+  val density = LocalDensity.current
+  CompositionLocalProvider(
+    LocalDensity provides Density(density.density * extra.toFloat(), density.fontScale),
+    content = themed,
+  )
 }
 
 /** Runs [body] synchronously on the AWT/Swing event dispatch thread. */
 internal fun <T> onEdt(body: () -> T): T {
-  if (SwingUtilities.isEventDispatchThread()) return body()
+  if (SwingUtilities.isEventDispatchThread()) {
+    // Every window is made here: its menus take the host's fractional scale.
+    HostUiScale.scaleSwingFonts()
+    return body()
+  }
   var result: Result<T>? = null
-  SwingUtilities.invokeAndWait { result = runCatching(body) }
+  SwingUtilities.invokeAndWait {
+    HostUiScale.scaleSwingFonts()
+    result = runCatching(body)
+  }
   return result!!.getOrThrow()
 }
 
@@ -109,12 +135,17 @@ internal fun sizeComposeWindowContent(
   frame: androidx.compose.ui.awt.ComposeWindow,
   contentWidthDp: Int,
   contentHeightDp: Int,
+  extra: Double = HostUiScale.extra,
 ) {
   frame.pack()
   val insets = frame.insets
   val menuH = frame.jMenuBar?.takeIf { it.isVisible }?.preferredSize?.height ?: 0
   frame.setSize(
-    contentWidthDp + insets.left + insets.right,
-    contentHeightDp + insets.top + insets.bottom + menuH,
+    (contentWidthDp * extra).roundToInt() + insets.left + insets.right,
+    (contentHeightDp * extra).roundToInt() + insets.top + insets.bottom + menuH,
   )
 }
+
+/** A window [widthDp] x [heightDp] dp across, in window points: [HostUiScale.extra] a dp. */
+internal fun scaledSize(widthDp: Int, heightDp: Int, extra: Double = HostUiScale.extra) =
+  java.awt.Dimension((widthDp * extra).roundToInt(), (heightDp * extra).roundToInt())

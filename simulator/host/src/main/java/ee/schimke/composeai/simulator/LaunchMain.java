@@ -52,6 +52,8 @@ public final class LaunchMain {
     if (System.getProperty("org.bouncycastle.bks.enable_v1") == null) {
       System.setProperty("org.bouncycastle.bks.enable_v1", "true");
     }
+    // The host's fractional UI scale, which Java's Linux toolkit drops: bigger menus and text.
+    UiScale.scaleSwingFonts();
     boolean pooled = PooledLaunch.enabled();
     // A pooled JVM learns its session's network when its app is bound, so it sets it up then.
     if (!pooled) installNetwork();

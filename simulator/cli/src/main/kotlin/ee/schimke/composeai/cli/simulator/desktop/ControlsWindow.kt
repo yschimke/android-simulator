@@ -82,7 +82,7 @@ internal class ControlsWindow(
     onEdt {
       dialog.title = "Controls"
       dialog.defaultCloseOperation = WindowConstants.HIDE_ON_CLOSE
-      dialog.size = Dimension(WINDOW_WIDTH, MIN_HEIGHT)
+      dialog.size = scaledSize(WINDOW_WIDTH, MIN_HEIGHT)
       dialog.addWindowListener(
         object : WindowAdapter() {
           override fun windowClosing(e: WindowEvent) {
@@ -137,7 +137,8 @@ internal class ControlsWindow(
     val idleHeader = if (panels.values.any { !it.isActive }) 44 else 0
     val panelsHeight = visible.sumOf { it.heightDp + 17 }
     val height = (idleHeader + panelsHeight + 16).coerceIn(MIN_HEIGHT, MAX_HEIGHT)
-    dialog.size = Dimension(maxOf(dialog.width, WINDOW_WIDTH), height)
+    val size = scaledSize(WINDOW_WIDTH, height)
+    dialog.size = Dimension(maxOf(dialog.width, size.width), size.height)
   }
 
   private fun reveal() {

@@ -537,7 +537,11 @@ private constructor(
       }
       var viewer: RemoteViewer? = null
       SwingUtilities.invokeAndWait {
-        val screenH = Toolkit.getDefaultToolkit().screenSize.height
+        ee.schimke.composeai.cli.simulator.desktop.HostUiScale.scaleSwingFonts()
+        // In dp: the window shows a dp as the host's fractional scale's worth of points.
+        val screenH =
+          Toolkit.getDefaultToolkit().screenSize.height /
+            ee.schimke.composeai.cli.simulator.desktop.HostUiScale.extra
         val frame = ComposeWindow()
         frame.title = title
         frame.defaultCloseOperation = WindowConstants.DISPOSE_ON_CLOSE

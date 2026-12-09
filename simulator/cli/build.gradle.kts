@@ -669,6 +669,11 @@ tasks.register<Test>("desktopPreviews") {
   outputs.upToDateWhen { false }
   systemProperty("desktop.previews.out", out.get().asFile.absolutePath)
   systemProperty("java.awt.headless", "false")
+  // `-Pdesktop.previews.extraScale=1.5`: the windows as a 150% Linux desktop shows them
+  // (HostUiScale's fraction, which Java's X11 toolkit leaves to the windows).
+  providers.gradleProperty("desktop.previews.extraScale").orNull?.let {
+    systemProperty("composeai.ui.extraScale", it)
+  }
   // Filament's classes are Java 21's, as the CLI's own runtime is.
   javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
   val filament = stageFilament.map { it.destinationDir }

@@ -104,7 +104,8 @@ where Android Studio installs its SDK (`~/Android/Sdk`, `~/Library/Android/sdk`,
 `%LOCALAPPDATA%\Android\Sdk`). Without Studio, `sdkmanager "platforms;android-36"` installs the
 one platform it needs. On Arch
 Linux, the `android-simulator` pacman repository has `android-simulator-bin`; see
-[`docs/desktop-linux.md`](docs/desktop-linux.md), which also covers the `.deb`.
+[`docs/desktop-linux.md`](docs/desktop-linux.md), which also covers the `.deb` and fractional
+scaling (`ANDROID_SIMULATOR_UI_SCALE`).
 
 The first launch at each API level downloads Robolectric's `android-all` jar for it (about 200 MB):
 from Maven Central, falling back to Google's mirror of it. `ANDROID_SIMULATOR_MAVEN_REPO=google`

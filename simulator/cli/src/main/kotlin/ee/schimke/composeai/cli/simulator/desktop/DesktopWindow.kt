@@ -289,9 +289,18 @@ internal class DesktopWindow(
   private var foldableOn by mutableStateOf(false)
   @Volatile private var canvasSizeDp = Dimension(initialWidthDp, initialHeightDp)
 
-  /** Host pixels per window point: the screen's scale factor. */
+  /**
+   * Host pixels per dp: the screen's scale factor, with the fraction of it Java leaves out on Linux
+   * ([HostUiScale.extra]); a dp is [extra] window points.
+   */
   override val scale: Double
+    get() = transform * extra
+
+  /** Host pixels per window point, as AWT applies it. */
+  private val transform: Double
     get() = frame.graphicsConfiguration?.defaultTransform?.scaleX?.takeIf { it > 0 } ?: 1.0
+
+  private val extra = HostUiScale.extra
 
   override val resizesDevice: Boolean
     get() = !glasses
@@ -364,7 +373,10 @@ internal class DesktopWindow(
       frame.title = title
       frame.defaultCloseOperation = WindowConstants.DO_NOTHING_ON_CLOSE
       frame.contentPane.preferredSize =
-        Dimension(initialWidthDp + railWidthDp(), initialHeightDp + STATUS_HEIGHT_DP)
+        Dimension(
+          ((initialWidthDp + railWidthDp()) * extra).roundToInt(),
+          ((initialHeightDp + STATUS_HEIGHT_DP) * extra).roundToInt(),
+        )
       frame.jMenuBar = menus()
       frame.addWindowListener(
         object : WindowAdapter() {
@@ -1419,11 +1431,14 @@ internal class DesktopWindow(
   // ---- input helpers ---------------------------------------------------------------------------
 
   private fun devicePoint(e: MouseEvent): Pair<Int, Int> =
-    (e.x * scale).roundToInt() to (e.y * scale).roundToInt()
+    (e.x * transform).roundToInt() to (e.y * transform).roundToInt()
 
-  /** Where [e] lands on the device: on the flat frame, or cast onto the 3D view's screen. */
+  /**
+   * Where [e] lands on the device: on the flat frame, or cast onto the 3D view's screen (in dp).
+   */
   private fun landing(e: MouseEvent): Pair<Int, Int>? =
-    if (view3d.on) view3d.devicePoint(e.x, e.y) else devicePoint(e)
+    if (view3d.on) view3d.devicePoint((e.x / extra).roundToInt(), (e.y / extra).roundToInt())
+    else devicePoint(e)
 
   /** Frames drawn per second and how long each took from capture to the screen. */
   class FrameStats {
