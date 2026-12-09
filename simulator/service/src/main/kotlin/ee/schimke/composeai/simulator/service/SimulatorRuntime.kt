@@ -340,6 +340,8 @@ class LauncherSimulatorRuntime(
     stateDir.mkdirs()
     val host = host(homeDir, launchSandbox(launch))
     val apks = launch.apks.mapKeys { (device, _) -> device.launcherDevice() }
+    // Refused before anything is converted or unpacked, so a refusal leaves nothing behind.
+    val proxy = proxyProperties(launch)
     // The pool shows "converting" only while a conversion actually runs: a first conversion of a
     // build takes up to a minute, and [SimulatorPrewarm] has normally done it already, in which
     // case the cache answers at once and the session goes straight to booting.
@@ -368,8 +370,7 @@ class LauncherSimulatorRuntime(
     // The build is ready: what follows is the simulator's own JVM starting.
     for (device in launch.apks.keys - launch.deferred) onEvent(device, LAUNCHED_EVENT)
     val launchProperties =
-      defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty() +
-        proxyProperties(launch)
+      defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty() + proxy
     val session =
       try {
         AppSimulatorLauncher.start(

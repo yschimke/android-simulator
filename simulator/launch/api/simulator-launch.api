@@ -597,6 +597,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_DISABLE_PLUGINS Ljava/lang/String;
 	public static final field PROPERTY_EXTRACTORS_DIR Ljava/lang/String;
 	public static final field PROPERTY_FORM_FACTOR Ljava/lang/String;
+	public static final field PROPERTY_HTTP_PROXY Ljava/lang/String;
 	public static final field PROPERTY_LAUNCHER Ljava/lang/String;
 	public static final field PROPERTY_LAUNCH_ACTIVITY Ljava/lang/String;
 	public static final field PROPERTY_LOCATION Ljava/lang/String;
@@ -607,6 +608,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_PROCESSES Ljava/lang/String;
 	public static final field PROPERTY_PROCESS_DATA Ljava/lang/String;
 	public static final field PROPERTY_PROJECTED_GLASSES Ljava/lang/String;
+	public static final field PROPERTY_PROXY_CA Ljava/lang/String;
 	public static final field PROPERTY_PROXY_PORT Ljava/lang/String;
 	public static final field PROPERTY_PROXY_SOCKET Ljava/lang/String;
 	public static final field PROPERTY_QUALIFIERS Ljava/lang/String;
@@ -624,6 +626,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public final fun defaultMaxHeap (Ljava/lang/Long;)Ljava/lang/String;
 	public final fun getJVM_ARGS ()Ljava/util/List;
 	public final fun getROBOLECTRIC_JVM_ARGS ()Ljava/util/List;
+	public final fun httpProxyProperties (Ljava/lang/String;Ljava/util/List;)Ljava/util/Map;
 	public final fun pairedWatchNetwork (Ljava/lang/String;)Ljava/lang/String;
 	public final fun pooledCommand (Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;Ljava/util/List;Z)Ljava/util/List;
 	public static synthetic fun pooledCommand$default (Lee/schimke/composeai/simulator/launch/SimulatorJvm;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;Ljava/util/List;ZILjava/lang/Object;)Ljava/util/List;
