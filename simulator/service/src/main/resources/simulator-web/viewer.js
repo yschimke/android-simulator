@@ -683,6 +683,7 @@
   // A frame that comes while one draws waits, as the latest one: its seq and its size (a rotation).
   function rcFrame(s, device, w, h, seq) {
     const rc = s.rc || (s.rc = { busy: false, again: false, seq: 0, w: 0, h: 0, chain: Promise.resolve() });
+    if (rc.dropped) return;
     if (seq != null && seq > rc.seq) rc.seq = seq;
     if (w && h) { rc.w = w; rc.h = h; }
     if (renderMode === 'cmp' && rc.cmp !== null) { cmpFrame(s, rc, device); return; }
@@ -742,12 +743,27 @@
         flush();
       }).catch((err) => { rcStreamStats.errors++; log('render=rc: ' + (err && err.message || err)); });
     };
+    rc.socket = socket;
     socket.onclose = () => {
       edits.rcStreamClose(key);
-      if (rc.stream !== socket && rc.stream !== 'opening') return;
-      // A stream that never opened falls back to documents; one that ends reopens on the next frame.
+      if (rc.dropped || (rc.stream !== socket && rc.stream !== 'opening')) return;
+      // A stream that never opened falls back to documents at once (a quiet screen sends no more
+      // frames to ask again); one that ends reopens on the next frame.
       rc.stream = opened && session ? undefined : null;
+      if (!opened && session) rcFrame(s, device);
     };
+  }
+  // Every screen's stream and framed player, closed as its screen goes: the screens are rebuilt
+  // when the devices change or the session socket reconnects.
+  function rcDropAll() {
+    screens.forEach((s) => {
+      const rc = s.rc;
+      if (!rc) return;
+      rc.dropped = true;
+      if (rc.socket && rc.socket.readyState <= 1) rc.socket.close();
+      if (rc.cmp && rc.cmp.remove) rc.cmp.remove();
+    });
+    screens.clear();
   }
   // Experimental (`?render=cmp`): the screen's RC stream played by rc-players' Compose
   // Multiplatform player, a Wasm app the service serves from this origin (`/rc-player/cmp/`),
@@ -762,6 +778,7 @@
     rc.cmp = 'checking';
     if (!cmpProbe) cmpProbe = fetch('/rc-player/cmp/index.html', { cache: 'no-store' }).then((r) => r.ok, () => false);
     cmpProbe.then((ok) => {
+      if (rc.dropped) return;
       if (!ok) {
         log('render=cmp: the service has no CMP player; playing as render=rc');
         rc.cmp = null;
@@ -1591,7 +1608,7 @@
 
   const foldState = new Map();
   function buildDevices(m) {
-    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
+    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); rcDropAll();
     const allowed = new Set(m.commands);
     for (const d of m.devices) {
       const device = d.device;
@@ -2031,7 +2048,7 @@
     if (fsOn) exitFull();
     stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; $('sim-desktop').hidden = true; sideReset(); closeMenus();
     $('sim-audio').hidden = true; $('sim-stop').hidden = true; $('sim-start').hidden = false; $('sim-start').disabled = false;
-    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
+    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); rcDropAll();
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
     setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);

@@ -25,8 +25,8 @@
 //   animation  (--motion-app) its always-on animation: frames drawn per second, bytes per second;
 //   cost       main-thread task time per second (Chrome's TaskDuration, the framed player's
 //              included: it shares the page's thread) and the JS heap after the scenarios;
-//   fidelity   the screen as each frontend drew it, next to the picture, and the share of its
-//              pixels that differ.
+//   fidelity   the screen as each frontend drew it, next to the device's own screenshot taken
+//              at once (the same state of the app), and the share of its pixels that differ.
 // Bytes are what the page received on its sockets, split into the session socket (pictures and
 // control) and the RC stream, plus the HTTP bodies fetched (`displayList.rc`, images, assets).
 //
@@ -260,8 +260,33 @@ async function runOnce(context, a, app, launch, frontend, kind, run) {
     out.counters = await drawn(page, frontend);
     if (run === 1) {
       await settle(page, frontend, 1500, 20_000);
+      // The screen as drawn, inside its border, then the device's own screenshot at once: the
+      // two show the same state of the app, whatever earlier runs did to it (an animation may
+      // still move a little between them).
       out.screenshot = path.join(a.out, `${app}-${frontend}.png`);
-      await page.locator('.device .screen').first().screenshot({ path: out.screenshot });
+      out.reference = path.join(a.out, `${app}-${frontend}-device.png`);
+      const inner = await page.locator('.device .screen').first().evaluate((e) => {
+        const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+        const l = parseFloat(c.borderLeftWidth), t = parseFloat(c.borderTopWidth);
+        return { x: r.x + l, y: r.y + t, width: e.clientWidth, height: e.clientHeight };
+      });
+      await page.screenshot({ path: out.screenshot, clip: inner });
+      const png = await page.evaluate(async () => {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k.startsWith('sim-launch:')) continue;
+          const l = JSON.parse(localStorage.getItem(k));
+          const r = await fetch(l.statusPath + '/screenshot', { headers: { 'X-Simulator-Session-Secret': l.secret } });
+          if (!r.ok) continue;
+          const b = new Uint8Array(await r.arrayBuffer());
+          let s = '';
+          for (let j = 0; j < b.length; j += 0x8000) s += String.fromCharCode.apply(null, b.subarray(j, j + 0x8000));
+          return btoa(s);
+        }
+        return null;
+      });
+      if (png) fs.writeFileSync(out.reference, Buffer.from(png, 'base64'));
+      else delete out.reference;
     }
   } catch (e) {
     out.error = String((e && e.message) || e);
@@ -342,15 +367,15 @@ async function main() {
           fs_.map((f) => { const rs = by(app, f); return [f, fmt(median(rs.map((r) => r[scene].fps)), 1), kb(median(rs.map((r) => r[scene].bytesPerSec))), kb(median(rs.map((r) => r[scene].streamBytesPerSec))), fmt(median(rs.map((r) => r[scene].mainThreadMsPerSec)), 1)]; }));
       }
     }
-    const ref = path.join(a.out, `${app}-picture.png`);
     const rows = [];
     for (const f of fs_) {
       const shot = path.join(a.out, `${app}-${f}.png`);
+      const ref = path.join(a.out, `${app}-${f}-device.png`);
       const heap = fmt(median(by(app, f).map((r) => r.jsHeapMB)), 1);
       const diff = fs.existsSync(ref) && fs.existsSync(shot) ? (100 * (await pixelDiff(browser, ref, shot))).toFixed(1) + '%' : '–';
       rows.push([f, heap, diff]);
     }
-    md += table(`${app}: memory and fidelity`, ['frontend', 'JS heap MB', 'pixels differing from the picture'], rows);
+    md += table(`${app}: memory and fidelity`, ['frontend', 'JS heap MB', "pixels differing from the device's screenshot"], rows);
     const errors = results.filter((r) => r.app === app && r.error);
     if (errors.length) md += '\nErrors: ' + errors.map((r) => `${r.frontend} #${r.run}: ${r.error}`).join('; ') + '\n';
   }
