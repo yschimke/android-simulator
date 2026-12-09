@@ -1489,7 +1489,9 @@ class SimulatorMcpTest {
 
   @Test
   fun `simulator resource is an MCP App with display modes and interactive bridge`() {
-    val descriptor = mcp.resourceDescriptors().single()
+    assertThat(mcp.resourceDescriptors().map { it.uri })
+      .containsExactly(SimulatorMcp.VIEWER_URI, SimulatorMcp.SNAPSHOT_URI)
+    val descriptor = mcp.resourceDescriptors().first()
     assertThat(descriptor.uri).isEqualTo(SimulatorMcp.VIEWER_URI)
     assertThat(descriptor.mimeType).isEqualTo(SimulatorMcp.MCP_APP_MIME_TYPE)
     assertThat(descriptor.meta)
@@ -1564,10 +1566,10 @@ class SimulatorMcpTest {
           """
           {
             "ui": {
-              "resourceUri": "ui://compose-preview/simulator",
+              "resourceUri": "ui://compose-preview/simulator-snapshot",
               "visibility": ["model", "app"]
             },
-            "ui/resourceUri": "ui://compose-preview/simulator"
+            "ui/resourceUri": "ui://compose-preview/simulator-snapshot"
           }
           """,
         )
@@ -1661,6 +1663,23 @@ class SimulatorMcpTest {
       )
       .isEqualTo("DPAD_DOWN ENTER")
     assertThat(mcp.actionMark("logcat", obj("{}"), obj("{}"))).isNull()
+  }
+
+  @Test
+  fun `launch cards are snapshots of the same page and the side pane stays live`() {
+    val live =
+      mcp.readResource(SimulatorMcp.VIEWER_URI)!!.contents.single() as ResourceContents.Text
+    val card =
+      mcp.readResource(SimulatorMcp.SNAPSHOT_URI)!!.contents.single() as ResourceContents.Text
+    assertThat(live.text).contains("<html lang=\"en\" data-simulator-state")
+    assertThat(card.text).contains("<html lang=\"en\" data-view=\"snapshot\"")
+    assertThat(card.text.replaceFirst(" data-view=\"snapshot\"", "")).isEqualTo(live.text)
+    assertThat(card.meta).isEqualTo(live.meta)
+    // A snapshot names no viewer (so it never takes the lease), never polls, and can go live.
+    assertThat(live.text).contains("if (snapshot) return {};")
+    assertThat(live.text).contains("!userPausedLive && !snapshot")
+    assertThat(live.text).contains("let claimNext = !snapshot;")
+    assertThat(live.text).contains("function goLive()")
   }
 
   @Test

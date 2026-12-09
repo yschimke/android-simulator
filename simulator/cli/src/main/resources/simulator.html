@@ -5,6 +5,9 @@
 <title>Android Simulator</title>
 <!--
   Interactive Android Simulator MCP App (ui://compose-preview/simulator) and standalone sidebar UI.
+  Served as ui://compose-preview/simulator-snapshot too (`<html data-view="snapshot">`), the card
+  `simulator_launch` mounts in chat: one frame of the launch, no polling and no input until the
+  person presses "Go live". The side pane (`simulator_open`) is the live view.
 
   Displays the live screen(s) of an Android app running in Robolectric's simulator
   (`simulator_*` tools in compose-preview-mcp), including paired phone + watch sessions
@@ -125,6 +128,13 @@
     background: color-mix(in srgb, var(--bg) 78%, transparent); color: var(--fg-2);
   }
   .elsewhere[hidden] { display: none; }
+  /* A chat card (`simulator_launch`'s): the launch as it was, captured once and never polled. The
+     side pane (`simulator_open`) is the live view; "Go live" makes this card one too. */
+  .snapshot-tag { display: none; align-items: center; gap: 6px; flex: none; white-space: nowrap; }
+  :root[data-view="snapshot"] .snapshot-tag { display: inline-flex; }
+  :root[data-view="snapshot"] .menu-btn { display: none; }
+  :root[data-view="snapshot"] .screen-wrap img { cursor: default; }
+  .snapshot-tag button { padding: 0 8px; line-height: 20px; font-size: 12px; }
   .elsewhere-title { font-weight: 650; color: var(--fg); }
   .device-card {
     display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -281,6 +291,10 @@
     <span class="title" id="title">Android Simulator</span>
     <span class="where" id="where"></span>
     <span class="status" id="status" role="status" aria-live="polite"></span>
+    <span class="snapshot-tag" id="snapshot-tag">
+      <span id="snapshot-time" title="A snapshot from when the agent launched the app">Snapshot</span>
+      <button type="button" id="btn-go-live" title="Follow the running simulator here">Go live</button>
+    </span>
     <button type="button" class="menu-btn" id="btn-menu" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions">⋯</button>
   </div>
   <div class="menu" id="menu" role="menu" hidden></div>
@@ -426,8 +440,14 @@
   let userPausedLive = false;
   /** Another view of this simulator is live; this one shows its last frame, paused. */
   let elsewhere = false;
+  /**
+   * A chat card is a snapshot: it shows the result it was mounted with, never polls, takes no
+   * input and never claims the simulator, so the side pane (or a card the user made live) stays
+   * the one live view. `data-view="snapshot"` is set on the page served as SNAPSHOT_URI.
+   */
+  let snapshot = root.dataset.view === 'snapshot';
   /** The next screenshot claims the simulator: the newest view to open is the live one. */
-  let claimNext = true;
+  let claimNext = !snapshot;
   let lastElsewherePoll = 0;
   /** The host's display modes (`ui/initialize`'s hostContext), and the one the App is shown in. */
   let displayModes = [];
@@ -820,12 +840,12 @@
     textInput.disabled = !active;
     if (state.running) {
       targetsLoaded = false;
-    } else if (initialized && !isHttpTransport && !targetsLoaded && !targetsLoading) {
+    } else if (initialized && !isHttpTransport && !snapshot && !targetsLoaded && !targetsLoading) {
       void loadTargets();
     }
     if (!state.running && liveTimer) {
       stopLive();
-    } else if (state.running && !liveTimer && !userPausedLive) {
+    } else if (state.running && !liveTimer && !userPausedLive && !snapshot) {
       startLive();
     }
     syncDevicePicker();
@@ -1049,6 +1069,7 @@
     }
     if (renderedAny) {
       // The caption keeps the action; the activity name is beside the app's.
+      markSnapshot();
     } else if (state.running && !fromSelf && meta?.action !== 'logs') {
       // Quietly pull fresh screenshot(s) after launch without showing an error banner
       // if the host disabled app-initiated screenshot calls.
@@ -1304,6 +1325,8 @@
   }
 
   function viewerArgs() {
+    // A snapshot names no viewer, so its one capture neither claims nor touches the lease.
+    if (snapshot) return {};
     const args = { viewer: VIEWER_ID };
     if (claimNext) {
       args.claim = true;
@@ -1318,6 +1341,28 @@
     $('elsewhere').hidden = !on;
     setStatus(on ? 'Paused: live in another view' : '');
   }
+
+  /** Stamps the snapshot with the time its frame was taken. */
+  function markSnapshot() {
+    if (!snapshot) return;
+    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    $('snapshot-time').textContent = `Snapshot · ${time}`;
+  }
+
+  function goLive() {
+    if (!snapshot) return;
+    snapshot = false;
+    root.dataset.view = 'live';
+    claimNext = true;
+    setStatus('');
+    syncControls();
+    void refreshScreenshot({ quiet: true });
+  }
+
+  $('btn-go-live').addEventListener('click', event => {
+    event.stopPropagation();
+    goLive();
+  });
 
   $('btn-show-here').addEventListener('click', event => {
     event.stopPropagation();
@@ -1576,7 +1621,7 @@
     const targetDevice = deviceKey === DEFAULT_DEVICE_KEY ? undefined : deviceKey;
 
     img.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || !state.running) return;
+      if (event.button !== 0 || !state.running || snapshot) return;
       const pt = toDevicePoint(img, event.clientX, event.clientY);
       if (!pt) return;
       if (targetDevice) selectActiveDevice(targetDevice);
@@ -1622,7 +1667,7 @@
 
     img.addEventListener('contextmenu', event => {
       event.preventDefault();
-      if (!state.running) return;
+      if (!state.running || snapshot) return;
       if (targetDevice) selectActiveDevice(targetDevice);
       const pt = toDevicePoint(img, event.clientX, event.clientY);
       openMenu({ x: event.clientX, y: event.clientY }, screenMenu(pt, targetDevice));
@@ -1894,7 +1939,7 @@
   }
 
   stageEl.addEventListener('keydown', event => {
-    if (!state.running || event.target !== stageEl || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!state.running || snapshot || event.target !== stageEl || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       queueInput({ cmd: 'back', args: {}, label: 'Back' });
