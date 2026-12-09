@@ -2252,6 +2252,8 @@ device. The network inspector still records what the app sent and what came back
 `--desktop` app reaches the network only through the shell's proxy, so `--http-proxy` there needs
 `--sandbox-network host` or `--no-sandbox`. On the service, an app's `httpProxy` and `proxyCaPem`
 do the same ([SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md)).
+[`samples/mocked-backend`](../samples/mocked-backend) records an app against one as an `.rcrec`,
+with a live card a Compose composition serves.
 
 #### Chrome NetLog
 
