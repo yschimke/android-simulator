@@ -32,8 +32,12 @@ import kotlinx.serialization.json.longOrNull
  * changeset from the version that viewer holds. The source is not thread-safe: use it, and its
  * senders, only in [locked].
  */
-internal class SimulatorRemoteDisplay(prefix: String) {
+internal class SimulatorRemoteDisplay(private val prefix: String) {
   val images = DisplayListImages(prefix)
+
+  /** Every image this display's documents may name, by the URL they name it with. */
+  fun imagesByUrl(): Map<String, ByteArray> = images.all().mapKeys { (sha, _) -> "$prefix$sha.png" }
+
   private val writer = DisplayListRc(images::image)
   private var primed = false
   /** The last frame's `stream` and `seq`; null when it had none. */

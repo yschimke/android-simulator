@@ -30,10 +30,11 @@ object ScenarioYaml {
       append("launch:\n")
       writeObject(this, launch, indent = 2)
     }
-    append("steps:\n")
     if (steps.isEmpty()) {
-      append("  []\n")
+      // Inline: the scenario parser reads a flow list only after its key.
+      append("steps: []\n")
     } else {
+      append("steps:\n")
       for (step in steps) {
         writeListItem(this, step, indent = 2)
       }

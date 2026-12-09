@@ -1599,6 +1599,33 @@ internal fun Route.installSimulatorRoutes(
     call.respondBytes(png, ContentType.Image.PNG)
   }
 
+  // A recording the session's viewer made (SimulatorSessionRecording): its screens as an RC stream
+  // recording, the input, and the scenario recorded beside it, for `--scenario` to replay.
+  get("$SIMULATOR_API/sessions/{sessionId}/recordings/{recording}") {
+    val session =
+      call.session()
+        ?: return@get call.problem(
+          HttpStatusCode.NotFound,
+          "simulator_session_unknown",
+          "no such session",
+        )
+    val id = call.parameters["recording"].orEmpty().removeSuffix(".rcrec")
+    val file =
+      session.recordings[id]?.takeIf { it.isFile }
+        ?: return@get call.problem(
+          HttpStatusCode.NotFound,
+          "simulator_recording_unknown",
+          "no such recording",
+        )
+    val name = session.appId.replace(Regex("[^A-Za-z0-9._-]"), "-")
+    call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+    call.response.headers.append(
+      HttpHeaders.ContentDisposition,
+      "attachment; filename=\"$name.rcrec\"",
+    )
+    call.respondFile(file)
+  }
+
   // Experimental: the device's screen as an RC stream (SimulatorRemoteDisplay), for the viewer's
   // `?render=rc`: the first document whole, each after it as a changeset from the one the page
   // holds. Binary frames are the stream's messages, both ways. The service watches the device's
@@ -2088,6 +2115,11 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
     >(
       null,
     )
+  // The session as an `.rcrec` while a scenario is recorded (SimulatorSessionRecording): its
+  // screens' versions, rendered on recordWake (each new frame), and the viewer's input.
+  val sessionRecording =
+    java.util.concurrent.atomic.AtomicReference<SimulatorSessionRecording?>(null)
+  val recordWake = Channel<Unit>(Channel.CONFLATED)
   val events = Channel<String>(capacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   val listener: (SimulatorDevice, JsonObject) -> Unit = { device, event ->
     scenarioRecorder.get()?.onEvent(event)
@@ -2128,7 +2160,14 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
           val reply =
             withContext(Dispatchers.IO) {
               scenarioRecorder.get()?.onCommand(message)
-              runCommand(simulator, session, message)
+              runCommand(simulator, session, message).also { reply ->
+                val recording = sessionRecording.get()
+                if (recording != null && (reply["ok"] as? JsonPrimitive)?.booleanOrNull == true) {
+                  val named = (message["device"] as? JsonPrimitive)?.contentOrNull
+                  val device = named?.let(SimulatorDevice::of) ?: session.devices.first()
+                  recording.command(device, message)
+                }
+              }
             }
           // A command without an id is fire-and-forget (a drag's moves, wheel scrolls); only
           // failures answer.
@@ -2136,6 +2175,24 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
             send(Frame.Text(reply.toString()))
           }
           frameWake.trySend(Unit)
+        }
+      }
+      launch {
+        for (signal in recordWake) {
+          val recording = sessionRecording.get() ?: continue
+          for (device in session.devices) {
+            val display =
+              session.remoteDisplays.computeIfAbsent(device) {
+                SimulatorRemoteDisplay(SimulatorRemoteDisplay.imagePrefix(session, device))
+              }
+            withContext(Dispatchers.IO) {
+              runCatching {
+                val document =
+                  display.document(liveDisplayList(sessions, session, device)) ?: return@runCatching
+                recording.version(device, document, display.imagesByUrl())
+              }
+            }
+          }
         }
       }
       launch {
@@ -2287,6 +2344,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                   send(Frame.Text(frameMessage(frame)))
                 }
                 sent[device] = frame.seq
+                if (sessionRecording.get() != null) recordWake.trySend(Unit)
               }
               if (!clientDisplays.get()) continue
               for (side in sessions.sideDisplays(session, device)) {
@@ -2372,6 +2430,20 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                     },
                   )
                 scenarioRecorder.set(rec)
+                val recordingId = SimulatorSessions.token(12)
+                val file =
+                  java.nio.file.Files.createTempFile("android-simulator-", ".rcrec").toFile()
+                session.recordings[recordingId] = file
+                sessionRecording
+                  .getAndSet(
+                    SimulatorSessionRecording(
+                      recordingId,
+                      file,
+                      SimulatorSessionRecording.meta(session.appId, session.devices),
+                    ),
+                  )
+                  ?.abandon()
+                recordWake.trySend(Unit)
                 send(
                   Frame.Text(
                     buildJsonObject {
@@ -2386,6 +2458,12 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
               "stop" -> {
                 val rec = scenarioRecorder.getAndSet(null)
                 val result = rec?.finish()
+                val recording = sessionRecording.getAndSet(null)
+                recording?.let {
+                  withContext(Dispatchers.IO) {
+                    it.finish(rec?.name ?: "scenario", result?.scenarioYaml, result?.stateYaml)
+                  }
+                }
                 send(
                   Frame.Text(
                     buildJsonObject {
@@ -2394,6 +2472,13 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                       put("steps", result?.stepCount ?: 0)
                       result?.scenarioYaml?.let { put("yaml", it) }
                       result?.stateYaml?.let { put("stateYaml", it) }
+                      // The session as an `.rcrec`: its screens, the input, and the scenario.
+                      recording?.let {
+                        put(
+                          "rcrec",
+                          "$SIMULATOR_API/sessions/${session.id}/recordings/${it.id}.rcrec",
+                        )
+                      }
                     }
                       .toString(),
                   ),
@@ -2465,6 +2550,9 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
     commands.close()
     frameWake.close()
     audioWake.close()
+    recordWake.close()
+    // A recording the viewer left without stopping: the file plays to its last whole record.
+    sessionRecording.getAndSet(null)?.abandon()
     sessions.detach(session, wasVisible = visible.get())
   }
 }

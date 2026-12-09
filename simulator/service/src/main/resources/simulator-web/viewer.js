@@ -884,7 +884,9 @@
 
   let scenarioRecording = false;
   function downloadText(filename, text) {
-    const blob = new Blob([text], { type: 'text/yaml;charset=utf-8' });
+    downloadBlob(filename, new Blob([text], { type: 'text/yaml;charset=utf-8' }));
+  }
+  function downloadBlob(filename, blob) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -920,6 +922,15 @@
             downloadText(base + '-scenario.state.yaml', m.stateYaml);
           }
           log('Recorded ' + (m.steps || 0) + ' scenario step(s)');
+        }
+        // The session as an RC stream recording, with the input and the scenario in it: a file
+        // `--scenario` replays, and a player plays.
+        if (!scenarioRecording && typeof m.rcrec === 'string' && session) {
+          const base = (cfg.appId || 'session').replace(/[^A-Za-z0-9._-]+/g, '-');
+          fetch(m.rcrec, { headers: { 'X-Simulator-Session-Secret': session.secret } })
+            .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('HTTP ' + r.status))))
+            .then((blob) => { downloadBlob(base + '.rcrec', blob); log('Saved the session recording'); })
+            .catch((e) => log('Could not save the session recording: ' + e.message));
         }
         break;
       }
