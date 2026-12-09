@@ -327,9 +327,6 @@ public object SimulatorJvm {
     .toString()
 
   /** What a pooled JVM prints once it is ready for [bindLine]. */
-  /** Java2D's UI scale, passed on from the launching JVM ([jvmCommand]). */
-  public const val UI_SCALE_PROPERTY: String = "sun.java2d.uiScale"
-
   public const val EVENT_POOLED: String = "pooled"
 
   /** Set on a pooled JVM ([pooledCommand]); `:simulator-core`'s `PooledBind` reads it. */
@@ -352,13 +349,6 @@ public object SimulatorJvm {
     addAll(JVM_ARGS)
     if (libraryPath.isNotEmpty()) {
       add("-Djava.library.path=${libraryPath.joinToString(File.pathSeparator)}")
-    }
-    // The launcher's UI scale (android-simulator sets it from a Linux desktop's fractional scale),
-    // so the simulator's own window matches; a `--jvm-opt` or property given still wins.
-    if (!headless && UI_SCALE_PROPERTY !in properties) {
-      System.getProperty(UI_SCALE_PROPERTY)
-        ?.takeIf { it.isNotBlank() }
-        ?.let { add("-D$UI_SCALE_PROPERTY=$it") }
     }
     addAll(jvmOptions)
     add("--enable-native-access=ALL-UNNAMED")

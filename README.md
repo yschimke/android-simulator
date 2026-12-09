@@ -110,11 +110,6 @@ The first launch at each API level downloads Robolectric's `android-all` jar for
 from Maven Central, falling back to Google's mirror of it. `ANDROID_SIMULATOR_MAVEN_REPO=google`
 uses the mirror only, `central` Maven Central only, or give any Maven repository's URL.
 
-On Linux, a desktop at a fractional scale (125–175% in GNOME or KDE) is read from `Xft.dpi` and
-the simulator's windows, menus and text are scaled to match, which Java does not do by itself.
-`ANDROID_SIMULATOR_UI_SCALE=1.5` sets the scale instead (`1` turns it off); `GDK_SCALE` and
-`-Dsun.java2d.uiScale` are honoured as before.
-
 The installers are unsigned and not notarised, and nothing updates itself: on macOS, open the app
 once from the Finder's context menu (Open) to get past Gatekeeper; uninstall through the OS's own
 package manager. `android-simulator desktop install <app.apk>` then gives an APK a launcher of its

@@ -11,8 +11,6 @@ import kotlin.system.exitProcess
  * (`:simulator-cli:installDist` / `:simulator-cli:distTar`).
  */
 fun main(args: Array<String>) {
-  // Before anything starts AWT: a Linux desktop's fractional scale, which Java does not find.
-  HostUiScale.apply()
   val list = args.toList()
   // A bare android-simulator:// link: the web viewer's "Continue on desktop".
   if (list.firstOrNull()?.startsWith("${RemoteCommand.HANDOFF_SCHEME}://") == true) {
