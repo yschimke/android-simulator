@@ -848,6 +848,26 @@ class SimulatorMcp(
         .string("viewer")
         ?.takeIf { it.isNotBlank() }
         ?.let { viewerLease.touch(simulator.id, it, claim = args.boolean("claim") == true) }
+    // A paused view keeps its last frame: it only needs to know which view is live, so nothing is
+    // captured or encoded for it, and the app's events stay for the live view and the agent.
+    if (activeViewer != null && activeViewer != args.string("viewer")) {
+      val paused = buildJsonObject {
+        put("paused", true)
+        put("activeViewer", activeViewer)
+      }
+      return CallToolResult(
+        content = listOf(ContentBlock.Text(paused.toString())),
+        structuredContent = paused,
+        meta =
+          simulatorResultMeta(
+            simulator,
+            action = "screenshot",
+            running = true,
+            device = device,
+            activeViewer = activeViewer,
+          ),
+      )
+    }
     val payload = buildJsonObject {
       put("cmd", "screenshot")
       args.string("path")?.let { put("path", it) }

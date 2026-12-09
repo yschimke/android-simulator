@@ -640,6 +640,9 @@
     state.logs = [];
     inputQueue.length = 0;
     clearScreens();
+    // The lease was on the session that ended: the next one starts unpaused, and this view claims it.
+    setElsewhere(false);
+    claimNext = true;
   }
 
   function syncScreenCards() {

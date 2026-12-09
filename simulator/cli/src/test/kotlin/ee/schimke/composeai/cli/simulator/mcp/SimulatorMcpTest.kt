@@ -463,6 +463,36 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `a paused view's poll captures nothing, and the live view's and the agent's do`() {
+    call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
+    fun images(args: JsonObject) =
+      call(SimulatorMcp.SCREENSHOT, args).content.filterIsInstance<ContentBlock.Image>().size
+
+    images(
+      buildJsonObject {
+        put("viewer", "card")
+        put("claim", true)
+      },
+    )
+    assertThat(
+        images(
+          buildJsonObject {
+            put("viewer", "pane")
+            put("claim", true)
+          },
+        ),
+      )
+      .isEqualTo(1)
+    val paused = call(SimulatorMcp.SCREENSHOT, buildJsonObject { put("viewer", "card") })
+    assertThat(paused.content.filterIsInstance<ContentBlock.Image>()).isEmpty()
+    assertThat(paused.structuredContent!!["paused"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(paused.meta!![SimulatorMcp.RESULT_META_KEY]!!.jsonObject.containsKey("pngBase64"))
+      .isFalse()
+    assertThat(images(buildJsonObject { put("viewer", "pane") })).isEqualTo(1)
+    assertThat(images(JsonObject(emptyMap()))).isEqualTo(1)
+  }
+
+  @Test
   fun `two simulators must be named, and stop ends one`() {
     call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
     call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", tmp.newFile("b.apk").path) })
