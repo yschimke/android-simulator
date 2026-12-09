@@ -26,6 +26,7 @@ import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -573,28 +574,33 @@ internal fun Route.installSimulatorRoutes(
           "device is phone or watch",
         )
     // The body goes to disk as it arrives, never whole into this process's heap: an APK can be
-    // most of it. The registry takes the file, or it is deleted here.
+    // most of it. The registry takes the file, or it is deleted here, before the answer: a client
+    // that has its answer finds nothing staged.
     val apk = withContext(Dispatchers.IO) { registry.stagingFile() }
-    try {
-      val fits =
-        withContext(Dispatchers.IO) {
-          call.receiveStream().use { copyCapped(it, apk, simulator.maxApkBytes) }
+    val installed =
+      try {
+        val fits =
+          withContext(Dispatchers.IO) {
+            call.receiveStream().use { copyCapped(it, apk, simulator.maxApkBytes) }
+          }
+        if (fits) {
+          withContext(Dispatchers.IO) {
+            registry.installApk(call.parameters["appId"].orEmpty(), device, apk)
+          }
+        } else {
+          null
         }
-      if (!fits) {
-        return@put call.problem(
-          HttpStatusCode.PayloadTooLarge,
-          "simulator_apk_too_large",
-          "an APK may be at most ${simulator.maxApkBytes / (1024 * 1024)} MB",
-        )
+      } finally {
+        withContext(NonCancellable + Dispatchers.IO) { apk.delete() }
       }
-      call.registryResult(
-        withContext(Dispatchers.IO) {
-          registry.installApk(call.parameters["appId"].orEmpty(), device, apk)
-        },
+    if (installed == null) {
+      return@put call.problem(
+        HttpStatusCode.PayloadTooLarge,
+        "simulator_apk_too_large",
+        "an APK may be at most ${simulator.maxApkBytes / (1024 * 1024)} MB",
       )
-    } finally {
-      apk.delete()
     }
+    call.registryResult(installed)
   }
   delete("/admin/simulator/apps/{appId}/apks/{device}") {
     if (call.rejectNonOperator()) return@delete
