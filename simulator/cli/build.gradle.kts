@@ -664,11 +664,19 @@ tasks.register<Test>("desktopPreviews") {
   testClassesDirs = sourceSets.test.get().output.classesDirs
   classpath = sourceSets.test.get().runtimeClasspath
   filter { includeTestsMatching("*.DesktopPreviewShots") }
-  val out = layout.buildDirectory.dir("desktop-previews")
+  // `-Pdesktop.previews.extraScale=1.5`: the windows as a 150% Linux desktop shows them
+  // (HostUiScale's fraction, which Java's X11 toolkit leaves to the windows), into their own
+  // directory beside the 100% ones.
+  val extraScale = providers.gradleProperty("desktop.previews.extraScale").orNull
+  val out =
+    layout.buildDirectory.dir(
+      if (extraScale == null) "desktop-previews" else "desktop-previews-scaled",
+    )
   outputs.dir(out)
   outputs.upToDateWhen { false }
   systemProperty("desktop.previews.out", out.get().asFile.absolutePath)
   systemProperty("java.awt.headless", "false")
+  extraScale?.let { systemProperty("composeai.ui.extraScale", it) }
   // Filament's classes are Java 21's, as the CLI's own runtime is.
   javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
   val filament = stageFilament.map { it.destinationDir }

@@ -332,6 +332,8 @@ public object SimulatorJvm {
   /** Set on a pooled JVM ([pooledCommand]); `:simulator-core`'s `PooledBind` reads it. */
   public const val PROPERTY_POOLED: String = "composeai.simulator.pooled"
 
+  private val FORWARDED_UI_PROPERTIES = listOf("sun.java2d.uiScale", "composeai.ui.extraScale")
+
   private fun jvmCommand(
     java: File,
     classpath: List<File>,
@@ -360,6 +362,13 @@ public object SimulatorJvm {
     add("--add-opens=java.base/java.net=ALL-UNNAMED")
     if (headless) add("-Djava.awt.headless=true")
     for ((key, value) in properties) add("-D$key=$value")
+    // The host's UI scale as the CLI worked it out (Linux: a whole number for Java, and the
+    // fraction it drops), so the device window's menus and zoom match the desktop's.
+    if (!headless) {
+      for (key in FORWARDED_UI_PROPERTIES) {
+        if (key !in properties) System.getProperty(key)?.let { add("-D$key=$it") }
+      }
+    }
     // The `data` command's extractor jars, `lib-extractors/` beside `lib-simulator/`: named, so a
     // sandbox that reads only the paths its command names reads them too.
     if (PROPERTY_EXTRACTORS_DIR !in properties) {

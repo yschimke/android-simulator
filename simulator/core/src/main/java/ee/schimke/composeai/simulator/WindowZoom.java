@@ -248,7 +248,8 @@ final class WindowZoom {
     frame.setAlwaysOnTop(false);
     installKeys();
     Rectangle screen = usableScreen();
-    apply(fit(deviceWidth, deviceHeight, screen, 1), true);
+    // At most actual size, enlarged by the fraction of the host's scale Java leaves out.
+    apply(fit(deviceWidth, deviceHeight, screen, UiScale.extra()), true);
   }
 
   private void apply(double value, boolean pack) {

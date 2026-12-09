@@ -211,7 +211,8 @@ internal class DeskClockWindow(
           override fun windowDeiconified(e: WindowEvent) = activity()
         },
       )
-      frame.setContent { SimulatorDesktopTheme { Content() } }
+      // Sized in points as a watch face is: the host's fractional scale stays out of it.
+      frame.setContent { SimulatorDesktopTheme(scaled = false) { Content() } }
     }
   }
 

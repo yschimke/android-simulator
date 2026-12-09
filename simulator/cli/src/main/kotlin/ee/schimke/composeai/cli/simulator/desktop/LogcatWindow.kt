@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ee.schimke.composeai.cli.simulator.device.LogcatEntry
 import ee.schimke.composeai.cli.simulator.device.LogcatOptions
-import java.awt.Dimension
 import java.awt.Frame
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
@@ -109,7 +108,8 @@ internal class LogcatWindow(
     onEdt {
       dialog.title = "Logcat"
       dialog.defaultCloseOperation = WindowConstants.HIDE_ON_CLOSE
-      dialog.size = Dimension(900, 420)
+      // At most the screen: at a fractional scale its points can pass a small screen's.
+      dialog.size = cappedTo(scaledSize(900, 420), usableScreen(owner))
       dialog.addComponentListener(
         object : ComponentAdapter() {
           override fun componentShown(e: ComponentEvent) = syncTimer()
@@ -137,7 +137,11 @@ internal class LogcatWindow(
         val y =
           if (screen == null || below + dialog.height <= screen.y + screen.height) below
           else maxOf(screen.y, screen.y + screen.height - dialog.height)
-        dialog.setLocation(owner.x, y)
+        // Moved left as far as it must be for its right edge to stay on the screen.
+        val x =
+          if (screen == null) owner.x
+          else maxOf(screen.x, minOf(owner.x, screen.x + screen.width - dialog.width))
+        dialog.setLocation(x, y)
         placed = true
       }
       dialog.isVisible = true

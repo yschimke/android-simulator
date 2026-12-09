@@ -11,6 +11,8 @@ import kotlin.system.exitProcess
  * (`:simulator-cli:installDist` / `:simulator-cli:distTar`).
  */
 fun main(args: Array<String>) {
+  // Before any AWT class loads: Java reads its UI scale once.
+  ee.schimke.composeai.cli.simulator.desktop.HostUiScale.configure()
   val list = args.toList()
   // A bare android-simulator:// link: the web viewer's "Continue on desktop".
   if (list.firstOrNull()?.startsWith("${RemoteCommand.HANDOFF_SCHEME}://") == true) {

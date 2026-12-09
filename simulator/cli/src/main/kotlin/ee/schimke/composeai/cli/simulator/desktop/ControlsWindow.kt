@@ -82,7 +82,7 @@ internal class ControlsWindow(
     onEdt {
       dialog.title = "Controls"
       dialog.defaultCloseOperation = WindowConstants.HIDE_ON_CLOSE
-      dialog.size = Dimension(WINDOW_WIDTH, MIN_HEIGHT)
+      dialog.size = scaledSize(WINDOW_WIDTH, MIN_HEIGHT)
       dialog.addWindowListener(
         object : WindowAdapter() {
           override fun windowClosing(e: WindowEvent) {
@@ -137,14 +137,33 @@ internal class ControlsWindow(
     val idleHeader = if (panels.values.any { !it.isActive }) 44 else 0
     val panelsHeight = visible.sumOf { it.heightDp + 17 }
     val height = (idleHeader + panelsHeight + 16).coerceIn(MIN_HEIGHT, MAX_HEIGHT)
-    dialog.size = Dimension(maxOf(dialog.width, WINDOW_WIDTH), height)
+    val size = scaledSize(WINDOW_WIDTH, height)
+    // At a fractional scale MAX_HEIGHT's points can pass the screen's: past it, the list scrolls.
+    val usable =
+      (dialog.graphicsConfiguration ?: owner.graphicsConfiguration)?.let { config ->
+        val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(config)
+        config.bounds.height - insets.top - insets.bottom
+      } ?: Int.MAX_VALUE
+    dialog.size = Dimension(maxOf(dialog.width, size.width), minOf(size.height, usable))
   }
 
   private fun reveal() {
     fit()
     if (!placed) {
-      // Beside the device's window, on its right.
-      dialog.setLocation(owner.x + owner.width + GAP, owner.y)
+      // Beside the device on its right, or its left where the right has no room; on the screen
+      // either way, raised as far as its bottom needs.
+      val area = usableScreen(owner)
+      val right = owner.x + owner.width + GAP
+      val x =
+        when {
+          area == null || right + dialog.width <= area.x + area.width -> right
+          owner.x - GAP - dialog.width >= area.x -> owner.x - GAP - dialog.width
+          else -> maxOf(area.x, area.x + area.width - dialog.width)
+        }
+      val y =
+        if (area == null) owner.y
+        else maxOf(area.y, minOf(owner.y, area.y + area.height - dialog.height))
+      dialog.setLocation(x, y)
       placed = true
     }
     dialog.isVisible = true

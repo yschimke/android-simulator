@@ -24,6 +24,7 @@ import java.nio.file.Files
 import javax.imageio.ImageIO
 import javax.swing.JDialog
 import javax.swing.SwingUtilities
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
@@ -61,26 +62,44 @@ class DesktopPreviewShots {
     out.deleteRecursively()
     out.mkdirs()
 
+    // `-Pdesktop.previews.extraScale=1.5`: the windows the host's fractional scale enlarges, as a
+    // 150% Linux desktop shows them, under their own ids; the rest keep their own sizes.
+    val extra = HostUiScale.extra
+    val scaled = extra > 1.0
+    val suffix = if (scaled) "-${(extra * 100).roundToInt()}pct" else ""
+    val at = if (scaled) " at ${(extra * 100).roundToInt()}% (Linux)" else ""
+    fun shot(id: String, title: String, window: Window) {
+      paint(window, File(out, "$id$suffix.png"))
+      shots += Shot("$id$suffix", "$title$at")
+    }
+
     val phoneFrames = File(dir, "phone").also { writeFrame(it, phoneScreen()) }
     val phone = DesktopWindow(phoneFrames, "Demo", 360, 640, Input)
     phone.show()
     awaitPainted { phone.stats()["framesPainted"] as Long > 0 }
-    paint(phone.frame, File(out, "desktop-device.png"))
-    shots += Shot("desktop-device", "Desktop: the device window, an app running")
+    shot("desktop-device", "Desktop: the device window, an app running", phone.frame)
 
     val logcat = LogcatWindow(phone.frame, Input::logcat)
     logcat.toggle()
     val dialog = awaitWindow { it is JDialog && it.title == "Logcat" && it.isShowing }
     awaitPainted { (dialog as JDialog).contentPane.componentCount > 0 }
     Thread.sleep(800) // its first ask, answered off the EDT
-    paint(dialog, File(out, "desktop-logcat.png"))
-    shots += Shot("desktop-logcat", "Desktop: the logcat window, every level")
+    shot("desktop-logcat", "Desktop: the logcat window, every level", dialog)
     logcat.close()
+
+    val controls = ControlsWindow(phone.frame, set = { _, _, _ -> })
+    controls.update(locationPanel())
+    val controlsDialog = awaitWindow { it is JDialog && it.title == "Controls" && it.isShowing }
+    Thread.sleep(2_000) // the panel's document, written off the EDT
+    awaitPainted { (controlsDialog as JDialog).contentPane.componentCount > 0 }
+    shot("desktop-controls", "Desktop: the controls window, a location panel", controlsDialog)
+    controls.close()
 
     // The 3D view, where Filament can start here (EGL and filament-jni); skipped, with a note,
     // where it cannot.
     val started = java.util.concurrent.CompletableFuture<Boolean>()
-    phone.show3d(true) { started.complete(it) }
+    // Not at a fractional scale: the 3D view draws at the window's own pixels either way.
+    if (scaled) started.complete(false) else phone.show3d(true) { started.complete(it) }
     if (started.get(120, java.util.concurrent.TimeUnit.SECONDS)) {
       awaitPainted(timeoutMs = 60_000) { phone.picture3d() != null }
       paint(phone.frame, File(out, "desktop-device-3d.png"))
@@ -108,10 +127,13 @@ class DesktopPreviewShots {
       )
     clock.show()
     awaitPainted { clock.stats()["framesPainted"] as Long > 0 }
-    paint(clock.frame, File(out, "desktop-desk-clock.png"))
-    shots += Shot("desktop-desk-clock", "Desktop: the desk clock, a watch face")
+    shot("desktop-desk-clock", "Desktop: the desk clock, a watch face", clock.frame)
     clock.close()
 
+    writeIndex(out)
+  }
+
+  private fun writeIndex(out: File) {
     File(out, "index.json")
       .writeText(
         shots.joinToString(",\n", "[\n", "\n]\n") {
@@ -251,7 +273,7 @@ class DesktopPreviewShots {
   /** The app laid out at a [w] by [h] pixel screen's own shape (its shorter side 360 dp). */
   private fun appScreen(w: Int, h: Int): BufferedImage {
     val dp = 360.0 / minOf(w, h)
-    val source = phoneScreen((w * dp).toInt(), (h * dp).toInt())
+    val source = phoneScreen((w * dp).toInt(), (h * dp).toInt(), extra = 1.0)
     return BufferedImage(w, h, BufferedImage.TYPE_INT_RGB).also {
       val g = it.createGraphics()
       g.setRenderingHint(
@@ -275,7 +297,7 @@ class DesktopPreviewShots {
       if (body.formFactor == FormFactor.WATCH) watchFace()
       else {
         val dp = 360.0 / minOf(w, h)
-        phoneScreen((w * dp).toInt(), (h * dp).toInt())
+        phoneScreen((w * dp).toInt(), (h * dp).toInt(), extra = 1.0)
       }
     return BufferedImage(w, h, BufferedImage.TYPE_INT_RGB).also {
       val g = it.createGraphics()
@@ -362,9 +384,29 @@ class DesktopPreviewShots {
       g.dispose()
     }
 
-  /** The demo app laid out [w] by [h] dp: an app bar, a list of tasks and a button. */
-  private fun phoneScreen(w: Int = 360, h: Int = 640) =
-    canvas(w, h) { g ->
+  /** A control panel as the simulator describes one: the device's location, in use. */
+  private fun locationPanel(): JsonObject =
+    kotlinx.serialization.json.Json.parseToJsonElement(
+        """
+        {"id":"location","title":"Location","order":0,"active":true,
+         "controls":[
+          {"key":"lat","label":"Latitude","type":"number","min":-90,"max":90,"step":0.0001},
+          {"key":"lng","label":"Longitude","type":"number","min":-180,"max":180,"step":0.0001},
+          {"key":"mock","label":"Mock location","type":"toggle"},
+          {"key":"provider","label":"Provider","type":"choice","options":["gps","network"]}
+         ],
+         "values":{"lat":51.5072,"lng":-0.1276,"mock":true,"provider":"gps"}}
+        """,
+      )
+      .let { it as JsonObject }
+
+  /**
+   * The demo app laid out [w] by [h] dp: an app bar, a list of tasks and a button. Drawn at the
+   * window's [HostUiScale.extra] pixels a dp, as the device renders at the density it is given.
+   */
+  private fun phoneScreen(w: Int = 360, h: Int = 640, extra: Double = HostUiScale.extra) =
+    canvas((w * extra).roundToInt(), (h * extra).roundToInt()) { g ->
+      g.scale(extra, extra)
       g.color = Color(0xF7, 0xF2, 0xFA)
       g.fillRect(0, 0, w, h)
       g.color = ACCENT

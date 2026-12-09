@@ -62,8 +62,13 @@ internal object DesktopLaunch {
   /** `--links`: what an http(s) link the app opens does. */
   val LINK_POLICIES = listOf("ask", "open", "block")
 
-  /** The default screen's scale factor: 2 on a Retina or 200% display; 1 without a screen. */
-  fun hostScale(): Double =
+  /**
+   * The default screen's scale factor: 2 on a Retina or 200% display, 1.5 on a 150% Linux desktop
+   * ([HostUiScale.extra] included); 1 without a screen.
+   */
+  fun hostScale(): Double = screenTransform() * HostUiScale.extra
+
+  private fun screenTransform(): Double =
     runCatching {
       GraphicsEnvironment.getLocalGraphicsEnvironment()
         .defaultScreenDevice

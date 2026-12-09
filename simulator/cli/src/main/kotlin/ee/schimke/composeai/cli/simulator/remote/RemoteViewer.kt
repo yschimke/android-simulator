@@ -224,7 +224,7 @@ private constructor(
     ee.schimke.composeai.cli.simulator.desktop.sizeComposeWindowContent(
       frame,
       totalW.coerceAtLeast(240),
-      maxH + 96,
+      maxH + CHROME_DP.toInt(),
     )
   }
 
@@ -471,6 +471,11 @@ private constructor(
   }
 
   companion object {
+    /** The viewer's own controls below the streams, in dp. */
+    private const val CHROME_DP = 96.0
+    /** The window's title bar, frame and menu bar, in points: a margin for any window manager. */
+    private const val WINDOW_FRAME_PT = 80
+
     /** One thread for everything the window sends, so a gesture's down, moves and up keep order. */
     private val SENDER = Executors.newSingleThreadExecutor {
       Thread(it, "remote-viewer-send").apply { isDaemon = true }
@@ -537,13 +542,21 @@ private constructor(
       }
       var viewer: RemoteViewer? = null
       SwingUtilities.invokeAndWait {
-        val screenH = Toolkit.getDefaultToolkit().screenSize.height
+        ee.schimke.composeai.cli.simulator.desktop.HostUiScale.scaleSwingFonts()
+        // The room for a stream, in dp (a dp is the host's fractional scale's worth of points): the
+        // screen less its panels, the window's frame and menu, and the viewer's own controls
+        // ([CHROME_DP], which resizeToFit adds below the streams).
+        val extra = ee.schimke.composeai.cli.simulator.desktop.HostUiScale.extra
+        val usableH =
+          ee.schimke.composeai.cli.simulator.desktop.usableScreen(null)?.height
+            ?: Toolkit.getDefaultToolkit().screenSize.height
+        val screenH = ((usableH - WINDOW_FRAME_PT) / extra - CHROME_DP).coerceAtLeast(160.0)
         val frame = ComposeWindow()
         frame.title = title
         frame.defaultCloseOperation = WindowConstants.DISPOSE_ON_CLOSE
         val states = LinkedHashMap<String, DeviceState>()
         for (d in devices) {
-          val maxH = (screenH * 0.8).coerceAtMost(if (d.device == "watch") 454.0 else 960.0)
+          val maxH = screenH.coerceAtMost(if (d.device == "watch") 454.0 else 960.0)
           val scale = (maxH / d.heightPx.coerceAtLeast(1)).coerceAtMost(1.0)
           states[d.device] = DeviceState(d, scale, send)
         }

@@ -67,3 +67,21 @@ with its own name and icon, and the dock groups its window under that entry
 ([`SIMULATOR.md`](SIMULATOR.md#installing-an-app)). Installed from the `.deb`, the entry runs
 `/opt/android-simulator/bin/android-simulator`; from the tarball or the Arch package, the start
 script it was installed with.
+
+## Fractional scaling (125%, 150%)
+
+Java's X11 toolkit scales windows only by a whole number, so on a 125% or 150% desktop it would
+draw everything at 100%: small menus and text. `android-simulator` reads the desktop's scale from
+`Xft.dpi` (`xrdb -query`; GNOME and KDE publish it), hands Java the whole number and makes up the
+rest itself: Swing's menu and dialog fonts, the Compose windows' density (device window, logcat,
+controls) and the device window's starting zoom are all enlarged by the fraction left over.
+
+- `ANDROID_SIMULATOR_UI_SCALE=1.5` sets the scale when the desktop reports none or the wrong one;
+  `1` turns this off.
+- A scale you set yourself wins: `GDK_SCALE`, `J2D_UISCALE` or `-Dsun.java2d.uiScale` leave Java
+  and the windows as they are.
+- The desk clock and the glasses window keep their own sizes, as the device they stand for does.
+
+| | 100% | 150% |
+|---|---|---|
+| Device window | ![device at 100%](design/evidence/linux-ui-scale/device-before.png) | ![device at 150%](design/evidence/linux-ui-scale/device-after-150.png) |
