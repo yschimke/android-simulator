@@ -72,23 +72,25 @@ val rcStreamJs =
   }
 
 // rc-players' Compose Multiplatform player built for the browser (`rcPlayer.mjs`, `rcPlayer.wasm`,
-// skiko and its fonts), for the viewer's `?render=cmp`: served as `/rc-player/cmp/…`. A release
-// zip from rc-players' GitHub Releases (see settings.gradle.kts); a snapshot has none, so a build
-// on
-// one stages a local `wasmPlayerDist` (a directory or a zip) named by `-PrcPlayerWasmDist=`, or
-// stages nothing and the viewer plays `?render=cmp` as `?render=rc`.
+// skiko and its fonts), for the viewer's `?render=cmp`: served as `/rc-player/cmp/…`. Its version
+// is
+// its own: the release zip on rc-players' GitHub Releases (see settings.gradle.kts) plays a stream
+// (`?stream=`) only from the release after 4.8.0, so it is staged only when
+// `-PrcPlayerWasmVersion=`
+// names one. `-PrcPlayerWasmDist=` stages a local `wasmPlayerDist` (a directory or a zip) instead.
+// With neither, nothing is staged and the viewer plays `?render=cmp` as `?render=rc`.
 val rcPlayerWasm =
   configurations.create("rcPlayerWasm") {
     isCanBeResolved = true
     isCanBeConsumed = false
     isTransitive = false
   }
-val rcPlayersVersion = libs.versions.rc.players.get()
+val rcPlayerWasmVersion = providers.gradleProperty("rcPlayerWasmVersion")
 val rcPlayerWasmLocal = providers.gradleProperty("rcPlayerWasmDist")
 
 dependencies {
-  if (!rcPlayersVersion.endsWith("-SNAPSHOT") && !rcPlayerWasmLocal.isPresent) {
-    rcPlayerWasm("ee.schimke.composeai:rc-player-wasm:$rcPlayersVersion@zip")
+  if (rcPlayerWasmVersion.isPresent && !rcPlayerWasmLocal.isPresent) {
+    rcPlayerWasm("ee.schimke.composeai:rc-player-wasm:${rcPlayerWasmVersion.get()}@zip")
   }
   rcPlayerJs(
     variantOf(libs.rc.player.js.dist) {
