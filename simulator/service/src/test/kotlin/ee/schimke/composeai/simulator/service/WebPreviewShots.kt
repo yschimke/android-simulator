@@ -77,6 +77,9 @@ class WebPreviewShots {
             capacity = SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 4),
             frameIntervalMillis = 50,
             onLog = {},
+            // The page's own fixed time: a booting card's progress and time to go are worked out
+            // from the server's clock, so a real one drew them a little further on each run.
+            clock = { FIXED_TIME },
           ),
         embedTokens = SimulatorEmbedTokens("k".repeat(32).toByteArray()),
         startupShots = startupShots,
