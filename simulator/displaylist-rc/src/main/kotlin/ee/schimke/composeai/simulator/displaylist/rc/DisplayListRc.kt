@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.displaylist.rc
 
 import androidx.compose.remote.core.RcPlatformServices
+import androidx.compose.remote.core.operations.RootContentBehavior
 import androidx.compose.remote.creation.RemoteComposeWriter
 import kotlin.math.PI
 import kotlin.math.abs
@@ -67,7 +68,19 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
   private inner class Writing(private val frame: JsonObject) {
     private val width = frame.getValue("width").jsonPrimitive.int
     private val height = frame.getValue("height").jsonPrimitive.int
-    private val w = RemoteComposeWriter(width, height, "display", Platform)
+    private val w =
+      RemoteComposeWriter(width, height, "display", Platform).apply {
+        // The screen whole in whatever box shows it, as the device's picture is: a player sized to
+        // its host (the CMP player in a frame) scales it to fit, centred, rather than drawing
+        // device pixels one to one. One sized to the document (the TypeScript player's canvas)
+        // draws it as before.
+        setRootContentBehavior(
+          RootContentBehavior.NONE,
+          RootContentBehavior.ALIGNMENT_CENTER,
+          RootContentBehavior.SIZING_SCALE,
+          RootContentBehavior.SCALE_FIT,
+        )
+      }
     private val pen = Pen(w)
     private val stack = ArrayList<Level>()
     /** The frame's matrix now. */

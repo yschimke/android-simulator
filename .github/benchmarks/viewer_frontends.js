@@ -146,7 +146,7 @@ async function screenBox(page) {
 async function startSession(context, base, app) {
   const page = await context.newPage();
   await page.goto(base + '/simulator/' + app);
-  await page.locator('#sim-start').click();
+  await page.locator('.device.pending.phone button.go').click();
   if (!(await waitDrawn(page, 'picture', 0, 6 * 60_000))) throw new Error(app + ': no frame after 6 minutes');
   await settle(page, 'picture', 2000, 30_000);
   const launch = new URL(page.url()).searchParams.get('launch');
