@@ -32,6 +32,14 @@ Each version reaches the app as an RC stream changeset, over the stream's HTTP l
 (`GET /rc/{poll}/next?stream=&held=`, `POST /rc/{poll}/up`). The app plays the stream with
 rc-players' `RcStreamPlayer`. `PollServerTest` follows a poll exactly as the app does.
 
+| Open, after a vote for SwiftUI | Closed: the final-results layout |
+| --- | --- |
+| ![The open poll in Heron's timeline](images/poll-open.png) | ![The closed poll in Heron's timeline](images/poll-closed.png) |
+
+Both frames come from the sample's own recording, Heron in the simulator. In the recording's
+desktop replay, long lines (the author's name, the question) clip at the edge. That comes from the
+replay's font metrics, not from the card.
+
 ## Running it
 
 You need Java 21, Node 22 and the debug APK of a Heron build that plays live cards (the fork's
