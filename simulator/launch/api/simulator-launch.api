@@ -614,6 +614,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_WATCHFACE Ljava/lang/String;
 	public static final field PROPERTY_WEBVIEW Ljava/lang/String;
 	public static final field PROPERTY_WFF_APKS Ljava/lang/String;
+	public static final field UI_SCALE_PROPERTY Ljava/lang/String;
 	public final fun baseProperties (ILjava/lang/String;Ljava/lang/String;)Ljava/util/LinkedHashMap;
 	public final fun bindLine (Ljava/io/File;Ljava/util/List;Ljava/util/Map;Ljava/util/List;)Ljava/lang/String;
 	public static synthetic fun bindLine$default (Lee/schimke/composeai/simulator/launch/SimulatorJvm;Ljava/io/File;Ljava/util/List;Ljava/util/Map;Ljava/util/List;ILjava/lang/Object;)Ljava/lang/String;

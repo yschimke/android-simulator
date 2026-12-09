@@ -1460,9 +1460,13 @@ class AndroidSimulatorCommand(
       }
     val extraJars =
       args.flagValuesAll("--jar").map { File(it).absoluteFile } + listOfNotNull(instrumentClasses)
-    val robolectricProperties = offline.ifEmpty {
-      provisionAndroidAll(robolectricJars, options.sdk)
-    }
+    val robolectricProperties =
+      offline.ifEmpty { provisionAndroidAll(robolectricJars, options.sdk) } +
+        try {
+          RobolectricRepository.properties()
+        } catch (e: IllegalArgumentException) {
+          fail(e.message ?: "bad ${RobolectricRepository.ENV}")
+        }
     // Per APK, since --adb installs and --pair launch APKs other than the first. Memoised by path,
     // size and modification time: a restart of the same APK does not re-read it, while a rebuild
     // or update written over the same path (live reload, `update`) does.
