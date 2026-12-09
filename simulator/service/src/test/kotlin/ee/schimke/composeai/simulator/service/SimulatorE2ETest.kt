@@ -129,13 +129,21 @@ class SimulatorE2ETest {
           }
           r["pairConnectedAfterLiveMs"] = System.currentTimeMillis() - c0
         }
+        val beforeFrames = mutableMapOf<SimulatorDevice, ByteArray>()
         for (device in s.devices) {
           val display = s.displayOf(device)!!
           if (device == SimulatorDevice.WATCH) assertTrue(display.round, "a watch is round")
+          if (mode == SimulatorMode.PHONE) {
+            // The button on screen before the frame: it is what a tapped button goes back to.
+            await(30_000, { "the phone app never showed its button: ${texts(pool, s, "phone")}" }) {
+              "TAP ME" in texts(pool, s, "phone")
+            }
+          }
           pool.wake(s)
           val frame = pool.frame(s, device, force = true)!!
-          File(dir, "frame-${mode.id}-${device.id}-before.png")
-            .writeBytes(Base64.getDecoder().decode(frame.pngBase64))
+          val png = Base64.getDecoder().decode(frame.pngBase64)
+          beforeFrames[device] = png
+          File(dir, "frame-${mode.id}-${device.id}-before.png").writeBytes(png)
           // Paired: only the phone taps here; the watch's own tap would overwrite the message.
           if (mode != SimulatorMode.PAIRED || device == SimulatorDevice.PHONE) {
             run(pool, s, """{"cmd":"tap","device":"${device.id}","text":"TAP ME"}""")
@@ -175,6 +183,22 @@ class SimulatorE2ETest {
             else {
               run(pool, s, """{"cmd":"tap","text":"TAP ME"}""")
               false
+            }
+          }
+          if (mode == SimulatorMode.PHONE) {
+            // The tapped button's ripple fades, as on a device, rather than staying part faded:
+            // its render-thread animation needs frames drawn after the main thread stops asking.
+            val button = bounds(pool, s, "phone", "TAP ME")
+            val before = pixel(beforeFrames.getValue(SimulatorDevice.PHONE), button)
+            var last = before
+            await(
+              5_000,
+              { "the tapped button kept its ripple: %08x, not %08x".format(last, before) },
+            ) {
+              pool.wake(s)
+              val frame = pool.frame(s, SimulatorDevice.PHONE, force = true)!!
+              last = pixel(Base64.getDecoder().decode(frame.pngBase64), button)
+              last == before
             }
           }
         }
@@ -327,6 +351,28 @@ class SimulatorE2ETest {
     return (tree["nodes"] as JsonArray).mapNotNull {
       (it as JsonObject)["text"]?.let { t -> (t as JsonPrimitive).content }
     }
+  }
+
+  /** The bounds (left, top, right, bottom) of the node showing [text]. */
+  private fun bounds(
+    pool: SimulatorSessions,
+    s: SimulatorSessions.Session,
+    device: String,
+    text: String,
+  ): List<Int> {
+    val tree = run(pool, s, """{"cmd":"hierarchy","device":"$device","flat":true}""") as JsonObject
+    val node =
+      (tree["nodes"] as JsonArray).first {
+        ((it as JsonObject)["text"] as? JsonPrimitive)?.content == text
+      } as JsonObject
+    return (node.getValue("bounds") as JsonArray).map { (it as JsonPrimitive).content.toInt() }
+  }
+
+  /** A frame's pixel inside [bounds], a tenth of the way in from the left, half way down. */
+  private fun pixel(png: ByteArray, bounds: List<Int>): Int {
+    val image = javax.imageio.ImageIO.read(png.inputStream())
+    val (left, top, right, bottom) = bounds
+    return image.getRGB(left + (right - left) / 10, (top + bottom) / 2)
   }
 
   private fun await(ms: Long, why: () -> String, condition: () -> Boolean) {
