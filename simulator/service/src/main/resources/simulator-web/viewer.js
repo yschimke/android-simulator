@@ -772,7 +772,11 @@
   // no pointer), and the picture beneath it stays hidden. Where the service has no CMP player,
   // `?render=rc` instead. `window.rcPlayerStream` in the frame counts what came.
   let cmpProbe = null;
+  function cmpShown(s) { return !!(s.rc && s.rc.cmp && s.rc.cmp.remove); }
+  function cmpRecording(s) { return !!recorder && cmpShown(s); }
   function cmpFrame(s, rc, device) {
+    // The frame's size follows the device's (a rotation), as a drawn picture's would.
+    if (rc.w && rc.h && (s.w !== rc.w || s.h !== rc.h)) { s.w = rc.w; s.h = rc.h; size(s); }
     if (rc.cmp) return;
     if (rc.cmp === 'checking') return;
     rc.cmp = 'checking';
@@ -846,7 +850,9 @@
     }
     const s = screens.get(screenKey(m.device, m.display));
     if (!s) { ackFrame(m.seq); return; }
-    if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); return; }
+    // `?render=cmp` draws in its frame, out of a recording's reach: while one runs, the picture is
+    // drawn too, unseen beneath it, for the recording to copy.
+    if (renderRc && m.display == null) { rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); if (!cmpRecording(s)) { ackFrame(m.seq); return; } }
     const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
     createImageBitmap(blob).then((bmp) => {
       if (s.canvas && s.canvas.isConnected) paintFrame(s, bmp, m.widthPx, m.heightPx, m.seq);
@@ -939,7 +945,7 @@
       }
       case 'frame': {
         const s = screens.get(screenKey(m.device, m.display)); if (!s) { ackFrame(m.seq); break; }
-        if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); break; }
+        if (renderRc && m.display == null) { rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); if (!cmpRecording(s)) { ackFrame(m.seq); break; } }
         const url = 'data:image/' + (m.codec || 'png') + ';base64,' + m.dataBase64;
         if (s.canvas) {
           const i = new Image();
@@ -1911,7 +1917,12 @@
     screens.forEach((s) => {
       if (typeof device === 'string' && s.device !== device) return;
       const name = fileStem() + (screens.size > 1 ? (s.fileKey || s.device) + '-' : '') + when + '.png';
-      if (s.canvas) {
+      if (cmpShown(s)) {
+        // The CMP player draws in its frame, which a page cannot read back: the device's own.
+        fetch(session.statusPath + '/screenshot?device=' + encodeURIComponent(s.device), {
+          headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' })
+          .then((r) => (r.ok ? r.blob() : null)).then((blob) => { if (blob) saveBlob(blob, name); }, () => {});
+      } else if (s.canvas) {
         if (!s.drawnSeq && s.wait && !s.wait.hidden) return;
         s.canvas.toBlob((blob) => { if (blob) saveBlob(blob, name); }, 'image/png');
       } else if (s.img && s.img.src) {

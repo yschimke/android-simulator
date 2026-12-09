@@ -271,20 +271,17 @@ async function runOnce(context, a, app, launch, frontend, kind, run) {
         return { x: r.x + l, y: r.y + t, width: e.clientWidth, height: e.clientHeight };
       });
       await page.screenshot({ path: out.screenshot, clip: inner });
-      const png = await page.evaluate(async () => {
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (!k.startsWith('sim-launch:')) continue;
-          const l = JSON.parse(localStorage.getItem(k));
-          const r = await fetch(l.statusPath + '/screenshot', { headers: { 'X-Simulator-Session-Secret': l.secret } });
-          if (!r.ok) continue;
-          const b = new Uint8Array(await r.arrayBuffer());
-          let s = '';
-          for (let j = 0; j < b.length; j += 0x8000) s += String.fromCharCode.apply(null, b.subarray(j, j + 0x8000));
-          return btoa(s);
-        }
-        return null;
-      });
+      // This run's own session: the context holds every app's.
+      const png = await page.evaluate(async (id) => {
+        const l = JSON.parse(localStorage.getItem('sim-launch:' + id) || 'null');
+        if (!l) return null;
+        const r = await fetch(l.statusPath + '/screenshot', { headers: { 'X-Simulator-Session-Secret': l.secret } });
+        if (!r.ok) return null;
+        const b = new Uint8Array(await r.arrayBuffer());
+        let s = '';
+        for (let j = 0; j < b.length; j += 0x8000) s += String.fromCharCode.apply(null, b.subarray(j, j + 0x8000));
+        return btoa(s);
+      }, launch);
       if (png) fs.writeFileSync(out.reference, Buffer.from(png, 'base64'));
       else delete out.reference;
     }
