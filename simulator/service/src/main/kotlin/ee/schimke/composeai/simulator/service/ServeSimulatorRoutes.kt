@@ -1623,12 +1623,18 @@ internal fun Route.installSimulatorRoutes(
       session.remoteDisplays.computeIfAbsent(device) {
         SimulatorRemoteDisplay(SimulatorRemoteDisplay.imagePrefix(session, device))
       }
+    // A viewer page's streams (`viewer=1`) ride on its control socket, which reports whether the
+    // page
+    // is shown. A stream on its own (a player holding only this socket) is a viewer itself, shown
+    // while it is open.
+    val standalone = call.request.queryParameters["viewer"] != "1"
     val sender = display.connect()
     val sending = Mutex()
     suspend fun send(messages: List<RcStreamMessage.Downstream>) = sending.withLock {
       for (message in messages) outgoing.send(Frame.Binary(true, message.encode()))
     }
     val frames = Channel<Unit>(Channel.CONFLATED)
+    if (standalone) sessions.attach(session)
     try {
       send(display.locked { sender.start() })
       frames.trySend(Unit)
@@ -1683,6 +1689,7 @@ internal fun Route.installSimulatorRoutes(
     } finally {
       frames.close()
       display.locked { sender.close() }
+      if (standalone) sessions.detach(session, wasVisible = true)
     }
   }
 

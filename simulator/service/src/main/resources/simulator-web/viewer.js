@@ -715,7 +715,7 @@
     const key = 'screen-' + (++rcStreams);
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(scheme + '//' + location.host + session.statusPath + '/displayList.rcstream?device=' +
-      encodeURIComponent(device) + '&secret=' + encodeURIComponent(session.secret));
+      encodeURIComponent(device) + '&viewer=1&secret=' + encodeURIComponent(session.secret));
     socket.binaryType = 'arraybuffer';
     let opened = false;
     const flush = () => {
@@ -794,7 +794,7 @@
       }
       const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const stream = scheme + '//' + location.host + session.statusPath + '/displayList.rcstream?device=' +
-        encodeURIComponent(device) + '&secret=' + encodeURIComponent(session.secret);
+        encodeURIComponent(device) + '&viewer=1&secret=' + encodeURIComponent(session.secret);
       const frame = document.createElement('iframe');
       frame.className = 'cmp';
       frame.title = (NAMES[device] || device) + ' screen';
