@@ -204,17 +204,31 @@ class SimulatorMcp(
         mimeType = MCP_APP_MIME_TYPE,
         meta = resourceMeta(),
       ),
+      ResourceDescriptor(
+        uri = SNAPSHOT_URI,
+        name = "Android Simulator snapshot",
+        description =
+          "The simulator as a launch left it, for a chat card: one frame, no polling. " +
+            "\"Go live\" turns it into the interactive view.",
+        mimeType = MCP_APP_MIME_TYPE,
+        meta = resourceMeta(),
+      ),
     )
 
   fun readResource(uri: String): ReadResourceResult? {
-    if (uri != VIEWER_URI) return null
+    val html =
+      when (uri) {
+        VIEWER_URI -> viewerHtml
+        SNAPSHOT_URI -> snapshotHtml
+        else -> return null
+      }
     return ReadResourceResult(
       contents =
         listOf(
           ResourceContents.Text(
             uri = uri,
             mimeType = MCP_APP_MIME_TYPE,
-            text = viewerHtml,
+            text = html,
             meta = resourceMeta(),
           ),
         ),
@@ -1734,13 +1748,14 @@ class SimulatorMcp(
     )
 
   /**
-   * Only `simulator_launch` links `ui.resourceUri` so MCP Apps hosts open one interactive simulator
-   * view per launch instead of spawning duplicate cards on every follow-up command, screenshot, or
-   * log call.
+   * Only `simulator_launch` links `ui.resourceUri` so MCP Apps hosts open one card per launch
+   * instead of spawning duplicate cards on every follow-up command, screenshot, or log call. The
+   * card is [SNAPSHOT_URI]: the launch as it was, never polled, so a chat thread of launches stays
+   * light and the side pane ([OPEN], [VIEWER_URI]) is the one live view.
    */
   private val launchToolMeta: JsonObject by lazy {
     OpenAiUi.appToolMeta(
-      VIEWER_URI,
+      SNAPSHOT_URI,
       entrypoints = emptyList(),
       visibility = listOf("model", "app"),
     )
@@ -2345,6 +2360,8 @@ class SimulatorMcp(
 
   companion object {
     const val VIEWER_URI: String = "ui://compose-preview/simulator"
+    /** The same page as a snapshot: `simulator_launch`'s chat card. */
+    const val SNAPSHOT_URI: String = "ui://compose-preview/simulator-snapshot"
     const val MCP_APP_MIME_TYPE: String = "text/html;profile=mcp-app"
     const val RESULT_META_KEY: String = "compose-preview/simulator"
     internal const val VIEWER_ASSET: String = "simulator.html"
@@ -2391,6 +2408,13 @@ class SimulatorMcp(
         }
         .bufferedReader()
         .use { it.readText() }
+    }
+
+    /** [viewerHtml] marked `data-view="snapshot"`, which the page reads at start. */
+    internal val snapshotHtml: String by lazy {
+      val tag = "<html lang=\"en\""
+      check(viewerHtml.contains(tag)) { "$VIEWER_ASSET has no `$tag` to mark as a snapshot" }
+      viewerHtml.replaceFirst(tag, "$tag data-view=\"snapshot\"")
     }
 
     /**
