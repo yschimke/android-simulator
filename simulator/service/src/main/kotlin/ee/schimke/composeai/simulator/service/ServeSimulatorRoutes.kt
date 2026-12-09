@@ -1888,7 +1888,10 @@ internal fun Route.installSimulatorRoutes(
 /** The shortest wait between two looks at a device's frame for its RC stream. */
 private const val MIN_STREAM_POLL_MILLIS = 16L
 
-/** The CMP player page's CSP: its import map is inline, the player is Wasm. */
+/**
+ * The CMP player page's CSP: its import map is inline, the player is Wasm, and its image loader
+ * decodes the screen's images in a worker it starts from a `blob:` URL.
+ */
 internal val rcCmpPolicy: String =
   listOf(
       "default-src 'self'",
@@ -1896,6 +1899,7 @@ internal val rcCmpPolicy: String =
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "connect-src 'self'",
+      "worker-src 'self' blob:",
       "object-src 'none'",
       "base-uri 'none'",
       "form-action 'none'",

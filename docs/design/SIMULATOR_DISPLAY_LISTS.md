@@ -375,9 +375,13 @@ same run's device screenshot, the screen cropped inside its border):
 
 (Each column is its own run, so the counter and the list's scroll differ; the percentages compare
 each run with its own screenshot.) The RC drawings miss the button's tint and draw the title a
-weight lighter; the TypeScript player also leaves the spinner unrotated. The CMP player drops the
-demo button's background entirely, and letterboxes the screen in white where the frame's aspect
-differs from the display's.
+weight lighter; the TypeScript player also leaves the spinner unrotated. The CMP player letterboxes the
+screen in white where the frame's aspect differs from the display's. In these runs it also dropped
+the demo button's background: the background is a URL image written as a path on the service
+(`/simulator/api/…/displayList/…png`), and the player's Coil loader read a URL without a scheme as a
+file path, so it never asked for it. rc-players#1126 resolves such URLs against the stream's
+address. The CMP page's CSP allows `worker-src blob:` for the worker that decodes them. With both,
+the button draws as the TypeScript player draws it. Its fidelity figures above predate the fix.
 
 What it says:
 - **The CMP Wasm player is not the better screen frontend today.** It loses on every measure but
