@@ -408,6 +408,7 @@ internal class DesktopWindow(
 
   override fun show() {
     SwingUtilities.invokeLater {
+      fitToScreen()
       sizeComposeWindowContent(
         frame,
         canvasSizeDp.width + railWidthDp(),
@@ -473,6 +474,35 @@ internal class DesktopWindow(
   }
 
   override fun stats() = stats.snapshot()
+
+  /**
+   * Shrinks the device, keeping its shape, when the window it asks for is taller or wider than the
+   * screen's usable area: at a fractional scale a dp takes more than a point, so a phone that fits
+   * at 100% may not at 150%. Before the window first shows; the device takes the new size.
+   */
+  private fun fitToScreen() {
+    if (!resizesDevice) return
+    val config = frame.graphicsConfiguration ?: return
+    val bounds = config.bounds
+    val insets = Toolkit.getDefaultToolkit().getScreenInsets(config)
+    val frameInsets = frame.insets
+    val menuH = frame.jMenuBar?.preferredSize?.height ?: 0
+    val size = canvasSizeDp
+    val fitted =
+      fitDp(
+        size.width,
+        size.height,
+        availableWidthPt =
+          bounds.width - insets.left - insets.right - frameInsets.left - frameInsets.right,
+        availableHeightPt =
+          bounds.height - insets.top - insets.bottom - frameInsets.top - frameInsets.bottom - menuH,
+        railDp = railWidthDp(),
+        statusDp = STATUS_HEIGHT_DP,
+        extra = extra,
+      ) ?: return
+    canvasSizeDp = fitted
+    input.resize(fitted.width, fitted.height, dpi)
+  }
 
   /** The button strip's width beside the device, in window points; 0 while it is hidden. */
   private fun railWidthDp() = if (railShown) RAIL_WIDTH_DP else 0
@@ -1491,6 +1521,33 @@ internal class DesktopWindow(
   companion object {
     const val DEFAULT_DPI = 160
     private const val STATUS_HEIGHT_DP = 24
+
+    /**
+     * A [widthDp] x [heightDp] device shrunk, its shape kept, so its window ([railDp] beside it,
+     * [statusDp] below, a dp being [extra] points) fits [availableWidthPt] x [availableHeightPt];
+     * null when it fits already or there is no room to speak of.
+     */
+    internal fun fitDp(
+      widthDp: Int,
+      heightDp: Int,
+      availableWidthPt: Int,
+      availableHeightPt: Int,
+      railDp: Int,
+      statusDp: Int,
+      extra: Double,
+    ): Dimension? {
+      if (widthDp <= 0 || heightDp <= 0 || extra <= 0) return null
+      val roomW = availableWidthPt / extra - railDp
+      val roomH = availableHeightPt / extra - statusDp
+      if (roomW <= 0 || roomH <= 0) return null
+      val factor = minOf(roomW / widthDp, roomH / heightDp)
+      if (factor >= 1.0) return null
+      return Dimension(
+        (widthDp * factor).toInt().coerceAtLeast(1),
+        (heightDp * factor).toInt().coerceAtLeast(1),
+      )
+    }
+
     /** The strip of device buttons beside the screen. */
     const val RAIL_WIDTH_DP = 44
     private val IS_MAC = System.getProperty("os.name").orEmpty().startsWith("Mac")

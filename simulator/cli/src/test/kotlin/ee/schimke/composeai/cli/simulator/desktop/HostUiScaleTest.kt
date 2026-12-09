@@ -72,4 +72,18 @@ class HostUiScaleTest {
     assertEquals(1.0, HostUiScale.parseExtra("0.5"))
     assertEquals(1.0, HostUiScale.parseExtra("x"))
   }
+
+  @Test
+  fun `a phone too tall at 150 percent shrinks to the screen, keeping its shape`() {
+    // 1920 x 1080 less a 40-point panel, the window's frame and menu: 1000 points tall.
+    val fitted =
+      DesktopWindow.fitDp(412, 732, 1900, 1000, railDp = 44, statusDp = 24, extra = 1.5)!!
+    assertEquals(1000.0 / 1.5 - 24, fitted.height.toDouble(), 1.0)
+    assertEquals(412.0 / 732, fitted.width.toDouble() / fitted.height, 0.01)
+  }
+
+  @Test
+  fun `a phone that fits keeps its size`() {
+    assertNull(DesktopWindow.fitDp(412, 732, 1900, 1000, railDp = 44, statusDp = 24, extra = 1.0))
+  }
 }
