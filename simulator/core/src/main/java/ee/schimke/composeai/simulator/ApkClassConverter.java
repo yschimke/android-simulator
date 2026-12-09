@@ -2499,8 +2499,9 @@ public final class ApkClassConverter {
           return -1;
       }
     }
+    // Not applyLocalizedPattern: its letters are the symbols' localized ones, where c may be any.
     if (opcode == Opcodes.INVOKEVIRTUAL
-        && ("applyPattern".equals(method) || "applyLocalizedPattern".equals(method))
+        && "applyPattern".equals(method)
         && "(Ljava/lang/String;)V".equals(descriptor)) {
       return 0;
     }

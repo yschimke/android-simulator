@@ -71,6 +71,10 @@ public class AppDateFormatsTest {
     assertEquals(
         -1,
         ApkClassConverter.datePatternDepth(
+            Opcodes.INVOKEVIRTUAL, sdf, "applyLocalizedPattern", "(Ljava/lang/String;)V"));
+    assertEquals(
+        -1,
+        ApkClassConverter.datePatternDepth(
             Opcodes.INVOKEVIRTUAL, sdf, "format", "(Ljava/util/Date;)Ljava/lang/String;"));
   }
 }
