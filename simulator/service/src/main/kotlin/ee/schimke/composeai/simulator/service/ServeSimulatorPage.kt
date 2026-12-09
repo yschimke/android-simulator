@@ -21,6 +21,11 @@ internal fun simulatorPlainPage(title: String, body: String): String =
  * On this server's page, [signInPath] is where a start refused for want of sign-in points the
  * visitor, back to this page.
  */
+/** Whether the build staged rc-players' Wasm player, served as `/rc-player/cmp/…`. */
+internal val rcCmpPlayerStaged: Boolean by lazy {
+  ServeSimulator::class.java.getResource("/rc-player/cmp/files.txt") != null
+}
+
 internal fun simulatorViewerBody(
   appId: String,
   embed: Boolean,
@@ -66,6 +71,9 @@ internal fun simulatorViewerBody(
     startupShots?.let { shots ->
       put("startupShots", buildJsonObject { shots.forEach { (name, at) -> put(name, at) } })
     }
+    // Whether this build staged rc-players' Wasm player (`/rc-player/cmp/`), for `?render=cmp` and
+    // the link to it: the page asks no request that could 404.
+    put("cmpPlayer", rcCmpPlayerStaged)
     put("api", SIMULATOR_API)
     put("adminHeader", SIMULATOR_ADMIN_HEADER)
     startPath?.let { put("startPath", it) }

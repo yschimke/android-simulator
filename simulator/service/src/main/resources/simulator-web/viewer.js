@@ -800,7 +800,7 @@
     if (rc.cmp) return;
     if (rc.cmp === 'checking') return;
     rc.cmp = 'checking';
-    if (!cmpProbe) cmpProbe = fetch('/rc-player/cmp/index.html', { cache: 'no-store' }).then((r) => r.ok, () => false);
+    if (!cmpProbe) cmpProbe = Promise.resolve(!!cfg.cmpPlayer);
     cmpProbe.then((ok) => {
       if (rc.dropped || !session) return;
       if (!ok) {
@@ -2476,16 +2476,11 @@
   }
   // A quiet way to try the screen drawn by rc-players' Wasm player (`?render=cmp`), and back. A
   // link, not a switch: the reload wakes the same launch (`?launch=`). Shown only where the service
-  // has that player, and not in an embed, whose sessions do not outlive the page.
-  let renderLinkOk = false;
+  // has that player (the page's config says), and not in an embed, whose sessions do not outlive the page.
   function renderLink() {
     const a = $('sim-status-render');
     if (cfg.embed) return;
-    if (!renderLinkOk) {
-      if (!cmpProbe) cmpProbe = fetch('/rc-player/cmp/index.html', { cache: 'no-store' }).then((r) => r.ok, () => false);
-      cmpProbe.then((ok) => { if (ok && !renderLinkOk) { renderLinkOk = true; renderLink(); } });
-      return;
-    }
+    if (!cfg.cmpPlayer) return;
     // From the address as it is now: it gains `?launch=` once the session starts.
     const to = new URLSearchParams(params);
     const cmp = renderMode === 'cmp';

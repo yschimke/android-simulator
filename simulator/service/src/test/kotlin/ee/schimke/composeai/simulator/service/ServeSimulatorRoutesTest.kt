@@ -1782,7 +1782,14 @@ class ServeSimulatorRoutesTest {
       assertEquals(0, payload.size, "no picture")
 
       socket.send("""{"type":"pictures","enabled":true}""")
-      val (withPicture, image) = next()
+      // A header already on its way may come first; the picture follows without another request.
+      var (withPicture, image) = next()
+      while (withPicture["codec"]!!.jsonPrimitive.content == "none") {
+        assertEquals(0, image.size)
+        val more = next()
+        withPicture = more.first
+        image = more.second
+      }
       assertEquals("png", withPicture["codec"]!!.jsonPrimitive.content)
       assertTrue(image.contentEquals(SimulatorFixtures.PNG), "the current picture, at once")
     } finally {
