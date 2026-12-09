@@ -394,6 +394,17 @@ public final class SimulatorSandbox {
             String.class,
             SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowViewRootImpl"),
         ClassParameter.from(boolean.class, false));
+    // A render-thread animation (a ripple) runs to its end: the windows draw while one runs.
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.graphics.animation.RenderNodeAnimator"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName()
+                + ".shadows.SimulatorShadowRenderNodeAnimator"),
+        // Calls its native methods, as Robolectric's own native animator does.
+        ClassParameter.from(boolean.class, true));
     // SystemClock.sleep off the main thread sleeps, as on a device (UiAutomator's long press).
     ReflectionHelpers.callInstanceMethod(
         shadows,
