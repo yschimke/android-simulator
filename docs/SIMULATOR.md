@@ -4132,6 +4132,7 @@ an emulator.
 android-simulator --adb                          # emulator-5554, a phone, nothing installed
 android-simulator --adb --form-factor wear       # a watch
 android-simulator --adb app.apk                  # with app.apk installed (not started)
+android-simulator --adb --project ~/src/myapp --module wear   # the module built once, then installed
 
 adb devices                                           # emulator-5554  device
 adb install app-debug.apk                             # Performing Streamed Install / Success
@@ -4141,6 +4142,10 @@ adb shell am broadcast -a com.google.android.wearable.app.DEBUG_SURFACE \
     --es operation add-tile --ecn component com.example/.MyTileService
 adb uninstall com.example
 ```
+
+With `--project`, the module's APK is built with Gradle once, as Android Studio's Run builds it,
+and installed on the device once it is up; there is no `reload`, so `--live` is refused. Rebuild
+and `adb install -r` to update it.
 
 ```
 android-simulator --adb   (this process: the device)

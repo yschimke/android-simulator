@@ -106,6 +106,10 @@ one platform it needs. On Arch
 Linux, the `android-simulator` pacman repository has `android-simulator-bin`; see
 [`docs/desktop-linux.md`](docs/desktop-linux.md), which also covers the `.deb`.
 
+The first launch at each API level downloads Robolectric's `android-all` jar for it (about 200 MB):
+from Maven Central, falling back to Google's mirror of it. `ANDROID_SIMULATOR_MAVEN_REPO=google`
+uses the mirror only, `central` Maven Central only, or give any Maven repository's URL.
+
 The installers are unsigned and not notarised, and nothing updates itself: on macOS, open the app
 once from the Finder's context menu (Open) to get past Gatekeeper; uninstall through the OS's own
 package manager. `android-simulator desktop install <app.apk>` then gives an APK a launcher of its

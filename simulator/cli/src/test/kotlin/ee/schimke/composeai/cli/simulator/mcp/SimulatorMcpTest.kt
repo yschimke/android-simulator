@@ -428,6 +428,41 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `a view's screenshot says which of the views is live, and the agent's says nothing`() {
+    call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
+    fun active(args: JsonObject): String? =
+      call(SimulatorMcp.SCREENSHOT, args)
+        .meta!![SimulatorMcp.RESULT_META_KEY]!!
+        .jsonObject["activeViewer"]
+        ?.jsonPrimitive
+        ?.content
+
+    val card = buildJsonObject { put("viewer", "card") }
+    val pane = buildJsonObject { put("viewer", "pane") }
+    assertThat(
+        active(
+          buildJsonObject {
+            put("viewer", "card")
+            put("claim", true)
+          },
+        ),
+      )
+      .isEqualTo("card")
+    assertThat(
+        active(
+          buildJsonObject {
+            put("viewer", "pane")
+            put("claim", true)
+          },
+        ),
+      )
+      .isEqualTo("pane")
+    assertThat(active(card)).isEqualTo("pane")
+    assertThat(active(pane)).isEqualTo("pane")
+    assertThat(active(JsonObject(emptyMap()))).isNull()
+  }
+
+  @Test
   fun `two simulators must be named, and stop ends one`() {
     call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
     call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", tmp.newFile("b.apk").path) })
@@ -1027,6 +1062,63 @@ class SimulatorMcpTest {
       assertThat(result.isError).isNull()
       assertThat(result.structuredContent!!["installed"]!!.jsonPrimitive.content)
         .isEqualTo("com.example")
+    } finally {
+      device.shutdown()
+    }
+  }
+
+  @Test
+  fun `an adb launch with a project installs its build and answers once it is installed`() {
+    val started = mutableListOf<List<String>>()
+    val device = adbMcp(started = started)
+    val project = tmp.newFolder("wearApp")
+    try {
+      val result = runBlocking {
+        device.handle(
+          SimulatorMcp.LAUNCH,
+          buildJsonObject {
+            put("adb", true)
+            put("project", project.path)
+            put("module", "wear")
+          },
+        )!!
+      }
+      assertThat(result.isError).isNull()
+      assertThat(started.single())
+        .containsExactly(
+          "--project",
+          project.absolutePath,
+          "--module",
+          "wear",
+          "--adb",
+          "--control",
+          "stdio",
+        )
+        .inOrder()
+      assertThat(result.structuredContent!!["installed"]!!.jsonPrimitive.content)
+        .isEqualTo("com.example")
+    } finally {
+      device.shutdown()
+    }
+  }
+
+  @Test
+  fun `an adb launch refuses live, which has no simulator to reload`() {
+    val started = mutableListOf<List<String>>()
+    val device = adbMcp(started = started)
+    try {
+      val result = runBlocking {
+        device.handle(
+          SimulatorMcp.LAUNCH,
+          buildJsonObject {
+            put("adb", true)
+            put("project", tmp.newFolder("liveApp").path)
+            put("live", true)
+          },
+        )!!
+      }
+      assertThat(result.isError).isTrue()
+      assertThat(started).isEmpty()
     } finally {
       device.shutdown()
     }
