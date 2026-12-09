@@ -127,7 +127,6 @@ internal class DesktopSession(
     GlassesWindow(
       it,
       "Glasses — $initialTitle",
-      scale = { window.scale },
       input =
         object : GlassesWindow.Input {
           override fun touch(action: String, x: Int, y: Int) {

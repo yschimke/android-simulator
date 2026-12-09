@@ -25,6 +25,7 @@ internal object HostUiScale {
   const val EXTRA_PROPERTY = "composeai.ui.extraScale"
   const val ENV_OVERRIDE = "ANDROID_SIMULATOR_UI_SCALE"
   private const val DEFAULT_XFT_DPI = 96.0
+  private const val XRDB_TIMEOUT_MS = 1_500L
 
   @Volatile private var fontsScaled = false
 
@@ -96,11 +97,22 @@ internal object HostUiScale {
 
   /** The desktop's `Xft.dpi` (`xrdb -query`); null when it publishes none or xrdb is missing. */
   private fun queryXftDpi(): Double? = runCatching {
-    val process =
-      ProcessBuilder("xrdb", "-query").redirectError(ProcessBuilder.Redirect.DISCARD).start()
-    val out = process.inputStream.bufferedReader().readText()
-    if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
-    parseXftDpi(out)
+    // Into a file, so a stalled X server (a stale DISPLAY) costs the timeout and no more: reading
+    // the pipe would block until xrdb exits.
+    val out = java.io.File.createTempFile("xrdb", ".txt")
+    try {
+      val process =
+        ProcessBuilder("xrdb", "-query")
+          .redirectError(ProcessBuilder.Redirect.DISCARD)
+          .redirectOutput(out)
+          .start()
+      if (!process.waitFor(XRDB_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+        process.destroyForcibly().waitFor(XRDB_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        null
+      } else parseXftDpi(out.readText())
+    } finally {
+      out.delete()
+    }
   }
     .getOrNull()
 

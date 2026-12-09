@@ -37,7 +37,8 @@ import kotlin.math.roundToInt
 /**
  * The connected AI glasses' display beside a desktop app's window (`--desktop` on a glasses app's
  * phone half): the frames the simulator streams for it ([frames], `Displays`' glasses stream),
- * drawn one device pixel per screen pixel at [scale], at the glasses' fixed size, in a Compose
+ * drawn one device pixel per screen pixel at the window's own AWT scale ([scale]; never the host's
+ * fractional extra, which the phone window adds), at the glasses' fixed size, in a Compose
  * Multiplatform window.
  *
  * Input goes to the glasses' display: the left button touches it, the wheel and the arrows stroke
@@ -46,9 +47,12 @@ import kotlin.math.roundToInt
 internal class GlassesWindow(
   private val frames: File,
   title: String,
-  private val scale: () -> Double,
   private val input: Input,
 ) {
+  /** Host pixels per window point, as AWT applies it. */
+  private fun scale(): Double =
+    frame.graphicsConfiguration?.defaultTransform?.scaleX?.takeIf { it > 0 } ?: 1.0
+
   /** Where the window's input goes: the session, for the glasses' display. */
   interface Input {
     fun touch(action: String, x: Int, y: Int)
