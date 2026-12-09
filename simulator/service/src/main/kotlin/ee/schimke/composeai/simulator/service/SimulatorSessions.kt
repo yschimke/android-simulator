@@ -268,6 +268,11 @@ class SimulatorSessions(
     internal val remoteDisplays = ConcurrentHashMap<SimulatorDevice, SimulatorRemoteDisplay>()
     /** Grants reading [remoteDisplays]' images, which a player fetches without the secret. */
     internal val remoteImageToken: String = token(16)
+    /**
+     * The session's recordings (`.rcrec`, [SimulatorSessionRecording]) by id, for its viewers to
+     * download; deleted when the session closes.
+     */
+    internal val recordings = ConcurrentHashMap<String, java.io.File>()
     /** A hibernated session's top activity and its saved state, per device. */
     internal val restore = ConcurrentHashMap<SimulatorDevice, Pair<String, String>>()
     /** A handed-over session's display settings, applied once as it first boots. */
@@ -1900,6 +1905,8 @@ class SimulatorSessions(
     session.stageAtMillis = clock()
     finishLaunch(session, "closed")
     runCatching { session.process?.close() }
+    session.recordings.values.forEach { runCatching { it.delete() } }
+    session.recordings.clear()
     session.listeners.clear()
     onLog("serve: simulator session $id ended (was ${was.id}): $why")
     pump()

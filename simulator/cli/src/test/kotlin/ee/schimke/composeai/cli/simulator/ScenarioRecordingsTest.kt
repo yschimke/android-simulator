@@ -1,0 +1,68 @@
+package ee.schimke.composeai.cli.simulator
+
+import ee.schimke.composeai.rcplayer.editstream.RcStreamRecorder
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
+
+class ScenarioRecordingsTest {
+  private fun recording(vararg assets: Pair<String, String>): ByteArray {
+    val out = ByteArrayOutputStream()
+    val recorder = RcStreamRecorder(sink = { out.write(it) }, meta = emptyMap())
+    for ((url, text) in assets) {
+      recorder.asset(0, url, "application/yaml", text.encodeToByteArray())
+    }
+    recorder.finish(0)
+    return out.toByteArray()
+  }
+
+  /** The scenario and its state unpack side by side, as the scenario names them. */
+  @Test
+  fun unpacksTheScenarioAndItsState() {
+    val p = ScenarioRecordings.SCENARIO_PREFIX
+    val st = ScenarioRecordings.STATE_PREFIX
+    val scenario =
+      ScenarioRecordings.unpack(
+        recording(
+          "/i/abc.png" to "not a scenario",
+          "${st}login.state.yaml" to "prefs: {}\n",
+          "${p}login.yaml" to "name: login\n",
+          "$p../escape.yaml" to "ignored",
+        ),
+      )
+    assertEquals("login.yaml", scenario.name)
+    assertEquals("name: login\n", scenario.readText())
+    assertEquals("prefs: {}\n", scenario.resolveSibling("login.state.yaml").readText())
+    assertEquals(setOf("login.yaml", "login.state.yaml"), scenario.parentFile.list()!!.toSet())
+    scenario.parentFile.deleteRecursively()
+  }
+
+  /** An app whose id ends in `.state` names its scenario `….state.yaml`: still the scenario. */
+  @Test
+  fun aScenarioMayEndInState() {
+    val scenario =
+      ScenarioRecordings.unpack(
+        recording(
+          "${ScenarioRecordings.SCENARIO_PREFIX}com.example.state.yaml" to "name: s\n",
+          "${ScenarioRecordings.STATE_PREFIX}com.example.state.state.yaml" to "prefs: {}\n",
+        ),
+      )
+    assertEquals("com.example.state.yaml", scenario.name)
+    assertEquals("prefs: {}\n", scenario.resolveSibling("com.example.state.state.yaml").readText())
+    scenario.parentFile.deleteRecursively()
+  }
+
+  @Test
+  fun aRecordingWithoutAScenarioIsAnError() {
+    assertFailsWith<IllegalStateException> { ScenarioRecordings.unpack(recording()) }
+  }
+
+  @Test
+  fun anyOtherFileIsTheScenario() {
+    val yaml = File("scenario.yaml")
+    assertSame(yaml, ScenarioRecordings.scenarioFile(yaml))
+  }
+}

@@ -329,6 +329,46 @@ class ScenarioRecordingAndExportTest {
     }
   }
 
+  /** A page's pointer is in fractional pixels: its touches are taps all the same. */
+  @Test
+  fun fractionalTouchesRecordATap() {
+    val screen =
+      screen(
+        node(
+          "android.widget.Button",
+          listOf(0, 400, 500, 600),
+          text = "TAP ME",
+          flags = listOf("clickable"),
+        ),
+      )
+    val recorder = ScenarioRecorder(name = "fractional")
+    for (action in listOf("down", "up")) {
+      recorder.onCommand(
+        buildJsonObject {
+          put("cmd", "touch")
+          put("action", action)
+          put("x", 270.0)
+          put("y", 494.4)
+        },
+        screen,
+      )
+    }
+    assertEquals(
+      listOf("TAP ME"),
+      recorder.snapshotSteps().map { (it["tap"] as? JsonPrimitive)?.contentOrNull },
+    )
+  }
+
+  /** A recording with no steps still parses. */
+  @Test
+  fun anEmptyRecordingParses() {
+    val result = ScenarioRecorder(name = "empty").finish()
+    val file = Files.createTempFile("empty", ".yaml").toFile()
+    file.writeText(result.scenarioYaml)
+    assertTrue(ScenarioRunner.parseScenarioFile(file).steps.isEmpty())
+    file.delete()
+  }
+
   @Test
   fun scrollFollowedByNewlyVisibleTapCollapsesIntoScrollTo() {
     val before = screen(node("android.widget.TextView", listOf(0, 0, 500, 100), text = "Header"))

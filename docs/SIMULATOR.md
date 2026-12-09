@@ -2923,6 +2923,17 @@ steps:
   - screen transitions insert `waitFor: { screen: <fingerprint> }` using `info.screenFingerprint`
     (a structural hash of the visible hierarchy with dynamic text and repeated list lengths masked);
   - any starting `--state` is written alongside as `<name>.state.yaml` and referenced via `state:`.
+- **Session recordings (`.rcrec`)**: while a hosted viewer records a scenario, the service also
+  records the session as an [RC stream recording](https://github.com/yschimke/rc-players/blob/main/docs/design/RC_STREAM_RECORDING.md),
+  which the viewer saves as `<app>.rcrec` when the recording stops
+  (`GET /api/simulator/v1/sessions/{id}/recordings/{recording}.rcrec`, with the session's secret,
+  until the session ends). Each device's screen is a track, a version each time it draws a new frame
+  as `?render=rc` shows it, with the images it names. What the viewer did is in it as input records
+  (taps, touches, swipes, scrolls, rotary, keys and text, with typed text withheld: only its length),
+  so a player shows what went on. They don't drive a replay: the recorded scenario goes in as assets
+  (`android-simulator:scenario/<name>.yaml`, and `android-simulator:state/<name>.state.yaml`), and
+  `--scenario <file>.rcrec` (and `scenario export`) unpacks them and replays the scenario's
+  selectors.
 - **Crash matching (`expect.crash`)**: `expect: { crash: { exception: IllegalStateException,
   frame: "com.example.CartViewModel.checkout" } }` passes when the run raises an `error` event whose
   exception class (simple or full name, including causes) and stack frame match; `crash: false`
