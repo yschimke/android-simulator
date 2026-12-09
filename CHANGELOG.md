@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.40.0](https://github.com/yschimke/android-simulator/compare/v0.39.0...v0.40.0) (2026-12-09)
+
+
+### Features
+
+* **mcp:** launch cards are snapshots; the side pane is the live view ([#469](https://github.com/yschimke/android-simulator/issues/469)) ([528286e](https://github.com/yschimke/android-simulator/commit/528286ed105b10282de1f1aad7b755f6c5dfb92c))
+* **service:** play ?render=rc as an RC stream of changesets ([#463](https://github.com/yschimke/android-simulator/issues/463)) ([ec69a31](https://github.com/yschimke/android-simulator/commit/ec69a312983465ab527d93793e4a0ad72bf443c0))
+* **service:** record viewer sessions to .rcrec and replay them with --scenario ([#464](https://github.com/yschimke/android-simulator/issues/464)) ([d711d01](https://github.com/yschimke/android-simulator/commit/d711d01931719e80e2bec496a101e706e453c321))
+* **service:** stop sending pictures to RC pages, and link to the Wasm player ([#467](https://github.com/yschimke/android-simulator/issues/467)) ([921af18](https://github.com/yschimke/android-simulator/commit/921af1891dea31d49e048e067fa5bffcdb70d857))
+* **viewer:** play ?render=cmp with rc-players' CMP Wasm player, and benchmark the frontends ([#462](https://github.com/yschimke/android-simulator/issues/462)) ([8aeb97a](https://github.com/yschimke/android-simulator/commit/8aeb97a9023930e30bb5930f5000be40d3faea62))
+
+
+### Bug Fixes
+
+* **desktop:** apply Linux fractional UI scale so menus and text are readable ([#468](https://github.com/yschimke/android-simulator/issues/468)) ([79e98a6](https://github.com/yschimke/android-simulator/commit/79e98a69e9d8a355fe5856ea49613e4b4e998cd2))
+* **mcp:** build and install the project on an adb device instead of refusing it ([#465](https://github.com/yschimke/android-simulator/issues/465)) ([7980501](https://github.com/yschimke/android-simulator/commit/79805012e3fb15d2f7bb5e758d8540770da2d0a4))
+* **mcp:** paused simulator views capture nothing and unpause when the session ends ([#466](https://github.com/yschimke/android-simulator/issues/466)) ([06287d3](https://github.com/yschimke/android-simulator/commit/06287d339e2f139434f7f4c0314adff11eec9386))
+* **simulator:** accept Android's stand-alone day-of-week pattern in SimpleDateFormat ([#460](https://github.com/yschimke/android-simulator/issues/460)) ([66536a2](https://github.com/yschimke/android-simulator/commit/66536a22c74c61aab2193e2e4003e638188cbb19))
+* **simulator:** resolve java.home in StoreCommand and live-update Preferences DataStore ([#458](https://github.com/yschimke/android-simulator/issues/458)) ([450367f](https://github.com/yschimke/android-simulator/commit/450367f633eaf399310d06ce76b13a2e32d5ea77))
+
 ## [0.39.0](https://github.com/yschimke/android-simulator/compare/v0.38.0...v0.39.0) (2026-12-08)
 
 
