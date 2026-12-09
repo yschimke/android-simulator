@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -1667,6 +1668,13 @@ internal fun Route.installSimulatorRoutes(
           send(messages)
         }
       }
+      // A session that ends closes its streams: a page that never closes its own keeps no sender.
+      val watcher = launch {
+        while (isActive && sessions.get(session.id) === session && !session.stage.ended) {
+          delay(1_000)
+        }
+        close(CloseReason(CloseReason.Codes.NORMAL, "the session ended"))
+      }
       for (frame in incoming) {
         when (frame) {
           is Frame.Binary -> {
@@ -1679,6 +1687,7 @@ internal fun Route.installSimulatorRoutes(
         }
       }
       renderer.cancel()
+      watcher.cancel()
     } finally {
       frames.close()
       display.locked { sender.close() }
