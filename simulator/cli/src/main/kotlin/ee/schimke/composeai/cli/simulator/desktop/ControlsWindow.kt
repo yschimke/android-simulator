@@ -150,14 +150,20 @@ internal class ControlsWindow(
   private fun reveal() {
     fit()
     if (!placed) {
-      // Beside the device's window, on its right.
-      // Raised as far as it must be for its bottom to stay on the screen.
-      val bottom =
-        owner.graphicsConfiguration?.let { config ->
-          val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(config)
-          config.bounds.y + config.bounds.height - insets.bottom
-        } ?: Int.MAX_VALUE
-      dialog.setLocation(owner.x + owner.width + GAP, minOf(owner.y, bottom - dialog.height))
+      // Beside the device on its right, or its left where the right has no room; on the screen
+      // either way, raised as far as its bottom needs.
+      val area = usableScreen(owner)
+      val right = owner.x + owner.width + GAP
+      val x =
+        when {
+          area == null || right + dialog.width <= area.x + area.width -> right
+          owner.x - GAP - dialog.width >= area.x -> owner.x - GAP - dialog.width
+          else -> maxOf(area.x, area.x + area.width - dialog.width)
+        }
+      val y =
+        if (area == null) owner.y
+        else maxOf(area.y, minOf(owner.y, area.y + area.height - dialog.height))
+      dialog.setLocation(x, y)
       placed = true
     }
     dialog.isVisible = true
