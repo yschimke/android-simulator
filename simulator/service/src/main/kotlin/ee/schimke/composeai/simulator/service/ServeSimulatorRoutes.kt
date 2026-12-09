@@ -1635,7 +1635,6 @@ internal fun Route.installSimulatorRoutes(
       val renderer = launch {
         val displayList = liveDisplayList(sessions, session, device)
         for (signal in frames) {
-          sessions.touch(session)
           val messages =
             withContext(Dispatchers.IO) {
               runCatching { display.publish(sender, displayList) }.getOrNull()
@@ -1646,8 +1645,10 @@ internal fun Route.installSimulatorRoutes(
       val watcher = launch {
         var seen: Long? = null
         while (true) {
+          // A hidden viewer is sent nothing: publishing counts as activity, and would keep the
+          // session from pausing as hidden. Polling resumes once a viewer shows it again.
           val seq =
-            if (session.stage == SimulatorStage.LIVE) {
+            if (session.stage == SimulatorStage.LIVE && session.hiddenSinceMillis == null) {
               withContext(Dispatchers.IO) {
                 runCatching { sessions.frame(session, device)?.seq }.getOrNull()
               }
@@ -1669,7 +1670,11 @@ internal fun Route.installSimulatorRoutes(
               runCatching { RcStreamMessage.decodeUpstream(frame.data) }.getOrNull() ?: continue
             send(display.locked { sender.onUpstream(message) })
           }
-          is Frame.Text -> if (frame.readText() == "frame") frames.trySend(Unit)
+          is Frame.Text ->
+            if (frame.readText() == "frame") {
+              sessions.touch(session)
+              frames.trySend(Unit)
+            }
           else -> Unit
         }
       }
