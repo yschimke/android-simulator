@@ -197,7 +197,12 @@ An app's config may name where its APKs come from, instead of an upload:
   when the client opts in with `hello`), `event`, `result`, `ended`. Client → server: `hello`
   (`{"type":"hello","binary":true,"codecs":["jpeg","png"],"ack":true}`), `frameAck` (`{"type":"frameAck","seq":…}`),
   `command` (`{"type":"command","cmd":"touch","action":"down","x":…,"y":…,"device":"watch"}`; with
-  an `id` it is answered), `visibility`, `wake`, `requestFrame`, `view`.
+  an `id` it is answered), `visibility`, `wake`, `requestFrame`, `view`, `pictures`.
+- A page that draws the screen without the frames' pictures (`?render=rc`, an RC player fed by
+  `displayList.rcstream`) says `"pictures":false` in its `hello`, or `{"type":"pictures","enabled":false}`
+  later: its main screens' frames then carry only their header (`codec` `none`, no image), still
+  the signal that the screen changed. `enabled: true` brings the pictures back, the current one at
+  once. Side displays' frames always carry theirs.
 - While a launch boots, its `stage` (and `GET …/sessions/{id}`) also carries `phase`: `queued`,
   `starting`, `converting`, `jvm` (the simulator's JVM starting), `sandbox` (Robolectric loading
   Android), `application` (providers and `Application.onCreate()`), `firstActivity` (to its first

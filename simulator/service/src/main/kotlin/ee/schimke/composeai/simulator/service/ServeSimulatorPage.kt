@@ -21,6 +21,11 @@ internal fun simulatorPlainPage(title: String, body: String): String =
  * On this server's page, [signInPath] is where a start refused for want of sign-in points the
  * visitor, back to this page.
  */
+/** Whether the build staged rc-players' Wasm player, served as `/rc-player/cmp/…`. */
+internal val rcCmpPlayerStaged: Boolean by lazy {
+  ServeSimulator::class.java.getResource("/rc-player/cmp/files.txt") != null
+}
+
 internal fun simulatorViewerBody(
   appId: String,
   embed: Boolean,
@@ -66,6 +71,9 @@ internal fun simulatorViewerBody(
     startupShots?.let { shots ->
       put("startupShots", buildJsonObject { shots.forEach { (name, at) -> put(name, at) } })
     }
+    // Whether this build staged rc-players' Wasm player (`/rc-player/cmp/`), for `?render=cmp` and
+    // the link to it: the page asks no request that could 404.
+    put("cmpPlayer", rcCmpPlayerStaged)
     put("api", SIMULATOR_API)
     put("adminHeader", SIMULATOR_ADMIN_HEADER)
     startPath?.let { put("startPath", it) }
@@ -126,7 +134,7 @@ internal fun simulatorViewerBody(
       <section id="sim-devices" class="devices" aria-live="polite"></section>
       <div id="sim-fs-nav" class="fs-nav" role="toolbar" aria-label="Full screen" hidden><button type="button" data-k="back" title="Back" aria-label="Back">◁</button><button type="button" data-k="home" title="Home" aria-label="Home">○</button><button type="button" data-k="exit" title="Leave full screen" aria-label="Leave full screen">✕</button></div>
       <section id="sim-add" class="add-devices" aria-label="Add a device" hidden></section>
-      <div id="sim-statusbar" class="statusbar" hidden><span id="sim-status-device"></span><span id="sim-status-keys" class="muted"></span><span class="grow"></span><button type="button" class="link" id="sim-status-palette">Commands <kbd data-mod>K</kbd></button><button type="button" class="link" id="sim-status-help">Shortcuts <kbd>?</kbd></button><button type="button" class="link" id="sim-status-tools" hidden>Tools <kbd></kbd></button></div>
+      <div id="sim-statusbar" class="statusbar" hidden><span id="sim-status-device"></span><span id="sim-status-keys" class="muted"></span><span class="grow"></span><a class="link muted" id="sim-status-render" hidden></a><button type="button" class="link" id="sim-status-palette">Commands <kbd data-mod>K</kbd></button><button type="button" class="link" id="sim-status-help">Shortcuts <kbd>?</kbd></button><button type="button" class="link" id="sim-status-tools" hidden>Tools <kbd></kbd></button></div>
     </div>
     <aside id="sim-side" class="side" aria-label="Tools" hidden>
       <div class="tabs" role="tablist" aria-label="Tools">

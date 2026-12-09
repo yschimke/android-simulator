@@ -249,7 +249,7 @@ button.danger{color:var(--danger)}button.danger:hover{border-color:var(--danger)
 /* The status bar: which device has the keyboard, and where the commands are. */
 .statusbar{display:flex;align-items:center;gap:12px;margin-top:14px;padding:6px 10px;font-size:12px;border:1px solid var(--edge);border-radius:8px;background:var(--panel)}
 .statusbar[hidden]{display:none}.statusbar .grow{flex:1}
-button.link{border:0;background:none;padding:0;color:var(--muted);font-size:12px}button.link:hover{color:var(--accent)}
+button.link{border:0;background:none;padding:0;color:var(--muted);font-size:12px}button.link:hover{color:var(--accent)}a.link{color:var(--muted);font-size:12px;text-decoration:none}a.link:hover{color:var(--accent);text-decoration:underline}a.link[hidden]{display:none}
 kbd{font:11px ui-monospace,monospace;padding:1px 5px;border:1px solid var(--edge);border-bottom-width:2px;border-radius:4px;background:var(--bg);color:var(--fg)}
 /* The command palette and the shortcuts sheet. */
 dialog{border:1px solid var(--edge);border-radius:14px;background:var(--panel);color:var(--fg);padding:0;box-shadow:0 20px 60px rgba(0,0,0,.3)}

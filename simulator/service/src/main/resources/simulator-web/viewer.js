@@ -599,7 +599,8 @@
     ws = new WebSocket(scheme + '//' + location.host + session.socketPath + '?secret=' + encodeURIComponent(session.secret));
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
-      send({ type: 'hello', binary: canBitmap && !!utf8, codecs: ['jpeg', 'png'], ack: true, audio: true, displays: true });
+      picturesSent = wantPictures();
+      send({ type: 'hello', binary: canBitmap && !!utf8, codecs: ['jpeg', 'png'], ack: true, audio: true, displays: true, pictures: picturesSent });
       if (audioEnabled) send({ type: 'audio', enabled: true });
     };
     ws.onmessage = (e) => {
@@ -782,13 +783,24 @@
   let cmpProbe = null;
   function cmpShown(s) { return !!(s.rc && s.rc.cmp && s.rc.cmp.remove); }
   function cmpRecording(s) { return !!recorder && cmpShown(s); }
+  // Frames carry pictures only for a page that draws them: an RC mode draws the screen itself and
+  // takes each frame as the signal that it changed (the service then sends the header alone), save
+  // while a recording copies the pictures from beneath the CMP player's frame.
+  let picturesSent = true;
+  function wantPictures() { return !renderRc || (renderMode === 'cmp' && !!recorder); }
+  function syncPictures() {
+    const want = wantPictures();
+    if (want === picturesSent) return;
+    picturesSent = want;
+    send({ type: 'pictures', enabled: want });
+  }
   function cmpFrame(s, rc, device) {
     // The frame's size follows the device's (a rotation), as a drawn picture's would.
     if (rc.w && rc.h && (s.w !== rc.w || s.h !== rc.h)) { s.w = rc.w; s.h = rc.h; size(s); }
     if (rc.cmp) return;
     if (rc.cmp === 'checking') return;
     rc.cmp = 'checking';
-    if (!cmpProbe) cmpProbe = fetch('/rc-player/cmp/index.html', { cache: 'no-store' }).then((r) => r.ok, () => false);
+    if (!cmpProbe) cmpProbe = Promise.resolve(!!cfg.cmpPlayer);
     cmpProbe.then((ok) => {
       if (rc.dropped || !session) return;
       if (!ok) {
@@ -861,6 +873,7 @@
     // `?render=cmp` draws in its frame, out of a recording's reach: while one runs, the picture is
     // drawn too, unseen beneath it, for the recording to copy.
     if (renderRc && m.display == null) { rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); if (!cmpRecording(s)) { ackFrame(m.seq); return; } }
+    if (m.codec === 'none') { ackFrame(m.seq); return; }
     const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
     createImageBitmap(blob).then((bmp) => {
       if (s.canvas && s.canvas.isConnected) paintFrame(s, bmp, m.widthPx, m.heightPx, m.seq);
@@ -965,6 +978,7 @@
       case 'frame': {
         const s = screens.get(screenKey(m.device, m.display)); if (!s) { ackFrame(m.seq); break; }
         if (renderRc && m.display == null) { rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); if (!cmpRecording(s)) { ackFrame(m.seq); break; } }
+        if (m.codec === 'none') { ackFrame(m.seq); break; }
         const url = 'data:image/' + (m.codec || 'png') + ';base64,' + m.dataBase64;
         if (s.canvas) {
           const i = new Image();
@@ -2005,6 +2019,7 @@
     };
     rec.start(1000);
     recorder = rec; recordStarted = Date.now();
+    syncPictures();
     loop();
     const btn = $('sim-record'), pill = $('sim-rec-indicator');
     btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.title = 'Stop recording and save the video';
@@ -2022,6 +2037,7 @@
   function stopRecording() {
     if (!recorder) return;
     const rec = recorder; recorder = null;
+    syncPictures();
     cancelAnimationFrame(recordRaf); clearInterval(recordTimer);
     try { if (rec.state !== 'inactive') rec.stop(); } catch (_) {}
     const btn = $('sim-record');
@@ -2455,8 +2471,28 @@
     if (s.w && s.h) parts.push(s.w + '×' + s.h + ' px');
     if (d.profile) { const p = profileOf(d.profile); if (p) parts.push(p.label); }
     $('sim-status-device').textContent = parts.join(' · ');
+    renderLink();
     $('sim-status-keys').textContent = (screens.size > 1 ? 'Typing goes to the ' + (NAMES[s.device] || s.device).toLowerCase() + ' · ' : 'Click to tap, type to type · ') + 'right-click for more';
   }
+  // A quiet way to try the screen drawn by rc-players' Wasm player (`?render=cmp`), and back. A
+  // link, not a switch: the reload wakes the same launch (`?launch=`). Shown only where the service
+  // has that player (the page's config says), and not in an embed, whose sessions do not outlive the page.
+  function renderLink() {
+    const a = $('sim-status-render');
+    if (cfg.embed) return;
+    if (!cfg.cmpPlayer) return;
+    // From the address as it is now: it gains `?launch=` once the session starts.
+    const to = new URLSearchParams(params);
+    const cmp = renderMode === 'cmp';
+    if (cmp) to.delete('render'); else to.set('render', 'cmp');
+    a.href = location.pathname + (to.toString() ? '?' + to : '') + location.hash;
+    a.textContent = cmp ? 'Pictures' : 'Wasm player';
+    a.title = cmp ? 'Show the device\'s own pictures again (the default)'
+      : 'Experimental: draw the screen with the Compose Multiplatform player, compiled to Wasm, from its RC stream';
+    a.hidden = false;
+  }
+  renderLink();
+  $('sim-status-render').addEventListener('click', renderLink);
   $('sim-status-palette').onclick = () => openPalette();
   $('sim-status-help').onclick = () => openKeys();
 

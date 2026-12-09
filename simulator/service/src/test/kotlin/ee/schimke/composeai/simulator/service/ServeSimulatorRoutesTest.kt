@@ -1734,6 +1734,70 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `a viewer that draws without pictures gets frame headers alone until it asks for them`() {
+    start()
+    registerPair()
+    val (_, started) = startSession("phone")
+    val texts = LinkedBlockingQueue<JsonObject>()
+    val binaries = LinkedBlockingQueue<ByteArray>()
+    val socket =
+      client.newWebSocket(
+        Request.Builder()
+          .url(
+            "ws://127.0.0.1:$port${started["socketPath"]!!.jsonPrimitive.content}?secret=${started["secret"]!!.jsonPrimitive.content}",
+          )
+          .build(),
+        object : WebSocketListener() {
+          override fun onOpen(webSocket: WebSocket, response: Response) {
+            webSocket.send("""{"type":"hello","binary":true,"codecs":["png"],"pictures":false}""")
+          }
+
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            texts += json(text)
+          }
+
+          override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+            binaries += bytes.toByteArray()
+          }
+        },
+      )
+    fun next(): Pair<JsonObject, ByteArray> {
+      val packet = assertNotNull(binaries.poll(5, TimeUnit.SECONDS), "expected binary frame")
+      val metaLen = ((packet[0].toInt() and 0xFF) shl 8) or (packet[1].toInt() and 0xFF)
+      return json(packet.copyOfRange(2, 2 + metaLen).decodeToString()) to
+        packet.copyOfRange(2 + metaLen, packet.size)
+    }
+    try {
+      val deadline = System.currentTimeMillis() + 10_000
+      while (System.currentTimeMillis() < deadline) {
+        val m = texts.poll(100, TimeUnit.MILLISECONDS) ?: continue
+        if (m["type"]?.jsonPrimitive?.content == "lane") break
+      }
+      binaries.clear()
+      socket.send("""{"type":"requestFrame"}""")
+      val (header, payload) = next()
+      assertEquals("phone", header["device"]!!.jsonPrimitive.content)
+      assertEquals("none", header["codec"]!!.jsonPrimitive.content)
+      assertTrue(header["widthPx"]!!.jsonPrimitive.content.toInt() > 0, "the size still comes")
+      assertEquals(0, payload.size, "no picture")
+
+      socket.send("""{"type":"pictures","enabled":true}""")
+      // A header already on its way may come first; the picture follows without another request.
+      var (withPicture, image) = next()
+      while (withPicture["codec"]!!.jsonPrimitive.content == "none") {
+        assertEquals(0, image.size)
+        val more = next()
+        withPicture = more.first
+        image = more.second
+      }
+      assertEquals("png", withPicture["codec"]!!.jsonPrimitive.content)
+      assertTrue(image.contentEquals(SimulatorFixtures.PNG), "the current picture, at once")
+    } finally {
+      socket.cancel()
+    }
+  }
+
+  @Test
   fun `the socket defaults to muted audio level updates and streams binary PCM once unmuted`() {
     val pcmSample = byteArrayOf(0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01)
     val pcmB64 = java.util.Base64.getEncoder().encodeToString(pcmSample)
