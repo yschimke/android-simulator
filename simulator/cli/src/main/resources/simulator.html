@@ -135,6 +135,10 @@
   :root[data-view="snapshot"] .menu-btn { display: none; }
   :root[data-view="snapshot"] .screen-wrap img { cursor: default; }
   .snapshot-tag button { padding: 0 8px; line-height: 20px; font-size: 12px; }
+  /* The live view's "Snapshot" button: posts the current frame into the chat. Not in a snapshot
+     card, the standalone sidebar page (no chat to post to), or with no frame yet. */
+  .to-chat { padding: 0 8px; line-height: 20px; font-size: 12px; flex: none; }
+  :root[data-view="snapshot"] .to-chat, :root[data-transport="http"] .to-chat { display: none; }
   .elsewhere-title { font-weight: 650; color: var(--fg); }
   .device-card {
     display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -295,6 +299,7 @@
       <span id="snapshot-time" title="A snapshot from when the agent launched the app">Snapshot</span>
       <button type="button" id="btn-go-live" title="Follow the running simulator here">Go live</button>
     </span>
+    <button type="button" class="to-chat" id="btn-to-chat" title="Put this screen in the chat" disabled>Snapshot</button>
     <button type="button" class="menu-btn" id="btn-menu" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions">⋯</button>
   </div>
   <div class="menu" id="menu" role="menu" hidden></div>
@@ -838,6 +843,7 @@
       btn.disabled = !active;
     }
     textInput.disabled = !active;
+    $('btn-to-chat').disabled = !initialized || isHttpTransport || !currentFrames().length;
     if (state.running) {
       targetsLoaded = false;
     } else if (initialized && !isHttpTransport && !snapshot && !targetsLoaded && !targetsLoading) {
@@ -1349,6 +1355,46 @@
     $('snapshot-time').textContent = `Snapshot · ${time}`;
   }
 
+  /** Every screen shown now, as [deviceKey, base64 PNG]: one, or a paired phone and watch. */
+  function currentFrames() {
+    return [...screenCards.entries()]
+      .filter(([, entry]) => !entry.card.hidden && entry.img.dataset.lastB64)
+      .map(([key, entry]) => [key, entry.img.dataset.lastB64]);
+  }
+
+  /**
+   * Puts the screen as it is now into the chat (`ui/message`): the frame(s) and a line naming the
+   * app, the activity and the time, so the person and the agent can refer back to it. A host that
+   * refuses an image in a message gets the line alone.
+   */
+  async function snapshotToChat() {
+    const frames = currentFrames();
+    if (!frames.length || !initialized || isHttpTransport) return;
+    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const where = state.lastActivity ? ` on ${state.lastActivity.split('.').pop()}` : '';
+    const screens = frames.length > 1
+      ? ` (${frames.map(([key]) => deviceWord(key) || key).join(' and ')})`
+      : '';
+    const text = `Snapshot of ${appLabel()}${where}${screens} at ${time}, simulator ${state.simulatorId || ''}.`.replace(/ ,/, ',');
+    const images = frames.map(([, b64]) => ({ type: 'image', data: b64, mimeType: 'image/png' }));
+    setStatus('Snapshot sent');
+    try {
+      await request('ui/message', { role: 'user', content: [...images, { type: 'text', text }] });
+    } catch {
+      try {
+        await request('ui/message', { role: 'user', content: [{ type: 'text', text }] });
+        setStatus('Snapshot sent as text (the host took no image)');
+      } catch (err) {
+        showNotice('Snapshot failed', err.message);
+      }
+    }
+  }
+
+  $('btn-to-chat').addEventListener('click', event => {
+    event.stopPropagation();
+    void snapshotToChat();
+  });
+
   function goLive() {
     if (!snapshot) return;
     snapshot = false;
@@ -1760,6 +1806,7 @@
       { sep: true },
       { label: 'Live updates', checked: Boolean(liveTimer), disabled: !state.running, run: toggleLive },
       { label: 'Refresh screen', disabled: !initialized || busy || !state.simulatorId, run: () => void refreshScreenshot() },
+      ...(isHttpTransport ? [] : [{ label: 'Snapshot to chat', disabled: !initialized || !currentFrames().length, run: () => void snapshotToChat() }]),
       { label: 'Logcat', checked: !logcatEl.hidden, run: () => togglePanel(logcatEl) },
       { label: 'Events', checked: !eventsEl.hidden, run: () => togglePanel(eventsEl) },
       { sep: true },

@@ -1680,6 +1680,12 @@ class SimulatorMcpTest {
     assertThat(live.text).contains("!userPausedLive && !snapshot")
     assertThat(live.text).contains("let claimNext = !snapshot;")
     assertThat(live.text).contains("function goLive()")
+    // The live view posts its current frame into the chat, with a text-only fallback.
+    assertThat(live.text).contains("async function snapshotToChat()")
+    assertThat(live.text)
+      .contains(
+        "request('ui/message', { role: 'user', content: [...images, { type: 'text', text }] })",
+      )
   }
 
   @Test
