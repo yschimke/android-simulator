@@ -405,9 +405,9 @@ class SimulatorMcp(
           "`formFactor` is required, unless `adb` starts a device with nothing installed.",
       )
     }
-    if (adbDevice && project != null) {
+    if (adbDevice && args.boolean("live") == true) {
       return error(
-        "simulator_launch: `adb` runs its own device; drop `project` (or `adb`).",
+        "simulator_launch: `adb` installs the `project` build once; drop `live` (or `adb`).",
       )
     }
     val file = apk?.let { File(it).absoluteFile }
@@ -564,17 +564,18 @@ class SimulatorMcp(
         withContext(Dispatchers.IO) { simulator.close() }
         return notStarted(simulator, "$e")
       }
-    // With adb and an APK the device boots first and installs it after, as `adb install` would:
-    // the launch answers once it is installed (or failed to be).
+    // With adb and an APK (given, or built from `project`) the device boots first and installs it
+    // after, as `adb install` would: the launch answers once it is installed (or failed to be).
+    val installing = file?.name ?: project?.let { "the ${it.name} build" }
     val installed =
-      if (adbDevice && file != null) {
+      if (adbDevice && installing != null) {
         try {
           withTimeout(readyTimeoutMs) { simulator.install.await() }
         } catch (e: TimeoutCancellationException) {
           withContext(Dispatchers.IO) { simulator.close() }
           return notStarted(
             simulator,
-            "${file.name} not installed within ${readyTimeoutMs / 1000}s",
+            "$installing not installed within ${readyTimeoutMs / 1000}s",
           )
         } catch (e: CancellationException) {
           withContext(NonCancellable + Dispatchers.IO) { simulator.close() }
@@ -590,7 +591,7 @@ class SimulatorMcp(
     }
     if (installed?.string("event") == "installFailed") {
       withContext(Dispatchers.IO) { simulator.close() }
-      return notStarted(simulator, "installing ${file?.name} failed: ${installed.string("error")}")
+      return notStarted(simulator, "installing $installing failed: ${installed.string("error")}")
     }
     simulator.touch()
     simulators[id] = simulator
@@ -1792,7 +1793,7 @@ class SimulatorMcp(
             "watchface":{"type":"string","description":"Wear: initial watch face to activate on launch — an APK path, a package name, or a WatchFaceService component (pkg/.Cls). Implies launcher on Wear."},
             "dwfRuntime":{"type":"string","description":"Wear Declarative Watch Face runtime APK path, or 'auto' to use a cached/pulled DeclarativeWatchFaceRuntime.apk and fall back to built-in WFF compilation."},
             "themeFromWatchface":{"type":"boolean","description":"Wear: apply active watch face palette colors to Android dynamic Material 3 system colors (system_accent1..3, system_neutral1..2, system_primary_dark, etc.). Default true on Wear."},
-            "adb":{"type":"boolean","description":"Serve the simulator to adb and Android Studio as an emulator (emulator-5554 and up): `apk` becomes optional (the device boots to its home screen or watch face), an `apk` given is installed rather than started, and simulator_adb runs adb commands against it. The result's `device` holds its serial and ports. Not with project or pair."},
+            "adb":{"type":"boolean","description":"Serve the simulator to adb and Android Studio as an emulator (emulator-5554 and up): `apk` becomes optional (the device boots to its home screen or watch face), an `apk` given is installed rather than started, and simulator_adb runs adb commands against it. With `project`, the module is built once and installed (no reload or live). The result's `device` holds its serial and ports. Not with pair."},
             "formFactor":{"type":"string","enum":["phone","wear","tv","glimmer","xr","quest","car"],"description":"The device's form factor; detected from the APK when there is one. With no apk, wear boots a watch and tv boots an Android TV."},
             "playServices":{"type":"string","enum":["installed","none","outdated","disabled","invalid"],"description":"Google Play services as the app's availability checks see it: installed (default, SUCCESS), or none / outdated / disabled / invalid to test the app's error paths. simulator_command playServices {state} changes it while the app runs."},
             "wearCompanion":{"type":"string","enum":["none","pixel","samsung"],"description":"The phone's Wear OS companion app, without which a phone has no Wearable Data Layer: none (default for a phone launched alone: every Wearable call fails with API_NOT_CONNECTED, checkApiAvailability reports API_UNAVAILABLE), pixel (Pixel Watch app; default with pair or dataLayer agent) or samsung (Galaxy Wearable). Its package is installed and is what getCompanionPackageForNode names. A watch always has the Data Layer."},
