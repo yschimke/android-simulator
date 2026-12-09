@@ -704,11 +704,14 @@
     rc.stream = 'opening';
     let edits;
     try { edits = await loadRcReceiver(); } catch (e) {
+      if (rc.dropped) return;
       log('render=rc: no stream receiver, fetching documents (' + (e && e.message || e) + ')');
       rc.stream = null;
       rcFrame(s, device);
       return;
     }
+    // The screen may have gone, or the session ended, while the receiver loaded.
+    if (rc.dropped || !session) return;
     const key = 'screen-' + (++rcStreams);
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(scheme + '//' + location.host + session.statusPath + '/displayList.rcstream?device=' +
@@ -782,7 +785,7 @@
     rc.cmp = 'checking';
     if (!cmpProbe) cmpProbe = fetch('/rc-player/cmp/index.html', { cache: 'no-store' }).then((r) => r.ok, () => false);
     cmpProbe.then((ok) => {
-      if (rc.dropped) return;
+      if (rc.dropped || !session) return;
       if (!ok) {
         log('render=cmp: the service has no CMP player; playing as render=rc');
         rc.cmp = null;
