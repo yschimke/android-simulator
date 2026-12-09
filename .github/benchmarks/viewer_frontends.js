@@ -200,7 +200,7 @@ async function runOnce(context, a, app, launch, frontend, kind, run) {
       out[kind === 'tap' ? 'static' : 'animation'] = {
         fps: (d1.count - d0.count) / secs,
         bytesPerSec: (got.session + got.stream + got.document + got.images) / secs,
-        streamBytesPerSec: got.stream / secs,
+        streamBytesPerSec: (got.stream + got.document) / secs,
         mainThreadMsPerSec: ((m1.TaskDuration - m0.TaskDuration) * 1000) / secs,
       };
     }
