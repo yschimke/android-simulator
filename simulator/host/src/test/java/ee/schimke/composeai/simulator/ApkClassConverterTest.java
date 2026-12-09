@@ -333,6 +333,88 @@ public class ApkClassConverterTest {
   }
 
   @Test
+  public void aStandAloneDayOfWeekPatternFormatsAsOnAndroid() throws Exception {
+    // Core library desugaring names java.time's days with new SimpleDateFormat("cccc", locale),
+    // which Android accepts and the JDK rejects: JetLagged crashed on its first frame.
+    ClassWriter writer = new ClassWriter(0);
+    writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "test/Days", null, "java/lang/Object", null);
+    MethodVisitor run =
+        writer.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "run", "()Ljava/lang/Object;", null, null);
+    run.visitCode();
+    run.visitTypeInsn(Opcodes.NEW, "java/text/SimpleDateFormat");
+    run.visitInsn(Opcodes.DUP);
+    run.visitLdcInsn("'c' cccc");
+    run.visitFieldInsn(Opcodes.GETSTATIC, "java/util/Locale", "US", "Ljava/util/Locale;");
+    run.visitMethodInsn(
+        Opcodes.INVOKESPECIAL,
+        "java/text/SimpleDateFormat",
+        "<init>",
+        "(Ljava/lang/String;Ljava/util/Locale;)V",
+        false);
+    run.visitVarInsn(Opcodes.ASTORE, 0);
+    run.visitVarInsn(Opcodes.ALOAD, 0);
+    run.visitLdcInsn("UTC");
+    run.visitMethodInsn(
+        Opcodes.INVOKESTATIC,
+        "java/util/TimeZone",
+        "getTimeZone",
+        "(Ljava/lang/String;)Ljava/util/TimeZone;",
+        false);
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL,
+        "java/text/SimpleDateFormat",
+        "setTimeZone",
+        "(Ljava/util/TimeZone;)V",
+        false);
+    // 1970-01-01, a Thursday.
+    run.visitVarInsn(Opcodes.ALOAD, 0);
+    run.visitTypeInsn(Opcodes.NEW, "java/util/Date");
+    run.visitInsn(Opcodes.DUP);
+    run.visitInsn(Opcodes.LCONST_0);
+    run.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/util/Date", "<init>", "(J)V", false);
+    run.visitInsn(Opcodes.DUP);
+    run.visitVarInsn(Opcodes.ASTORE, 1);
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL,
+        "java/text/SimpleDateFormat",
+        "format",
+        "(Ljava/util/Date;)Ljava/lang/String;",
+        false);
+    run.visitVarInsn(Opcodes.ALOAD, 0);
+    run.visitLdcInsn(" ccc");
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL,
+        "java/text/SimpleDateFormat",
+        "applyPattern",
+        "(Ljava/lang/String;)V",
+        false);
+    run.visitVarInsn(Opcodes.ALOAD, 0);
+    run.visitVarInsn(Opcodes.ALOAD, 1);
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL,
+        "java/text/SimpleDateFormat",
+        "format",
+        "(Ljava/util/Date;)Ljava/lang/String;",
+        false);
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL,
+        "java/lang/String",
+        "concat",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+        false);
+    run.visitInsn(Opcodes.ARETURN);
+    run.visitMaxs(6, 2);
+    run.visitEnd();
+    writer.visitEnd();
+    byte[] days = writer.toByteArray();
+
+    byte[] fixed =
+        ApkClassConverter.rewrite(days, hierarchy(days), new ApkClassConverter.Summary());
+    assertEquals("c Thursday Thu", invoke(Map.of("test/Days", fixed), "test.Days"));
+  }
+
+  @Test
   public void theAppReadsArtsVmVersion() throws Exception {
     // AndroidX MultiDex skips its legacy install only for a VM version it parses as 2.1+ (ART's
     // 2.1.0); the host's (21.0.5+11) sent KeePassDX into patching a pathList the simulator's
