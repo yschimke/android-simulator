@@ -340,18 +340,23 @@ the pointer went down, settled = the last):
 | rc-stream | 490 | 490 | 1 | 47.7 | 0.04 | 54.2 |
 | cmp | 759 | 761 | 1 | 47.9 | 0.04 | 75.8 |
 
-**Animation and scrolling** (desktop; 5 s with the spinner turning, then a 20-step drag of the list):
+**Animation and scrolling** (desktop; 5 s with the spinner turning, then a 20-step drag of the
+list, which each run starts from the top):
 
 | scene | frontend | frames/s | KB/s received | of it the screen KB/s | main thread ms/s |
 |---|---|---:|---:|---:|---:|
-| animation | picture | 31.0 | 1,276 | – | 69.4 |
-| animation | rc-fetch | 34.6 | 1,531 | (fetches) | 180.9 |
-| animation | rc-stream | 36.6 | 1,070 | 2.4 | 153.3 |
-| animation | cmp | 12.2 | 1,099 | 0.8 | 235.9 |
-| scroll | picture | 12.9 | 530 | – | 52.0 |
-| scroll | rc-fetch | 14.2 | 638 | 38.0 | 100.0 |
-| scroll | rc-stream | 14.8 | 416 | 1.0 | 86.9 |
-| scroll | cmp | 5.1 | 385 | 0.3 | 118.6 |
+| animation | picture | 30.4 | 1,238 | – | 67.4 |
+| animation | rc-fetch | 32.6 | 1,437 | 84.8 | 167.0 |
+| animation | rc-stream | 35.6 | 1,028 | 2.3 | 142.2 |
+| animation | cmp | 12.2 | 1,027 | 0.8 | 233.6 |
+| scroll | picture | 3.2 | 131 | – | 33.4 |
+| scroll | rc-fetch | 3.2 | 139 | 8.3 | 44.6 |
+| scroll | rc-stream | 3.2 | 75 | 0.2 | 41.8 |
+| scroll | cmp | 1.8 | 75 | 0.1 | 50.3 |
+
+While the list scrolls the device itself draws about 3 frames a second, so every frontend but the
+CMP player shows all of them. (An earlier run let the list reach its end after a few drags, so most
+of its "scroll" was the spinner alone.)
 
 A quiet screen costs nothing in any mode (0 frames, 0 bytes, ~3 ms/s of main thread).
 
@@ -399,12 +404,12 @@ What it says:
 - **The CMP Wasm player is not the better screen frontend today.** It loses on every measure but
   bytes: a 23 MB first download (8.6 MB `skiko.wasm`, 4.4 MB `rcPlayer.wasm`, fonts) and 1.4–2 s to
   a first screen; 760 ms from tap to pixels where the TypeScript player takes 490; 12 frames/s on
-  the spinner and 5 on a scroll where the others hold 31–37 and 13–15, because a Skiko frame costs
+  the spinner and 1.8 on a scroll where the others hold 30–36 and 3.2, because a Skiko frame costs
   more of the main thread it shares with the page; 30 MB of heap against 3–14; and the lowest
   fidelity. Its stream bytes are the TypeScript player's (both acknowledge after drawing, so a
   slower player skips more screens and receives less).
 - **The RC stream with the TypeScript player is the best RC option**, and the case for RC at all:
-  the screen's own data is 2.4 KB/s while the spinner turns against 1.2 MB/s of pictures (about
+  the screen's own data is 2.3 KB/s while the spinner turns (whole documents take 85) against 1.2 MB/s of pictures (about
   500× less), a tap's changeset is ~40 bytes, and a tap settles in 490 ms against the pictures'
   1.27 s. It draws as many frames as the pictures at about twice their main-thread cost, and a
   ~1.4 MB first download (the stream receiver's Wasm and the player).
