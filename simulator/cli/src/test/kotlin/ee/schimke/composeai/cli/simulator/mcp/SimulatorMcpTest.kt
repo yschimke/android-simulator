@@ -428,6 +428,41 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `a view's screenshot says which of the views is live, and the agent's says nothing`() {
+    call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
+    fun active(args: JsonObject): String? =
+      call(SimulatorMcp.SCREENSHOT, args)
+        .meta!![SimulatorMcp.RESULT_META_KEY]!!
+        .jsonObject["activeViewer"]
+        ?.jsonPrimitive
+        ?.content
+
+    val card = buildJsonObject { put("viewer", "card") }
+    val pane = buildJsonObject { put("viewer", "pane") }
+    assertThat(
+        active(
+          buildJsonObject {
+            put("viewer", "card")
+            put("claim", true)
+          },
+        ),
+      )
+      .isEqualTo("card")
+    assertThat(
+        active(
+          buildJsonObject {
+            put("viewer", "pane")
+            put("claim", true)
+          },
+        ),
+      )
+      .isEqualTo("pane")
+    assertThat(active(card)).isEqualTo("pane")
+    assertThat(active(pane)).isEqualTo("pane")
+    assertThat(active(JsonObject(emptyMap()))).isNull()
+  }
+
+  @Test
   fun `two simulators must be named, and stop ends one`() {
     call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
     call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", tmp.newFile("b.apk").path) })

@@ -178,6 +178,8 @@ internal class SimulatorBridgeServer(
       put("simulator", simId)
       query["device"]?.takeIf { it.isNotBlank() }?.let { put("device", it) }
       query["lines"]?.toIntOrNull()?.let { put("lines", it) }
+      query["viewer"]?.takeIf { it.isNotBlank() }?.let { put("viewer", it) }
+      if (query["claim"] == "true") put("claim", true)
     }
 
     val result = runBlocking { mcp.handle(toolName, args) }

@@ -122,6 +122,8 @@ class SimulatorMcp(
   private val apkTargets = ApkTargets(recentFile)
 
   private val simulators = ConcurrentHashMap<String, Simulator>()
+  /** Which interactive view of each simulator is live, when several show it. */
+  private val viewerLease = ViewerLease()
   private val exitedSimulators =
     object : LinkedHashMap<String, Simulator>(16, 0.75f, false) {
       override fun removeEldestEntry(eldest: Map.Entry<String, Simulator>): Boolean =
@@ -543,6 +545,7 @@ class SimulatorMcp(
         devices = if (hasPair && installs.isEmpty()) PAIRED else emptySet(),
         expectedReadies = expectedReadies,
         onExit = { exited ->
+          viewerLease.forget(id)
           if (simulators.remove(id, exited)) {
             synchronized(exitedSimulators) { exitedSimulators[id] = exited }
             syncBridge()
@@ -839,6 +842,12 @@ class SimulatorMcp(
   private fun screenshot(args: JsonObject): CallToolResult {
     val simulator = simulator(args) ?: return noSimulator()
     val device = args.string("device")
+    // An interactive view's own poll: which view is live goes back in `_meta` (ViewerLease).
+    val activeViewer =
+      args
+        .string("viewer")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { viewerLease.touch(simulator.id, it, claim = args.boolean("claim") == true) }
     val payload = buildJsonObject {
       put("cmd", "screenshot")
       args.string("path")?.let { put("path", it) }
@@ -869,6 +878,7 @@ class SimulatorMcp(
               running = true,
               device = device,
               pngBase64 = png,
+              activeViewer = activeViewer,
             ),
         )
       }
@@ -1621,9 +1631,11 @@ class SimulatorMcp(
     pngBase64: String? = null,
     screenshots: Map<String, String> = emptyMap(),
     mark: JsonObject? = null,
+    activeViewer: String? = null,
   ): JsonObject = buildJsonObject {
     putJsonObject(RESULT_META_KEY) {
       put("simulator", simulator.id)
+      activeViewer?.let { put("activeViewer", it) }
       put("apk", simulator.apk)
       put("action", action)
       put("running", running)
@@ -2070,7 +2082,9 @@ class SimulatorMcp(
             "device":{"type":"string","description":"With a paired or multi-app launch: which device's display (default phone/primary)."},
             "display":{"type":["integer","string"],"description":"Target display id, or 'all' to write one per display."},
             "square":{"type":"boolean","description":"On a round Wear display, keep the square corners instead of cropping to the circle."},
-            "app":{"type":"boolean","description":"On split screen, capture only this app's half."}
+            "app":{"type":"boolean","description":"On split screen, capture only this app's half."},
+            "viewer":{"type":"string","description":"The interactive view's own id, for which of several views is live. Leave out."},
+            "claim":{"type":"boolean","description":"With viewer: make this view the live one. Leave out."}
           }}
           """,
         ),
