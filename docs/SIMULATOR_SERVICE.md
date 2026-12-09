@@ -226,6 +226,9 @@ An app's config may name where its APKs come from, instead of an upload:
   ([design](design/SIMULATOR_DISPLAY_LISTS.md#experimental-remote-compose)). With `&whole=true`,
   a capture to keep (`<device>.rc`): its images are in the document, so it draws without the
   service. The capture menu's **Save as Remote Compose** saves one for each screen.
+- Experimental: `WS …/displayList.rcstream?device=watch&secret=` (the session's secret): the
+  screen as an RC stream, the first document whole and each after it as a changeset, which
+  `?render=rc` plays ([design](design/SIMULATOR_DISPLAY_LISTS.md#the-screen-as-an-rc-stream)).
 
 In place of `mode`, a start may name each device with its display and API level, and whether it
 starts now:

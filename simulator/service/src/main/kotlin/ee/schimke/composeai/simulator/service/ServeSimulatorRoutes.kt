@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.simulator.displaylist.rc.DisplayListImages
 import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
 import io.ktor.http.ContentType
@@ -30,6 +31,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -1556,16 +1559,7 @@ internal fun Route.installSimulatorRoutes(
               ) as? JsonObject
             return@runCatching frame?.let(DisplayListImages::embedded)
           }
-          display.document { reset ->
-            val command =
-              JsonObject(
-                mapOf("cmd" to JsonPrimitive("displayList"), "reset" to JsonPrimitive(reset)),
-              )
-            sessions.command(
-              session,
-              SimulatorControlPolicy.Decision.Allowed("displayList", device, command),
-            ) as? JsonObject
-          }
+          display.document(liveDisplayList(sessions, session, device))
         }
           .getOrNull()
       }
@@ -1604,6 +1598,66 @@ internal fun Route.installSimulatorRoutes(
     call.respondBytes(png, ContentType.Image.PNG)
   }
 
+  // Experimental: the device's screen as an RC stream (SimulatorRemoteDisplay), for the viewer's
+  // `?render=rc`: the first document whole, each after it as a changeset from the one the page
+  // holds. Binary frames are the stream's messages, both ways; the page's text "frame" says the
+  // device drew a new frame (from the session socket's frame signal), so the service renders the
+  // screen and sends what the page lacks. A page that has not acked what it holds is sent nothing
+  // more until it does, and then the newest screen, skipping those it missed.
+  webSocket("$SIMULATOR_API/sessions/{sessionId}/displayList.rcstream") {
+    val session = call.session()
+    if (session == null) {
+      close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "no such session"))
+      return@webSocket
+    }
+    val device =
+      call.request.queryParameters["device"]?.let(SimulatorDevice::of) ?: session.devices.first()
+    if (device !in session.devices || session.stage != SimulatorStage.LIVE) {
+      close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "the session is ${session.stage.id}"))
+      return@webSocket
+    }
+    val display =
+      session.remoteDisplays.computeIfAbsent(device) {
+        SimulatorRemoteDisplay(SimulatorRemoteDisplay.imagePrefix(session, device))
+      }
+    val sender = display.connect()
+    val sending = Mutex()
+    suspend fun send(messages: List<RcStreamMessage.Downstream>) = sending.withLock {
+      for (message in messages) outgoing.send(Frame.Binary(true, message.encode()))
+    }
+    val frames = Channel<Unit>(Channel.CONFLATED)
+    try {
+      send(display.locked { sender.start() })
+      frames.trySend(Unit)
+      val renderer = launch {
+        val displayList = liveDisplayList(sessions, session, device)
+        for (signal in frames) {
+          sessions.touch(session)
+          val messages =
+            withContext(Dispatchers.IO) {
+              runCatching { display.publish(sender, displayList) }.getOrNull()
+            } ?: continue
+          send(messages)
+        }
+      }
+      for (frame in incoming) {
+        when (frame) {
+          is Frame.Binary -> {
+            val message =
+              runCatching { RcStreamMessage.decodeUpstream(frame.data) }.getOrNull() ?: continue
+            send(display.locked { sender.onUpstream(message) })
+          }
+          is Frame.Text -> if (frame.readText() == "frame") frames.trySend(Unit)
+          else -> Unit
+        }
+      }
+      renderer.cancel()
+    } finally {
+      frames.close()
+      display.locked { sender.close() }
+    }
+  }
+
   webSocket("$SIMULATOR_API/sessions/{sessionId}/ws") {
     val session = call.session()
     if (session == null) {
@@ -1628,6 +1682,28 @@ internal fun Route.installSimulatorRoutes(
     }
     call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
     call.respondBytes(rcPlayer, ContentType.Application.JavaScript)
+  }
+
+  // rc-players' RC stream receiver (`?render=rc`), a Wasm module and its loaders: it applies the
+  // screen's changesets to the document the page's player holds.
+  val rcStreamFiles =
+    listOf("rcEdits.mjs", "rcEdits.import-object.mjs", "rcEdits.js-builtins.mjs", "rcEdits.wasm")
+      .mapNotNull { name ->
+        ServeSimulator::class.java.getResourceAsStream("/rc-player/edit-stream/$name")?.use {
+          name to it.readBytes()
+        }
+      }
+      .toMap()
+  get("/rc-player/edit-stream/{file}") {
+    val name = call.parameters["file"].orEmpty()
+    val bytes =
+      rcStreamFiles[name]
+        ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound)
+    call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
+    val type =
+      if (name.endsWith(".wasm")) ContentType("application", "wasm")
+      else ContentType.Application.JavaScript
+    call.respondBytes(bytes, type)
   }
 
   // The apps this visitor could start, linked to their pages; signed out, a way to sign in.
@@ -1742,7 +1818,8 @@ internal fun Route.installSimulatorRoutes(
 internal fun embedPolicy(origins: List<String>): String =
   listOf(
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline'",
+      // wasm-unsafe-eval: `?render=rc`'s stream receiver is a Wasm module, from this origin.
+      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "connect-src 'self'",
@@ -2610,4 +2687,18 @@ internal fun readCapped(input: InputStream, max: Long): ByteArray? {
     out.write(buf, 0, n)
   }
   return out.toByteArray()
+}
+
+/**
+ * The device's live `displayList` frames, from scratch when `reset`: a [SimulatorRemoteDisplay]'s.
+ */
+private fun liveDisplayList(
+  sessions: SimulatorSessions,
+  session: SimulatorSessions.Session,
+  device: SimulatorDevice,
+): (reset: Boolean) -> JsonObject? = { reset ->
+  val command =
+    JsonObject(mapOf("cmd" to JsonPrimitive("displayList"), "reset" to JsonPrimitive(reset)))
+  sessions.command(session, SimulatorControlPolicy.Decision.Allowed("displayList", device, command))
+    as? JsonObject
 }

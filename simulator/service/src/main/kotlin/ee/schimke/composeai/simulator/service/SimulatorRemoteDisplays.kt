@@ -1,5 +1,9 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
+import ee.schimke.composeai.rcplayer.editstream.RcStreamSender
+import ee.schimke.composeai.rcplayer.editstream.RcStreamSource
+import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.simulator.displaylist.rc.DisplayListImages
 import ee.schimke.composeai.simulator.displaylist.rc.DisplayListRc
 import kotlinx.serialization.json.JsonArray
@@ -21,6 +25,12 @@ import kotlinx.serialization.json.longOrNull
  * command, a viewer's stream) took a frame, its new or changed images are missed here: the service
  * sees that by the gap in the frames' numbers (`stream`, `seq`), or by a frame naming an image it
  * never had, and asks again from scratch (`reset`).
+ *
+ * A viewer that holds the screen open (`displayList.rcstream`) plays it as an RC stream
+ * (rc-players' `RC_STREAM.md`): the display keeps one [RcStreamSource], each document a version of
+ * it, and each viewer has a sender of it that sends the first version whole and each one after as a
+ * changeset from the version that viewer holds. The source is not thread-safe: use it, and its
+ * senders, only in [locked].
  */
 internal class SimulatorRemoteDisplay(prefix: String) {
   val images = DisplayListImages(prefix)
@@ -28,6 +38,28 @@ internal class SimulatorRemoteDisplay(prefix: String) {
   private var primed = false
   /** The last frame's `stream` and `seq`; null when it had none. */
   private var last: Pair<Long, Long>? = null
+  private val source = RcStreamSource()
+
+  /** [block] with this display's stream, which no other thread uses meanwhile. */
+  fun <T> locked(block: (RcStreamSource) -> T): T = synchronized(this) { block(source) }
+
+  /** A sender of this display's stream, for one more viewer; [RcStreamSender.close] it after. */
+  fun connect(): RcStreamSender = locked { it.connect() }
+
+  /**
+   * The device's screen now, as the newest version of this display's stream: what [sender] sends
+   * its viewer now (nothing while it waits on the viewer's acks), or null when the device gave no
+   * frame.
+   */
+  fun publish(
+    sender: RcStreamSender,
+    displayList: (reset: Boolean) -> JsonObject?,
+  ): List<RcStreamMessage.Downstream>? =
+    synchronized(this) {
+      val document = document(displayList) ?: return null
+      source.update(RcWireIndex.of(document))
+      sender.pending()
+    }
 
   /** The device's screen now, as a document; null when the device gave no frame. */
   fun document(displayList: (reset: Boolean) -> JsonObject?): ByteArray? =

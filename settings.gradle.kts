@@ -32,7 +32,15 @@ dependencyResolutionManagement {
     }
     // A snapshot of compose-preview-daemon's extractors (`lib-extractors/`), published from its
     // checkout with `publishToMavenLocal`, for trying one before it is released.
-    if (providers.gradleProperty("composeai.extractorsVersion").orNull?.endsWith("-SNAPSHOT") == true) {
+    // Likewise a snapshot of rc-players (`publishPlayersToMavenLocal`), while the catalog names one.
+    val rcPlayersSnapshot =
+      Regex("(?m)^rc-players = \"[^\"]*-SNAPSHOT\"").containsMatchIn(
+        file("gradle/libs.versions.toml").readText(),
+      )
+    if (
+      rcPlayersSnapshot ||
+        providers.gradleProperty("composeai.extractorsVersion").orNull?.endsWith("-SNAPSHOT") == true
+    ) {
       mavenLocal { content { includeGroup("ee.schimke.composeai") } }
     }
   }

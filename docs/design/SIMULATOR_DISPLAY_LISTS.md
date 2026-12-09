@@ -224,11 +224,32 @@ still flow, as the signal.
 rc-players 4.5.2 reads every bitmap as inline bytes, URL ones included. The page teaches its paint
 context URLs and keeps each image it has seen across documents, as the player should.
 
-Streaming, so that a frame sends what changed rather than a whole document, is designed in
-rc-players, beside the edit lists and players it uses:
-[RC streams](https://github.com/yschimke/rc-players/blob/main/docs/design/RC_STREAM.md). It
-replaces this repository's earlier `SIMULATOR_RC_STREAMING.md`. The service will keep one stream
-per device screen and send its messages over the session socket.
+#### The screen as an RC stream
+
+With `?render=rc` the page plays each device's own screen as an
+[RC stream](https://github.com/yschimke/rc-players/blob/main/docs/design/RC_STREAM.md): the first
+document whole, each one after it as a changeset from the document the page holds. It replaces this
+repository's earlier `SIMULATOR_RC_STREAMING.md`.
+
+- **The service** keeps one `RcStreamSource` per device screen (`SimulatorRemoteDisplay`), each
+  document it writes a version of it. `…/sessions/{id}/displayList.rcstream?device=&secret=` is a
+  WebSocket with a sender of that stream for one page: binary frames are the stream's messages both
+  ways, and the page's text `frame` says a frame came, so the service writes the screen and sends
+  what that page lacks. A page that has not acked what it holds is sent nothing more until it does,
+  and then the newest screen: a page that draws slowly skips the screens it missed rather than
+  queueing them.
+- **The page** applies each message with rc-players' stream receiver, a Wasm module
+  (`rc-player-edit-stream-js-dist`, served at `/rc-player/edit-stream/`), which keeps the version
+  it holds as a slot table and gives the next document's bytes to the TypeScript player. It sends
+  the receiver's `Hello`, a `Resync` when a changeset does not fit, and an `Ack` once a version is
+  drawn. The embed page's script policy allows Wasm (`'wasm-unsafe-eval'`) for it. Where the
+  stream cannot open (no Wasm, no socket), each frame fetches a whole `displayList.rc` instead.
+  `window.rcStreamStats` counts the documents, changesets and bytes that came.
+
+On a phone app whose screen changes by a line of text (the Data Layer sample's counter), the first
+document is 1,417 bytes and each tap's changeset 34 to 44 bytes, where each tap fetched four whole
+documents before (one per frame signal; the stream sends nothing for a frame that drew the same
+screen).
 
 ### Cost and fidelity
 
