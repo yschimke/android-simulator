@@ -693,15 +693,26 @@
       if (rc.again) { rc.again = false; rcFrame(s, device); }
     });
   }
+  // A screen dropped (the lane changed, the session ended) closes its stream, one still opening too.
+  function rcClose(s) {
+    const rc = s.rc;
+    if (!rc) return;
+    rc.closed = true;
+    if (rc.stream && rc.stream !== 'opening') { try { rc.stream.close(); } catch (_) {} }
+    rc.stream = null;
+  }
+  function closeScreens() { screens.forEach(rcClose); screens.clear(); }
   async function rcOpen(s, rc, device) {
     rc.stream = 'opening';
     let edits;
     try { edits = await loadRcReceiver(); } catch (e) {
+      if (rc.closed) return;
       log('render=rc: no stream receiver, fetching documents (' + (e && e.message || e) + ')');
       rc.stream = null;
       rcFrame(s, device);
       return;
     }
+    if (rc.closed || !session) return;
     const key = 'screen-' + (++rcStreams);
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(scheme + '//' + location.host + session.statusPath + '/displayList.rcstream?device=' +
@@ -713,7 +724,10 @@
         if (socket.readyState === 1) socket.send(up);
       }
     };
-    socket.onopen = () => { opened = true; rc.stream = socket; };
+    socket.onopen = () => {
+      if (rc.closed) { socket.close(); return; }
+      opened = true; rc.stream = socket;
+    };
     socket.onmessage = (e) => {
       if (!(e.data instanceof ArrayBuffer)) return;
       const frame = new Uint8Array(e.data);
@@ -736,11 +750,15 @@
         flush();
       }).catch((err) => { rcStreamStats.errors++; log('render=rc: ' + (err && err.message || err)); });
     };
-    socket.onclose = () => {
+    socket.onclose = (e) => {
       edits.rcStreamClose(key);
-      if (rc.stream !== socket && rc.stream !== 'opening') return;
-      // A stream that never opened falls back to documents; one that ends reopens on the next frame.
+      if (rc.closed || (rc.stream !== socket && rc.stream !== 'opening')) return;
+      // The service closed it on purpose (the session ended, or refused it): it stays closed.
+      if (opened && (e.code === 1000 || e.code === 1008)) { rc.stream = null; return; }
+      // A stream that never opened falls back to documents; one that ends reopens. Either way the
+      // screen is drawn now: the frame that opened it is spent, and a still screen sends no other.
       rc.stream = opened && session ? undefined : null;
+      if (session) rcFrame(s, device);
     };
   }
   async function rcFetch(s, rc, device) {
@@ -1549,7 +1567,7 @@
 
   const foldState = new Map();
   function buildDevices(m) {
-    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
+    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); closeScreens();
     const allowed = new Set(m.commands);
     for (const d of m.devices) {
       const device = d.device;
@@ -1989,7 +2007,7 @@
     if (fsOn) exitFull();
     stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; $('sim-desktop').hidden = true; sideReset(); closeMenus();
     $('sim-audio').hidden = true; $('sim-stop').hidden = true; $('sim-start').hidden = false; $('sim-start').disabled = false;
-    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
+    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); closeScreens();
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
     setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);
