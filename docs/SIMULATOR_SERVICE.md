@@ -111,6 +111,14 @@ list and refuses private and local addresses by what each name resolves to, so a
 its jail reaches no more than that list either. TLS passes through untouched. A runner without
 `SIM_EGRESS_PROXY` leaves `allowHosts` without effect, and says so in its log.
 
+**A made-up backend.** `config.httpProxy` (`host:port`, with a `network` other than `offline`, and
+not with `allowHosts`) sends all of the app's HTTP and HTTPS traffic to a proxy the operator runs, a
+MockServer programmed over its own API, and `config.proxyCaPem` (PEM certificates only, at most 16
+KB) is the CA its HTTPS answers are signed with, trusted as well as the usual roots: as
+`android-simulator --http-proxy` and `--proxy-ca` ([SIMULATOR.md](SIMULATOR.md#your-own-proxy-mockserver)).
+Only on a runner without a jail (`SIM_SANDBOX=none`): a jailed app has no route but its jail's
+proxy, and a session of such an app fails to start there.
+
 That host-side proxy is `simulator-service egress`: the same `SandboxProxy`, serving the Unix socket
 `SIM_EGRESS_LISTEN` (made `rw-rw----`) for the hosts in `SIM_EGRESS_HOSTS`, which it requires,
 resolving each name itself and refusing private, link-local, shared and local addresses and every

@@ -2225,6 +2225,34 @@ delayMs?}`. `match` supports `method`, `url`, `host`, `path`, `bodyContains`, `h
 `times`. Only OkHttp 5 HTTP calls are intercepted; `HttpURLConnection`, Ktor CIO, Cronet, gRPC and
 WebSockets are not covered by this hook.
 
+#### Your own proxy (MockServer)
+
+`--http-proxy host:port` sends every HTTP and HTTPS request the app makes to a proxy of yours, and
+`--proxy-ca <pem>` (repeatable) adds the certificate authority that proxy signs its HTTPS answers
+with to the roots the app trusts. Point them at a [MockServer](https://www.mock-server.com) and
+program it over its own REST API: the app's whole backend is then made up, for any HTTP client
+(OkHttp, `HttpURLConnection`, Ktor's engines), not only the OkHttp 5 the routes above hook.
+
+```sh
+java -jar mockserver-netty-no-dependencies-5.15.0.jar -serverPort 1080 &
+unzip -p mockserver-netty-no-dependencies-5.15.0.jar \
+  org/mockserver/socket/CertificateAuthorityCertificate.pem > mockserver-ca.pem
+curl -X PUT localhost:1080/mockserver/expectation -d '{
+  "httpRequest": {"path": "/xrpc/app.bsky.feed.getFeed"},
+  "httpResponse": {"body": {"type": "JSON", "json": {"feed": []}}}}'
+android-simulator app.apk --network wifi \
+  --http-proxy 127.0.0.1:1080 --proxy-ca mockserver-ca.pem
+```
+
+They are the JVM's own `http(s).proxyHost` and `javax.net.ssl.trustStore` (the JVM's roots plus
+yours), set before the app's code runs. Requests to the app's own loopback stay direct; the
+simulated network still applies, so in airplane mode the proxy is unreachable too. A client that
+pins certificates, or brings its own trust manager, refuses the proxy's certificates as it would on a
+device. The network inspector still records what the app sent and what came back. A sandboxed
+`--desktop` app reaches the network only through the shell's proxy, so `--http-proxy` there needs
+`--sandbox-network host` or `--no-sandbox`. On the service, an app's `httpProxy` and `proxyCaPem`
+do the same ([SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md)).
+
 #### Chrome NetLog
 
 `http` with `"netlog":"<path>"`, or the Network Inspector's Save NetLog, writes what the inspector

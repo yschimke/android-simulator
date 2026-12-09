@@ -104,6 +104,8 @@ class RemoteSimulatorRuntime(
           put("launcher", launch.launcher)
           put("allowHosts", buildJsonArray { launch.allowHosts.sorted().forEach { add(it) } })
           launch.memoryMb?.let { put("memoryMb", it) }
+          launch.httpProxy?.let { put("httpProxy", it) }
+          launch.proxyCaPem?.let { put("proxyCaPem", it) }
           put("setups", SimulatorRunner.setupsJson(launch.setups))
           put("deferred", buildJsonArray { launch.deferred.forEach { add(it.id) } })
           if (launch.restoreData.isNotEmpty()) {

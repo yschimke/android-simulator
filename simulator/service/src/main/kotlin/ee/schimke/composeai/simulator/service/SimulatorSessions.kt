@@ -611,6 +611,8 @@ class SimulatorSessions(
                 launcher = app.config.launcher,
                 allowHosts = app.config.allowHosts.toSet(),
                 memoryMb = app.config.memoryMb,
+                httpProxy = app.config.httpProxy,
+                proxyCaPem = app.config.proxyCaPem,
                 setups = setups,
                 deferred = deferred,
                 restoreData = resume.mapNotNull { (d, h) -> h.data?.let { d to it } }.toMap(),

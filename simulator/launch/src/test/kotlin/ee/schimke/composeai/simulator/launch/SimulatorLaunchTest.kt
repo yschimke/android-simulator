@@ -8,6 +8,29 @@ import kotlin.test.assertTrue
 
 class SimulatorLaunchTest {
   @Test
+  fun `--http-proxy is host and port, and each --proxy-ca a file`() {
+    assertEquals(
+      mapOf(SimulatorJvm.PROPERTY_HTTP_PROXY to "127.0.0.1:1080"),
+      SimulatorJvm.httpProxyProperties("127.0.0.1:1080", emptyList()),
+    )
+    assertEquals(emptyMap(), SimulatorJvm.httpProxyProperties(null, emptyList()))
+    val ca = File.createTempFile("proxy-ca", ".pem").apply { deleteOnExit() }
+    assertEquals(
+      ca.absolutePath,
+      SimulatorJvm.httpProxyProperties(null, listOf(ca))[SimulatorJvm.PROPERTY_PROXY_CA],
+    )
+    assertFailsWith<IllegalArgumentException> {
+      SimulatorJvm.httpProxyProperties("mockserver", emptyList())
+    }
+    assertFailsWith<IllegalArgumentException> {
+      SimulatorJvm.httpProxyProperties("mockserver:99999", emptyList())
+    }
+    assertFailsWith<IllegalArgumentException> {
+      SimulatorJvm.httpProxyProperties(null, listOf(File("/no/such/ca.pem")))
+    }
+  }
+
+  @Test
   fun `the converter runs from simulator-core, simulator-wear and dex2jar`() {
     val jars =
       listOf(
