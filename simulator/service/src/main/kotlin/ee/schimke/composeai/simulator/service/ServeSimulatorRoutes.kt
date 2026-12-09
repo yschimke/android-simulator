@@ -1615,7 +1615,33 @@ internal fun Route.installSimulatorRoutes(
     }
     val device =
       call.request.queryParameters["device"]?.let(SimulatorDevice::of) ?: session.devices.first()
-    if (device !in session.devices || session.stage != SimulatorStage.LIVE) {
+    // A viewer page's streams (`viewer=1`) ride on its control socket, which reports whether the
+    // page is shown and wakes the session. A stream on its own (a player holding only this socket)
+    // is a viewer itself, shown while it is open, and wakes the session as the control socket does:
+    // a paused one resumes at once, a hibernated one boots again, and the stream starts once live.
+    val standalone = call.request.queryParameters["viewer"] != "1"
+    if (device !in session.devices || session.stage.ended) {
+      close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "the session is ${session.stage.id}"))
+      return@webSocket
+    }
+    if (standalone) {
+      sessions.attach(session)
+      val live =
+        try {
+          withTimeoutOrNull(STANDALONE_WAKE_MILLIS) {
+            while (session.stage != SimulatorStage.LIVE && !session.stage.ended) delay(250)
+            session.stage == SimulatorStage.LIVE
+          } == true
+        } catch (e: CancellationException) {
+          sessions.detach(session, wasVisible = true)
+          throw e
+        }
+      if (!live) {
+        sessions.detach(session, wasVisible = true)
+        close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "the session is ${session.stage.id}"))
+        return@webSocket
+      }
+    } else if (session.stage != SimulatorStage.LIVE) {
       close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "the session is ${session.stage.id}"))
       return@webSocket
     }
@@ -1623,18 +1649,12 @@ internal fun Route.installSimulatorRoutes(
       session.remoteDisplays.computeIfAbsent(device) {
         SimulatorRemoteDisplay(SimulatorRemoteDisplay.imagePrefix(session, device))
       }
-    // A viewer page's streams (`viewer=1`) ride on its control socket, which reports whether the
-    // page
-    // is shown. A stream on its own (a player holding only this socket) is a viewer itself, shown
-    // while it is open.
-    val standalone = call.request.queryParameters["viewer"] != "1"
     val sender = display.connect()
     val sending = Mutex()
     suspend fun send(messages: List<RcStreamMessage.Downstream>) = sending.withLock {
       for (message in messages) outgoing.send(Frame.Binary(true, message.encode()))
     }
     val frames = Channel<Unit>(Channel.CONFLATED)
-    if (standalone) sessions.attach(session)
     try {
       send(display.locked { sender.start() })
       frames.trySend(Unit)
@@ -1884,6 +1904,9 @@ internal fun Route.installSimulatorRoutes(
     )
   }
 }
+
+/** How long a standalone RC stream waits for the session it woke to be live: a boot's worth. */
+private const val STANDALONE_WAKE_MILLIS = 5 * 60_000L
 
 /** The shortest wait between two looks at a device's frame for its RC stream. */
 private const val MIN_STREAM_POLL_MILLIS = 16L
