@@ -126,7 +126,7 @@ internal fun simulatorViewerBody(
       <section id="sim-devices" class="devices" aria-live="polite"></section>
       <div id="sim-fs-nav" class="fs-nav" role="toolbar" aria-label="Full screen" hidden><button type="button" data-k="back" title="Back" aria-label="Back">◁</button><button type="button" data-k="home" title="Home" aria-label="Home">○</button><button type="button" data-k="exit" title="Leave full screen" aria-label="Leave full screen">✕</button></div>
       <section id="sim-add" class="add-devices" aria-label="Add a device" hidden></section>
-      <div id="sim-statusbar" class="statusbar" hidden><span id="sim-status-device"></span><span id="sim-status-keys" class="muted"></span><span class="grow"></span><button type="button" class="link" id="sim-status-palette">Commands <kbd data-mod>K</kbd></button><button type="button" class="link" id="sim-status-help">Shortcuts <kbd>?</kbd></button><button type="button" class="link" id="sim-status-tools" hidden>Tools <kbd></kbd></button></div>
+      <div id="sim-statusbar" class="statusbar" hidden><span id="sim-status-device"></span><span id="sim-status-keys" class="muted"></span><span class="grow"></span><a class="link muted" id="sim-status-render" hidden></a><button type="button" class="link" id="sim-status-palette">Commands <kbd data-mod>K</kbd></button><button type="button" class="link" id="sim-status-help">Shortcuts <kbd>?</kbd></button><button type="button" class="link" id="sim-status-tools" hidden>Tools <kbd></kbd></button></div>
     </div>
     <aside id="sim-side" class="side" aria-label="Tools" hidden>
       <div class="tabs" role="tablist" aria-label="Tools">

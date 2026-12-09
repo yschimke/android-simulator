@@ -2471,8 +2471,33 @@
     if (s.w && s.h) parts.push(s.w + '×' + s.h + ' px');
     if (d.profile) { const p = profileOf(d.profile); if (p) parts.push(p.label); }
     $('sim-status-device').textContent = parts.join(' · ');
+    renderLink();
     $('sim-status-keys').textContent = (screens.size > 1 ? 'Typing goes to the ' + (NAMES[s.device] || s.device).toLowerCase() + ' · ' : 'Click to tap, type to type · ') + 'right-click for more';
   }
+  // A quiet way to try the screen drawn by rc-players' Wasm player (`?render=cmp`), and back. A
+  // link, not a switch: the reload wakes the same launch (`?launch=`). Shown only where the service
+  // has that player, and not in an embed, whose sessions do not outlive the page.
+  let renderLinkOk = false;
+  function renderLink() {
+    const a = $('sim-status-render');
+    if (cfg.embed) return;
+    if (!renderLinkOk) {
+      if (!cmpProbe) cmpProbe = fetch('/rc-player/cmp/index.html', { cache: 'no-store' }).then((r) => r.ok, () => false);
+      cmpProbe.then((ok) => { if (ok && !renderLinkOk) { renderLinkOk = true; renderLink(); } });
+      return;
+    }
+    // From the address as it is now: it gains `?launch=` once the session starts.
+    const to = new URLSearchParams(params);
+    const cmp = renderMode === 'cmp';
+    if (cmp) to.delete('render'); else to.set('render', 'cmp');
+    a.href = location.pathname + (to.toString() ? '?' + to : '') + location.hash;
+    a.textContent = cmp ? 'Pictures' : 'Wasm player';
+    a.title = cmp ? 'Show the device\'s own pictures again (the default)'
+      : 'Experimental: draw the screen with the Compose Multiplatform player, compiled to Wasm, from its RC stream';
+    a.hidden = false;
+  }
+  renderLink();
+  $('sim-status-render').addEventListener('click', renderLink);
   $('sim-status-palette').onclick = () => openPalette();
   $('sim-status-help').onclick = () => openKeys();
 
