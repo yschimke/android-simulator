@@ -122,6 +122,8 @@ class SimulatorMcp(
   private val apkTargets = ApkTargets(recentFile)
 
   private val simulators = ConcurrentHashMap<String, Simulator>()
+  /** Which interactive view of each simulator is live, when several show it. */
+  private val viewerLease = ViewerLease()
   private val exitedSimulators =
     object : LinkedHashMap<String, Simulator>(16, 0.75f, false) {
       override fun removeEldestEntry(eldest: Map.Entry<String, Simulator>): Boolean =
@@ -405,9 +407,9 @@ class SimulatorMcp(
           "`formFactor` is required, unless `adb` starts a device with nothing installed.",
       )
     }
-    if (adbDevice && project != null) {
+    if (adbDevice && args.boolean("live") == true) {
       return error(
-        "simulator_launch: `adb` runs its own device; drop `project` (or `adb`).",
+        "simulator_launch: `adb` installs the `project` build once; drop `live` (or `adb`).",
       )
     }
     val file = apk?.let { File(it).absoluteFile }
@@ -543,6 +545,7 @@ class SimulatorMcp(
         devices = if (hasPair && installs.isEmpty()) PAIRED else emptySet(),
         expectedReadies = expectedReadies,
         onExit = { exited ->
+          viewerLease.forget(id)
           if (simulators.remove(id, exited)) {
             synchronized(exitedSimulators) { exitedSimulators[id] = exited }
             syncBridge()
@@ -564,17 +567,18 @@ class SimulatorMcp(
         withContext(Dispatchers.IO) { simulator.close() }
         return notStarted(simulator, "$e")
       }
-    // With adb and an APK the device boots first and installs it after, as `adb install` would:
-    // the launch answers once it is installed (or failed to be).
+    // With adb and an APK (given, or built from `project`) the device boots first and installs it
+    // after, as `adb install` would: the launch answers once it is installed (or failed to be).
+    val installing = file?.name ?: project?.let { "the ${it.name} build" }
     val installed =
-      if (adbDevice && file != null) {
+      if (adbDevice && installing != null) {
         try {
           withTimeout(readyTimeoutMs) { simulator.install.await() }
         } catch (e: TimeoutCancellationException) {
           withContext(Dispatchers.IO) { simulator.close() }
           return notStarted(
             simulator,
-            "${file.name} not installed within ${readyTimeoutMs / 1000}s",
+            "$installing not installed within ${readyTimeoutMs / 1000}s",
           )
         } catch (e: CancellationException) {
           withContext(NonCancellable + Dispatchers.IO) { simulator.close() }
@@ -590,7 +594,7 @@ class SimulatorMcp(
     }
     if (installed?.string("event") == "installFailed") {
       withContext(Dispatchers.IO) { simulator.close() }
-      return notStarted(simulator, "installing ${file?.name} failed: ${installed.string("error")}")
+      return notStarted(simulator, "installing $installing failed: ${installed.string("error")}")
     }
     simulator.touch()
     simulators[id] = simulator
@@ -838,6 +842,12 @@ class SimulatorMcp(
   private fun screenshot(args: JsonObject): CallToolResult {
     val simulator = simulator(args) ?: return noSimulator()
     val device = args.string("device")
+    // An interactive view's own poll: which view is live goes back in `_meta` (ViewerLease).
+    val activeViewer =
+      args
+        .string("viewer")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { viewerLease.touch(simulator.id, it, claim = args.boolean("claim") == true) }
     val payload = buildJsonObject {
       put("cmd", "screenshot")
       args.string("path")?.let { put("path", it) }
@@ -868,6 +878,7 @@ class SimulatorMcp(
               running = true,
               device = device,
               pngBase64 = png,
+              activeViewer = activeViewer,
             ),
         )
       }
@@ -1620,9 +1631,11 @@ class SimulatorMcp(
     pngBase64: String? = null,
     screenshots: Map<String, String> = emptyMap(),
     mark: JsonObject? = null,
+    activeViewer: String? = null,
   ): JsonObject = buildJsonObject {
     putJsonObject(RESULT_META_KEY) {
       put("simulator", simulator.id)
+      activeViewer?.let { put("activeViewer", it) }
       put("apk", simulator.apk)
       put("action", action)
       put("running", running)
@@ -1792,7 +1805,7 @@ class SimulatorMcp(
             "watchface":{"type":"string","description":"Wear: initial watch face to activate on launch — an APK path, a package name, or a WatchFaceService component (pkg/.Cls). Implies launcher on Wear."},
             "dwfRuntime":{"type":"string","description":"Wear Declarative Watch Face runtime APK path, or 'auto' to use a cached/pulled DeclarativeWatchFaceRuntime.apk and fall back to built-in WFF compilation."},
             "themeFromWatchface":{"type":"boolean","description":"Wear: apply active watch face palette colors to Android dynamic Material 3 system colors (system_accent1..3, system_neutral1..2, system_primary_dark, etc.). Default true on Wear."},
-            "adb":{"type":"boolean","description":"Serve the simulator to adb and Android Studio as an emulator (emulator-5554 and up): `apk` becomes optional (the device boots to its home screen or watch face), an `apk` given is installed rather than started, and simulator_adb runs adb commands against it. The result's `device` holds its serial and ports. Not with project or pair."},
+            "adb":{"type":"boolean","description":"Serve the simulator to adb and Android Studio as an emulator (emulator-5554 and up): `apk` becomes optional (the device boots to its home screen or watch face), an `apk` given is installed rather than started, and simulator_adb runs adb commands against it. With `project`, the module is built once and installed (no reload or live). The result's `device` holds its serial and ports. Not with pair."},
             "formFactor":{"type":"string","enum":["phone","wear","tv","glimmer","xr","quest","car"],"description":"The device's form factor; detected from the APK when there is one. With no apk, wear boots a watch and tv boots an Android TV."},
             "playServices":{"type":"string","enum":["installed","none","outdated","disabled","invalid"],"description":"Google Play services as the app's availability checks see it: installed (default, SUCCESS), or none / outdated / disabled / invalid to test the app's error paths. simulator_command playServices {state} changes it while the app runs."},
             "wearCompanion":{"type":"string","enum":["none","pixel","samsung"],"description":"The phone's Wear OS companion app, without which a phone has no Wearable Data Layer: none (default for a phone launched alone: every Wearable call fails with API_NOT_CONNECTED, checkApiAvailability reports API_UNAVAILABLE), pixel (Pixel Watch app; default with pair or dataLayer agent) or samsung (Galaxy Wearable). Its package is installed and is what getCompanionPackageForNode names. A watch always has the Data Layer."},
@@ -2069,7 +2082,9 @@ class SimulatorMcp(
             "device":{"type":"string","description":"With a paired or multi-app launch: which device's display (default phone/primary)."},
             "display":{"type":["integer","string"],"description":"Target display id, or 'all' to write one per display."},
             "square":{"type":"boolean","description":"On a round Wear display, keep the square corners instead of cropping to the circle."},
-            "app":{"type":"boolean","description":"On split screen, capture only this app's half."}
+            "app":{"type":"boolean","description":"On split screen, capture only this app's half."},
+            "viewer":{"type":"string","description":"The interactive view's own id, for which of several views is live. Leave out."},
+            "claim":{"type":"boolean","description":"With viewer: make this view the live one. Leave out."}
           }}
           """,
         ),

@@ -502,8 +502,12 @@ class AndroidSimulatorCommand(
             )
             .withPathsOf(command, System.getenv()),
         )
-    if (adb && args.flagValue("--project") != null) {
-      fail("--project reloads a supervised simulator; --adb runs its own device: drop one")
+    // With --adb, --project builds the app once and installs it on the device, as Android Studio's
+    // Run does; there is no supervised simulator to reload, so --live has nothing to drive.
+    if (adb && "--live" in args) {
+      fail(
+        "--live reloads a supervised simulator; --adb installs the --project build once: drop --live",
+      )
     }
     val pairModule = args.flagValue("--pair-module")
     if (pairModule != null) {
@@ -521,7 +525,10 @@ class AndroidSimulatorCommand(
     val liveWatch = "--live" in args
     // A warm JVM waiting for the next restart: worth its memory when restarts are the loop.
     val standby =
-      scenarioFile == null && "--no-standby" !in args && ("--standby" in args || live != null)
+      !adb &&
+        scenarioFile == null &&
+        "--no-standby" !in args &&
+        ("--standby" in args || live != null)
     if (liveWatch && live == null) fail("--live needs --project <dir>: the build to reload from")
     if ("--standby" in args && adb) {
       fail("--standby keeps a simulator for `restart`; --adb has none, drop it")
@@ -1453,9 +1460,13 @@ class AndroidSimulatorCommand(
       }
     val extraJars =
       args.flagValuesAll("--jar").map { File(it).absoluteFile } + listOfNotNull(instrumentClasses)
-    val robolectricProperties = offline.ifEmpty {
-      provisionAndroidAll(robolectricJars, options.sdk)
-    }
+    val robolectricProperties =
+      offline.ifEmpty { provisionAndroidAll(robolectricJars, options.sdk) } +
+        try {
+          RobolectricRepository.properties()
+        } catch (e: IllegalArgumentException) {
+          fail(e.message ?: "bad ${RobolectricRepository.ENV}")
+        }
     // Per APK, since --adb installs and --pair launch APKs other than the first. Memoised by path,
     // size and modification time: a restart of the same APK does not re-read it, while a rebuild
     // or update written over the same path (live reload, `update`) does.
@@ -3283,8 +3294,9 @@ class AndroidSimulatorCommand(
     val workDir = java.nio.file.Files.createTempDirectory("compose-preview-live").toFile()
     Runtime.getRuntime().addShutdownHook(Thread { workDir.deleteRecursively() })
     lateinit var live: LiveReload
+    // The warm compiler serves `reload`, which an --adb device (built once) never sends.
     val warm =
-      if ("--no-warm-compile" in args) null
+      if ("--no-warm-compile" in args || "--adb" in args) null
       else
         WarmCompiler(
           projectDir = project,
@@ -4044,7 +4056,8 @@ class AndroidSimulatorCommand(
       Options:
         --control stdio       JSON-lines control channel on stdin/stdout.
         --adb                 Serve the device to adb and Android Studio (see above); an
-                              APK given too is installed, not started.
+                              APK given too is installed, not started, as is the
+                              --project build (built once; no --live).
         --grpc-port <n>       With --adb, the emulator gRPC port (default 8554 + the
                               console port's offset from 5554).
         --desktop             The app as a desktop app (see above).

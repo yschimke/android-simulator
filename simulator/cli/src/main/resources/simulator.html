@@ -118,6 +118,14 @@
     justify-content: center; width: 100%;
   }
   .screens[hidden] { display: none; }
+  /* Another view of this simulator is live (the side pane, a newer card): this one pauses. */
+  .elsewhere {
+    position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 8px; padding: 12px; text-align: center;
+    background: color-mix(in srgb, var(--bg) 78%, transparent); color: var(--fg-2);
+  }
+  .elsewhere[hidden] { display: none; }
+  .elsewhere-title { font-weight: 650; color: var(--fg); }
   .device-card {
     display: flex; flex-direction: column; align-items: center; gap: 6px;
     max-width: 100%;
@@ -251,6 +259,11 @@
 <div class="app">
   <div class="stage" id="stage" tabindex="0" aria-label="Simulator screen: click to tap, drag to swipe, type to send keys">
     <div class="screens" id="screens" hidden></div>
+    <div class="elsewhere" id="elsewhere" hidden>
+      <div class="elsewhere-title">Live in another view</div>
+      <div>This simulator is showing in the side pane or a newer card.</div>
+      <button type="button" id="btn-show-here">Show here</button>
+    </div>
     <div class="empty" id="empty">
       <div class="empty-title" id="empty-title">No app running</div>
       <div class="targets" id="targets" hidden></div>
@@ -318,6 +331,11 @@
   const DRAG_THRESHOLD_PX = 12;
   const LONG_PRESS_MS = 550;
   const LIVE_POLL_MS = 1000;
+  /** While another view is live: how often this one looks again, to take over when it closes. */
+  const ELSEWHERE_POLL_MS = 2500;
+  /** This view's id, so the server can say which of several views of a simulator is live. */
+  const VIEWER_ID =
+    (globalThis.crypto?.randomUUID?.() || `v-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const DISCOVERY_POLL_MS = 2500;
   const MAX_EVENT_LINES = 40;
   const LOGCAT_POLL_MS = 1000;
@@ -406,6 +424,11 @@
   let lastContextSummary = '';
   let dragStart = null;
   let userPausedLive = false;
+  /** Another view of this simulator is live; this one shows its last frame, paused. */
+  let elsewhere = false;
+  /** The next screenshot claims the simulator: the newest view to open is the live one. */
+  let claimNext = true;
+  let lastElsewherePoll = 0;
   /** The host's display modes (`ui/initialize`'s hostContext), and the one the App is shown in. */
   let displayModes = [];
   let actionTimer = null;
@@ -928,6 +951,9 @@
     }
     clearNotice();
     const meta = result._meta?.[RESULT_META];
+    if (fromSelf && typeof meta?.activeViewer === 'string') {
+      setElsewhere(meta.activeViewer !== VIEWER_ID);
+    }
     const mark = !fromSelf && meta?.mark && typeof meta.mark === 'object' ? meta.mark : null;
     const structured = result.structuredContent || {};
 
@@ -1061,6 +1087,8 @@
     if (name === 'simulator_screenshot') {
       const qs = new URLSearchParams();
       if (args.device) qs.set('device', args.device);
+      if (args.viewer) qs.set('viewer', args.viewer);
+      if (args.claim) qs.set('claim', 'true');
       url = `${apiBase}/${encodedId}/screenshot${qs.toString() ? `?${qs}` : ''}`;
       options.method = 'GET';
     } else if (name === 'simulator_logs') {
@@ -1159,7 +1187,7 @@
     const targets = isPaired() ? [...state.devices] : [state.device || null];
     for (const dev of targets) {
       if (epoch !== selectionEpoch || cmdEpoch !== commandEpoch) return;
-      const res = await callTool('simulator_screenshot', simArgs({}, dev));
+      const res = await callTool('simulator_screenshot', simArgs(viewerArgs(), dev));
       if (epoch !== selectionEpoch || cmdEpoch !== commandEpoch) return;
       if (res && !res.isError) state.running = true;
       onToolResult(res, { fromSelf: true, deviceOverride: dev });
@@ -1208,7 +1236,8 @@
   }
 
   async function sendCommand(cmd, extra = {}, label = cmd, targetDevice = undefined) {
-    if (!state.running || busy) return;
+    // Paused while another view is live: input goes to that one ("Show here" takes it back).
+    if (!state.running || busy || elsewhere) return;
     if (targetDevice && isPaired()) {
       selectActiveDevice(targetDevice);
     }
@@ -1271,10 +1300,36 @@
     }
   }
 
+  function viewerArgs() {
+    const args = { viewer: VIEWER_ID };
+    if (claimNext) {
+      args.claim = true;
+      claimNext = false;
+    }
+    return args;
+  }
+
+  function setElsewhere(on) {
+    if (elsewhere === on) return;
+    elsewhere = on;
+    $('elsewhere').hidden = !on;
+    setStatus(on ? 'Paused: live in another view' : '');
+  }
+
+  $('btn-show-here').addEventListener('click', event => {
+    event.stopPropagation();
+    claimNext = true;
+    void refreshScreenshot({ quiet: false });
+  });
+
   function startLive() {
     if (liveTimer) return;
     liveTimer = setInterval(() => {
       if (document.visibilityState === 'hidden') return;
+      if (elsewhere) {
+        if (Date.now() - lastElsewherePoll < ELSEWHERE_POLL_MS) return;
+        lastElsewherePoll = Date.now();
+      }
       if (state.running && !busy && !screenshotInFlight) void refreshScreenshot({ quiet: true });
     }, LIVE_POLL_MS);
   }
