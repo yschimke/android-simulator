@@ -13,7 +13,7 @@
 //
 //   node viewer_frontends.js --base http://127.0.0.1:8091 --token <admin token> \
 //       --tap-app <app id> [--motion-app <app id>] [--runs 5] [--frontends picture,rc-stream,…] \
-//       [--out build/viewer-frontends]
+//       [--out build/viewer-frontends] [--evidence 1]
 //
 // Each app's session starts once; every run of every frontend then opens the viewer on it afresh,
 // the browser's cache cleared, and measures:
@@ -260,30 +260,7 @@ async function runOnce(context, a, app, launch, frontend, kind, run) {
     out.counters = await drawn(page, frontend);
     if (run === 1) {
       await settle(page, frontend, 1500, 20_000);
-      // The screen as drawn, inside its border, then the device's own screenshot at once: the
-      // two show the same state of the app, whatever earlier runs did to it (an animation may
-      // still move a little between them).
-      out.screenshot = path.join(a.out, `${app}-${frontend}.png`);
-      out.reference = path.join(a.out, `${app}-${frontend}-device.png`);
-      const inner = await page.locator('.device .screen').first().evaluate((e) => {
-        const r = e.getBoundingClientRect(), c = getComputedStyle(e);
-        const l = parseFloat(c.borderLeftWidth), t = parseFloat(c.borderTopWidth);
-        return { x: r.x + l, y: r.y + t, width: e.clientWidth, height: e.clientHeight };
-      });
-      await page.screenshot({ path: out.screenshot, clip: inner });
-      // This run's own session: the context holds every app's.
-      const png = await page.evaluate(async (id) => {
-        const l = JSON.parse(localStorage.getItem('sim-launch:' + id) || 'null');
-        if (!l) return null;
-        const r = await fetch(l.statusPath + '/screenshot', { headers: { 'X-Simulator-Session-Secret': l.secret } });
-        if (!r.ok) return null;
-        const b = new Uint8Array(await r.arrayBuffer());
-        let s = '';
-        for (let j = 0; j < b.length; j += 0x8000) s += String.fromCharCode.apply(null, b.subarray(j, j + 0x8000));
-        return btoa(s);
-      }, launch);
-      if (png) fs.writeFileSync(out.reference, Buffer.from(png, 'base64'));
-      else delete out.reference;
+      Object.assign(out, await capture(page, a, app, launch, frontend));
     }
   } catch (e) {
     out.error = String((e && e.message) || e);
@@ -291,6 +268,68 @@ async function runOnce(context, a, app, launch, frontend, kind, run) {
     await page.close();
   }
   return out;
+}
+
+// The screen as drawn, inside its border, then the device's own screenshot at once: the two show
+// the same state of the app, whatever earlier runs did to it (an animation may still move a little
+// between them).
+async function capture(page, a, app, launch, frontend) {
+  const out = {};
+  out.screenshot = path.join(a.out, `${app}-${frontend}.png`);
+  out.reference = path.join(a.out, `${app}-${frontend}-device.png`);
+  const inner = await page.locator('.device .screen').first().evaluate((e) => {
+    const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+    const l = parseFloat(c.borderLeftWidth), t = parseFloat(c.borderTopWidth);
+    return { x: r.x + l, y: r.y + t, width: e.clientWidth, height: e.clientHeight };
+  });
+  await page.screenshot({ path: out.screenshot, clip: inner });
+  // This run's own session: the context holds every app's.
+  const png = await page.evaluate(async (id) => {
+    const l = JSON.parse(localStorage.getItem('sim-launch:' + id) || 'null');
+    if (!l) return null;
+    const r = await fetch(l.statusPath + '/screenshot', { headers: { 'X-Simulator-Session-Secret': l.secret } });
+    if (!r.ok) return null;
+    const b = new Uint8Array(await r.arrayBuffer());
+    let s = '';
+    for (let j = 0; j < b.length; j += 0x8000) s += String.fromCharCode.apply(null, b.subarray(j, j + 0x8000));
+    return btoa(s);
+  }, launch);
+  if (png) fs.writeFileSync(out.reference, Buffer.from(png, 'base64'));
+  else delete out.reference;
+  return out;
+}
+
+// `--evidence 1`: the fidelity captures alone, at deviceScaleFactor 2 as the repository's visual
+// evidence is taken; the timings are measured at 1 (a HiDPI page draws more pixels, which would
+// weigh on the frontends that draw in the page and not on the pictures).
+async function evidence(a) {
+  const browser = await chromium.launch();
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    deviceScaleFactor: 2,
+    extraHTTPHeaders: { 'X-Simulator-Admin-Token': a.token },
+  });
+  const rows = [];
+  for (const app of [a.tapApp, a.motionApp].filter(Boolean)) {
+    const launch = await startSession(context, a.base, app);
+    for (const frontend of a.frontends) {
+      const { page } = await openViewer(context, a.base, app, launch, frontend);
+      try {
+        if (!(await waitDrawn(page, frontend, 0, 120_000))) throw new Error('nothing drawn in 2 minutes');
+        await settle(page, frontend, 1500, 20_000);
+        const shot = await capture(page, a, app, launch, frontend);
+        const diff = shot.reference ? (100 * (await pixelDiff(browser, shot.reference, shot.screenshot))).toFixed(1) + '%' : '–';
+        rows.push([app, frontend, diff]);
+      } catch (e) {
+        rows.push([app, frontend, 'error: ' + ((e && e.message) || e)]);
+      } finally {
+        await page.close();
+      }
+      console.error(rows[rows.length - 1].join(' '));
+    }
+  }
+  console.log(table('fidelity at deviceScaleFactor 2', ['app', 'frontend', "pixels differing from the device's screenshot"], rows));
+  await browser.close();
 }
 
 // The share of [image]'s pixels that differ from [reference]'s by more than a little, per channel.
@@ -326,6 +365,7 @@ const kb = (x) => (x == null ? '–' : (x / 1024).toFixed(1));
 async function main() {
   const a = args();
   fs.mkdirSync(a.out, { recursive: true });
+  if (a.evidence) return evidence(a);
   const browser = await chromium.launch();
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 },

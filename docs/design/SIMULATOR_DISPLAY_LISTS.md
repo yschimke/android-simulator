@@ -369,19 +369,31 @@ same run's device screenshot, the screen cropped inside its border):
 | desktop | rc-stream | 8.0 | 3.3% |
 | desktop | cmp | 30.1 | 7.4% |
 
+The screens below come from a separate `--evidence 1` run, after the CMP fixes described here.
+It takes each frontend's screen at `deviceScaleFactor: 2`, the scale this repository takes visual
+evidence at. The timings above are measured at 1, because a HiDPI page draws four times the pixels,
+and that cost falls on the frontends that draw in the page and not on the pictures. At 2, the
+pixels that differ from the device's screenshot are:
+
+| app | picture | rc-fetch | rc-stream | cmp |
+|---|---:|---:|---:|---:|
+| demo | 1.0% | 1.4% | 1.4% | 4.9% |
+| desktop | 4.1% | 4.8% | 4.9% | 6.8% |
+
 ![demo: device screenshot, pictures, rc-stream, cmp](evidence/viewer-frontends/demo.png)
 
 ![desktop: device screenshot, pictures, rc-stream, cmp](evidence/viewer-frontends/desktop.png)
 
-(Each column is its own run, so the counter and the list's scroll differ; the percentages compare
-each run with its own screenshot.) The RC drawings miss the button's tint and draw the title a
-weight lighter; the TypeScript player also leaves the spinner unrotated. The CMP player letterboxes the
-screen in white where the frame's aspect differs from the display's. In these runs it also dropped
-the demo button's background: the background is a URL image written as a path on the service
-(`/simulator/api/…/displayList/…png`), and the player's Coil loader read a URL without a scheme as a
-file path, so it never asked for it. rc-players#1126 resolves such URLs against the stream's
-address. The CMP page's CSP allows `worker-src blob:` for the worker that decodes them. With both,
-the button draws as the TypeScript player draws it. Its fidelity figures above predate the fix.
+(Each column is its own capture, so the spinner's angle differs.) The RC drawings draw the title
+a weight lighter than the device. The CMP player letterboxes the screen in white where the frame's
+aspect differs from the display's, part of its extra difference.
+
+In the timed runs (the table above) the CMP player also dropped the demo button's background. That
+background is a URL image written as a path on the service (`/simulator/api/…/displayList/…png`).
+The player's Coil loader read a URL without a scheme as a file path, so it never requested it.
+rc-players#1126 resolves such URLs against the stream's address, and the CMP page's CSP allows
+`worker-src blob:` for the worker that decodes them. With both, the button draws as on the device,
+as above.
 
 What it says:
 - **The CMP Wasm player is not the better screen frontend today.** It loses on every measure but
