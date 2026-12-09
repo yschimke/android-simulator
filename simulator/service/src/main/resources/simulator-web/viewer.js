@@ -613,6 +613,9 @@
 
   function ackFrame(seq) { if (seq != null) send({ type: 'frameAck', seq }); }
 
+  // What the screens drew, for a page that measures it (.github/benchmarks/viewer_frontends.js):
+  // `painted` counts the frames drawn to a screen, `paintedAt` is the latest's performance.now().
+  const frameStats = (window.simFrameStats = { painted: 0, paintedAt: 0 });
   function paintFrame(s, source, w, h, seq) {
     if (seq != null && seq < (s.drawnSeq || 0)) return;
     if (seq != null) s.drawnSeq = seq;
@@ -623,6 +626,7 @@
       }
       s.ctx.globalCompositeOperation = 'copy';
       s.ctx.drawImage(source, 0, 0);
+      frameStats.painted++; frameStats.paintedAt = performance.now();
     }
     const nw = w || source.width, nh = h || source.height;
     if (nw && nh && (s.w !== nw || s.h !== nh)) { s.w = nw; s.h = nh; size(s); }
@@ -634,7 +638,8 @@
   // screen changed; the screen comes as a stream of changesets (below). The
   // documents' images are URLs, which the player does not fetch yet (rc-players 4.5.2 reads every
   // bitmap as inline bytes): its paint context is taught to, keeping each image the page has seen.
-  const renderRc = new URLSearchParams(location.search).get('render') === 'rc';
+  const renderMode = new URLSearchParams(location.search).get('render');
+  const renderRc = renderMode === 'rc' || renderMode === 'cmp';
   const rcImages = new Map();
   function rcTeach(player) {
     const proto = Object.getPrototypeOf(player.paintContext);
@@ -667,7 +672,7 @@
   // page has acked what it shows, skipping the screens it missed. Where the stream cannot open
   // (no Wasm, no socket), each frame fetches a whole document (`displayList.rc`) instead.
   // `window.rcStreamStats` counts what came, for a test or a curious reader.
-  const rcStreamStats = (window.rcStreamStats = { documents: 0, changesets: 0, bytes: 0, shown: 0, errors: 0, fetched: 0 });
+  const rcStreamStats = (window.rcStreamStats = { documents: 0, changesets: 0, bytes: 0, shown: 0, shownAt: 0, errors: 0, fetched: 0 });
   let rcReceiver = null;
   function loadRcReceiver() {
     if (!rcReceiver) rcReceiver = import('/rc-player/edit-stream/rcEdits.mjs');
@@ -680,6 +685,7 @@
     const rc = s.rc || (s.rc = { busy: false, again: false, seq: 0, w: 0, h: 0, chain: Promise.resolve() });
     if (seq != null && seq > rc.seq) rc.seq = seq;
     if (w && h) { rc.w = w; rc.h = h; }
+    if (renderMode === 'cmp' && rc.cmp !== null) { cmpFrame(s, rc, device); return; }
     if (rc.stream === undefined) { rcOpen(s, rc, device); return; }
     if (rc.stream === 'opening') return;
     if (rc.stream) {
@@ -731,7 +737,7 @@
         }
         flush();
         await rcShow(s, rc, version.buffer.slice(version.byteOffset, version.byteOffset + version.byteLength), rc.seq);
-        rcStreamStats.shown++;
+        rcStreamStats.shown++; rcStreamStats.shownAt = performance.now();
         edits.rcStreamShown(key);
         flush();
       }).catch((err) => { rcStreamStats.errors++; log('render=rc: ' + (err && err.message || err)); });
@@ -743,12 +749,48 @@
       rc.stream = opened && session ? undefined : null;
     };
   }
+  // Experimental (`?render=cmp`): the screen's RC stream played by rc-players' Compose
+  // Multiplatform player, a Wasm app the service serves from this origin (`/rc-player/cmp/`),
+  // framed over the screen. The player opens the stream itself and the service pushes each new
+  // screen to it, so a frame here only makes the frame: input stays on this page (the frame takes
+  // no pointer), and the picture beneath it stays hidden. Where the service has no CMP player,
+  // `?render=rc` instead. `window.rcPlayerStream` in the frame counts what came.
+  let cmpProbe = null;
+  function cmpFrame(s, rc, device) {
+    if (rc.cmp) return;
+    if (rc.cmp === 'checking') return;
+    rc.cmp = 'checking';
+    if (!cmpProbe) cmpProbe = fetch('/rc-player/cmp/index.html', { cache: 'no-store' }).then((r) => r.ok, () => false);
+    cmpProbe.then((ok) => {
+      if (!ok) {
+        log('render=cmp: the service has no CMP player; playing as render=rc');
+        rc.cmp = null;
+        rcFrame(s, device);
+        return;
+      }
+      const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const stream = scheme + '//' + location.host + session.statusPath + '/displayList.rcstream?device=' +
+        encodeURIComponent(device) + '&secret=' + encodeURIComponent(session.secret);
+      const frame = document.createElement('iframe');
+      frame.className = 'cmp';
+      frame.title = (NAMES[device] || device) + ' screen';
+      frame.setAttribute('tabindex', '-1');
+      frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;background:transparent';
+      frame.onload = () => { s.wait.hidden = true; };
+      frame.src = '/rc-player/cmp/index.html?stream=' + encodeURIComponent(stream);
+      if (s.canvas) s.canvas.style.visibility = 'hidden';
+      if (s.img) s.img.style.visibility = 'hidden';
+      s.screen.appendChild(frame);
+      rc.cmp = frame;
+    });
+  }
   async function rcFetch(s, rc, device) {
     const r = await fetch(session.statusPath + '/displayList.rc?device=' + encodeURIComponent(device), {
       headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     rcStreamStats.fetched++;
     await rcShow(s, rc, await r.arrayBuffer(), rc.seq);
+    rcStreamStats.shownAt = performance.now();
   }
   async function rcShow(s, rc, bytes, seq) {
     const RC = await loadRcPlayer();

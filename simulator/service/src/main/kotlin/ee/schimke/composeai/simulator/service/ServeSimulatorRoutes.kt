@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -1600,10 +1601,12 @@ internal fun Route.installSimulatorRoutes(
 
   // Experimental: the device's screen as an RC stream (SimulatorRemoteDisplay), for the viewer's
   // `?render=rc`: the first document whole, each after it as a changeset from the one the page
-  // holds. Binary frames are the stream's messages, both ways; the page's text "frame" says the
-  // device drew a new frame (from the session socket's frame signal), so the service renders the
-  // screen and sends what the page lacks. A page that has not acked what it holds is sent nothing
-  // more until it does, and then the newest screen, skipping those it missed.
+  // holds. Binary frames are the stream's messages, both ways. The service watches the device's
+  // frames itself, as the session socket does (one screenshot serves both), and on each new one
+  // renders the screen and sends what the page lacks; a player that holds the socket alone (the
+  // CMP player, `?render=cmp`) needs nothing more. A text "frame" from the page asks for the same
+  // at once. A page that has not acked what it holds is sent nothing more until it does, and then
+  // the newest screen, skipping those it missed.
   webSocket("$SIMULATOR_API/sessions/{sessionId}/displayList.rcstream") {
     val session = call.session()
     if (session == null) {
@@ -1640,6 +1643,25 @@ internal fun Route.installSimulatorRoutes(
           send(messages)
         }
       }
+      val watcher = launch {
+        var seen: Long? = null
+        while (true) {
+          val seq =
+            if (session.stage == SimulatorStage.LIVE) {
+              withContext(Dispatchers.IO) {
+                runCatching { sessions.frame(session, device)?.seq }.getOrNull()
+              }
+            } else {
+              null
+            }
+          if (seq != null && seq != seen) {
+            seen = seq
+            frames.trySend(Unit)
+          }
+          if (session.stage.ended) break
+          delay(sessions.frameIntervalFor(session).coerceAtLeast(MIN_STREAM_POLL_MILLIS))
+        }
+      }
       for (frame in incoming) {
         when (frame) {
           is Frame.Binary -> {
@@ -1651,6 +1673,7 @@ internal fun Route.installSimulatorRoutes(
           else -> Unit
         }
       }
+      watcher.cancel()
       renderer.cancel()
     } finally {
       frames.close()
@@ -1704,6 +1727,42 @@ internal fun Route.installSimulatorRoutes(
       if (name.endsWith(".wasm")) ContentType("application", "wasm")
       else ContentType.Application.JavaScript
     call.respondBytes(bytes, type)
+  }
+
+  // rc-players' Compose Multiplatform player built for the browser (`?render=cmp`), when the build
+  // staged one: the viewer frames its page with `?stream=` naming the screen's RC stream, which it
+  // opens itself. Only the files the staging listed; read from the jar on each request rather than
+  // held, as the whole player is about 30 MB, most of it fonts.
+  val rcCmpFiles =
+    ServeSimulator::class
+      .java
+      .getResourceAsStream("/rc-player/cmp/files.txt")
+      ?.use { it.readBytes().decodeToString() }
+      ?.lines()
+      ?.filter { it.isNotBlank() }
+      ?.toSet()
+      .orEmpty()
+  get("/rc-player/cmp/{path...}") {
+    val name = call.parameters.getAll("path").orEmpty().joinToString("/")
+    if (name !in rcCmpFiles) {
+      return@get call.respondText("not found", status = HttpStatusCode.NotFound)
+    }
+    val bytes =
+      withContext(Dispatchers.IO) {
+        ServeSimulator::class.java.getResourceAsStream("/rc-player/cmp/$name")?.use {
+          it.readBytes()
+        }
+      } ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound)
+    if (name == "index.html") {
+      call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
+      // A player and nothing else: what it plays comes from the stream its URL names, whose
+      // secret the framing page holds. Framed by the viewer, and by the embed page in turn, so any
+      // ancestor may frame it (this policy's frame-ancestors overrides the edge's X-Frame-Options).
+      call.response.headers.append("Content-Security-Policy", rcCmpPolicy)
+    } else {
+      call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
+    }
+    call.respondBytes(bytes, rcCmpContentType(name))
   }
 
   // The apps this visitor could start, linked to their pages; signed out, a way to sign in.
@@ -1814,6 +1873,39 @@ internal fun Route.installSimulatorRoutes(
   }
 }
 
+/** The shortest wait between two looks at a device's frame for its RC stream. */
+private const val MIN_STREAM_POLL_MILLIS = 16L
+
+/** The CMP player page's CSP: its import map is inline, the player is Wasm. */
+internal val rcCmpPolicy: String =
+  listOf(
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob:",
+      "connect-src 'self'",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors *",
+    )
+    .joinToString("; ")
+
+internal fun rcCmpContentType(name: String): ContentType =
+  when (name.substringAfterLast('.')) {
+    "html" -> ContentType.Text.Html
+    "js",
+    "mjs" -> ContentType.Application.JavaScript
+    "wasm" -> ContentType("application", "wasm")
+    "json" -> ContentType.Application.Json
+    "ttf" -> ContentType("font", "ttf")
+    "otf" -> ContentType("font", "otf")
+    "woff2" -> ContentType("font", "woff2")
+    "txt",
+    "md" -> ContentType.Text.Plain
+    else -> ContentType.Application.OctetStream
+  }
+
 /** The embed page's whole CSP: this origin's script and socket, framed only by [origins]. */
 internal fun embedPolicy(origins: List<String>): String =
   listOf(
@@ -1823,7 +1915,8 @@ internal fun embedPolicy(origins: List<String>): String =
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "connect-src 'self'",
-      "frame-src 'none'",
+      // 'self': `?render=cmp` frames the CMP player from this origin.
+      "frame-src 'self'",
       "object-src 'none'",
       "base-uri 'none'",
       "form-action 'none'",

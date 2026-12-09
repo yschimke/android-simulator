@@ -30,6 +30,19 @@ dependencyResolutionManagement {
       forRepository { maven("https://repo.gradle.org/gradle/libs-releases") }
       filter { includeModule("org.gradle", "gradle-tooling-api") }
     }
+    // rc-players' Compose Multiplatform browser player is not on Maven Central: each release
+    // attaches it as `rc-player-wasm-<version>.zip`, read here through an ivy layout over the
+    // release downloads.
+    exclusiveContent {
+      forRepository {
+        ivy("https://github.com/yschimke/rc-players/releases/download") {
+          name = "rcPlayersReleases"
+          patternLayout { artifact("v[revision]/[module]-[revision].[ext]") }
+          metadataSources { artifact() }
+        }
+      }
+      filter { includeModule("ee.schimke.composeai", "rc-player-wasm") }
+    }
     // A snapshot of compose-preview-daemon's extractors (`lib-extractors/`), published from its
     // checkout with `publishToMavenLocal`, for trying one before it is released.
     // Likewise a snapshot of rc-players (`publishPlayersToMavenLocal`), while the catalog names one.

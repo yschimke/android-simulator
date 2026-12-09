@@ -71,7 +71,24 @@ val rcStreamJs =
     isTransitive = false
   }
 
+// rc-players' Compose Multiplatform player built for the browser (`rcPlayer.mjs`, `rcPlayer.wasm`,
+// skiko and its fonts), for the viewer's `?render=cmp`: served as `/rc-player/cmp/…`. A release
+// zip from rc-players' GitHub Releases (see settings.gradle.kts); a snapshot has none, so a build on
+// one stages a local `wasmPlayerDist` (a directory or a zip) named by `-PrcPlayerWasmDist=`, or
+// stages nothing and the viewer plays `?render=cmp` as `?render=rc`.
+val rcPlayerWasm =
+  configurations.create("rcPlayerWasm") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+  }
+val rcPlayersVersion = libs.versions.rc.players.get()
+val rcPlayerWasmLocal = providers.gradleProperty("rcPlayerWasmDist")
+
 dependencies {
+  if (!rcPlayersVersion.endsWith("-SNAPSHOT") && !rcPlayerWasmLocal.isPresent) {
+    rcPlayerWasm("ee.schimke.composeai:rc-player-wasm:$rcPlayersVersion@zip")
+  }
   rcPlayerJs(
     variantOf(libs.rc.player.js.dist) {
       classifier("dist")
@@ -147,9 +164,54 @@ val stageRcStreamReceiver =
     output.set(layout.buildDirectory.dir("generated/rc-stream-receiver"))
   }
 
+/**
+ * Unpacks the CMP browser player as `rc-player/cmp/…`, page resources, and lists its files in
+ * `rc-player/cmp/files.txt` for the route that serves them. Empty when there is no player to stage.
+ */
+@CacheableTask
+abstract class StageRcPlayerWasm @Inject constructor(private val archives: ArchiveOperations) :
+  DefaultTask() {
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val dist: ConfigurableFileCollection
+
+  @get:OutputDirectory abstract val output: DirectoryProperty
+
+  @TaskAction
+  fun stage() {
+    val out = output.get().asFile.resolve("rc-player/cmp")
+    out.deleteRecursively()
+    val trees =
+      dist.files.map { if (it.isDirectory) archives.fileTree(it) else archives.zipTree(it) }
+    if (trees.isEmpty()) return
+    out.mkdirs()
+    val names = mutableListOf<String>()
+    for (tree in trees) {
+      tree.visit {
+        if (!isDirectory && !name.endsWith(".map")) {
+          copyTo(out.resolve(relativePath.pathString))
+          names += relativePath.pathString
+        }
+      }
+    }
+    check("index.html" in names && "rcPlayer.wasm" in names) {
+      "the CMP player's dist has no index.html and rcPlayer.wasm: ${dist.files}"
+    }
+    out.resolve("files.txt").writeText(names.sorted().joinToString("\n", postfix = "\n"))
+  }
+}
+
+val stageRcPlayerWasm =
+  tasks.register<StageRcPlayerWasm>("stageRcPlayerWasm") {
+    dist.from(rcPlayerWasm)
+    dist.from(rcPlayerWasmLocal.map { rootProject.file(it) })
+    output.set(layout.buildDirectory.dir("generated/rc-player-wasm"))
+  }
+
 sourceSets.main {
   resources.srcDir(stageRcPlayer)
   resources.srcDir(stageRcStreamReceiver)
+  resources.srcDir(stageRcPlayerWasm)
 }
 
 tasks.withType<Test>().configureEach {
