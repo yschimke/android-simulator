@@ -44,6 +44,8 @@ dependencies {
   // page's player (below).
   implementation(project(":simulator-controls-rc"))
   implementation(project(":simulator-displaylist-rc"))
+  // The screen's RC stream (?render=rc): each document a version, sent as a changeset.
+  implementation(libs.rc.player.edit.stream)
 
   testImplementation(kotlin("test"))
   testImplementation(libs.okhttp)
@@ -60,9 +62,24 @@ val rcPlayerJs =
     isTransitive = false
   }
 
+// rc-players' RC stream receiver as a browser Wasm module (`rcEdits.mjs`, `rcEdits.wasm`), which
+// applies the screen's changesets for the page's player: served as `/rc-player/edit-stream/…`.
+val rcStreamJs =
+  configurations.create("rcStreamJs") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+  }
+
 dependencies {
   rcPlayerJs(
     variantOf(libs.rc.player.js.dist) {
+      classifier("dist")
+      artifactType("zip")
+    },
+  )
+  rcStreamJs(
+    variantOf(libs.rc.player.edit.stream.js.dist) {
       classifier("dist")
       artifactType("zip")
     },
@@ -98,7 +115,42 @@ val stageRcPlayer =
     output.set(layout.buildDirectory.dir("generated/rc-player"))
   }
 
-sourceSets.main { resources.srcDir(stageRcPlayer) }
+/** Unpacks the stream receiver's module files as `rc-player/edit-stream/…`, page resources. */
+@CacheableTask
+abstract class StageRcStreamReceiver @Inject constructor(private val archives: ArchiveOperations) :
+  DefaultTask() {
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.NONE)
+  abstract val dist: ConfigurableFileCollection
+
+  @get:OutputDirectory abstract val output: DirectoryProperty
+
+  @TaskAction
+  fun stage() {
+    val files =
+      dist.files.flatMap {
+        archives.zipTree(it).matching { include("**/*.mjs", "**/*.wasm") }.files
+      }
+    check(files.any { it.name.endsWith(".wasm") }) {
+      "the receiver's dist zip has no .wasm: ${dist.files}"
+    }
+    val out = output.get().asFile.resolve("rc-player/edit-stream")
+    out.deleteRecursively()
+    out.mkdirs()
+    for (file in files) file.copyTo(out.resolve(file.name))
+  }
+}
+
+val stageRcStreamReceiver =
+  tasks.register<StageRcStreamReceiver>("stageRcStreamReceiver") {
+    dist.from(rcStreamJs)
+    output.set(layout.buildDirectory.dir("generated/rc-stream-receiver"))
+  }
+
+sourceSets.main {
+  resources.srcDir(stageRcPlayer)
+  resources.srcDir(stageRcStreamReceiver)
+}
 
 tasks.withType<Test>().configureEach {
   useJUnitPlatform()

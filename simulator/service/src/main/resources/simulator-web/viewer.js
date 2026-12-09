@@ -630,8 +630,8 @@
   }
 
   // Experimental (`?render=rc`): a device's own screen drawn by the Remote Compose player from
-  // the service's document of it (`displayList.rc`), not shown as the frame's picture. A frame
-  // still says when the screen changed; each change fetches one document, the latest wins. The
+  // the service's documents of it, not shown as the frame's picture. A frame still says when the
+  // screen changed; the screen comes as a stream of changesets (below). The
   // documents' images are URLs, which the player does not fetch yet (rc-players 4.5.2 reads every
   // bitmap as inline bytes): its paint context is taught to, keeping each image the page has seen.
   const renderRc = new URLSearchParams(location.search).get('render') === 'rc';
@@ -660,32 +660,123 @@
     proto.rcUrlBitmaps = true;
     return true;
   }
-  // The latest frame's seq goes with the document fetched for it, as a picture's goes with it.
+  // The screen as an RC stream (`displayList.rcstream`, rc-players' RC_STREAM.md): the service
+  // sends the first document whole and each after it as a changeset from the one the page holds,
+  // which rc-players' Wasm receiver applies to give the next document to load. A frame says the
+  // screen changed: the page tells the stream, and the service sends what the page lacks once the
+  // page has acked what it shows, skipping the screens it missed. Where the stream cannot open
+  // (no Wasm, no socket), each frame fetches a whole document (`displayList.rc`) instead.
+  // `window.rcStreamStats` counts what came, for a test or a curious reader.
+  const rcStreamStats = (window.rcStreamStats = { documents: 0, changesets: 0, bytes: 0, shown: 0, errors: 0, fetched: 0 });
+  let rcReceiver = null;
+  function loadRcReceiver() {
+    if (!rcReceiver) rcReceiver = import('/rc-player/edit-stream/rcEdits.mjs');
+    return rcReceiver;
+  }
+  let rcStreams = 0;
+  // The latest frame's seq goes with the document shown for it, as a picture's goes with it.
   // A frame that comes while one draws waits, as the latest one: its seq and its size (a rotation).
   function rcFrame(s, device, w, h, seq) {
-    const rc = s.rc || (s.rc = { busy: false, again: false, seq: 0, w: 0, h: 0 });
+    const rc = s.rc || (s.rc = { busy: false, again: false, seq: 0, w: 0, h: 0, chain: Promise.resolve() });
     if (seq != null && seq > rc.seq) rc.seq = seq;
     if (w && h) { rc.w = w; rc.h = h; }
+    if (rc.stream === undefined) { rcOpen(s, rc, device); return; }
+    if (rc.stream === 'opening') return;
+    if (rc.stream) {
+      if (rc.stream.readyState === 1) rc.stream.send('frame');
+      return;
+    }
     if (rc.busy) { rc.again = true; return; }
     rc.busy = true;
-    rcDraw(s, rc, device, rc.w, rc.h, rc.seq).catch((e) => log('render=rc: ' + (e && e.message || e))).finally(() => {
+    rcFetch(s, rc, device).catch((e) => log('render=rc: ' + (e && e.message || e))).finally(() => {
       rc.busy = false;
       if (rc.again) { rc.again = false; rcFrame(s, device); }
     });
   }
-  async function rcDraw(s, rc, device, w, h, seq) {
-    const RC = await loadRcPlayer();
+  // A screen dropped (the lane changed, the session ended) closes its stream, one still opening too.
+  function rcClose(s) {
+    const rc = s.rc;
+    if (!rc) return;
+    rc.closed = true;
+    if (rc.stream && rc.stream !== 'opening') { try { rc.stream.close(); } catch (_) {} }
+    rc.stream = null;
+  }
+  function closeScreens() { screens.forEach(rcClose); screens.clear(); }
+  async function rcOpen(s, rc, device) {
+    rc.stream = 'opening';
+    let edits;
+    try { edits = await loadRcReceiver(); } catch (e) {
+      if (rc.closed) return;
+      log('render=rc: no stream receiver, fetching documents (' + (e && e.message || e) + ')');
+      rc.stream = null;
+      rcFrame(s, device);
+      return;
+    }
+    if (rc.closed || !session) return;
+    const key = 'screen-' + (++rcStreams);
+    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(scheme + '//' + location.host + session.statusPath + '/displayList.rcstream?device=' +
+      encodeURIComponent(device) + '&secret=' + encodeURIComponent(session.secret));
+    socket.binaryType = 'arraybuffer';
+    let opened = false;
+    const flush = () => {
+      for (let up = edits.rcStreamUpstream(key); up; up = edits.rcStreamUpstream(key)) {
+        if (socket.readyState === 1) socket.send(up);
+      }
+    };
+    socket.onopen = () => {
+      if (rc.closed) { socket.close(); return; }
+      opened = true; rc.stream = socket;
+    };
+    socket.onmessage = (e) => {
+      if (!(e.data instanceof ArrayBuffer)) return;
+      const frame = new Uint8Array(e.data);
+      if (frame[0] === 0x02) rcStreamStats.documents++;
+      else if (frame[0] === 0x03) rcStreamStats.changesets++;
+      rcStreamStats.bytes += frame.byteLength;
+      // In order, one at a time: a version is shown before the next frame is applied.
+      rc.chain = rc.chain.then(async () => {
+        const version = edits.rcStreamReceive(key, frame);
+        if (!version) {
+          const error = edits.rcStreamLastError();
+          if (error) { rcStreamStats.errors++; log('render=rc: ' + error); }
+          flush();
+          return;
+        }
+        flush();
+        await rcShow(s, rc, version.buffer.slice(version.byteOffset, version.byteOffset + version.byteLength), rc.seq);
+        rcStreamStats.shown++;
+        edits.rcStreamShown(key);
+        flush();
+      }).catch((err) => { rcStreamStats.errors++; log('render=rc: ' + (err && err.message || err)); });
+    };
+    socket.onclose = (e) => {
+      edits.rcStreamClose(key);
+      if (rc.closed || (rc.stream !== socket && rc.stream !== 'opening')) return;
+      // The service closed it on purpose (the session ended, or refused it): it stays closed.
+      if (opened && (e.code === 1000 || e.code === 1008)) { rc.stream = null; return; }
+      // A stream that never opened falls back to documents; one that ends reopens. Either way the
+      // screen is drawn now: the frame that opened it is spent, and a still screen sends no other.
+      rc.stream = opened && session ? undefined : null;
+      if (session) rcFrame(s, device);
+    };
+  }
+  async function rcFetch(s, rc, device) {
     const r = await fetch(session.statusPath + '/displayList.rc?device=' + encodeURIComponent(device), {
       headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const bytes = await r.arrayBuffer();
+    rcStreamStats.fetched++;
+    await rcShow(s, rc, await r.arrayBuffer(), rc.seq);
+  }
+  async function rcShow(s, rc, bytes, seq) {
+    const RC = await loadRcPlayer();
     if (!rc.canvas) {
       rc.canvas = document.createElement('canvas');
       rc.player = new RC.RcdPlayer(rc.canvas);
       rc.player.pause();
       rc.player.setDensity(1);
     }
-    const width = w || s.w, height = h || s.h;
+    const width = rc.w || s.w, height = rc.h || s.h;
     if (width && height && (rc.canvas.width !== width || rc.canvas.height !== height)) {
       rc.canvas.width = width; rc.canvas.height = height;
     }
@@ -1476,7 +1567,7 @@
 
   const foldState = new Map();
   function buildDevices(m) {
-    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
+    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); closeScreens();
     const allowed = new Set(m.commands);
     for (const d of m.devices) {
       const device = d.device;
@@ -1916,7 +2007,7 @@
     if (fsOn) exitFull();
     stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; $('sim-desktop').hidden = true; sideReset(); closeMenus();
     $('sim-audio').hidden = true; $('sim-stop').hidden = true; $('sim-start').hidden = false; $('sim-start').disabled = false;
-    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
+    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); closeScreens();
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
     setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);
