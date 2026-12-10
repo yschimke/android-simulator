@@ -246,10 +246,12 @@ final class ScreenRecording {
 
   private void tick() {
     long period = 1_000_000_000L / fps;
-    long next = System.nanoTime();
+    long start = System.nanoTime();
+    long next = start;
     long writtenVersion = -1;
     BufferedImage held = null;
-    // The GIF's own clock: ticks elapsed, and centiseconds of delay written so far.
+    // The recording's timeline is the wall clock: an iteration that runs long (a slow encode)
+    // loses none of its time. For a GIF: ticks elapsed, and centiseconds of delay written so far.
     long ticks = 0;
     long csWritten = 0;
     ByteBuffer bytes =
@@ -265,9 +267,15 @@ final class ScreenRecording {
               writtenVersion = version;
             }
           }
-          pipe.write(bytes.array());
-          written++;
+          // One frame for each period since the last write: a slow write repeats the screen
+          // rather than shortening the video, up to a second's worth at a time.
+          long due = (System.nanoTime() - start) / period + 1;
+          for (long n = Math.min(fps, Math.max(1, due - written)); n > 0; n--) {
+            pipe.write(bytes.array());
+            written++;
+          }
         } else {
+          ticks = Math.round((System.nanoTime() - start) / (double) period);
           BufferedImage changed = null;
           synchronized (lock) {
             if (version != writtenVersion) {
@@ -287,7 +295,6 @@ final class ScreenRecording {
             }
             held = changed;
           }
-          ticks++;
         }
         next += period;
         long wait = next - System.nanoTime();
@@ -299,6 +306,7 @@ final class ScreenRecording {
     } catch (Throwable e) {
       failure = e;
     }
+    ticks = Math.round((System.nanoTime() - start) / (double) period);
     if (held != null && gif != null && failure == null) {
       try {
         gif.write(held, Math.max(GIF_MIN_DELAY_CS, gifDelay(ticks, csWritten, fps)));

@@ -138,6 +138,60 @@ public class ScreenRecordingTest {
     }
   }
 
+  /**
+   * Detailed frames that take longer to encode than a frame period still play as long as they were
+   * recorded: the timeline is the wall clock, not one tick per encode.
+   */
+  @Test
+  public void aSlowEncodeKeepsItsTime() throws Exception {
+    File dir = Files.createTempDirectory("screenrecord-").toFile();
+    try {
+      for (String format : new String[] {"gif", "mp4"}) {
+        if (format.equals("mp4") && ScreenRecording.ffmpeg() == null) continue;
+        java.util.Random random = new java.util.Random(1);
+        int side = 720;
+        int[] px = new int[side * side];
+        long started = System.nanoTime();
+        ScreenRecording r =
+            ScreenRecording.start(
+                new File(dir, "slow." + format), format, 30, 0, 0, solid(side, side, -1));
+        while (System.nanoTime() - started < 2_000_000_000L) {
+          for (int i = 0; i < px.length; i++) px[i] = 0xFF000000 | random.nextInt();
+          r.frame(px, side, side);
+          Thread.sleep(10);
+        }
+        File out = r.stop();
+        long recordedMs = (System.nanoTime() - started) / 1_000_000;
+        long playedMs =
+            format.equals("gif") ? gifDelaysCs(out) * 10L : r.written() * 1000L / r.fps;
+        assertTrue(
+            format + " played " + playedMs + " ms of " + recordedMs,
+            playedMs > recordedMs * 8 / 10 && playedMs < recordedMs * 12 / 10);
+      }
+    } finally {
+      for (File f : dir.listFiles()) f.delete();
+      dir.delete();
+    }
+  }
+
+  private static long gifDelaysCs(File gif) throws Exception {
+    try (ImageInputStream in = ImageIO.createImageInputStream(gif)) {
+      ImageReader reader = ImageIO.getImageReadersByFormatName("gif").next();
+      reader.setInput(in);
+      long cs = 0;
+      for (int i = 0, n = reader.getNumImages(true); i < n; i++) {
+        org.w3c.dom.Node root =
+            reader.getImageMetadata(i).getAsTree("javax_imageio_gif_image_1.0");
+        for (org.w3c.dom.Node c = root.getFirstChild(); c != null; c = c.getNextSibling()) {
+          if (c.getNodeName().equals("GraphicControlExtension")) {
+            cs += Integer.parseInt(c.getAttributes().getNamedItem("delayTime").getNodeValue());
+          }
+        }
+      }
+      return cs;
+    }
+  }
+
   private static int frameCount(File gif) throws Exception {
     try (ImageInputStream in = ImageIO.createImageInputStream(gif)) {
       ImageReader reader = ImageIO.getImageReadersByFormatName("gif").next();
