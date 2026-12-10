@@ -926,6 +926,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `content` | `op` (`query` / `insert` / `update` / `delete`), `uri`, `values`?, as `query` | provider reads and writes; `values` is `{"col":value}` or `{"col":{"type":"long","value":1}}` |
 | `settings` | `op` (`get` / `put` / `delete`), `namespace` (`system` / `secure` / `global`), `key`, `value`? | `Settings.*`; a put the system acts on is applied (below) |
 | `network` | `mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `bluetooth` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `lanHosts`? (name → address), `dataSaver`? | the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state |
+| `networkSecurity` | `host`? (a name, or a list), `enforce`? | the app's [network security config](#network-security-config) (`source`, `base`, `domainConfigs`, `debugOverrides`) and the cleartext requests it refused (`enforcement`); with `host`, which configuration each host gets and whether it may use cleartext |
 | `wifi` | `op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`? | access points in range, the one associated with, and the app's peer-to-peer requests |
 | `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `rfcomm` / `rfcommClose` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `uuids`? / `rfcomm`?, `socket`?, `battery`? / `level`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each, classic audio devices (headphones) connecting over A2DP and HFP, and RFCOMM sockets to them ([below](#network-wi-fi-and-bluetooth)) |
 | `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
@@ -2297,6 +2298,59 @@ network: { lanHosts: { homeassistant.local: 10.0.2.2 } }   # Home Assistant on t
 devices:
   watch:
     network: { mode: bluetooth }
+```
+
+#### Network security config
+
+The app's [network security config](https://developer.android.com/privacy-and-security/security-config)
+is read at start as Android reads it: the manifest's `android:networkSecurityConfig` XML, its
+`<base-config>`, nested `<domain-config>`s (a domain named exactly wins, then the longest
+`includeSubdomains` match, then the base; unset attributes inherit from the enclosing config, then
+the platform's defaults), `<trust-anchors>`, `<pin-set>` and, for a debuggable app,
+`<debug-overrides>`. Without one, Android's defaults apply: cleartext is permitted below targetSdk 28
+unless `android:usesCleartextTraffic` says otherwise (which Android ignores once there is a config).
+
+**Cleartext.** `NetworkSecurityPolicy.isCleartextTrafficPermitted()` and
+`isCleartextTrafficPermitted(host)` answer from it (Robolectric's always said yes), and a plain
+`http://` request the config does not permit fails as on a device:
+
+| Client | Fails with |
+| --- | --- |
+| OkHttp (Retrofit, Coil, Ktor's OkHttp engine) | `java.net.UnknownServiceException: CLEARTEXT communication to <host> not permitted by network security policy` |
+| `HttpURLConnection` (Volley, Glide, Ktor's Android engine) | `java.io.IOException: Cleartext HTTP traffic to <host> not permitted` |
+
+So an app that reaches its local backend at `http://10.0.2.2:8080` fails here as it would on a phone,
+until its config permits `10.0.2.2`. The decision is the URL's host as the app wrote it (the name it
+connected by, or a proxied request's absolute URL; never a `Host` header the app set), before
+`10.0.2.2` is rewritten to the loopback. Only
+the app's own requests are refused, those with a class from the APK on the stack: the simulator's
+own fetches (map tiles, fonts, `DownloadManager`) are not. The JVM's clients never ask the policy,
+so the check is in the `NetworkGate` seams: the `ProxySelector` refuses an `http://` URI before
+`HttpURLConnection` connects, and the socket refuses a cleartext HTTP/1.x request (or HTTP/2's
+cleartext preface) on any other client once its request line is complete, before anything after
+it is sent, however it is split across writes. TLS, a proxy's `CONNECT` and other protocols
+on a raw socket (a line that does not end in an HTTP version, like Redis's `GET /key`) are never
+refused, as on Android. Unlike a device, an OkHttp request has already
+connected when it is refused, so a server that is down fails the connect first. A WebView's page
+loads, NIO clients (Ktor CIO, `java.net.http.HttpClient`) and replayed routes are not checked.
+
+**Trust anchors and pins** are read and reported, not enforced: TLS is the host JVM's, with its own
+CAs, so a self-signed `@raw/` CA the config trusts is not trusted here, and a pin mismatch does not
+fail.
+
+A library that asks the policy itself refuses on its own, as on a device: OkHttp 5's Android
+build (`okhttp-android`, or OkHttp 5 in an Android app) picks its Android platform whatever the
+JVM, and its `UnknownServiceException` comes from that answer. The seams catch the rest: OkHttp 4
+and below, and OkHttp 5's JVM build, run on their JVM platform here and never ask.
+
+`networkSecurity` shows the config (`source`: the XML resource, `android:usesCleartextTraffic`, or
+`default (targetSdk N)`), with `host` which configuration each host gets, and `enforcement`: what
+the seams refused, the last few with their host and client (a library's own refusals are not
+counted). `network`'s `traffic.cleartextRefused` counts them too. `enforce: false` lets cleartext
+through the seams for the rest of the run; `NetworkSecurityPolicy` still answers from the config.
+
+```json
+{"id":1,"cmd":"networkSecurity","host":["10.0.2.2","api.example.com"]}
 ```
 
 #### Inspecting traffic

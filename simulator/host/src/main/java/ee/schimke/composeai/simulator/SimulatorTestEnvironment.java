@@ -712,6 +712,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       sharedPrefsDir(app);
       DeviceClock.installEarly(app);
       NetworkSim.connect(app);
+      // The app's network security config: cleartext HTTP it does not permit is refused.
+      NetworkSecurity.install(app);
       ee.schimke.composeai.simulator.inspect.HttpInspector.install();
       Permissions.grantInstallTime(app);
       // A restart's snapshot: the runtime grants the app had, as a reinstall keeps them.

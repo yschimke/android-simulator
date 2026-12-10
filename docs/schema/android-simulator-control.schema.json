@@ -704,6 +704,16 @@
           "dataSaver": {}
         }
       },
+      "networkSecurity": {
+        "description": "the app's [network security config](#network-security-config) (`source`, `base`, `domainConfigs`, `debugOverrides`) and the cleartext requests it refused (`enforcement`); with `host`, which configuration each host gets and whether it may use cleartext",
+        "x-arguments": "`host`? (a name, or a list), `enforce`?",
+        "properties": {
+          "host": {
+            "description": "a name, or a list"
+          },
+          "enforce": {}
+        }
+      },
       "wifi": {
         "description": "access points in range, the one associated with, and the app's peer-to-peer requests",
         "x-arguments": "`op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`?",

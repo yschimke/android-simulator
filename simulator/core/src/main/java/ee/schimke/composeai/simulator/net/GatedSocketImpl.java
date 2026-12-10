@@ -136,6 +136,12 @@ final class GatedSocketImpl extends SocketImpl {
   /** Set by a write, cleared by the read after it: that read waits out the latency first. */
   private volatile boolean awaitingResponse;
 
+  /**
+   * The bytes written so far while they could still start a cleartext HTTP request ({@link
+   * CleartextGate}); null once that is decided.
+   */
+  private java.io.ByteArrayOutputStream head = new java.io.ByteArrayOutputStream();
+
   GatedSocketImpl(SocketImpl delegate) {
     this.delegate = delegate;
   }
@@ -315,6 +321,7 @@ final class GatedSocketImpl extends SocketImpl {
       @Override
       public void write(byte[] b, int off, int len) throws IOException {
         checkCut();
+        if (head != null && len > 0) checkCleartext(b, off, len);
         int done = 0;
         while (done < len) {
           int chunk = limit(len - done);
@@ -328,6 +335,29 @@ final class GatedSocketImpl extends SocketImpl {
         awaitingResponse = true;
       }
     };
+  }
+
+  /**
+   * Looks at the connection's first bytes until they show whether they start a cleartext HTTP
+   * request, and refuses one the app's network security config forbids before it is sent.
+   */
+  private synchronized void checkCleartext(byte[] b, int off, int len) throws IOException {
+    if (head == null) return;
+    head.write(b, off, Math.min(len, CleartextGate.HEAD_LIMIT - head.size()));
+    byte[] seen = head.toByteArray();
+    String target = CleartextGate.cleartextHttpHost(seen, 0, seen.length, host);
+    if (target == CleartextGate.UNDECIDED) return;
+    head = null;
+    IOException refusal = CleartextGate.refusal(target);
+    if (refusal != null) {
+      // Nothing more is sent: the request never completes, as on a device it never leaves.
+      try {
+        close();
+      } catch (IOException ignored) {
+        // Already closed.
+      }
+      throw refusal;
+    }
   }
 
   private void checkCut() throws IOException {
