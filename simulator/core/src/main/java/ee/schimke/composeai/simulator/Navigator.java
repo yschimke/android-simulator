@@ -963,10 +963,15 @@ public final class Navigator {
     protocol.event("activity", event);
   }
 
-  /** Creates [entry]'s discarded activity again from its state, started (not resumed). */
-  private void revive(Entry entry) {
+  /**
+   * Creates [entry]'s discarded activity again from its state, started (not resumed). Returns
+   * whether the new activity finished in {@code onCreate}: then, as {@link #setUp} and {@code
+   * ActivityThread} have it, it goes no further than created, is not to be resumed or handed
+   * anything, and is reaped as any other.
+   */
+  private boolean revive(Entry entry) {
     Bundle state = entry.discarded;
-    if (state == null) return;
+    if (state == null) return false;
     entry.discarded = null;
     Activity old = entry.activity();
     Intent launch = old.getIntent();
@@ -992,12 +997,17 @@ public final class Navigator {
       if (calling != null) shadow.setCallingActivity(calling);
       shadow.setCallingPackage(callingPackage != null ? callingPackage : calling.getPackageName());
     }
-    controller.create(state).start().restoreInstanceState(state).postCreate(state);
+    controller.create(state);
     entry.controller = controller;
-    entry.revivedStarted = true;
+    boolean finished = controller.get().isFinishing();
+    if (!finished) {
+      controller.start().restoreInstanceState(state).postCreate(state);
+      entry.revivedStarted = true;
+    }
     JSONObject event = describe(entry, "created");
     markRestored(event);
     protocol.event("activity", event);
+    return finished;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1646,10 +1656,12 @@ public final class Navigator {
         // Delivered before the caller resumes, as `onActivityResult` precedes `onResume`.
         // Robolectric finds the request code by the intent the caller started.
         ShadowActivity shadow = Shadow.extract(entry.activity());
-        // A discarded caller is created again first: onActivityResult comes before onResume.
-        revive(entry.caller);
-        ShadowActivity caller = Shadow.extract(entry.caller.activity());
-        caller.receiveResult(entry.request, shadow.getResultCode(), shadow.getResultIntent());
+        // A discarded caller is created again first: onActivityResult comes before onResume. One
+        // that finishes as it is created gets no result.
+        if (!revive(entry.caller)) {
+          ShadowActivity caller = Shadow.extract(entry.caller.activity());
+          caller.receiveResult(entry.request, shadow.getResultCode(), shadow.getResultIntent());
+        }
       }
       destroy(entry);
       protocol.event("activity", describe(entry, "destroyed"));
@@ -1657,6 +1669,11 @@ public final class Navigator {
     for (Map.Entry<Integer, Entry> before : topsBefore.entrySet()) {
       if (!finishing.contains(before.getValue())) continue;
       Entry resumed = top(before.getKey());
+      if (resumed != null && resumed.activity().isFinishing()) {
+        // A caller that finished as it was created again: reaped below, and what is under it
+        // resumes then.
+        continue;
+      }
       if (resumed != null) {
         if (resumed.stopped) bringBack(resumed);
         protocol.event("activity", describe(resumed, "resumed"));
@@ -1671,6 +1688,13 @@ public final class Navigator {
           && taskEmptied != null) {
         // After this pump: what it starts (the home app) is a start of its own.
         new android.os.Handler(android.os.Looper.getMainLooper()).post(taskEmptied);
+      }
+    }
+    // A caller created again above may have finished in onCreate.
+    for (Entry entry : stack) {
+      if (entry.activity().isFinishing()) {
+        reapFinishedActivities();
+        return;
       }
     }
   }
@@ -1691,8 +1715,9 @@ public final class Navigator {
    * system orders it.
    */
   private void deliverNewIntent(Entry entry, Intent intent) {
-    // Destroyed by Don't keep activities: created again from its state, then the intent.
-    revive(entry);
+    // Destroyed by Don't keep activities: created again from its state, then the intent; one that
+    // finishes as it is created gets neither the intent nor a resume.
+    if (revive(entry)) return;
     if (entry.revivedStarted) {
       entry.controller.newIntent(intent);
       entry.controller.resume().visible();
@@ -1712,7 +1737,7 @@ public final class Navigator {
 
   /** Restarts and resumes a stopped activity that is now on top again. */
   private void bringBack(Entry entry) {
-    revive(entry);
+    if (revive(entry)) return;
     if (entry.revivedStarted) {
       entry.controller.resume().visible();
       entry.revivedStarted = false;

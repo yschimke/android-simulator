@@ -37,6 +37,9 @@ public class DontKeepActivitiesTest {
 
   /** Counts taps into its saved state, and asks [Picker] for a result. */
   public static final class Counter extends Activity {
+    /** Finishes as it is created again from its state, as one whose saved flow is stale does. */
+    static boolean finishWhenRestored;
+
     int count;
     int lastResult;
 
@@ -45,6 +48,7 @@ public class DontKeepActivitiesTest {
       super.onCreate(saved);
       if (saved != null) count = saved.getInt("count");
       calls.add("onCreate " + (saved != null));
+      if (saved != null && finishWhenRestored) finish();
     }
 
     @Override
@@ -122,6 +126,7 @@ public class DontKeepActivitiesTest {
   @After
   public void tearDown() {
     Navigator.setDontKeepActivities(false);
+    Counter.finishWhenRestored = false;
   }
 
   @Test
@@ -219,5 +224,23 @@ public class DontKeepActivitiesTest {
     assertEquals(Picker.class, revived.getClass());
     assertEquals(caller, revived.getCallingActivity());
     assertEquals(app.getPackageName(), revived.getCallingPackage());
+  }
+
+  @Test
+  public void aRevivedActivityThatFinishesInOnCreateGoesNoFurther() throws Exception {
+    Navigator.setDontKeepActivities(true);
+    Counter.finishWhenRestored = true;
+    navigator.startActivity(new Intent().setComponent(new ComponentName(app, Picker.class)), -1);
+    navigator.startActivity(new Intent().setComponent(new ComponentName(app, Counter.class)), -1);
+    navigator.startActivity(new Intent().setComponent(new ComponentName(app, Other.class)), -1);
+
+    calls.clear();
+    navigator.finishTop(android.view.Display.DEFAULT_DISPLAY);
+
+    assertEquals(List.of("onCreate true", "onDestroy"), calls);
+    Activity top = navigator.top().activity();
+    assertEquals(Picker.class, top.getClass());
+    assertFalse(top.isFinishing());
+    assertFalse(top.isDestroyed());
   }
 }
