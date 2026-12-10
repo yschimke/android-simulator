@@ -209,6 +209,23 @@ public class FindingScanTest {
   }
 
   @Test
+  public void aDialogIsJudgedByTheCutoutItReachesNotTheActivitys() {
+    Screen screen = phone();
+    // The activity reaches into the landscape notch; its dialog, kept clear of it, does not.
+    screen.cutouts.add(new int[] {0, 414, 126, 666});
+    screen.windowCutouts.put(1, List.of());
+    Node activity =
+        new Node("DecorView", 0, 0, 2400, 1080)
+            .add(new Node("Button", 20, 420, 300, 480).text("Menu").flag("clickable"));
+    Node dialog =
+        new Node("DecorView", 0, 300, 2400, 780)
+            .add(new Node("Button", 20, 600, 300, 660).text("Cancel").flag("clickable"));
+    List<Hit> hits =
+        FindingScan.scan(List.of(activity, dialog), screen, "e2e.under-cutout"::equals, null);
+    assertEquals(List.of("\"Menu\" is under the display cutout"), summaries(hits));
+  }
+
+  @Test
   public void withoutACutoutNothingIsUnderOne() {
     Node root =
         new Node("DecorView", 0, 0, 1080, 2400)

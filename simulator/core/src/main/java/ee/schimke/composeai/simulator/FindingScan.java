@@ -148,6 +148,17 @@ final class FindingScan {
      */
     final List<int[]> cutouts = new ArrayList<>();
 
+    /**
+     * A window's own cutout rects, by its index in the scan, where it reaches into a different part
+     * of the cutout from {@link #cutouts}: a dialog, which a device keeps clear of it.
+     */
+    final java.util.Map<Integer, List<int[]>> windowCutouts = new java.util.HashMap<>();
+
+    /** The cutout rects window [window] reaches into. */
+    List<int[]> cutoutsOf(int window) {
+      return windowCutouts.getOrDefault(window, cutouts);
+    }
+
     Screen(int width, int height, float density) {
       this.width = width;
       this.height = height;
@@ -602,12 +613,12 @@ final class FindingScan {
    * side of the screen where no bar covers them, are the case the status bar rule cannot see.
    */
   private static void cutouts(List<Node> all, Screen s, List<Hit> hits) {
-    if (s.cutouts.isEmpty()) return;
+    if (s.cutouts.isEmpty() && s.windowCutouts.isEmpty()) return;
     int min = Math.max(1, Math.round(CUTOUT_OVERLAP_DP * s.density));
     for (Node n : all) {
       boolean content = n.text != null || n.has("clickable");
       if (!content || !visible(n, s)) continue;
-      for (int[] c : s.cutouts) {
+      for (int[] c : s.cutoutsOf(n.window)) {
         int w = Math.min(n.right, c[2]) - Math.max(n.left, c[0]);
         int h = Math.min(n.bottom, c[3]) - Math.max(n.top, c[1]);
         if (w < min || h < min) continue;

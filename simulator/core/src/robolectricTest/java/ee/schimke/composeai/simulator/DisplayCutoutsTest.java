@@ -262,6 +262,54 @@ public class DisplayCutoutsTest {
   }
 
   @Test
+  public void aDialogKeepsItsOwnCutoutModeUnderEdgeToEdge() {
+    int never = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
+    int dflt = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+    int shortEdges =
+        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+    // Enforced, an activity's window is ALWAYS whatever it asks for.
+    assertEquals(FindingWatch.REACH_ALL, FindingWatch.cutoutReach(never, true, false));
+    assertEquals(FindingWatch.REACH_ALL, FindingWatch.cutoutReach(dflt, true, false));
+    // A dialog is not made edge to edge: DEFAULT keeps it clear of the cutout altogether.
+    assertEquals(FindingWatch.REACH_NONE, FindingWatch.cutoutReach(dflt, true, true));
+    assertEquals(FindingWatch.REACH_NONE, FindingWatch.cutoutReach(never, true, true));
+    assertEquals(FindingWatch.REACH_ALL, FindingWatch.cutoutReach(shortEdges, true, true));
+    // Not enforced: DEFAULT reaches only a cutout in a bar, NEVER none.
+    assertEquals(FindingWatch.REACH_BARS, FindingWatch.cutoutReach(dflt, false, false));
+    assertEquals(FindingWatch.REACH_NONE, FindingWatch.cutoutReach(never, false, false));
+    assertEquals(FindingWatch.REACH_NONE, FindingWatch.cutoutReach(dflt, false, true));
+  }
+
+  @Test
+  public void underEdgeToEdgeADialogIsKeptClearOfTheCutoutAndItsActivityIsNot() {
+    // An app targeting API 35, on API 35: edge to edge is enforced.
+    android.content.pm.ApplicationInfo info =
+        org.robolectric.RuntimeEnvironment.getApplication().getApplicationInfo();
+    int target = info.targetSdkVersion;
+    info.targetSdkVersion = 35;
+    try {
+      dialogAndActivityUnderTheNotch();
+    } finally {
+      info.targetSdkVersion = target;
+    }
+  }
+
+  private void dialogAndActivityUnderTheNotch() {
+    DisplayCutouts.set(DisplayCutouts.Shape.TALL);
+    Activity activity = Robolectric.buildActivity(EdgeToEdge.class).setup().get();
+    android.app.Dialog dialog = new android.app.AlertDialog.Builder(activity)
+        .setTitle("Delete?")
+        .setPositiveButton("Delete", null)
+        .show();
+    org.robolectric.shadows.ShadowLooper.idleMainLooper();
+    View dialogDecor = dialog.getWindow().getDecorView();
+    FindingScan.Screen screen = new FindingScan.Screen(WIDTH, HEIGHT, DENSITY);
+    // The activity is edge to edge: all of the notch. The dialog, DEFAULT and floating: none.
+    assertFalse(FindingWatch.cutoutsOf(activity.getWindow().getDecorView(), screen).isEmpty());
+    assertTrue(FindingWatch.cutoutsOf(dialogDecor, screen).isEmpty());
+  }
+
+  @Test
   public void aCutoutGivenWithASizeIsAppliedToo() throws Exception {
     android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
     DeviceDisplay display = new DeviceDisplay(app, new Navigator(app, Protocol.create()));
