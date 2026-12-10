@@ -441,9 +441,9 @@ public class CommonChecks(
   }
 
   /**
-   * The emulator's `tall` cutout, upright and turned to landscape, where no status bar covers it: a
-   * screenshot each, and the findings rules the launch turned on (`e2e.under-cutout` among them)
-   * judge both screens. Back to no cutout and the rotation it had after.
+   * The emulator's `tall` cutout, turned upright and then to landscape, where no status bar covers
+   * it: a screenshot each, and the findings rules the launch turned on (`e2e.under-cutout` among
+   * them) judge both screens. Back to no cutout and the rotation it had after.
    */
   private fun displayCutout(): String {
     val mark = sim.mark()
@@ -456,6 +456,8 @@ public class CommonChecks(
     if (answer["cutout"] == null) return "${SKIP}this simulator has no display cutouts"
     val rotation = answer["rotation"]?.jsonPrimitive?.intOrNull ?: 0
     try {
+      // Upright first, whatever an earlier step or the launch left: the cutout at the top.
+      sim.command("rotate", "value" to "portrait")
       sim.waitStill()
       shot("cutout-tall")
       scanFindings()

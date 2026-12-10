@@ -192,6 +192,44 @@ public class DisplayCutoutsTest {
     assertEquals(Color.WHITE, bitmap.getPixel(width / 2, height / 2));
   }
 
+  @Test
+  public void aCutoutChosenAtLaunchIsTheDisplaysFromTheStart() {
+    DisplayCutouts.set(DisplayCutouts.Shape.TALL);
+    android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+    new DeviceDisplay(app, new Navigator(app, Protocol.create()));
+    android.view.Display display =
+        app.getSystemService(android.hardware.display.DisplayManager.class)
+            .getDisplay(android.view.Display.DEFAULT_DISPLAY);
+    DisplayCutout cutout = display.getCutout();
+    assertNotNull("Display.getCutout() before any change", cutout);
+    assertEquals(Math.round(48 * DENSITY), cutout.getSafeInsetTop(), 1);
+  }
+
+  @Test
+  public void aWindowOnAnotherDisplayGetsNoCutout() {
+    SystemBars.robolectricStatusBar();
+    DisplayCutouts.set(DisplayCutouts.Shape.TALL);
+    android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+    // As big as the default display, so its window's frame alone cannot tell them apart.
+    int id = org.robolectric.shadows.ShadowDisplayManager.addDisplay("w411dp-h914dp-420dpi");
+    android.view.Display other =
+        app.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(id);
+    android.content.Context context = app.createDisplayContext(other);
+    android.view.WindowManager.LayoutParams params =
+        new android.view.WindowManager.LayoutParams(
+            android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+    params.layoutInDisplayCutoutMode =
+        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+    params.setFitInsetsTypes(0);
+    View view = new FrameLayout(context);
+    context.getSystemService(android.view.WindowManager.class).addView(view, params);
+    ShadowLooper.idleMainLooper();
+    WindowInsets insets = view.getRootWindowInsets();
+    assertNotNull(insets);
+    assertNull(insets.getDisplayCutout());
+    assertEquals(Insets.NONE, insets.getInsets(WindowInsets.Type.displayCutout()));
+  }
+
   private static DisplayCutout cutout(DisplayCutouts.Shape shape, int rotation) {
     boolean turned = rotation % 2 == 1;
     DisplayCutout cutout =

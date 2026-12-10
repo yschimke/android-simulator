@@ -75,6 +75,13 @@ final class DeviceDisplay {
       hingeAngle = DisplayGeometry.FOLDABLE_SHUT.equals(preset) ? 0f : 180f;
     }
     current = this;
+    // A cutout chosen at launch (--cutout): Display.getCutout() reports it from the start, as the
+    // insets already do.
+    if (DisplayCutouts.active()) {
+      Display display =
+          app.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+      if (display != null) displayCutout(Shadow.extract(display));
+    }
     RequestedOrientation.followResumes(app);
     // The home screen reports to an Application of its own: back on it, the display turns back.
     RequestedOrientation.followResumes(navigator.systemApplication());

@@ -38,7 +38,7 @@ public class SimulatorShadowInsetsState extends ShadowInsetsState {
   protected void setDisplayFrame(Rect frame) {
     Rect target = frame;
     DisplayCutout cutout = DisplayCutouts.active() ? DisplayCutouts.cutout() : null;
-    Rect display = cutout == null ? null : defaultDisplay();
+    Rect display = cutout == null || !onDefaultDisplay() ? null : defaultDisplay();
     if (display != null && frame != null && display.contains(frame)) target = display;
     Shadow.directlyOn(
         state, stateClass(), "setDisplayFrame", ClassParameter.from(Rect.class, target));
@@ -125,6 +125,33 @@ public class SimulatorShadowInsetsState extends ShadowInsetsState {
     @SuppressWarnings("unchecked")
     Class<Object> type = (Class<Object>) state.getClass();
     return type;
+  }
+
+  /**
+   * Whether the window this state belongs to is on the default display, the only one with a
+   * cutout. Robolectric's window session keeps each window's state beside its display id ({@code
+   * WindowSessionDelegate.windows}); a state found there on another display gets none, whatever its
+   * frame. One not found (a Robolectric that keeps them elsewhere) is taken to be on it, as is any
+   * window a frame on the default display contains.
+   */
+  private boolean onDefaultDisplay() {
+    try {
+      Class<?> global =
+          Class.forName("android.view.WindowManagerGlobal", false, state.getClass().getClassLoader());
+      Object shadow = Shadow.extract(ReflectionHelpers.callStaticMethod(global, "getInstance"));
+      Object delegate = ReflectionHelpers.getField(shadow, "windowSessionDelegate");
+      if (delegate == null) return true;
+      java.util.Map<?, ?> windows = ReflectionHelpers.getField(delegate, "windows");
+      for (Object info : windows.values()) {
+        if (ReflectionHelpers.getField(info, "insetsState") == state) {
+          int displayId = ReflectionHelpers.getField(info, "displayId");
+          return displayId == Display.DEFAULT_DISPLAY;
+        }
+      }
+    } catch (ClassNotFoundException | RuntimeException e) {
+      // Fall back to the frame alone.
+    }
+    return true;
   }
 
   /** The default display's bounds, or null. */
