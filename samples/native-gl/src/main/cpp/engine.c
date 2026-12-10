@@ -145,7 +145,8 @@ static void* render(void* unused) {
     ANativeWindow_acquire(window);
     version = windowVersion;
     pthread_mutex_unlock(&lock);
-    version = draw(display, window, version);
+    // [version] stays the one drawn: a window that replaced it mid-draw is drawn next.
+    draw(display, window, version);
     ANativeWindow_release(window);
   }
   return NULL;
