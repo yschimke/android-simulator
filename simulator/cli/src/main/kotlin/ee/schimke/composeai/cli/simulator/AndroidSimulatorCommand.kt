@@ -1825,7 +1825,13 @@ class AndroidSimulatorCommand(
           outliveExits =
             !options.onDemand && outlivesExits(live != null, control != null, liveWatch),
           // The watch of a pair is not what reloads: no second JVM waiting for it.
-          standby = standby && control != null && (device == null || device == reloadable),
+          // Nor while debugging: the standby's JDWP agent would want the debugger's port, which
+          // the running JVM holds. A restart stops the old JVM first, so it keeps the port.
+          standby =
+            standby &&
+              control != null &&
+              (device == null || device == reloadable) &&
+              options.debug == null,
           hideDisplay = desktop || (headless && !adb),
           // A restart's snapshot of the app's data, where a sandboxed simulator can write it.
           scratch = desktopWork?.takeIf { sandboxed },

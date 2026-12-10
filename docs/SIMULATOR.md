@@ -4502,6 +4502,9 @@ What a debugger sees:
   second `jdb -attach`) is not answered while the first is attached, and the device closes it
   after ten seconds. Studio's own DDM connection to the process
   is one: with Studio connected, attach from Studio.
+- **No standby while debugging.** `--debug` turns off `--standby` (and `--project`'s default
+  standby): the second JVM's agent would need the port the running one holds. `restart` and
+  `reload` still keep it, as the old JVM is stopped before the new one starts.
 - **Hot swap.** The debugger's own class redefinition works within the JVM's limits (method
   bodies); [Hot swap](#hot-swap) is the simulator's richer route.
 

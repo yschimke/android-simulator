@@ -359,10 +359,9 @@ public final class DatabaseInspector {
     JSONObject out = new JSONObject().put("name", entry.name).put("live", entry.live != null);
     try (Handle handle = open(entry, !reads)) {
       SQLiteDatabase db = handle.db;
-      if (reads) {
-        // rawQuery(sql, String[]) binds each argument with bindString, which refuses null: bind
-        // through the cursor factory instead, a JSON null as SQL NULL.
-        SQLiteDatabase.CursorFactory binding =
+      // rawQuery(sql, String[]) binds each argument with bindString, which refuses null: bind
+      // through the cursor factory instead, a JSON null as SQL NULL.
+      SQLiteDatabase.CursorFactory binding =
             (database, driver, editTable, program) -> {
               if (bind != null) {
                 for (int i = 0; i < bind.length; i++) {
@@ -372,12 +371,16 @@ public final class DatabaseInspector {
               }
               return new android.database.sqlite.SQLiteCursor(driver, editTable, program);
             };
+      int type = DatabaseUtils.getSqlStatementType(sql);
+      // A PRAGMA answers with rows, a setting's (`journal_mode = WAL` says `wal`) or a
+      // checkpoint's: through a cursor, as SQLiteStatement refuses a statement that returns rows.
+      if (reads || type == DatabaseUtils.STATEMENT_PRAGMA) {
         try (Cursor c = db.rawQueryWithFactory(binding, sql, null, null)) {
           rows(c, Math.max(0, limit), out);
         }
+        if (!reads && entry.live != null) out.put("invalidated", RoomTrackers.refreshAll());
         return out;
       }
-      int type = DatabaseUtils.getSqlStatementType(sql);
       // A change runs in a transaction, so the statement and changes() / last_insert_rowid() all
       // run on the primary connection, where SQLite counts them. VACUUM and the like refuse a
       // transaction, and count nothing: they run on their own.

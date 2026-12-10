@@ -131,6 +131,17 @@ public class DatabaseInspectorTest {
     assertTrue(rows.getJSONArray(1).isNull(2));
     assertTrue(result.getBoolean("truncated"));
 
+    // A PRAGMA that sets or acts answers with rows, read through a cursor.
+    JSONObject journal =
+        db("{\"name\":\"app.db\",\"sql\":\"PRAGMA journal_mode = WAL\",\"write\":true}");
+    assertEquals("wal", journal.getJSONArray("rows").getJSONArray(0).getString(0));
+    assertEquals(
+        3,
+        db("{\"name\":\"app.db\",\"sql\":\"PRAGMA wal_checkpoint\",\"write\":true}")
+            .getJSONArray("rows")
+            .getJSONArray(0)
+            .length());
+
     // VACUUM refuses a transaction: it runs on its own.
     assertTrue(
         db("{\"name\":\"app.db\",\"sql\":\"VACUUM\",\"write\":true}").getBoolean("live"));
