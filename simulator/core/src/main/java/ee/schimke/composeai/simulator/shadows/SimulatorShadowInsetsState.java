@@ -58,8 +58,9 @@ public class SimulatorShadowInsetsState extends ShadowInsetsState {
    * edges among them) reach in from, from the display's edge to the safe area. Without them
    * {@code WindowInsets.getInsets(Type.displayCutout())} stays empty even with a cutout, and so do
    * {@code WindowInsets.Type.displayCutout()} and Compose's {@code WindowInsets.displayCutout}.
-   * Android 14 (API 34) on, where a source's id is {@code InsetsSource.createId}'s; null [display]
-   * takes them away.
+   * Android 14 (API 34) on, a source's id is {@code InsetsSource.createId}'s; on 12 and 13 (API 31
+   * to 33) it is one of the fixed {@code ITYPE_*_DISPLAY_CUTOUT} types. Null [display] takes them
+   * away.
    */
   private void cutoutSources(Rect display, DisplayCutout cutout) {
     try {
@@ -87,33 +88,53 @@ public class SimulatorShadowInsetsState extends ShadowInsetsState {
           frames[3] = new Rect(display.left, safe.bottom, display.right, display.bottom);
         }
       }
+      // API 34 on: an id from InsetsSource.createId; API 31 to 33: the fixed cutout types.
+      boolean createIds = hasCreateId(sourceClass);
+      String[] fixed = {
+        "ITYPE_LEFT_DISPLAY_CUTOUT",
+        "ITYPE_TOP_DISPLAY_CUTOUT",
+        "ITYPE_RIGHT_DISPLAY_CUTOUT",
+        "ITYPE_BOTTOM_DISPLAY_CUTOUT"
+      };
       for (int side = 0; side < 4; side++) {
         int id =
-            ReflectionHelpers.callStaticMethod(
-                sourceClass,
-                "createId",
-                ClassParameter.from(Object.class, null),
-                ClassParameter.from(int.class, side),
-                ClassParameter.from(int.class, type));
+            createIds
+                ? ReflectionHelpers.callStaticMethod(
+                    sourceClass,
+                    "createId",
+                    ClassParameter.from(Object.class, null),
+                    ClassParameter.from(int.class, side),
+                    ClassParameter.from(int.class, type))
+                : ReflectionHelpers.<Integer>getStaticField(state.getClass(), fixed[side]);
         if (frames[side] == null) {
           ReflectionHelpers.callInstanceMethod(
               state, "removeSource", ClassParameter.from(int.class, id));
           continue;
         }
         Object source =
-            ReflectionHelpers.callInstanceMethod(
-                state,
-                "getOrCreateSource",
-                ClassParameter.from(int.class, id),
-                ClassParameter.from(int.class, type));
+            createIds
+                ? ReflectionHelpers.callInstanceMethod(
+                    state,
+                    "getOrCreateSource",
+                    ClassParameter.from(int.class, id),
+                    ClassParameter.from(int.class, type))
+                : ReflectionHelpers.callInstanceMethod(
+                    state, "getSource", ClassParameter.from(int.class, id));
         ReflectionHelpers.callInstanceMethod(
             source, "setFrame", ClassParameter.from(Rect.class, frames[side]));
         ReflectionHelpers.callInstanceMethod(
             source, "setVisible", ClassParameter.from(boolean.class, true));
       }
     } catch (ClassNotFoundException | RuntimeException e) {
-      // Before API 34: the cutout itself (getDisplayCutout) is still there.
+      // Not on this Android: the cutout itself (getDisplayCutout) is still there.
     }
+  }
+
+  private static boolean hasCreateId(Class<?> sourceClass) {
+    for (java.lang.reflect.Method method : sourceClass.getDeclaredMethods()) {
+      if (method.getName().equals("createId")) return true;
+    }
+    return false;
   }
 
   private void setCutout(DisplayCutout cutout) {

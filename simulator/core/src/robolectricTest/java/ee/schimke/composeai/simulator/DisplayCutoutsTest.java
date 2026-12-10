@@ -119,6 +119,19 @@ public class DisplayCutoutsTest {
   }
 
   @Test
+  @Config(sdk = 33)
+  public void onApi33TheCutoutsInsetsComeFromItsFixedSourceTypes() {
+    SystemBars.robolectricStatusBar();
+    DisplayCutouts.set(DisplayCutouts.Shape.TALL);
+    Activity activity = Robolectric.buildActivity(EdgeToEdge.class).setup().get();
+    ShadowLooper.idleMainLooper();
+    WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
+    int depth = Math.round(48 * DENSITY);
+    assertNotNull(insets.getDisplayCutout());
+    assertEquals(depth, insets.getInsets(WindowInsets.Type.displayCutout()).top, 1);
+  }
+
+  @Test
   public void takingTheCutoutAwayTakesItFromTheInsets() {
     SystemBars.robolectricStatusBar();
     DisplayCutouts.set(DisplayCutouts.Shape.CORNER);
