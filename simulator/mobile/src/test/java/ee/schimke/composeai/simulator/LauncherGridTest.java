@@ -2,6 +2,8 @@ package ee.schimke.composeai.simulator;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -59,5 +61,37 @@ public class LauncherGridTest {
     assertEquals(96, phone.top());
     assertArrayEquals(new int[] {36, 96, 504, 324}, phone.rect(0, 0, 4, 2));
     assertArrayEquals(new int[] {36, 696, 144, 804}, phone.rect(0, 5, 1, 1));
+  }
+
+  @Test
+  public void aCutoutAtTheSideKeepsTheGridClearOfIt() {
+    // A 640×360dp phone on its side, a tall notch 48dp deep at the left.
+    LauncherGrid plain = new LauncherGrid(640, 360, 1.5f);
+    LauncherGrid notched = new LauncherGrid(640, 360, 1.5f, 48, 0, 0, 0);
+    assertEquals(plain.columns, notched.columns);
+    // The first column starts past the notch, centred in what is left of the width.
+    assertTrue(notched.left() >= 48 * 1.5f);
+    assertTrue(notched.left() > plain.left());
+    int[] last = notched.rect(notched.columns - 1, 0, 1, 1);
+    assertTrue(last[2] <= 640 * 1.5f);
+    assertFalse(notched.same(plain));
+  }
+
+  @Test
+  public void aCutoutShallowerThanTheStatusAreaLeavesTheGridAsItWas() {
+    LauncherGrid plain = new LauncherGrid(360, 640, 1.5f);
+    // A punch hole within the 32dp the grid keeps clear above it.
+    LauncherGrid holed = new LauncherGrid(360, 640, 1.5f, 0, 28, 0, 0);
+    assertEquals(plain.rows, holed.rows);
+    assertEquals(plain.top(), holed.top());
+    assertArrayEquals(plain.rect(0, 5, 1, 1), holed.rect(0, 5, 1, 1));
+  }
+
+  @Test
+  public void aWideCutoutCanCostAColumn() {
+    // A waterfall display's curved edges, 40dp each side, on a 360dp-wide phone.
+    LauncherGrid curved = new LauncherGrid(360, 640, 1.5f, 40, 0, 40, 0);
+    assertEquals(3, curved.columns);
+    assertTrue(curved.left() >= 40 * 1.5f);
   }
 }

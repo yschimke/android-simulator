@@ -231,12 +231,30 @@ final class HomeScreen {
     widgets.cycle();
   }
 
+  /**
+   * The grid for the display now: its size, and the safe insets of its cutout ({@link
+   * DisplayCutouts}), so a cutout turned to the side, or taken away, re-flows the home screen.
+   */
   private LauncherGrid currentGrid() {
     Configuration config = app.getResources().getConfiguration();
+    float density = app.getResources().getDisplayMetrics().density;
+    android.view.DisplayCutout cutout = DisplayCutouts.active() ? DisplayCutouts.cutout() : null;
+    if (cutout == null) {
+      return new LauncherGrid(config.screenWidthDp, config.screenHeightDp, density);
+    }
     return new LauncherGrid(
         config.screenWidthDp,
         config.screenHeightDp,
-        app.getResources().getDisplayMetrics().density);
+        density,
+        dp(cutout.getSafeInsetLeft(), density),
+        dp(cutout.getSafeInsetTop(), density),
+        dp(cutout.getSafeInsetRight(), density),
+        dp(cutout.getSafeInsetBottom(), density));
+  }
+
+  /** [px] in whole dp, rounded up: a cutout is never given less room than it takes. */
+  private static int dp(int px, float density) {
+    return (int) Math.ceil(px / density - 1e-3);
   }
 
   LauncherGrid grid() {
