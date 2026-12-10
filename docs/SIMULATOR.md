@@ -2319,13 +2319,15 @@ unless `android:usesCleartextTraffic` says otherwise (which Android ignores once
 | `HttpURLConnection` (Volley, Glide, Ktor's Android engine) | `java.io.IOException: Cleartext HTTP traffic to <host> not permitted` |
 
 So an app that reaches its local backend at `http://10.0.2.2:8080` fails here as it would on a phone,
-until its config permits `10.0.2.2`. The decision is the URL's host as the app wrote it (the `Host`
-header, or a proxied request's absolute URL), before `10.0.2.2` is rewritten to the loopback. Only
+until its config permits `10.0.2.2`. The decision is the URL's host as the app wrote it (the name it
+connected by, or a proxied request's absolute URL; never a `Host` header the app set), before
+`10.0.2.2` is rewritten to the loopback. Only
 the app's own requests are refused, those with a class from the APK on the stack: the simulator's
 own fetches (map tiles, fonts, `DownloadManager`) are not. The JVM's clients never ask the policy,
 so the check is in the `NetworkGate` seams: the `ProxySelector` refuses an `http://` URI before
-`HttpURLConnection` connects, and the socket refuses the first write of a cleartext HTTP/1.x request
-(or HTTP/2's cleartext preface) on any other client. TLS, a proxy's `CONNECT` and other protocols
+`HttpURLConnection` connects, and the socket refuses a cleartext HTTP/1.x request (or HTTP/2's
+cleartext preface) on any other client before more than its first bytes are sent, however they
+are split across writes. TLS, a proxy's `CONNECT` and other protocols
 on a raw socket are never refused, as on Android. Unlike a device, an OkHttp request has already
 connected when it is refused, so a server that is down fails the connect first. A WebView's page
 loads, NIO clients (Ktor CIO, `java.net.http.HttpClient`) and replayed routes are not checked.

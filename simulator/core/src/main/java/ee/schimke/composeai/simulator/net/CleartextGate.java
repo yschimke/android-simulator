@@ -23,9 +23,10 @@ import java.util.function.Predicate;
  *
  * <p>The JVM's HTTP stacks do not ask, so the check is in {@link NetworkGate}'s seams: its {@code
  * ProxySelector} refuses an {@code http://} URI before {@code HttpURLConnection} connects ({@link
- * #uriRefusal}), and {@link GatedSocketImpl} refuses a socket whose first bytes written are an
- * HTTP/1.x request line (or HTTP/2's cleartext preface), for the host its {@code Host} header (or
- * an absolute request target, through a proxy) names ({@link #refusal}): OkHttp's. A TLS
+ * #uriRefusal}), and {@link GatedSocketImpl} refuses a socket whose first bytes written start an
+ * HTTP/1.x request (or HTTP/2's cleartext preface) ({@link #refusal}): OkHttp's. The host is the
+ * request URL's, as Android checks it: the name the socket connected by, or a proxied request's
+ * absolute URL; never the {@code Host} header, which an app may set to anything. A TLS
  * handshake, a proxy {@code CONNECT}, and any other protocol on a raw socket pass, as Android
  * applies the policy to HTTP and not to sockets. Unlike a device, the TCP connection has already
  * been made when the request is refused: a server that is down fails the connect first.
@@ -86,15 +87,12 @@ public final class CleartextGate {
   }
 
   /**
-   * The exception the first write [b] on a socket connected to [socketHost] fails with, or null
-   * when it may go: null unless it is a cleartext HTTP request, from the app, to a host whose
-   * configuration does not permit cleartext.
+   * The exception a cleartext HTTP request for [host] ({@link #cleartextHttpHost}) fails with, or
+   * null when it may go: when it is from the app and the host's configuration forbids cleartext.
    */
-  static IOException refusal(byte[] b, int off, int len, String socketHost) {
+  static IOException refusal(String host) {
     NetworkSecurityConfig c = config;
-    if (c == null || !enforce) return null;
-    String host = cleartextHttpHost(b, off, len, socketHost);
-    if (host == null || c.isCleartextTrafficPermitted(host)) return null;
+    if (c == null || !enforce || host == null || c.isCleartextTrafficPermitted(host)) return null;
     Caller caller = caller();
     if (!caller.app) return null;
     return refused(c, host, caller);
@@ -172,47 +170,46 @@ public final class CleartextGate {
         });
   }
 
+  /** {@link #cleartextHttpHost}'s answer while the bytes so far could still start a request. */
+  static final String UNDECIDED = new String("undecided");
+
+  /** How much of a connection's first bytes is looked at before it is taken for something else. */
+  static final int HEAD_LIMIT = 8192;
+
   /**
-   * The host a cleartext HTTP request in [b] is for, or null when [b] does not start one: the
-   * absolute request target's host (a request through a proxy), else the {@code Host} header's,
-   * else [socketHost]. A {@code CONNECT} (a tunnel, for TLS) is not one.
+   * The host a cleartext HTTP request starting with [b] is for; null when [b] does not start one;
+   * {@link #UNDECIDED} when it is too short to tell. A request in origin form ({@code GET /path})
+   * is for [socketHost], the name the client connected by, which is its URL's host (a {@code Host}
+   * header the app set is not what Android checks); one in absolute form, through a proxy, is for
+   * its URL's host. A {@code CONNECT} (a tunnel, for TLS) is not one.
    */
   static String cleartextHttpHost(byte[] b, int off, int len, String socketHost) {
-    int end = Math.min(len, 8192);
-    String head = new String(b, off, end, StandardCharsets.ISO_8859_1);
-    int lineEnd = head.indexOf("\r\n");
-    String line = lineEnd < 0 ? head : head.substring(0, lineEnd);
-    int sp1 = line.indexOf(' ');
-    if (sp1 <= 0 || sp1 > 16) return null;
-    String method = line.substring(0, sp1);
-    for (int i = 0; i < method.length(); i++) {
-      char ch = method.charAt(i);
-      if (ch < 'A' || ch > 'Z') return null;
-    }
-    int sp2 = line.indexOf(' ', sp1 + 1);
-    if (sp2 < 0) return null;
-    String version = line.substring(sp2 + 1);
-    if (!version.startsWith("HTTP/1.") && !version.equals("HTTP/2.0")) return null;
+    int n = Math.min(len, HEAD_LIMIT);
+    int i = 0;
+    while (i < n && b[off + i] >= 'A' && b[off + i] <= 'Z') i++;
+    if (i > 16) return null;
+    if (i == n) return n >= HEAD_LIMIT ? null : UNDECIDED;
+    if (i == 0 || b[off + i] != ' ') return null;
+    String method = new String(b, off, i, StandardCharsets.ISO_8859_1);
     if (method.equals("CONNECT")) return null;
-    String target = line.substring(sp1 + 1, sp2);
-    if (target.regionMatches(true, 0, "http://", 0, 7)) {
-      int start = 7;
-      int stop = start;
-      while (stop < target.length() && "/?#".indexOf(target.charAt(stop)) < 0) stop++;
-      String authority = target.substring(start, stop);
-      int at = authority.lastIndexOf('@');
-      return hostOf(at >= 0 ? authority.substring(at + 1) : authority);
+    int target = i + 1;
+    if (target == n) return UNDECIDED;
+    byte first = b[off + target];
+    if (first == '/' || first == '*') {
+      return socketHost == null ? null : hostOf(socketHost);
     }
-    if (lineEnd >= 0) {
-      for (String header : head.substring(lineEnd + 2).split("\r\n")) {
-        if (header.isEmpty()) break;
-        int colon = header.indexOf(':');
-        if (colon > 0 && header.substring(0, colon).trim().equalsIgnoreCase("host")) {
-          return hostOf(header.substring(colon + 1).trim());
-        }
-      }
+    String scheme = "http://";
+    for (int k = 0; k < scheme.length(); k++) {
+      if (target + k == n) return n >= HEAD_LIMIT ? null : UNDECIDED;
+      if (Character.toLowerCase((char) b[off + target + k]) != scheme.charAt(k)) return null;
     }
-    return socketHost == null ? null : socketHost.toLowerCase(Locale.ROOT);
+    int start = target + scheme.length();
+    int stop = start;
+    while (stop < n && "/?# \r\n".indexOf((char) b[off + stop]) < 0) stop++;
+    if (stop == n) return n >= HEAD_LIMIT ? null : UNDECIDED;
+    String authority = new String(b, off + start, stop - start, StandardCharsets.ISO_8859_1);
+    int at = authority.lastIndexOf('@');
+    return hostOf(at >= 0 ? authority.substring(at + 1) : authority);
   }
 
   /** [authority] without its port: {@code example.com:8080} is {@code example.com}. */

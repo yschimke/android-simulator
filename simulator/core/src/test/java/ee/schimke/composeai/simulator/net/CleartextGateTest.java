@@ -83,16 +83,24 @@ public class CleartextGateTest {
 
   @Test
   public void findsTheHostOfACleartextRequest() {
-    assertEquals("example.com", host("GET /a HTTP/1.1\r\nHost: Example.com:8080\r\n\r\n", "x"));
+    // A direct request is for the host the client connected by, whatever Host header it sent.
+    assertEquals("api.example", host("GET /a HTTP/1.1\r\nHost: allowed.example\r\n\r\n", "Api.Example"));
     assertEquals("socket.host", host("POST /a HTTP/1.0\r\n\r\n", "socket.host"));
     assertEquals("proxied.com", host("GET http://user@proxied.com:81/p HTTP/1.1\r\n\r\n", "proxy"));
-    assertEquals("::1", host("GET / HTTP/1.1\r\nhost: [::1]:8080\r\n\r\n", "x"));
+    assertEquals("::1", host("GET http://[::1]:8080/ HTTP/1.1\r\n\r\n", "proxy"));
     assertEquals("h2c.com", host("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", "h2c.com"));
+    // Too short to tell yet.
+    assertEquals(CleartextGate.UNDECIDED, host("GE", "x"));
+    assertEquals(CleartextGate.UNDECIDED, host("GET ", "x"));
+    assertEquals(CleartextGate.UNDECIDED, host("GET htt", "proxy"));
+    assertEquals(CleartextGate.UNDECIDED, host("GET http://proxied.co", "proxy"));
+    assertEquals("x", host("GET /", "x"));
     // A tunnel for TLS, a TLS handshake and other protocols are not cleartext HTTP.
     assertNull(host("CONNECT api.com:443 HTTP/1.1\r\nHost: api.com:443\r\n\r\n", "proxy"));
     assertNull(CleartextGate.cleartextHttpHost(new byte[] {0x16, 3, 1, 0, 5}, 0, 5, "x"));
     assertNull(host("SSH-2.0-OpenSSH_9.6\r\n", "x"));
     assertNull(host("hello world HTTP/1.1\r\n", "x"));
+    assertNull(host("GET ftp://x HTTP/1.1\r\n", "x"));
   }
 
   private static String host(String request, String socketHost) {
@@ -106,26 +114,39 @@ public class CleartextGateTest {
     try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
       int port = server.getLocalPort();
       // Permitted: the request reaches the server.
-      try (Socket socket = connect(port)) {
+      try (Socket socket = connect("10.0.2.2", port)) {
         send(socket, "GET / HTTP/1.1\r\nHost: 10.0.2.2:" + port + "\r\n\r\n");
         try (Socket accepted = server.accept()) {
           byte[] got = accepted.getInputStream().readNBytes(5);
           assertEquals("GET /", new String(got, StandardCharsets.ISO_8859_1));
         }
       }
-      // Forbidden: refused as HttpURLConnection on a device refuses it.
+      // Forbidden: refused as HttpURLConnection on a device refuses it, whatever the Host header.
       long before = CleartextGate.refusedCount();
       try (Socket socket = connect(port)) {
-        send(socket, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n");
-        fail("cleartext to example.com was sent");
+        send(socket, "GET / HTTP/1.1\r\nHost: 10.0.2.2\r\n\r\n");
+        fail("cleartext to 127.0.0.1 was sent");
       } catch (IOException e) {
         assertFalse(e instanceof UnknownServiceException);
-        assertEquals("Cleartext HTTP traffic to example.com not permitted", e.getMessage());
+        assertEquals("Cleartext HTTP traffic to 127.0.0.1 not permitted", e.getMessage());
       }
       try (Socket accepted = server.accept()) {
         assertEquals(-1, accepted.getInputStream().read());
       }
       assertEquals(before + 1, CleartextGate.refusedCount());
+      // A request line split across writes is refused once it can be told apart.
+      try (Socket socket = connect(port)) {
+        OutputStream out = socket.getOutputStream();
+        out.write("GE".getBytes(StandardCharsets.ISO_8859_1));
+        out.write("T /long-path HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+        fail("a split cleartext request was sent");
+      } catch (IOException e) {
+        assertEquals("Cleartext HTTP traffic to 127.0.0.1 not permitted", e.getMessage());
+      }
+      try (Socket accepted = server.accept()) {
+        byte[] got = accepted.getInputStream().readAllBytes();
+        assertTrue(new String(got, StandardCharsets.ISO_8859_1), got.length <= 2);
+      }
       // TLS to the same host goes.
       try (Socket socket = connect(port)) {
         socket.getOutputStream().write(new byte[] {0x16, 3, 1, 0, 1});
@@ -136,13 +157,13 @@ public class CleartextGateTest {
       // Turned off, or a caller that is not the app's: sent.
       CleartextGate.enforce(false);
       try (Socket socket = connect(port)) {
-        send(socket, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n");
+        send(socket, "GET / HTTP/1.1\r\n\r\n");
         server.accept().close();
       }
       CleartextGate.enforce(true);
       CleartextGate.appCode(type -> false);
       try (Socket socket = connect(port)) {
-        send(socket, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n");
+        send(socket, "GET / HTTP/1.1\r\n\r\n");
         server.accept().close();
       }
     }
@@ -214,13 +235,21 @@ public class CleartextGateTest {
   public void withoutAConfigEverythingIsPermitted() throws Exception {
     assertTrue(CleartextGate.isCleartextTrafficPermitted("example.com"));
     assertTrue(CleartextGate.isCleartextTrafficPermitted());
-    byte[] b = "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n".getBytes(StandardCharsets.US_ASCII);
-    assertNull(CleartextGate.refusal(b, 0, b.length, "example.com"));
+    assertNull(CleartextGate.refusal("example.com"));
   }
 
   private static Socket connect(int port) throws IOException {
     Socket socket = new Socket();
-    socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2000);
+    // By address: getLoopbackAddress() would carry the name "localhost".
+    socket.connect(
+        new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), port), 2000);
+    return socket;
+  }
+
+  /** Connected by [name] (the emulator's 10.0.2.2 reaches the loopback). */
+  private static Socket connect(String name, int port) throws IOException {
+    Socket socket = new Socket();
+    socket.connect(new InetSocketAddress(name, port), 2000);
     return socket;
   }
 
