@@ -248,6 +248,17 @@ public class DisplayCutoutsTest {
     }
   }
 
+  @Test
+  public void aCutoutGivenWithASizeIsAppliedToo() throws Exception {
+    android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+    DeviceDisplay display = new DeviceDisplay(app, new Navigator(app, Protocol.create()));
+    // The size is Device's (null: not answered here), but the cutout is set first.
+    assertNull(
+        display.command(
+            "display", new org.json.JSONObject().put("size", "1080x2400").put("cutout", "tall")));
+    assertEquals(DisplayCutouts.Shape.TALL, DisplayCutouts.current());
+  }
+
   private static DisplayCutout cutout(DisplayCutouts.Shape shape, int rotation) {
     boolean turned = rotation % 2 == 1;
     DisplayCutout cutout =

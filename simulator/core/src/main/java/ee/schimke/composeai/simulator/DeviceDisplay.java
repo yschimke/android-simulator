@@ -166,9 +166,10 @@ final class DeviceDisplay {
           return describe();
         }
       case "display":
-        // `wm size` / `wm density` (size / density) are Device's; bare, this describes the display.
-        if (c.has("size") || c.has("density")) return null;
+        // The cutout first: a size or density with it (`wm size` / `wm density`, Device's, which
+        // then answers) sizes the new cutout for the new display. Bare, this describes it.
         if (c.has("cutout")) cutout(DisplayCutouts.Shape.of(c.getString("cutout")));
+        if (c.has("size") || c.has("density")) return null;
         return describe();
       default:
         return null;

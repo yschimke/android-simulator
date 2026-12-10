@@ -2046,9 +2046,10 @@ window out again, as an overlay change does.
 
 **`layoutInDisplayCutoutMode`.** Every window gets the cutout through its insets, so `SHORT_EDGES`,
 `ALWAYS`, and `DEFAULT` with the cutout inside a system bar (portrait) behave as on a device, and on
-API 35 and later, where edge to edge is enforced, so do all of them. A window that asks for
-`NEVER`, or `DEFAULT` with a cutout at the side in landscape, is moved clear of the cutout on a
-device; the simulator does not move its frame, but leaves it out of `e2e.under-cutout`.
+API 35 and later, where edge to edge is enforced (for an app targeting it), so do all of them,
+`NEVER` included. Without that, a window that asks for `NEVER`, or `DEFAULT` with a cutout at the
+side in landscape, is moved clear of the cutout on a device; the simulator does not move its
+frame, but leaves it out of `e2e.under-cutout`.
 
 **Edge to edge.** Together with the [navigation bar](#navigation-bar-and-lock-screen) these make an
 edge-to-edge check: on API 35 and later every window is laid out behind transparent system bars

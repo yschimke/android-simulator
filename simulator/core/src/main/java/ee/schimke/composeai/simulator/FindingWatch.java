@@ -248,23 +248,25 @@ final class FindingWatch {
 
   /**
    * The cutout's rects, on screen, where the window reaches into them as it would on a device,
-   * which moves a window clear of the rest (the simulator does not move its frame): none for
-   * {@code LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER}; for {@code DEFAULT} without edge to edge enforced
-   * (before API 35, or an app targeting less), only those inside the status or navigation bar, as
-   * a side cutout in landscape or a waterfall edge is kept clear of.
+   * which moves a window clear of the rest (the simulator does not move its frame). With edge to
+   * edge enforced (API 35 on, for an app targeting it) every mode is {@code ALWAYS}: all of them.
+   * Otherwise none for {@code LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER}, and for {@code DEFAULT} only
+   * those inside the status or navigation bar, as a side cutout in landscape or a waterfall edge is
+   * kept clear of.
    */
   private static void cutouts(View decor, WindowInsets insets, FindingScan.Screen screen) {
     android.view.DisplayCutout cutout = insets.getDisplayCutout();
     if (cutout == null) return;
     boolean barsOnly = false;
-    if (decor.getLayoutParams() instanceof android.view.WindowManager.LayoutParams params) {
+    // Edge to edge enforced, every mode is ALWAYS: the window reaches into all of it.
+    if (decor.getLayoutParams() instanceof android.view.WindowManager.LayoutParams params
+        && !edgeToEdgeEnforced(decor)) {
       int mode = params.layoutInDisplayCutoutMode;
       if (mode == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER) {
         return;
       }
       barsOnly =
-          mode == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-              && !edgeToEdgeEnforced(decor);
+          mode == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
     }
     int height = decor.getHeight();
     int[] xy = new int[2];
