@@ -117,7 +117,7 @@ static ALooper* newLooper(int opts) {
   looper->epoll = epoll_create1(EPOLL_CLOEXEC);
   looper->wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   pthread_mutex_init(&looper->lock, NULL);
-  struct epoll_event event = {.events = EPOLLIN, .data.fd = looper->wake};
+  struct epoll_event event = {.events = EPOLLIN, .data.u64 = (uint32_t)looper->wake};
   epoll_ctl(looper->epoll, EPOLL_CTL_ADD, looper->wake, &event);
   return looper;
 }
@@ -175,7 +175,10 @@ EXPORT int ALooper_addFd(ALooper* looper, int fd, int ident, int events,
   request->callback = callback;
   request->data = data;
   request->generation = ++looper->generation;
-  struct epoll_event event = {.events = toEpoll(events), .data.fd = fd};
+  /* The registration's generation rides with each event, so an event raised for an earlier
+   * registration of the same fd number is never handed to a later one. */
+  struct epoll_event event = {.events = toEpoll(events),
+                              .data.u64 = ((uint64_t)request->generation << 32) | (uint32_t)fd};
   int result = epoll_ctl(looper->epoll, existing ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, fd, &event);
   /* A descriptor closed while registered left epoll on its own; its number, reused, is new. */
   if (result != 0 && existing && errno == ENOENT) {
@@ -228,7 +231,8 @@ EXPORT int ALooper_pollOnce(int timeoutMillis, int* outFd, int* outEvents, void*
   if (count == 0) return ALOOPER_POLL_TIMEOUT;
   int result = ALOOPER_POLL_WAKE;
   for (int i = 0; i < count; i++) {
-    int fd = events[i].data.fd;
+    int fd = (int)(uint32_t)events[i].data.u64;
+    unsigned generation = (unsigned)(events[i].data.u64 >> 32);
     if (fd == looper->wake) {
       uint64_t value;
       while (read(looper->wake, &value, sizeof value) > 0) {
@@ -238,6 +242,9 @@ EXPORT int ALooper_pollOnce(int timeoutMillis, int* outFd, int* outEvents, void*
     pthread_mutex_lock(&looper->lock);
     Request* request = looper->requests;
     while (request && request->fd != fd) request = request->next;
+    /* Gone, or registered again since epoll_wait (an earlier callback in this batch did): the
+     * event was the old registration's. */
+    if (request && request->generation != generation) request = NULL;
     Request copy = request ? *request : (Request){0};
     pthread_mutex_unlock(&looper->lock);
     if (request == NULL) continue;
