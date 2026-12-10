@@ -1227,21 +1227,25 @@ class Commands:
         *,
         host: Any = None,
         enforce: Any = None,
+        user_certificates: Any = None,
         device: str | None = None,
         timeout: float = 120,
         check: bool = True,
         **args: Any,
     ) -> Any:
         """`networkSecurity`: the app's network security config (`source`, `base`, `domainConfigs`,
-        `debugOverrides`) and the cleartext requests it refused (`enforcement`); with `host`, which
-        configuration each host gets and whether it may use cleartext
+        `debugOverrides`), the cleartext requests it refused (`enforcement`) and the handshakes its
+        trust anchors and pins refused (`trust`); with `host`, which configuration each host gets
+        and whether it may use cleartext; with `userCertificates`, the device's user-installed CAs
           host: a name, or a list
+          user_certificates: PEM or DER files
         """
         return self._send(
             "networkSecurity",
             {
                 "host": host,
                 "enforce": enforce,
+                "userCertificates": user_certificates,
             },
             device,
             timeout,

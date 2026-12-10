@@ -150,6 +150,11 @@ public final class CleartextGate {
     return refused.get();
   }
 
+  /** Whether the code running now is the app's: a class from the APK is on the stack. */
+  static boolean fromApp() {
+    return caller().app;
+  }
+
   private static final class Caller {
     boolean app;
     boolean okhttp;

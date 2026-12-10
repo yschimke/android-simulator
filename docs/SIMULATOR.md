@@ -926,7 +926,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `content` | `op` (`query` / `insert` / `update` / `delete`), `uri`, `values`?, as `query` | provider reads and writes; `values` is `{"col":value}` or `{"col":{"type":"long","value":1}}` |
 | `settings` | `op` (`get` / `put` / `delete`), `namespace` (`system` / `secure` / `global`), `key`, `value`? | `Settings.*`; a put the system acts on is applied (below) |
 | `network` | `mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `bluetooth` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `lanHosts`? (name → address), `dataSaver`? | the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state |
-| `networkSecurity` | `host`? (a name, or a list), `enforce`? | the app's [network security config](#network-security-config) (`source`, `base`, `domainConfigs`, `debugOverrides`) and the cleartext requests it refused (`enforcement`); with `host`, which configuration each host gets and whether it may use cleartext |
+| `networkSecurity` | `host`? (a name, or a list), `enforce`?, `userCertificates`? (PEM or DER files) | the app's [network security config](#network-security-config) (`source`, `base`, `domainConfigs`, `debugOverrides`), the cleartext requests it refused (`enforcement`) and the handshakes its trust anchors and pins refused (`trust`); with `host`, which configuration each host gets and whether it may use cleartext; with `userCertificates`, the device's user-installed CAs |
 | `wifi` | `op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`? | access points in range, the one associated with, and the app's peer-to-peer requests |
 | `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `rfcomm` / `rfcommClose` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `uuids`? / `rfcomm`?, `socket`?, `battery`? / `level`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each, classic audio devices (headphones) connecting over A2DP and HFP, and RFCOMM sockets to them ([below](#network-wi-fi-and-bluetooth)) |
 | `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
@@ -2337,9 +2337,28 @@ refused, as on Android. Unlike a device, an OkHttp request has already
 connected when it is refused, so a server that is down fails the connect first. A WebView's page
 loads, NIO clients (Ktor CIO, `java.net.http.HttpClient`) and replayed routes are not checked.
 
-**Trust anchors and pins** are read and reported, not enforced: TLS is the host JVM's, with its own
-CAs, so a self-signed `@raw/` CA the config trusts is not trusted here, and a pin mismatch does not
-fail.
+**Trust anchors and pins** are enforced on the app's TLS handshakes. The platform's default trust
+manager (`TrustManagerFactory.getInstance(getDefaultAlgorithm()).init(null)`, the default
+`SSLContext` and `HttpsURLConnection`'s factory, and so OkHttp, Ktor and Coil unless the app brings
+its own) checks a server's chain against the anchors of the configuration its host gets, plus the
+`<debug-overrides>` of a debuggable app:
+
+| Anchor | Trusts |
+| --- | --- |
+| `system` | the host JVM's roots, with any `--proxy-ca` [below](#your-own-proxy-mockserver) |
+| `user` | the device's user-installed CAs: none until `networkSecurity`'s `userCertificates` adds some |
+| `@raw/…` | the PEM or DER certificates in that resource, one or several |
+
+So an app that trusts its staging server's self-signed CA through `@raw/staging_ca` connects here
+as on a phone, and one whose config lacks the anchor fails as a phone does, with
+`javax.net.ssl.SSLHandshakeException: … java.security.cert.CertPathValidatorException: Trust anchor
+for certification path not found.` A `<pin-set>` then wants one of its SPKI SHA-256 digests in the
+chain (or in the anchor that issued it), unless that anchor has `overridePins="true"` or the set's
+`expiration` has passed; otherwise the handshake fails with `Pin verification failed`. As on a
+device, an intercepting proxy is trusted only where the config trusts its CA (`--proxy-ca` is a
+`system` root, not a `user` one) and pins fail behind one. A trust manager the app builds from its
+own `KeyStore` bypasses the config, as on Android; only the app's handshakes are checked, the
+simulator's own use the JVM's roots.
 
 A library that asks the policy itself refuses on its own, as on a device: OkHttp 5's Android
 build (`okhttp-android`, or OkHttp 5 in an Android app) picks its Android platform whatever the
@@ -2347,13 +2366,19 @@ JVM, and its `UnknownServiceException` comes from that answer. The seams catch t
 and below, and OkHttp 5's JVM build, run on their JVM platform here and never ask.
 
 `networkSecurity` shows the config (`source`: the XML resource, `android:usesCleartextTraffic`, or
-`default (targetSdk N)`), with `host` which configuration each host gets, and `enforcement`: what
-the seams refused, the last few with their host and client (a library's own refusals are not
-counted). `network`'s `traffic.cleartextRefused` counts them too. `enforce: false` lets cleartext
-through the seams for the rest of the run; `NetworkSecurityPolicy` still answers from the config.
+`default (targetSdk N)`; each configuration's `trustAnchors`, and the subjects of the `certificates`
+its resources hold), with `host` which configuration each host gets, `enforcement`: what the seams
+refused, the last few with their host and client (a library's own refusals are not counted), and
+`trust`: the user CAs and the handshakes refused, with their host and why (`untrusted` or `pins`).
+`network`'s `traffic.cleartextRefused` counts the cleartext refusals too. `enforce: false` turns
+the config's refusals off for the rest of the run, cleartext and TLS alike (the app's handshakes
+then get the JVM's roots); `NetworkSecurityPolicy` still answers from the config.
+`userCertificates` takes PEM or DER files and replaces the user CAs (`[]` removes them), as
+installing a CA in the device's settings does.
 
 ```json
 {"id":1,"cmd":"networkSecurity","host":["10.0.2.2","api.example.com"]}
+{"id":2,"cmd":"networkSecurity","userCertificates":["charles-ca.pem"]}
 ```
 
 #### Inspecting traffic

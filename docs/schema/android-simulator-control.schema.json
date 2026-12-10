@@ -705,13 +705,16 @@
         }
       },
       "networkSecurity": {
-        "description": "the app's [network security config](#network-security-config) (`source`, `base`, `domainConfigs`, `debugOverrides`) and the cleartext requests it refused (`enforcement`); with `host`, which configuration each host gets and whether it may use cleartext",
-        "x-arguments": "`host`? (a name, or a list), `enforce`?",
+        "description": "the app's [network security config](#network-security-config) (`source`, `base`, `domainConfigs`, `debugOverrides`), the cleartext requests it refused (`enforcement`) and the handshakes its trust anchors and pins refused (`trust`); with `host`, which configuration each host gets and whether it may use cleartext; with `userCertificates`, the device's user-installed CAs",
+        "x-arguments": "`host`? (a name, or a list), `enforce`?, `userCertificates`? (PEM or DER files)",
         "properties": {
           "host": {
             "description": "a name, or a list"
           },
-          "enforce": {}
+          "enforce": {},
+          "userCertificates": {
+            "description": "PEM or DER files"
+          }
         }
       },
       "wifi": {
