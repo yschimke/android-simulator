@@ -153,9 +153,9 @@ jobs:
 
       - name: Paint the desktop windows
         run: |
-          command -v xvfb-run >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq xvfb; }
+          command -v xvfb-run >/dev/null || .github/scripts/apt-install.sh xvfb
           # The 3D device view's shot: Filament renders headless on Mesa's EGL and OpenGL ES.
-          dpkg -s libegl-mesa0 libgles2 >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri; }
+          dpkg -s libegl-mesa0 libgles2 >/dev/null 2>&1 || .github/scripts/apt-install.sh libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
           xvfb-run -a -s "-screen 0 1600x1200x24" ./gradlew :simulator-cli:desktopPreviews
           # Again as a 150% Linux desktop shows them: the fraction Java's X11 toolkit drops.
           xvfb-run -a -s "-screen 0 1600x1200x24" ./gradlew :simulator-cli:desktopPreviews \

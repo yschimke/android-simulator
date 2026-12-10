@@ -69,8 +69,7 @@ jobs:
       # (HostGl), and skip or draw nothing without them.
       - name: Install bubblewrap for the sandbox's tests, and Mesa's EGL
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap \
-            libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
+          .github/scripts/apt-install.sh bubblewrap libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
           if [ -d /etc/apparmor.d ] && command -v apparmor_parser >/dev/null; then
             printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
               'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}' \
