@@ -438,7 +438,7 @@ internal class DeviceShell(private val device: VirtualDevice) {
    * `screenrecord [--time-limit N] [--fps N] [--display-id N] <file>`, as a device runs it: records
    * the screen into `file` (under the device's storage, where `adb pull` finds it) and returns only
    * once it has stopped, at its time limit (180 s, adb's default), on `pkill -2 screenrecord` from
-   * another shell, or when the client closes the stream (Ctrl-C). `--size` and `--bit-rate` are
+   * another shell, or on Ctrl-C at a terminal (`adb shell -t`). `--size` and `--bit-rate` are
    * accepted and ignored. Android Studio's "Record screen" runs exactly this.
    */
   private fun screenrecord(args: List<String>, stdin: InputStream, out: ShellOutput): Int {
@@ -492,11 +492,21 @@ internal class DeviceShell(private val device: VirtualDevice) {
       if (written != null && written != target.absolutePath) {
         out.err("screenrecord: no H.264 encoder on the host (ffmpeg with libx264); wrote $written")
       }
-      // The client closing the stream (Ctrl-C) ends the recording too.
+      // Ctrl-C on a terminal (`adb shell -t`) ends the recording too. The end of stdin does not:
+      // the interactive shell runs commands with none, and a shell-v2 client may close it while it
+      // still reads the output.
       Thread(
           {
-            runCatching { while (stdin.read() >= 0) Unit }
-            stop.countDown()
+            runCatching {
+              while (true) {
+                val c = stdin.read()
+                if (c < 0) break
+                if (c == 3) {
+                  stop.countDown()
+                  break
+                }
+              }
+            }
           },
           "screenrecord-stdin",
         )

@@ -86,6 +86,23 @@ public class ScreenRecordingTest {
   }
 
   @Test
+  public void gifDelaysFollowTheTimelineAtAnyRate() {
+    for (int fps : new int[] {10, 15, 24, 30, 60}) {
+      long cs = 0;
+      long written = 0;
+      // A frame changing every tick for 3 seconds: dropped frames hand their time on.
+      for (long tick = 1; tick <= 3L * fps; tick++) {
+        int delay = ScreenRecording.gifDelay(tick, written, fps);
+        if (delay >= ScreenRecording.GIF_MIN_DELAY_CS) {
+          written += delay;
+          cs += delay;
+        }
+      }
+      assertEquals("fps " + fps, 300, cs);
+    }
+  }
+
+  @Test
   public void timeLimitExpires() throws Exception {
     File dir = Files.createTempDirectory("screenrecord-").toFile();
     try {

@@ -249,7 +249,9 @@ final class ScreenRecording {
     long next = System.nanoTime();
     long writtenVersion = -1;
     BufferedImage held = null;
-    int heldTicks = 0;
+    // The GIF's own clock: ticks elapsed, and centiseconds of delay written so far.
+    long ticks = 0;
+    long csWritten = 0;
     ByteBuffer bytes =
         ByteBuffer.allocate(canvas.getWidth() * canvas.getHeight() * 4)
             .order(ByteOrder.LITTLE_ENDIAN);
@@ -275,13 +277,17 @@ final class ScreenRecording {
           }
           if (changed != null) {
             if (held != null) {
-              gif.write(held, heldTicks * 100 / fps);
-              written++;
+              int cs = gifDelay(ticks, csWritten, fps);
+              // A frame shorter than a GIF's shortest delay is dropped: its time goes to the next.
+              if (cs >= GIF_MIN_DELAY_CS) {
+                gif.write(held, cs);
+                csWritten += cs;
+                written++;
+              }
             }
             held = changed;
-            heldTicks = 0;
           }
-          heldTicks++;
+          ticks++;
         }
         next += period;
         long wait = next - System.nanoTime();
@@ -295,12 +301,24 @@ final class ScreenRecording {
     }
     if (held != null && gif != null && failure == null) {
       try {
-        gif.write(held, Math.max(1, heldTicks) * 100 / fps);
+        gif.write(held, Math.max(GIF_MIN_DELAY_CS, gifDelay(ticks, csWritten, fps)));
         written++;
       } catch (IOException e) {
         failure = e;
       }
     }
+  }
+
+  /** The shortest delay players honour: browsers play 0 and 1 cs as 10 cs. */
+  static final int GIF_MIN_DELAY_CS = 2;
+
+  /**
+   * The delay, in centiseconds, of a frame held until tick {@code ticks} when {@code csWritten}
+   * have been written before it: from the timeline, not per frame, so rounding never accumulates
+   * and the GIF plays as long as it recorded.
+   */
+  static int gifDelay(long ticks, long csWritten, int fps) {
+    return (int) Math.min(65_535, Math.round(ticks * 100.0 / fps) - csWritten);
   }
 
   /** Stops, finishes the file and returns it; throws when it could not be written. */
@@ -428,7 +446,8 @@ final class ScreenRecording {
       control.setAttribute("disposalMethod", "none");
       control.setAttribute("userInputFlag", "FALSE");
       control.setAttribute("transparentColorFlag", "FALSE");
-      control.setAttribute("delayTime", Integer.toString(Math.max(2, Math.min(65_535, delayCs))));
+      control.setAttribute(
+          "delayTime", Integer.toString(Math.max(GIF_MIN_DELAY_CS, Math.min(65_535, delayCs))));
       control.setAttribute("transparentColorIndex", "0");
       IIOMetadataNode apps = child(root, "ApplicationExtensions");
       if (apps.getLength() == 0) {
