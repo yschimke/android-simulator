@@ -1899,7 +1899,9 @@ class SimulatorMcp(
           "{mode?: wifi|cellular|ethernet|vpn|captive|offline, wifi?, data?, airplane?, " +
           "metered?, cellular?: 5g|lte|3g|2g, latencyMs?, kbps?, block? [hosts], dataSaver?} " +
           "(ConnectivityManager, its callbacks and the app's real traffic: offline, connections " +
-          "fail as on a device); wifi {op: status|scan|connect|disconnect|request, networks? " +
+          "fail as on a device); networkSecurity {host? (a name or a list), enforce?} (the " +
+          "app's network security config, which host gets which domain-config, and the " +
+          "cleartext requests it refused); wifi {op: status|scan|connect|disconnect|request, networks? " +
           "[{ssid, rssi?, security?}], ssid?, answer?: accept|reject, policy?: accept|reject|ask} " +
           "(a WifiNetworkSpecifier request is a wifiRequest event); bluetooth {op: status|enable|" +
           "disable|request|advertise|found|remove|bond|unbond|notify|disconnect, address?, name?, " +
@@ -2496,6 +2498,7 @@ class SimulatorMcp(
         "files",
         "content",
         "network",
+        "networkSecurity",
         "wifi",
         "bluetooth",
         "audio",
