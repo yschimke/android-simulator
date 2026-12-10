@@ -194,6 +194,13 @@ internal class DeviceShell(private val device: VirtualDevice) {
         }
       "am" -> activity(argv, args, out)
       "screencap" -> screencap(args, out)
+      "screenrecord" -> screenrecord(args, stdin, out)
+      // Android Studio stops its screen recording with `pkill -2 screenrecord`.
+      "pkill",
+      "killall" ->
+        if (args.lastOrNull() == "screenrecord") {
+          if (recordings[device]?.countDown() == null) 1 else 0
+        } else simulator(argv, out)
       "ls" -> files.ls(args, out)
       "mkdir" -> files.mkdir(args, out)
       "rm" -> files.rm(args, out)
@@ -427,6 +434,100 @@ internal class DeviceShell(private val device: VirtualDevice) {
     return 0
   }
 
+  /**
+   * `screenrecord [--time-limit N] [--fps N] [--display-id N] <file>`, as a device runs it: records
+   * the screen into `file` (under the device's storage, where `adb pull` finds it) and returns only
+   * once it has stopped, at its time limit (180 s, adb's default), on `pkill -2 screenrecord` from
+   * another shell, or on Ctrl-C at a terminal (`adb shell -t`). `--size` and `--bit-rate` are
+   * accepted and ignored. Android Studio's "Record screen" runs exactly this.
+   */
+  private fun screenrecord(args: List<String>, stdin: InputStream, out: ShellOutput): Int {
+    var limitSeconds = 180L
+    var fps: Int? = null
+    var display: Int? = null
+    var file: String? = null
+    val it = args.iterator()
+    while (it.hasNext()) {
+      when (val arg = it.next()) {
+        "--time-limit" -> limitSeconds = it.next().toLong()
+        "--fps" -> fps = it.next().toInt()
+        "--display-id" -> display = it.next().toInt()
+        "--size",
+        "--bit-rate" -> it.next()
+        "--verbose",
+        "--bugreport" -> Unit
+        else ->
+          if (arg.startsWith("-")) return out.fail("screenrecord: unknown option $arg")
+          else file = arg
+      }
+    }
+    if (file == null) return out.fail("screenrecord: no output file")
+    if (limitSeconds <= 0 || limitSeconds > 180) limitSeconds = 180
+    val target =
+      device.storage.resolve(file) ?: return out.fail("screenrecord: $file: Read-only file system")
+    val stop = java.util.concurrent.CountDownLatch(1)
+    if (recordings.putIfAbsent(device, stop) != null) {
+      return out.fail("screenrecord: a recording is already running")
+    }
+    try {
+      val started =
+        try {
+          device
+            .simulator()
+            .request(
+              "screenrecord",
+              *listOfNotNull(
+                  "op" to JsonPrimitive("start"),
+                  "path" to JsonPrimitive(target.absolutePath),
+                  "maxSeconds" to JsonPrimitive(limitSeconds),
+                  fps?.let { "fps" to JsonPrimitive(it) },
+                  display?.let { "display" to JsonPrimitive(it) },
+                )
+                .toTypedArray(),
+            )
+        } catch (e: SimulatorLink.SimulatorError) {
+          return out.fail("screenrecord: " + AdbText.error(e.message ?: "failed"))
+        }
+      val written = (started["path"] as? JsonPrimitive)?.contentOrNull
+      if (written != null && written != target.absolutePath) {
+        out.err("screenrecord: no H.264 encoder on the host (ffmpeg with libx264); wrote $written")
+      }
+      // Ctrl-C on a terminal (`adb shell -t`, or the interactive prompt) ends the recording too.
+      // The end of stdin does not: a shell-v2 client may close it while it still reads the output.
+      Thread(
+          {
+            runCatching {
+              while (true) {
+                val c = stdin.read()
+                if (c < 0) break
+                if (c == 3) {
+                  stop.countDown()
+                  break
+                }
+              }
+            }
+          },
+          "screenrecord-stdin",
+        )
+        .apply {
+          isDaemon = true
+          start()
+        }
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(limitSeconds)
+      while (!device.exit.isDone && System.nanoTime() < deadline) {
+        if (stop.await(250, TimeUnit.MILLISECONDS)) break
+      }
+      try {
+        device.simulator().request("screenrecord", "op" to JsonPrimitive("stop"))
+      } catch (_: SimulatorLink.SimulatorError) {
+        // Stopped already, at its own time limit.
+      }
+      return 0
+    } finally {
+      recordings.remove(device, stop)
+    }
+  }
+
   /** The simulator's translation of an adb shell command, printed as a device prints it. */
   private fun simulator(
     argv: List<String>,
@@ -450,6 +551,10 @@ internal class DeviceShell(private val device: VirtualDevice) {
 
   private companion object {
     val NULL: OutputStream = OutputStream.nullOutputStream()
+
+    /** Each device's running `screenrecord`, which `pkill -2 screenrecord` stops. */
+    val recordings =
+      java.util.concurrent.ConcurrentHashMap<VirtualDevice, java.util.concurrent.CountDownLatch>()
   }
 }
 

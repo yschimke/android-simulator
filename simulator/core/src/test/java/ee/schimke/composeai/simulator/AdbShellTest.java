@@ -75,6 +75,21 @@ public class AdbShellTest {
     assertEquals(true, device.get("devicePath"));
   }
 
+  @Test
+  public void screenrecordStartsAndStops() {
+    Map<String, Object> c =
+        t("adb shell screenrecord --time-limit 30 --size 720x1280 --bit-rate 4000000 /sdcard/demo.mp4");
+    assertEquals("screenrecord", c.get("cmd"));
+    assertEquals("start", c.get("op"));
+    assertEquals("/sdcard/demo.mp4", c.get("path"));
+    assertEquals(true, c.get("devicePath"));
+    assertEquals(30, c.get("maxSeconds"));
+    assertEquals(null, c.get("display"));
+    assertEquals(1, t("screenrecord --display-id 1 --fps 5 d.mp4").get("display"));
+    assertEquals("stop", t("screenrecord --stop").get("op"));
+    assertThrows(AdbShell.UnsupportedException.class, () -> t("screenrecord --output-format=h264 x"));
+  }
+
   // am
 
   @Test

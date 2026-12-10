@@ -2006,7 +2006,9 @@ class SimulatorMcp(
           "matchBody?, routes?, addRoute?, clearRoutes?} (the network inspector, HAR replay and " +
           "per-route fault injection); navigation {clear?} (Jetpack Navigation graphs, current " +
           "destination, back stack, fragments and visited/unvisited screen coverage); pcap " +
-          "{path? | stop?, summary?} (a Wireshark capture); inspector {open: network|layout} " +
+          "{path? | stop?, summary?} (a Wireshark capture); screenrecord {op?: start|stop|" +
+          "status, path?, format?: auto|mp4|gif, fps?, display?, maxSeconds?} (records the " +
+          "screen to an MP4 through the host's ffmpeg, else a GIF); inspector {open: network|layout} " +
           "(opens the window's tool); localization {allowList?} (audits overflows, missing " +
           "translations, hard-coded strings). Phone system UI: statusBar; navigationBar {mode?: " +
           "gesture|buttons|none}; lockScreen {op?: status|lock|unlock|pin, pin?}; keyboard {op?: " +
@@ -2569,6 +2571,7 @@ class SimulatorMcp(
         "snapshot",
         "navigation",
         "pcap",
+        "screenrecord",
         "inspector",
         "controls",
         "plugins",

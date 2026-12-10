@@ -141,6 +141,46 @@ class Commands:
             args,
         )
 
+    def screenrecord(
+        self,
+        *,
+        op: Any = None,
+        path: Any = None,
+        format: Any = None,
+        fps: Any = None,
+        max_seconds: Any = None,
+        display: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`screenrecord`: records a display as `adb shell screenrecord` does: `start` writes an MP4
+        (through the host's `ffmpeg` with `libx264`) or else an animated GIF to `path` (a `.gif`
+        path is a GIF; the extension is made to match the format), `fps` times a second (MP4 15, GIF
+        10, at most 60), until `stop` or `maxSeconds` (default 180, `0` for none) and a
+        `screenrecord` event with `state` `stopped`; `status` (the default with no `path`) says
+        whether one runs. One at a time; a quit finishes it. Answers `path`, `format`, `width`,
+        `height`, `fps`, `elapsedMs` and `frames` (screens captured)
+          op: start / stop / status
+          format: auto / mp4 / gif
+        """
+        return self._send(
+            "screenrecord",
+            {
+                "op": op,
+                "path": path,
+                "format": format,
+                "fps": fps,
+                "maxSeconds": max_seconds,
+                "display": display,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
     def display_list(
         self,
         *,

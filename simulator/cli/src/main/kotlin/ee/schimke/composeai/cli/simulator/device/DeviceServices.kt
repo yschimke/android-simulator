@@ -367,8 +367,12 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
   }
 
   /** A shell with a prompt, echoing what is typed as a terminal on a pty does. */
-  private fun interactive(input: InputStream, out: ShellOutput): Int {
+  private fun interactive(terminal: InputStream, session: ShellOutput): Int {
+    // A foreground command writes from its own thread: one lock keeps its output, the prompt's
+    // echo and the packets they are buffered into whole.
+    val out = locked(session)
     val prompt = "${device.config.serial}:/ $ "
+    val input = Typed(terminal)
     out.write(prompt.toByteArray())
     out.stdout.flush()
     val line = StringBuilder()
@@ -383,9 +387,8 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
           val text = line.toString().trim()
           line.clear()
           if (text == "exit") return exit
-          if (text.isNotEmpty())
-            exit = device.shell.run(text, InputStream.nullInputStream(), crlf(out))
-          out.write(prompt.toByteArray())
+          if (text.isNotEmpty()) exit = foreground(text, prompt, input, out)
+          else out.write(prompt.toByteArray())
         }
         0x7f,
         0x08 ->
@@ -405,6 +408,129 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
       }
       out.stdout.flush()
     }
+  }
+
+  /**
+   * Runs [text] as the terminal's foreground command: what is typed while it runs is its stdin, and
+   * Ctrl-C (or Ctrl-D) ends that stdin after handing it the `0x03` (`0x04`), as an interrupt ends
+   * `logcat` or `screenrecord` on a device. The command reads its own [Keys], never the terminal:
+   * when it ends they close, so a reader it leaves behind cannot take the prompt's keys, and what
+   * it did not read (lines pasted or piped after it) goes back to the prompt in order. The
+   * command's thread writes the next [prompt] as it ends, since this one is waiting for a key.
+   */
+  private fun foreground(text: String, prompt: String, input: Typed, out: ShellOutput): Int {
+    val keys = Keys()
+    val unread = java.util.concurrent.CompletableFuture<List<Int>>()
+    val done = java.util.concurrent.CompletableFuture<Int>()
+    Thread(
+        {
+          val code = runCatching {
+            device.shell.run(text, keys, crlf(out))
+          }
+            .getOrElse {
+              out.write("${it.message ?: it}\r\n".toByteArray())
+              1
+            }
+          // An interrupt was the command's; the rest of what it left is the prompt's.
+          unread.complete(keys.drain().filter { it >= 0 && it != 3 && it != 4 })
+          // Written before it is done: the prompt's thread then returns to a quiet output.
+          out.write(prompt.toByteArray())
+          out.stdout.flush()
+          done.complete(code)
+        },
+        "shell-foreground",
+      )
+      .apply {
+        isDaemon = true
+        start()
+      }
+    var late: Int? = null
+    while (!done.isDone) {
+      val c = input.read()
+      if (done.isDone) {
+        // The command ended while this waited for a key: the key is the prompt's.
+        late = c
+        break
+      }
+      if (!keys.offer(c)) {
+        // The command ended (and gave back its keys) just as this one came: the prompt's too.
+        late = c
+        break
+      }
+      if (c < 0) break
+      if (c == 3 || c == 4) {
+        if (c == 3) out.write("^C\r\n".toByteArray())
+        out.stdout.flush()
+        keys.offer(-1)
+      }
+    }
+    val code = done.get()
+    input.unread(unread.get() + listOfNotNull(late?.takeIf { it >= 0 }))
+    return code
+  }
+
+  /** The terminal's keys, with those a foreground command left unread put back first. */
+  private class Typed(private val terminal: InputStream) {
+    private val pending = ArrayDeque<Int>()
+    private var ended = false
+
+    fun read(): Int =
+      pending.removeFirstOrNull()
+        ?: if (ended) -1 else terminal.read().also { if (it < 0) ended = true }
+
+    fun unread(keys: List<Int>) {
+      pending.addAll(0, keys)
+    }
+  }
+
+  /** A foreground command's stdin: the keys typed while it runs, `-1` ending them. */
+  private class Keys : InputStream() {
+    private val lock = Object()
+    private val queue = ArrayDeque<Int>()
+    private var ended = false
+    private var closed = false
+
+    /** Queues [c] for the command; false once it has ended and [drain]ed them. */
+    fun offer(c: Int): Boolean =
+      synchronized(lock) {
+        if (closed) return false
+        queue.addLast(c)
+        lock.notifyAll()
+        true
+      }
+
+    override fun read(): Int {
+      synchronized(lock) {
+        while (!ended && !closed && queue.isEmpty()) lock.wait()
+        if (ended || closed) return -1
+        val c = queue.removeFirst()
+        if (c < 0) ended = true
+        return c
+      }
+    }
+
+    /** Ends the keys for good, returning those still queued. */
+    fun drain(): List<Int> =
+      synchronized(lock) {
+        closed = true
+        lock.notifyAll()
+        queue.toList().also { queue.clear() }
+      }
+  }
+
+  /** [out] with every write and flush, to either stream, under one lock. */
+  private fun locked(out: ShellOutput): ShellOutput {
+    val lock = Any()
+    fun wrap(target: OutputStream) =
+      object : OutputStream() {
+        override fun write(b: Int) = synchronized(lock) { target.write(b) }
+
+        override fun write(b: ByteArray, off: Int, len: Int) =
+          synchronized(lock) { target.write(b, off, len) }
+
+        override fun flush() = synchronized(lock) { target.flush() }
+      }
+    return ShellOutput(wrap(out.stdout), wrap(out.stderr))
   }
 
   /** A terminal in raw mode wants `\r\n`. */

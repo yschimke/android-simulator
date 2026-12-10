@@ -189,6 +189,8 @@ final class AdbShell {
         break;
       case "screencap":
         return screencap(a, redirect);
+      case "screenrecord":
+        return screenrecord(a);
       case "uiautomator":
         return uiautomator(a, redirect);
       case "getprop":
@@ -1400,6 +1402,48 @@ final class AdbShell {
     } else if (redirect != null) {
       command.put("path", redirect);
     }
+    a.end();
+    return command;
+  }
+
+  /**
+   * {@code screenrecord [--time-limit N] [--display-id N] [--fps N] <file.mp4>} starts the
+   * {@code screenrecord} command, which returns at once rather than blocking until the time limit;
+   * {@code screenrecord --stop} (not adb's) finishes it. {@code --size}, {@code --bit-rate} and
+   * {@code --bugreport} are accepted and ignored; {@code --verbose} too.
+   */
+  private static Map<String, Object> screenrecord(Args a) {
+    Map<String, Object> command = cmd("screenrecord");
+    while (a.hasNext() && a.peek().startsWith("--")) {
+      String option = a.next();
+      switch (option) {
+        case "--time-limit":
+          command.put("maxSeconds", parseInt(a.required(option), option));
+          break;
+        case "--display-id":
+          command.put("display", parseInt(a.required(option), option));
+          break;
+        case "--fps":
+          command.put("fps", parseInt(a.required(option), option));
+          break;
+        case "--size":
+        case "--bit-rate":
+          a.required(option);
+          break;
+        case "--bugreport":
+        case "--verbose":
+          break;
+        case "--stop":
+          command.put("op", "stop");
+          a.end();
+          return command;
+        default:
+          throw new UnsupportedException("screenrecord " + option + " is not supported");
+      }
+    }
+    command.put("op", "start");
+    command.put("path", a.required("file"));
+    command.put("devicePath", true);
     a.end();
     return command;
   }
