@@ -882,7 +882,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `ping` | | uptime |
 | `zoom` | `value`? (`in`, `out`, `actual`, `fit`, `"75%"` or `0.75`) | the window's [zoom](#running-an-apk-in-the-robolectric-simulator); returns `scale`, the device and shown sizes, where the display is on screen (`screenX`, `screenY`) and `alwaysOnTop`. Errors with `--headless` |
 | `wait` | `ms` (or `settleMs`), `until`?, `quietMs`?, `display`? | lets the app run; with `"until":"still"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled at once and then once per quiet period (two equal frames prove it, so a screen already at rest answers after one quiet period), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
-| `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
+| `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`?, `vision`?, `radius`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone; `vision` filters the image as a [colour-vision deficiency or blurred vision](#vision-deficiencies) sees it (`radius`: the blur's, in pixels) |
 | `displayList` | `path`?, `display`?, `reset`?, `whole`? | the frame as drawing operations ([`displaylist/1`](design/SIMULATOR_DISPLAY_LISTS.md)), a frontend redraws at its own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A display's images are sent once; `reset` sends them all again. A frame's `stream` and `seq` number a display's frames: a gap is a frame another reader took. `whole` is a frame of its own, every image in it, leaving the display's images as they were |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `composition` | `count`? (true starts counting recompositions from zero, false stops), `display`? | the Compose tree (the Layout Inspector's): each Compose view's composables on screen, `name`, `file`, `line`, `package`, `lib` (a library's), `bounds`, `children`, and while counting `count`, the times each composed since counting began (per call site) |
@@ -3075,6 +3075,34 @@ and leave out Robolectric instrumenting a class on first use. The contrast reads
 pixels, so a font the simulator draws differently can move it. Each finding says how sure it is
 (`confidence`); an `info` rule is a prompt to look, not a bug.
 
+### Vision deficiencies
+
+`screenshot` with `vision` returns the screen as someone with a colour-vision deficiency or blurred
+vision sees it, as Chrome DevTools' **Rendering → Emulate vision deficiencies** shows a page. Only
+the image is filtered; the app, its configuration and its accessibility tree are unchanged:
+
+```
+→ {"cmd":"screenshot","vision":"deuteranopia","path":"deuteranopia.png"}
+← {"ok":true,"result":{"width":540,"height":960,"vision":"deuteranopia","path":"deuteranopia.png"}}
+```
+
+| `vision` | Who | Model |
+| --- | --- | --- |
+| `deuteranopia` | no green cones, the commonest (about 1 man in 20 has deuteranomaly or deuteranopia) | Machado, Oliveira & Fernandes 2009, full severity, in linear RGB (Chromium's matrices) |
+| `protanopia` | no red cones: reds also darken | the same |
+| `tritanopia` | no blue cones (rare) | the same |
+| `achromatopsia` | no colour at all | Rec. 709 luminance |
+| `blurred` | low acuity | a three-pass box blur, about Gaussian, of `radius` pixels (default 2 dp) |
+
+![The adaptive sample's Photos tab: as drawn, then deuteranopia, protanopia, tritanopia, achromatopsia and blurred](design/evidence/vision-filters/photos-tab.png)
+
+The MCP `simulator_screenshot` tool takes `vision` (and `radius`) too, and a scenario takes one as
+a named snapshot, `- snapshot: { name: protan, vision: protanopia }` (`radius` beside it for
+`blurred`), which a hosted scenario returns with its other snapshots. Use it beside
+the [`a11y.contrast` finding](#runtime-findings---findings): contrast catches text too faint for
+everyone, `vision` catches state that only colour carries (a red error field, a green "online"
+dot, a chart's series).
+
 ### Privacy and Data Safety audit (`android-simulator privacy`, `--privacy-canaries`)
 
 Opt-in. `--privacy-canaries` (or a `privacy` section in `--state`) seeds the simulated device with
@@ -3907,7 +3935,8 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
 - **Scenario runner** (`--scenario <file.jsonl|json|yaml> [--report-dir <dir>]`) replays steps
   headlessly against single-app or `--install` multi-app topologies. A step is a control command
   (`{"cmd":"clock",…}`, or the `clock` / `health` / `battery` / `weather` / `accel` / `watchface` /
-  `ambient` / `tap` shorthands), optionally with `snapshot` (a named PNG in the report directory) and
+  `ambient` / `tap` shorthands), optionally with `snapshot` (a named PNG in the report directory; `{name, vision, radius}`
+  takes it [as a vision deficiency sees it](#vision-deficiencies)) and
   `expect` (dotted paths into `last` — the step's command result — `status` (`watchface op:status`)
   and `events`, matched by value, `#RRGGBB±tol`, `"> 0.1"`-style comparisons, `contains`,
   `events.contains` and `frame.changedFrom` / `unchangedFrom` / `litPixelRatio` / `regionColor` /
