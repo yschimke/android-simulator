@@ -161,6 +161,15 @@ jobs:
           fi
           echo "$APK_SHA256  $file" | sha256sum -c -
 
+      # Mesa's EGL and OpenGL ES, which the apps' React Native graphics and the WebView's Chromium
+      # draw through: ubuntu-26.04 images from 20261207 no longer ship libGLESv2.so.2.
+      - name: Install Mesa's EGL and OpenGL ES
+        run: |
+          dpkg -s libegl-mesa0 libgles2 >/dev/null 2>&1 \
+            || .github/scripts/apt-install.sh libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
+          # The WebView's browser: ChromiumFinder looks for these on PATH.
+          command -v google-chrome chromium chromium-browser || echo "::warning::no Chrome on PATH"
+
       # The simulator runs on Java 21; the runner image has one.
       - name: Run the scenario
         run: |
