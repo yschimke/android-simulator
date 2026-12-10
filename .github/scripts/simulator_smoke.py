@@ -4,7 +4,7 @@ agent drives it. `--cli` is the standalone `android-simulator` binary (`:simulat
 or `compose-preview`, which runs it as `compose-preview android-simulator`.
 
     simulator_smoke.py --cli <android-simulator> --apk <apk> \\
-        --check surface-view|host-natives|rive|gl|native-gl \\
+        --check surface-view|host-natives|rive|gl|native-gl|unity \\
         [--sdk 35] [--java <JDK 21 home>] [--out <dir>] [--expect <log text>]...
 
 Every run checks that the control channel's stdout carries only JSON (one object a line) and that
@@ -26,6 +26,9 @@ the app reaches `ready`. Then, per sample:
                  EGL, then a message to the main thread through its native ALooper, as
                  GameActivity sends them) and a screenshot shows its red triangle on green; a tap
                  turns the green blue.
+  unity          samples/unity's Unity player (built by .github/workflows/unity-sample.yml) logs
+                 `UnitySample: PASS 60 frames`, and a screenshot shows its red square on green; a
+                 tap turns the green blue.
 
 `--expect` (repeatable) also requires its text in the log once the check passes: `--expect
 "PASS compose: a GPU worker started"` for samples/rive on a host with OpenGL ES.
@@ -314,8 +317,8 @@ def check_gl(sim: Simulator, out: Path) -> str:
     return f"the GLSurfaceView drew ({width}x{height}); {counts}\n{renderer.strip()}\nscreenshot: {shot}"
 
 
-def wait_for_log(sim: Simulator, passed: str, failed: str) -> None:
-    deadline = time.monotonic() + DONE_TIMEOUT_S
+def wait_for_log(sim: Simulator, passed: str, failed: str, timeout: float = DONE_TIMEOUT_S) -> None:
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         log = sim.log()
         failures = [line for line in log.splitlines() if failed in line]
@@ -326,7 +329,7 @@ def wait_for_log(sim: Simulator, passed: str, failed: str) -> None:
         if sim.process.poll() is not None:
             raise SmokeFailure(f"the simulator ended before {passed} (exit {sim.process.returncode})")
         time.sleep(1)
-    raise SmokeFailure(f"no `{passed}` within {DONE_TIMEOUT_S}s")
+    raise SmokeFailure(f"no `{passed}` within {timeout:.0f}s")
 
 
 def check_native_gl(sim: Simulator, out: Path) -> str:
@@ -367,12 +370,51 @@ def check_native_gl(sim: Simulator, out: Path) -> str:
     )
 
 
+def check_unity(sim: Simulator, out: Path) -> str:
+    # IL2CPP's start and Unity's first frames on llvmpipe are slower than the samples' own.
+    wait_for_log(sim, "UnitySample: PASS", "UnitySample: FAIL", timeout=600)
+    time.sleep(SCREENSHOT_SETTLE_S)
+    shot = out / "unity.png"
+    sim.command("screenshot", path=str(shot))
+    width, height, rows = decode_png(shot.read_bytes())
+    counts = color_counts(rows, 0, height)
+    floor = width * height // 20
+    missing = [name for name in ("green", "red") if counts[name] < floor]
+    if missing:
+        raise SmokeFailure(
+            f"the player's frame is missing {', '.join(missing)} "
+            f"(pixels per colour: {counts}, need {floor}); see {shot}"
+        )
+    # Outside the red square: Unity's input reaches the script, and its next frames the screen.
+    sim.command("tap", x=width // 2, y=height // 8)
+    wait_for_log(sim, "UnitySample: touched", "UnitySample: FAIL", timeout=60)
+    deadline = time.monotonic() + 30
+    tapped = out / "unity-tapped.png"
+    while True:
+        time.sleep(1)
+        sim.command("screenshot", path=str(tapped))
+        _, _, tapped_rows = decode_png(tapped.read_bytes())
+        after = color_counts(tapped_rows, 0, height)
+        if after["blue"] >= floor and after["red"] >= floor:
+            break
+        if time.monotonic() > deadline:
+            raise SmokeFailure(f"a tap did not turn the player's frame blue ({after}); see {tapped}")
+    lines = sim.log().splitlines()
+    renderer = next((line for line in lines if "UnitySample: renderer" in line), "")
+    passed = next((line for line in lines if "UnitySample: PASS" in line), "")
+    return (
+        f"the player drew ({width}x{height}); {counts}, then after a tap {after}\n"
+        f"{passed.strip()}\n{renderer.strip()}\nscreenshots: {shot}, {tapped}"
+    )
+
+
 CHECKS = {
     "surface-view": check_surface_view,
     "host-natives": check_host_natives,
     "rive": check_rive,
     "gl": check_gl,
     "native-gl": check_native_gl,
+    "unity": check_unity,
 }
 
 
