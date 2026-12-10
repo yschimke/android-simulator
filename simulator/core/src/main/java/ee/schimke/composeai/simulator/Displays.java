@@ -841,6 +841,10 @@ public final class Displays {
       SimulatorShadowSurfaceView.drawFrames(
           canvas, root.view, root.location.x, root.location.y, surfaces, true);
     }
+    // Over every window, as capture draws it: the display's cutout.
+    if (id == Display.DEFAULT_DISPLAY && DisplayCutouts.active()) {
+      DisplayCutouts.draw(canvas, size.x, size.y);
+    }
     return size;
   }
 

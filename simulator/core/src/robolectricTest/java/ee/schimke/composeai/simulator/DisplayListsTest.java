@@ -582,6 +582,26 @@ public class DisplayListsTest {
   }
 
   @Test
+  public void aDisplaysCutoutIsDrawnOverItsWindows() throws Exception {
+    Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+    View white = new View(activity);
+    white.setBackgroundColor(Color.WHITE);
+    activity.setContentView(white);
+    DisplayCutouts.set(DisplayCutouts.Shape.TALL);
+    try {
+      org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+      JSONObject frame = DisplayLists.recordDisplay(Display.DEFAULT_DISPLAY, true);
+      int width = frame.getInt("width");
+      Bitmap replayed = Bitmap.createBitmap(width, frame.getInt("height"), Bitmap.Config.ARGB_8888);
+      DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
+      // The tall notch, top centre, black as a screenshot draws it.
+      assertEquals(Color.BLACK, replayed.getPixel(width / 2, 2));
+    } finally {
+      DisplayCutouts.set(DisplayCutouts.Shape.NONE);
+    }
+  }
+
+  @Test
   public void aDisplaysImagesAreSentOnce() throws Exception {
     Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
     ImageView image = new ImageView(activity);
