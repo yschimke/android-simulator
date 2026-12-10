@@ -81,6 +81,71 @@ internal class VirtualDevice(
   val bootTimeMs: Long = System.currentTimeMillis()
 
   /**
+   * `am set-debug-app`'s package, and whether it waits for a debugger (`-w`) and keeps doing so
+   * after one launch (`--persistent`).
+   */
+  data class DebugApp(val packageName: String, val wait: Boolean, val persistent: Boolean)
+
+  @Volatile
+  var debugApp: DebugApp? = null
+    private set
+
+  /** Bumped whenever the debuggable process changes: `track-jdwp` and `track-app` resend. */
+  private val processGeneration = java.util.concurrent.atomic.AtomicInteger()
+
+  val processesVersion: Int
+    get() = processGeneration.get()
+
+  /** The debuggable processes: the running simulator JVM, while it runs. */
+  fun debuggablePids(): List<Long> =
+    link?.takeIf { it.alive && it.jdwpPort != null }?.let { listOf(it.pid) } ?: emptyList()
+
+  /** The JVM [pid] names, if it is the running simulator and debuggable. */
+  fun debuggable(pid: Long): SimulatorLink? = link?.takeIf {
+    it.alive && it.pid == pid && it.jdwpPort != null
+  }
+
+  /** What ddmlib's `HELO` reports for [simulator]: its pid and the installed package. */
+  fun jdwpProcess(simulator: SimulatorLink): Jdwp.Process =
+    Jdwp.Process(
+      pid = simulator.pid.toInt(),
+      packageName = installed?.packageName ?: SYSTEM_PACKAGE,
+      abi = abi(),
+    )
+
+  /** Debuggers attached now: a `jdwp:` stream that has carried a JDWP command. */
+  val debuggers = java.util.concurrent.atomic.AtomicInteger()
+
+  fun setDebugApp(app: DebugApp?) {
+    debugApp = app
+  }
+
+  /**
+   * Whether `am start` of the installed app should wait for a debugger: `-D`, or `am set-debug-app
+   * -w` naming it. A non-persistent `set-debug-app` is used up by the launch, as on a device.
+   */
+  fun takeDebugWait(debugFlag: Boolean): Boolean {
+    val pkg = installed?.packageName ?: return false
+    val app = debugApp
+    val named = app != null && app.packageName == pkg && app.wait
+    if (named && !app!!.persistent) debugApp = null
+    return debugFlag || named
+  }
+
+  /**
+   * Starts the installed app's process again, stopped before `main` until a debugger attaches and
+   * resumes it, as a device starts a process `am set-debug-app -w` names. Returns at once: the
+   * returned future completes when the app is up, after the debugger let it run.
+   */
+  fun restartForDebugger(): CompletableFuture<SimulatorLink> {
+    val apk = installed?.apk ?: config.systemApk
+    val command = simulatorCommand(apk)
+    val started = lock.withLock { bootCommand(command, suspend = true) }
+    return started?.ready?.thenApply { started }
+      ?: CompletableFuture.failedFuture(SimulatorLink.SimulatorError("the device has shut down"))
+  }
+
+  /**
    * Boots the device: on [apk] already installed when there is one, as `android-simulator --adb
    * app.apk` asks, so it boots once rather than empty and then again for the install. An APK that
    * cannot be installed leaves the device empty, and why is returned; a simulator that cannot start
@@ -213,14 +278,26 @@ internal class VirtualDevice(
    * Replaces the running simulator with one booted from [command]. The old one is dropped from
    * [link] before it is stopped, so only the current simulator ending ends the device.
    */
-  private fun bootCommand(command: List<String>) {
-    if (exit.isDone) return
+  private fun bootCommand(command: List<String>, suspend: Boolean = false): SimulatorLink? {
+    if (exit.isDone) return null
     val old = link
     link = null
     displayIds.clear()
     old?.stop()
-    val started = SimulatorLink(command) { line -> if (!logcat.offer(line)) onLine(line) }
+    processGeneration.incrementAndGet()
+    // Every process on the device is debuggable, as on a userdebug emulator image: a JDWP agent on
+    // a loopback port of its own, reached through `jdwp:<pid>`.
+    val jdwpPort = Jdwp.freePort()
+    val started =
+      SimulatorLink(
+        Jdwp.withAgent(command, Jdwp.agent(jdwpPort, suspend)),
+        jdwpPort = jdwpPort,
+        waitsForDebugger = suspend,
+      ) { line ->
+        if (!logcat.offer(line)) onLine(line)
+      }
     link = started
+    processGeneration.incrementAndGet()
     // A follower outlives the simulator an install replaces: the new one follows for it too.
     // Run asynchronously: `ready` is completed on SimulatorLink's stdout-reader thread, so a
     // synchronous `request()` here would deadlock waiting for a reply from the same thread.
@@ -229,8 +306,10 @@ internal class VirtualDevice(
       started.ready.thenRunAsync { phoneCalls.syncTo(started) }
     }
     started.onExit().thenAccept { process ->
+      processGeneration.incrementAndGet()
       if (link === started) exit.complete(process.exitValue())
     }
+    return started
   }
 
   /**
@@ -265,7 +344,7 @@ internal class VirtualDevice(
   /** `getprop`: what an emulator's system image reports, for this device. */
   fun properties(): Map<String, String> {
     val formFactor = config.formFactor
-    val abi = if (System.getProperty("os.arch").contains("aarch64")) "arm64-v8a" else "x86_64"
+    val abi = abi()
     val model =
       when {
         formFactor == ApkFormFactor.WEAR -> "Compose Preview Watch"
@@ -341,6 +420,10 @@ internal class VirtualDevice(
   }
 
   private fun release(): String = RELEASES[config.sdk] ?: config.sdk.toString()
+
+  /** The device's ABI, as `ro.product.cpu.abi` reports it. */
+  fun abi(): String =
+    if (System.getProperty("os.arch").contains("aarch64")) "arm64-v8a" else "x86_64"
 
   companion object {
     /** The generated package the device boots with nothing installed ([SystemApk]). */

@@ -23,6 +23,7 @@ import ee.schimke.composeai.cli.simulator.desktop.Screensaver
 import ee.schimke.composeai.cli.simulator.desktop.ShellWindow
 import ee.schimke.composeai.cli.simulator.desktop.StillWriter
 import ee.schimke.composeai.cli.simulator.device.DeviceHost
+import ee.schimke.composeai.cli.simulator.device.Jdwp
 import ee.schimke.composeai.cli.simulator.device.VirtualDevice
 import ee.schimke.composeai.io.composeAiCacheDir
 import ee.schimke.composeai.simulator.launch.AndroidNames
@@ -1418,6 +1419,8 @@ class AndroidSimulatorCommand(
         tiles = args.flagValuesAll("--tile"),
         watchface = watchface,
         wffApks = wffApks,
+        // --adb's device runs a JDWP agent in every simulator it starts, and its own -w.
+        debug = if (adb) null else debugOptions(args),
         jvmOptions =
           (when {
             deskClock -> DeskClock.JVM_OPTIONS
@@ -1538,6 +1541,13 @@ class AndroidSimulatorCommand(
         } else {
           emptyMap()
         }
+      options.debug?.let {
+        System.err.println(
+          "compose-preview android-simulator: debugger: ${launch.apk.name}'s JVM serves JDWP on " +
+            "127.0.0.1:${it.port} (jdb -attach 127.0.0.1:${it.port})" +
+            if (it.suspend) "; it waits for one to attach" else "",
+        )
+      }
       return simulatorCommand(
         java = java.binary,
         classpath = simulatorJars + pluginJars + robolectricJars + androidJar,
@@ -3079,6 +3089,8 @@ class AndroidSimulatorCommand(
     val watchface: String? = null,
     /** Resource-only Watch Face Format APKs installed alongside DWF runtime (`--dwf-runtime`). */
     val wffApks: List<File> = emptyList(),
+    /** A JDWP agent in the simulator JVM (`--debug`), so a debugger attaches to the app. */
+    val debug: Debug? = null,
     /** Extra simulator JVM options, from [JVM_OPTIONS_ENV] (`-Xlog:…` while profiling a launch). */
     val jvmOptions: List<String> = emptyList(),
     /**
@@ -3100,6 +3112,23 @@ class AndroidSimulatorCommand(
      */
     val noLaunch: Boolean = false,
   )
+
+  /**
+   * `--debug`: the simulator JVM's JDWP agent on 127.0.0.1:[port]; [suspend]
+   * (`--wait-for-debugger`) stops it before `main` until a debugger attaches and resumes it.
+   */
+  data class Debug(val port: Int, val suspend: Boolean)
+
+  /** `--debug`, `--debug-port <n>` and `--wait-for-debugger`, each implying the first. */
+  internal fun debugOptions(args: List<String>): Debug? {
+    val port =
+      args.flagValue("--debug-port")?.let {
+        it.toIntOrNull()?.takeIf { p -> p in 1..65535 } ?: fail("--debug-port takes a port")
+      }
+    val suspend = "--wait-for-debugger" in args
+    if ("--debug" !in args && port == null && !suspend) return null
+    return Debug(port ?: Jdwp.freePort(), suspend)
+  }
 
   /** What [hostNatives] adds to a simulator's command line. */
   data class HostNatives(val libraryPath: List<String>, val properties: Map<String, String>)
@@ -3911,6 +3940,7 @@ class AndroidSimulatorCommand(
       }
       properties.putAll(options.properties)
       properties.putAll(robolectricProperties)
+      val debug = options.debug
       return SimulatorJvm.command(
         java = java,
         classpath = classpath,
@@ -3920,7 +3950,8 @@ class AndroidSimulatorCommand(
         properties = properties,
         maxHeap = options.maxHeap,
         libraryPath = options.libraryPath,
-        jvmOptions = options.jvmOptions,
+        jvmOptions =
+          listOfNotNull(debug?.let { Jdwp.agent(it.port, it.suspend) }) + options.jvmOptions,
         headless = options.headless,
       )
     }
@@ -3935,6 +3966,10 @@ class AndroidSimulatorCommand(
       inspect: (File) -> ApkFormFactor.Detected = ApkFormFactor::inspect,
     ): Options {
       var own = options
+      if (own.debug != null && app != topology.first()) {
+        // Each JVM's agent on a port of its own; the first keeps --debug-port.
+        own = own.copy(debug = own.debug!!.copy(port = Jdwp.freePort()))
+      }
       if (app.device != topology.first().device && HOME_PROPERTY in own.properties) {
         // The home app (--home) is the first device's: another device keeps its own.
         own = own.copy(properties = own.properties - HOME_PROPERTY)
@@ -4334,6 +4369,13 @@ class AndroidSimulatorCommand(
                               ahead of the run, and leave one started for the next
                               ($POOL_ENV=1 does the same). --pool-stop ends the pool.
         --font-scale <f>      Font scale (default 1.0).
+        --debug               Run the simulator JVM with a JDWP agent on a free loopback port
+                              (printed on stderr), so jdb or an IDE's "Remote JVM Debug"
+                              attaches to the app's code; --adb's device always does, behind
+                              jdwp:<pid>.
+        --debug-port <port>   The JDWP agent's port (implies --debug; one simulator JVM).
+        --wait-for-debugger   Stop the simulator JVM before main until a debugger attaches and
+                              resumes it, as am set-debug-app -w does (implies --debug).
         --max-heap <size>     Each simulator JVM's maximum heap, e.g. 2g (default: an eighth
                               of the machine's memory, 768m to 2g, for each of a pair).
         --fingerprint <f>     Build.FINGERPRINT (default Robolectric's "robolectric", which some

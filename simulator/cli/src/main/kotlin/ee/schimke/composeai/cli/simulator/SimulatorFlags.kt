@@ -88,6 +88,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--coverage-out",
     "--data-dir",
     "--data-layer",
+    "--debug-port",
     "--device",
     "--disable-plugin",
     "--display",

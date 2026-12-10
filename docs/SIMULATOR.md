@@ -3725,7 +3725,8 @@ absolute path given to `screencap` is a host path. Other packages' paths are ref
 | `am start-service` / `start-foreground-service` / `stopservice` | `startService` / `stopService` | |
 | `am broadcast` | `broadcast` | runtime and manifest receivers; `--receiver-*` flags; `--user` and `--receiver-permission` ignored |
 | `am broadcast -a com.google.android.wearable.app.DEBUG_SURFACE` / `DEBUG_SYSUI --es operation …` | `debugSurface` → `tiles` / `watchface` / `widget` | Android Studio's Wear run configurations ([below](#android-studios-wear-run-configurations)): `version` (`4`), `add-tile` / `add-widget` (`--ecn component`) add to the carousel and show it, replying with its page `index`; `show-tile` (`--ei index`), `remove-tile` / `remove-widget`; `set-watchface` (`--ecn component` or `--es watchFaceId`), `set-complication` (`--ecn component --ecn watchface --ei slot --ei type`), `unset-watchface`, `unset-complication`, `show-watchface`; `set-debug-app` / `clear-debug-app`. On a phone with the home screen, `add-widget` places an app widget |
-| `am set-debug-app [-w] <pkg>` / `am clear-debug-app` | `debugApp` | recorded; nothing waits for a debugger, since none attaches |
+| `am set-debug-app [-w] [--persistent] <pkg>` / `am clear-debug-app` | `debugApp` | recorded; on the [`--adb` device](#debugging-jdwp) `-w` makes the next `am start` of the app wait for a debugger. Elsewhere attach with [`--debug`](#debugging-jdwp) / `--wait-for-debugger` |
+| `am start -D` | `startActivity` | on the [`--adb` device](#debugging-jdwp) the app's process starts again, stopped until a debugger attaches; elsewhere `-D` is accepted and ignored |
 | `dumpsys package com.google.android.wearable.protolayout.renderer` | | on a watch, `versionName=1.6.1`: Studio's Wear Widget launch requires that renderer, and the simulator hosts widgets itself |
 | `am force-stop` | `forceStop` | partly: see below |
 | `am kill` | `kill` | the task comes back from its saved state on the next start; partly: see below |
@@ -4246,9 +4247,10 @@ follows once, unfiltered, and the device hands each entry to every follower in i
 format, so Studio and a terminal can follow at once; an install's new simulator follows for them
 too, and the simulator stops following when the last one leaves. An entry logged as a follower
 starts, in both the printed log and the stream, is printed once. The pid is the simulator JVM's
-(Robolectric's `Process.myPid()` is 0). In the text formats Studio shows the process as `pid-N`,
-as the device reports no process names (`track-jdwp` lists none), so there its `package:mine`
-filter matches nothing. `adb push` / `pull`
+(Robolectric's `Process.myPid()` is 0), which is also the pid `track-jdwp` lists and whose
+`HELO` names the installed package ([Debugging](#debugging-jdwp)); Studio learns process names
+that way, so its text formats can show the package rather than `pid-N` (not yet checked against
+Studio's `package:mine` filter). `adb push` / `pull`
 and `ls`, `rm`, `mkdir`, `cat` reach `/data/local/tmp` and `/sdcard`, kept under the device's
 directory in the cache; an app's private files are `run-as`, which the simulator answers. A
 native binary pushed there (Studio's deployer) does not run: `can't execute`, exit 126.
@@ -4334,9 +4336,76 @@ complication data source and an androidx watch face:
 | Wear OS Watch Face | `version` (≥ 2); `set-watchface --ecn component`; `DEBUG_SYSUI show-watchface`; on stop `unset-watchface` | the app's androidx face hosted |
 | Watch Face Format face | `version` (≥ 4); `set-watchface --es watchFaceId` | hosted via `--dwf-runtime` (`DeclarativeWatchFaceRuntime.apk`) or built-in WFF→RemoteCompose compilation |
 
-**Not yet:** `--pair` with `--adb`; debugging (`jdwp:`, `track-jdwp` lists nothing); `adb root`
-(it reports already root). `adb forward tcp:… tcp:…` and `adb reverse tcp:… tcp:…` (including
+**Not yet:** `--pair` with `--adb`; `adb root` (it reports already root). `adb forward tcp:… tcp:…` and `adb reverse tcp:… tcp:…` (including
 `tcp:0`, `norebind`, `--list`, `--remove`, and `--remove-all`) are supported over loopback.
+
+### Debugging (JDWP)
+
+The app's code runs on a real host JVM (its dex converted to JVM classes), so a Java debugger
+attaches to it the way it attaches to any JVM: through the JDK's own JDWP agent, on a loopback
+port.
+
+```
+android-simulator app.apk --debug                 # JDWP on a free port, printed on stderr
+android-simulator app.apk --debug-port 5005       # on 5005: IntelliJ's "Remote JVM Debug"
+android-simulator app.apk --wait-for-debugger     # stopped before main until one attaches
+jdb -attach 127.0.0.1:5005
+```
+
+`--wait-for-debugger` is `suspend=y`: the JVM stops before anything runs (Robolectric's setup,
+`Application.onCreate()`, the first activity) until a debugger attaches and resumes it, so a
+breakpoint in `onCreate` hits on the first launch. With several simulator JVMs (`--pair`,
+`--app`) each gets a free port of its own; `--debug-port` is the first's.
+
+**On the `--adb` device** every simulator JVM runs the agent, and adb reaches it the way it
+reaches an app on a device: `track-jdwp` (and `track-app`, adb's protobuf of the same) lists the
+simulator JVM's pid, and `jdwp:<pid>` is its debugger connection.
+
+```
+adb jdwp                                          # 41234 (the simulator JVM's pid)
+adb forward tcp:8700 jdwp:41234
+jdb -attach localhost:8700
+adb shell am set-debug-app -w com.example         # the next am start waits for a debugger
+adb shell am start -n com.example/.MainActivity   # or am start -D …, as Studio's Debug runs it
+```
+
+`am start -D`, or an `am start` after `am set-debug-app -w` names the installed app, starts the
+app's process again stopped until a debugger attaches, as a device starts a new process for a
+debug launch: `track-jdwp` lists the new pid at once, and the activity starts once the debugger
+lets the JVM run. `am start` returns at once, as on a device; other commands wait for the app
+meanwhile. `set-debug-app` without `--persistent` is used up by that launch. Only `am start`
+waits: a tile or watch face Studio debugs on a watch runs in the process already running, which
+the debugger attaches to all the same.
+
+ART also answers DDM (JDWP command set `0xc7`), which ddmlib and Android Studio use to name a
+process (`HELO`) and ask what it supports (`FEAT`). HotSpot has no DDM, so the device answers it
+for the JVM: `HELO` gives the pid, the installed package as the app and process name, and the ABI,
+and every other chunk (heap, thread and allocation tracking) an empty reply. Everything else on
+`jdwp:` passes to the JVM untouched. Like ART, the device counts a debugger only once a
+connection sends a command that is not DDM, as ddmlib keeps a DDM-only connection to every
+debuggable process it sees.
+
+What a debugger sees:
+
+- **Breakpoints and line numbers.** The converter keeps the dex's line tables and each class's
+  source file, so a breakpoint on a line of a Kotlin or Java source hits and a frame reads
+  `ComposeActivity.onCreate (ComposeActivity.kt:44)`. Local variable names and Kotlin's inline
+  function mappings (`SourceDebugExtension`) do not come through: `locals` has none, and a line
+  inside an inlined lambda maps to the caller. A release build's R8 output also needs its mapping
+  file, as on a device.
+- **Stacks.** Below the app's frames are Robolectric's and the simulator's (`org.robolectric.*`,
+  `ee.schimke.composeai.simulator.*`) where a device shows `android.app.ActivityThread`'s, and
+  framework classes are Robolectric's instrumented copies of `android-all`: stepping into one
+  steps into its JVM build, whose sources an IDE does not attach by default.
+- **One debugger at a time.** HotSpot's agent serves one connection; a second `jdwp:` (or a
+  second `jdb -attach`) is not answered while the first is attached, and the device closes it
+  after ten seconds. Studio's own DDM connection to the process
+  is one: with Studio connected, attach from Studio.
+- **Hot swap.** The debugger's own class redefinition works within the JVM's limits (method
+  bodies); [Hot swap](#hot-swap) is the simulator's richer route.
+
+Not yet: `am start -N` (native debugging), `am attach-agent`, `am profile` and DDM's heap and
+method tracing.
 
 ## On a simulator service
 
