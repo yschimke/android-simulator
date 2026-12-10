@@ -422,6 +422,50 @@ public class TrustGateTest {
   }
 
   @Test
+  public void anUnpaddedPinMatchesItsDigest() throws Exception {
+    String padded = TrustGate.spkiSha256(ca);
+    assertTrue(padded, padded.endsWith("="));
+    String unpadded = padded.replaceAll("=+$", "");
+    install(
+        config(
+            List.of(raw("@raw/test_ca", ca, false)),
+            List.of(new Pin("SHA-256", unpadded)),
+            null));
+    assertNull(handshake("localhost"));
+  }
+
+  @Test
+  public void theHostnameUnawareCheckRefusesWhenDomainsHaveTheirOwnConfig() throws Exception {
+    X509Certificate leaf = serverLeaf();
+    Config base = config(List.of(raw("@raw/test_ca", ca, false)), List.of(), null);
+    // Base config only: the two-argument check can use it.
+    install(base);
+    TrustGate.platformDefault().checkServerTrusted(new X509Certificate[] {leaf}, "RSA");
+    // A domain-config exists: without the host it cannot be chosen, so Android refuses.
+    install(
+        base,
+        config(
+            List.of(raw("@raw/test_ca", ca, false)),
+            List.of(new Pin("SHA-256", TrustGate.spkiSha256(otherCa))),
+            null,
+            new Domain("localhost", false)));
+    try {
+      TrustGate.platformDefault().checkServerTrusted(new X509Certificate[] {leaf}, "RSA");
+      fail("the base config was used for a check without a host");
+    } catch (java.security.cert.CertificateException e) {
+      assertTrue(e.getMessage(), e.getMessage().startsWith("Domain specific configurations"));
+    }
+  }
+
+  private static X509Certificate serverLeaf() throws Exception {
+    KeyStore keys = KeyStore.getInstance("PKCS12");
+    try (InputStream in = resource("server.p12")) {
+      keys.load(in, "changeit".toCharArray());
+    }
+    return (X509Certificate) keys.getCertificate(keys.aliases().nextElement());
+  }
+
+  @Test
   public void okHttpsCertificatePinnerFindsTheConfigsCa() throws Exception {
     install(config(List.of(raw("@raw/test_ca", ca, false)), List.of(), null));
     assertTrue(List.of(TrustGate.platformDefault().getAcceptedIssuers()).contains(ca));

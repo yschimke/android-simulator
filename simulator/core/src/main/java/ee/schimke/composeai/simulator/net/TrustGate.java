@@ -150,6 +150,12 @@ public final class TrustGate {
       Socket socket,
       SSLEngine engine)
       throws CertificateException {
+    if (host == null && !config.domainConfigs.isEmpty()) {
+      // As Android's RootTrustManager: without the host, the domain's config cannot be chosen.
+      throw new CertificateException(
+          "Domain specific configurations require that hostname aware"
+              + " checkServerTrusted(X509Certificate[], String, String) is used");
+    }
     Config c = config.configFor(host);
     List<Anchor> anchors = new ArrayList<>(c.anchors);
     anchors.addAll(config.debugOverrides);
@@ -219,9 +225,17 @@ public final class TrustGate {
    */
   static boolean pinned(List<Pin> pins, X509Certificate[] chain, Anchor anchor) {
     for (X509Certificate cert : trustedPath(chain, anchorCertificates(anchor))) {
-      String hash = spkiSha256(cert);
+      byte[] hash = spkiSha256Bytes(cert);
       for (Pin pin : pins) {
-        if (pin.digest.equalsIgnoreCase("SHA-256") && pin.value.equals(hash)) return true;
+        if (!pin.digest.equalsIgnoreCase("SHA-256")) continue;
+        // Compared decoded, as Android does: padding ('=') is optional in the config.
+        byte[] pinned;
+        try {
+          pinned = Base64.getDecoder().decode(pin.value.trim());
+        } catch (IllegalArgumentException e) {
+          continue;
+        }
+        if (MessageDigest.isEqual(pinned, hash)) return true;
       }
     }
     return false;
@@ -331,9 +345,12 @@ public final class TrustGate {
 
   /** The base64 SHA-256 of [cert]'s SubjectPublicKeyInfo: what a {@code <pin>} holds. */
   public static String spkiSha256(X509Certificate cert) {
+    return Base64.getEncoder().encodeToString(spkiSha256Bytes(cert));
+  }
+
+  private static byte[] spkiSha256Bytes(X509Certificate cert) {
     try {
-      byte[] digest = MessageDigest.getInstance("SHA-256").digest(cert.getPublicKey().getEncoded());
-      return Base64.getEncoder().encodeToString(digest);
+      return MessageDigest.getInstance("SHA-256").digest(cert.getPublicKey().getEncoded());
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
     }
