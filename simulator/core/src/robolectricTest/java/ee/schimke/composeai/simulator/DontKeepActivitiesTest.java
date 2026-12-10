@@ -267,4 +267,31 @@ public class DontKeepActivitiesTest {
     assertEquals(4, back.count);
     assertFalse(back.isDestroyed());
   }
+
+  @Test
+  public void aResultFromAnotherAppReachesTheActivityCreatedAgain() throws Exception {
+    Navigator.setDontKeepActivities(true);
+    navigator.startActivity(new Intent().setComponent(new ComponentName(app, Counter.class)), -1);
+    Counter first = (Counter) navigator.top().activity();
+    first.count = 2;
+    Navigator.Entry covered = navigator.coveredByAnotherApp();
+    assertTrue(first.isDestroyed());
+
+    calls.clear();
+    navigator.deliverResult(first, 9, Activity.RESULT_OK, null);
+    navigator.screenOn(covered);
+
+    Counter back = (Counter) navigator.top().activity();
+    assertNotSame(first, back);
+    assertEquals(Activity.RESULT_OK, back.lastResult);
+    assertEquals(2, back.count);
+    assertEquals(
+        List.of(
+            "onCreate true",
+            "onStart",
+            "onRestoreInstanceState",
+            "onActivityResult 9",
+            "onResume"),
+        calls);
+  }
 }

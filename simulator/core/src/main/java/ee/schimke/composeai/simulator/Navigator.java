@@ -1893,6 +1893,17 @@ public final class Navigator {
    * {@code onActivityResult} and androidx's {@code ActivityResultRegistry} expect it.
    */
   public void deliverResult(Activity requester, int requestCode, int resultCode, Intent data) {
+    for (Entry entry : stack) {
+      if (entry.activity() != requester) continue;
+      // Destroyed by Don't keep activities while another app or the browser covered it: created
+      // again from its state first, so the result reaches the instance that comes back (before
+      // its onResume, as on a device). One that finishes as it is created gets none.
+      if (entry.discarded != null) {
+        if (revive(entry)) return;
+        requester = entry.activity();
+      }
+      break;
+    }
     dispatchResult(requester, null, requestCode, resultCode, data);
   }
 
