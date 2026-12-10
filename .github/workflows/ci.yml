@@ -104,6 +104,17 @@ jobs:
             --apk samples/gl/build/outputs/apk/debug/gl-debug.apk \
             --check gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/gl-smoke
 
+      # A native renderer shaped like Unity's player: its x86_64 libraries on the bionic route, drawing
+      # through ANativeWindow and EGL on the host's OpenGL ES (docs/design/SIMULATOR_UNITY.md).
+      - name: Draw samples/native-gl's engine thread on the host's OpenGL ES in the simulator
+        run: |
+          set -euo pipefail
+          ./gradlew :simulator-cli:installDist -Pandroid-simulator.bionic=true :samples:native-gl:assembleDebug
+          python3 .github/scripts/simulator_smoke.py \
+            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
+            --apk samples/native-gl/build/outputs/apk/debug/native-gl-debug.apk \
+            --check native-gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/native-gl-smoke
+
       - name: Test host-natives index tooling
         run: python3 -m unittest discover -s host-natives -p 'test_*.py'
 

@@ -447,6 +447,14 @@ public class SimulatorShadowEGLImpl {
   }
 
   /** The size of the window a surface is made for: a view's, or its holder's frame. */
+  /**
+   * The size a window surface over [window] has: its surface view's, or the display's for another
+   * {@code Surface}. What native code's {@code ANativeWindow} reports too ({@code NativeWindows}).
+   */
+  public static int[] windowSize(Object window) {
+    return size(window);
+  }
+
   private static int[] size(Object window) {
     SurfaceHolder holder = null;
     if (window instanceof SurfaceView view) holder = view.getHolder();

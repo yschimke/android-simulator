@@ -9,11 +9,17 @@
 # - libdl.so, libm.so: empty; glibc's libc.so.6 and libm.so.6 serve them once BionicLibraries has
 #   cleared their version;
 # - liblog.so, libandroid.so, libjnigraphics.so: the platform libraries, from the React Native
-#   host builds' shims (logging, AAsset, ATrace, AHardwareBuffer, AndroidBitmap);
+#   host builds' shims (logging, AAsset, ATrace, AHardwareBuffer, AndroidBitmap); libandroid.so
+#   adds ANativeWindow over a Java Surface (nativewindow.c) and a native main loop's ALooper,
+#   ASensorManager, AChoreographer and AConfiguration (platform.c); libnativewindow.so needs it;
 # - libz.so: glibc's zlib (libz.so.1), under the name Android links it by;
 # - libstdc++.so: empty; bionic's is operator new/delete and __cxa_*, which glibc and libc++
 #   already give, but libraries (Facebook Conceal, uCrop) still list it;
-# - libEGL.so: an EGL with no display (egl.c), for libraries that link EGL for an optional GPU path;
+# - libEGL.so: Android's EGL over the host's (Mesa's), window surfaces drawn into pbuffers whose
+#   frames each swap posts to the window (egl.c); with no host EGL, an EGL with no display;
+# - libGLESv2.so, libGLESv3.so: empty; they need the host's libGLESv2.so.2 (Mesa's, through glvnd),
+#   which draws in the context egl.c made current;
+# - libOpenSLES.so: OpenSL ES with no audio device (opensles.c), so a game's mixer goes on silent;
 # - libbionicloader.so: not one of Android's; SoLoaderHost's loader (bionicloader.c).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -33,14 +39,35 @@ echo "" > "$work/empty.c"
 "$cc" -shared -fPIC -Wl,-soname,libdl.so -o "$out/libdl.so" "$work/empty.c" -ldl
 "$cc" -shared -fPIC -Wl,-soname,libm.so -o "$out/libm.so" "$work/empty.c" -lm
 "$cc" -shared -fPIC -Wl,-soname,libstdc++.so -o "$out/libstdc++.so" "$work/empty.c"
-"$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libEGL.so -o "$out/libEGL.so" "$here/egl.c"
+"$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libOpenSLES.so \
+  -o "$out/libOpenSLES.so" "$here/opensles.c"
+
+# OpenGL ES is the host's: an empty library that needs libGLESv2.so.2 by name, which the dynamic
+# linker finds on the host that runs it. Linked against an empty one of that name, so the build
+# host needs no OpenGL ES of its own.
+"$cc" -shared -fPIC -Wl,-soname,libGLESv2.so.2 -o "$work/libGLESv2.so.2" "$work/empty.c"
+for lib in GLESv2 GLESv3; do
+  "$cc" -shared -fPIC -Wl,-soname,lib$lib.so -Wl,--no-as-needed -o "$out/lib$lib.so" \
+    "$work/empty.c" "$work/libGLESv2.so.2"
+done
 "$cc" -shared -fPIC -Wl,-soname,libz.so -Wl,--no-as-needed -o "$out/libz.so" "$work/empty.c" -l:libz.so.1
 
 inc=(-I"$shim/jni" -I"$shim/include")
-for lib in log android; do
-  "$cxx" -shared -fPIC -O2 -std=c++17 "${inc[@]}" -Wl,-soname,lib$lib.so \
-    -o "$out/lib$lib.so" "$shim/androidshim.cpp"
-done
+# Both from androidshim.cpp, and neither with its ANativeWindow stubs: a library needing liblog.so
+# before libandroid.so would otherwise bind ANativeWindow_fromSurface to a stub that makes none.
+"$cxx" -shared -fPIC -O2 -std=c++17 "${inc[@]}" -DANDROID_SIMULATOR_NATIVE_WINDOW \
+  -Wl,-soname,liblog.so -o "$out/liblog.so" "$shim/androidshim.cpp"
+"$cc" -c -fPIC -O2 -Wall -fvisibility=hidden -I"$shim/jni" -o "$work/nativewindow.o" \
+  "$here/nativewindow.c"
+"$cc" -c -fPIC -O2 -Wall -fvisibility=hidden -I"$shim/jni" -o "$work/platform.o" "$here/platform.c"
+"$cxx" -shared -fPIC -O2 -std=c++17 "${inc[@]}" -DANDROID_SIMULATOR_NATIVE_WINDOW \
+  -Wl,-soname,libandroid.so -o "$out/libandroid.so" "$shim/androidshim.cpp" \
+  "$work/nativewindow.o" "$work/platform.o" -lpthread -ldl
+"$cc" -shared -fPIC -Wl,-soname,libnativewindow.so -Wl,--no-as-needed \
+  -o "$out/libnativewindow.so" "$work/empty.c" "$out/libandroid.so"
+# libEGL.so posts each frame through libandroid.so's windows (nativewindow.h).
+"$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libEGL.so -o "$out/libEGL.so" \
+  "$here/egl.c" -Wl,--no-as-needed "$out/libandroid.so" -ldl -lpthread
 "$cxx" -shared -fPIC -O2 -std=c++17 "${inc[@]}" -Wl,-soname,libjnigraphics.so \
   -o "$out/libjnigraphics.so" "$shim/bitmapshim.cpp"
 # SoLoaderHost's RTLD_DEEPBIND loader (bionicloader.c), against the NDK's jni.h like the rest.

@@ -313,6 +313,10 @@ include(":samples:clock")
 // An app drawing with OpenGL ES 2 in a GLSurfaceView, which the simulator draws on the host's.
 include(":samples:gl")
 
+// A native renderer shaped like Unity's player: ANativeWindow and EGL from its own thread, on the
+// bionic route.
+include(":samples:native-gl")
+
 // Real apps standing in for those an emulator comes with, bundled into the release's `lib-apps/`
 // (`:simulator-cli:stageSystemApps`) and installed on a phone in place of the code-less
 // stand-ins of the same package (`docs/design/SIMULATOR_SYSTEM_APPS.md`).

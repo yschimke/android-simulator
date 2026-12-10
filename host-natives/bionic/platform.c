@@ -1,0 +1,577 @@
+/*
+ * More of libandroid.so for an APK's own (bionic) libraries, beside the asset manager and logging
+ * (androidshim.cpp) and windows (nativewindow.c): the APIs a native engine's main loop uses.
+ *
+ * - ALooper is real: a thread's looper is an epoll set and an eventfd to wake it, so an engine
+ *   that polls its own file descriptors (a NativeActivity's input pipe, its own message queue)
+ *   runs. The Java main thread has one already, as on a device, which its Java Looper services:
+ *   GameActivity (Unity 6's default entry point) adds a pipe to it in loadNativeCode, and its
+ *   engine thread writes there to have the main thread call into Java. A thread waits on the main
+ *   looper's descriptors, and when one is ready posts its callbacks to the main Looper
+ *   (ee.schimke.composeai.simulator.gl.NativeLoopers), where they run before it waits again.
+ * - ASensorManager has no sensors: their list is empty, and a queue made for none never fires.
+ * - AChoreographer has no instance, so a frame pacer (Android Frame Pacing, Unity's) uses Java's
+ *   Choreographer, which runs on the simulator's clock.
+ * - AConfiguration answers a phone's defaults (portrait, normal size, API 36), for code that asks before the Java side has told it otherwise.
+ */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <jni.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <unistd.h>
+
+#define EXPORT __attribute__((visibility("default")))
+
+/* ---- ALooper ---- */
+
+#define ALOOPER_PREPARE_ALLOW_NON_CALLBACKS 1
+#define ALOOPER_POLL_WAKE -1
+#define ALOOPER_POLL_CALLBACK -2
+#define ALOOPER_POLL_TIMEOUT -3
+#define ALOOPER_POLL_ERROR -4
+#define ALOOPER_EVENT_INPUT 1
+#define ALOOPER_EVENT_OUTPUT 2
+#define ALOOPER_EVENT_ERROR 4
+#define ALOOPER_EVENT_HANGUP 8
+
+typedef int (*ALooper_callbackFunc)(int fd, int events, void* data);
+
+typedef struct Request {
+  struct Request* next;
+  int fd;
+  int ident;
+  int events;
+  ALooper_callbackFunc callback;
+  void* data;
+} Request;
+
+typedef struct ALooper {
+  int refs;
+  int epoll;
+  int wake;
+  int allowNonCallbacks;
+  pthread_mutex_t lock;
+  Request* requests;
+} ALooper;
+
+static __thread ALooper* threadLooper;
+
+static uint32_t toEpoll(int events) {
+  uint32_t out = 0;
+  if (events & ALOOPER_EVENT_INPUT) out |= EPOLLIN;
+  if (events & ALOOPER_EVENT_OUTPUT) out |= EPOLLOUT;
+  return out;
+}
+
+static int fromEpoll(uint32_t events) {
+  int out = 0;
+  if (events & EPOLLIN) out |= ALOOPER_EVENT_INPUT;
+  if (events & EPOLLOUT) out |= ALOOPER_EVENT_OUTPUT;
+  if (events & EPOLLERR) out |= ALOOPER_EVENT_ERROR;
+  if (events & EPOLLHUP) out |= ALOOPER_EVENT_HANGUP;
+  return out;
+}
+
+static ALooper* newLooper(int opts);
+static ALooper* mainLooper(void);
+
+EXPORT ALooper* ALooper_forThread(void) { return threadLooper ? threadLooper : mainLooper(); }
+
+EXPORT ALooper* ALooper_prepare(int opts) {
+  if (threadLooper) return threadLooper;
+  ALooper* main = mainLooper();
+  if (main) return main;
+  threadLooper = newLooper(opts);
+  return threadLooper;
+}
+
+static ALooper* newLooper(int opts) {
+  ALooper* looper = calloc(1, sizeof *looper);
+  if (looper == NULL) return NULL;
+  looper->refs = 1;
+  looper->allowNonCallbacks = (opts & ALOOPER_PREPARE_ALLOW_NON_CALLBACKS) != 0;
+  looper->epoll = epoll_create1(EPOLL_CLOEXEC);
+  looper->wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  pthread_mutex_init(&looper->lock, NULL);
+  struct epoll_event event = {.events = EPOLLIN, .data.fd = looper->wake};
+  epoll_ctl(looper->epoll, EPOLL_CTL_ADD, looper->wake, &event);
+  return looper;
+}
+
+EXPORT void ALooper_acquire(ALooper* looper) {
+  if (looper) __atomic_add_fetch(&looper->refs, 1, __ATOMIC_SEQ_CST);
+}
+
+EXPORT void ALooper_release(ALooper* looper) {
+  if (looper == NULL || __atomic_sub_fetch(&looper->refs, 1, __ATOMIC_SEQ_CST) != 0) return;
+  close(looper->epoll);
+  close(looper->wake);
+  while (looper->requests) {
+    Request* next = looper->requests->next;
+    free(looper->requests);
+    looper->requests = next;
+  }
+  pthread_mutex_destroy(&looper->lock);
+  if (threadLooper == looper) threadLooper = NULL;
+  free(looper);
+}
+
+EXPORT void ALooper_wake(ALooper* looper) {
+  if (looper == NULL) return;
+  uint64_t one = 1;
+  ssize_t ignored = write(looper->wake, &one, sizeof one);
+  (void)ignored;
+}
+
+EXPORT int ALooper_addFd(ALooper* looper, int fd, int ident, int events,
+                         ALooper_callbackFunc callback, void* data) {
+  if (looper == NULL || fd < 0) return -1;
+  if (callback == NULL && (!looper->allowNonCallbacks || ident < 0)) return -1;
+  pthread_mutex_lock(&looper->lock);
+  Request* request = looper->requests;
+  while (request && request->fd != fd) request = request->next;
+  int existing = request != NULL;
+  if (!existing) {
+    request = calloc(1, sizeof *request);
+    if (request == NULL) {
+      pthread_mutex_unlock(&looper->lock);
+      return -1;
+    }
+    request->next = looper->requests;
+    looper->requests = request;
+  }
+  request->fd = fd;
+  request->ident = callback ? ALOOPER_POLL_CALLBACK : ident;
+  request->events = events;
+  request->callback = callback;
+  request->data = data;
+  struct epoll_event event = {.events = toEpoll(events), .data.fd = fd};
+  int result = epoll_ctl(looper->epoll, existing ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, fd, &event);
+  pthread_mutex_unlock(&looper->lock);
+  return result == 0 ? 1 : -1;
+}
+
+EXPORT int ALooper_removeFd(ALooper* looper, int fd) {
+  if (looper == NULL) return -1;
+  pthread_mutex_lock(&looper->lock);
+  Request** link = &looper->requests;
+  while (*link && (*link)->fd != fd) link = &(*link)->next;
+  Request* request = *link;
+  if (request) {
+    *link = request->next;
+    epoll_ctl(looper->epoll, EPOLL_CTL_DEL, fd, NULL);
+    free(request);
+  }
+  pthread_mutex_unlock(&looper->lock);
+  return request ? 1 : 0;
+}
+
+/*
+ * Waits up to [timeoutMillis] (forever when negative) for the thread's file descriptors: runs the
+ * callbacks of those ready, and returns the ident of the first ready one without a callback, or
+ * ALOOPER_POLL_CALLBACK, _WAKE or _TIMEOUT.
+ */
+EXPORT int ALooper_pollOnce(int timeoutMillis, int* outFd, int* outEvents, void** outData) {
+  ALooper* looper = threadLooper;
+  if (looper == NULL) return ALOOPER_POLL_ERROR;
+  struct epoll_event events[16];
+  int count = epoll_wait(looper->epoll, events, 16, timeoutMillis);
+  if (count < 0) return errno == EINTR ? ALOOPER_POLL_WAKE : ALOOPER_POLL_ERROR;
+  if (count == 0) return ALOOPER_POLL_TIMEOUT;
+  int result = ALOOPER_POLL_WAKE;
+  for (int i = 0; i < count; i++) {
+    int fd = events[i].data.fd;
+    if (fd == looper->wake) {
+      uint64_t value;
+      while (read(looper->wake, &value, sizeof value) > 0) {
+      }
+      continue;
+    }
+    pthread_mutex_lock(&looper->lock);
+    Request* request = looper->requests;
+    while (request && request->fd != fd) request = request->next;
+    Request copy = request ? *request : (Request){0};
+    pthread_mutex_unlock(&looper->lock);
+    if (request == NULL) continue;
+    int ready = fromEpoll(events[i].events);
+    if (copy.callback) {
+      if (copy.callback(fd, ready, copy.data) == 0) ALooper_removeFd(looper, fd);
+      if (result == ALOOPER_POLL_WAKE) result = ALOOPER_POLL_CALLBACK;
+    } else if (result < 0) {
+      result = copy.ident;
+      if (outFd) *outFd = fd;
+      if (outEvents) *outEvents = ready;
+      if (outData) *outData = copy.data;
+    }
+  }
+  return result;
+}
+
+/* As pollOnce, but runs callbacks until an ident, a wake, a timeout or an error. */
+EXPORT int ALooper_pollAll(int timeoutMillis, int* outFd, int* outEvents, void** outData) {
+  for (;;) {
+    int result = ALooper_pollOnce(timeoutMillis, outFd, outEvents, outData);
+    if (result != ALOOPER_POLL_CALLBACK) return result;
+    if (timeoutMillis == 0) return ALOOPER_POLL_TIMEOUT;
+  }
+}
+
+/* ---- The Java main thread's looper ---- */
+
+static pthread_mutex_t mainLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t mainDispatched = PTHREAD_COND_INITIALIZER;
+static ALooper* theMainLooper;
+static int mainPending;
+static JavaVM* mainVm;
+static jclass loopersClass;
+static jmethodID postMethod;
+
+static JNIEnv* currentEnv(void) {
+  if (mainVm == NULL) {
+    jint (*created)(JavaVM**, jsize, jsize*) =
+        (jint(*)(JavaVM**, jsize, jsize*))dlsym(RTLD_DEFAULT, "JNI_GetCreatedJavaVMs");
+    jsize count = 0;
+    if (created == NULL || created(&mainVm, 1, &count) != JNI_OK || count < 1) mainVm = NULL;
+  }
+  JNIEnv* env = NULL;
+  if (mainVm == NULL || (*mainVm)->GetEnv(mainVm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) {
+    return NULL;
+  }
+  return env;
+}
+
+/* Runs on the main thread, posted there by the watcher: the main looper's ready callbacks. */
+static void JNICALL dispatchMain(JNIEnv* env, jclass cls, jlong unused) {
+  (void)env;
+  (void)cls;
+  (void)unused;
+  ALooper* saved = threadLooper;
+  threadLooper = theMainLooper;
+  while (ALooper_pollOnce(0, NULL, NULL, NULL) == ALOOPER_POLL_CALLBACK) {
+  }
+  threadLooper = saved;
+  pthread_mutex_lock(&mainLock);
+  mainPending = 0;
+  pthread_cond_broadcast(&mainDispatched);
+  pthread_mutex_unlock(&mainLock);
+}
+
+/* Waits for the main looper's descriptors, and has the main thread run their callbacks. */
+static void* watchMain(void* unused) {
+  (void)unused;
+  JNIEnv* env = NULL;
+  if ((*mainVm)->AttachCurrentThreadAsDaemon(mainVm, &env, NULL) != JNI_OK) return NULL;
+  struct pollfd ready = {.fd = theMainLooper->epoll, .events = POLLIN};
+  for (;;) {
+    if (poll(&ready, 1, -1) <= 0) continue;
+    pthread_mutex_lock(&mainLock);
+    mainPending = 1;
+    pthread_mutex_unlock(&mainLock);
+    (*env)->CallStaticVoidMethod(env, loopersClass, postMethod, (jlong)(intptr_t)theMainLooper);
+    if ((*env)->ExceptionCheck(env)) {
+      (*env)->ExceptionDescribe(env);
+      (*env)->ExceptionClear(env);
+    }
+    pthread_mutex_lock(&mainLock);
+    while (mainPending) pthread_cond_wait(&mainDispatched, &mainLock);
+    pthread_mutex_unlock(&mainLock);
+  }
+  return NULL;
+}
+
+/* NativeLoopers, through android.os.Looper's class loader (the simulator's sandbox). */
+static jclass loadLoopers(JNIEnv* env) {
+  jclass looper = (*env)->FindClass(env, "android/os/Looper");
+  if (looper == NULL) return NULL;
+  jclass classClass = (*env)->FindClass(env, "java/lang/Class");
+  jmethodID getLoader =
+      (*env)->GetMethodID(env, classClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+  jobject loader = (*env)->CallObjectMethod(env, looper, getLoader);
+  jclass loaderClass = (*env)->FindClass(env, "java/lang/ClassLoader");
+  jmethodID loadClass = (*env)->GetMethodID(env, loaderClass, "loadClass",
+                                            "(Ljava/lang/String;)Ljava/lang/Class;");
+  jstring name = (*env)->NewStringUTF(env, "ee.schimke.composeai.simulator.gl.NativeLoopers");
+  jclass found = loader ? (jclass)(*env)->CallObjectMethod(env, loader, loadClass, name) : NULL;
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    found = NULL;
+  }
+  return found;
+}
+
+static void startMain(void) {
+  JNIEnv* env = currentEnv();
+  if (env == NULL) return;
+  jclass looper = (*env)->FindClass(env, "android/os/Looper");
+  if (looper == NULL) {
+    (*env)->ExceptionClear(env);
+    return;
+  }
+  jmethodID my = (*env)->GetStaticMethodID(env, looper, "myLooper", "()Landroid/os/Looper;");
+  jmethodID main = (*env)->GetStaticMethodID(env, looper, "getMainLooper", "()Landroid/os/Looper;");
+  jobject mine = (*env)->CallStaticObjectMethod(env, looper, my);
+  jobject theirs = (*env)->CallStaticObjectMethod(env, looper, main);
+  int onMain = mine != NULL && (*env)->IsSameObject(env, mine, theirs);
+  if ((*env)->ExceptionCheck(env) || !onMain) {
+    (*env)->ExceptionClear(env);
+    return;
+  }
+  jclass found = loadLoopers(env);
+  if (found == NULL) return;
+  JNINativeMethod dispatch = {"dispatch", "(J)V", (void*)dispatchMain};
+  postMethod = (*env)->GetStaticMethodID(env, found, "post", "(J)V");
+  if (postMethod == NULL || (*env)->RegisterNatives(env, found, &dispatch, 1) != JNI_OK) {
+    (*env)->ExceptionClear(env);
+    return;
+  }
+  loopersClass = (jclass)(*env)->NewGlobalRef(env, found);
+  ALooper* made = newLooper(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS);
+  if (made == NULL) return;
+  made->refs = 1 << 30; /* the main thread's: never released */
+  theMainLooper = made;
+  threadLooper = made;
+  pthread_t watcher;
+  pthread_create(&watcher, NULL, watchMain, NULL);
+  pthread_detach(watcher);
+}
+
+/*
+ * The Java main thread's looper, made the first time that thread asks for one; NULL on any other
+ * thread, which has none until it prepares its own.
+ */
+static ALooper* mainLooper(void) {
+  if (theMainLooper == NULL) {
+    /* Only the main thread makes it, so another thread asking first does not settle it. */
+    JNIEnv* env = currentEnv();
+    if (env == NULL) return NULL;
+    pthread_mutex_lock(&mainLock);
+    if (theMainLooper == NULL) startMain();
+    pthread_mutex_unlock(&mainLock);
+  }
+  return theMainLooper && threadLooper == theMainLooper ? theMainLooper : NULL;
+}
+
+/* ---- ASensorManager: no sensors ---- */
+
+typedef struct ASensorManager {
+  int unused;
+} ASensorManager;
+typedef struct ASensorEventQueue {
+  ALooper* looper;
+} ASensorEventQueue;
+typedef const void* ASensorRef;
+typedef ASensorRef const* ASensorList;
+
+static ASensorManager sensorManager;
+
+EXPORT ASensorManager* ASensorManager_getInstance(void) { return &sensorManager; }
+EXPORT ASensorManager* ASensorManager_getInstanceForPackage(const char* package) {
+  (void)package;
+  return &sensorManager;
+}
+EXPORT int ASensorManager_getSensorList(ASensorManager* manager, ASensorList* list) {
+  static const ASensorRef none[1] = {NULL};
+  (void)manager;
+  if (list) *list = none;
+  return 0;
+}
+EXPORT int ASensorManager_getDynamicSensorList(ASensorManager* manager, ASensorList* list) {
+  return ASensorManager_getSensorList(manager, list);
+}
+EXPORT ASensorRef ASensorManager_getDefaultSensor(ASensorManager* manager, int type) {
+  (void)manager;
+  (void)type;
+  return NULL;
+}
+EXPORT ASensorRef ASensorManager_getDefaultSensorEx(ASensorManager* manager, int type,
+                                                    int wakeUp) {
+  (void)manager;
+  (void)type;
+  (void)wakeUp;
+  return NULL;
+}
+EXPORT ASensorEventQueue* ASensorManager_createEventQueue(ASensorManager* manager, ALooper* looper,
+                                                          int ident, ALooper_callbackFunc callback,
+                                                          void* data) {
+  (void)manager;
+  (void)ident;
+  (void)callback;
+  (void)data;
+  ASensorEventQueue* queue = calloc(1, sizeof *queue);
+  if (queue) queue->looper = looper;
+  return queue;
+}
+EXPORT int ASensorManager_destroyEventQueue(ASensorManager* manager, ASensorEventQueue* queue) {
+  (void)manager;
+  free(queue);
+  return 0;
+}
+EXPORT int ASensorEventQueue_enableSensor(ASensorEventQueue* queue, ASensorRef sensor) {
+  (void)queue;
+  return sensor ? 0 : -EINVAL;
+}
+EXPORT int ASensorEventQueue_disableSensor(ASensorEventQueue* queue, ASensorRef sensor) {
+  (void)queue;
+  return sensor ? 0 : -EINVAL;
+}
+EXPORT int ASensorEventQueue_registerSensor(ASensorEventQueue* queue, ASensorRef sensor,
+                                            int32_t samplingPeriodUs, int64_t maxBatchReportLatencyUs) {
+  (void)queue;
+  (void)samplingPeriodUs;
+  (void)maxBatchReportLatencyUs;
+  return sensor ? 0 : -EINVAL;
+}
+EXPORT int ASensorEventQueue_setEventRate(ASensorEventQueue* queue, ASensorRef sensor,
+                                          int32_t usec) {
+  (void)queue;
+  (void)usec;
+  return sensor ? 0 : -EINVAL;
+}
+EXPORT int ASensorEventQueue_hasEvents(ASensorEventQueue* queue) {
+  (void)queue;
+  return 0;
+}
+EXPORT ssize_t ASensorEventQueue_getEvents(ASensorEventQueue* queue, void* events, size_t count) {
+  (void)queue;
+  (void)events;
+  (void)count;
+  return 0;
+}
+
+/* ---- AChoreographer: none; a frame pacer falls back to Java's Choreographer ---- */
+
+typedef struct AChoreographer AChoreographer;
+EXPORT AChoreographer* AChoreographer_getInstance(void) { return NULL; }
+EXPORT void AChoreographer_postFrameCallback(AChoreographer* c, void* callback, void* data) {
+  (void)c;
+  (void)callback;
+  (void)data;
+}
+EXPORT void AChoreographer_postFrameCallbackDelayed(AChoreographer* c, void* callback, void* data,
+                                                    long delayMillis) {
+  (void)c;
+  (void)callback;
+  (void)data;
+  (void)delayMillis;
+}
+EXPORT void AChoreographer_postFrameCallback64(AChoreographer* c, void* callback, void* data) {
+  (void)c;
+  (void)callback;
+  (void)data;
+}
+EXPORT void AChoreographer_postFrameCallbackDelayed64(AChoreographer* c, void* callback, void* data,
+                                                      uint32_t delayMillis) {
+  (void)c;
+  (void)callback;
+  (void)data;
+  (void)delayMillis;
+}
+EXPORT void AChoreographer_registerRefreshRateCallback(AChoreographer* c, void* callback,
+                                                       void* data) {
+  (void)c;
+  (void)callback;
+  (void)data;
+}
+EXPORT void AChoreographer_unregisterRefreshRateCallback(AChoreographer* c, void* callback,
+                                                         void* data) {
+  (void)c;
+  (void)callback;
+  (void)data;
+}
+
+/* ---- AConfiguration: a phone's defaults ---- */
+
+typedef struct AConfiguration {
+  int32_t orientation, density, keyboard, navigation, keysHidden, navHidden, sdkVersion,
+      screenSize, screenLong, uiModeType, uiModeNight, screenWidthDp, screenHeightDp,
+      smallestScreenWidthDp, layoutDirection, touchscreen, mcc, mnc;
+  char language[2];
+  char country[2];
+} AConfiguration;
+
+EXPORT AConfiguration* AConfiguration_new(void) {
+  AConfiguration* config = calloc(1, sizeof *config);
+  if (config == NULL) return NULL;
+  config->orientation = 1;   /* ACONFIGURATION_ORIENTATION_PORT */
+  config->density = 420;     /* the simulator's phone */
+  config->keyboard = 1;      /* ACONFIGURATION_KEYBOARD_NOKEYS */
+  config->navigation = 1;    /* ACONFIGURATION_NAVIGATION_NONAV */
+  config->keysHidden = 3;    /* ACONFIGURATION_KEYSHIDDEN_SOFT */
+  config->navHidden = 2;     /* ACONFIGURATION_NAVHIDDEN_YES */
+  config->touchscreen = 3;   /* ACONFIGURATION_TOUCHSCREEN_FINGER */
+  config->screenSize = 2;    /* ACONFIGURATION_SCREENSIZE_NORMAL */
+  config->screenLong = 2;    /* ACONFIGURATION_SCREENLONG_YES */
+  config->uiModeType = 1;    /* ACONFIGURATION_UI_MODE_TYPE_NORMAL */
+  config->uiModeNight = 1;   /* ACONFIGURATION_UI_MODE_NIGHT_NO */
+  config->screenWidthDp = 411;
+  config->screenHeightDp = 914;
+  config->smallestScreenWidthDp = 411;
+  config->layoutDirection = 1; /* ACONFIGURATION_LAYOUTDIR_LTR */
+  config->sdkVersion = 36;
+  memcpy(config->language, "en", 2);
+  memcpy(config->country, "US", 2);
+  return config;
+}
+EXPORT void AConfiguration_delete(AConfiguration* config) { free(config); }
+EXPORT void AConfiguration_fromAssetManager(AConfiguration* out, void* manager) {
+  (void)manager;
+  AConfiguration* defaults = AConfiguration_new();
+  if (out && defaults) *out = *defaults;
+  free(defaults);
+}
+EXPORT void AConfiguration_copy(AConfiguration* dest, AConfiguration* src) {
+  if (dest && src) *dest = *src;
+}
+EXPORT void AConfiguration_getLanguage(AConfiguration* c, char* out) { memcpy(out, c->language, 2); }
+EXPORT void AConfiguration_getCountry(AConfiguration* c, char* out) { memcpy(out, c->country, 2); }
+EXPORT void AConfiguration_setLanguage(AConfiguration* c, const char* in) {
+  if (in) memcpy(c->language, in, 2);
+}
+EXPORT void AConfiguration_setCountry(AConfiguration* c, const char* in) {
+  if (in) memcpy(c->country, in, 2);
+}
+EXPORT int32_t AConfiguration_diff(AConfiguration* a, AConfiguration* b) {
+  return a && b && memcmp(a, b, sizeof *a) != 0 ? -1 : 0;
+}
+EXPORT int32_t AConfiguration_match(AConfiguration* base, AConfiguration* requested) {
+  (void)base;
+  (void)requested;
+  return 1;
+}
+EXPORT int32_t AConfiguration_isBetterThan(AConfiguration* base, AConfiguration* test,
+                                           AConfiguration* requested) {
+  (void)base;
+  (void)test;
+  (void)requested;
+  return 0;
+}
+
+#define FIELD(Name, field)                                                     \
+  EXPORT int32_t AConfiguration_get##Name(AConfiguration* c) { return c->field; } \
+  EXPORT void AConfiguration_set##Name(AConfiguration* c, int32_t v) { c->field = v; }
+
+FIELD(Mcc, mcc)
+FIELD(Mnc, mnc)
+FIELD(Orientation, orientation)
+FIELD(Touchscreen, touchscreen)
+FIELD(Density, density)
+FIELD(Keyboard, keyboard)
+FIELD(Navigation, navigation)
+FIELD(KeysHidden, keysHidden)
+FIELD(NavHidden, navHidden)
+FIELD(SdkVersion, sdkVersion)
+FIELD(ScreenSize, screenSize)
+FIELD(ScreenLong, screenLong)
+FIELD(UiModeType, uiModeType)
+FIELD(UiModeNight, uiModeNight)
+FIELD(ScreenWidthDp, screenWidthDp)
+FIELD(ScreenHeightDp, screenHeightDp)
+FIELD(SmallestScreenWidthDp, smallestScreenWidthDp)
+FIELD(LayoutDirection, layoutDirection)

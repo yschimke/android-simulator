@@ -81,7 +81,8 @@ internal object ApkBlockers {
         "Unity",
         setOf("unity", "il2cpp"),
         "com/unity3d/player/",
-        "its UI is drawn by the Unity player (libunity), which has no desktop build",
+        "its UI is drawn by the Unity player (libunity), which runs only from the APK's own " +
+          "x86_64 libraries on a Linux x86_64 host (build with the x86-64 target architecture)",
       ),
     )
 

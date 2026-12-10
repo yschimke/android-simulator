@@ -74,7 +74,16 @@ once its imports resolve. In LNReader's 30 libraries:
        process ("Unable to retrieve jni environment"). An app's process is killed on Android,
        not exited.
    - **`liblog.so`, `libandroid.so`, `libjnigraphics.so`** reuse the React Native host builds'
-     shims.
+     shims. `libandroid.so` adds a real `ANativeWindow` over the Java `Surface` it is made from
+     (`nativewindow.c`), and the APIs a native main loop uses (`platform.c`): `ALooper` (epoll,
+     and the Java main thread's serviced by its `Looper`), `AConfiguration`, and an
+     `ASensorManager` and `AChoreographer` with nothing behind them. `libnativewindow.so` needs it.
+   - **`libEGL.so`** is Android's EGL over the host's (Mesa's, surfaceless). A window surface is
+     a pbuffer at the window's size, and `eglSwapBuffers` posts each frame to the window's
+     `SurfaceView` (`egl.c`). **`libGLESv2.so`** and **`libGLESv3.so`** need the host's
+     `libGLESv2.so.2`. Without a host EGL, or with `ANDROID_SIMULATOR_GL=off`, `libEGL.so` has
+     no display, as before. **`libOpenSLES.so`** has no audio device: `slCreateEngine` answers
+     unsupported. Together these run a game engine's renderer ([`SIMULATOR_UNITY.md`](SIMULATOR_UNITY.md)).
    - **`libdl.so`, `libm.so`, `libz.so`** are empty, or forward to glibc's.
    - The rewritten libraries sit beside the stand-ins, in a directory cached by the APK's
      libraries and the stand-ins. The dynamic linker searches no such directory, but takes a
@@ -150,9 +159,9 @@ What it does not have:
 
 - Its libraries import what neither the stand-ins nor glibc define: Crashlytics'
   `__android_log_buf_write`. `libcrashlytics-trampoline.so` is an executable,
-  which `dlopen` refuses. GL and Skia need `libGLESv3` and EGL. Those libraries are not loaded,
-  and the rest are. `ANativeWindow_*` are stubs that give no window, so the camera's surface
-  helpers load.
+  which `dlopen` refuses. Those libraries are not loaded, and the rest are. GL and Skia needed
+  `libGLESv3` and EGL, which the stand-ins have had since the native renderer work
+  ([`SIMULATOR_UNITY.md`](SIMULATOR_UNITY.md)); Expo Go has not been run against them since.
 - Opening a project needs `exp.host` and the project's development server.
 
 ## Open-source React Native apps
@@ -183,7 +192,8 @@ that ships x86_64 libraries, the day it ships.
 
 ## Not done
 
-- **Shim coverage.** It is what LNReader's libraries import. What another APK imports and
+- **Shim coverage.** It is what LNReader's libraries import, and what a native renderer's
+  (`samples/native-gl`) does. What another APK imports and
   neither defines is logged at launch. Behaviour that differs under the same name is not
   caught. Candidates:
   - `pthread` static initializers other than the default (bionic's recursive-mutex
