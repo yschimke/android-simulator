@@ -52,8 +52,12 @@ final class TouchMarks {
       }
       int count = event.getPointerCount();
       maxPointers = Math.max(maxPointers, count);
-      float[][] now = new float[count][];
-      for (int i = 0; i < count; i++) now[i] = new float[] {event.getX(i), event.getY(i)};
+      // A pointer up still carries the finger that lifted: it is no longer held down.
+      int lifted = action == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : -1;
+      float[][] now = new float[lifted < 0 ? count : count - 1][];
+      for (int i = 0, n = 0; i < count; i++) {
+        if (i != lifted) now[n++] = new float[] {event.getX(i), event.getY(i)};
+      }
       pointers = now;
       for (int h = 0; h < event.getHistorySize(); h++) {
         trail.add(new float[] {event.getHistoricalX(0, h), event.getHistoricalY(0, h)});
