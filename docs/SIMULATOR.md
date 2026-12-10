@@ -63,7 +63,7 @@ CLI itself still runs on 17) and an Android SDK platform's `android.jar` (`ANDRO
 | Use | When |
 | --- | --- |
 | **The simulator** | An agent or CI needs a Compose or View app running in seconds, with no KVM, GPU or emulator image: in a cloud sandbox, a container, a laptop on battery. Scripted device state (a paired watch, Bluetooth peripherals, network modes, permissions, Play services answers, Firebase) and checks that read the hierarchy and take screenshots. |
-| **An emulator** | Pixel-exact rendering, GPU, camera or media pipelines, native code with no [host build](#constraints), Unity apps, React Native or Flutter apps off Linux x86_64 or Flutter release builds (`--blockers` names them), real Play services, or behaviour the system enforces (Doze, process death, recents). |
+| **An emulator** | Pixel-exact rendering, GPU, camera or media pipelines, native code with no [host build](#constraints), Unity apps built only for ARM, React Native or Flutter apps off Linux x86_64 or Flutter release builds (`--blockers` names them), real Play services, or behaviour the system enforces (Doze, process death, recents). |
 | **A device** | Performance, sensors, radios, push delivery, and anything the hardware decides. |
 
 The simulator is not an emulator: it runs the app's classes on the host JVM over Robolectric's
@@ -3875,8 +3875,9 @@ there), and every sandboxed launch after binds that copy in read-only. An app ca
 the next app reads. A different simulator build or SDK warms a new copy.
 
 `--blockers` lists what the APK uses that the simulator cannot run, and exits: a framework whose
-engine is the app (Unity, and React Native or Flutter where the simulator has no
-[route](#constraints) for it; `kind` `framework`, listed first), native libraries
+engine is the app (React Native, Flutter or Unity where the simulator has no [route](#constraints)
+for it, such as Unity's libraries off the [bionic route](design/SIMULATOR_BIONIC.md); `kind`
+`framework`, listed first), native libraries
 with no desktop build, and the Google Play services and Play APIs it calls, each `unavailable`,
 `degrades` (the app's own fallback takes over: a crash reporter's NDK half, ads) or `simulated`.
 `--desktop` prints the same before the window opens, the window's status line names the
@@ -6114,8 +6115,14 @@ What does not, or not yet:
   context, the calls answer as a small GPU would (a version string, limits, names, compiled
   shaders and linked programs) and draw nothing: the game's loop, input, audio and lifecycle still
   work on a black screen. `EGL14` from Java still
-  hands out tokens with no context behind them, and an APK's own native OpenGL ES (the bionic
-  route's `libEGL`) finds no display. GL from native code the simulator serves a host build of can render: Rive's Compose
+  hands out tokens with no context behind them. An APK's own native OpenGL ES, on the
+  [bionic route](design/SIMULATOR_BIONIC.md) (Linux x86_64), draws on the same host EGL: an
+  `ANativeWindow` made from a `SurfaceView`'s surface takes an EGL window surface, a pbuffer whose
+  frames each `eglSwapBuffers` shows in the view as Java's are, so a game engine's render thread
+  (Unity's player, `samples/native-gl`) shows what it draws; with no host EGL its `libEGL` finds no
+  display. How the pieces share one host EGL and one way to the screen:
+  [`SIMULATOR_OPENGL.md`](design/SIMULATOR_OPENGL.md). GL
+  from native code the simulator serves a host build of can render too: Rive's Compose
   API draws with the host's EGL and OpenGL ES (Mesa), and `SimulatorShadowEGL14` presents each frame
   into the `TextureView`. A `TextureView` does get a
   texture: its first draw makes it and calls `onSurfaceTextureAvailable`, as on a device, and a

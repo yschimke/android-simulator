@@ -354,7 +354,10 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
 
   /**
    * {@code ApplicationInfo.nativeLibraryDir} is null for an APK loaded this way. SoLoader and
-   * ReLinker look their libraries up by that path; give them a real directory.
+   * ReLinker look their libraries up by that path; give them a real directory. On the bionic route
+   * it holds the APK's own libraries, as a device's does: links to the readied copies ({@link
+   * SoLoaderHost#BIONIC_DIR}), which the dynamic linker takes as the ones already loaded. Unity's
+   * {@code libmain.so} opens {@code libunity.so} there by its full path.
    */
   static void nativeLibraryDir(Application app) {
     if (app.getApplicationInfo().nativeLibraryDir != null
@@ -369,6 +372,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
     File lib = new File(parent, "lib");
     lib.mkdirs();
     app.getApplicationInfo().nativeLibraryDir = lib.getAbsolutePath();
+    SoLoaderHost.linkBionicLibraries(lib, System.getProperty(SoLoaderHost.BIONIC_DIR, ""));
   }
 
   /**

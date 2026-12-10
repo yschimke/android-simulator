@@ -13,6 +13,7 @@ import android.opengl.EGLSurface;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import ee.schimke.composeai.simulator.gl.WindowFrames;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Map;
@@ -92,7 +93,6 @@ public class SimulatorShadowEGL14 extends ShadowEGL14 {
 
     final int width;
     final int height;
-    Bitmap frame;
 
     SurfaceRecord(Surface window, boolean owned, int width, int height) {
       this.window = window;
@@ -305,48 +305,21 @@ public class SimulatorShadowEGL14 extends ShadowEGL14 {
   }
 
   /**
-   * [count] premultiplied RGBA pixels as colour ints. Explicitly, not with {@code
-   * copyPixelsFromBuffer}: a bitmap's bytes are in the host's order (BGRA on x86 and arm64), not
-   * Android's RGBA, under Robolectric's native graphics.
-   */
-  private static int[] colors(ByteBuffer rgba, int count) {
-    int[] colors = new int[count];
-    rgba.rewind();
-    for (int i = 0; i < count; i++) {
-      int r = rgba.get() & 0xFF;
-      int g = rgba.get() & 0xFF;
-      int b = rgba.get() & 0xFF;
-      int a = rgba.get() & 0xFF;
-      if (a != 0 && a != 255) {
-        r = Math.min(255, r * 255 / a);
-        g = Math.min(255, g * 255 / a);
-        b = Math.min(255, b * 255 / a);
-      }
-      colors[i] = a == 0 ? 0 : (a << 24) | (r << 16) | (g << 8) | b;
-    }
-    return colors;
-  }
-
-  /**
    * Draws a frame a host build rendered for the window surface [surfaceToken] into that window's
    * {@link Surface}: [rgba] holds [width] × [height] premultiplied RGBA pixels, top row first.
-   * Called from the host build's render thread after each swap. False when the token is not a
-   * window this made, or its surface is gone or cannot be drawn into.
+   * Called from the host build's render thread after each swap, and posted as every other
+   * OpenGL ES frame is ({@link WindowFrames#postRgba}). False when the token is not a window this
+   * made, or its surface is gone or cannot be drawn into.
+   *
+   * <p>A binary contract: the prebuilt Rive host library ({@code host-natives/rive/host/HostEgl.cpp})
+   * calls it by this name and signature, as it maps this class's tokens to the host's EGL.
    */
   public static boolean present(long surfaceToken, ByteBuffer rgba, int width, int height) {
     SurfaceRecord record = SURFACES.get(surfaceToken);
     if (record == null || width <= 0 || height <= 0) return false;
     Surface surface = record.window;
     if (surface == null || !surface.isValid()) return false;
-    synchronized (record) {
-      if (record.frame == null
-          || record.frame.getWidth() != width
-          || record.frame.getHeight() != height) {
-        record.frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-      }
-      record.frame.setPixels(colors(rgba, width * height), 0, width, 0, 0, width, height);
-      return draw(surface, record.frame);
-    }
+    return WindowFrames.postRgba(surface, rgba, width, height, false);
   }
 
   /**
