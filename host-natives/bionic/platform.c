@@ -576,6 +576,30 @@ typedef struct AChoreographer {
 
 static __thread AChoreographer* threadChoreographer;
 
+/* A thread's choreographer goes when the thread exits, as its looper does: its timer leaves the
+ * looper, which it holds a reference to (so whichever goes first, the looper outlives it). */
+static pthread_key_t threadChoreographerKey;
+static pthread_once_t threadChoreographerKeyOnce = PTHREAD_ONCE_INIT;
+
+static void releaseThreadChoreographer(void* choreographer) {
+  AChoreographer* c = choreographer;
+  if (threadChoreographer == c) threadChoreographer = NULL;
+  ALooper_removeFd(c->looper, c->timer);
+  close(c->timer);
+  while (c->posts) {
+    FramePost* next = c->posts->next;
+    free(c->posts);
+    c->posts = next;
+  }
+  pthread_mutex_destroy(&c->lock);
+  ALooper_release(c->looper);
+  free(c);
+}
+
+static void makeThreadChoreographerKey(void) {
+  pthread_key_create(&threadChoreographerKey, releaseThreadChoreographer);
+}
+
 static int64_t monotonicNanos(void) {
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
@@ -659,7 +683,10 @@ EXPORT AChoreographer* AChoreographer_getInstance(void) {
     free(c);
     return NULL;
   }
+  ALooper_acquire(looper);
   threadChoreographer = c;
+  pthread_once(&threadChoreographerKeyOnce, makeThreadChoreographerKey);
+  pthread_setspecific(threadChoreographerKey, c);
   return c;
 }
 

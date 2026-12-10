@@ -273,7 +273,8 @@ mode_t bionic___umask_chk(mode_t mode) { return umask(mode); }
 
 /*
  * pthread_cleanup_push/pop, which bionic's <pthread.h> makes calls (glibc's are macros over a
- * different structure). Android has no pthread cancellation, so a handler runs only when pop asks.
+ * different structure). Android has no pthread cancellation, so a handler runs when pop asks, or
+ * when the thread calls pthread_exit with it still pushed (this pthread_exit, below).
  */
 struct bionic_cleanup {
   struct bionic_cleanup* prev;
@@ -295,6 +296,20 @@ void bionic___pthread_cleanup_pop(struct bionic_cleanup* c, int execute) EXPORT(
 void bionic___pthread_cleanup_pop(struct bionic_cleanup* c, int execute) {
   cleanups = c->prev;
   if (execute) c->routine(c->arg);
+}
+
+/* pthread_exit: the handlers still pushed run, newest first, then glibc's. */
+void bionic_pthread_exit(void* value) EXPORT(pthread_exit);
+void bionic_pthread_exit(void* value) {
+  while (cleanups) {
+    struct bionic_cleanup* c = cleanups;
+    cleanups = c->prev;
+    c->routine(c->arg);
+  }
+  typedef void (*Exit)(void*) __attribute__((noreturn));
+  static Exit glibcExit;
+  if (glibcExit == NULL) glibcExit = (Exit)dlsym(RTLD_NEXT, "pthread_exit");
+  glibcExit(value);
 }
 
 /*
