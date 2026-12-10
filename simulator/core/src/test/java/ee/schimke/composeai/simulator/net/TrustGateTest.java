@@ -227,6 +227,19 @@ public class TrustGateTest {
   }
 
   @Test
+  public void aDebugOverrideThatOverridesPinsWinsOverTheSameCaInTheConfig() throws Exception {
+    Pin wrong = new Pin("SHA-256", TrustGate.spkiSha256(otherCa));
+    CleartextGate.install(
+        new NetworkSecurityConfig(
+            "test",
+            34,
+            config(List.of(raw("@raw/test_ca", ca, false)), List.of(wrong), null),
+            List.of(),
+            List.of(raw("@raw/debug_ca", ca, true))));
+    assertNull(handshake("localhost"));
+  }
+
+  @Test
   public void aPinMatchesOnlyTheValidatedPathNotTheAnchorsOtherCas() throws Exception {
     // A resource holding both CAs: only the one that issued the server's chain is on its path.
     Anchor both = new Anchor("@raw/both", false, List.of(otherCa, ca));

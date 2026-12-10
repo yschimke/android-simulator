@@ -19,6 +19,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -145,6 +146,9 @@ public final class TrustGate {
     Config c = config.configFor(host);
     List<Anchor> anchors = new ArrayList<>(c.anchors);
     anchors.addAll(config.debugOverrides);
+    // Where sources overlap, Android lets the entry that overrides pins win: try those first, so
+    // a CA in both <trust-anchors> and an overriding <debug-overrides> skips the pins.
+    anchors.sort(Comparator.comparing((Anchor a) -> !a.overridePins));
     Anchor issuer = null;
     CertificateException last = null;
     for (Anchor anchor : anchors) {
