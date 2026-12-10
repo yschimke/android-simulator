@@ -94,7 +94,12 @@ public class CleartextGateTest {
     assertEquals(CleartextGate.UNDECIDED, host("GET ", "x"));
     assertEquals(CleartextGate.UNDECIDED, host("GET htt", "proxy"));
     assertEquals(CleartextGate.UNDECIDED, host("GET http://proxied.co", "proxy"));
-    assertEquals("x", host("GET /", "x"));
+    assertEquals(CleartextGate.UNDECIDED, host("GET /", "x"));
+    assertEquals(CleartextGate.UNDECIDED, host("GET /a HTTP/1.", "x"));
+    assertEquals("x", host("GET /a HTTP/1.1\n", "x"));
+    // Another protocol's command that starts like a request: Redis's inline GET.
+    assertNull(host("GET /session\r\n", "redis.example"));
+    assertNull(host("PUT /k value\r\n", "x"));
     // A tunnel for TLS, a TLS handshake and other protocols are not cleartext HTTP.
     assertNull(host("CONNECT api.com:443 HTTP/1.1\r\nHost: api.com:443\r\n\r\n", "proxy"));
     assertNull(CleartextGate.cleartextHttpHost(new byte[] {0x16, 3, 1, 0, 5}, 0, 5, "x"));

@@ -2326,9 +2326,10 @@ the app's own requests are refused, those with a class from the APK on the stack
 own fetches (map tiles, fonts, `DownloadManager`) are not. The JVM's clients never ask the policy,
 so the check is in the `NetworkGate` seams: the `ProxySelector` refuses an `http://` URI before
 `HttpURLConnection` connects, and the socket refuses a cleartext HTTP/1.x request (or HTTP/2's
-cleartext preface) on any other client before more than its first bytes are sent, however they
-are split across writes. TLS, a proxy's `CONNECT` and other protocols
-on a raw socket are never refused, as on Android. Unlike a device, an OkHttp request has already
+cleartext preface) on any other client once its request line is complete, before anything after
+it is sent, however it is split across writes. TLS, a proxy's `CONNECT` and other protocols
+on a raw socket (a line that does not end in an HTTP version, like Redis's `GET /key`) are never
+refused, as on Android. Unlike a device, an OkHttp request has already
 connected when it is refused, so a server that is down fails the connect first. A WebView's page
 loads, NIO clients (Ktor CIO, `java.net.http.HttpClient`) and replayed routes are not checked.
 

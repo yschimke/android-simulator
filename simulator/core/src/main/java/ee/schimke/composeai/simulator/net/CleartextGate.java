@@ -190,24 +190,29 @@ public final class CleartextGate {
     if (i > 16) return null;
     if (i == n) return n >= HEAD_LIMIT ? null : UNDECIDED;
     if (i == 0 || b[off + i] != ' ') return null;
-    String method = new String(b, off, i, StandardCharsets.ISO_8859_1);
+    // Only a whole request line, ending in its HTTP version, is HTTP: another protocol's
+    // command (Redis's inline "GET /session") can start the same way.
+    int lineEnd = i;
+    while (lineEnd < n && b[off + lineEnd] != '\n') lineEnd++;
+    if (lineEnd == n) return n >= HEAD_LIMIT ? null : UNDECIDED;
+    String line = new String(b, off, lineEnd, StandardCharsets.ISO_8859_1);
+    if (line.endsWith("\r")) line = line.substring(0, line.length() - 1);
+    int sp2 = line.lastIndexOf(' ');
+    if (sp2 <= i) return null;
+    String version = line.substring(sp2 + 1);
+    if (!version.equals("HTTP/1.0") && !version.equals("HTTP/1.1") && !version.equals("HTTP/2.0")) {
+      return null;
+    }
+    String method = line.substring(0, i);
     if (method.equals("CONNECT")) return null;
-    int target = i + 1;
-    if (target == n) return UNDECIDED;
-    byte first = b[off + target];
-    if (first == '/' || first == '*') {
+    String target = line.substring(i + 1, sp2);
+    if (target.startsWith("/") || target.equals("*")) {
       return socketHost == null ? null : hostOf(socketHost);
     }
-    String scheme = "http://";
-    for (int k = 0; k < scheme.length(); k++) {
-      if (target + k == n) return n >= HEAD_LIMIT ? null : UNDECIDED;
-      if (Character.toLowerCase((char) b[off + target + k]) != scheme.charAt(k)) return null;
-    }
-    int start = target + scheme.length();
-    int stop = start;
-    while (stop < n && "/?# \r\n".indexOf((char) b[off + stop]) < 0) stop++;
-    if (stop == n) return n >= HEAD_LIMIT ? null : UNDECIDED;
-    String authority = new String(b, off + start, stop - start, StandardCharsets.ISO_8859_1);
+    if (!target.regionMatches(true, 0, "http://", 0, 7)) return null;
+    int stop = 7;
+    while (stop < target.length() && "/?#".indexOf(target.charAt(stop)) < 0) stop++;
+    String authority = target.substring(7, stop);
     int at = authority.lastIndexOf('@');
     return hostOf(at >= 0 ? authority.substring(at + 1) : authority);
   }
