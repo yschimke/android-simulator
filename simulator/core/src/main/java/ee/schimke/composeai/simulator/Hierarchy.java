@@ -94,6 +94,9 @@ final class Hierarchy {
 
   private int count;
 
+  /** The window views {@link #windowsOf} returned, in the same order. */
+  final List<View> windowRoots = new ArrayList<>();
+
   /** Snapshots every visible window on display [displayId], top-most last ({@link SystemWork}). */
   List<Node> snapshot(Set<Object> hiddenWindowTokens, int displayId) {
     return SystemWork.run(() -> walk(hiddenWindowTokens, displayId));
@@ -108,6 +111,7 @@ final class Hierarchy {
     return SystemWork.run(
         () -> {
           count = 0;
+          windowRoots.clear();
           List<Node> windows = new ArrayList<>();
           Object token = decor.getApplicationWindowToken();
           for (View root : WindowInspector.getGlobalWindowViews()) {
@@ -126,6 +130,7 @@ final class Hierarchy {
             if (node != null) {
               markTextOverlaps(node);
               windows.add(node);
+              windowRoots.add(root);
             }
           }
           return windows;

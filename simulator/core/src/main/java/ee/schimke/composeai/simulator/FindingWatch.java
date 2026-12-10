@@ -165,13 +165,21 @@ final class FindingWatch {
     if (decor == null || !decor.isShown()) return;
     // The activity's window and its dialogs and popups, top-most last.
     List<FindingScan.Node> windows = new ArrayList<>();
-    for (Hierarchy.Node root : new Hierarchy().windowsOf(decor)) windows.add(convert(root));
+    Hierarchy hierarchy = new Hierarchy();
+    for (Hierarchy.Node root : hierarchy.windowsOf(decor)) windows.add(convert(root));
     if (windows.isEmpty()) return;
     DisplayMetrics metrics = app.getResources().getDisplayMetrics();
     FindingScan.Screen screen =
         new FindingScan.Screen(metrics.widthPixels, metrics.heightPixels, metrics.density);
     screen.round = FormFactor.isRound();
     insets(decor, screen);
+    // A dialog or popup reaches into the cutout by its own mode, not the activity's.
+    for (int i = 0; i < hierarchy.windowRoots.size(); i++) {
+      View root = hierarchy.windowRoots.get(i);
+      if (root == decor) continue;
+      List<int[]> own = cutoutsOf(root, screen);
+      if (own != null) screen.windowCutouts.put(i, own);
+    }
     FindingScan.Pixels pixels = null;
     Bitmap shot = null;
     if (findings.on("a11y.contrast") || (screen.round && findings.on("wear.round-clip"))) {
@@ -212,6 +220,11 @@ final class FindingWatch {
   private static int cutoutsHash(FindingScan.Screen screen) {
     int hash = 1;
     for (int[] c : screen.cutouts) hash = 31 * hash + java.util.Arrays.hashCode(c);
+    for (java.util.Map.Entry<Integer, List<int[]>> e :
+        new java.util.TreeMap<>(screen.windowCutouts).entrySet()) {
+      hash = 31 * hash + e.getKey();
+      for (int[] c : e.getValue()) hash = 31 * hash + java.util.Arrays.hashCode(c);
+    }
     return hash;
   }
 
@@ -248,35 +261,77 @@ final class FindingWatch {
 
   /**
    * The cutout's rects, on screen, where the window reaches into them as it would on a device,
-   * which moves a window clear of the rest (the simulator does not move its frame). With edge to
-   * edge enforced (API 35 on, for an app targeting it) every mode is {@code ALWAYS}: all of them.
-   * Otherwise none for {@code LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER}, and for {@code DEFAULT} only
-   * those inside the status or navigation bar, as a side cutout in landscape or a waterfall edge is
-   * kept clear of.
+   * which moves a window clear of the rest (the simulator does not move its frame): see {@link
+   * #cutoutReach}.
    */
   private static void cutouts(View decor, WindowInsets insets, FindingScan.Screen screen) {
+    List<int[]> rects = cutoutsOf(decor, insets, screen);
+    if (rects != null) screen.cutouts.addAll(rects);
+  }
+
+  /** The cutout rects window [root] reaches into, or null where its insets are not known. */
+  static List<int[]> cutoutsOf(View root, FindingScan.Screen screen) {
+    if (Build.VERSION.SDK_INT < 30) return null;
+    WindowInsets insets = root.getRootWindowInsets();
+    return insets == null ? null : cutoutsOf(root, insets, screen);
+  }
+
+  private static List<int[]> cutoutsOf(
+      View decor, WindowInsets insets, FindingScan.Screen screen) {
+    List<int[]> rects = new ArrayList<>();
     android.view.DisplayCutout cutout = insets.getDisplayCutout();
-    if (cutout == null) return;
-    boolean barsOnly = false;
-    // Edge to edge enforced, every mode is ALWAYS: the window reaches into all of it.
-    if (decor.getLayoutParams() instanceof android.view.WindowManager.LayoutParams params
-        && !edgeToEdgeEnforced(decor)) {
-      int mode = params.layoutInDisplayCutoutMode;
-      if (mode == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER) {
-        return;
-      }
-      barsOnly =
-          mode == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+    if (cutout == null) return rects;
+    int reach = REACH_ALL;
+    if (decor.getLayoutParams() instanceof android.view.WindowManager.LayoutParams params) {
+      reach =
+          cutoutReach(params.layoutInDisplayCutoutMode, edgeToEdgeEnforced(decor), floating(decor));
     }
+    if (reach == REACH_NONE) return rects;
     int height = decor.getHeight();
     int[] xy = new int[2];
     decor.getLocationOnScreen(xy);
     for (android.graphics.Rect r : cutout.getBoundingRects()) {
       if (r.isEmpty()) continue;
-      if (barsOnly && !inABar(r, height, screen.statusBar, screen.navigationBar)) continue;
-      screen.cutouts.add(
-          new int[] {r.left + xy[0], r.top + xy[1], r.right + xy[0], r.bottom + xy[1]});
+      if (reach == REACH_BARS && !inABar(r, height, screen.statusBar, screen.navigationBar)) {
+        continue;
+      }
+      rects.add(new int[] {r.left + xy[0], r.top + xy[1], r.right + xy[0], r.bottom + xy[1]});
     }
+    return rects;
+  }
+
+  static final int REACH_NONE = 0;
+  static final int REACH_BARS = 1;
+  static final int REACH_ALL = 2;
+
+  /**
+   * How much of the cutout a window with {@code layoutInDisplayCutoutMode} [mode] reaches into on a
+   * device. With edge to edge enforced (API 35 on, for an app targeting it) a window that is not
+   * floating is laid out as {@code ALWAYS}: all of it. A floating one (a dialog, {@code
+   * windowIsFloating}) keeps its own mode, as {@code PhoneWindow} leaves it. {@code ALWAYS} and
+   * {@code SHORT_EDGES} reach all of it; {@code NEVER} none. {@code DEFAULT} reaches only a cutout
+   * inside the status or navigation bar, where a full-screen window is laid out (a side cutout in
+   * landscape or a waterfall edge is kept clear of), and none for a floating window, which is laid
+   * out clear of the bars and so of the cutout.
+   */
+  static int cutoutReach(int mode, boolean edgeToEdgeEnforced, boolean floating) {
+    if (edgeToEdgeEnforced && !floating) return REACH_ALL;
+    switch (mode) {
+      case android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER:
+        return REACH_NONE;
+      case android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT:
+        return floating ? REACH_NONE : REACH_BARS;
+      default:
+        return REACH_ALL;
+    }
+  }
+
+  /** Whether [decor]'s window is floating ({@code windowIsFloating}), as a dialog's is. */
+  private static boolean floating(View decor) {
+    android.util.TypedValue value = new android.util.TypedValue();
+    return decor.getContext().getTheme().resolveAttribute(android.R.attr.windowIsFloating, value, true)
+        && value.type == android.util.TypedValue.TYPE_INT_BOOLEAN
+        && value.data != 0;
   }
 
   /**
