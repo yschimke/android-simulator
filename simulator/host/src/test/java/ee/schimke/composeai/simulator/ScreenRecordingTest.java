@@ -1,0 +1,139 @@
+package ee.schimke.composeai.simulator;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeNotNull;
+
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.nio.file.Files;
+import java.util.Arrays;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
+import org.junit.Test;
+
+public class ScreenRecordingTest {
+
+  private static BufferedImage solid(int w, int h, int argb) {
+    BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+    int[] px = new int[w * h];
+    Arrays.fill(px, argb);
+    img.setRGB(0, 0, w, h, px, 0, w);
+    return img;
+  }
+
+  private static void offer(ScreenRecording r, int w, int h, int argb) {
+    int[] px = new int[w * h];
+    Arrays.fill(px, argb);
+    r.frame(px, w, h);
+  }
+
+  @Test
+  public void extensionFollowsTheFormat() {
+    assertEquals("a.gif", ScreenRecording.withExtension(new File("/x/a.mp4"), "gif").getName());
+    assertEquals("a.MP4", ScreenRecording.withExtension(new File("/x/a.MP4"), "mp4").getName());
+    assertEquals("demo.gif", ScreenRecording.withExtension(new File("/x/demo"), "gif").getName());
+  }
+
+  @Test
+  public void gifHoldsEachScreenAndFitsAResize() throws Exception {
+    File dir = Files.createTempDirectory("screenrecord-").toFile();
+    try {
+      ScreenRecording r =
+          ScreenRecording.start(
+              new File(dir, "out.mp4"), "gif", 20, 0, 0, solid(101, 60, 0xFFFF0000));
+      assertEquals(ScreenRecording.Format.GIF, r.format);
+      assertEquals("out.gif", r.file.getName());
+      // Odd sizes are made even.
+      assertEquals(100, r.width());
+      assertEquals(60, r.height());
+      Thread.sleep(150);
+      offer(r, 101, 60, 0xFF00FF00);
+      Thread.sleep(150);
+      // Rotated: fitted into the first frame's size.
+      offer(r, 60, 101, 0xFF0000FF);
+      Thread.sleep(150);
+      assertFalse(r.expired());
+      File out = r.stop();
+      assertTrue(out.isFile());
+      assertEquals(3, frameCount(out));
+      BufferedImage last = readFrame(out, 2);
+      assertEquals(100, last.getWidth());
+      // Letterboxed: black at the side, blue in the middle.
+      assertEquals(0x000000, last.getRGB(2, 30) & 0xFFFFFF);
+      assertEquals(0x0000FF, last.getRGB(50, 30) & 0xFFFFFF);
+    } finally {
+      for (File f : dir.listFiles()) f.delete();
+      dir.delete();
+    }
+  }
+
+  @Test
+  public void aGifPathAsksForAGif() throws Exception {
+    File dir = Files.createTempDirectory("screenrecord-").toFile();
+    try {
+      ScreenRecording r =
+          ScreenRecording.start(new File(dir, "c.gif"), "auto", 0, 0, 0, solid(8, 8, -1));
+      assertEquals(ScreenRecording.Format.GIF, r.format);
+      assertEquals(10, r.fps);
+      r.stop();
+    } finally {
+      for (File f : dir.listFiles()) f.delete();
+      dir.delete();
+    }
+  }
+
+  @Test
+  public void timeLimitExpires() throws Exception {
+    File dir = Files.createTempDirectory("screenrecord-").toFile();
+    try {
+      ScreenRecording r =
+          ScreenRecording.start(new File(dir, "t.gif"), "gif", 10, 0, 50, solid(8, 8, -1));
+      Thread.sleep(80);
+      assertTrue(r.expired());
+      r.stop();
+    } finally {
+      for (File f : dir.listFiles()) f.delete();
+      dir.delete();
+    }
+  }
+
+  @Test
+  public void mp4ThroughFfmpeg() throws Exception {
+    assumeNotNull(ScreenRecording.ffmpeg());
+    File dir = Files.createTempDirectory("screenrecord-").toFile();
+    try {
+      ScreenRecording r =
+          ScreenRecording.start(new File(dir, "v"), "auto", 15, 0, 0, solid(64, 48, 0xFF336699));
+      assertEquals(ScreenRecording.Format.MP4, r.format);
+      Thread.sleep(300);
+      offer(r, 64, 48, 0xFFFFFFFF);
+      Thread.sleep(300);
+      File out = r.stop();
+      assertEquals("v.mp4", out.getName());
+      assertTrue(out.length() > 0);
+      assertTrue(r.written() >= 5);
+    } finally {
+      for (File f : dir.listFiles()) f.delete();
+      dir.delete();
+    }
+  }
+
+  private static int frameCount(File gif) throws Exception {
+    try (ImageInputStream in = ImageIO.createImageInputStream(gif)) {
+      ImageReader reader = ImageIO.getImageReadersByFormatName("gif").next();
+      reader.setInput(in);
+      return reader.getNumImages(true);
+    }
+  }
+
+  private static BufferedImage readFrame(File gif, int index) throws Exception {
+    try (ImageInputStream in = ImageIO.createImageInputStream(gif)) {
+      ImageReader reader = ImageIO.getImageReadersByFormatName("gif").next();
+      reader.setInput(in);
+      return reader.read(index);
+    }
+  }
+}

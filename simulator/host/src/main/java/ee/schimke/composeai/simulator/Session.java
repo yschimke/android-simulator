@@ -549,6 +549,7 @@ public final class Session {
   }
 
   void shutdown() {
+    stopRecording("quit");
     findings.stop();
     plugins.onShutdown();
   }
@@ -588,6 +589,7 @@ public final class Session {
       app.sendBroadcast(new Intent(Intent.ACTION_TIME_TICK));
     }
     screen.cycle();
+    recordCycle();
     // An app installed beside another (--install) or a bare device boots into NoAppActivity, which
     // finishes at once: ready with nothing on screen, or `start` waits on it forever.
     if (!ready && (navigator.top() != null || ApkAppLoader.noLaunch())) {
@@ -1127,6 +1129,8 @@ public final class Session {
         return navigator.finishTop(displays.target(c));
       case "screenshot":
         return screenshot(c);
+      case "screenrecord":
+        return screenrecord(c);
       case "displayList":
         {
           // The frame as drawing operations (displaylist/1) rather than pixels; images are sent
@@ -1631,6 +1635,107 @@ public final class Session {
    * <path>-display<id>.png} beside it for each other one.
    */
   /** The {@code screenshot} command, as the system takes one ({@link SystemWork}). */
+  /** The {@code screenrecord} command's recording; null when none runs. */
+  private ScreenRecording recording;
+
+  /** {@code screenrecord}: start, stop or report a recording of a display ({@link ScreenRecording}). */
+  private JSONObject screenrecord(JSONObject c) throws Exception {
+    String op = c.optString("op", c.has("path") ? "start" : "status");
+    switch (op) {
+      case "start":
+        {
+          if (recording != null) {
+            throw new IllegalStateException(
+                "a recording to " + recording.file + " is running; stop it first");
+          }
+          int displayId = displays.target(c);
+          ScreenshotEncoder.CapturedFrame first =
+              captureInlineScreenshot(new JSONObject().put("display", displayId));
+          java.awt.image.BufferedImage image =
+              new java.awt.image.BufferedImage(
+                  first.width(), first.height(), java.awt.image.BufferedImage.TYPE_INT_ARGB);
+          image.setRGB(0, 0, first.width(), first.height(), first.pixels(), 0, first.width());
+          File path =
+              c.has("path")
+                  ? outputFile(c)
+                  : new File(
+                      System.getProperty("java.io.tmpdir"),
+                      "screenrecord-" + System.currentTimeMillis() + ".mp4");
+          long maxSeconds = c.optLong("maxSeconds", 180);
+          recording =
+              ScreenRecording.start(
+                  path,
+                  c.optString("format", "auto"),
+                  c.optInt("fps", 0),
+                  displayId,
+                  Math.max(0, maxSeconds) * 1000,
+                  image);
+          return recordingJson(recording).put("state", "recording").object();
+        }
+      case "stop":
+        {
+          if (recording == null) throw new IllegalStateException("no recording is running");
+          ScreenRecording done = recording;
+          recording = null;
+          done.stop();
+          return recordingJson(done).put("state", "stopped").object();
+        }
+      case "status":
+        return recording == null
+            ? new Protocol.Json().put("state", "idle").object()
+            : recordingJson(recording).put("state", "recording").object();
+      default:
+        throw new IllegalArgumentException("screenrecord op must be start, stop or status");
+    }
+  }
+
+  private static Protocol.Json recordingJson(ScreenRecording r) {
+    return new Protocol.Json()
+        .put("path", r.file.getPath())
+        .put("format", r.format.extension)
+        .put("width", r.width())
+        .put("height", r.height())
+        .put("fps", r.fps)
+        .put("display", r.display)
+        .put("elapsedMs", r.elapsedMillis())
+        .put("frames", r.frames());
+  }
+
+  /** Each main-loop turn: the screen, when the recording wants one, and its time limit. */
+  private void recordCycle() {
+    ScreenRecording r = recording;
+    if (r == null) return;
+    if (r.expired()) {
+      stopRecording("timeLimit");
+      return;
+    }
+    if (!r.due()) return;
+    try {
+      ScreenshotEncoder.CapturedFrame frame =
+          captureInlineScreenshot(
+              new JSONObject().put("display", r.display).put("allowFailedWatchFace", true));
+      r.frame(frame.pixels(), frame.width(), frame.height());
+    } catch (Exception e) {
+      // Nothing on screen this turn (a display gone, the activity between windows): the last frame
+      // holds.
+    }
+  }
+
+  /** Finishes a running recording, saying so with a {@code screenrecord} event. */
+  private void stopRecording(String reason) {
+    ScreenRecording r = recording;
+    if (r == null) return;
+    recording = null;
+    Protocol.Json body;
+    try {
+      r.stop();
+      body = recordingJson(r).put("state", "stopped").put("reason", reason);
+    } catch (Exception e) {
+      body = recordingJson(r).put("state", "failed").put("reason", reason).put("error", "" + e);
+    }
+    protocol.event("screenrecord", body.object());
+  }
+
   private JSONObject screenshot(JSONObject c) throws Exception {
     return SystemWork.run(() -> screenshotNow(c));
   }

@@ -453,6 +453,7 @@ class ScenarioRecorder(
         "nodeAt",
         "find",
         "screenshot",
+        "screenrecord",
         "displays",
         "logcat",
         "wait",

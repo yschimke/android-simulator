@@ -154,6 +154,30 @@
           "app": {}
         }
       },
+      "screenrecord": {
+        "description": "records a display as `adb shell screenrecord` does: `start` writes an MP4 (through the host's `ffmpeg` with `libx264`) or else an animated GIF to `path` (a `.gif` path is a GIF; the extension is made to match the format), `fps` times a second (MP4 15, GIF 10, at most 60), until `stop` or `maxSeconds` (default 180, `0` for none) and a `screenrecord` event with `state` `stopped`; `status` (the default with no `path`) says whether one runs. One at a time; a quit finishes it. Answers `path`, `format`, `width`, `height`, `fps`, `elapsedMs` and `frames` (screens captured)",
+        "x-arguments": "`op`? (`start`, `stop`, `status`), `path`?, `format`? (`auto`, `mp4`, `gif`), `fps`?, `maxSeconds`?, `display`?",
+        "properties": {
+          "op": {
+            "enum": [
+              "start",
+              "stop",
+              "status"
+            ]
+          },
+          "path": {},
+          "format": {
+            "enum": [
+              "auto",
+              "mp4",
+              "gif"
+            ]
+          },
+          "fps": {},
+          "maxSeconds": {},
+          "display": {}
+        }
+      },
       "displayList": {
         "description": "the frame as drawing operations ([`displaylist/1`](design/SIMULATOR_DISPLAY_LISTS.md)), a frontend redraws at its own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A display's images are sent once; `reset` sends them all again. A frame's `stream` and `seq` number a display's frames: a gap is a frame another reader took. `whole` is a frame of its own, every image in it, leaving the display's images as they were",
         "x-arguments": "`path`?, `display`?, `reset`?, `whole`?",
