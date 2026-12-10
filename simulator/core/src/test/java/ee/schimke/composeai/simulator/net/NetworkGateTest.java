@@ -182,6 +182,64 @@ public class NetworkGateTest {
   }
 
   @Test
+  public void anSslServerSocketAcceptsOnceTheGateIsInstalled() throws Exception {
+    // A platform server socket refuses to accept into the gate's client sockets, which is what an
+    // SSLServerSocket accepts into: an app's TLS server took no connections at all.
+    java.security.KeyStore keys = java.security.KeyStore.getInstance("PKCS12");
+    try (InputStream in =
+        NetworkGateTest.class.getResourceAsStream("/network-security/server.p12")) {
+      keys.load(in, "changeit".toCharArray());
+    }
+    javax.net.ssl.KeyManagerFactory kmf =
+        javax.net.ssl.KeyManagerFactory.getInstance("SunX509", "SunJSSE");
+    kmf.init(keys, "changeit".toCharArray());
+    javax.net.ssl.SSLContext context = javax.net.ssl.SSLContext.getInstance("TLS", "SunJSSE");
+    context.init(kmf.getKeyManagers(), null, null);
+    try (ServerSocket server =
+        context.getServerSocketFactory().createServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      server.setSoTimeout(10_000);
+      Thread client =
+          new Thread(
+              () -> {
+                try (Socket socket =
+                    new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort())) {
+                  socket.getOutputStream().write('x');
+                  socket.getInputStream().read();
+                } catch (IOException e) {
+                  // The server's side is what this test reads.
+                }
+              });
+      client.setDaemon(true);
+      client.start();
+      try (Socket accepted = server.accept()) {
+        assertTrue(accepted instanceof javax.net.ssl.SSLSocket);
+      }
+      client.join(10_000);
+    }
+  }
+
+  @Test
+  public void anAcceptedConnectionIsNotShaped() throws Exception {
+    // The gate shapes the client end of a connection; the end a server here accepts passes through,
+    // as before server sockets were the gate's.
+    try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        java.nio.channels.SocketChannel client =
+            java.nio.channels.SocketChannel.open(
+                new InetSocketAddress(InetAddress.getLoopbackAddress(), server.getLocalPort()))) {
+      server.setSoTimeout(10_000);
+      try (Socket accepted = server.accept()) {
+        NetworkGate.configure(true, 1_000, 0, Collections.emptyList());
+        client.write(java.nio.ByteBuffer.wrap(new byte[] {'b'}));
+        long start = System.nanoTime();
+        accepted.getOutputStream().write('a');
+        assertEquals('b', accepted.getInputStream().read());
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        assertTrue("took " + ms + " ms", ms < 500);
+      }
+    }
+  }
+
+  @Test
   public void emulatorHostAliasRoutesToLoopback() throws Exception {
     assertTrue(NetworkGate.isEmulatorHostAlias("10.0.2.2"));
     InetSocketAddress rewritten =
