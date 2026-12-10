@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -291,13 +292,45 @@ public final class DatabaseInspector {
   }
 
   /** Whether [sql] only reads: a {@code SELECT}, or a {@code PRAGMA} that sets nothing. */
-  static boolean readsOnly(String sql) {
+  public static boolean readsOnly(String sql) {
     int type = DatabaseUtils.getSqlStatementType(sql);
     if (type == DatabaseUtils.STATEMENT_SELECT) return true;
-    if (type == DatabaseUtils.STATEMENT_PRAGMA) return !sql.contains("=");
+    if (type == DatabaseUtils.STATEMENT_PRAGMA) return pragmaReads(sql);
     String head = sql.trim().toUpperCase(Locale.ROOT);
     return head.startsWith("EXPLAIN") || head.startsWith("WITH") && !head.matches(
         "(?s).*\\b(INSERT|UPDATE|DELETE|REPLACE)\\b.*");
+  }
+
+  /** PRAGMAs whose argument names what to read, not a value to set. */
+  private static final java.util.Set<String> READING_PRAGMAS =
+      new java.util.HashSet<>(
+          java.util.Arrays.asList(
+              "table_info",
+              "table_xinfo",
+              "table_list",
+              "index_info",
+              "index_xinfo",
+              "index_list",
+              "foreign_key_list",
+              "foreign_key_check",
+              "integrity_check",
+              "quick_check"));
+
+  private static final Pattern PRAGMA =
+      Pattern.compile(
+          "(?is)\\s*PRAGMA\\s+(?:[\\w\"`\\[\\]]+\\.)?[\"`\\[]?(\\w+)[\"`\\]]?\\s*(=|\\()?.*");
+
+  /**
+   * Whether a PRAGMA only reads: {@code PRAGMA user_version} and {@code PRAGMA table_info(t)} do;
+   * {@code PRAGMA user_version = 3} and {@code PRAGMA user_version(3)} set it, as does anything
+   * not understood.
+   */
+  static boolean pragmaReads(String sql) {
+    java.util.regex.Matcher m = PRAGMA.matcher(sql);
+    if (!m.matches()) return false;
+    String op = m.group(2);
+    if (op == null) return true;
+    return op.equals("(") && READING_PRAGMAS.contains(m.group(1).toLowerCase(Locale.ROOT));
   }
 
   static JSONObject query(

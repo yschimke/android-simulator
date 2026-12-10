@@ -170,6 +170,25 @@ public class DatabaseInspectorTest {
   }
 
   @Test
+  public void aPragmaThatSetsAValueIsAWrite() throws Exception {
+    assertTrue(DatabaseInspector.readsOnly("PRAGMA user_version"));
+    assertTrue(DatabaseInspector.readsOnly("pragma main.table_info(item)"));
+    assertTrue(DatabaseInspector.readsOnly("PRAGMA index_list('item')"));
+    assertFalse(DatabaseInspector.readsOnly("PRAGMA user_version = 4"));
+    assertFalse(DatabaseInspector.readsOnly("PRAGMA user_version(123)"));
+    assertFalse(DatabaseInspector.readsOnly("PRAGMA main.journal_mode(DELETE)"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> db("{\"name\":\"app.db\",\"sql\":\"PRAGMA user_version(123)\"}"));
+    assertEquals(
+        3L,
+        db("{\"name\":\"app.db\",\"sql\":\"PRAGMA user_version\"}")
+            .getJSONArray("rows")
+            .getJSONArray(0)
+            .getLong(0));
+  }
+
+  @Test
   public void aClosedFileIsReadOnlyAndPrintsAsSqlite3Does() throws Exception {
     File file = app.getDatabasePath("closed.db");
     SQLiteDatabase other = SQLiteDatabase.openOrCreateDatabase(file, null);
