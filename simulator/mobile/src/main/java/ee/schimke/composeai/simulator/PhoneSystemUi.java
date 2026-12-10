@@ -560,14 +560,18 @@ final class PhoneSystemUi {
   }
 
   /**
-   * Lays the bar out again across the display after a resize, rotation or fold: Robolectric sizes
-   * a {@code MATCH_PARENT} window once, when it is added, so the clock and battery would stay where
-   * the old width put them.
+   * Lays the bar out again across the display after a resize, rotation, fold or new cutout:
+   * Robolectric sizes a {@code MATCH_PARENT} window once, when it is added, so the clock and battery
+   * would stay where the old width put them, and the bar keep the old cutout's height.
    */
   private void followDisplay() {
     int width = app.getResources().getDisplayMetrics().widthPixels;
-    if (width == barScreenWidth) return;
+    // A cutout's status bar is as tall as the cutout (DisplayCutouts), and changes with it.
+    int tall = statusBarHeight();
+    if (width == barScreenWidth && tall == height) return;
     barScreenWidth = width;
+    height = tall;
+    barParams.height = tall;
     windows.removeViewImmediate(bar);
     windows.addView(bar, barParams);
   }
@@ -690,6 +694,15 @@ final class PhoneSystemUi {
       float pad = dp(16);
       float icon = dp(16);
       float top = (h - icon) / 2f;
+      // Clear of a cutout at either end of the bar (a punch hole, a corner notch), as SystemUI
+      // moves the clock and the system icons past one.
+      float start = pad;
+      float end = getWidth() - pad;
+      for (android.graphics.Rect cut : DisplayCutouts.boundingRects()) {
+        if (cut.top >= h) continue;
+        if (cut.right <= getWidth() / 3) start = Math.max(start, cut.right + dp(8));
+        if (cut.left >= getWidth() * 2 / 3) end = Math.min(end, cut.left - dp(8));
+      }
       paint.setColor(fg);
       paint.setStyle(Paint.Style.FILL);
       paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -698,9 +711,9 @@ final class PhoneSystemUi {
               TypedValue.COMPLEX_UNIT_SP, 14, getResources().getDisplayMetrics()));
       Paint.FontMetrics m = paint.getFontMetrics();
       float baseline = h / 2f - (m.ascent + m.descent) / 2f;
-      if (!systemIconsOnly) canvas.drawText(time, pad, baseline, paint);
+      if (!systemIconsOnly) canvas.drawText(time, start, baseline, paint);
 
-      float x = pad + paint.measureText(time) + dp(10);
+      float x = start + paint.measureText(time) + dp(10);
       int shown = systemIconsOnly ? 0 : Math.min(icons.size(), 4);
       for (int i = 0; i < shown; i++) {
         Drawable d = icons.get(i);
@@ -713,7 +726,7 @@ final class PhoneSystemUi {
         canvas.drawCircle(x + dp(2), h / 2f, dp(2), paint);
       }
 
-      float right = getWidth() - pad;
+      float right = end;
       String percent = battery + "%";
       paint.setTextSize(
           TypedValue.applyDimension(

@@ -425,6 +425,55 @@ class Commands:
             args,
         )
 
+    def db(
+        self,
+        *,
+        name: Any = None,
+        sql: Any = None,
+        args_: Any = None,
+        limit: Any = None,
+        write: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`db`: the app's SQLite databases, as Android Studio's Database Inspector: with no `sql`,
+        each database (the files in `databases/` and every one the app has open, in-memory ones as
+        `:memory:`) with its tables, views and columns; with `sql`, the statement's `columns` and
+        `rows` (blobs as `{"base64":…}`), run on the app's live connection when it has the database
+        open, else on the file read-only. A statement that writes needs `write`, and then Room's
+        invalidation trackers refresh so observed queries re-emit (below)
+        """
+        return self._send(
+            "db",
+            {
+                "name": name,
+                "sql": sql,
+                "args": args_,
+                "limit": limit,
+                "write": write,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
+    def datastore(
+        self,
+        *,
+        name: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`datastore`: the app's Preferences DataStore files (`files/datastore/*.preferences_pb`)
+        decoded to JSON: each key's `type` and `value`, for every store or the one `name` names
+        """
+        return self._send("datastore", {"name": name}, device, timeout, check, args)
+
     def navigation(
         self,
         *,
@@ -2537,21 +2586,25 @@ class Commands:
         *,
         size: Any = None,
         density: Any = None,
+        cutout: Any = None,
         device: str | None = None,
         timeout: float = 120,
         check: bool = True,
         **args: Any,
     ) -> Any:
         """`display`: without arguments: size, density, orientation, rotation, font scale, night,
-        locale, fold and qualifiers; with them, as `wm size` / `wm density`
+        locale, fold, cutout and qualifiers; with them, as `wm size` / `wm density`, or the display
+        cutout an emulator cutout overlay gives it
           size: `"WxH"` px or `reset`
           density: dpi or `reset`
+          cutout: none / punch-hole / tall / double / corner / waterfall
         """
         return self._send(
             "display",
             {
                 "size": size,
                 "density": density,
+                "cutout": cutout,
             },
             device,
             timeout,
@@ -2644,6 +2697,11 @@ class Commands:
         altitude: Any = None,
         bearing: Any = None,
         speed: Any = None,
+        route: Any = None,
+        loop: Any = None,
+        interval_ms: Any = None,
+        meters_per_second: Any = None,
+        op: Any = None,
         device: str | None = None,
         timeout: float = 120,
         check: bool = True,
@@ -2654,7 +2712,15 @@ class Commands:
         (matching the Android Emulator) unless `--location` (`COMPOSE_PREVIEW_SIMULATOR_LOCATION`,
         or `SIM_LOCATION` in `simulator-service`) sets another city, `lat,lng`, or `none`.
         `Geocoder` resolves built-in cities and custom places offline for both reverse and forward
-        lookups
+        lookups. With `route`, plays a route back: a `.gpx`, `.kml` or `.geojson` file (absolute, or
+        relative to the simulator's working directory; a `--state` file's or scenario's relative to
+        that file) or a preset (`run`, `cycle`, `drive`) from the current fix, a fix every
+        `intervalMs` (1000) of the simulator's clock, so `clock advance` steps through it; `speed`
+        is then a multiplier. A `location` event reports each fix and each change of state; a fix of
+        its own stops the route. See Location routes
+          route: a `.gpx`, `.kml` or `.geojson` file, or `run` / `cycle` / `drive`
+          meters_per_second: for a route file whose points carry no times (5)
+          op: get / status / pause / resume / stop
         """
         return self._send(
             "location",
@@ -2672,6 +2738,11 @@ class Commands:
                 "altitude": altitude,
                 "bearing": bearing,
                 "speed": speed,
+                "route": route,
+                "loop": loop,
+                "intervalMs": interval_ms,
+                "metersPerSecond": meters_per_second,
+                "op": op,
             },
             device,
             timeout,
@@ -3075,6 +3146,41 @@ class Commands:
         keeps as `adb install -r` does
         """
         return self._send("snapshotData", {"to": to}, device, timeout, check, args)
+
+    def snapshot(
+        self,
+        *,
+        save: Any = None,
+        overwrite: Any = None,
+        list: Any = None,
+        all: Any = None,
+        delete: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`snapshot`: named full-state snapshots: `save` keeps what `snapshotData` copies (data,
+        external storage, Play services data, permissions, app settings) under a name, per package,
+        with the app's versionCode and the launch's `--state` document; `overwrite` replaces one of
+        that name. `list` (the default; `all` for every package) and `delete`. `launch
+        --from-snapshot <name>` starts from one, before `Application.onCreate()`, warning when it
+        was saved by another versionCode
+        """
+        return self._send(
+            "snapshot",
+            {
+                "save": save,
+                "overwrite": overwrite,
+                "list": list,
+                "all": all,
+                "delete": delete,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
 
     def quit(
         self,

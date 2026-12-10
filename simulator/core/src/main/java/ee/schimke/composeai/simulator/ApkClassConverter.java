@@ -730,6 +730,27 @@ public final class ApkClassConverter {
           ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
           LambadaNameSafeClassAdapter names = new LambadaNameSafeClassAdapter(writer, false);
           return new ClassVisitor(Opcodes.ASM9, names) {
+            /**
+             * The dex's source file name, which dex2jar reads but never writes: a debugger's
+             * stack frames and breakpoints by file need the class's {@code SourceFile}.
+             */
+            @Override
+            public void visit(
+                int version,
+                int access,
+                String className,
+                String signature,
+                String superName,
+                String[] interfaces) {
+              super.visit(version, access, className, signature, superName, interfaces);
+              if (node.source != null) super.visitSource(node.source, null);
+            }
+
+            @Override
+            public void visitSource(String source, String debug) {
+              if (node.source == null) super.visitSource(source, debug);
+            }
+
             @Override
             public void visitEnd() {
               super.visitEnd();

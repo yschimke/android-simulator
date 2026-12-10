@@ -77,6 +77,26 @@ public final class PrefsInspector {
     }
   }
 
+  /**
+   * The {@code datastore} command: every Preferences DataStore file ({@code
+   * files/datastore/*.preferences_pb}) decoded to JSON, or the one {@code name} names. Each entry is
+   * a key's {@code type} and {@code value}. {@code prefs} edits them.
+   */
+  public static JSONObject datastore(Context context, JSONObject c)
+      throws IOException, JSONException {
+    String name = c.optString("name", "").trim();
+    if (!name.isEmpty()) return getDataStore(context, new JSONObject().put("name", name));
+    JSONObject all = new JSONObject();
+    for (String store : dataStoreNames(context)) {
+      all.put(
+          store,
+          getDataStore(context, new JSONObject().put("name", store)).getJSONObject("entries"));
+    }
+    return new JSONObject()
+        .put("dataStores", all)
+        .put("dir", new File(context.getFilesDir(), "datastore").getAbsolutePath());
+  }
+
   private enum StoreKind {
     SHARED_PREFS,
     PREFERENCES_DATASTORE,

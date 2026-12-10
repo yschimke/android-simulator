@@ -59,6 +59,7 @@ public final class DeviceClock {
 
   private final Application app;
   private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+  private final List<PluginTimerBridge> timers = new CopyOnWriteArrayList<>();
 
   private Navigator navigator;
   private BackgroundWork background;
@@ -130,6 +131,18 @@ public final class DeviceClock {
     this.navigator = navigator;
     this.background = background;
     this.plugins = plugins;
+  }
+
+  /**
+   * A timer of the simulator's own (a location route's next fix) that {@code clock advance} steps
+   * to, so it fires at its time rather than once at the end of the jump.
+   */
+  public void addTimer(PluginTimerBridge timer) {
+    if (timer != null && !timers.contains(timer)) timers.add(timer);
+  }
+
+  public void removeTimer(PluginTimerBridge timer) {
+    timers.remove(timer);
   }
 
   public void onChange(Runnable listener) {
@@ -443,6 +456,10 @@ public final class DeviceClock {
         long nextPlugin = plugins.nextTimerInMs(wallNow, elapsedNow);
         if (nextPlugin < nextStep) nextStep = nextPlugin;
       }
+      for (PluginTimerBridge timer : timers) {
+        long next = timer.nextTimerInMs(wallNow, elapsedNow);
+        if (next < nextStep) nextStep = next;
+      }
       long nextDst = nextDstTransitionInMs(wallNow, zoneId());
       if (nextDst < nextStep) nextStep = nextDst;
 
@@ -484,6 +501,7 @@ public final class DeviceClock {
       if (plugins != null) {
         plugins.onCycle();
       }
+      for (PluginTimerBridge timer : timers) timer.onCycle();
 
       idleMainLooper();
 

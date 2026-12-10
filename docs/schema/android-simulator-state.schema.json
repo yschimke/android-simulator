@@ -27,6 +27,7 @@
         "audio": { "enum": ["host", "mute", "none"], "description": "Sound playback mode: host plays to host speakers (windowed default), mute paces and meters silently (headless default), none keeps Robolectric's no-op audio shadows." },
         "audioRecord": { "type": "string", "description": "Optional WAV path to record rendered PCM audio." },
         "browser": { "enum": ["device", "script", "host", "none"], "description": "Unset: the launch's default (device for a driven launch, client tests included; none for --scenario, --instrument, --android-test and the desktop app). none keeps a test from starting a Chromium." },
+        "fromSnapshot": { "type": "string", "description": "A named snapshot ({\"cmd\":\"snapshot\",\"save\":…}) or a snapshotData directory to start from: the app's data is in place before Application.onCreate()." },
         "launcher": { "type": "boolean" },
         "formFactor": { "type": "string" },
         "network": { "type": "string" },
@@ -334,9 +335,18 @@
       "type": "object",
       "anyOf": [
         { "required": ["lat", "lng"] },
-        { "required": ["place"] }
+        { "required": ["place"] },
+        { "required": ["route"] }
       ],
       "properties": {
+        "route": {
+          "description": "A .gpx, .kml or .geojson file (relative to this file) or a preset (run, cycle, drive) played back from the start of the launch; `speed` is then a multiplier.",
+          "type": "string",
+          "minLength": 1
+        },
+        "loop": { "type": "boolean" },
+        "intervalMs": { "type": "integer", "minimum": 1 },
+        "metersPerSecond": { "type": "number", "exclusiveMinimum": 0 },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
         "accuracy": { "type": "number" },

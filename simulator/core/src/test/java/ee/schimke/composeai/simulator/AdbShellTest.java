@@ -361,6 +361,19 @@ public class AdbShellTest {
     // Bare: the query Android Studio's Device Settings sends.
     assertFalse(t("cmd uimode night").containsKey("night"));
     assertThrows(AdbShell.UnsupportedException.class, () -> t("cmd uimode night maybe"));
+    // The emulator's display-cutout overlays.
+    String overlay = "com.android.internal.display.cutout.emulation.";
+    assertEquals("display", t("cmd overlay enable " + overlay + "tall").get("cmd"));
+    assertEquals("tall", t("cmd overlay enable " + overlay + "tall").get("cutout"));
+    assertEquals("punch-hole", t("cmd overlay enable " + overlay + "hole").get("cutout"));
+    assertEquals(
+        "corner",
+        t("cmd overlay enable-exclusive --user current --category " + overlay + "corner")
+            .get("cutout"));
+    assertEquals("none", t("cmd overlay disable " + overlay + "tall").get("cutout"));
+    assertFalse(t("cmd overlay list").containsKey("cutout"));
+    assertThrows(
+        AdbShell.UnsupportedException.class, () -> t("cmd overlay enable com.example.theme"));
     // Layout bounds: the property, then the SYSPROPS_TRANSACTION poke.
     assertEquals("debug.layout", t("setprop debug.layout true").get("name"));
     assertEquals("true", t("setprop debug.layout true").get("value"));
@@ -432,6 +445,16 @@ public class AdbShellTest {
     assertEquals("app.db", pull.get("to"));
     assertEquals("delete", t("rm -rf /data/data/com.x/cache").get("op"));
     assertThrows(AdbShell.UnsupportedException.class, () -> t("run-as com.x sqlite3 db"));
+    Map<String, Object> select = t("run-as com.x sqlite3 databases/app.db 'select * from t'");
+    assertEquals("db", select.get("cmd"));
+    assertEquals("databases/app.db", select.get("name"));
+    assertEquals("select * from t", select.get("sql"));
+    assertEquals(true, select.get("write"));
+    assertEquals("sqlite3", select.get("format"));
+    Map<String, Object> tables = t("sqlite3 /data/data/com.x/databases/app.db .tables");
+    assertEquals("tables", tables.get("dot"));
+    assertThrows(
+        AdbShell.UnsupportedException.class, () -> t("run-as com.x sqlite3 app.db .dump"));
   }
 
   @Test

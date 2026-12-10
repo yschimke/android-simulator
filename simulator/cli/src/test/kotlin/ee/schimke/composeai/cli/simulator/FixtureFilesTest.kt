@@ -89,6 +89,23 @@ class FixtureFilesTest {
   }
 
   @Test
+  fun aSnapshotIsALaunchFlagAndAScenarioShorthand() {
+    val fixture = file("snap.yaml", "launch:\n  fromSnapshot: onboarded\n")
+    assertEquals(
+      mapOf("--from-snapshot" to listOf("onboarded")),
+      StateFiles.resolve(listOf(fixture)).launch,
+    )
+    val scenario =
+      ee.schimke.composeai.simulator.scenario.ScenarioRunner.parseScenarioFile(
+        file("s.yaml", "snapshot: fixtures/cart\nsteps:\n  - wait: 10\n"),
+      )
+    assertEquals(
+      File(dir, "fixtures/cart").path,
+      scenario.launch!!["from-snapshot"]!!.toString().trim('"'),
+    )
+  }
+
+  @Test
   fun aLaunchKeyMustBeADocumentedFlagAndNotOneThatPicksFiles() {
     val typo = file("typo.yaml", "launch:\n  lanucher: true\n")
     val e = assertFailsWith<IllegalArgumentException> { StateFiles.resolve(listOf(typo)) }

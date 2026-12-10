@@ -213,6 +213,8 @@ final class AdbShell {
           String pkg = a.required("package");
           return files(a, pkg, redirect);
         }
+      case "sqlite3":
+        return sqlite3(a);
       case "ls":
       case "cat":
       case "rm":
@@ -511,6 +513,11 @@ final class AdbShell {
         case "--wait-for-finish":
           // Replies already wait for the command to settle.
           break;
+        case "-D":
+          // Debugging: the JVM's JDWP agent (--debug, or always on the --adb device, which starts
+          // the app stopped for the debugger itself) serves a debugger at any time.
+          if (!activity) throw new UnsupportedException("-D applies to am start");
+          break;
         case "-S":
           if (!activity) throw new UnsupportedException("-S applies to am start");
           command.put("forceStop", true);
@@ -659,6 +666,43 @@ final class AdbShell {
             + " (service call activity 1599295570) is supported");
   }
 
+  /**
+   * {@code cmd overlay enable|disable com.android.internal.display.cutout.emulation.<name>}, as
+   * Developer options' "Simulate a display with a cutout" and the emulator switch the display's
+   * cutout ({@code display {cutout}}); {@code enable-exclusive --category} works the same. {@code
+   * cmd overlay list} describes the display, its cutout among it. Other overlays are not
+   * supported.
+   */
+  private static Map<String, Object> overlay(Args a) {
+    String sub = a.required("overlay command");
+    if (sub.equals("list") || sub.equals("dump")) return cmd("display");
+    if (!sub.equals("enable") && !sub.equals("disable") && !sub.equals("enable-exclusive")) {
+      throw new UnsupportedException("cmd overlay " + sub + " is not supported");
+    }
+    String target = null;
+    while (a.hasNext()) {
+      String next = a.next();
+      if (next.equals("--user")) {
+        if (a.hasNext()) a.next();
+      } else if (!next.startsWith("--")) {
+        target = next;
+      }
+    }
+    if (target == null || !target.startsWith(DisplayCutouts.OVERLAY_PREFIX)) {
+      throw new UnsupportedException(
+          "cmd overlay "
+              + sub
+              + ": only the display cutout overlays ("
+              + DisplayCutouts.OVERLAY_PREFIX
+              + "corner, double, hole, tall, waterfall) are supported");
+    }
+    Map<String, Object> command = cmd("display");
+    command.put(
+        "cutout",
+        sub.equals("disable") ? "none" : DisplayCutouts.Shape.of(target).id);
+    return command;
+  }
+
   private static String permission(String name) {
     return name.contains(".") ? name : "android.permission." + name;
   }
@@ -678,6 +722,8 @@ final class AdbShell {
         return appops(a);
       case "input":
         return input(a);
+      case "overlay":
+        return overlay(a);
       case "uimode":
         {
           String sub = a.required("uimode command");
@@ -1471,12 +1517,49 @@ final class AdbShell {
         command.put("op", "mkdir");
         command.put("path", a.required("path"));
         break;
+      case "sqlite3":
+        if (redirect != null) throw new UnsupportedException("'> file' works with cat only");
+        return sqlite3(a);
       default:
         throw new UnsupportedException(
-            "run-as " + program + " is not supported: ls, cat, rm and mkdir are");
+            "run-as " + program + " is not supported: ls, cat, rm, mkdir and sqlite3 are");
     }
     a.end();
     if (redirect != null) throw new UnsupportedException("'> file' works with cat only");
+    return command;
+  }
+
+  /**
+   * {@code sqlite3 <db> "<sql>"} ({@code run-as <pkg> sqlite3 databases/x.db …}): the {@code db}
+   * command, on the app's live connection when it has the database open, printing as sqlite3's
+   * list mode does. {@code .tables} and {@code .schema} list; one statement per line, and no
+   * interactive shell.
+   */
+  private static Map<String, Object> sqlite3(Args a) {
+    while (a.hasNext() && a.peek().startsWith("-")) {
+      String option = a.next();
+      if (!option.equals("-list") && !option.equals("-batch")) {
+        throw new UnsupportedException("sqlite3 " + option + " is not supported");
+      }
+    }
+    Map<String, Object> command = cmd("db");
+    command.put("name", a.required("database"));
+    command.put("format", "sqlite3");
+    if (!a.hasNext()) {
+      throw new UnsupportedException("sqlite3 without a statement (interactive) is not supported");
+    }
+    StringBuilder sql = new StringBuilder(a.next());
+    while (a.hasNext()) sql.append(' ').append(a.next());
+    String statement = sql.toString().trim();
+    if (statement.equals(".tables") || statement.equals(".schema")) {
+      command.put("dot", statement.substring(1));
+    } else if (statement.startsWith(".")) {
+      throw new UnsupportedException("sqlite3 " + statement + " is not supported: .tables and .schema are");
+    } else {
+      command.put("sql", statement);
+      // As sqlite3 on a device, a statement that writes runs.
+      command.put("write", true);
+    }
     return command;
   }
 

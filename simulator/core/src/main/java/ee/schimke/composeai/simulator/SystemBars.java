@@ -14,7 +14,8 @@ final class SystemBars {
 
   /**
    * Returns Robolectric's {@code SystemUi.getStatusBar()} for the default display after enabling
-   * {@code STANDARD_STATUS_BAR}, or null when Robolectric's {@code SystemUi} is unavailable.
+   * {@code STANDARD_STATUS_BAR} (as tall as the display's cutout needs, {@link
+   * DisplayCutouts#statusBarBehavior}), or null when Robolectric's {@code SystemUi} is unavailable.
    */
   static Object robolectricStatusBar() {
     try {
@@ -27,7 +28,9 @@ final class SystemBars {
           ui,
           "setStatusBarBehavior",
           ClassParameter.from(
-              behavior, ReflectionHelpers.getStaticField(systemUi, "STANDARD_STATUS_BAR")));
+              behavior,
+              DisplayCutouts.statusBarBehavior(
+                  behavior, ReflectionHelpers.getStaticField(systemUi, "STANDARD_STATUS_BAR"))));
       return ReflectionHelpers.callInstanceMethod(ui, "getStatusBar");
     } catch (ClassNotFoundException | RuntimeException e) {
       return null;

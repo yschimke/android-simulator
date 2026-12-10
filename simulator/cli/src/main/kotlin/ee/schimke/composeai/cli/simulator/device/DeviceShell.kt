@@ -362,8 +362,48 @@ internal class DeviceShell(private val device: VirtualDevice) {
     when (args.firstOrNull()) {
       "get-current-user" -> return out.line("0")
       "get-config" -> return out.line("config: ${device.config.formFactor.qualifiers}")
+      "set-debug-app" -> {
+        val flags = args.drop(1).takeWhile { it.startsWith("-") }
+        val pkg = args.drop(1 + flags.size).firstOrNull { !it.startsWith("-") }
+        if (pkg != null) {
+          device.setDebugApp(
+            VirtualDevice.DebugApp(pkg, wait = "-w" in flags, persistent = "--persistent" in flags),
+          )
+        }
+      }
+      "clear-debug-app" -> device.setDebugApp(null)
+      "start",
+      "start-activity" -> {
+        val debugFlag = "-D" in args
+        if (device.takeDebugWait(debugFlag))
+          return startForDebugger(args.filter { it != "-D" }, out)
+        if (debugFlag) return simulator(listOf("am") + args.filter { it != "-D" }, out, true)
+      }
     }
     return simulator(listOf("am") + args, out, errorsOnStdout = true)
+  }
+
+  /**
+   * `am start -D`, or `am start` of the app `am set-debug-app -w` named: the app's process starts
+   * again stopped until a debugger attaches (`track-jdwp` lists it meanwhile), and the activity
+   * starts once the debugger lets it run. As on a device, `am start` returns at once; Android
+   * Studio's Debug run then finds the new pid and attaches.
+   */
+  private fun startForDebugger(args: List<String>, out: ShellOutput): Int {
+    val pending = device.restartForDebugger()
+    // A fresh process: -S has nothing to stop.
+    val start = listOf("am") + args.filter { it != "-S" }
+    pending.thenAcceptAsync { simulator ->
+      runCatching { simulator.request("shell", "args" to JsonArray(start.map(::JsonPrimitive))) }
+        .onFailure { device.log("am start after the debugger attached: ${it.message}") }
+    }
+    val component = args.getOrNull(args.indexOf("-n") + 1)?.takeIf { "-n" in args }
+    out.line(
+      "Starting: Intent { " +
+        (component?.let { "cmp=$it" } ?: args.drop(1).joinToString(" ")) +
+        " }",
+    )
+    return 0
   }
 
   private fun screencap(args: List<String>, out: ShellOutput): Int {

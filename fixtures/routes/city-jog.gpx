@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="android-simulator fixtures" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>City jog</name>
+    <trkseg>
+      <trkpt lat="37.386100" lon="-122.083900"><ele>32.0</ele><time>2026-06-01T09:30:00Z</time></trkpt>
+      <trkpt lat="37.386291" lon="-122.083660"><ele>32.6</ele><time>2026-06-01T09:30:10Z</time></trkpt>
+      <trkpt lat="37.386482" lon="-122.083420"><ele>33.2</ele><time>2026-06-01T09:30:20Z</time></trkpt>
+      <trkpt lat="37.386672" lon="-122.083180"><ele>33.8</ele><time>2026-06-01T09:30:30Z</time></trkpt>
+      <trkpt lat="37.386863" lon="-122.082940"><ele>34.4</ele><time>2026-06-01T09:30:40Z</time></trkpt>
+      <trkpt lat="37.387054" lon="-122.082699"><ele>35.0</ele><time>2026-06-01T09:30:50Z</time></trkpt>
+      <trkpt lat="37.387245" lon="-122.082459"><ele>35.6</ele><time>2026-06-01T09:31:00Z</time></trkpt>
+      <trkpt lat="37.387245" lon="-122.082120"><ele>36.2</ele><time>2026-06-01T09:31:10Z</time></trkpt>
+      <trkpt lat="37.387245" lon="-122.081780"><ele>36.8</ele><time>2026-06-01T09:31:20Z</time></trkpt>
+      <trkpt lat="37.387245" lon="-122.081441"><ele>37.4</ele><time>2026-06-01T09:31:30Z</time></trkpt>
+      <trkpt lat="37.387245" lon="-122.081101"><ele>38.0</ele><time>2026-06-01T09:31:40Z</time></trkpt>
+      <trkpt lat="37.387245" lon="-122.081441"><ele>37.4</ele><time>2026-06-01T09:31:50Z</time></trkpt>
+      <trkpt lat="37.387245" lon="-122.081780"><ele>36.8</ele><time>2026-06-01T09:32:00Z</time></trkpt>
+      <trkpt lat="37.387245" lon="-122.082120"><ele>36.2</ele><time>2026-06-01T09:32:10Z</time></trkpt>
+      <trkpt lat="37.387245" lon="-122.082459"><ele>35.6</ele><time>2026-06-01T09:32:20Z</time></trkpt>
+      <trkpt lat="37.387054" lon="-122.082699"><ele>35.0</ele><time>2026-06-01T09:32:30Z</time></trkpt>
+      <trkpt lat="37.386863" lon="-122.082940"><ele>34.4</ele><time>2026-06-01T09:32:40Z</time></trkpt>
+      <trkpt lat="37.386672" lon="-122.083180"><ele>33.8</ele><time>2026-06-01T09:32:50Z</time></trkpt>
+      <trkpt lat="37.386482" lon="-122.083420"><ele>33.2</ele><time>2026-06-01T09:33:00Z</time></trkpt>
+      <trkpt lat="37.386291" lon="-122.083660"><ele>32.6</ele><time>2026-06-01T09:33:10Z</time></trkpt>
+      <trkpt lat="37.386100" lon="-122.083900"><ele>32.0</ele><time>2026-06-01T09:33:20Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>
