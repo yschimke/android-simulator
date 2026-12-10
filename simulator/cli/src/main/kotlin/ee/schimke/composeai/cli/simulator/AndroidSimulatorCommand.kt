@@ -469,6 +469,12 @@ class AndroidSimulatorCommand(
       }
       .sandbox
     val sandboxed = sandbox !is Sandbox.None
+    if (sandboxed && debugOptions(args) != null) {
+      fail(
+        "--debug needs the simulator JVM's debugger port on this machine's loopback, which the " +
+          "--desktop sandbox does not open; add --no-sandbox to debug a desktop app",
+      )
+    }
     if (allowHostPorts.isNotEmpty() && (!sandboxed || sandboxNetwork != "proxy")) {
       fail(
         "--allow-host-ports opens host ports to a sandboxed app through its proxy; it needs the " +
@@ -1453,7 +1459,11 @@ class AndroidSimulatorCommand(
             dwfPushCompilerProps +
             listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
             listOfNotNull(fromSnapshot?.let { SimulatorSupervisor.RESTORE_PROPERTY to it.path }) +
-            mapOf(NamedSnapshots.DIR_PROPERTY to NamedSnapshots.root().path) +
+            // A desktop app's under its profile, which its sandbox may write.
+            mapOf(
+              NamedSnapshots.DIR_PROPERTY to
+                (desktopProfile?.let { File(it.dir, "snapshots") } ?: NamedSnapshots.root()).path,
+            ) +
             // A device with a screen lock: end-to-end encrypted backup, for Restore Credentials
             // and `disableIfNoEncryptionCapabilities`, as `biometric` `secure` sets it later.
             (if ("--screen-lock" in args) mapOf("composeai.simulator.screenLock" to "true")
@@ -1752,15 +1762,18 @@ class AndroidSimulatorCommand(
     fun supervise(
       device: String?,
       conversion: Conversion,
-      options: Options,
+      given: Options,
       emit: (String) -> Unit = PairedLaunch::emit,
       properties: Map<String, String> = emptyMap(),
     ): SimulatorSupervisor {
+      // --from-snapshot is the first JVM's data, not every replacement's: a restart that clears
+      // the data (or keeps it, from the running app) must not bring the snapshot back.
+      val options = given.copy(properties = given.properties - SimulatorSupervisor.RESTORE_PROPERTY)
       val launch =
         SimulatorSupervisor.Launch(
           conversion.apk,
           listOf(conversion.entry.classesJar),
-          properties,
+          given.properties.filterKeys { it == SimulatorSupervisor.RESTORE_PROPERTY } + properties,
         )
       if (verbose) {
         System.err.println(

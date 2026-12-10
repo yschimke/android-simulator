@@ -373,7 +373,9 @@ internal class SimulatorSupervisor(
     val withData =
       next.copy(
         properties =
-          next.properties + (restoring?.let { mapOf(RESTORE_PROPERTY to it.path) } ?: emptyMap()),
+          // Only this restart's data: never a restore the first launch carried (--from-snapshot).
+          next.properties - RESTORE_PROPERTY +
+            (restoring?.let { mapOf(RESTORE_PROPERTY to it.path) } ?: emptyMap()),
       )
     val spawnStart = System.nanoTime()
     val warm = takeSpare(next)

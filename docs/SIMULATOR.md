@@ -2774,7 +2774,9 @@ simulated world and the app's data stay together. A `--state` given at launch wi
 | Use for | "signed out on a low battery" | "after onboarding, with 40 items in the cart" |
 
 `--from-snapshot` is not combined with `--adb` (the virtual device boots its own simulator) or
-`--desktop` (which keeps the app's data in its profile).
+`--desktop` (which keeps the app's data in its profile; a desktop app's `snapshot save` goes under
+that profile's `snapshots/`, which its sandbox may write). The snapshot is the first simulator's
+data only: a later `restart` keeps the running app's data, and `"clearData":true` starts empty.
 
 ### Peers
 
@@ -4502,6 +4504,8 @@ What a debugger sees:
   second `jdb -attach`) is not answered while the first is attached, and the device closes it
   after ten seconds. Studio's own DDM connection to the process
   is one: with Studio connected, attach from Studio.
+- **Not in the desktop sandbox.** A sandboxed `--desktop` app cannot open a loopback port, so
+  `--debug` with it fails; add `--no-sandbox` to debug it.
 - **No standby while debugging.** `--debug` turns off `--standby` (and `--project`'s default
   standby): the second JVM's agent would need the port the running one holds. `restart` and
   `reload` still keep it, as the old JVM is stopped before the new one starts.
