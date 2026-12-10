@@ -115,7 +115,7 @@ internal class CheckCommand(private val args: List<String>) {
       android-simulator check <app.apk> [--out <dir>] [--only <check,…>] [--locales <locale,…>] [--allow-untranslated <str,…>] [--junit <file>] [--max-labels <n>] [launch options]
 
       Runs the common checks against the app with no configuration: firstFrame, navigation, recreate,
-      darkTheme, fontScale, rightToLeft, textOverflow, localization, offline, notifications,
+      dontKeepActivities, darkTheme, fontScale, rightToLeft, textOverflow, localization, offline, notifications,
       unhandledIntents, deniedPermissions, ignoredPermissions. Writes a screenshot per step and
       check-results.xml (JUnit) to --out (default build/simulator-check) and exits 1 when a check
       fails. Launch options (--state, --form-factor, --browser, …) apply to the app's launch.

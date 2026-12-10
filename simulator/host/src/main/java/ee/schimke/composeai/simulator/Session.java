@@ -1691,6 +1691,12 @@ public final class Session {
       if (whole != bitmap) bitmap.recycle();
       bitmap = whole;
     }
+    if (displayId == android.view.Display.DEFAULT_DISPLAY && !screen.dark()) {
+      // Developer options' "Show taps" and "Pointer location", as the system draws them.
+      bitmap =
+          TouchMarks.draw(
+              bitmap, app.getContentResolver(), app.getResources().getDisplayMetrics().density);
+    }
     if (displayId == android.view.Display.DEFAULT_DISPLAY
         && FormFactor.isRound()
         && !c.optBoolean("square", false)) {

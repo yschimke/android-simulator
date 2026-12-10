@@ -51,7 +51,8 @@ final class Device {
    * {@code font_scale} changes the configuration, {@code time_12_24} sends {@code TIME_SET}.
    */
   JSONObject settings(JSONObject c) throws JSONException {
-    String op = c.getString("op");
+    // `{"cmd":"settings","namespace":"global","key":…,"value":1}` puts, without an op.
+    String op = c.optString("op", c.has("value") ? "put" : "get");
     String namespace = c.getString("namespace");
     ContentResolver resolver = app.getContentResolver();
     if (op.equals("list")) {
@@ -78,6 +79,9 @@ final class Device {
         }
       case "delete":
         put(resolver, namespace, key, null);
+        if (key.equals(Settings.Global.ALWAYS_FINISH_ACTIVITIES)) {
+          Navigator.setDontKeepActivities(false);
+        }
         return json.put("deleted", true).object();
       case "put":
         {
@@ -130,6 +134,14 @@ final class Device {
       case Settings.Global.BLUETOOTH_ON:
       case "mobile_data":
         return Radios.current().setting(key, value);
+      case Settings.Global.ALWAYS_FINISH_ACTIVITIES:
+        {
+          boolean on = !value.trim().equals("0") && !value.trim().equalsIgnoreCase("false");
+          Navigator.setDontKeepActivities(on);
+          return on
+              ? "don't keep activities: each activity is destroyed as it stops"
+              : "activities are kept";
+        }
       case Settings.Global.ANIMATOR_DURATION_SCALE:
         {
           float scale = Float.parseFloat(value);

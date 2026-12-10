@@ -909,6 +909,9 @@ public final class Displays {
     if (event instanceof KeyEvent && SimulatorHooks.wearInterceptsKey((KeyEvent) event, id)) {
       return true;
     }
+    if (event instanceof MotionEvent && id == android.view.Display.DEFAULT_DISPLAY) {
+      TouchMarks.record((MotionEvent) event);
+    }
     List<Root> roots = roots(id, hidden());
     if (event instanceof KeyEvent) {
       KeyEvent key = (KeyEvent) event;

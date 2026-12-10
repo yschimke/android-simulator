@@ -1364,6 +1364,7 @@ class AndroidSimulatorCommand(
             scenarioInputMode == INPUT_MODE_SCREEN_READER ||
             scenarioInputMode == INPUT_MODE_SWITCH,
         privacyCanaries = "--privacy-canaries" in args,
+        dontKeepActivities = "--dont-keep-activities" in args,
         inspectNetwork =
           when {
             "--no-inspect-network" in args -> NetworkInspection.OFF
@@ -3011,6 +3012,8 @@ class AndroidSimulatorCommand(
     val screenReader: Boolean = false,
     /** Seed marked canary data and enable privacy/egress auditing (`--privacy-canaries`). */
     val privacyCanaries: Boolean = false,
+    /** Developer options' "Don't keep activities" from launch (`--dont-keep-activities`). */
+    val dontKeepActivities: Boolean = false,
     /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
     val inspectNetwork: NetworkInspection = NetworkInspection.READY,
     /** HAR 1.2 file replayed by the OkHttp 5 hook from launch (`--network-replay <file.har>`). */
@@ -3877,6 +3880,9 @@ class AndroidSimulatorCommand(
       options.findingsIgnore?.let { properties["composeai.simulator.findingsIgnore"] = it }
       if (options.screenReader) properties["composeai.simulator.screenReader"] = "true"
       if (options.privacyCanaries) properties["composeai.simulator.privacyCanaries"] = "true"
+      if (options.dontKeepActivities) {
+        properties["composeai.simulator.dontKeepActivities"] = "true"
+      }
       when (options.inspectNetwork) {
         NetworkInspection.OFF -> properties["composeai.simulator.okhttpHook.enabled"] = "false"
         NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
@@ -4142,6 +4148,11 @@ class AndroidSimulatorCommand(
         --input-mode <mode>   How label `tap` steps in a --scenario run: touch (default),
                               screen-reader (linear traversal + ACTION_CLICK), keyboard
                               (Tab focus + Enter/Space), or switch (actionable scanning).
+        --dont-keep-activities
+                              Developer options' "Don't keep activities": each activity is
+                              destroyed as it stops, keeping only its saved state, and created
+                              again from it when it comes back (settings put global
+                              always_finish_activities 1 turns it on while the app runs).
         --privacy-canaries    Seed marked fake canary data (email, name, phone, location, contacts,
                               Android ID, Advertising ID, IMEI, clipboard, shared file), record
                               sensitive API reads with calling stacks, and scan HTTP/SDK/file/log/

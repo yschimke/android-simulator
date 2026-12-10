@@ -67,7 +67,8 @@ public final class Navigator {
   }
 
   static final class Entry {
-    final ActivityController<? extends Activity> controller;
+    /** Replaced when a discarded activity ({@link #discarded}) is created again. */
+    ActivityController<? extends Activity> controller;
     /** The intent as the caller started it, before resolution. */
     final Intent request;
     Entry caller;
@@ -79,6 +80,15 @@ public final class Navigator {
 
     /** Finishes once covered or sent home ({@code noHistory}), rather than stopping. */
     boolean noHistory;
+
+    /**
+     * The saved state of an activity destroyed when it stopped, under "Don't keep activities": it
+     * is created again from it when it comes back; null otherwise.
+     */
+    Bundle discarded;
+
+    /** Created again from [discarded] and started, not yet resumed. */
+    boolean revivedStarted;
 
     /**
      * The simulator's own home screen ({@code --launcher}), not the app's: it stays at the bottom
@@ -207,6 +217,11 @@ public final class Navigator {
     this.shadowApp = Shadow.extract(app);
     this.protocol = protocol;
     this.permissions = new Permissions(app, protocol, this::deliverPermissions);
+    if (dontKeepActivities) {
+      // `--dont-keep-activities`: the setting reads as the developer option set.
+      android.provider.Settings.Global.putInt(
+          app.getContentResolver(), android.provider.Settings.Global.ALWAYS_FINISH_ACTIVITIES, 1);
+    }
     List<Runnable> connections;
     synchronized (PENDING_CONNECTIONS) {
       current = this;
@@ -319,6 +334,8 @@ public final class Navigator {
     List<Entry> on = new ArrayList<>();
     for (Entry entry : stack) if (entry.displayId == displayId) on.add(entry);
     for (Entry entry : on) {
+      // A discarded activity is created again in the configuration it comes back to.
+      if (entry.discarded != null) continue;
       DisplayMetrics metrics = new DisplayMetrics();
       Configuration config = Displays.configurationOf(displayId, metrics);
       Activity activity = entry.activity();
@@ -382,6 +399,7 @@ public final class Navigator {
    * ViewModel}s, {@code onRetainNonConfigurationInstance}) is handed to the new one.
    */
   private void relaunch(Entry entry, boolean keepNonConfiguration) {
+    if (entry.discarded != null) return;
     Bundle state = new Bundle();
     boolean wasStopped = entry.stopped;
     if (!wasStopped) entry.controller.pause();
@@ -894,8 +912,84 @@ public final class Navigator {
       protocol.event("activity", describe(entry, "destroyed"));
       return;
     }
-    entry.controller.saveInstanceState(new Bundle()).stop();
+    Bundle state = new Bundle();
+    entry.controller.saveInstanceState(state).stop();
     entry.stopped = true;
+    if (dontKeepActivities && entry.isApps()) discard(entry, state);
+  }
+
+  /**
+   * Developer options' "Don't keep activities" ({@code always_finish_activities}): every activity
+   * the user leaves is destroyed once stopped, keeping only its saved state, and created again from
+   * it when it comes back, as after a process death.
+   */
+  private static boolean dontKeepActivities =
+      Boolean.getBoolean("composeai.simulator.dontKeepActivities");
+
+  static boolean dontKeepActivities() {
+    return dontKeepActivities;
+  }
+
+  static void setDontKeepActivities(boolean on) {
+    dontKeepActivities = on;
+  }
+
+  /** [entry], stopped with [state] saved, is destroyed; it stays on the back stack as its state. */
+  private void discard(Entry entry, Bundle state) {
+    Bundle parcelled = state;
+    try {
+      // Through a parcel, as the system keeps it: what does not parcel is lost, as on a device.
+      parcelled = SavedStates.unmarshall(SavedStates.marshall(state), app.getClassLoader());
+    } catch (RuntimeException e) {
+      protocol.event(
+          "error",
+          new Protocol.Json()
+              .put("kind", "savedState")
+              .put("activity", entry.activity().getClass().getName())
+              .put("message", "the saved state does not parcel: " + e)
+              .object());
+    }
+    ResultTo resultTo = entry.resultTo;
+    entry.resultTo = null;
+    destroy(entry);
+    entry.resultTo = resultTo;
+    entry.discarded = parcelled;
+    JSONObject event = describe(entry, "destroyed");
+    try {
+      event.put("dontKeepActivities", true);
+    } catch (org.json.JSONException ignored) {
+      // A plain put.
+    }
+    protocol.event("activity", event);
+  }
+
+  /** Creates [entry]'s discarded activity again from its state, started (not resumed). */
+  private void revive(Entry entry) {
+    Bundle state = entry.discarded;
+    if (state == null) return;
+    entry.discarded = null;
+    Activity old = entry.activity();
+    Intent launch = old.getIntent();
+    Bundle options =
+        android.app.ActivityOptions.makeBasic().setLaunchDisplayId(entry.displayId).toBundle();
+    ActivityController<? extends Activity> controller =
+        ActivityController.of(
+            instantiate(
+                () ->
+                    factory()
+                        .instantiateActivity(
+                            app.getClassLoader(), old.getClass().getName(), launch)),
+            launch,
+            options);
+    Displays.placeOn(controller.get(), entry.displayId);
+    ee.schimke.composeai.simulator.shadows.SimulatorShadowActivity.carryRequestedOrientation(
+        old, controller.get());
+    controller.create(state).start().restoreInstanceState(state).postCreate(state);
+    entry.controller = controller;
+    entry.revivedStarted = true;
+    JSONObject event = describe(entry, "created");
+    markRestored(event);
+    protocol.event("activity", event);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1289,7 +1383,12 @@ public final class Navigator {
       boolean wasResumed = !entry.stopped;
       if (wasResumed) entry.controller.pause();
       Bundle state = new Bundle();
-      entry.controller.saveInstanceState(state);
+      if (entry.discarded != null) {
+        // Destroyed under "Don't keep activities": its state is what it saved then.
+        state = entry.discarded;
+      } else {
+        entry.controller.saveInstanceState(state);
+      }
       if (wasResumed) {
         entry.controller.stop();
         entry.stopped = true;
@@ -1539,6 +1638,8 @@ public final class Navigator {
         // Delivered before the caller resumes, as `onActivityResult` precedes `onResume`.
         // Robolectric finds the request code by the intent the caller started.
         ShadowActivity shadow = Shadow.extract(entry.activity());
+        // A discarded caller is created again first: onActivityResult comes before onResume.
+        revive(entry.caller);
         ShadowActivity caller = Shadow.extract(entry.caller.activity());
         caller.receiveResult(entry.request, shadow.getResultCode(), shadow.getResultIntent());
       }
@@ -1596,7 +1697,13 @@ public final class Navigator {
 
   /** Restarts and resumes a stopped activity that is now on top again. */
   private void bringBack(Entry entry) {
-    entry.controller.restart().resume().visible();
+    revive(entry);
+    if (entry.revivedStarted) {
+      entry.controller.resume().visible();
+      entry.revivedStarted = false;
+    } else {
+      entry.controller.restart().resume().visible();
+    }
     entry.stopped = false;
   }
 

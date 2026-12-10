@@ -2000,6 +2000,41 @@ the hinge list, `NavigationSuiteScaffold` moves to a bottom bar in tabletop, and
 scaffolds avoid a separating hinge. Activity embedding and rear-display window areas are not
 implemented; the library finds them missing and reports them unsupported.
 
+### Developer options
+
+The developer options an app is tested against, each a setting as on a device (`adb shell settings
+put …`, or `{"cmd":"settings","namespace":…,"key":…,"value":…}`, which puts when it has a value):
+
+- **Don't keep activities** (`global always_finish_activities` 1, or `--dont-keep-activities` from
+  launch). An activity the user leaves, for another of the app's or for the home screen, is
+  destroyed once it stops, keeping only its saved state, which goes through a parcel as the system
+  keeps it. When it comes back (Back, the launcher's icon, a result) it is created again from that
+  state through the app's `AppComponentFactory`: `onCreate` with the bundle, `onStart`,
+  `onRestoreInstanceState`, `onActivityResult` when it asked for one, then `onResume`. The
+  `activity` events say so: `destroyed` with `dontKeepActivities: true`, then `created` with
+  `restored: true`. State that does not parcel is an `error` event (`kind: savedState`). The
+  [`dontKeepActivities` check](#common-checks-check) leaves the first screen and comes back.
+  `kill` is the harsher case: the whole process goes, services included.
+- **Pseudo-locales** (`en-XA`, `ar-XB`). Set the locale as a configuration change,
+  `{"cmd":"qualifiers","value":"+en-rXA"}` (or `+ar-rXB`). An APK built with
+  `pseudoLocalesEnabled` has its own pseudo-localised strings; otherwise the simulator makes them
+  as resources are read, as `aapt2` would have: `en-XA` accents each letter, brackets the string
+  and lengthens it by about a third (`[Šéţţîñĝš one two]`), and `ar-XB` wraps it in right-to-left
+  marks and lays the app out right to left. Format arguments, markup, URLs and class names are left
+  alone. The `localization` command audits the screen in that locale (ellipsized, clipped or
+  overlapping text, missing translations, and hard-coded strings, which a pseudo-locale shows up
+  as not pseudo-localised), and `check --locales en-XA,ar-XB` runs it with a screenshot of each.
+- **Show taps** (`system show_touches` 1) and **Pointer location** (`system pointer_location` 1).
+  Screenshots of the default display draw them as the system draws them over the screen: a disc
+  under each finger, and a strip of the pointer's coordinates (`P: 0 / 1  X: … Y: …`) over the
+  last gesture's trail, with crosshairs at its end. A screenshot comes after the gesture, so a
+  finger lifted within the last second is still drawn. The window has its own marks for the
+  agent's input (`showAgent`).
+- **Remove animations** (`global animator_duration_scale` 0): `ValueAnimator`'s duration scale, as
+  the system sets it when the setting changes; 0 ends each animator at once, as a test device with
+  animations off does. `transition_animation_scale` and `window_animation_scale` are stored for the
+  app to read.
+
 ### More than one display
 
 An app can use more than one display, as a phone with a monitor or TV attached does. `launch
@@ -2733,7 +2768,10 @@ writes a screenshot per step and `check-results.xml` (JUnit) to `--out` (default
 | `firstFrame` | the first activity is up and drawn, with no app errors on the way |
 | `navigation` | each clickable label on the first screen (at most `--max-labels`, default 8) opens without an error, and Back comes back to the first screen. Text fields and taps that change nothing are not navigation; Back leaving the app (after onboarding's "Skip") is noted, not failed |
 | `recreate` | the top activity re-created from its saved state, as a configuration change does |
+| `dontKeepActivities` | with [Don't keep activities](#developer-options) on, the first screen's activity left for another through one of its labels is destroyed; Back creates it again from its saved state, without an error and with its text |
 | `darkTheme`, `fontScale`, `rightToLeft` | `+night`, a 2× font and `+ldrtl` as configuration changes, each with a screenshot |
+| `textOverflow` | text on the first screen ellipsized, clipped, overflowing or overlapping |
+| `localization` | opt-in (`--locales en-XA,ar-XB,de-DE`, or `--only localization` for the two [pseudo-locales](#developer-options)): each locale on the fly, with a screenshot, its overflows, missing translations and hard-coded strings |
 | `offline` | no network, and the screen re-created, without an error |
 | `notifications` | each posted notification has a channel, and tapping one with a content intent opens the app |
 | `unhandledIntents` | intents the app started that nothing handles, over the run |
@@ -3738,7 +3776,7 @@ absolute path given to `screencap` is a host path. Other packages' paths are ref
 | `pm list packages` / `pm path` / `pm dump` | `packages` / `package` | the one installed package |
 | `pm list permissions` | `permissions` | the app's requested permissions and their state, not the device's |
 | `input tap` / `swipe` / `motionevent` / `roll` / `text` / `keyevent` / `draganddrop` / `press` | `tap` / `swipe` / `touch` / `touchpad` / `rotary` / `scroll` / `text` / `key` | source words accepted (`touchscreen`, `touchnavigation`, `touchpad`, `rotaryencoder`…); `touchnavigation`/`touchpad` `tap`, `swipe`, and `motionevent` drive the AI glasses touchpad (`touchpad`); `rotaryencoder scroll` turns a watch crown (`rotary`); `text` turns `%s` into a space; `keyevent --longpress`; `-d <id>` acts on that display |
-| `settings get` / `put` / `delete` (`--user` ignored) | `settings` | puts applied: `global airplane_mode_on`, `global wifi_on`, `global mobile_data`, `global bluetooth_on` (radios), `global animator_duration_scale` (`ValueAnimator`), `system font_scale` (configuration change), `system user_rotation` (`rotate`), `system time_12_24` (`TIME_SET` broadcast); others are stored for the app to read; unset `system font_scale`, `user_rotation`, and `screen_brightness` report live defaults |
+| `settings get` / `put` / `delete` (`--user` ignored) | `settings` | puts applied: `global airplane_mode_on`, `global wifi_on`, `global mobile_data`, `global bluetooth_on` (radios), `global animator_duration_scale` (`ValueAnimator`: "Remove animations" at 0), `global always_finish_activities` ([Don't keep activities](#developer-options)), `system show_touches` and `system pointer_location` (drawn into screenshots), `system font_scale` (configuration change), `system user_rotation` (`rotate`), `system time_12_24` (`TIME_SET` broadcast); others are stored for the app to read; unset `system font_scale`, `user_rotation`, and `screen_brightness` report live defaults |
 | `content query` / `insert` / `update` / `delete` | `content` | `--uri --projection a:b --where --sort --bind name:type:value` (`s b i l f d n`) |
 | `cmd uimode night` [`yes` / `no` / `auto`] | `uimode` | sets night mode as a configuration change (`auto` is day); prints `Night mode: yes`, and bare reports it, as Android Studio's Device Settings reads |
 | `cmd device_state print-states` / `print-state` / `state <0\|1\|2\|reset>` | `deviceState` | foldable device state (`0` `CLOSED`, `1` `HALF_OPENED`, `2` `OPENED`), folding/unfolding between cover and inner screens |
