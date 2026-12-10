@@ -211,7 +211,12 @@ internal object Jdwp {
     private val onDebugger: () -> Unit = {},
     private val log: (String) -> Unit = {},
   ) {
-    fun run(hostIn: InputStream, hostOut: OutputStream) {
+    /**
+     * Serves one debugger connection, [hostIn] and [hostOut] being the debugger's side. When the
+     * JVM's side ends (the JVM exits, or drops the debugger), [closeHost] ends the debugger's, so
+     * it sees EOF and [hostIn] stops blocking: an adb stream's [hostOut] does not close it.
+     */
+    fun run(hostIn: InputStream, hostOut: OutputStream, closeHost: () -> Unit = hostOut::close) {
       val socket = connect() ?: return
       socket.use {
         val vmIn = DataInputStream(socket.getInputStream().buffered())
@@ -261,7 +266,7 @@ internal object Jdwp {
                   // Either side closed.
                 } finally {
                   runCatching { socket.close() }
-                  runCatching { hostOut.close() }
+                  runCatching(closeHost)
                 }
               },
               "jdwp-vm-$port",

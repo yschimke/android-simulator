@@ -201,6 +201,45 @@ class JdwpTest {
     }
   }
 
+  @Test
+  fun `the debugger's side ends when the JVM's does`() {
+    // A JVM that answers the handshake and then exits.
+    val vm = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+    Thread {
+      vm.accept().use { socket ->
+        DataInputStream(socket.getInputStream()).readFully(ByteArray(Jdwp.HANDSHAKE.size))
+        socket.getOutputStream().write(Jdwp.HANDSHAKE)
+        socket.getOutputStream().flush()
+      }
+    }
+      .apply { isDaemon = true }
+      .start()
+    // An idle debugger: its input stays open until something closes it, as an adb stream's does.
+    val debugger = java.io.PipedOutputStream()
+    val hostIn = java.io.PipedInputStream(debugger)
+    debugger.write(Jdwp.HANDSHAKE)
+    debugger.flush()
+    val hostOut = java.io.ByteArrayOutputStream()
+    var closed = false
+    val proxy = Thread {
+      Jdwp.Proxy(vm.localPort, process)
+        .run(
+          hostIn,
+          hostOut,
+          closeHost = {
+            closed = true
+            debugger.close()
+          },
+        )
+    }
+    proxy.start()
+    proxy.join(10_000)
+    vm.close()
+    assertTrue(!proxy.isAlive, "the proxy returns once the JVM's side ends")
+    assertTrue(closed, "the debugger's stream is closed")
+    assertContentEquals(Jdwp.HANDSHAKE, hostOut.toByteArray())
+  }
+
   private fun attachWithRetry(
     connector: AttachingConnector,
     arguments: Map<String, com.sun.jdi.connect.Connector.Argument>,

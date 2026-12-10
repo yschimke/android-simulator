@@ -139,7 +139,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
           },
           log = device.log,
         )
-        .run(stream.input, stream.output)
+        .run(stream.input, stream.output, closeHost = stream::close)
     } finally {
       if (counted) device.debuggers.decrementAndGet()
     }
