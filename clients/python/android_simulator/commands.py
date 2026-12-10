@@ -110,6 +110,8 @@ class Commands:
         display: Any = None,
         square: Any = None,
         app: Any = None,
+        vision: Any = None,
+        radius: Any = None,
         device: str | None = None,
         timeout: float = 120,
         check: bool = True,
@@ -117,8 +119,11 @@ class Commands:
     ) -> Any:
         """`screenshot`: PNG to `path`, else base64 in `png`; `"all"` writes one per display,
         `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless
-        `square`; on a split screen both halves, unless `app` asks for this app's alone
+        `square`; on a split screen both halves, unless `app` asks for this app's alone; `vision`
+        filters the image as a colour-vision deficiency or blurred vision sees it (`radius`: the
+        blur's, in pixels)
           display: an id, or `"all"`
+          vision: protanopia / deuteranopia / tritanopia / achromatopsia / blurred
         """
         return self._send(
             "screenshot",
@@ -127,6 +132,8 @@ class Commands:
                 "display": display,
                 "square": square,
                 "app": app,
+                "vision": vision,
+                "radius": radius,
             },
             device,
             timeout,

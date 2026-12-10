@@ -143,15 +143,25 @@
         }
       },
       "screenshot": {
-        "description": "PNG to `path`, else base64 in `png`; `\"all\"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone",
-        "x-arguments": "`path`?, `display`? (an id, or `\"all\"`), `square`?, `app`?",
+        "description": "PNG to `path`, else base64 in `png`; `\"all\"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone; `vision` filters the image as a [colour-vision deficiency or blurred vision](#vision-deficiencies) sees it (`radius`: the blur's, in pixels)",
+        "x-arguments": "`path`?, `display`? (an id, or `\"all\"`), `square`?, `app`?, `vision`?, `radius`?",
         "properties": {
           "path": {},
           "display": {
             "description": "an id, or `\"all\"`"
           },
           "square": {},
-          "app": {}
+          "app": {},
+          "vision": {
+            "enum": [
+              "protanopia",
+              "deuteranopia",
+              "tritanopia",
+              "achromatopsia",
+              "blurred"
+            ]
+          },
+          "radius": {}
         }
       },
       "screenrecord": {

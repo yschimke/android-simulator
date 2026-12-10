@@ -88,8 +88,27 @@ These are the risks a real player may meet that `samples/native-gl` does not exe
   `Choreographer`.
 - **Speed.** llvmpipe on a CPU, and every frame read back.
 
-A real Unity APK with x86_64 libraries is the next step. An open-source game built for x86-64 would
-also make a scenario for `samples/scenarios/` and the nightly App Integration workflow.
+A real Unity APK with x86_64 libraries is the next step: [`samples/unity`](#samplesunity-a-real-unity-player)
+builds one. An open-source game built for x86-64 would also make a scenario for `samples/scenarios/`
+and the nightly App Integration workflow.
+
+## `samples/unity`: a real Unity player
+
+`samples/unity` is a Unity 6 project with one script and a build method, and no scene or asset of
+its own. `UnitySample.cs` makes two cameras when the scene loads, and their clears are the picture:
+a red square on green. A tap turns the green blue. `SimulatorBuild.Build` writes an APK with the
+settings [above](#building-a-unity-app-for-the-simulator): IL2CPP, ARM64 and x86-64, OpenGL ES 3
+alone, and GameActivity (or `-sampleEntry Activity` for `UnityPlayerActivity`).
+
+The [Unity Sample](../../.github/workflows/unity-sample.yml) workflow builds it with game-ci's
+`unity-builder` and runs it with `simulator_smoke.py --check unity`, which waits for
+`UnitySample: PASS 60 frames`, checks the screenshot's colours, taps and checks again. It runs only
+by hand (Actions → Unity Sample → Run workflow), not on pull requests: a build takes a Unity licence
+(`UNITY_EMAIL`, `UNITY_PASSWORD`, and `UNITY_LICENSE` or `UNITY_SERIAL` as repository secrets) and
+most of an hour. Its artifacts are the APK (`unity-sample-apk`) and the simulator's screenshots and
+log (`unity-sample-simulator`). To build it locally, open `samples/unity` in Unity 6 with Android
+Build Support, or run the editor with
+`-batchmode -quit -projectPath samples/unity -buildTarget Android -executeMethod SimulatorBuild.Build`.
 
 ## Not done
 

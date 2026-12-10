@@ -1758,6 +1758,10 @@ public final class Session {
             int height = bitmap.getHeight();
             int[] pixels = new int[width * height];
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+            if (c.has("vision")) {
+              VisionFilter.apply(
+                  pixels, width, height, c.getString("vision"), visionBlurRadius(c));
+            }
             Integer rotation =
                 displayId == android.view.Display.DEFAULT_DISPLAY ? display.rotation() * 90 : null;
             String rawFormat = c.optString("format", "png").toLowerCase(Locale.ROOT);
@@ -1770,6 +1774,29 @@ public final class Session {
             bitmap.recycle();
           }
         });
+  }
+
+  /**
+   * {@code bitmap} as {@code vision} would see it ({@link VisionFilter}), recycling the original;
+   * {@code bitmap} itself when the command asks for no filter.
+   */
+  private Bitmap visionFiltered(JSONObject c, Bitmap bitmap) throws JSONException {
+    if (!c.has("vision")) return bitmap;
+    String kind = VisionFilter.kind(c.getString("vision"));
+    int width = bitmap.getWidth();
+    int height = bitmap.getHeight();
+    int[] pixels = new int[width * height];
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+    VisionFilter.apply(pixels, width, height, kind, visionBlurRadius(c));
+    Bitmap filtered = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888);
+    bitmap.recycle();
+    return filtered;
+  }
+
+  /** The {@code blurred} filter's radius: {@code radius} pixels, else 2 dp at the density. */
+  private int visionBlurRadius(JSONObject c) {
+    if (c.has("radius")) return Math.max(1, Math.min(64, c.optInt("radius", 1)));
+    return Math.max(1, Math.round(2 * app.getResources().getDisplayMetrics().density));
   }
 
   private Bitmap captureBitmap(JSONObject c, int displayId) throws Exception {
@@ -1804,6 +1831,12 @@ public final class Session {
       if (whole != bitmap) bitmap.recycle();
       bitmap = whole;
     }
+    if (displayId == android.view.Display.DEFAULT_DISPLAY && !screen.dark()) {
+      // Developer options' "Show taps" and "Pointer location", as the system draws them.
+      bitmap =
+          TouchMarks.draw(
+              bitmap, app.getContentResolver(), app.getResources().getDisplayMetrics().density);
+    }
     if (displayId == android.view.Display.DEFAULT_DISPLAY
         && FormFactor.isRound()
         && !c.optBoolean("square", false)) {
@@ -1829,10 +1862,11 @@ public final class Session {
       return new Protocol.Json().put("displays", shots).object();
     }
     int displayId = displays.target(c);
-    Bitmap bitmap = captureBitmap(c, displayId);
+    Bitmap bitmap = visionFiltered(c, captureBitmap(c, displayId));
     try {
       Protocol.Json json =
           new Protocol.Json().put("width", bitmap.getWidth()).put("height", bitmap.getHeight());
+      if (c.has("vision")) json.put("vision", VisionFilter.kind(c.getString("vision")));
       if (displayId == android.view.Display.DEFAULT_DISPLAY) {
         json.put("rotation", display.rotation() * 90);
       }

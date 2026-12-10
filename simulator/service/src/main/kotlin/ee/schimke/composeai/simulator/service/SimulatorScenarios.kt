@@ -201,23 +201,61 @@ internal object SimulatorScenarios {
             } ?: return failed("this session has no device $d")
         }
       if (!simulator.sessions.wake(session)) return failed("the session is ${session.stage.id}")
+      command["vision"]?.let { vision ->
+        return visionScreenshot(out, device, vision, command["radius"])
+      }
       val frame =
         runCatching { simulator.sessions.frame(session, device, force = true) }.getOrNull()
           ?: return failed("the simulator returned no screenshot")
       out.writeBytes(Base64.getDecoder().decode(frame.pngBase64))
-      return JsonObject(
+      return shot(frame.widthPx, frame.heightPx, null)
+    }
+
+    /**
+     * A `vision` screenshot: the simulator filters it, so it is its own command rather than the
+     * frame a viewer is streamed, which never carries a filter.
+     */
+    private fun visionScreenshot(
+      out: File,
+      device: SimulatorDevice,
+      vision: JsonElement,
+      radius: JsonElement?,
+    ): JsonObject {
+      val result =
+        try {
+          simulator.sessions.visionShot(session, device, vision, radius)
+        } catch (e: Exception) {
+          return failed(
+            (SimulatorControlPolicy.redact(
+                JsonPrimitive(e.message ?: "$e"),
+                simulator.sessions.runtime.hostRoots(),
+              ) as JsonPrimitive)
+              .content,
+          )
+        } ?: return failed("the simulator returned no screenshot")
+      val data =
+        (result["data"] as? JsonPrimitive)?.contentOrNull
+          ?: (result["png"] as? JsonPrimitive)?.contentOrNull
+          ?: return failed("the simulator returned no screenshot")
+      out.writeBytes(Base64.getDecoder().decode(data))
+      fun int(key: String) = (result[key] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+      return shot(int("width"), int("height"), result["vision"])
+    }
+
+    private fun shot(width: Int, height: Int, vision: JsonElement?): JsonObject =
+      JsonObject(
         mapOf(
           "ok" to JsonPrimitive(true),
           "result" to
             JsonObject(
-              mapOf(
-                "width" to JsonPrimitive(frame.widthPx),
-                "height" to JsonPrimitive(frame.heightPx),
-              ),
+              buildMap {
+                put("width", JsonPrimitive(width))
+                put("height", JsonPrimitive(height))
+                if (vision != null) put("vision", vision)
+              },
             ),
         ),
       )
-    }
 
     /**
      * Every event since the run began, by position: the runner keeps `events().size` as a cursor

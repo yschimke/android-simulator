@@ -8,6 +8,11 @@ package ee.schimke.composeai.simulator;
  * #CELL_DP}dp cells {@value #GAP_DP}dp apart, so a widget spanning {@code n} cells is {@code 72n +
  * 8(n-1)}dp across and a 4×2 widget is 312×152dp in a preview and on the simulator's home screen
  * alike. As many as fit go between the status area and the drawer handle, centred.
+ *
+ * <p>A display cutout's safe insets keep the grid clear of it, as a launcher's workspace is laid
+ * out inside the window's insets: a side cutout (a notch turned to landscape, a waterfall edge)
+ * narrows the room the columns fit in, and one at the top or bottom reaches past the status area or
+ * the drawer handle only where it is deeper than they are.
  */
 final class LauncherGrid {
 
@@ -23,13 +28,50 @@ final class LauncherGrid {
   final int columns;
   final int rows;
 
+  /** The cutout's safe insets, in dp. */
+  final int insetLeftDp;
+
+  final int insetTopDp;
+  final int insetRightDp;
+  final int insetBottomDp;
+
   LauncherGrid(int widthDp, int heightDp, float density) {
+    this(widthDp, heightDp, density, 0, 0, 0, 0);
+  }
+
+  LauncherGrid(
+      int widthDp,
+      int heightDp,
+      float density,
+      int insetLeftDp,
+      int insetTopDp,
+      int insetRightDp,
+      int insetBottomDp) {
     this.widthDp = widthDp;
     this.heightDp = heightDp;
     this.density = density;
+    this.insetLeftDp = Math.max(0, insetLeftDp);
+    this.insetTopDp = Math.max(0, insetTopDp);
+    this.insetRightDp = Math.max(0, insetRightDp);
+    this.insetBottomDp = Math.max(0, insetBottomDp);
     int step = CELL_DP + GAP_DP;
-    columns = Math.max(1, (widthDp - 2 * SIDE_DP + GAP_DP) / step);
-    rows = Math.max(1, (heightDp - TOP_DP - BOTTOM_DP + GAP_DP) / step);
+    columns = Math.max(1, (widthDp() - 2 * SIDE_DP + GAP_DP) / step);
+    rows = Math.max(1, (heightDp - topDp() - bottomDp() + GAP_DP) / step);
+  }
+
+  /** The width the columns fit in: the display's, less a cutout at either side. */
+  private int widthDp() {
+    return widthDp - insetLeftDp - insetRightDp;
+  }
+
+  /** What the grid keeps clear above it: the status area, or a deeper cutout. */
+  private int topDp() {
+    return Math.max(TOP_DP, insetTopDp);
+  }
+
+  /** What the grid keeps clear below it: the drawer handle, or a deeper cutout. */
+  private int bottomDp() {
+    return Math.max(BOTTOM_DP, insetBottomDp);
   }
 
   /**
@@ -63,15 +105,15 @@ final class LauncherGrid {
     return Math.round(dp * density);
   }
 
-  /** The left edge of the grid, centred on the display. */
+  /** The left edge of the grid, centred between the display's edges or a cutout at either. */
   int left() {
-    return px((widthDp - sizeDp(columns)) / 2f);
+    return px(insetLeftDp + (widthDp() - sizeDp(columns)) / 2f);
   }
 
   /** The top edge of the grid, centred between the status area and the drawer handle. */
   int top() {
-    int free = heightDp - TOP_DP - BOTTOM_DP - sizeDp(rows);
-    return px(TOP_DP + Math.max(0, free) / 2f);
+    int free = heightDp - topDp() - bottomDp() - sizeDp(rows);
+    return px(topDp() + Math.max(0, free) / 2f);
   }
 
   /**
@@ -88,7 +130,11 @@ final class LauncherGrid {
     return other != null
         && other.widthDp == widthDp
         && other.heightDp == heightDp
-        && other.density == density;
+        && other.density == density
+        && other.insetLeftDp == insetLeftDp
+        && other.insetTopDp == insetTopDp
+        && other.insetRightDp == insetRightDp
+        && other.insetBottomDp == insetBottomDp;
   }
 
   @Override

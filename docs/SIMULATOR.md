@@ -882,7 +882,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `ping` | | uptime |
 | `zoom` | `value`? (`in`, `out`, `actual`, `fit`, `"75%"` or `0.75`) | the window's [zoom](#running-an-apk-in-the-robolectric-simulator); returns `scale`, the device and shown sizes, where the display is on screen (`screenX`, `screenY`) and `alwaysOnTop`. Errors with `--headless` |
 | `wait` | `ms` (or `settleMs`), `until`?, `quietMs`?, `display`? | lets the app run; with `"until":"still"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled at once and then once per quiet period (two equal frames prove it, so a screen already at rest answers after one quiet period), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
-| `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
+| `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`?, `vision`?, `radius`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone; `vision` filters the image as a [colour-vision deficiency or blurred vision](#vision-deficiencies) sees it (`radius`: the blur's, in pixels) |
 | `screenrecord` | `op`? (`start`, `stop`, `status`), `path`?, `format`? (`auto`, `mp4`, `gif`), `fps`?, `maxSeconds`?, `display`? | records a display as `adb shell screenrecord` does: `start` writes an MP4 (through the host's `ffmpeg` with `libx264`) or else an animated GIF to `path` (a `.gif` path is a GIF; the extension is made to match the format), `fps` times a second (MP4 15, GIF 10, at most 60), until `stop` or `maxSeconds` (default 180, `0` for none) and a `screenrecord` event with `state` `stopped`; `status` (the default with no `path`) says whether one runs. One at a time; a quit finishes it. Answers `path`, `format`, `width`, `height`, `fps`, `elapsedMs` and `frames` (screens captured) |
 | `displayList` | `path`?, `display`?, `reset`?, `whole`? | the frame as drawing operations ([`displaylist/1`](design/SIMULATOR_DISPLAY_LISTS.md)), a frontend redraws at its own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A display's images are sent once; `reset` sends them all again. A frame's `stream` and `seq` number a display's frames: a gap is a frame another reader took. `whole` is a frame of its own, every image in it, leaving the display's images as they were |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
@@ -1975,8 +1975,14 @@ point.
 
 Each fix is interpolated along the route with its bearing (the segment's), ground speed, altitude
 and accuracy (5 m, `drive` 10 m), and goes where a `location` fix goes: the platform's GPS, network
-and fused providers, Google Play services' fused location, and plugins that observe location (Wear
-Health Services' exercise location). Fixes follow the simulator's own clock: while the app runs they
+and fused providers, Google Play services' fused location, and plugins that observe location.
+On a watch, Health Services' exercise follows a route as a run does: while the exercise is active,
+each fix is an exercise update with the new `LOCATION`, its `SPEED`, `PACE` and
+`ABSOLUTE_ELEVATION`, and adds the ground from the last fix to `DISTANCE` and the climb or descent
+to `ELEVATION_GAIN` / `ELEVATION_LOSS` (their totals and stats too, so distance goals fire). Ground
+covered while paused is not counted (the first fix during or after the pause is where it resumes),
+and a jump faster than 100 m/s (a new place set by
+hand) is not counted. `whs` reports the latest fix's values under `location`. Fixes follow the simulator's own clock: while the app runs they
 come a second apart in real time, and `clock advance` steps to each fix's time in turn, so a jump
 of a minute delivers sixty fixes with their own timestamps, the same on every run. A `location`
 event reports each one (`state: "fix"`, `index`, `lat`, `lng`, `altitude`, `bearing`, `speed`,
@@ -2046,6 +2052,42 @@ device) — or none. So Compose's `currentWindowAdaptiveInfo()` sees the posture
 the hinge list, `NavigationSuiteScaffold` moves to a bottom bar in tabletop, and Material 3's pane
 scaffolds avoid a separating hinge. Activity embedding and rear-display window areas are not
 implemented; the library finds them missing and reports them unsupported.
+
+### Developer options
+
+The developer options an app is tested against, each a setting as on a device (`adb shell settings
+put …`, or `{"cmd":"settings","namespace":…,"key":…,"value":…}`, which puts when it has a value):
+
+- **Don't keep activities** (`global always_finish_activities` 1, or `--dont-keep-activities` from
+  launch). An activity the user leaves, for another of the app's, the home screen, or another app
+  (a [`--browser`](#the-browser---browser) page, an app the simulator hands off to), is destroyed once it stops,
+  though not one the screen merely sleeps over, keeping only its saved state, which goes through a parcel as the system
+  keeps it. When it comes back (Back, the launcher's icon, a result) it is created again from that
+  state through the app's `AppComponentFactory`: `onCreate` with the bundle, `onStart`,
+  `onRestoreInstanceState`, `onActivityResult` when it asked for one, then `onResume`. The
+  `activity` events say so: `destroyed` with `dontKeepActivities: true`, then `created` with
+  `restored: true`. State that does not parcel is an `error` event (`kind: savedState`). The
+  [`dontKeepActivities` check](#common-checks-check) leaves the first screen and comes back.
+  `kill` is the harsher case: the whole process goes, services included.
+- **Pseudo-locales** (`en-XA`, `ar-XB`). Set the locale as a configuration change,
+  `{"cmd":"qualifiers","value":"+en-rXA"}` (or `+ar-rXB`). An APK built with
+  `pseudoLocalesEnabled` has its own pseudo-localised strings; otherwise the simulator makes them
+  as resources are read, as `aapt2` would have: `en-XA` accents each letter, brackets the string
+  and lengthens it by about a third (`[Šéţţîñĝš one two]`), and `ar-XB` wraps it in right-to-left
+  marks and lays the app out right to left. Format arguments, markup, URLs and class names are left
+  alone. The `localization` command audits the screen in that locale (ellipsized, clipped or
+  overlapping text, missing translations, and hard-coded strings, which a pseudo-locale shows up
+  as not pseudo-localised), and `check --locales en-XA,ar-XB` runs it with a screenshot of each.
+- **Show taps** (`system show_touches` 1) and **Pointer location** (`system pointer_location` 1).
+  Screenshots of the default display draw them as the system draws them over the screen: a disc
+  under each finger, and a strip of the pointer's coordinates (`P: 0 / 1  X: … Y: …`) over the
+  last gesture's trail, with crosshairs at its end. A screenshot comes after the gesture, so a
+  finger lifted within the last second is still drawn. The window has its own marks for the
+  agent's input (`showAgent`).
+- **Remove animations** (`global animator_duration_scale` 0): `ValueAnimator`'s duration scale, as
+  the system sets it when the setting changes; 0 ends each animator at once, as a test device with
+  animations off does. `transition_animation_scale` and `window_animation_scale` are stored for the
+  app to read.
 
 ### Display cutouts and edge-to-edge
 
@@ -2940,7 +2982,10 @@ writes a screenshot per step and `check-results.xml` (JUnit) to `--out` (default
 | `firstFrame` | the first activity is up and drawn, with no app errors on the way |
 | `navigation` | each clickable label on the first screen (at most `--max-labels`, default 8) opens without an error, and Back comes back to the first screen. Text fields and taps that change nothing are not navigation; Back leaving the app (after onboarding's "Skip") is noted, not failed |
 | `recreate` | the top activity re-created from its saved state, as a configuration change does |
+| `dontKeepActivities` | with [Don't keep activities](#developer-options) on, the first screen's activity left for another through one of its labels is destroyed; Back creates it again from its saved state, without an error and with its text |
 | `darkTheme`, `fontScale`, `rightToLeft` | `+night`, a 2× font and `+ldrtl` as configuration changes, each with a screenshot |
+| `textOverflow` | text on the first screen ellipsized, clipped, overflowing or overlapping |
+| `localization` | opt-in (`--locales en-XA,ar-XB,de-DE`, or `--only localization` for the two [pseudo-locales](#developer-options)): each locale on the fly, with a screenshot, its overflows, missing translations and hard-coded strings |
 | `displayCutout` | the emulator's `tall` [cutout](#display-cutouts-and-edge-to-edge), upright and turned to landscape, each with a screenshot and a findings scan (`--findings e2e` reports what it hides) |
 | `offline` | no network, and the screen re-created, without an error |
 | `notifications` | each posted notification has a channel, and tapping one with a content intent opens the app |
@@ -3030,6 +3075,34 @@ Times are the simulator's, not a device's: the main-thread rules report the stac
 and leave out Robolectric instrumenting a class on first use. The contrast reads the screen's own
 pixels, so a font the simulator draws differently can move it. Each finding says how sure it is
 (`confidence`); an `info` rule is a prompt to look, not a bug.
+
+### Vision deficiencies
+
+`screenshot` with `vision` returns the screen as someone with a colour-vision deficiency or blurred
+vision sees it, as Chrome DevTools' **Rendering → Emulate vision deficiencies** shows a page. Only
+the image is filtered; the app, its configuration and its accessibility tree are unchanged:
+
+```
+→ {"cmd":"screenshot","vision":"deuteranopia","path":"deuteranopia.png"}
+← {"ok":true,"result":{"width":540,"height":960,"vision":"deuteranopia","path":"deuteranopia.png"}}
+```
+
+| `vision` | Who | Model |
+| --- | --- | --- |
+| `deuteranopia` | no green cones, the commonest (about 1 man in 20 has deuteranomaly or deuteranopia) | Machado, Oliveira & Fernandes 2009, full severity, in linear RGB (Chromium's matrices) |
+| `protanopia` | no red cones: reds also darken | the same |
+| `tritanopia` | no blue cones (rare) | the same |
+| `achromatopsia` | no colour at all | Rec. 709 luminance |
+| `blurred` | low acuity | a three-pass box blur, about Gaussian, of `radius` pixels (default 2 dp) |
+
+![The adaptive sample's Photos tab: as drawn, then deuteranopia, protanopia, tritanopia, achromatopsia and blurred](design/evidence/vision-filters/photos-tab.png)
+
+The MCP `simulator_screenshot` tool takes `vision` (and `radius`) too, and a scenario takes one as
+a named snapshot, `- snapshot: { name: protan, vision: protanopia }` (`radius` beside it for
+`blurred`), which a hosted scenario returns with its other snapshots. Use it beside
+the [`a11y.contrast` finding](#runtime-findings---findings): contrast catches text too faint for
+everyone, `vision` catches state that only colour carries (a red error field, a green "online"
+dot, a chart's series).
 
 ### Privacy and Data Safety audit (`android-simulator privacy`, `--privacy-canaries`)
 
@@ -3863,7 +3936,8 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
 - **Scenario runner** (`--scenario <file.jsonl|json|yaml> [--report-dir <dir>]`) replays steps
   headlessly against single-app or `--install` multi-app topologies. A step is a control command
   (`{"cmd":"clock",…}`, or the `clock` / `health` / `battery` / `weather` / `accel` / `watchface` /
-  `ambient` / `tap` shorthands), optionally with `snapshot` (a named PNG in the report directory) and
+  `ambient` / `tap` shorthands), optionally with `snapshot` (a named PNG in the report directory; `{name, vision, radius}`
+  takes it [as a vision deficiency sees it](#vision-deficiencies)) and
   `expect` (dotted paths into `last` — the step's command result — `status` (`watchface op:status`)
   and `events`, matched by value, `#RRGGBB±tol`, `"> 0.1"`-style comparisons, `contains`,
   `events.contains` and `frame.changedFrom` / `unchangedFrom` / `litPixelRatio` / `regionColor` /
@@ -3979,7 +4053,7 @@ absolute path given to `screencap` is a host path. Other packages' paths are ref
 | `pm list packages` / `pm path` / `pm dump` | `packages` / `package` | the one installed package |
 | `pm list permissions` | `permissions` | the app's requested permissions and their state, not the device's |
 | `input tap` / `swipe` / `motionevent` / `roll` / `text` / `keyevent` / `draganddrop` / `press` | `tap` / `swipe` / `touch` / `touchpad` / `rotary` / `scroll` / `text` / `key` | source words accepted (`touchscreen`, `touchnavigation`, `touchpad`, `rotaryencoder`…); `touchnavigation`/`touchpad` `tap`, `swipe`, and `motionevent` drive the AI glasses touchpad (`touchpad`); `rotaryencoder scroll` turns a watch crown (`rotary`); `text` turns `%s` into a space; `keyevent --longpress`; `-d <id>` acts on that display |
-| `settings get` / `put` / `delete` (`--user` ignored) | `settings` | puts applied: `global airplane_mode_on`, `global wifi_on`, `global mobile_data`, `global bluetooth_on` (radios), `global animator_duration_scale` (`ValueAnimator`), `system font_scale` (configuration change), `system user_rotation` (`rotate`), `system time_12_24` (`TIME_SET` broadcast); others are stored for the app to read; unset `system font_scale`, `user_rotation`, and `screen_brightness` report live defaults |
+| `settings get` / `put` / `delete` (`--user` ignored) | `settings` | puts applied: `global airplane_mode_on`, `global wifi_on`, `global mobile_data`, `global bluetooth_on` (radios), `global animator_duration_scale` (`ValueAnimator`: "Remove animations" at 0), `global always_finish_activities` ([Don't keep activities](#developer-options)), `system show_touches` and `system pointer_location` (drawn into screenshots), `system font_scale` (configuration change), `system user_rotation` (`rotate`), `system time_12_24` (`TIME_SET` broadcast); others are stored for the app to read; unset `system font_scale`, `user_rotation`, and `screen_brightness` report live defaults |
 | `content query` / `insert` / `update` / `delete` | `content` | `--uri --projection a:b --where --sort --bind name:type:value` (`s b i l f d n`) |
 | `cmd overlay enable` / `disable` `com.android.internal.display.cutout.emulation.<name>` (and `enable-exclusive`) | `display` `{cutout}` | the emulator's display-cutout overlays: `hole` (`punch-hole`), `tall`, `double`, `corner`, `waterfall`; `cmd overlay list` describes the display |
 | `cmd uimode night` [`yes` / `no` / `auto`] | `uimode` | sets night mode as a configuration change (`auto` is day); prints `Night mode: yes`, and bare reports it, as Android Studio's Device Settings reads |

@@ -1659,6 +1659,34 @@ class SimulatorSessions(
   }
 
   /**
+   * One screenshot of [device] as a viewer with a vision deficiency would see it (the `screenshot`
+   * command's `vision` and `radius`), taken outside the frame cache: the frames a viewer streams
+   * stay unfiltered. Null when the session has no running process.
+   *
+   * @throws SimulatorCommandException when the simulator refuses it, such as an unknown kind.
+   */
+  fun visionShot(
+    session: Session,
+    device: SimulatorDevice,
+    vision: JsonElement,
+    radius: JsonElement?,
+  ): JsonObject? {
+    val process = session.process?.also { session.inFlight.incrementAndGet() } ?: return null
+    try {
+      if (!process.alive) return null
+      val req = buildJsonObject {
+        put("cmd", "screenshot")
+        put("vision", vision)
+        if (radius != null) put("radius", radius)
+        session.viewDisplay[device]?.let { put("display", it) }
+      }
+      return process.command(device, req, SCREENSHOT_TIMEOUT_MILLIS) as? JsonObject
+    } finally {
+      session.inFlight.decrementAndGet()
+    }
+  }
+
+  /**
    * The displays [device] has besides the one its view shows: a phone's connected AI glasses, an
    * external display. A viewer that asks for them ([sideFrame]) shows each beside the device's own.
    */
