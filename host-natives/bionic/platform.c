@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
@@ -214,12 +215,28 @@ EXPORT int ALooper_pollOnce(int timeoutMillis, int* outFd, int* outEvents, void*
   return result;
 }
 
-/* As pollOnce, but runs callbacks until an ident, a wake, a timeout or an error. */
+static int64_t nowMillis(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/*
+ * As pollOnce, but runs callbacks until an ident, a wake, a timeout or an error. A positive timeout
+ * is one deadline for the whole call, as Android's: callbacks do not restart it.
+ */
 EXPORT int ALooper_pollAll(int timeoutMillis, int* outFd, int* outEvents, void** outData) {
+  int64_t deadline = timeoutMillis > 0 ? nowMillis() + timeoutMillis : 0;
+  int remaining = timeoutMillis;
   for (;;) {
-    int result = ALooper_pollOnce(timeoutMillis, outFd, outEvents, outData);
+    int result = ALooper_pollOnce(remaining, outFd, outEvents, outData);
     if (result != ALOOPER_POLL_CALLBACK) return result;
     if (timeoutMillis == 0) return ALOOPER_POLL_TIMEOUT;
+    if (timeoutMillis > 0) {
+      int64_t left = deadline - nowMillis();
+      if (left <= 0) return ALOOPER_POLL_TIMEOUT;
+      remaining = (int)left;
+    }
   }
 }
 
