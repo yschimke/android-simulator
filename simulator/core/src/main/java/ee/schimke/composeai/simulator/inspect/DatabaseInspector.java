@@ -355,20 +355,15 @@ public final class DatabaseInspector {
       throw new IllegalArgumentException(
           "db: this statement changes the database; send \"write\":true to run it");
     }
-    String[] bind = bindArgs(args);
+    Object[] bind = bindArgs(args);
     JSONObject out = new JSONObject().put("name", entry.name).put("live", entry.live != null);
     try (Handle handle = open(entry, !reads)) {
       SQLiteDatabase db = handle.db;
-      // rawQuery(sql, String[]) binds each argument with bindString, which refuses null: bind
-      // through the cursor factory instead, a JSON null as SQL NULL.
+      // rawQuery(sql, String[]) binds each argument with bindString, which refuses null and turns
+      // a number into text: bind through the cursor factory instead, each as its JSON type.
       SQLiteDatabase.CursorFactory binding =
             (database, driver, editTable, program) -> {
-              if (bind != null) {
-                for (int i = 0; i < bind.length; i++) {
-                  if (bind[i] == null) program.bindNull(i + 1);
-                  else program.bindString(i + 1, bind[i]);
-                }
-              }
+              bind(program, bind);
               return new android.database.sqlite.SQLiteCursor(driver, editTable, program);
             };
       int type = DatabaseUtils.getSqlStatementType(sql);
@@ -389,12 +384,7 @@ public final class DatabaseInspector {
       if (counted) db.beginTransaction();
       try {
         try (android.database.sqlite.SQLiteStatement statement = db.compileStatement(sql)) {
-          if (bind != null) {
-            for (int i = 0; i < bind.length; i++) {
-              if (bind[i] == null) statement.bindNull(i + 1);
-              else statement.bindString(i + 1, bind[i]);
-            }
-          }
+          bind(statement, bind);
           // STATEMENT_UPDATE: INSERT, REPLACE, UPDATE and DELETE.
           if (type == DatabaseUtils.STATEMENT_UPDATE) {
             out.put("changes", statement.executeUpdateDelete());
@@ -418,13 +408,42 @@ public final class DatabaseInspector {
     }
   }
 
-  private static String[] bindArgs(JSONArray args) throws JSONException {
+  /**
+   * The arguments as SQLite should see them: a JSON number stays a number (so {@code COUNT(*) > ?}
+   * compares numbers), a boolean is 1 or 0, {@code {"base64":…}} is a blob, null is NULL, and the
+   * rest is text.
+   */
+  private static Object[] bindArgs(JSONArray args) throws JSONException {
     if (args == null || args.length() == 0) return null;
-    String[] out = new String[args.length()];
+    Object[] out = new Object[args.length()];
     for (int i = 0; i < out.length; i++) {
-      out[i] = args.isNull(i) ? null : String.valueOf(args.get(i));
+      Object value = args.isNull(i) ? null : args.get(i);
+      if (value instanceof Boolean) value = ((Boolean) value) ? 1L : 0L;
+      else if (value instanceof Integer || value instanceof Long) {
+        value = ((Number) value).longValue();
+      } else if (value instanceof Number) {
+        double d = ((Number) value).doubleValue();
+        value = d == Math.rint(d) && Math.abs(d) < 9e15 ? (Object) (long) d : (Object) d;
+      } else if (value instanceof JSONObject && ((JSONObject) value).has("base64")) {
+        value = Base64.getDecoder().decode(((JSONObject) value).getString("base64"));
+      } else if (value != null && !(value instanceof String)) {
+        value = String.valueOf(value);
+      }
+      out[i] = value;
     }
     return out;
+  }
+
+  private static void bind(android.database.sqlite.SQLiteProgram program, Object[] args) {
+    if (args == null) return;
+    for (int i = 0; i < args.length; i++) {
+      Object value = args[i];
+      if (value == null) program.bindNull(i + 1);
+      else if (value instanceof Long) program.bindLong(i + 1, (Long) value);
+      else if (value instanceof Double) program.bindDouble(i + 1, (Double) value);
+      else if (value instanceof byte[]) program.bindBlob(i + 1, (byte[]) value);
+      else program.bindString(i + 1, (String) value);
+    }
   }
 
   private static void rows(Cursor c, int limit, JSONObject out) throws JSONException {

@@ -146,6 +146,18 @@ public class DatabaseInspectorTest {
     assertTrue(
         db("{\"name\":\"app.db\",\"sql\":\"VACUUM\",\"write\":true}").getBoolean("live"));
 
+    // A number binds as a number: an aggregate has no affinity to turn text into one.
+    JSONObject count =
+        db("{\"name\":\"app.db\",\"sql\":\"SELECT COUNT(*) FROM item HAVING COUNT(*) > ?\","
+            + "\"args\":[2]}");
+    assertEquals(3L, count.getJSONArray("rows").getJSONArray(0).getLong(0));
+    JSONObject typed =
+        db("{\"name\":\"app.db\",\"sql\":\"SELECT typeof(?), typeof(?), typeof(?), typeof(?)\","
+            + "\"args\":[1.5,true,{\"base64\":\"AQI=\"},\"x\"]}");
+    assertEquals(
+        "[\"real\",\"integer\",\"blob\",\"text\"]",
+        typed.getJSONArray("rows").getJSONArray(0).toString());
+
     // A JSON null binds as SQL NULL in a read, as in a write.
     JSONObject nulls =
         db("{\"name\":\"app.db\",\"sql\":\"SELECT ? IS NULL, ?\",\"args\":[null,\"x\"]}");
