@@ -438,13 +438,16 @@ public class CommonChecks(
     val texts = sim.texts().toSet()
     val labels = clickableLabels(sim.nodes()).distinct().take(maxLabels)
     if (labels.isEmpty()) return "${SKIP}no clickable labels on the first screen"
-    val mark = sim.mark()
-    sim.command(
-      "settings",
-      "namespace" to "global",
-      "key" to "always_finish_activities",
-      "value" to 1,
-    )
+    fun dontKeep(on: Boolean) {
+      sim.command(
+        "settings",
+        "namespace" to "global",
+        "key" to "always_finish_activities",
+        "value" to if (on) 1 else 0,
+      )
+    }
+    var mark = sim.mark()
+    dontKeep(true)
     try {
       for (label in labels) {
         if (sim.activity() != home) break
@@ -457,7 +460,10 @@ public class CommonChecks(
           continue
         }
         if (opened == null) {
+          // A fresh simulator: the developer option and the events start over with it.
           restart()
+          mark = sim.mark()
+          dontKeep(true)
           continue
         }
         shot("dont-keep-activities-away")
@@ -479,12 +485,7 @@ public class CommonChecks(
       }
       return "${SKIP}no label on the first screen opens another activity"
     } finally {
-      sim.command(
-        "settings",
-        "namespace" to "global",
-        "key" to "always_finish_activities",
-        "value" to 0,
-      )
+      dontKeep(false)
     }
   }
 
