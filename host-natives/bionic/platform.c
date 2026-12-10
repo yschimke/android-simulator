@@ -51,6 +51,7 @@ typedef struct Request {
   int events;
   ALooper_callbackFunc callback;
   void* data;
+  unsigned generation; /* which registration of [fd] this is: ALooper_addFd bumps it */
 } Request;
 
 typedef struct ALooper {
@@ -60,6 +61,7 @@ typedef struct ALooper {
   int allowNonCallbacks;
   pthread_mutex_t lock;
   Request* requests;
+  unsigned generation;
 } ALooper;
 
 static __thread ALooper* threadLooper;
@@ -172,6 +174,7 @@ EXPORT int ALooper_addFd(ALooper* looper, int fd, int ident, int events,
   request->events = events;
   request->callback = callback;
   request->data = data;
+  request->generation = ++looper->generation;
   struct epoll_event event = {.events = toEpoll(events), .data.fd = fd};
   int result = epoll_ctl(looper->epoll, existing ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, fd, &event);
   /* A descriptor closed while registered left epoll on its own; its number, reused, is new. */
@@ -195,6 +198,20 @@ EXPORT int ALooper_removeFd(ALooper* looper, int fd) {
   }
   pthread_mutex_unlock(&looper->lock);
   return request ? 1 : 0;
+}
+
+/* Removes [fd]'s registration if it is still the one numbered [generation]. */
+static void removeRegistration(ALooper* looper, int fd, unsigned generation) {
+  pthread_mutex_lock(&looper->lock);
+  Request** link = &looper->requests;
+  while (*link && (*link)->fd != fd) link = &(*link)->next;
+  Request* request = *link;
+  if (request && request->generation == generation) {
+    *link = request->next;
+    epoll_ctl(looper->epoll, EPOLL_CTL_DEL, fd, NULL);
+    free(request);
+  }
+  pthread_mutex_unlock(&looper->lock);
 }
 
 /*
@@ -226,7 +243,9 @@ EXPORT int ALooper_pollOnce(int timeoutMillis, int* outFd, int* outEvents, void*
     if (request == NULL) continue;
     int ready = fromEpoll(events[i].events);
     if (copy.callback) {
-      if (copy.callback(fd, ready, copy.data) == 0) ALooper_removeFd(looper, fd);
+      /* Removes only the registration that ran: the callback, or another thread, may have
+       * registered [fd] again meanwhile. */
+      if (copy.callback(fd, ready, copy.data) == 0) removeRegistration(looper, fd, copy.generation);
       if (result == ALOOPER_POLL_WAKE) result = ALOOPER_POLL_CALLBACK;
     } else if (result < 0) {
       result = copy.ident;

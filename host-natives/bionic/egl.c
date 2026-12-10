@@ -610,11 +610,16 @@ EXPORT EGLBoolean eglSwapBuffers(EGLDisplay display, EGLSurface surface) {
   Window* window = windowOf(surface);
   if (window == NULL) return host.SwapBuffers(display, surface);
   /* Paced, read back and shown as every OpenGL ES frame is; only the pbuffer current for drawing
-   * on this thread can be read. */
+   * on this thread can be read. glReadPixels reads the current read surface, so where the app
+   * made another one current for reading, the window's pbuffer is read for the swap's length. */
   int current = host.GetCurrentSurface(EGL_DRAW) == window->pbuffer;
+  EGLSurface read = current ? host.GetCurrentSurface(EGL_READ) : NULL;
+  int swapRead = current && read != window->pbuffer &&
+                 host.MakeCurrent(display, window->pbuffer, window->pbuffer,
+                                  host.GetCurrentContext());
   android_simulator_window_swap(window->window, window->width, window->height, window->alpha,
                                 current);
-  (void)display;
+  if (swapRead) host.MakeCurrent(display, window->pbuffer, read, host.GetCurrentContext());
   resize(window);
   return EGL_TRUE;
 }
