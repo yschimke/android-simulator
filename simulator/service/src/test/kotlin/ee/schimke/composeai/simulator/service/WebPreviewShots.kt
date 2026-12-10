@@ -4,6 +4,7 @@ import com.microsoft.playwright.Browser
 import com.microsoft.playwright.BrowserType
 import com.microsoft.playwright.Page
 import com.microsoft.playwright.Playwright
+import com.microsoft.playwright.options.Cookie
 import com.microsoft.playwright.options.ScreenshotAnimations
 import com.microsoft.playwright.options.ScreenshotCaret
 import com.microsoft.playwright.options.WaitForSelectorState
@@ -253,6 +254,20 @@ class WebPreviewShots {
     await(".device.live.watch")
     page.waitForTimeout(500.0)
     shot("viewer-paired-live", "Viewer: phone and watch running, paired")
+
+    // The render mode an earlier page asked for (`?render=rc`), kept in its cookie: the page
+    // reopened without one draws with the TypeScript RC player and offers the pictures back.
+    context.addCookies(listOf(Cookie("sim-render", "rc").setUrl(base)))
+    page.reload()
+    await(".device.live.watch")
+    await("#sim-status-render:has-text(\"Pictures\")")
+    page.waitForTimeout(500.0)
+    shot(
+      "viewer-render-kept",
+      "Viewer: the RC player kept from an earlier page, Pictures to go back (no RC stream here)",
+    )
+    // Forgotten again: the next page opens without it.
+    context.clearCookies()
 
     runtime.bootEvents = true
     page.navigate("$base/simulator/demo?mode=paired")

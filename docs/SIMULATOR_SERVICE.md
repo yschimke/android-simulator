@@ -211,6 +211,9 @@ An app's config may name where its APKs come from, instead of an upload:
   later: its main screens' frames then carry only their header (`codec` `none`, no image), still
   the signal that the screen changed. `enabled: true` brings the pictures back, the current one at
   once. Side displays' frames always carry theirs.
+- The page's `?render=` (`rc`, the TypeScript RC player; `cmp`, rc-players' Wasm player; or
+  `pictures`, the default) is kept in a cookie, `sim-render`, so a page opened without one draws the
+  same way. `?render=pictures` forgets it. An embed goes by its address alone.
 - While a launch boots, its `stage` (and `GET …/sessions/{id}`) also carries `phase`: `queued`,
   `starting`, `converting`, `jvm` (the simulator's JVM starting), `sandbox` (Robolectric loading
   Android), `application` (providers and `Application.onCreate()`), `firstActivity` (to its first
