@@ -1,63 +1,57 @@
 package ee.schimke.composeai.simulator.gl;
 
-import android.graphics.Bitmap;
 import android.view.Surface;
-import ee.schimke.composeai.simulator.shadows.SimulatorShadowEGL14;
-import ee.schimke.composeai.simulator.shadows.SimulatorShadowEGLImpl;
-import ee.schimke.composeai.simulator.shadows.SimulatorShadowSurfaceView;
 import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
  * The Java side of an APK's own native windows on the bionic route ({@code
- * host-natives/bionic/nativewindow.c}): an {@code ANativeWindow} made from a {@link Surface}
- * asks here for the surface's size, and posts each frame here, whether native OpenGL ES swapped it
- * ({@code egl.c}, a game engine's renderer: Unity's) or the app drew it with {@code
- * ANativeWindow_lock}. Called from native code only, on whichever thread renders.
+ * host-natives/bionic/nativewindow.c}): an {@code ANativeWindow} made from a {@link Surface} asks
+ * here for the surface's size, and its frames reach the surface here, through {@link
+ * WindowFrames} as Java's OpenGL ES frames do: one native OpenGL ES swapped ({@link #swap}, from
+ * {@code egl.c}: a game engine's renderer, Unity's) or one the app drew with {@code
+ * ANativeWindow_lock} ({@link #post}). Called from native code only, on whichever thread renders.
  */
 public final class NativeWindows {
 
   private NativeWindows() {}
 
-  /** Each non-surface-view surface's last frame, which its canvas draws scaled to its size. */
-  private static final Map<Surface, Bitmap> FRAMES = new WeakHashMap<>();
+  /** Each window's memory for reading its swapped frames back. */
+  private static final Map<Surface, WindowFrames.Readback> READBACKS = new WeakHashMap<>();
 
   /** [surface]'s size: its surface view's, or the display's for another surface. */
   public static int[] size(Surface surface) {
-    return SimulatorShadowEGLImpl.windowSize(surface);
-  }
-
-  /** Whether [surface]'s pixels' alpha shows: a surface view's asked for a translucent format. */
-  public static boolean translucent(Surface surface) {
-    return SimulatorShadowSurfaceView.translucent(surface);
-  }
-
-  /** Whether a frame's bytes go B, G, R, A ({@link SimulatorShadowSurfaceView#bitmapBgra}). */
-  public static boolean bgra() {
-    return SimulatorShadowSurfaceView.bitmapBgra();
+    return WindowFrames.size(surface);
   }
 
   /**
-   * Shows a [width] × [height] frame, top row first in the {@link #bgra} order, on [surface]:
-   * a surface view's front buffer, or else drawn on the surface's canvas (a {@code TextureView}'s).
-   * False when the surface is gone.
+   * Shows a frame the app drew into the window's buffer ({@code ANativeWindow_lock}): [rgba]
+   * holds [width] × [height] RGBA pixels, top row first. [opaqueFormat] is whether the buffer has
+   * no alpha (RGBX, or RGB 565 converted); an RGBA buffer is opaque unless its surface is
+   * translucent.
    */
-  public static boolean post(Surface surface, ByteBuffer pixels, int width, int height) {
-    if (surface == null || pixels == null || width <= 0 || height <= 0) return false;
-    if (SimulatorShadowSurfaceView.post(surface, pixels, width, height)) return true;
-    Bitmap frame;
-    synchronized (FRAMES) {
-      frame = FRAMES.get(surface);
-      if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
-        frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        FRAMES.put(surface, frame);
-      }
+  public static boolean post(
+      Surface surface, ByteBuffer rgba, int width, int height, boolean opaqueFormat) {
+    boolean opaque = opaqueFormat || !WindowFrames.translucent(surface);
+    return WindowFrames.postRgba(surface, rgba, width, height, opaque);
+  }
+
+  /**
+   * A native {@code eglSwapBuffers} of a window surface over [surface]: paces it, and where its
+   * [width] × [height] pbuffer is current for drawing on the calling thread ([current]), reads the
+   * frame back and posts it. [alphaChannel] is whether the surface's config has one.
+   */
+  public static boolean swap(
+      Surface surface, int width, int height, boolean alphaChannel, boolean current) {
+    WindowFrames.pace();
+    if (!current || surface == null || !HostGl.adoptCurrent()) return false;
+    WindowFrames.Readback readback;
+    synchronized (READBACKS) {
+      readback = READBACKS.computeIfAbsent(surface, s -> new WindowFrames.Readback());
     }
-    synchronized (frame) {
-      pixels.rewind();
-      frame.copyPixelsFromBuffer(pixels);
-      return SimulatorShadowEGL14.draw(surface, frame);
+    synchronized (readback) {
+      return readback.present(surface, width, height, alphaChannel);
     }
   }
 }

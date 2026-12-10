@@ -9,6 +9,7 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.egl.EGL;
 import org.lwjgl.egl.EGL10;
 import org.lwjgl.egl.EGL12;
+import org.lwjgl.egl.EGL14;
 import org.lwjgl.opengles.GLES;
 import org.lwjgl.opengles.GLES20;
 import org.lwjgl.opengles.GLES30;
@@ -16,6 +17,7 @@ import org.lwjgl.opengles.GLESCapabilities;
 import org.lwjgl.system.Configuration;
 import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.SharedLibrary;
 
 /**
  * OpenGL ES on the host's own EGL, for the app's Java OpenGL ES: {@code EGL10} ({@code
@@ -52,6 +54,9 @@ public final class HostGl {
   private static volatile boolean available;
   private static String status = "not started";
   private static long display;
+
+  /** The host libEGL this runs on, as a path or a name {@code dlopen} finds. */
+  private static String library;
 
   /** The host configs: with an alpha channel, and without (an opaque window's). */
   private static long alphaConfig;
@@ -207,8 +212,60 @@ public final class HostGl {
       destroyContext(probe);
     }
     status = "on the host: " + renderer + " (EGL " + major + "." + minor + ", " + library + ")";
+    HostGl.library = libraryPath(library);
     return true;
   }
+
+  /**
+   * The loaded libEGL's path, for a native library to open the very same one ({@link #library}):
+   * LWJGL's own record of it, else [fallback] when that is a path, else the soname it loads.
+   */
+  private static String libraryPath(String fallback) {
+    if (EGL.getFunctionProvider() instanceof SharedLibrary shared && shared.getPath() != null) {
+      return shared.getPath();
+    }
+    return fallback.startsWith("/") ? fallback : "libEGL.so.1";
+  }
+
+  /**
+   * The host's EGL display, initialized and shared: what native code's EGL ({@code
+   * host-natives/bionic/egl.c}) hands an APK as its display, so that both run on one host EGL.
+   * Zero where the host has none ({@link #available}).
+   */
+  public static long display() {
+    return available() ? display : 0;
+  }
+
+  /** The libEGL {@link #display} is on, for native code to open the same library; or null. */
+  public static String library() {
+    return available() ? library : null;
+  }
+
+  /**
+   * Readies this class's OpenGL ES calls ({@link #readFrame}) for the context native code made
+   * current on the calling thread through the host's EGL directly. False if none is current.
+   */
+  public static boolean adoptCurrent() {
+    if (!available()) return false;
+    long context = EGL14.eglGetCurrentContext();
+    if (context == EGL10.EGL_NO_CONTEXT) return false;
+    Adopted adopted = ADOPTED.get();
+    if (adopted.context != context || adopted.capabilities == null) {
+      adopted.capabilities = GLES.createCapabilities();
+      adopted.context = context;
+    } else {
+      GLES.setCapabilities(adopted.capabilities);
+    }
+    return true;
+  }
+
+  /** The native context the calling thread's OpenGL ES entry points were last loaded for. */
+  private static final class Adopted {
+    long context;
+    GLESCapabilities capabilities;
+  }
+
+  private static final ThreadLocal<Adopted> ADOPTED = ThreadLocal.withInitial(Adopted::new);
 
   /** The system's libEGL, where Linux distributions keep it. */
   private static final String[] SYSTEM_EGL = {

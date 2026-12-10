@@ -6103,10 +6103,12 @@ What does not, or not yet:
   shaders and linked programs) and draw nothing: the game's loop, input, audio and lifecycle still
   work on a black screen. `EGL14` from Java still
   hands out tokens with no context behind them. An APK's own native OpenGL ES, on the
-  [bionic route](design/SIMULATOR_BIONIC.md) (Linux x86_64), draws on the host's EGL too: an
+  [bionic route](design/SIMULATOR_BIONIC.md) (Linux x86_64), draws on the same host EGL: an
   `ANativeWindow` made from a `SurfaceView`'s surface takes an EGL window surface, a pbuffer whose
-  frames each `eglSwapBuffers` posts to the view, so a game engine's render thread (Unity's player,
-  `samples/native-gl`) shows what it draws; with no host EGL its `libEGL` finds no display. GL
+  frames each `eglSwapBuffers` shows in the view as Java's are, so a game engine's render thread
+  (Unity's player, `samples/native-gl`) shows what it draws; with no host EGL its `libEGL` finds no
+  display. How the pieces share one host EGL and one way to the screen:
+  [`SIMULATOR_OPENGL.md`](design/SIMULATOR_OPENGL.md). GL
   from native code the simulator serves a host build of can render too: Rive's Compose
   API draws with the host's EGL and OpenGL ES (Mesa), and `SimulatorShadowEGL14` presents each frame
   into the `TextureView`. A `TextureView` does get a

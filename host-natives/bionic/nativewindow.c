@@ -6,13 +6,14 @@
  * On a device a native renderer (a game engine's: Unity's, a NativeActivity's) takes its
  * SurfaceView's Surface to native code, makes an ANativeWindow of it and either hands that to EGL
  * (eglCreateWindowSurface) or draws its pixels itself (ANativeWindow_lock / unlockAndPost). Here
- * both end in android_simulator_window_post: the frame is put in the order the simulator's bitmaps
- * keep (ee.schimke.composeai.simulator.gl.NativeWindows.bgra) and handed to NativeWindows.post,
- * which shows it as a SurfaceView's frame, or draws it on the surface's canvas. libEGL.so (egl.c)
- * reads each EGL frame back from the host's OpenGL ES and posts it the same way.
+ * neither converts or posts a frame itself: both hand it to the simulator's Java
+ * (ee.schimke.composeai.simulator.gl.NativeWindows), which shows every OpenGL ES frame, Java's and
+ * native, one way (WindowFrames): an EGL swap (android_simulator_window_swap, from egl.c) is read
+ * back there from the context current on the thread, and a locked buffer is posted as it is.
  *
- * The Java helper is found through the Surface's own class loader, the simulator's sandbox, which
- * is not the loader a native thread's FindClass would search.
+ * The Java classes are found through the simulator's sandbox class loader, which JNI_OnLoad finds
+ * (the one that loads this library: SoLoaderHost's) when the simulator loads it: a native thread's FindClass would
+ * search the system loader instead. libEGL.so (egl.c) finds HostGl the same way, here.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -49,25 +50,26 @@ struct ANativeWindow {
   int32_t bufferHeight;
   int32_t format;
   /* ANativeWindow_lock's buffer, kept from lock to lock as a software surface keeps its last
-   * frame (a partial redraw builds on it), and the frame the last post converted. */
+   * frame (a partial redraw builds on it). */
   uint8_t* locked;
   int isLocked;
   int32_t lockedWidth;
   int32_t lockedHeight;
   int32_t lockedFormat;
-  uint8_t* frame;
-  size_t frameBytes;
-  jobject frameBuffer; /* global ref: a direct ByteBuffer over [frame] */
 };
 
-/* NativeWindows' class and methods, from the first Surface a window is made of. */
+/* NativeWindows' class and methods, found once. */
 static pthread_mutex_t javaLock = PTHREAD_MUTEX_INITIALIZER;
 static jclass windowsClass;
-static jmethodID sizeMethod, translucentMethod, bgraMethod, postMethod;
-static int bgraOrder = -1;
+static jmethodID sizeMethod, postMethod, swapMethod;
+
+/* The JavaVM, and the simulator's sandbox class loader (NativeWindows'), from JNI_OnLoad. */
+static JavaVM* javaVm;
+static jobject sandboxLoader;
 
 static JNIEnv* envOf(JavaVM* vm) {
   JNIEnv* env = NULL;
+  if (vm == NULL) return NULL;
   if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) == JNI_OK) return env;
   /* A renderer's own thread that has not attached (Unity's attaches; another engine might not). */
   if ((*vm)->AttachCurrentThreadAsDaemon(vm, &env, NULL) != JNI_OK) return NULL;
@@ -81,37 +83,89 @@ static int cleared(JNIEnv* env) {
   return 0;
 }
 
-/* Finds NativeWindows through [surface]'s class loader, once. Zero on success. */
+/* [object]'s class's loader, as a local ref, or NULL. */
+static jobject loaderOf(JNIEnv* env, jclass type) {
+  jclass classClass = (*env)->FindClass(env, "java/lang/Class");
+  jmethodID getLoader =
+      (*env)->GetMethodID(env, classClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+  jobject loader = (*env)->CallObjectMethod(env, type, getLoader);
+  (*env)->DeleteLocalRef(env, classClass);
+  return cleared(env) ? loader : NULL;
+}
+
+/* The class [name] (dotted) through [loader], as a local ref, or NULL. */
+static jclass classThrough(JNIEnv* env, jobject loader, const char* name) {
+  if (loader == NULL) return NULL;
+  jclass loaderClass = (*env)->FindClass(env, "java/lang/ClassLoader");
+  jmethodID loadClass = (*env)->GetMethodID(env, loaderClass, "loadClass",
+                                            "(Ljava/lang/String;)Ljava/lang/Class;");
+  jstring string = (*env)->NewStringUTF(env, name);
+  jclass found = (jclass)(*env)->CallObjectMethod(env, loader, loadClass, string);
+  (*env)->DeleteLocalRef(env, string);
+  (*env)->DeleteLocalRef(env, loaderClass);
+  return cleared(env) ? found : NULL;
+}
+
+/* Called as the simulator loads this library, on a thread whose FindClass sees its sandbox. */
+EXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {
+  (void)reserved;
+  javaVm = vm;
+  JNIEnv* env = NULL;
+  if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_VERSION_1_6;
+  /* A class of the simulator's own with no Android in it: initializing android.os.Looper here, in
+   * the middle of loading, would be too early for the sandbox's shadows. */
+  jclass windows = (*env)->FindClass(env, "ee/schimke/composeai/simulator/gl/NativeWindows");
+  if (windows == NULL) {
+    (*env)->ExceptionClear(env);
+    return JNI_VERSION_1_6;
+  }
+  jobject loader = loaderOf(env, windows);
+  if (loader != NULL) {
+    sandboxLoader = (*env)->NewGlobalRef(env, loader);
+    (*env)->DeleteLocalRef(env, loader);
+  }
+  (*env)->DeleteLocalRef(env, windows);
+  return JNI_VERSION_1_6;
+}
+
+EXPORT JNIEnv* android_simulator_env(void) {
+  if (javaVm == NULL) {
+    jsize count = 0;
+    if (JNI_GetCreatedJavaVMs(&javaVm, 1, &count) != JNI_OK || count < 1) javaVm = NULL;
+  }
+  return envOf(javaVm);
+}
+
+EXPORT jclass android_simulator_class(JNIEnv* env, const char* name) {
+  return env ? classThrough(env, sandboxLoader, name) : NULL;
+}
+
+static int32_t post(ANativeWindow* window, const uint8_t* rgba, int32_t width, int32_t height,
+                    int opaque);
+
+/* Finds NativeWindows, once: through the sandbox's loader, else [surface]'s. Zero on success. */
 static int loadJava(JNIEnv* env, jobject surface) {
   pthread_mutex_lock(&javaLock);
   if (windowsClass == NULL) {
-    jclass surfaceClass = (*env)->GetObjectClass(env, surface);
-    jclass classClass = (*env)->FindClass(env, "java/lang/Class");
-    jmethodID getLoader =
-        (*env)->GetMethodID(env, classClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
-    jobject loader = (*env)->CallObjectMethod(env, surfaceClass, getLoader);
-    jclass loaderClass = (*env)->FindClass(env, "java/lang/ClassLoader");
-    jmethodID loadClass = (*env)->GetMethodID(env, loaderClass, "loadClass",
-                                              "(Ljava/lang/String;)Ljava/lang/Class;");
-    jstring name = (*env)->NewStringUTF(env, "ee.schimke.composeai.simulator.gl.NativeWindows");
-    jclass found = loader ? (jclass)(*env)->CallObjectMethod(env, loader, loadClass, name) : NULL;
-    if (cleared(env) && found != NULL) {
+    const char* name = "ee.schimke.composeai.simulator.gl.NativeWindows";
+    jclass found = classThrough(env, sandboxLoader, name);
+    if (found == NULL && surface != NULL) {
+      jclass surfaceClass = (*env)->GetObjectClass(env, surface);
+      jobject loader = loaderOf(env, surfaceClass);
+      found = classThrough(env, loader, name);
+      if (loader) (*env)->DeleteLocalRef(env, loader);
+      (*env)->DeleteLocalRef(env, surfaceClass);
+    }
+    if (found != NULL) {
       sizeMethod = (*env)->GetStaticMethodID(env, found, "size", "(Landroid/view/Surface;)[I");
-      translucentMethod =
-          (*env)->GetStaticMethodID(env, found, "translucent", "(Landroid/view/Surface;)Z");
-      bgraMethod = (*env)->GetStaticMethodID(env, found, "bgra", "()Z");
       postMethod = (*env)->GetStaticMethodID(env, found, "post",
-                                             "(Landroid/view/Surface;Ljava/nio/ByteBuffer;II)Z");
-      if (cleared(env) && sizeMethod && translucentMethod && bgraMethod && postMethod) {
+                                             "(Landroid/view/Surface;Ljava/nio/ByteBuffer;IIZ)Z");
+      swapMethod = (*env)->GetStaticMethodID(env, found, "swap", "(Landroid/view/Surface;IIZZ)Z");
+      if (cleared(env) && sizeMethod && postMethod && swapMethod) {
         windowsClass = (jclass)(*env)->NewGlobalRef(env, found);
       }
+      (*env)->DeleteLocalRef(env, found);
     }
-    if (found) (*env)->DeleteLocalRef(env, found);
-    (*env)->DeleteLocalRef(env, name);
-    if (loader) (*env)->DeleteLocalRef(env, loader);
-    (*env)->DeleteLocalRef(env, loaderClass);
-    (*env)->DeleteLocalRef(env, classClass);
-    (*env)->DeleteLocalRef(env, surfaceClass);
   }
   int ok = windowsClass != NULL ? 0 : -1;
   pthread_mutex_unlock(&javaLock);
@@ -159,11 +213,9 @@ EXPORT void ANativeWindow_release(ANativeWindow* window) {
   JNIEnv* env = envOf(window->vm);
   if (env) {
     (*env)->DeleteGlobalRef(env, window->surface);
-    if (window->frameBuffer) (*env)->DeleteGlobalRef(env, window->frameBuffer);
   }
   pthread_mutex_destroy(&window->lock);
   free(window->locked);
-  free(window->frame);
   free(window);
 }
 
@@ -280,9 +332,9 @@ EXPORT int32_t ANativeWindow_unlockAndPost(ANativeWindow* window) {
   /* The buffer is the app's again only at its next lock, so it is read here without the lock. */
   int32_t width = window->lockedWidth, height = window->lockedHeight;
   if (window->lockedFormat != SIM_WINDOW_FORMAT_RGB_565) {
-    int opaque = window->lockedFormat != SIM_WINDOW_FORMAT_RGBA_8888 ||
-                 !android_simulator_window_translucent(window);
-    return android_simulator_window_post(window, window->locked, width, height, 0, opaque);
+    /* An RGBX buffer is opaque; an RGBA one is where its surface is (NativeWindows.post). */
+    int opaque = window->lockedFormat != SIM_WINDOW_FORMAT_RGBA_8888;
+    return post(window, window->locked, width, height, opaque);
   }
   uint8_t* rgba = malloc((size_t)width * height * 4);
   if (rgba == NULL) return -ENOMEM;
@@ -295,77 +347,37 @@ EXPORT int32_t ANativeWindow_unlockAndPost(ANativeWindow* window) {
     rgba[i * 4 + 2] = (uint8_t)((b << 3) | (b >> 2));
     rgba[i * 4 + 3] = 0xff;
   }
-  int32_t result = android_simulator_window_post(window, rgba, width, height, 0, 1);
+  int32_t result = post(window, rgba, width, height, 1);
   free(rgba);
   return result;
 }
 
-EXPORT int android_simulator_window_translucent(ANativeWindow* window) {
-  if (window == NULL || windowsClass == NULL) return 0;
-  JNIEnv* env = envOf(window->vm);
-  if (env == NULL) return 0;
-  jboolean translucent =
-      (*env)->CallStaticBooleanMethod(env, windowsClass, translucentMethod, window->surface);
-  return cleared(env) && translucent;
-}
-
-EXPORT int32_t android_simulator_window_post(ANativeWindow* window, const uint8_t* rgba,
-                                             int32_t width, int32_t height, int bottomUp,
-                                             int opaque) {
+/* Posts the window's [width] x [height] RGBA buffer, top row first; [opaque] ignores its alpha. */
+static int32_t post(ANativeWindow* window, const uint8_t* rgba, int32_t width, int32_t height,
+                    int opaque) {
   if (window == NULL || rgba == NULL || width <= 0 || height <= 0) return -EINVAL;
   JNIEnv* env = envOf(window->vm);
   if (env == NULL || windowsClass == NULL) return -ENODEV;
-  if (bgraOrder < 0) {
-    bgraOrder = (*env)->CallStaticBooleanMethod(env, windowsClass, bgraMethod) ? 1 : 0;
-    if (!cleared(env)) bgraOrder = 1;
-  }
-  size_t bytes = (size_t)width * height * 4;
-  pthread_mutex_lock(&window->lock);
-  if (window->frameBytes != bytes) {
-    if (window->frameBuffer) (*env)->DeleteGlobalRef(env, window->frameBuffer);
-    window->frameBuffer = NULL;
-    free(window->frame);
-    window->frame = malloc(bytes);
-    window->frameBytes = window->frame ? bytes : 0;
-    if (window->frame) {
-      jobject direct = (*env)->NewDirectByteBuffer(env, window->frame, (jlong)bytes);
-      window->frameBuffer = direct ? (*env)->NewGlobalRef(env, direct) : NULL;
-      if (direct) (*env)->DeleteLocalRef(env, direct);
-    }
-  }
-  if (window->frame == NULL || window->frameBuffer == NULL) {
-    pthread_mutex_unlock(&window->lock);
+  jobject buffer =
+      (*env)->NewDirectByteBuffer(env, (void*)rgba, (jlong)width * height * 4);
+  if (buffer == NULL) {
+    cleared(env);
     return -ENOMEM;
   }
-  /* Rows top-down, in the bitmap's byte order, alpha forced opaque where the surface is opaque. */
-  size_t row = (size_t)width * 4;
-  for (int32_t y = 0; y < height; y++) {
-    const uint8_t* in = rgba + row * (size_t)(bottomUp ? height - 1 - y : y);
-    uint8_t* out = window->frame + row * (size_t)y;
-    if (!bgraOrder && !opaque) {
-      memcpy(out, in, row);
-      continue;
-    }
-    for (int32_t x = 0; x < width; x++, in += 4, out += 4) {
-      uint8_t r = in[0], g = in[1], b = in[2], a = opaque ? 0xff : in[3];
-      if (bgraOrder) {
-        out[0] = b;
-        out[1] = g;
-        out[2] = r;
-      } else {
-        out[0] = r;
-        out[1] = g;
-        out[2] = b;
-      }
-      out[3] = a;
-    }
-  }
-  /* Under the lock: the Java side copies the frame before it returns, and another post would
-   * overwrite it. It calls nothing back here. */
   jboolean posted = (*env)->CallStaticBooleanMethod(env, windowsClass, postMethod,
-                                                    window->surface, window->frameBuffer, width,
-                                                    height);
-  int ok = cleared(env) && posted;
-  pthread_mutex_unlock(&window->lock);
-  return ok ? 0 : -ENODEV;
+                                                    window->surface, buffer, width, height,
+                                                    opaque ? JNI_TRUE : JNI_FALSE);
+  (*env)->DeleteLocalRef(env, buffer);
+  return cleared(env) && posted ? 0 : -ENODEV;
+}
+
+EXPORT int android_simulator_window_swap(ANativeWindow* window, int32_t width, int32_t height,
+                                         int alphaChannel, int current) {
+  if (window == NULL) return -EINVAL;
+  JNIEnv* env = envOf(window->vm);
+  if (env == NULL || windowsClass == NULL) return -ENODEV;
+  jboolean shown = (*env)->CallStaticBooleanMethod(
+      env, windowsClass, swapMethod, window->surface, width, height,
+      alphaChannel ? JNI_TRUE : JNI_FALSE, current ? JNI_TRUE : JNI_FALSE);
+  return cleared(env) && shown ? 0 : -ENODEV;
 }

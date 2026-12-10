@@ -78,9 +78,10 @@ once its imports resolve. In LNReader's 30 libraries:
      (`nativewindow.c`), and the APIs a native main loop uses (`platform.c`): `ALooper` (epoll,
      and the Java main thread's serviced by its `Looper`), `AConfiguration`, and an
      `ASensorManager` and `AChoreographer` with nothing behind them. `libnativewindow.so` needs it.
-   - **`libEGL.so`** is Android's EGL over the host's (Mesa's, surfaceless). A window surface is
-     a pbuffer at the window's size, and `eglSwapBuffers` posts each frame to the window's
-     `SurfaceView` (`egl.c`). **`libGLESv2.so`** and **`libGLESv3.so`** need the host's
+   - **`libEGL.so`** is Android's EGL over the simulator's host EGL (`HostGl`'s display: Mesa's,
+     surfaceless). A window surface is a pbuffer at the window's size, and `eglSwapBuffers` shows
+     each frame in the window's `SurfaceView` as Java's OpenGL ES frames are (`egl.c`,
+     [`SIMULATOR_OPENGL.md`](SIMULATOR_OPENGL.md)). **`libGLESv2.so`** and **`libGLESv3.so`** need the host's
      `libGLESv2.so.2`. Without a host EGL, or with `ANDROID_SIMULATOR_GL=off`, `libEGL.so` has
      no display, as before. **`libOpenSLES.so`** has no audio device: `slCreateEngine` answers
      unsupported. Together these run a game engine's renderer ([`SIMULATOR_UNITY.md`](SIMULATOR_UNITY.md)).

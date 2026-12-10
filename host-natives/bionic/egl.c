@@ -1,15 +1,20 @@
 /*
- * libEGL.so for an APK's own (bionic) libraries: Android's EGL over the host's own (Mesa's, on its
- * surfaceless platform, where llvmpipe draws without a GPU), so native OpenGL ES draws. That is how
- * a game engine renders: Unity's player, a NativeActivity, an emulator core's video driver.
+ * libEGL.so for an APK's own (bionic) libraries: Android's EGL over the host's, so native OpenGL ES
+ * draws. That is how a game engine renders: Unity's player, a NativeActivity, an emulator core's
+ * video driver.
+ *
+ * It is the simulator's one host EGL, not a second one: the display, and the libEGL it is on, are
+ * HostGl's (Mesa's surfaceless platform where there is one; llvmpipe draws without a GPU), which
+ * Java's OpenGL ES (SimulatorShadowEGLImpl) runs on too; and each frame reaches its window as
+ * Java's do (WindowFrames, through NativeWindows.swap): paced at 60 frames a second, read back from
+ * the current context and posted to the window's Surface. What is left here is what only native
+ * code needs: Android's EGL ABI, forwarded to the host's entry points.
  *
  * Android's EGL draws into windows: eglCreateWindowSurface takes the ANativeWindow a renderer made
  * of its SurfaceView's Surface (nativewindow.c). The host has no window to draw into, so here a
- * window surface is a pbuffer at the window's size, behind a handle of this library's own, and
- * eglSwapBuffers reads each frame back (glReadPixels) and posts it to the window's Surface, as the
- * simulator does for Java's OpenGL ES (SimulatorShadowEGLImpl), paced at 60 frames a second as a
- * display's vsync paces it. A window that changes size gets a new pbuffer at its next swap, as a
- * device's window surface takes the new buffer size.
+ * window surface is a pbuffer at the window's size, behind a handle of this library's own; a window
+ * that changes size gets a new pbuffer at its next swap, as a device's window surface takes the new
+ * buffer size.
  *
  * What Android has and the host does not is translated: a config asked for with EGL_WINDOW_BIT is
  * chosen as a pbuffer config and reports both; EGL_NATIVE_VISUAL_ID is the window format a device
@@ -17,9 +22,9 @@
  * EGL_FRAMEBUFFER_TARGET_ANDROID) are dropped; eglPresentationTimeANDROID succeeds; and
  * eglTerminate leaves the host display initialized, which the simulator's Java OpenGL ES shares.
  *
- * Without a host EGL (no Mesa, another host), or with ANDROID_SIMULATOR_GL=off or none, it is the
- * EGL with no display it was before: a library that links EGL for an optional GPU path (WebRTC's
- * asks only eglGetCurrentContext) loads, and finds no display, context or surface.
+ * Where HostGl has no display (no Mesa, another host, ANDROID_SIMULATOR_GL=off or none), it is an
+ * EGL with no display: a library that links EGL for an optional GPU path (WebRTC's asks only
+ * eglGetCurrentContext) loads, and finds no display, context or surface.
  *
  * OpenGL ES itself is the host's: libGLESv2.so and libGLESv3.so (build.sh) are empty libraries that
  * need the host's libGLESv2.so.2, which dispatches to the context current here.
@@ -31,8 +36,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <time.h>
 
 #include "nativewindow.h"
 
@@ -82,33 +85,13 @@ typedef void (*EGLproc)(void);
 #define EGL_RECORDABLE_ANDROID 0x3142
 #define EGL_FRAMEBUFFER_TARGET_ANDROID 0x3147
 #define EGL_FRONT_BUFFER_AUTO_REFRESH_ANDROID 0x314C
-#define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
 #define EGL_GL_COLORSPACE 0x309D
-
-#define GL_RGBA 0x1908
-#define GL_UNSIGNED_BYTE 0x1401
-#define GL_FRAMEBUFFER 0x8D40
-#define GL_FRAMEBUFFER_BINDING 0x8CA6
-#define GL_READ_FRAMEBUFFER 0x8CA8
-#define GL_READ_FRAMEBUFFER_BINDING 0x8CAA
-#define GL_PIXEL_PACK_BUFFER 0x88EB
-#define GL_PIXEL_PACK_BUFFER_BINDING 0x88ED
-#define GL_PACK_ALIGNMENT 0x0D05
-#define GL_PACK_ROW_LENGTH 0x0D02
-#define GL_PACK_SKIP_ROWS 0x0D03
-#define GL_PACK_SKIP_PIXELS 0x0D04
-#define GL_NO_ERROR 0
-#define GL_VERSION 0x1F02
 
 #define EXPORT __attribute__((visibility("default")))
 
-/* The host's EGL entry points, by name, and the OpenGL ES ones a swap reads a frame back with. */
+/* The host's EGL entry points, by name. */
 static struct {
   EGLint (*GetError)(void);
-  EGLDisplay (*GetDisplay)(EGLNativeDisplayType);
-  EGLDisplay (*GetPlatformDisplay)(EGLenum, void*, const EGLAttrib*);
-  EGLDisplay (*GetPlatformDisplayEXT)(EGLenum, void*, const EGLint*);
-  EGLBoolean (*Initialize)(EGLDisplay, EGLint*, EGLint*);
   const char* (*QueryString)(EGLDisplay, EGLint);
   EGLproc (*GetProcAddress)(const char*);
   EGLBoolean (*BindAPI)(EGLenum);
@@ -137,74 +120,58 @@ static struct {
   EGLBoolean (*WaitGL)(void);
   EGLBoolean (*WaitNative)(EGLint);
   EGLBoolean (*WaitClient)(void);
-  void (*glReadPixels)(int, int, int, int, unsigned, unsigned, void*);
-  void (*glGetIntegerv)(unsigned, int*);
-  void (*glBindFramebuffer)(unsigned, unsigned);
-  void (*glBindBuffer)(unsigned, unsigned);
-  void (*glPixelStorei)(unsigned, int);
-  const unsigned char* (*glGetString)(unsigned);
-  unsigned (*glGetError)(void);
 } host;
 
 static pthread_once_t started = PTHREAD_ONCE_INIT;
 static EGLDisplay hostDisplay;
 static __thread int lastError = EGL_SUCCESS; /* per thread, as EGL's error is */
 
-/* The system's libEGL, where Linux distributions keep it, after whatever "libEGL.so.1" finds. */
-static const char* const LIBRARIES[] = {
-    "libEGL.so.1",
-    "/usr/lib/x86_64-linux-gnu/libEGL.so.1",
-    "/usr/lib64/libEGL.so.1",
-    "/usr/lib/libEGL.so.1",
-};
-
-static int off(void) {
-  const char* mode = getenv("ANDROID_SIMULATOR_GL");
-  return mode != NULL && (strcasecmp(mode, "off") == 0 || strcasecmp(mode, "none") == 0);
-}
-
 #define RESOLVE(lib, field, name) host.field = (__typeof__(host.field))dlsym(lib, name)
 
-/* A headless display on [lib]: Mesa's surfaceless platform where there is one, else the default. */
-static EGLDisplay headless(void* lib) {
-  RESOLVE(lib, GetDisplay, "eglGetDisplay");
-  RESOLVE(lib, Initialize, "eglInitialize");
-  RESOLVE(lib, QueryString, "eglQueryString");
-  RESOLVE(lib, GetPlatformDisplay, "eglGetPlatformDisplay");
-  RESOLVE(lib, GetPlatformDisplayEXT, "eglGetPlatformDisplayEXT");
-  if (!host.GetDisplay || !host.Initialize || !host.QueryString) return NULL;
-  const char* extensions = host.QueryString(NULL, EGL_EXTENSIONS);
-  EGLDisplay display = NULL;
-  EGLint major, minor;
-  if (extensions && strstr(extensions, "EGL_MESA_platform_surfaceless")) {
-    if (host.GetPlatformDisplay) {
-      display = host.GetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
-    } else if (host.GetPlatformDisplayEXT) {
-      display = host.GetPlatformDisplayEXT(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
+/*
+ * HostGl's display and the libEGL it is on (HostGl.display, HostGl.library), which starts the
+ * simulator's host OpenGL ES if nothing has yet. NULL where it has none.
+ */
+static EGLDisplay javaDisplay(void** lib) {
+  JNIEnv* env = android_simulator_env();
+  jclass hostGl = android_simulator_class(env, "ee.schimke.composeai.simulator.gl.HostGl");
+  if (hostGl == NULL) {
+    fprintf(stderr, "android-simulator: native OpenGL ES with no GPU: no HostGl to share\n");
+    return NULL;
+  }
+  jmethodID display = (*env)->GetStaticMethodID(env, hostGl, "display", "()J");
+  jmethodID library = (*env)->GetStaticMethodID(env, hostGl, "library", "()Ljava/lang/String;");
+  EGLDisplay found = NULL;
+  if (display && library) {
+    jlong handle = (*env)->CallStaticLongMethod(env, hostGl, display);
+    jstring path = (jstring)(*env)->CallStaticObjectMethod(env, hostGl, library);
+    if (!(*env)->ExceptionCheck(env) && handle != 0 && path != NULL) {
+      const char* chars = (*env)->GetStringUTFChars(env, path, NULL);
+      /* The library LWJGL loaded, so this is the same EGL, with the same display. */
+      *lib = chars ? dlopen(chars, RTLD_NOW | RTLD_LOCAL) : NULL;
+      if (*lib == NULL) fprintf(stderr, "android-simulator: %s: %s\n", chars, dlerror());
+      if (chars) (*env)->ReleaseStringUTFChars(env, path, chars);
+      if (*lib != NULL) found = (EGLDisplay)(intptr_t)handle;
     }
-    if (display && !host.Initialize(display, &major, &minor)) display = NULL;
+    if (path) (*env)->DeleteLocalRef(env, path);
   }
-  if (display == NULL) {
-    display = host.GetDisplay(NULL);
-    if (display && !host.Initialize(display, &major, &minor)) display = NULL;
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionDescribe(env);
+    (*env)->ExceptionClear(env);
   }
-  return display;
+  (*env)->DeleteLocalRef(env, hostGl);
+  return found;
 }
 
 static void start(void) {
-  if (off()) {
-    fprintf(stderr, "android-simulator: native OpenGL ES with no GPU (ANDROID_SIMULATOR_GL)\n");
-    return;
-  }
   void* lib = NULL;
-  for (size_t i = 0; i < sizeof LIBRARIES / sizeof *LIBRARIES && hostDisplay == NULL; i++) {
-    lib = dlopen(LIBRARIES[i], RTLD_NOW | RTLD_LOCAL);
-    if (lib != NULL) hostDisplay = headless(lib);
-  }
+  hostDisplay = javaDisplay(&lib);
   if (hostDisplay == NULL) {
-    fprintf(stderr, "android-simulator: native OpenGL ES with no GPU: the host has no EGL display\n");
+    fprintf(stderr, "android-simulator: native OpenGL ES with no GPU (%s)\n",
+            "the simulator's OpenGL ES has no host display");
     return;
   }
+  RESOLVE(lib, QueryString, "eglQueryString");
   RESOLVE(lib, GetError, "eglGetError");
   RESOLVE(lib, GetProcAddress, "eglGetProcAddress");
   RESOLVE(lib, BindAPI, "eglBindAPI");
@@ -232,24 +199,13 @@ static void start(void) {
   RESOLVE(lib, WaitGL, "eglWaitGL");
   RESOLVE(lib, WaitNative, "eglWaitNative");
   RESOLVE(lib, WaitClient, "eglWaitClient");
-  if (host.GetProcAddress) {
-    host.glReadPixels = (__typeof__(host.glReadPixels))host.GetProcAddress("glReadPixels");
-    host.glGetIntegerv = (__typeof__(host.glGetIntegerv))host.GetProcAddress("glGetIntegerv");
-    host.glBindFramebuffer =
-        (__typeof__(host.glBindFramebuffer))host.GetProcAddress("glBindFramebuffer");
-    host.glBindBuffer = (__typeof__(host.glBindBuffer))host.GetProcAddress("glBindBuffer");
-    host.glPixelStorei = (__typeof__(host.glPixelStorei))host.GetProcAddress("glPixelStorei");
-    host.glGetString = (__typeof__(host.glGetString))host.GetProcAddress("glGetString");
-    host.glGetError = (__typeof__(host.glGetError))host.GetProcAddress("glGetError");
-  }
-  if (!host.ChooseConfig || !host.CreateContext || !host.MakeCurrent || !host.glReadPixels) {
+  if (!host.QueryString || !host.ChooseConfig || !host.CreateContext || !host.MakeCurrent ||
+      !host.GetProcAddress) {
     fprintf(stderr, "android-simulator: native OpenGL ES with no GPU: the host's EGL is partial\n");
     hostDisplay = NULL;
     return;
   }
-  const char* vendor = host.QueryString(hostDisplay, 0x3053 /* EGL_VENDOR */);
-  fprintf(stderr, "android-simulator: native OpenGL ES on the host's EGL (%s)\n",
-          vendor ? vendor : "?");
+  fprintf(stderr, "android-simulator: native OpenGL ES on the simulator's host EGL\n");
 }
 
 /* Whether the host's EGL serves this process; starts it on first use. */
@@ -275,10 +231,7 @@ typedef struct Window {
   ANativeWindow* window;
   EGLint width;
   EGLint height;
-  int opaque;
-  uint8_t* pixels;
-  size_t capacity;
-  struct timespec lastSwap;
+  int alpha; /* whether the config has an alpha channel */
 } Window;
 
 static pthread_mutex_t windowsLock = PTHREAD_MUTEX_INITIALIZER;
@@ -497,7 +450,7 @@ EXPORT EGLSurface eglCreateWindowSurface(EGLDisplay display, EGLConfig config,
   ANativeWindow_acquire(window->window);
   EGLint alpha = 0;
   host.GetConfigAttrib(display, config, EGL_ALPHA_SIZE, &alpha);
-  window->opaque = alpha == 0 || !android_simulator_window_translucent(window->window);
+  window->alpha = alpha > 0;
   pthread_mutex_lock(&windowsLock);
   window->next = windows;
   windows = window;
@@ -550,7 +503,6 @@ EXPORT EGLBoolean eglDestroySurface(EGLDisplay display, EGLSurface surface) {
   /* The host defers destroying a pbuffer that is still current until it is not. */
   host.DestroySurface(display, window->pbuffer);
   ANativeWindow_release(window->window);
-  free(window->pixels);
   free(window);
   return EGL_TRUE;
 }
@@ -627,77 +579,6 @@ EXPORT EGLBoolean eglCopyBuffers(EGLDisplay display, EGLSurface surface,
   return fail(0x300A); /* EGL_BAD_NATIVE_PIXMAP */
 }
 
-static int64_t nanos(const struct timespec* t) {
-  return (int64_t)t->tv_sec * 1000000000LL + t->tv_nsec;
-}
-
-/* Waits until a frame's time has passed since [window]'s last swap, as vsync paces a display. */
-static void pace(Window* window) {
-  const int64_t frame = 1000000000LL / 60;
-  struct timespec now;
-  clock_gettime(CLOCK_MONOTONIC, &now);
-  int64_t wait = nanos(&window->lastSwap) + frame - nanos(&now);
-  if (wait > 0 && wait <= frame) {
-    struct timespec pause = {0, (long)wait};
-    nanosleep(&pause, NULL);
-  }
-  clock_gettime(CLOCK_MONOTONIC, &window->lastSwap);
-}
-
-/*
- * Reads [window]'s frame from its pbuffer, current on this thread, tightly packed whatever the app
- * left bound or set (its own framebuffer, on ES 3 a read framebuffer, a pixel pack buffer, pack
- * row length and skips), all restored. Returns 0 when it read.
- */
-static int readFrame(Window* window) {
-  size_t bytes = (size_t)window->width * window->height * 4;
-  if (window->capacity < bytes) {
-    free(window->pixels);
-    window->pixels = malloc(bytes);
-    window->capacity = window->pixels ? bytes : 0;
-    if (window->pixels == NULL) return -1;
-  }
-  static __thread int es3 = -1;
-  if (es3 < 0) {
-    const char* version = host.glGetString ? (const char*)host.glGetString(GL_VERSION) : NULL;
-    es3 = version && strstr(version, "OpenGL ES 3") ? 1 : 0;
-  }
-  int drawFramebuffer = 0, readFramebuffer = 0, packBuffer = 0, alignment = 4, rowLength = 0,
-      skipRows = 0, skipPixels = 0;
-  while (host.glGetError && host.glGetError() != GL_NO_ERROR) {
-  }
-  host.glGetIntegerv(GL_FRAMEBUFFER_BINDING, &drawFramebuffer);
-  host.glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
-  if (es3) {
-    host.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer);
-    host.glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &packBuffer);
-    host.glGetIntegerv(GL_PACK_ROW_LENGTH, &rowLength);
-    host.glGetIntegerv(GL_PACK_SKIP_ROWS, &skipRows);
-    host.glGetIntegerv(GL_PACK_SKIP_PIXELS, &skipPixels);
-    if (readFramebuffer != 0) host.glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-    if (packBuffer != 0) host.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    if (rowLength != 0) host.glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-    if (skipRows != 0) host.glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-    if (skipPixels != 0) host.glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-  } else if (drawFramebuffer != 0) {
-    host.glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  }
-  if (alignment != 4) host.glPixelStorei(GL_PACK_ALIGNMENT, 4);
-  host.glReadPixels(0, 0, window->width, window->height, GL_RGBA, GL_UNSIGNED_BYTE,
-                    window->pixels);
-  if (alignment != 4) host.glPixelStorei(GL_PACK_ALIGNMENT, alignment);
-  if (es3) {
-    if (skipPixels != 0) host.glPixelStorei(GL_PACK_SKIP_PIXELS, skipPixels);
-    if (skipRows != 0) host.glPixelStorei(GL_PACK_SKIP_ROWS, skipRows);
-    if (rowLength != 0) host.glPixelStorei(GL_PACK_ROW_LENGTH, rowLength);
-    if (packBuffer != 0) host.glBindBuffer(GL_PIXEL_PACK_BUFFER, packBuffer);
-    if (readFramebuffer != 0) host.glBindFramebuffer(GL_READ_FRAMEBUFFER, readFramebuffer);
-  } else if (drawFramebuffer != 0) {
-    host.glBindFramebuffer(GL_FRAMEBUFFER, drawFramebuffer);
-  }
-  return 0;
-}
-
 /*
  * After a swap: a window resized since its pbuffer was made gets one at its new size, made current
  * in the old one's place where it was current on this thread.
@@ -728,12 +609,11 @@ EXPORT EGLBoolean eglSwapBuffers(EGLDisplay display, EGLSurface surface) {
   if (!live()) return fail(EGL_NOT_INITIALIZED);
   Window* window = windowOf(surface);
   if (window == NULL) return host.SwapBuffers(display, surface);
-  pace(window);
-  /* Only the pbuffer current for drawing on this thread can be read here. */
-  if (host.GetCurrentSurface(EGL_DRAW) == window->pbuffer && readFrame(window) == 0) {
-    android_simulator_window_post(window->window, window->pixels, window->width, window->height,
-                                  1, window->opaque);
-  }
+  /* Paced, read back and shown as every OpenGL ES frame is; only the pbuffer current for drawing
+   * on this thread can be read. */
+  int current = host.GetCurrentSurface(EGL_DRAW) == window->pbuffer;
+  android_simulator_window_swap(window->window, window->width, window->height, window->alpha,
+                                current);
   (void)display;
   resize(window);
   return EGL_TRUE;

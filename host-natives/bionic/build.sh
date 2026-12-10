@@ -15,8 +15,9 @@
 # - libz.so: glibc's zlib (libz.so.1), under the name Android links it by;
 # - libstdc++.so: empty; bionic's is operator new/delete and __cxa_*, which glibc and libc++
 #   already give, but libraries (Facebook Conceal, uCrop) still list it;
-# - libEGL.so: Android's EGL over the host's (Mesa's), window surfaces drawn into pbuffers whose
-#   frames each swap posts to the window (egl.c); with no host EGL, an EGL with no display;
+# - libEGL.so: Android's EGL over the simulator's host EGL (HostGl's display, Mesa's), window
+#   surfaces drawn into pbuffers whose frames each swap hands to the simulator's Java to show, as
+#   Java's OpenGL ES frames are (egl.c); with no host EGL, an EGL with no display;
 # - libGLESv2.so, libGLESv3.so: empty; they need the host's libGLESv2.so.2 (Mesa's, through glvnd),
 #   which draws in the context egl.c made current;
 # - libOpenSLES.so: OpenSL ES with no audio device (opensles.c), so a game's mixer goes on silent;
@@ -65,9 +66,9 @@ inc=(-I"$shim/jni" -I"$shim/include")
   "$work/nativewindow.o" "$work/platform.o" -lpthread -ldl
 "$cc" -shared -fPIC -Wl,-soname,libnativewindow.so -Wl,--no-as-needed \
   -o "$out/libnativewindow.so" "$work/empty.c" "$out/libandroid.so"
-# libEGL.so posts each frame through libandroid.so's windows (nativewindow.h).
-"$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libEGL.so -o "$out/libEGL.so" \
-  "$here/egl.c" -Wl,--no-as-needed "$out/libandroid.so" -ldl -lpthread
+# libEGL.so finds HostGl and swaps each frame through libandroid.so (nativewindow.h).
+"$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -I"$shim/jni" -Wl,-soname,libEGL.so \
+  -o "$out/libEGL.so" "$here/egl.c" -Wl,--no-as-needed "$out/libandroid.so" -ldl -lpthread
 "$cxx" -shared -fPIC -O2 -std=c++17 "${inc[@]}" -Wl,-soname,libjnigraphics.so \
   -o "$out/libjnigraphics.so" "$shim/bitmapshim.cpp"
 # SoLoaderHost's RTLD_DEEPBIND loader (bionicloader.c), against the NDK's jni.h like the rest.

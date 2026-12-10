@@ -39,9 +39,11 @@ These are the steps of Unity's Android player, and which part of the simulator s
    `dlopen("libvulkan.so")`. That fails here, so it uses OpenGL ES.
    - *Simulator:* the stand-in `libandroid.so` makes a real `ANativeWindow` over the Java
      `Surface` (`nativewindow.c`). The stand-in `libEGL.so` (`egl.c`) is Android's EGL over the
-     host's Mesa. The display is Mesa's surfaceless one, and llvmpipe draws when there is no GPU.
-     A window surface is a pbuffer at the window's size. `eglSwapBuffers` reads each frame back
-     and posts it to the `SurfaceView` (`NativeWindows.post`), paced at 60 frames a second.
+     simulator's one host EGL: `HostGl`'s display (Mesa's surfaceless one; llvmpipe draws when
+     there is no GPU), the same that Java's OpenGL ES uses. A window surface is a pbuffer at the
+     window's size. `eglSwapBuffers` hands each frame to `NativeWindows.swap`, which paces it to 60
+     frames a second, reads it back and posts it to the `SurfaceView` (`WindowFrames`), as for
+     every OpenGL ES frame ([`SIMULATOR_OPENGL.md`](SIMULATOR_OPENGL.md)).
      `libGLESv2.so` and `libGLESv3.so` need the host's `libGLESv2.so.2`.
 5. **Input and lifecycle** go through JNI calls from the Java side. GameActivity also sends work
    to the main thread through a pipe on the main thread's `ALooper`.
