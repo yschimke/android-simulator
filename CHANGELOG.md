@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.41.0](https://github.com/yschimke/android-simulator/compare/v0.40.0...v0.41.0) (2026-12-10)
+
+
+### Features
+
+* send an app's traffic to your own proxy, trusting its CA ([#474](https://github.com/yschimke/android-simulator/issues/474)) ([582a8c8](https://github.com/yschimke/android-simulator/commit/582a8c8c2af9aa9a1654ad8e31a198a013ca5342))
+* **simulator:** remember the viewer's render mode in a cookie ([#475](https://github.com/yschimke/android-simulator/issues/475)) ([110ae94](https://github.com/yschimke/android-simulator/commit/110ae940db7e5753e86b164ff2e1220e3eb214be))
+
+
+### Bug Fixes
+
+* **service:** report session times by the sessions' clock ([#471](https://github.com/yschimke/android-simulator/issues/471)) ([57d2175](https://github.com/yschimke/android-simulator/commit/57d21753aac6326a69f004ece81ad3784c5e41e5))
+* **simulator:** draw frames while a render-thread animation runs ([#473](https://github.com/yschimke/android-simulator/issues/473)) ([8654e4e](https://github.com/yschimke/android-simulator/commit/8654e4eade64fae4d68d70a8951b9c16c3205e93))
+
 ## [0.40.0](https://github.com/yschimke/android-simulator/compare/v0.39.0...v0.40.0) (2026-12-09)
 
 
