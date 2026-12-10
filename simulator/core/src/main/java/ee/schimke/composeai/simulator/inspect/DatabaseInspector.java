@@ -316,6 +316,12 @@ public final class DatabaseInspector {
               "integrity_check",
               "quick_check"));
 
+  /** PRAGMAs that act with no argument: they change the file (or the connection), not report. */
+  private static final java.util.Set<String> ACTING_PRAGMAS =
+      new java.util.HashSet<>(
+          java.util.Arrays.asList(
+              "incremental_vacuum", "optimize", "wal_checkpoint", "shrink_memory"));
+
   private static final String NAME = "(?:\\w+|\"[^\"]*\"|`[^`]*`|\\[[^\\]]*\\])";
 
   /** The whole statement: {@code PRAGMA [schema.]name [(argument)] [;]}, nothing else. */
@@ -335,7 +341,9 @@ public final class DatabaseInspector {
   static boolean pragmaReads(String sql) {
     java.util.regex.Matcher m = PRAGMA.matcher(COMMENT.matcher(sql).replaceAll(" "));
     if (!m.matches()) return false;
-    return m.group(2) == null || READING_PRAGMAS.contains(m.group(1).toLowerCase(Locale.ROOT));
+    String pragma = m.group(1).toLowerCase(Locale.ROOT);
+    if (m.group(2) != null) return READING_PRAGMAS.contains(pragma);
+    return !ACTING_PRAGMAS.contains(pragma);
   }
 
   static JSONObject query(
