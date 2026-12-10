@@ -2346,7 +2346,7 @@ its own) checks a server's chain against the anchors of the configuration its ho
 | Anchor | Trusts |
 | --- | --- |
 | `system` | the host JVM's roots, with any `--proxy-ca` [below](#your-own-proxy-mockserver) |
-| `user` | the device's user-installed CAs: none until `networkSecurity`'s `userCertificates` adds some |
+| `user` | the device's user-installed CAs: none unless `--user-ca <pem>` (repeatable) installs some at launch, or `networkSecurity`'s `userCertificates` does later |
 | `@raw/…` | the PEM or DER certificates in that resource, one or several |
 
 So an app that trusts its staging server's self-signed CA through `@raw/staging_ca` connects here
@@ -2374,7 +2374,8 @@ refused, the last few with their host and client (a library's own refusals are n
 the config's refusals off for the rest of the run, cleartext and TLS alike (the app's handshakes
 then get the JVM's roots); `NetworkSecurityPolicy` still answers from the config.
 `userCertificates` takes PEM or DER files and replaces the user CAs (`[]` removes them), as
-installing a CA in the device's settings does.
+installing a CA in the device's settings does. `--user-ca` installs them before the app starts,
+so its first requests already see them.
 
 ```json
 {"id":1,"cmd":"networkSecurity","host":["10.0.2.2","api.example.com"]}

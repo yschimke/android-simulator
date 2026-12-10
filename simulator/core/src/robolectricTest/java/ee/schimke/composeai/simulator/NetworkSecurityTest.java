@@ -209,4 +209,23 @@ public class NetworkSecurityTest {
       TrustGate.userCertificates(List.of());
     }
   }
+
+  @Test
+  public void userCasFromTheLaunchAreInstalledAndUnreadableOnesSkipped() throws Exception {
+    java.io.File pem = java.io.File.createTempFile("user-ca", ".pem");
+    pem.deleteOnExit();
+    java.nio.file.Files.writeString(pem.toPath(), CA);
+    try {
+      NetworkSecurity.installUserCertificates(
+          pem.getPath() + java.io.File.pathSeparator + "/no/such/ca.pem");
+      List<java.security.cert.X509Certificate> user = TrustGate.userCertificates();
+      assertEquals(1, user.size());
+      assertEquals("CN=Simulator Test CA", user.get(0).getSubjectX500Principal().getName());
+      // No property: nothing installed, nothing changed.
+      NetworkSecurity.installUserCertificates("");
+      assertEquals(1, TrustGate.userCertificates().size());
+    } finally {
+      TrustGate.userCertificates(List.of());
+    }
+  }
 }

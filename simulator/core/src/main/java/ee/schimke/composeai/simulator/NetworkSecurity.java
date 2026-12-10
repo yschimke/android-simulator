@@ -49,13 +49,40 @@ public final class NetworkSecurity {
   private NetworkSecurity() {}
 
   /** Reads the app's configuration and installs it; a configuration that fails to read is logged. */
+  /** {@code --user-ca}: the device's user-installed CAs, path-separated PEM or DER files. */
+  static final String USER_CA_PROPERTY = "composeai.simulator.userCa";
+
   static void install(Application app) {
+    installUserCertificates(System.getProperty(USER_CA_PROPERTY, ""));
     try {
       CleartextGate.install(read(app));
       // Its trust anchors and pins: the platform's default trust manager answers from them.
       TrustGate.install();
     } catch (RuntimeException e) {
       System.err.println("compose-preview: could not read the network security config: " + e);
+    }
+  }
+
+  /**
+   * The user CAs in [paths] (path-separated), installed before the app runs, as a CA added in the
+   * device's settings is there from boot. A file that cannot be read is reported and skipped.
+   */
+  static void installUserCertificates(String paths) {
+    if (paths == null || paths.isBlank()) return;
+    List<X509Certificate> certs = new ArrayList<>();
+    for (String path : paths.split(java.io.File.pathSeparator)) {
+      if (path.isBlank()) continue;
+      try (InputStream in = new java.io.FileInputStream(path.trim())) {
+        List<X509Certificate> read = readCertificates(in);
+        if (read.isEmpty()) throw new CertificateException("no certificate");
+        certs.addAll(read);
+      } catch (IOException | CertificateException e) {
+        System.err.println("android-simulator: --user-ca " + path + ": " + e.getMessage());
+      }
+    }
+    TrustGate.userCertificates(certs);
+    if (!certs.isEmpty()) {
+      System.err.println("android-simulator: network: " + certs.size() + " user CA(s) installed");
     }
   }
 
