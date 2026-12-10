@@ -348,6 +348,8 @@ public class WearHealthServicesWireTest {
     HealthProto.Writer startReq = new HealthProto.Writer();
     startReq.writeString(1, app.getPackageName());
     startReq.writeBytes(2, exCfg.toByteArray());
+    // A fix from before the run, 50 m back, is not where it starts.
+    SimulatorHooks.notifyLocation(fix(37.0 - 0.00045, -122.0, 40.0, 0f, -5));
     transactProtoStatus(
         exercise, WearHealthServices.DESCRIPTOR_EXERCISE, 2, startReq.toByteArray(), status);
 
@@ -375,8 +377,12 @@ public class WearHealthServicesWireTest {
     SimulatorHooks.notifyLocation(fix(37.005, -122.0, 60.0, 3.5f, 50));
     assertEquals(444.0, whs.describe().getJSONObject("exercise").getDouble("distanceMeters"), 3.0);
 
+    // Standing still: no pace.
+    SimulatorHooks.notifyLocation(fix(37.005, -122.0, 60.0, 0f, 55));
+    assertTrue(whs.describe().getJSONObject("location").isNull("paceMillisPerKm"));
+
     // A new place set by hand, 100 km away a second later, is a jump, not a run.
-    SimulatorHooks.notifyLocation(fix(38.0, -122.0, 60.0, 0f, 51));
+    SimulatorHooks.notifyLocation(fix(38.0, -122.0, 60.0, 0f, 56));
     assertEquals(444.0, whs.describe().getJSONObject("exercise").getDouble("distanceMeters"), 3.0);
   }
 

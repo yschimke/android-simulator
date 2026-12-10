@@ -460,6 +460,8 @@ final class WearHealthServices {
     } else if (spec == HealthProto.SPEED) {
       return HealthProto.sampleDataPoint(spec, HealthProto.valueDouble(speedMps), elapsed, null);
     } else if (spec == HealthProto.PACE) {
+      // Standing still has no pace (it would be infinite), so there is no sample.
+      if (!(speedMps > 0)) return null;
       return HealthProto.sampleDataPoint(
           spec, HealthProto.valueDouble(paceMillisPerKm), elapsed, null);
     } else if (spec == HealthProto.VO2_MAX) {
@@ -645,7 +647,7 @@ final class WearHealthServices {
                     .put("altitude", altitude)
                     .put("bearing", bearing)
                     .put("speedMps", speedMps)
-                    .put("paceMillisPerKm", paceMillisPerKm)
+                    .put("paceMillisPerKm", speedMps > 0 ? paceMillisPerKm : null)
                     .object())
             .put("measureCallbacks", measureBinder.callbackCount())
             .put("passiveCallbacks", passiveBinder.callbackCount())
@@ -1349,6 +1351,7 @@ final class WearHealthServices {
       lapCount = 0;
       exerciseCalories = 0.0;
       exerciseDistance = 0.0;
+      lastFix = null;
       exerciseSteps = 0L;
       exerciseFloors = 0.0;
       exerciseElevationGain = 0.0;
@@ -1665,6 +1668,7 @@ final class WearHealthServices {
       lapStartSteps = 0L;
       exerciseCalories = 0.0;
       exerciseDistance = 0.0;
+      lastFix = null;
       exerciseSteps = 0L;
       exerciseFloors = 0.0;
       exerciseElevationGain = 0.0;
@@ -1860,7 +1864,8 @@ final class WearHealthServices {
     /**
      * A fix while the exercise is active, as a watch's GPS during a run: it adds the distance from
      * the previous fix and the climb or descent between them, records the fix's speed, pace and
-     * elevation, and sends an update with the new {@code LOCATION}. A paused exercise moves its
+     * elevation (a fix standing still has no {@code PACE}), and sends an update with the new {@code
+     * LOCATION}. The first fix of a session is its starting point. A paused exercise moves its
      * last fix on without counting the ground, and a jump faster than {@link #MAX_FIX_SPEED_MPS}
      * (a new place set by hand) is not counted.
      */
