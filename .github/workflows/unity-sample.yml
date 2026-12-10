@@ -90,7 +90,9 @@ jobs:
           mkdir -p build/unity/downloaded
           for package in $PACKAGES; do
             case "$package" in *[!A-Za-z0-9._]*) echo "::error::not a package name: $package"; exit 1 ;; esac
-            "$RUNNER_TEMP/apkeep/bin/apkeep" -a "$package" -d apk-pure build/unity/downloaded \
+            # APKPure serves arm64 splits unless it is asked for x86_64 alone.
+            "$RUNNER_TEMP/apkeep/bin/apkeep" -a "$package" -d apk-pure -o arch=x86_64 \
+              build/unity/downloaded \
               || echo "::warning::APKPure did not give $package"
           done
           ls -l build/unity/downloaded
@@ -154,8 +156,10 @@ jobs:
           for f in "${files[@]}"; do
             if [ -f "${f%.*}.url" ]; then echo "$f is $(cat "${f%.*}.url")"; fi
           done
-          chosen=$(python3 .github/scripts/unity_apk_abis.py "${files[@]}" \
-            --summary "$GITHUB_STEP_SUMMARY" | tail -n 1) || true
+          python3 .github/scripts/unity_apk_abis.py "${files[@]}" --summary "$GITHUB_STEP_SUMMARY" \
+            > "$RUNNER_TEMP/abis.txt" || true
+          cat "$RUNNER_TEMP/abis.txt"
+          chosen=$(tail -n 1 "$RUNNER_TEMP/abis.txt")
           [ -f "$chosen" ] || { echo "::error::no APK has an x86_64 libunity.so"; exit 1; }
           echo "running $chosen" | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p "$RUNNER_TEMP/unity-apk"
