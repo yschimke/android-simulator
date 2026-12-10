@@ -98,6 +98,11 @@ object ScenarioRunner {
     val matrix: JsonObject? = null,
     /** `store`: Play Store screenshot output layout, device framing, captions, and demo state. */
     val store: StoreConfig? = null,
+    /**
+     * `goldens`: the directory of `frame.matchesGolden` PNGs, relative to the file; by default
+     * `goldens/<name>` beside it. Null for a document whose runner reads no files.
+     */
+    val goldenDir: File? = null,
   )
 
   data class SnapshotRecord(
@@ -226,6 +231,10 @@ object ScenarioRunner {
     storeOutOverride: File? = null,
     /** Optional CLI override for `store.clean` (prune stale files in updated dirs on pass). */
     storeCleanOverride: Boolean? = null,
+    /** `--update-goldens`: write each `frame.matchesGolden` golden from this run. */
+    updateGoldens: Boolean = false,
+    /** A matrix cell's name: its goldens are kept in a subdirectory of that name. */
+    goldenCell: String? = null,
     launchRunner: (input: java.io.Reader, output: (String) -> Unit) -> Int,
   ): Int {
     val parsed = parseScenarioFile(scenarioFile)
@@ -258,6 +267,8 @@ object ScenarioRunner {
           storeLayoutOverride = storeLayoutOverride,
           storeOutOverride = storeOutOverride,
           storeCleanOverride = storeCleanOverride,
+          updateGoldens = updateGoldens,
+          goldenCell = goldenCell,
         )
       } finally {
         runCatching { transport.close() }
@@ -294,8 +305,18 @@ object ScenarioRunner {
     storeOutOverride: File? = null,
     /** Optional CLI override for `store.clean`. */
     storeCleanOverride: Boolean? = null,
+    /** `--update-goldens`: write each `frame.matchesGolden` golden from this run. */
+    updateGoldens: Boolean = false,
+    /** A matrix cell's name: its goldens are kept in a subdirectory of that name. */
+    goldenCell: String? = null,
   ): ScenarioReport {
     reportDir.mkdirs()
+    val goldens =
+      GoldenScreenshots.Context(
+        dir = spec.goldenDir?.let { dir -> goldenCell?.let { File(dir, it) } ?: dir },
+        update = updateGoldens,
+        reportDir = reportDir,
+      )
     val phone =
       ScenarioPhoneSteps(transport, browserMode, aliases = deviceAliases, inputMode = inputMode)
     val startNs = System.nanoTime()
@@ -621,6 +642,8 @@ object ScenarioRunner {
               events = transport.events(),
               currentFrame = frameForExpect,
               snapshots = snapshots,
+              goldens = goldens,
+              stepSnapshot = snapName,
             )
         }
       } catch (e: Exception) {
@@ -885,6 +908,8 @@ object ScenarioRunner {
     events: List<JsonObject>,
     currentFrame: SnapshotRecord?,
     snapshots: Map<String, SnapshotRecord>,
+    goldens: GoldenScreenshots.Context? = null,
+    stepSnapshot: String? = null,
   ): List<AssertionOutcome> {
     val outcomes = mutableListOf<AssertionOutcome>()
     val root = buildJsonObject {
@@ -923,6 +948,9 @@ object ScenarioRunner {
 
     for ((key, expected) in flattened) {
       when (key) {
+        "frame.matchesGolden" -> {
+          outcomes += matchGolden(key, expected, currentFrame, goldens, stepSnapshot)
+        }
         "frame.changedFrom" -> {
           val refName = (expected as? JsonPrimitive)?.contentOrNull.orEmpty()
           val ref = snapshots[refName]
@@ -1340,6 +1368,25 @@ object ScenarioRunner {
     return lit.toDouble() / total.toDouble()
   }
 
+  private fun matchGolden(
+    key: String,
+    expected: JsonElement,
+    currentFrame: SnapshotRecord?,
+    goldens: GoldenScreenshots.Context?,
+    stepSnapshot: String?,
+  ): AssertionOutcome {
+    if (currentFrame == null) return AssertionOutcome(key, false, expected, "no current frame")
+    if (goldens == null) return AssertionOutcome(key, false, expected, "no golden directory")
+    val options =
+      try {
+        GoldenScreenshots.Options.parse(expected, stepSnapshot)
+      } catch (e: IllegalArgumentException) {
+        return AssertionOutcome(key, false, expected, "invalid", e.message)
+      }
+    val outcome = GoldenScreenshots.check(currentFrame.image, options, goldens)
+    return AssertionOutcome(key, outcome.passed, expected, outcome.actual, outcome.detail)
+  }
+
   fun countDifferentPixels(a: BufferedImage, b: BufferedImage): Int {
     if (a.width != b.width || a.height != b.height) {
       return max(a.width * a.height, b.width * b.height)
@@ -1445,6 +1492,7 @@ object ScenarioRunner {
     val steps = parseJsonLinesSteps(text, "scenario '$defaultName'")
     return ScenarioSpec(
       name = defaultName,
+      goldenDir = baseDir?.let { resolveAgainst(it, "goldens/${safeGoldenDirName(defaultName)}") },
       steps =
         Includes(files = true)
           .expand(steps, emptyMap(), baseDir, "scenario '$defaultName'", "<root>"),
@@ -1553,6 +1601,16 @@ object ScenarioRunner {
     val storeEl = root["store"]
     require(storeEl == null || storeEl is JsonObject) { "$where: store must be an object" }
     val store = storeEl?.let { StoreConfig.parse(it as JsonObject, baseDir, files) }
+    val goldensPath = (root["goldens"] as? JsonPrimitive)?.contentOrNull
+    require(files || goldensPath == null) {
+      "$where: goldens names a directory, which this runner does not read"
+    }
+    val goldenDir =
+      when {
+        !files || baseDir == null && goldensPath == null -> null
+        goldensPath != null -> resolveAgainst(baseDir, goldensPath)
+        else -> resolveAgainst(baseDir, "goldens/${safeGoldenDirName(name)}")
+      }
     return ScenarioSpec(
       name = name,
       steps = steps,
@@ -1560,8 +1618,11 @@ object ScenarioRunner {
       launch = launch,
       matrix = matrix as JsonObject?,
       store = store,
+      goldenDir = goldenDir,
     )
   }
+
+  private fun safeGoldenDirName(name: String): String = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
   private fun resolveAgainst(dir: File?, path: String): File {
     val f = File(path)

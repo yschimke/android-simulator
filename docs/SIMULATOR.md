@@ -3172,6 +3172,36 @@ steps:
   (`android-simulator:scenario/<name>.yaml`, and `android-simulator:state/<name>.state.yaml`), and
   `--scenario <file>.rcrec` (and `scenario export`) unpacks them and replays the scenario's
   selectors.
+- <a id="golden-screenshots"></a>**Golden screenshots (`frame.matchesGolden`)**: compares the
+  step's frame with a PNG checked in beside the scenario, as Playwright's `toHaveScreenshot` and
+  Paparazzi do:
+
+  ```yaml
+  goldens: goldens/checkout          # optional; default goldens/<name> beside this file
+  steps:
+    - waitFor: Order placed
+      snapshot: confirmation
+      expect:
+        frame.matchesGolden: confirmation   # goldens/checkout/confirmation.png
+    - tap: Details
+      expect:
+        frame.matchesGolden:
+          name: details                     # defaults to the step's snapshot
+          tolerance: 8                      # per channel, 0-255, still the same pixel
+          maxDiffRatio: 0.001               # share of pixels that may differ
+          maxDiffPixels: 20                 # or a count; whichever allows more
+          mask: [{ x: 0, y: 0, width: 1080, height: 63 }]   # the status bar's clock
+  ```
+
+  A golden that is missing is written from the run and the step **fails**, so a first run in CI
+  can't pass by recording; check it in. `--update-goldens` rewrites every golden from the run and
+  passes. A mismatch writes `goldens/<name>.diff.png` (the golden greyed, each differing pixel
+  magenta, masks blue) and `goldens/<name>.golden.png` to the report directory, and the assertion's
+  `actual` gives `diffPixels`, `diffRatio` and `maxChannelDelta`; a size change always fails. Under
+  `matrix` each cell keeps its goldens in a subdirectory of its name (`phone-de-DE-1.3-dark/`).
+  Rendering is Robolectric's on the host, so goldens are reproducible across runs on one host
+  and JDK, but keep them per OS (or a small `tolerance`) if CI and laptops differ. A hosted
+  session's scenarios read no files and fail the assertion.
 - **Crash matching (`expect.crash`)**: `expect: { crash: { exception: IllegalStateException,
   frame: "com.example.CartViewModel.checkout" } }` passes when the run raises an `error` event whose
   exception class (simple or full name, including causes) and stack frame match; `crash: false`
@@ -3835,7 +3865,8 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
   `ambient` / `tap` shorthands), optionally with `snapshot` (a named PNG in the report directory) and
   `expect` (dotted paths into `last` — the step's command result — `status` (`watchface op:status`)
   and `events`, matched by value, `#RRGGBB±tol`, `"> 0.1"`-style comparisons, `contains`,
-  `events.contains` and `frame.changedFrom` / `unchangedFrom` / `litPixelRatio` / `regionColor`).
+  `events.contains` and `frame.changedFrom` / `unchangedFrom` / `litPixelRatio` / `regionColor` /
+  [`matchesGolden`](#golden-screenshots)).
   It writes `report.json` and exits 2 on any failed step; a phone app's steps (labels, `waitFor`,
   `browser`, `include`, `matrix`) are in [Scenarios](#scenarios). Full architecture and protocol details
   live in
