@@ -316,21 +316,26 @@ public final class DatabaseInspector {
               "integrity_check",
               "quick_check"));
 
+  private static final String NAME = "(?:\\w+|\"[^\"]*\"|`[^`]*`|\\[[^\\]]*\\])";
+
+  /** The whole statement: {@code PRAGMA [schema.]name [(argument)] [;]}, nothing else. */
   private static final Pattern PRAGMA =
       Pattern.compile(
-          "(?is)\\s*PRAGMA\\s+(?:[\\w\"`\\[\\]]+\\.)?[\"`\\[]?(\\w+)[\"`\\]]?\\s*(=|\\()?.*");
+          "(?is)\\s*PRAGMA\\s+(?:"
+              + NAME
+              + "\\s*\\.\\s*)?[\"`\\[]?(\\w+)[\"`\\]]?\\s*(\\(\\s*[^()]*\\))?\\s*;?\\s*");
+
+  private static final Pattern COMMENT = Pattern.compile("(?s)--[^\\n]*|/\\*.*?(?:\\*/|$)");
 
   /**
    * Whether a PRAGMA only reads: {@code PRAGMA user_version} and {@code PRAGMA table_info(t)} do;
-   * {@code PRAGMA user_version = 3} and {@code PRAGMA user_version(3)} set it, as does anything
-   * not understood.
+   * {@code PRAGMA user_version = 3} and {@code PRAGMA user_version(3)} set it. Comments are dropped
+   * first, and anything else (an assignment however written, a second statement) is a write.
    */
   static boolean pragmaReads(String sql) {
-    java.util.regex.Matcher m = PRAGMA.matcher(sql);
+    java.util.regex.Matcher m = PRAGMA.matcher(COMMENT.matcher(sql).replaceAll(" "));
     if (!m.matches()) return false;
-    String op = m.group(2);
-    if (op == null) return true;
-    return op.equals("(") && READING_PRAGMAS.contains(m.group(1).toLowerCase(Locale.ROOT));
+    return m.group(2) == null || READING_PRAGMAS.contains(m.group(1).toLowerCase(Locale.ROOT));
   }
 
   static JSONObject query(

@@ -177,6 +177,11 @@ public class DatabaseInspectorTest {
     assertFalse(DatabaseInspector.readsOnly("PRAGMA user_version = 4"));
     assertFalse(DatabaseInspector.readsOnly("PRAGMA user_version(123)"));
     assertFalse(DatabaseInspector.readsOnly("PRAGMA main.journal_mode(DELETE)"));
+    assertFalse(DatabaseInspector.readsOnly("PRAGMA user_version /* note */ = 123"));
+    assertFalse(DatabaseInspector.readsOnly("PRAGMA user_version -- x\n = 123"));
+    assertFalse(DatabaseInspector.readsOnly("PRAGMA user_version; DELETE FROM item"));
+    assertTrue(DatabaseInspector.readsOnly("PRAGMA /* which */ user_version;"));
+    assertTrue(DatabaseInspector.readsOnly("PRAGMA \"main\".table_info(\"item\")"));
     assertThrows(
         IllegalArgumentException.class,
         () -> db("{\"name\":\"app.db\",\"sql\":\"PRAGMA user_version(123)\"}"));
