@@ -331,9 +331,13 @@ public final class DatabaseInspector {
         }
         return out;
       }
-      // In a transaction, so the statement and changes() / last_insert_rowid() all run on the
-      // primary connection, where SQLite counts them.
-      db.beginTransaction();
+      int type = DatabaseUtils.getSqlStatementType(sql);
+      // A change runs in a transaction, so the statement and changes() / last_insert_rowid() all
+      // run on the primary connection, where SQLite counts them. VACUUM and the like refuse a
+      // transaction, and count nothing: they run on their own.
+      boolean counted =
+          type == DatabaseUtils.STATEMENT_UPDATE || type == DatabaseUtils.STATEMENT_DDL;
+      if (counted) db.beginTransaction();
       try {
         try (android.database.sqlite.SQLiteStatement statement = db.compileStatement(sql)) {
           if (bind != null) {
@@ -342,7 +346,6 @@ public final class DatabaseInspector {
               else statement.bindString(i + 1, bind[i]);
             }
           }
-          int type = DatabaseUtils.getSqlStatementType(sql);
           // STATEMENT_UPDATE: INSERT, REPLACE, UPDATE and DELETE.
           if (type == DatabaseUtils.STATEMENT_UPDATE) {
             out.put("changes", statement.executeUpdateDelete());
@@ -350,16 +353,16 @@ public final class DatabaseInspector {
             statement.execute();
           }
           String head = sql.trim().toUpperCase(Locale.ROOT);
-          if (head.startsWith("INSERT") || head.startsWith("REPLACE")) {
+          if (counted && (head.startsWith("INSERT") || head.startsWith("REPLACE"))) {
             try (android.database.sqlite.SQLiteStatement rowId =
                 db.compileStatement("SELECT last_insert_rowid()")) {
               out.put("lastInsertRowId", rowId.simpleQueryForLong());
             }
           }
         }
-        db.setTransactionSuccessful();
+        if (counted) db.setTransactionSuccessful();
       } finally {
-        db.endTransaction();
+        if (counted) db.endTransaction();
       }
       if (entry.live != null) out.put("invalidated", RoomTrackers.refreshAll());
       return out;

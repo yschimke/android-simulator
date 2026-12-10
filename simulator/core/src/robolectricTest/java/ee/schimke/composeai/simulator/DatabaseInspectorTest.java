@@ -131,6 +131,10 @@ public class DatabaseInspectorTest {
     assertTrue(rows.getJSONArray(1).isNull(2));
     assertTrue(result.getBoolean("truncated"));
 
+    // VACUUM refuses a transaction: it runs on its own.
+    assertTrue(
+        db("{\"name\":\"app.db\",\"sql\":\"VACUUM\",\"write\":true}").getBoolean("live"));
+
     // A JSON null binds as SQL NULL in a read, as in a write.
     JSONObject nulls =
         db("{\"name\":\"app.db\",\"sql\":\"SELECT ? IS NULL, ?\",\"args\":[null,\"x\"]}");
