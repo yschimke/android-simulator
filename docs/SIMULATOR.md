@@ -3049,6 +3049,8 @@ the image is filtered; the app, its configuration and its accessibility tree are
 | `achromatopsia` | no colour at all | Rec. 709 luminance |
 | `blurred` | low acuity | a three-pass box blur, about Gaussian, of `radius` pixels (default 2 dp) |
 
+![The adaptive sample's Photos tab: as drawn, then deuteranopia, protanopia, tritanopia, achromatopsia and blurred](design/evidence/vision-filters/photos-tab.png)
+
 The MCP `simulator_screenshot` tool takes `vision` (and `radius`) too, and a scenario can take one
 as a command step (`- { cmd: screenshot, vision: protanopia, path: protan.png }`). Use it beside
 the [`a11y.contrast` finding](#runtime-findings---findings): contrast catches text too faint for
