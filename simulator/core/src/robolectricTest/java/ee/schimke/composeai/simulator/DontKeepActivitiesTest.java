@@ -73,6 +73,12 @@ public class DontKeepActivitiesTest {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+      super.onNewIntent(intent);
+      calls.add("onNewIntent");
+    }
+
+    @Override
     protected void onSaveInstanceState(Bundle out) {
       super.onSaveInstanceState(out);
       out.putInt("count", count);
@@ -86,6 +92,8 @@ public class DontKeepActivitiesTest {
   }
 
   public static final class Picker extends Activity {}
+
+  public static final class Other extends Activity {}
 
   private Application app;
   private Navigator navigator;
@@ -105,6 +113,7 @@ public class DontKeepActivitiesTest {
     app = RuntimeEnvironment.getApplication();
     register(Counter.class);
     register(Picker.class);
+    register(Other.class);
     navigator = new Navigator(app, Protocol.create());
     device = new Device(app, navigator, new DeviceDisplay(app, navigator));
     calls.clear();
@@ -163,5 +172,52 @@ public class DontKeepActivitiesTest {
     assertFalse(first.isDestroyed());
     navigator.finishTop(android.view.Display.DEFAULT_DISPLAY);
     assertSame(first, navigator.top().activity());
+  }
+
+  @Test
+  public void aDiscardedActivityBroughtToTheFrontIsCreatedBeforeItsNewIntent() throws Exception {
+    Navigator.setDontKeepActivities(true);
+    navigator.startActivity(new Intent().setComponent(new ComponentName(app, Counter.class)), -1);
+    Counter first = (Counter) navigator.top().activity();
+    first.count = 3;
+    navigator.startActivity(new Intent().setComponent(new ComponentName(app, Picker.class)), -1);
+    assertTrue(first.isDestroyed());
+
+    calls.clear();
+    navigator.startActivity(
+        new Intent()
+            .setComponent(new ComponentName(app, Counter.class))
+            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+        -1);
+
+    Counter back = (Counter) navigator.top().activity();
+    assertNotSame(first, back);
+    assertFalse(back.isDestroyed());
+    assertEquals(3, back.count);
+    assertEquals(
+        List.of("onCreate true", "onStart", "onRestoreInstanceState", "onNewIntent", "onResume"),
+        calls);
+  }
+
+  @Test
+  public void aRevivedActivityKeepsWhoStartedItForAResult() throws Exception {
+    Navigator.setDontKeepActivities(true);
+    navigator.startActivity(new Intent().setComponent(new ComponentName(app, Counter.class)), -1);
+    Counter counter = (Counter) navigator.top().activity();
+    counter.startActivityForResult(new Intent().setComponent(new ComponentName(app, Picker.class)), 7);
+    navigator.pump();
+    Activity picker = navigator.top().activity();
+    ComponentName caller = new ComponentName(app, Counter.class);
+    assertEquals(caller, picker.getCallingActivity());
+    navigator.startActivity(new Intent().setComponent(new ComponentName(app, Other.class)), -1);
+    assertTrue(picker.isDestroyed());
+
+    navigator.finishTop(android.view.Display.DEFAULT_DISPLAY);
+
+    Activity revived = navigator.top().activity();
+    assertNotSame(picker, revived);
+    assertEquals(Picker.class, revived.getClass());
+    assertEquals(caller, revived.getCallingActivity());
+    assertEquals(app.getPackageName(), revived.getCallingPackage());
   }
 }

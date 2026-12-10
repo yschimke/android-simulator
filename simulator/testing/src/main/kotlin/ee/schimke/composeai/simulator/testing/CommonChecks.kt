@@ -469,12 +469,13 @@ public class CommonChecks(
         val back = sim.activity()
         if (back != home) fail("Back from $opened (\"$label\") went to $back, not $home")
         val lost = texts - sim.texts().toSet()
-        return if (lost.isEmpty()) {
-          "$home, destroyed behind $opened (\"$label\"), came back the same from its saved state"
-        } else {
-          "$home, destroyed behind $opened (\"$label\"), came back without: " +
-            lost.take(5).joinToString()
+        if (lost.isNotEmpty()) {
+          fail(
+            "$home, destroyed behind $opened (\"$label\"), came back without: " +
+              lost.take(5).joinToString(),
+          )
         }
+        return "$home, destroyed behind $opened (\"$label\"), came back the same from its saved state"
       }
       return "${SKIP}no label on the first screen opens another activity"
     } finally {

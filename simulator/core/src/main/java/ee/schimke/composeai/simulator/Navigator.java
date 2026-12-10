@@ -984,6 +984,14 @@ public final class Navigator {
     Displays.placeOn(controller.get(), entry.displayId);
     ee.schimke.composeai.simulator.shadows.SimulatorShadowActivity.carryRequestedOrientation(
         old, controller.get());
+    // Who started it for a result, as the activity record keeps it: there from onCreate on.
+    ComponentName calling = old.getCallingActivity();
+    String callingPackage = old.getCallingPackage();
+    if (calling != null || callingPackage != null) {
+      ShadowActivity shadow = Shadow.extract(controller.get());
+      if (calling != null) shadow.setCallingActivity(calling);
+      shadow.setCallingPackage(callingPackage != null ? callingPackage : calling.getPackageName());
+    }
     controller.create(state).start().restoreInstanceState(state).postCreate(state);
     entry.controller = controller;
     entry.revivedStarted = true;
@@ -1683,7 +1691,14 @@ public final class Navigator {
    * system orders it.
    */
   private void deliverNewIntent(Entry entry, Intent intent) {
-    if (entry.stopped) {
+    // Destroyed by Don't keep activities: created again from its state, then the intent.
+    revive(entry);
+    if (entry.revivedStarted) {
+      entry.controller.newIntent(intent);
+      entry.controller.resume().visible();
+      entry.revivedStarted = false;
+      entry.stopped = false;
+    } else if (entry.stopped) {
       entry.controller.restart();
       entry.controller.newIntent(intent);
       entry.controller.resume().visible();
