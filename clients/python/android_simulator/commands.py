@@ -1182,6 +1182,33 @@ class Commands:
             args,
         )
 
+    def network_security(
+        self,
+        *,
+        host: Any = None,
+        enforce: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`networkSecurity`: the app's network security config (`source`, `base`, `domainConfigs`,
+        `debugOverrides`) and the cleartext requests it refused (`enforcement`); with `host`, which
+        configuration each host gets and whether it may use cleartext
+          host: a name, or a list
+        """
+        return self._send(
+            "networkSecurity",
+            {
+                "host": host,
+                "enforce": enforce,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
     def wifi(
         self,
         *,

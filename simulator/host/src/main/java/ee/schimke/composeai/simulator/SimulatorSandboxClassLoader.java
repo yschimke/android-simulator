@@ -177,6 +177,14 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
   /** The classes read from the APK: never preloaded into a pooled simulator. */
   private final Set<String> fromApk = ConcurrentHashMap.newKeySet();
 
+  static {
+    // The app's own cleartext requests meet its network security config; the simulator's do not.
+    ee.schimke.composeai.simulator.net.CleartextGate.appCode(
+        type ->
+            type.getClassLoader() instanceof SimulatorSandboxClassLoader loader
+                && loader.fromApk.contains(type.getName().replace('.', '/') + ".class"));
+  }
+
   /** The simulated SDK's jar, which the sandbox reads before the APK. */
   private ResourceProvider sdkResources;
 

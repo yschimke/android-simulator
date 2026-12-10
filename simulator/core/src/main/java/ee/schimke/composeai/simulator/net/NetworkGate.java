@@ -184,6 +184,7 @@ public final class NetworkGate {
     state.put("seams", new ArrayList<>(seams));
     state.put("refused", refused.get());
     state.put("cut", cut.get());
+    state.put("cleartextRefused", CleartextGate.refusedCount());
     return state;
   }
 
@@ -394,6 +395,12 @@ public final class NetworkGate {
     return false;
   }
 
+  /** Throws [t], checked or not: {@code ProxySelector.select} declares no {@code IOException}. */
+  @SuppressWarnings("unchecked")
+  private static <T extends Throwable> T sneaky(Throwable t) throws T {
+    throw (T) t;
+  }
+
   /** Answers {@code DIRECT} for a host that is unreachable, so the client resolves it here. */
   private static final class GatedProxySelector extends ProxySelector {
     private final ProxySelector delegate;
@@ -404,6 +411,8 @@ public final class NetworkGate {
 
     @Override
     public List<java.net.Proxy> select(URI uri) {
+      IOException cleartext = CleartextGate.uriRefusal(uri);
+      if (cleartext != null) throw NetworkGate.<RuntimeException>sneaky(cleartext);
       if (delegate == null
           || unreachable(uri.getHost())
           || (isLanName(uri.getHost()) && !hostAliasViaProxy)

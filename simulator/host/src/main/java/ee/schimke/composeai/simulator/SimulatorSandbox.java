@@ -459,6 +459,16 @@ public final class SimulatorSandbox {
         ClassParameter.from(
             String.class, SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowMediaCodec"),
         ClassParameter.from(boolean.class, false));
+    // NetworkSecurityPolicy answers from the app's network security config (NetworkSecurity).
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.security.NetworkSecurityPolicy"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName()
+                + ".shadows.SimulatorShadowNetworkSecurityPolicy"),
+        ClassParameter.from(boolean.class, false));
     // MediaExtractor over real files (MP3, WAV, MP4), not only tracks a test registered.
     ReflectionHelpers.callInstanceMethod(
         shadows,

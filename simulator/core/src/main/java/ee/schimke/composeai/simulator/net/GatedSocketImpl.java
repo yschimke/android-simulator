@@ -136,6 +136,9 @@ final class GatedSocketImpl extends SocketImpl {
   /** Set by a write, cleared by the read after it: that read waits out the latency first. */
   private volatile boolean awaitingResponse;
 
+  /** Whether the first write was looked at for cleartext HTTP ({@link CleartextGate}). */
+  private volatile boolean firstWriteSeen;
+
   GatedSocketImpl(SocketImpl delegate) {
     this.delegate = delegate;
   }
@@ -315,6 +318,19 @@ final class GatedSocketImpl extends SocketImpl {
       @Override
       public void write(byte[] b, int off, int len) throws IOException {
         checkCut();
+        if (!firstWriteSeen && len > 0) {
+          firstWriteSeen = true;
+          IOException refusal = CleartextGate.refusal(b, off, len, host);
+          if (refusal != null) {
+            // Nothing is sent: the request never leaves, as on a device.
+            try {
+              GatedSocketImpl.this.close();
+            } catch (IOException ignored) {
+              // Already closed.
+            }
+            throw refusal;
+          }
+        }
         int done = 0;
         while (done < len) {
           int chunk = limit(len - done);

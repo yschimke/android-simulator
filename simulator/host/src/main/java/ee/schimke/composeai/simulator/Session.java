@@ -1037,6 +1037,8 @@ public final class Session {
         return AudioControl.command(app, c);
       case "pcap":
         return pcap(c);
+      case "networkSecurity":
+        return NetworkSecurity.command(c);
       case "inspector":
         return WindowZoom.openTool(c.getString("open"));
       case "hierarchy":
