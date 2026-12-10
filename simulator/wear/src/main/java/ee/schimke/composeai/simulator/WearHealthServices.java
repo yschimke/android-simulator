@@ -207,8 +207,16 @@ final class WearHealthServices {
     }
     latitude = fix.getLatitude();
     longitude = fix.getLongitude();
-    if (fix.hasAltitude()) altitude = fix.getAltitude();
+    if (fix.hasAltitude()) {
+      altitude = fix.getAltitude();
+      absoluteElevationMeters = fix.getAltitude();
+    }
     if (fix.hasBearing()) bearing = fix.getBearing();
+    if (fix.hasSpeed()) {
+      speedMps = fix.getSpeed();
+      if (speedMps > 0) paceMillisPerKm = 1_000_000.0 / speedMps;
+    }
+    exerciseBinder.onLocationFix(fix);
   }
 
   private static void registerService(
@@ -629,6 +637,16 @@ final class WearHealthServices {
     Protocol.Json json =
         new Protocol.Json()
             .put("exercise", exerciseBinder.describe())
+            .put(
+                "location",
+                new Protocol.Json()
+                    .put("latitude", latitude)
+                    .put("longitude", longitude)
+                    .put("altitude", altitude)
+                    .put("bearing", bearing)
+                    .put("speedMps", speedMps)
+                    .put("paceMillisPerKm", paceMillisPerKm)
+                    .object())
             .put("measureCallbacks", measureBinder.callbackCount())
             .put("passiveCallbacks", passiveBinder.callbackCount())
             .put("passiveServices", passiveBinder.serviceCount())
@@ -1257,6 +1275,9 @@ final class WearHealthServices {
   // ---------------------------------------------------------------------------
   // 4. IExerciseApiService
 
+  /** Faster than this between two fixes is a jump to a new place, not ground covered. */
+  static final double MAX_FIX_SPEED_MPS = 100.0;
+
   private final class ExerciseApiBinder extends Binder {
     private final Map<String, IBinder> listeners =
         Collections.synchronizedMap(new LinkedHashMap<>());
@@ -1359,6 +1380,8 @@ final class WearHealthServices {
           .put("lapCount", lapCount)
           .put("calories", exerciseCalories)
           .put("distanceMeters", exerciseDistance)
+          .put("elevationGainMeters", exerciseElevationGain)
+          .put("elevationLossMeters", exerciseElevationLoss)
           .put("steps", exerciseSteps)
           .put("heartRate", currentHeartRate())
           .put("listeners", listeners.size())
@@ -1829,6 +1852,47 @@ final class WearHealthServices {
       }
       return HealthProto.exerciseCapabilitiesResponse(
           map, Collections.singletonList(HealthProto.BATCHING_MODE_HEART_RATE_5_SECONDS));
+    }
+
+    /** The previous fix, so the next one adds the ground covered between them. */
+    private android.location.Location lastFix;
+
+    /**
+     * A fix while the exercise is active, as a watch's GPS during a run: it adds the distance from
+     * the previous fix and the climb or descent between them, records the fix's speed, pace and
+     * elevation, and sends an update with the new {@code LOCATION}. A paused exercise moves its
+     * last fix on without counting the ground, and a jump faster than {@link #MAX_FIX_SPEED_MPS}
+     * (a new place set by hand) is not counted.
+     */
+    void onLocationFix(android.location.Location fix) {
+      String pkg;
+      List<byte[]> achieved;
+      synchronized (this) {
+        android.location.Location previous = lastFix;
+        lastFix = fix;
+        if (exerciseState != HealthProto.EXERCISE_STATE_ACTIVE) return;
+        if (previous != null) {
+          double meters = previous.distanceTo(fix);
+          double seconds =
+              (fix.getElapsedRealtimeNanos() - previous.getElapsedRealtimeNanos()) / 1e9;
+          if (meters <= MAX_FIX_SPEED_MPS * Math.max(1.0, seconds)) {
+            exerciseDistance += meters;
+            if (previous.hasAltitude() && fix.hasAltitude()) {
+              double climb = fix.getAltitude() - previous.getAltitude();
+              if (climb > 0) exerciseElevationGain += climb;
+              else exerciseElevationLoss -= climb;
+            }
+          }
+        }
+        if (fix.hasSpeed()) {
+          speedStats.record(speedMps);
+          if (speedMps > 0) paceStats.record(paceMillisPerKm);
+        }
+        if (fix.hasAltitude()) elevationStats.record(absoluteElevationMeters);
+        pkg = ownerPackage;
+        achieved = evaluateExerciseGoals();
+      }
+      dispatchExerciseUpdate(pkg, achieved);
     }
 
     synchronized void recordExtendedMetrics(JSONObject c) {

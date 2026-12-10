@@ -332,6 +332,65 @@ public class WearHealthServicesWireTest {
         HealthProto.TRACKED_STATUS_OTHER_APP_IN_PROGRESS, queryExerciseTrackedStatus(exercise));
   }
 
+  @Test
+  public void anExercisesDistanceClimbAndSpeedFollowTheDevicesFixes() throws Exception {
+    IBinder exercise = whs.exerciseBinder();
+    RecordingCallback listener = new RecordingCallback();
+    RecordingCallback status = new RecordingCallback();
+    transactSetExerciseListener(exercise, 8, listener, status);
+    HealthProto.Writer exCfg = new HealthProto.Writer();
+    exCfg.writeVarint(1, HealthProto.EXERCISE_TYPE_RUNNING);
+    exCfg.writeBytes(2, HealthProto.LOCATION.toProto());
+    exCfg.writeBytes(2, HealthProto.SPEED.toProto());
+    exCfg.writeBytes(3, HealthProto.DISTANCE_TOTAL.toProto());
+    exCfg.writeBool(4, true);
+    exCfg.writeBool(5, true);
+    HealthProto.Writer startReq = new HealthProto.Writer();
+    startReq.writeString(1, app.getPackageName());
+    startReq.writeBytes(2, exCfg.toByteArray());
+    transactProtoStatus(
+        exercise, WearHealthServices.DESCRIPTOR_EXERCISE, 2, startReq.toByteArray(), status);
+
+    // Due north 0.001 degrees (about 111 m) a fix, ten seconds apart, climbing 5 m each time.
+    listener.payloads.clear();
+    for (int i = 0; i <= 3; i++) {
+      SimulatorHooks.notifyLocation(fix(37.0 + i * 0.001, -122.0, 40.0 + 5 * i, 3.5f, i * 10));
+    }
+    assertEquals("an update a fix", 4, listener.payloads.size());
+    JSONObject ex = whs.describe().getJSONObject("exercise");
+    assertEquals(333.0, ex.getDouble("distanceMeters"), 2.0);
+    assertEquals(15.0, ex.getDouble("elevationGainMeters"), 1e-6);
+    JSONObject metrics = whs.describe().getJSONObject("location");
+    assertEquals(37.003, metrics.getDouble("latitude"), 1e-9);
+    assertEquals(3.5, metrics.getDouble("speedMps"), 1e-6);
+    assertEquals(1_000_000.0 / 3.5, metrics.getDouble("paceMillisPerKm"), 1.0);
+    assertEquals(55.0, metrics.getDouble("altitude"), 1e-6);
+
+    // Paused, the runner moves on without the ground counting, and no update is sent.
+    transactPackageStatus(exercise, WearHealthServices.DESCRIPTOR_EXERCISE, 3, status);
+    listener.payloads.clear();
+    SimulatorHooks.notifyLocation(fix(37.004, -122.0, 60.0, 3.5f, 40));
+    assertEquals(0, listener.payloads.size());
+    transactPackageStatus(exercise, WearHealthServices.DESCRIPTOR_EXERCISE, 4, status);
+    SimulatorHooks.notifyLocation(fix(37.005, -122.0, 60.0, 3.5f, 50));
+    assertEquals(444.0, whs.describe().getJSONObject("exercise").getDouble("distanceMeters"), 3.0);
+
+    // A new place set by hand, 100 km away a second later, is a jump, not a run.
+    SimulatorHooks.notifyLocation(fix(38.0, -122.0, 60.0, 0f, 51));
+    assertEquals(444.0, whs.describe().getJSONObject("exercise").getDouble("distanceMeters"), 3.0);
+  }
+
+  private static android.location.Location fix(
+      double lat, double lng, double altitude, float speed, int seconds) {
+    android.location.Location fix = new android.location.Location("fused");
+    fix.setLatitude(lat);
+    fix.setLongitude(lng);
+    fix.setAltitude(altitude);
+    fix.setSpeed(speed);
+    fix.setElapsedRealtimeNanos(seconds * 1_000_000_000L);
+    return fix;
+  }
+
   private byte[] packageReq() {
     HealthProto.Writer w = new HealthProto.Writer();
     w.writeString(1, app.getPackageName());

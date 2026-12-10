@@ -1974,8 +1974,13 @@ point.
 
 Each fix is interpolated along the route with its bearing (the segment's), ground speed, altitude
 and accuracy (5 m, `drive` 10 m), and goes where a `location` fix goes: the platform's GPS, network
-and fused providers, Google Play services' fused location, and plugins that observe location (Wear
-Health Services' exercise location). Fixes follow the simulator's own clock: while the app runs they
+and fused providers, Google Play services' fused location, and plugins that observe location.
+On a watch, Health Services' exercise follows a route as a run does: while the exercise is active,
+each fix is an exercise update with the new `LOCATION`, its `SPEED`, `PACE` and
+`ABSOLUTE_ELEVATION`, and adds the ground from the last fix to `DISTANCE` and the climb or descent
+to `ELEVATION_GAIN` / `ELEVATION_LOSS` (their totals and stats too, so distance goals fire). Paused,
+the runner moves on without the ground counting, and a jump faster than 100 m/s (a new place set by
+hand) is not counted. `whs` reports the latest fix's values under `location`. Fixes follow the simulator's own clock: while the app runs they
 come a second apart in real time, and `clock advance` steps to each fix's time in turn, so a jump
 of a minute delivers sixty fixes with their own timestamps, the same on every run. A `location`
 event reports each one (`state: "fix"`, `index`, `lat`, `lng`, `altitude`, `bearing`, `speed`,
