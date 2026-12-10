@@ -969,7 +969,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `posture` | `value` (`none`, `flat`, `half-opened`, `book`, `tabletop`), `orientation`? (`vertical` / `horizontal`), `hingeDp`? | the fold the app's `WindowInfoTracker` reports; on an open foldable its hinge follows (180° flat, 90° half-opened) |
 | `fold` | `value`? (`open`, `half`, `close`) or `angle`? (0 shut to 180 flat), `durationMs`? (800 for a named `value`, else 0; at most 60000) | turns a foldable's hinge ([below](#display-fold-and-device-state)), as a hand opens or closes it: below 30° the app is on the cover screen, from 30° the inner one, half-opened up to 150° and flat from there. Replies at once; `fold` events follow |
 | `fontScale` | `value` | the system font size, as a configuration change |
-| `display` | `size`? (`"WxH"` px or `reset`), `density`? (dpi or `reset`) | without arguments: size, density, orientation, rotation, font scale, night, locale, fold and qualifiers; with them, as `wm size` / `wm density` |
+| `display` | `size`? (`"WxH"` px or `reset`), `density`? (dpi or `reset`), `cutout`? (`none` | `punch-hole` | `tall` | `double` | `corner` | `waterfall`) | without arguments: size, density, orientation, rotation, font scale, night, locale, fold, cutout and qualifiers; with them, as `wm size` / `wm density`, or the display cutout an emulator cutout overlay gives it |
 | `displays` | `action`? (`list`, `add`, `remove`, `change`), `display`, `name`?, `type`? (`external` / `virtual` / `rear`), `widthDp`?, `heightDp`?, `density`?, `qualifiers`? | the displays, and secondary ones plugged in, unplugged and resized; see [More than one display](#more-than-one-display) |
 | `battery` | `level`?, `plugged`? (`ac` / `usb` / `wireless` / `none`) or `charging`?, `powerSave`? | `BatteryManager`, the sticky `BATTERY_CHANGED`, and the power connected / disconnected, low / okay (at 15% / 20%, as `BatteryService` does) and power-save broadcasts |
 | `location` | `place`? or `lat` + `lng`, `locality`?, `adminArea`?, `country`?, `countryCode`?, `postalCode`?, `address`?, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers (and GMS fused location), shared across every context's `LocationManager`. Starts at Mountain View (matching the Android Emulator) unless `--location` (`COMPOSE_PREVIEW_SIMULATOR_LOCATION`, or `SIM_LOCATION` in `simulator-service`) sets another city, `lat,lng`, or `none`. `Geocoder` resolves built-in cities and custom places offline for both reverse and forward lookups |
@@ -2000,6 +2000,67 @@ the hinge list, `NavigationSuiteScaffold` moves to a bottom bar in tabletop, and
 scaffolds avoid a separating hinge. Activity embedding and rear-display window areas are not
 implemented; the library finds them missing and reports them unsupported.
 
+### Display cutouts and edge-to-edge
+
+The default display can have a **cutout**, shaped as the emulator's cutout overlays shape it
+(Developer options › Simulate a display with a cutout, `cmd overlay enable
+com.android.internal.display.cutout.emulation.<name>`): `none` (the default), `punch-hole` (the
+overlay's `hole`), `tall`, `double`, `corner` or `waterfall`. Each is the overlay's own
+`config_mainBuiltInDisplayCutout` path, status bar height and waterfall edges, built by the
+framework's `DisplayCutout.fromSpec` and turned with the display (`DisplayCutouts`). `hole`'s path
+is in pixels for a 420 dpi screen; here it is the same shape in dp, so it is the same size at any
+density.
+
+```bash
+android-simulator start app.apk --cutout tall
+android-simulator cmd '{"cmd":"display","cutout":"punch-hole"}'
+adb shell cmd overlay enable com.android.internal.display.cutout.emulation.corner
+adb shell cmd overlay disable com.android.internal.display.cutout.emulation.corner
+```
+
+The app sees the cutout as it would on a device:
+
+- **`WindowInsets.getDisplayCutout()`** with its bounding rects, safe insets, waterfall insets and
+  path (`getBoundingRects`, `getSafeInsets`, `getCutoutPath`), and **`displayCutout()` insets**
+  (`WindowInsets.Type.displayCutout()`, `WindowInsetsCompat.Type.displayCutout()`, Compose's
+  `WindowInsets.displayCutout` and so `safeDrawing`), from the per-side insets sources a device's
+  window manager adds. Robolectric's `SystemUi` sets neither; `SimulatorShadowInsetsState` adds
+  both to every window's insets state, so a window laid out below the status bar sees none of it and
+  an edge-to-edge one all of it.
+- **`Display.getCutout()`**, for the display's size and rotation.
+- **A status bar as tall as the overlay makes it** (48dp for `tall`, `double` and `corner`, the hole's
+  52dp, 28dp in landscape), never shorter than the cutout, so `statusBars()` insets and the
+  simulator's own status bar grow with it.
+
+Screenshots and the desktop window draw the cutout filled black over every window, as the emulator
+does (`config_fillMainBuiltInDisplayCutout`); a waterfall display has no notch, so its curved edges
+are shaded instead. `display` reports `cutout` (`name`, `overlay`, `boundingRects`, `safeInsets`,
+`waterfallInsets`, `statusBarHeightPx`), and a change is a `cutout` event. Changing it lays every
+window out again, as an overlay change does.
+
+| `cutout` | ![none](design/evidence/display-cutouts/none.png) | ![punch-hole](design/evidence/display-cutouts/punch-hole.png) | ![tall](design/evidence/display-cutouts/tall.png) | ![double](design/evidence/display-cutouts/double.png) | ![corner](design/evidence/display-cutouts/corner.png) | ![waterfall](design/evidence/display-cutouts/waterfall.png) |
+|---|---|---|---|---|---|---|
+| | `none` | `punch-hole` | `tall` | `double` | `corner` | `waterfall` |
+
+![The tall cutout turned to landscape: at the left edge, where no bar covers it, the app pads its list clear of it](design/evidence/display-cutouts/tall-landscape.png)
+
+**`layoutInDisplayCutoutMode`.** Every window gets the cutout through its insets, so `SHORT_EDGES`,
+`ALWAYS`, and `DEFAULT` with the cutout inside a system bar (portrait) behave as on a device, and on
+API 35 and later, where edge to edge is enforced (for an app targeting it), so do all of them,
+`NEVER` included. Without that, a window that asks for `NEVER`, or `DEFAULT` with a cutout at the
+side in landscape, is moved clear of the cutout on a device; the simulator does not move its
+frame, but leaves it out of `e2e.under-cutout`.
+
+**Edge to edge.** Together with the [navigation bar](#navigation-bar-and-lock-screen) these make an
+edge-to-edge check: on API 35 and later every window is laid out behind transparent system bars
+(and `enableEdgeToEdge()` does the same before it); `navigationBar {"mode":"gesture"|"buttons"}`
+switches between the 24dp handle with no scrim and the 48dp three-button bar, whose contrast scrim
+a window can turn off; the keyboard's `ime()` insets come and go with it (at once: there is no
+`WindowInsetsAnimation` progress). The findings `e2e.under-system-bar` and `e2e.under-cutout` (in
+`--findings e2e`) report text and controls the bars or the cutout hide, so
+`--cutout tall --findings e2e` on a landscape turn (`rotate`) finds the list item under the notch
+that no status bar covers.
+
 ### More than one display
 
 An app can use more than one display, as a phone with a monitor or TV attached does. `launch
@@ -2734,6 +2795,7 @@ writes a screenshot per step and `check-results.xml` (JUnit) to `--out` (default
 | `navigation` | each clickable label on the first screen (at most `--max-labels`, default 8) opens without an error, and Back comes back to the first screen. Text fields and taps that change nothing are not navigation; Back leaving the app (after onboarding's "Skip") is noted, not failed |
 | `recreate` | the top activity re-created from its saved state, as a configuration change does |
 | `darkTheme`, `fontScale`, `rightToLeft` | `+night`, a 2× font and `+ldrtl` as configuration changes, each with a screenshot |
+| `displayCutout` | the emulator's `tall` [cutout](#display-cutouts-and-edge-to-edge), upright and turned to landscape, each with a screenshot and a findings scan (`--findings e2e` reports what it hides) |
 | `offline` | no network, and the screen re-created, without an error |
 | `notifications` | each posted notification has a channel, and tapping one with a content intent opens the app |
 | `unhandledIntents` | intents the app started that nothing handles, over the run |
@@ -2782,6 +2844,7 @@ command changes both while the app runs.
 | `text.overlap` | text | warn | two pieces of text overlapping by a quarter or more (a large font scale, say) | — |
 | `wear.round-clip` | wear | warn | on a round screen, text or a control reaching outside the circle, by its bounds or by text pixels drawn past it | `wear-compose-m3` (scaffolds, `TransformingLazyColumn` padding) |
 | `e2e.under-system-bar` | e2e | warn | text or a control drawn under the status or navigation bar | `edge-to-edge` (step 3) |
+| `e2e.under-cutout` | e2e | warn | text or a control reaching 4dp or more into the display cutout ([`--cutout`](#display-cutouts-and-edge-to-edge)), in a window that does not ask to be kept clear of it | `edge-to-edge` (display cutouts) |
 | `e2e.ime-covers-field` | e2e | error | the keyboard covering the focused text field | `edge-to-edge` (IME) |
 | `adaptive.stretched` | adaptive | info | on a window 840 dp or wider, a button over 600 dp or a paragraph over 720 dp wide | `adaptive` (steps 2 and 4) |
 
@@ -3740,6 +3803,7 @@ absolute path given to `screencap` is a host path. Other packages' paths are ref
 | `input tap` / `swipe` / `motionevent` / `roll` / `text` / `keyevent` / `draganddrop` / `press` | `tap` / `swipe` / `touch` / `touchpad` / `rotary` / `scroll` / `text` / `key` | source words accepted (`touchscreen`, `touchnavigation`, `touchpad`, `rotaryencoder`…); `touchnavigation`/`touchpad` `tap`, `swipe`, and `motionevent` drive the AI glasses touchpad (`touchpad`); `rotaryencoder scroll` turns a watch crown (`rotary`); `text` turns `%s` into a space; `keyevent --longpress`; `-d <id>` acts on that display |
 | `settings get` / `put` / `delete` (`--user` ignored) | `settings` | puts applied: `global airplane_mode_on`, `global wifi_on`, `global mobile_data`, `global bluetooth_on` (radios), `global animator_duration_scale` (`ValueAnimator`), `system font_scale` (configuration change), `system user_rotation` (`rotate`), `system time_12_24` (`TIME_SET` broadcast); others are stored for the app to read; unset `system font_scale`, `user_rotation`, and `screen_brightness` report live defaults |
 | `content query` / `insert` / `update` / `delete` | `content` | `--uri --projection a:b --where --sort --bind name:type:value` (`s b i l f d n`) |
+| `cmd overlay enable` / `disable` `com.android.internal.display.cutout.emulation.<name>` (and `enable-exclusive`) | `display` `{cutout}` | the emulator's display-cutout overlays: `hole` (`punch-hole`), `tall`, `double`, `corner`, `waterfall`; `cmd overlay list` describes the display |
 | `cmd uimode night` [`yes` / `no` / `auto`] | `uimode` | sets night mode as a configuration change (`auto` is day); prints `Night mode: yes`, and bare reports it, as Android Studio's Device Settings reads |
 | `cmd device_state print-states` / `print-state` / `state <0\|1\|2\|reset>` | `deviceState` | foldable device state (`0` `CLOSED`, `1` `HALF_OPENED`, `2` `OPENED`), folding/unfolding between cover and inner screens |
 | `cmd statusbar expand-notifications` / `expand-settings` / `collapse` | `notifications` / `quickSettings` | opens or closes the phone notification shade or Quick Settings |

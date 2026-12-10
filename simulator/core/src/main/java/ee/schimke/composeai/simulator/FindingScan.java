@@ -142,6 +142,12 @@ final class FindingScan {
     int navigationBar;
     int ime;
 
+    /**
+     * The display cutout's bounding rects the window reaches into, in screen pixels ({@code left,
+     * top, right, bottom} each): empty with no cutout, or a window kept clear of it.
+     */
+    final List<int[]> cutouts = new ArrayList<>();
+
     Screen(int width, int height, float density) {
       this.width = width;
       this.height = height;
@@ -206,6 +212,7 @@ final class FindingScan {
     if (on.test("text.overflow")) textOverflows(all, screen, hits);
     if (on.test("wear.round-clip") && screen.round) roundClip(top, screen, pixels, hits);
     if (on.test("e2e.under-system-bar")) systemBars(all, screen, hits);
+    if (on.test("e2e.under-cutout")) cutouts(all, screen, hits);
     if (on.test("e2e.ime-covers-field")) ime(all, screen, hits);
     if (on.test("adaptive.stretched")) stretched(all, screen, hits);
     if (on.test("a11y.contrast") && pixels != null) contrast(top, screen, pixels, hits);
@@ -587,6 +594,43 @@ final class FindingScan {
               evidence(n)));
     }
   }
+
+  /**
+   * Text or a control the display cutout hides part of: overlapping a cutout's bounding rect by at
+   * least {@link #CUTOUT_OVERLAP_DP} each way, not just touching it. A punch hole over a button's
+   * corner counts; a notch in a status bar the node stays below does not. Landscape cutouts, at the
+   * side of the screen where no bar covers them, are the case the status bar rule cannot see.
+   */
+  private static void cutouts(List<Node> all, Screen s, List<Hit> hits) {
+    if (s.cutouts.isEmpty()) return;
+    int min = Math.max(1, Math.round(CUTOUT_OVERLAP_DP * s.density));
+    for (Node n : all) {
+      boolean content = n.text != null || n.has("clickable");
+      if (!content || !visible(n, s)) continue;
+      for (int[] c : s.cutouts) {
+        int w = Math.min(n.right, c[2]) - Math.max(n.left, c[0]);
+        int h = Math.min(n.bottom, c[3]) - Math.max(n.top, c[1]);
+        if (w < min || h < min) continue;
+        JSONObject evidence = evidence(n);
+        try {
+          evidence.put("cutout", new JSONArray().put(c[0]).put(c[1]).put(c[2]).put(c[3]));
+        } catch (org.json.JSONException e) {
+          // The node's own evidence is enough.
+        }
+        hits.add(
+            new Hit(
+                "e2e.under-cutout",
+                subject(n),
+                name(n) + " is under the display cutout",
+                "medium",
+                evidence));
+        break;
+      }
+    }
+  }
+
+  /** How far, each way, a node must reach into a cutout to be hidden by it. */
+  static final float CUTOUT_OVERLAP_DP = 4f;
 
   /**
    * Whether a bar [barHeight] tall hides a node [height] tall [under] of which is beneath it. More

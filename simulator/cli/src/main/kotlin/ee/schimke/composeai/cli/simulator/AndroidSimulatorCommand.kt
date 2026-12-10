@@ -421,6 +421,9 @@ class AndroidSimulatorCommand(
     args.flagValue("--webview")?.let {
       if (it !in WEBVIEW_MODES) fail("--webview is ${WEBVIEW_MODES.joinToString(", ")}, not $it")
     }
+    args.flagValue("--cutout")?.let {
+      if (it !in CUTOUT_SHAPES) fail("--cutout is ${CUTOUT_SHAPES.joinToString(", ")}, not $it")
+    }
     args.flagValue("--audio")?.let {
       if (it !in AUDIO_MODES) fail("--audio is ${AUDIO_MODES.joinToString(", ")}, not $it")
     }
@@ -1456,6 +1459,8 @@ class AndroidSimulatorCommand(
               .orEmpty() +
             // What the app's WebView is ([webViewProperties]): Chromium's unless --webview none.
             webViewProperties(args.flagValue("--webview")) +
+            // The default display's cutout, as the emulator's cutout overlays shape one.
+            args.flagValue("--cutout")?.let { mapOf(CUTOUT_PROPERTY to it) }.orEmpty() +
             audioProperties(args.flagValue("--audio"), args.flagValue("--audio-record")) +
             mapTilesProperties +
             assetLinksProperties +
@@ -4218,6 +4223,11 @@ class AndroidSimulatorCommand(
                               error event says so and the WebView stays blank); none is
                               Robolectric's WebView, which loads nothing and starts no
                               Chromium, for runs that must not start a browser.
+        --cutout <shape>      The display's cutout, as the emulator's cutout overlays shape
+                              it: none (the default), punch-hole, tall, double, corner or
+                              waterfall. Apps see it in WindowInsets.getDisplayCutout() and
+                              displayCutout() insets; screenshots draw it black. Change it
+                              later with the display command's cutout.
         --audio <mode>        Sound playback for AudioTrack, MediaPlayer and SoundPool:
                               host plays to the host's speakers (the default when a window
                               is open, falling back to real-time pacing when the host has no
@@ -4464,6 +4474,12 @@ internal const val WEBVIEW_PROPERTY = "composeai.simulator.webview"
  */
 internal fun webViewProperties(flag: String?): Map<String, String> =
   flag?.let { mapOf(WEBVIEW_PROPERTY to it) }.orEmpty()
+
+/** The shapes `--cutout` takes (`DisplayCutouts.Shape`). */
+internal val CUTOUT_SHAPES = listOf("none", "punch-hole", "tall", "double", "corner", "waterfall")
+
+/** The simulator's system property for `--cutout` (`DisplayCutouts.PROPERTY`). */
+internal const val CUTOUT_PROPERTY = "composeai.simulator.cutout"
 
 internal const val AUDIO_HOST = "host"
 internal const val AUDIO_MUTE = "mute"

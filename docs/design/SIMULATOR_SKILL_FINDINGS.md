@@ -148,6 +148,7 @@ holds, sampled inside the node's bounds.
 | id | Rule | Skill |
 |---|---|---|
 | `e2e.under-system-bar` | A clickable or text node intersects the status or navigation bar inset (from `SimulatorShadowWindowInsets`) while the app draws edge-to-edge | `edge-to-edge` › Step 3 (apply insets), Checklist (FAB, first and last list item) |
+| `e2e.under-cutout` | A clickable or text node reaches 4dp or more into a display cutout bounding rect (from the window's `WindowInsets.getDisplayCutout()`, `--cutout`), unless the window asks for `LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER` | `edge-to-edge` › display cutouts (`safeDrawing`) |
 | `e2e.ime-covers-field` | After focusing an editable node and showing the IME, the node's bounds intersect the IME | `edge-to-edge` › IME |
 | `e2e.bar-icon-contrast` | Status bar icon tint against the sampled pixels behind it is under 3:1 | `edge-to-edge` › Navigation Bar Contrast & System Bar Icons |
 | `wear.round-clip` | On a round display, a text or clickable node's bounds fall outside the inscribed circle, so its corners are lost | `wear-compose-m3` › `ScreenScaffold`/`TransformingLazyColumn` padding, `minimumVerticalContentPadding` |

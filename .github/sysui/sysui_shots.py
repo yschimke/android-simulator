@@ -130,6 +130,17 @@ def main() -> int:
         shot("sysui-lock-screen", "System UI: the lock screen")
         sim.command("lockScreen", op="unlock")
 
+        # The emulator's cutout overlays: the bar grows to the cutout and its clock moves past it.
+        # Over the home screen, after every other home state: a turn re-flows the home grid, and an
+        # icon keeps the cell it moved to.
+        sim.command("display", cutout="punch-hole")
+        shot("sysui-cutout-punch-hole", "System UI: the status bar around a punch-hole cutout")
+        sim.command("display", cutout="tall")
+        sim.command("rotate", value="landscape")
+        shot("sysui-cutout-tall-landscape", "System UI: a tall cutout, turned to landscape")
+        sim.command("rotate", value="portrait")
+        sim.command("display", cutout="none")
+
         sim.command("startActivity", intent={
             "component": f"{PKG}/.MainActivity",
             "extras": {"heads_up": {"type": "boolean", "value": True}}})

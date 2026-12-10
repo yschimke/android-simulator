@@ -1453,15 +1453,19 @@
         ]
       },
       "display": {
-        "description": "without arguments: size, density, orientation, rotation, font scale, night, locale, fold and qualifiers; with them, as `wm size` / `wm density`",
-        "x-arguments": "`size`? (`\"WxH\"` px or `reset`), `density`? (dpi or `reset`)",
+        "description": "without arguments: size, density, orientation, rotation, font scale, night, locale, fold, cutout and qualifiers; with them, as `wm size` / `wm density`, or the display cutout an emulator cutout overlay gives it",
+        "x-arguments": "`size`? (`\"WxH\"` px or `reset`), `density`? (dpi or `reset`), `cutout`? (`none` | `punch-hole` | `tall` | `double` | `corner` | `waterfall`)",
         "properties": {
           "size": {
             "description": "`\"WxH\"` px or `reset`"
           },
           "density": {
             "description": "dpi or `reset`"
-          }
+          },
+        "cutout": {
+          "description": "the display cutout, as the emulator's cutout overlays shape it",
+          "enum": ["none", "punch-hole", "tall", "double", "corner", "waterfall"]
+        }
         }
       },
       "displays": {

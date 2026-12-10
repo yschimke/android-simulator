@@ -193,6 +193,7 @@ final class FindingWatch {
             screen.statusBar,
             screen.navigationBar,
             screen.ime,
+            cutoutsHash(screen),
             pixels == null ? 0 : pixelHash(shot));
     if (signature == lastSignature) {
       if (shot != null) shot.recycle();
@@ -206,6 +207,12 @@ final class FindingWatch {
     } finally {
       if (shot != null) shot.recycle();
     }
+  }
+
+  private static int cutoutsHash(FindingScan.Screen screen) {
+    int hash = 1;
+    for (int[] c : screen.cutouts) hash = 31 * hash + java.util.Arrays.hashCode(c);
+    return hash;
   }
 
   private Bitmap capture() {
@@ -236,6 +243,56 @@ final class FindingWatch {
     screen.statusBar = insets.getInsets(WindowInsets.Type.statusBars()).top;
     screen.navigationBar = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
     screen.ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
+    cutouts(decor, insets, screen);
+  }
+
+  /**
+   * The cutout's rects, on screen, where the window reaches into them as it would on a device,
+   * which moves a window clear of the rest (the simulator does not move its frame). With edge to
+   * edge enforced (API 35 on, for an app targeting it) every mode is {@code ALWAYS}: all of them.
+   * Otherwise none for {@code LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER}, and for {@code DEFAULT} only
+   * those inside the status or navigation bar, as a side cutout in landscape or a waterfall edge is
+   * kept clear of.
+   */
+  private static void cutouts(View decor, WindowInsets insets, FindingScan.Screen screen) {
+    android.view.DisplayCutout cutout = insets.getDisplayCutout();
+    if (cutout == null) return;
+    boolean barsOnly = false;
+    // Edge to edge enforced, every mode is ALWAYS: the window reaches into all of it.
+    if (decor.getLayoutParams() instanceof android.view.WindowManager.LayoutParams params
+        && !edgeToEdgeEnforced(decor)) {
+      int mode = params.layoutInDisplayCutoutMode;
+      if (mode == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER) {
+        return;
+      }
+      barsOnly =
+          mode == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+    }
+    int height = decor.getHeight();
+    int[] xy = new int[2];
+    decor.getLocationOnScreen(xy);
+    for (android.graphics.Rect r : cutout.getBoundingRects()) {
+      if (r.isEmpty()) continue;
+      if (barsOnly && !inABar(r, height, screen.statusBar, screen.navigationBar)) continue;
+      screen.cutouts.add(
+          new int[] {r.left + xy[0], r.top + xy[1], r.right + xy[0], r.bottom + xy[1]});
+    }
+  }
+
+  /**
+   * Whether [r], in the window's coordinates, lies within the status bar along the top or the
+   * navigation bar along the bottom of a window [height] tall: where a {@code DEFAULT} window is
+   * laid out into a cutout.
+   */
+  static boolean inABar(android.graphics.Rect r, int height, int statusBar, int navigationBar) {
+    if (r.top <= 0 && r.bottom <= statusBar) return true;
+    return navigationBar > 0 && r.bottom >= height && r.top >= height - navigationBar;
+  }
+
+  /** Android 15's edge to edge: API 35 or later, for an app that targets it. */
+  private static boolean edgeToEdgeEnforced(View decor) {
+    return Build.VERSION.SDK_INT >= 35
+        && decor.getContext().getApplicationInfo().targetSdkVersion >= 35;
   }
 
   static FindingScan.Node convert(Hierarchy.Node from) {

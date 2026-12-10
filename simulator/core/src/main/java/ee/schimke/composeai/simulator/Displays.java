@@ -784,6 +784,10 @@ public final class Displays {
       window.recycle();
       drawnAny = true;
     }
+    if (id == Display.DEFAULT_DISPLAY && DisplayCutouts.active()) {
+      // Over every window, as the emulator fills its overlay's cutout black.
+      DisplayCutouts.draw(canvas != null ? canvas : new Canvas(screen), size.x, size.y);
+    }
     return screen;
   }
 
@@ -836,6 +840,10 @@ public final class Displays {
       canvas.restoreToCount(saved);
       SimulatorShadowSurfaceView.drawFrames(
           canvas, root.view, root.location.x, root.location.y, surfaces, true);
+    }
+    // Over every window, as capture draws it: the display's cutout.
+    if (id == Display.DEFAULT_DISPLAY && DisplayCutouts.active()) {
+      DisplayCutouts.draw(canvas, size.x, size.y);
     }
     return size;
   }

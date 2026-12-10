@@ -3,6 +3,7 @@ package ee.schimke.composeai.simulator.testing
 import java.io.File
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -56,6 +57,7 @@ public class CommonChecks(
         "darkTheme" to { configuration("darkTheme", "+night", "+notnight") },
         "fontScale" to ::fontScale,
         "rightToLeft" to { configuration("rightToLeft", "+ldrtl", "+ldltr") },
+        "displayCutout" to ::displayCutout,
         "textOverflow" to ::textOverflow,
         "localization" to ::localization,
         "offline" to ::offline,
@@ -237,6 +239,7 @@ public class CommonChecks(
         "darkTheme",
         "fontScale",
         "rightToLeft",
+        "displayCutout",
         "textOverflow",
         "localization",
         "offline",
@@ -435,6 +438,40 @@ public class CommonChecks(
     sim.waitStill()
     noErrors(mark, "with $on")
     return "drawn with $on"
+  }
+
+  /**
+   * The emulator's `tall` cutout, turned upright and then to landscape, where no status bar covers
+   * it: a screenshot each, and the findings rules the launch turned on (`e2e.under-cutout` among
+   * them) judge both screens. Back to no cutout and the rotation it had after.
+   */
+  private fun displayCutout(): String {
+    val mark = sim.mark()
+    val answer =
+      try {
+        sim.command("display", "cutout" to "tall")
+      } catch (e: Exception) {
+        return "${SKIP}this simulator has no display cutouts: ${e.message}"
+      }
+    if (answer["cutout"] == null) return "${SKIP}this simulator has no display cutouts"
+    val rotation = answer["rotation"]?.jsonPrimitive?.intOrNull ?: 0
+    try {
+      // Upright first, whatever an earlier step or the launch left: the cutout at the top.
+      sim.command("rotate", "value" to "portrait")
+      sim.waitStill()
+      shot("cutout-tall")
+      scanFindings()
+      sim.command("rotate", "value" to "landscape")
+      sim.waitStill()
+      shot("cutout-tall-landscape")
+      scanFindings()
+    } finally {
+      sim.command("rotate", "value" to rotation)
+      sim.command("display", "cutout" to "none")
+      sim.waitStill()
+    }
+    noErrors(mark, "with a display cutout")
+    return "drawn with the tall cutout, upright and in landscape"
   }
 
   private fun fontScale(): String {
