@@ -60,7 +60,8 @@ static GLuint shader(GLenum type, const char* source) {
 
 // Draws into [window] until the surface changes again; returns the change it stopped for.
 static int draw(EGLDisplay display, ANativeWindow* window, int version) {
-  const EGLint attributes[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE,
+  // No EGL_SURFACE_TYPE, as many engines ask: EGL's default is a window.
+  const EGLint attributes[] = {EGL_RENDERABLE_TYPE,
                                EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
                                EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, 16, EGL_NONE};
   EGLConfig config;

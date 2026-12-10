@@ -262,23 +262,32 @@ static EGLSurface appSurface(EGLSurface surface) {
   return found ? (EGLSurface)found : surface;
 }
 
-/* [attributes] without Android's own, and with a window asked for as a pbuffer. */
+/*
+ * [attributes] without Android's own, and with a window asked for as a pbuffer: where they name no
+ * surface type, EGL's default (a window) is asked for as a pbuffer too.
+ */
 static EGLint* hostConfigAttributes(const EGLint* attributes) {
   size_t n = 0;
   while (attributes && attributes[n] != EGL_NONE) n += 2;
-  EGLint* out = calloc(n + 1, sizeof *out);
+  EGLint* out = calloc(n + 3, sizeof *out);
   size_t o = 0;
+  int surfaceType = 0;
   for (size_t i = 0; i < n; i += 2) {
     EGLint name = attributes[i], value = attributes[i + 1];
     if (name == EGL_RECORDABLE_ANDROID || name == EGL_FRAMEBUFFER_TARGET_ANDROID ||
         name == EGL_NATIVE_VISUAL_ID) {
       continue;
     }
-    if (name == EGL_SURFACE_TYPE && (value & EGL_WINDOW_BIT)) {
-      value = (value & ~EGL_WINDOW_BIT) | EGL_PBUFFER_BIT;
+    if (name == EGL_SURFACE_TYPE) {
+      surfaceType = 1;
+      if (value & EGL_WINDOW_BIT) value = (value & ~EGL_WINDOW_BIT) | EGL_PBUFFER_BIT;
     }
     out[o++] = name;
     out[o++] = value;
+  }
+  if (!surfaceType) {
+    out[o++] = EGL_SURFACE_TYPE;
+    out[o++] = EGL_PBUFFER_BIT;
   }
   out[o] = EGL_NONE;
   return out;
