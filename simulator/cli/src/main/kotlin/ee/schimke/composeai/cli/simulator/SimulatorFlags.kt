@@ -132,6 +132,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--profile",
     "--project",
     "--proxy-ca",
+    "--user-ca",
     "--qualifiers",
     "--record",
     "--report-dir",

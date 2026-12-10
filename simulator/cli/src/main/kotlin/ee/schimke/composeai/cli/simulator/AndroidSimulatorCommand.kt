@@ -485,6 +485,11 @@ class AndroidSimulatorCommand(
           "sandbox and --sandbox-network proxy",
       )
     }
+    val userCaFiles = args.flagValuesAll("--user-ca").map { File(it).absoluteFile }
+    userCaFiles.firstOrNull { !it.isFile }?.let { fail("no such --user-ca file: ${it.path}") }
+    val userCaProperties =
+      if (userCaFiles.isEmpty()) emptyMap()
+      else mapOf(USER_CA_PROPERTY to userCaFiles.joinToString(File.pathSeparator) { it.path })
     val httpProxyProperties = runCatching {
       SimulatorJvm.httpProxyProperties(
         args.flagValue("--http-proxy"),
@@ -1491,6 +1496,7 @@ class AndroidSimulatorCommand(
             mapTilesProperties +
             assetLinksProperties +
             httpProxyProperties +
+            userCaProperties +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -4255,6 +4261,8 @@ class AndroidSimulatorCommand(
                               stays direct. The simulated network still applies.
         --proxy-ca <pem>      A CA the app trusts as well as the usual roots: the one your
                               proxy signs its HTTPS answers with (repeatable).
+        --user-ca <pem>       A CA installed as the device's user CA (repeatable): trusted where
+                              the app's network security config names `user` (PEM or DER).
         --pcap <file>         Write a Wireshark capture (pcapng) of the app's TCP connections
                               from launch; a named pipe streams it to a live Wireshark.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
@@ -4583,6 +4591,9 @@ internal val CUTOUT_SHAPES = listOf("none", "punch-hole", "tall", "double", "cor
 
 /** The simulator's system property for `--cutout` (`DisplayCutouts.PROPERTY`). */
 internal const val CUTOUT_PROPERTY = "composeai.simulator.cutout"
+
+/** `--user-ca <file>`: the device's user-installed CAs, path-separated (`NetworkSecurity`). */
+internal const val USER_CA_PROPERTY = "composeai.simulator.userCa"
 
 internal const val AUDIO_HOST = "host"
 internal const val AUDIO_MUTE = "mute"
