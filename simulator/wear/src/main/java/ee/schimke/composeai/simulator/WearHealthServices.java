@@ -1699,6 +1699,9 @@ final class WearHealthServices {
 
     private synchronized void pauseExercise(int pausedState) {
       if (exerciseState != HealthProto.EXERCISE_STATE_ACTIVE) return;
+      // The next fix, during the pause or after it, is where the runner resumes from: ground
+      // covered while paused is not counted.
+      lastFix = null;
       long now = nowEpochMs();
       accumulatedActiveDurationMs = currentActiveDurationMs();
       lastCheckpointEpochMs = now;
@@ -1865,8 +1868,8 @@ final class WearHealthServices {
      * A fix while the exercise is active, as a watch's GPS during a run: it adds the distance from
      * the previous fix and the climb or descent between them, records the fix's speed, pace and
      * elevation (a fix standing still has no {@code PACE}), and sends an update with the new {@code
-     * LOCATION}. The first fix of a session is its starting point. A paused exercise moves its
-     * last fix on without counting the ground, and a jump faster than {@link #MAX_FIX_SPEED_MPS}
+     * LOCATION}. The first fix of a session, or after a pause, is its starting point, so ground
+     * covered while paused is not counted, and a jump faster than {@link #MAX_FIX_SPEED_MPS}
      * (a new place set by hand) is not counted.
      */
     void onLocationFix(android.location.Location fix) {

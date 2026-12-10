@@ -1978,8 +1978,9 @@ and fused providers, Google Play services' fused location, and plugins that obse
 On a watch, Health Services' exercise follows a route as a run does: while the exercise is active,
 each fix is an exercise update with the new `LOCATION`, its `SPEED`, `PACE` and
 `ABSOLUTE_ELEVATION`, and adds the ground from the last fix to `DISTANCE` and the climb or descent
-to `ELEVATION_GAIN` / `ELEVATION_LOSS` (their totals and stats too, so distance goals fire). Paused,
-the runner moves on without the ground counting, and a jump faster than 100 m/s (a new place set by
+to `ELEVATION_GAIN` / `ELEVATION_LOSS` (their totals and stats too, so distance goals fire). Ground
+covered while paused is not counted (the first fix during or after the pause is where it resumes),
+and a jump faster than 100 m/s (a new place set by
 hand) is not counted. `whs` reports the latest fix's values under `location`. Fixes follow the simulator's own clock: while the app runs they
 come a second apart in real time, and `clock advance` steps to each fix's time in turn, so a jump
 of a minute delivers sixty fixes with their own timestamps, the same on every run. A `location`

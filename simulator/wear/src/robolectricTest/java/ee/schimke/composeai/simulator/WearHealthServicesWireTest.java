@@ -377,8 +377,14 @@ public class WearHealthServicesWireTest {
     SimulatorHooks.notifyLocation(fix(37.005, -122.0, 60.0, 3.5f, 50));
     assertEquals(444.0, whs.describe().getJSONObject("exercise").getDouble("distanceMeters"), 3.0);
 
+    // Paused and resumed with no fix between, the ground covered meanwhile does not count either.
+    transactPackageStatus(exercise, WearHealthServices.DESCRIPTOR_EXERCISE, 3, status);
+    transactPackageStatus(exercise, WearHealthServices.DESCRIPTOR_EXERCISE, 4, status);
+    SimulatorHooks.notifyLocation(fix(37.006, -122.0, 60.0, 3.5f, 54));
+    assertEquals(444.0, whs.describe().getJSONObject("exercise").getDouble("distanceMeters"), 3.0);
+
     // Standing still: no pace.
-    SimulatorHooks.notifyLocation(fix(37.005, -122.0, 60.0, 0f, 55));
+    SimulatorHooks.notifyLocation(fix(37.006, -122.0, 60.0, 0f, 55));
     assertTrue(whs.describe().getJSONObject("location").isNull("paceMillisPerKm"));
 
     // A new place set by hand, 100 km away a second later, is a jump, not a run.
