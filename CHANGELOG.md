@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.42.0](https://github.com/yschimke/android-simulator/compare/v0.41.0...v0.42.0) (2026-12-10)
+
+
+### Features
+
+* **scenario:** golden screenshot assertions with frame.matchesGolden ([#483](https://github.com/yschimke/android-simulator/issues/483)) ([1d7430e](https://github.com/yschimke/android-simulator/commit/1d7430eb54a3705a8d28683bc837af387bde9825))
+* **simulator:** a location route drives a Health Services exercise's distance, speed and climb ([#489](https://github.com/yschimke/android-simulator/issues/489)) ([f09671d](https://github.com/yschimke/android-simulator/commit/f09671d308eb96d9ab3688a0feed2b3c4e2ffde1))
+* **simulator:** apply the app's network security config to its cleartext traffic ([#493](https://github.com/yschimke/android-simulator/issues/493)) ([e84daa9](https://github.com/yschimke/android-simulator/commit/e84daa94a9ca076dcee41fe70a79596ce56ddb26))
+* **simulator:** debugger attach, database inspector and named snapshots ([#486](https://github.com/yschimke/android-simulator/issues/486)) ([c3737b0](https://github.com/yschimke/android-simulator/commit/c3737b0293bd0ff3b4b4fb37e876970fa26e6443))
+* **simulator:** display cutouts from the emulator overlays, with an under-cutout finding ([#487](https://github.com/yschimke/android-simulator/issues/487)) ([1423151](https://github.com/yschimke/android-simulator/commit/14231513b55c5a094b97bfd48f218ce9616378ba))
+* **simulator:** don't keep activities, show taps and pointer location ([#485](https://github.com/yschimke/android-simulator/issues/485)) ([e0d77cf](https://github.com/yschimke/android-simulator/commit/e0d77cf4be530df78b0f840f712c819a662c9a31))
+* **simulator:** draw native OpenGL ES on the bionic route, toward Unity on Linux ([#477](https://github.com/yschimke/android-simulator/issues/477)) ([01d7eff](https://github.com/yschimke/android-simulator/commit/01d7effef20471d209427512a2df4d7899514ef9))
+* **simulator:** play location routes from GPX, KML, GeoJSON and presets ([#484](https://github.com/yschimke/android-simulator/issues/484)) ([c2babf8](https://github.com/yschimke/android-simulator/commit/c2babf8f0da65b8194a77363647025c74cd3ff86))
+* **simulator:** run Flutter debug APKs on Flutter's Linux embedder engine ([#478](https://github.com/yschimke/android-simulator/issues/478)) ([9bb1643](https://github.com/yschimke/android-simulator/commit/9bb164347730bc44d5665aefd2e87961baf4dc79))
+* **simulator:** screenrecord, as adb shell screenrecord records the screen ([#490](https://github.com/yschimke/android-simulator/issues/490)) ([94c1a4b](https://github.com/yschimke/android-simulator/commit/94c1a4b5f1f22e51d6b7a859d70733f620c4cde3))
+* **simulator:** screenshot vision filters for colour-vision deficiencies and blur ([#492](https://github.com/yschimke/android-simulator/issues/492)) ([39a02f9](https://github.com/yschimke/android-simulator/commit/39a02f972a96e77911936799591cd957d57c7cf0))
+
+
+### Bug Fixes
+
+* **simulator:** Flutter shim UTF-8 strings and stale extracted assets ([#482](https://github.com/yschimke/android-simulator/issues/482)) ([3c8fb82](https://github.com/yschimke/android-simulator/commit/3c8fb821960fa841eb46ebe08e0e997028953064))
+* **simulator:** judge a dialog by the cutout it reaches, not its activity's ([#495](https://github.com/yschimke/android-simulator/issues/495)) ([ef5afc3](https://github.com/yschimke/android-simulator/commit/ef5afc3335648729488a481de5253d5347e5542b))
+* **simulator:** keep the launcher's home grid clear of a display cutout ([#488](https://github.com/yschimke/android-simulator/issues/488)) ([8ac6219](https://github.com/yschimke/android-simulator/commit/8ac621919ede586c50fde7bfe14be1ac0ce8238b))
+* **web-preview:** stop the 3D turntable showing as changed on every PR ([#476](https://github.com/yschimke/android-simulator/issues/476)) ([52fbda0](https://github.com/yschimke/android-simulator/commit/52fbda02fffcde1cf7b8cc14c0f781a65f3cd799))
+
 ## [0.41.0](https://github.com/yschimke/android-simulator/compare/v0.40.0...v0.41.0) (2026-12-10)
 
 
