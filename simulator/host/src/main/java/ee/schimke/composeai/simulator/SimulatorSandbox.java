@@ -396,6 +396,16 @@ public final class SimulatorSandbox {
             String.class,
             SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowViewRootImpl"),
         ClassParameter.from(boolean.class, false));
+    // A Choreographer on a thread of the app's own (a game engine's) gets frames of its own.
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.view.DisplayEventReceiver"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName()
+                + ".shadows.SimulatorShadowDisplayEventReceiver"),
+        ClassParameter.from(boolean.class, false));
     // A render-thread animation (a ripple) runs to its end: the windows draw while one runs.
     ReflectionHelpers.callInstanceMethod(
         shadows,

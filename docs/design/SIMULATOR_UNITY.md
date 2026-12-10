@@ -72,25 +72,37 @@ the looper. CI runs the check.
 - **Host:** Linux x86_64 with Mesa's EGL and OpenGL ES (`libegl1 libegl-mesa0 libgles2` on
   Ubuntu).
 
-## Untested with a real Unity APK
+## A real Unity APK: Alto's Odyssey
 
-These are the risks a real player may meet that `samples/native-gl` does not exercise:
+A store game that ships x86-64, Alto's Odyssey (Unity 2021.3, IL2CPP, `UnityPlayerActivity`,
+with Wwise audio), now starts in the simulator. It runs its C# scripts (GDPR, purchases and Play
+Games sign-in, all of which fail offline) and draws animated frames, though the screen it reaches
+is still dark, waiting at its GDPR consent prompt. Getting there took these fixes, each a gap a
+real player meets that `samples/native-gl` did not:
 
-- **Imports the stand-ins lack.** The bionic route logs, at launch, the C library imports that
-  neither glibc nor the stand-in `libc.so` defines. The platform libraries (`libandroid`,
-  `liblog`) now cover the window, looper, sensor, choreographer, configuration and asset APIs. A
-  call to anything else fails.
-- **IL2CPP's garbage collector** (Boehm). It stops threads with signals and scans the process's
-  data segments, the JVM's included.
-- **Unity's Java side under Robolectric**, which no app here has exercised: `UnityPlayer`,
-  `UnityPlayerForActivityOrService`, GameActivity's `InputEnabledSurfaceView` and GameTextInput.
-- **Frame pacing.** `AChoreographer_getInstance` gives none, so Swappy uses Java's
-  `Choreographer`.
-- **Speed.** llvmpipe on a CPU, and every frame read back.
+- **More of bionic's ABI in the stand-in `libc.so`.** bionic's `sem_t` is 16 bytes, glibc's 32,
+  so semaphores are the stand-in's own, on a futex. `sigsetjmp` is a function in bionic and a
+  macro in glibc. `__cxa_guard_*` (which bionic's `libstdc++.so` exports, so it joins the libraries
+  whose imports are versioned onto the stand-in), `__pthread_cleanup_push`/`pop`, `__umask_chk`,
+  `__system_property_read`/`set`, and in `liblog`, `__android_log_buf_write`.
+- **A real `AChoreographer`.** Android Frame Pacing (Swappy, in Unity's player) waits, as it
+  starts, for its looper thread to have one: per thread, a `timerfd` on the thread's `ALooper`
+  firing frame callbacks on a 60 Hz grid.
+- **A native thread's `FindClass`.** Wwise looks up `android.content.Context` on a thread it
+  attached itself. HotSpot answers that from the system class path, whose classes are not the
+  sandbox's, and the call that follows crashed the JVM ("wrong object class"). The bionic
+  `libandroid.so` swaps the JNI `FindClass` (JVMTI's `SetJNIFunctionTable`) for one that, on a
+  thread with no Java frames, asks the sandbox's loader first.
+- **A `Choreographer` off the main thread.** Unity paces its main loop by Java's `Choreographer` on
+  a thread of its own ("UnityChoreographer"). Robolectric's display-event receivers share one
+  "next vsync", which the main thread's always took, so that one never had a frame and the player
+  waited forever after its first frames. `SimulatorShadowDisplayEventReceiver` gives a receiver on
+  any other looper vsyncs of its own, on its looper at the simulator's frame delay.
 
-A real Unity APK with x86_64 libraries is the next step: [`samples/unity`](#samplesunity-a-real-unity-player)
-builds one. An open-source game built for x86-64 would also make a scenario for `samples/scenarios/`
-and the nightly App Integration workflow.
+Still untested: GameActivity's `InputEnabledSurfaceView` and GameTextInput (Alto's uses
+`UnityPlayerActivity`), and speed (llvmpipe on a CPU, every frame read back). The
+[Unity Sample](../../.github/workflows/unity-sample.yml) workflow's `apkpure-packages` input fetches
+store games' x86-64 builds on the runner to try others.
 
 ## `samples/unity`: a real Unity player
 

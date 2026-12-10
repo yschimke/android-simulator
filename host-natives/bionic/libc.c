@@ -15,7 +15,8 @@
  * - __sF: bionic's stdin/stdout/stderr before API 23 (`stderr` is `&__sF[2]`), so every stdio
  *   function taking a FILE* maps those three to glibc's streams;
  * - strerror_r: bionic's is the POSIX one; glibc's of that name is the GNU one;
- * - struct addrinfo: bionic's has ai_canonname before ai_addr, glibc's after.
+ * - struct addrinfo: bionic's has ai_canonname before ai_addr, glibc's after;
+ * - sem_t: 16 bytes in bionic (a count, then reserved), 32 in glibc (sem_init would overrun it).
  *
  * Calls to glibc's own go through `host`, looked up in libc.so.6 itself: a call by name here
  * would reach this library's definition.
@@ -33,6 +34,11 @@
 #include <string.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <linux/futex.h>
+#include <limits.h>
+#include <time.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -245,6 +251,91 @@ void* bionic___system_property_find(const char* name) {
   return NULL;
 }
 
+int bionic___system_property_read(const void* pi, char* name, char* value)
+    EXPORT(__system_property_read);
+int bionic___system_property_read(const void* pi, char* name, char* value) {
+  (void)pi;
+  if (name) name[0] = 0;
+  if (value) value[0] = 0;
+  return 0;
+}
+
+/* An app may not set properties (Unity tries): refused, as the property service refuses it. */
+int bionic___system_property_set(const char* name, const char* value) EXPORT(__system_property_set);
+int bionic___system_property_set(const char* name, const char* value) {
+  (void)name;
+  (void)value;
+  return -1;
+}
+
+mode_t bionic___umask_chk(mode_t mode) EXPORT(__umask_chk);
+mode_t bionic___umask_chk(mode_t mode) { return umask(mode); }
+
+/*
+ * pthread_cleanup_push/pop, which bionic's <pthread.h> makes calls (glibc's are macros over a
+ * different structure). Android has no pthread cancellation, so a handler runs only when pop asks.
+ */
+struct bionic_cleanup {
+  struct bionic_cleanup* prev;
+  void (*routine)(void*);
+  void* arg;
+};
+static __thread struct bionic_cleanup* cleanups;
+
+void bionic___pthread_cleanup_push(struct bionic_cleanup* c, void (*routine)(void*), void* arg)
+    EXPORT(__pthread_cleanup_push);
+void bionic___pthread_cleanup_push(struct bionic_cleanup* c, void (*routine)(void*), void* arg) {
+  c->routine = routine;
+  c->arg = arg;
+  c->prev = cleanups;
+  cleanups = c;
+}
+
+void bionic___pthread_cleanup_pop(struct bionic_cleanup* c, int execute) EXPORT(__pthread_cleanup_pop);
+void bionic___pthread_cleanup_pop(struct bionic_cleanup* c, int execute) {
+  cleanups = c->prev;
+  if (execute) c->routine(c->arg);
+}
+
+/*
+ * C++ static initialization guards, which bionic's libc has (at LIBC_O) and glibc leaves to the C++
+ * runtime, which this process may not have loaded. Byte 0 is the compiler's "done" flag, byte 1
+ * "under way"; one lock and condition serve every guard, as in libstdc++.
+ */
+static pthread_mutex_t guard_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t guard_done = PTHREAD_COND_INITIALIZER;
+
+int bionic___cxa_guard_acquire(uint64_t* guard) EXPORT(__cxa_guard_acquire);
+int bionic___cxa_guard_acquire(uint64_t* guard) {
+  volatile uint8_t* g = (volatile uint8_t*)guard;
+  if (__atomic_load_n(&g[0], __ATOMIC_ACQUIRE)) return 0;
+  pthread_mutex_lock(&guard_lock);
+  while (g[1]) pthread_cond_wait(&guard_done, &guard_lock);
+  int run = !g[0];
+  if (run) g[1] = 1;
+  pthread_mutex_unlock(&guard_lock);
+  return run;
+}
+
+void bionic___cxa_guard_release(uint64_t* guard) EXPORT(__cxa_guard_release);
+void bionic___cxa_guard_release(uint64_t* guard) {
+  volatile uint8_t* g = (volatile uint8_t*)guard;
+  pthread_mutex_lock(&guard_lock);
+  g[1] = 0;
+  __atomic_store_n(&g[0], 1, __ATOMIC_RELEASE);
+  pthread_cond_broadcast(&guard_done);
+  pthread_mutex_unlock(&guard_lock);
+}
+
+void bionic___cxa_guard_abort(uint64_t* guard) EXPORT(__cxa_guard_abort);
+void bionic___cxa_guard_abort(uint64_t* guard) {
+  volatile uint8_t* g = (volatile uint8_t*)guard;
+  pthread_mutex_lock(&guard_lock);
+  g[1] = 0;
+  pthread_cond_broadcast(&guard_done);
+  pthread_mutex_unlock(&guard_lock);
+}
+
 /*
  * glibc binds an import with no version to a symbol's oldest one, and for these that is an older
  * implementation than the one a glibc program gets: pthread_cond_* at GLIBC_2.2.5 are the
@@ -439,6 +530,127 @@ __asm__(
     "setjmp:\n"
     "  jmp _setjmp@PLT\n"
     ".size setjmp, .-setjmp\n");
+
+/*
+ * Semaphores on bionic's 16-byte sem_t: its first word is the count, waited on as a futex. Android
+ * has no named semaphores (sem_open fails with ENOSYS there too). A wait that a signal interrupts
+ * goes back to waiting, as bionic's does for apps targeting API levels before 24 (Il2CPP's garbage
+ * collector signals threads to stop them).
+ */
+typedef struct {
+  unsigned int count;
+  int reserved[3];
+} bionic_sem;
+
+static long sem_futex(unsigned int* word, int op, unsigned int value, const struct timespec* timeout,
+                      unsigned int mask) {
+  return syscall(SYS_futex, word, op, value, timeout, NULL, mask);
+}
+
+int bionic_sem_init(bionic_sem* sem, int pshared, unsigned int value) EXPORT(sem_init);
+int bionic_sem_init(bionic_sem* sem, int pshared, unsigned int value) {
+  (void)pshared;
+  if (value > INT_MAX) {
+    errno = EINVAL;
+    return -1;
+  }
+  __atomic_store_n(&sem->count, value, __ATOMIC_RELEASE);
+  return 0;
+}
+
+int bionic_sem_destroy(bionic_sem* sem) EXPORT(sem_destroy);
+int bionic_sem_destroy(bionic_sem* sem) {
+  (void)sem;
+  return 0;
+}
+
+int bionic_sem_post(bionic_sem* sem) EXPORT(sem_post);
+int bionic_sem_post(bionic_sem* sem) {
+  __atomic_add_fetch(&sem->count, 1, __ATOMIC_RELEASE);
+  sem_futex(&sem->count, FUTEX_WAKE, 1, NULL, 0);
+  return 0;
+}
+
+int bionic_sem_trywait(bionic_sem* sem) EXPORT(sem_trywait);
+int bionic_sem_trywait(bionic_sem* sem) {
+  unsigned int count = __atomic_load_n(&sem->count, __ATOMIC_ACQUIRE);
+  while (count > 0) {
+    if (__atomic_compare_exchange_n(&sem->count, &count, count - 1, 1, __ATOMIC_ACQUIRE,
+                                    __ATOMIC_RELAXED))
+      return 0;
+  }
+  errno = EAGAIN;
+  return -1;
+}
+
+/* Until the count can be taken, or `deadline` (CLOCK_REALTIME, absolute) passes. */
+static int sem_take(bionic_sem* sem, const struct timespec* deadline) {
+  for (;;) {
+    if (bionic_sem_trywait(sem) == 0) return 0;
+    long r = deadline ? sem_futex(&sem->count, FUTEX_WAIT_BITSET | FUTEX_CLOCK_REALTIME, 0,
+                                  deadline, FUTEX_BITSET_MATCH_ANY)
+                      : sem_futex(&sem->count, FUTEX_WAIT, 0, NULL, 0);
+    if (r == -1 && errno == ETIMEDOUT) return -1;
+    if (r == -1 && errno == EINVAL && deadline) return -1;
+  }
+}
+
+int bionic_sem_wait(bionic_sem* sem) EXPORT(sem_wait);
+int bionic_sem_wait(bionic_sem* sem) { return sem_take(sem, NULL); }
+
+int bionic_sem_timedwait(bionic_sem* sem, const struct timespec* deadline) EXPORT(sem_timedwait);
+int bionic_sem_timedwait(bionic_sem* sem, const struct timespec* deadline) {
+  if (deadline->tv_nsec < 0 || deadline->tv_nsec >= 1000000000) {
+    errno = EINVAL;
+    return -1;
+  }
+  return sem_take(sem, deadline);
+}
+
+int bionic_sem_getvalue(bionic_sem* sem, int* value) EXPORT(sem_getvalue);
+int bionic_sem_getvalue(bionic_sem* sem, int* value) {
+  *value = (int)__atomic_load_n(&sem->count, __ATOMIC_ACQUIRE);
+  return 0;
+}
+
+void* bionic_sem_open(const char* name, int flags, ...) EXPORT(sem_open);
+void* bionic_sem_open(const char* name, int flags, ...) {
+  (void)name;
+  (void)flags;
+  errno = ENOSYS;
+  return NULL;
+}
+
+/*
+ * sigsetjmp/siglongjmp, functions in bionic (glibc's sigsetjmp is a macro over __sigsetjmp). The
+ * registers go where _setjmp puts them, as for setjmp; a saved mask goes in the two words of
+ * bionic's jmp_buf that glibc's leaves alone, [9] the mask (bionic's sigset_t is 8 bytes, so the
+ * kernel's size is used, not glibc's 128) and [10] whether there is one. Il2CPP's garbage collector
+ * jumps out of a SIGSEGV handler this way, and the mask must lose SIGSEGV again when it does.
+ */
+void bionic_save_signal_mask(long* env) EXPORT(android_simulator_save_signal_mask);
+void bionic_save_signal_mask(long* env) {
+  env[10] = syscall(SYS_rt_sigprocmask, SIG_BLOCK, NULL, &env[9], 8) == 0;
+}
+__asm__(
+    ".globl sigsetjmp\n"
+    ".type sigsetjmp, @function\n"
+    "sigsetjmp:\n"
+    "  movq $0, 80(%rdi)\n"
+    "  testl %esi, %esi\n"
+    "  jz 1f\n"
+    "  pushq %rdi\n"
+    "  call android_simulator_save_signal_mask@PLT\n"
+    "  popq %rdi\n"
+    "1:\n"
+    "  jmp _setjmp@PLT\n"
+    ".size sigsetjmp, .-sigsetjmp\n");
+
+void bionic_siglongjmp(long* env, int value) EXPORT(siglongjmp);
+void bionic_siglongjmp(long* env, int value) {
+  if (env[10]) syscall(SYS_rt_sigprocmask, SIG_SETMASK, &env[9], NULL, 8);
+  longjmp((struct __jmp_buf_tag*)env, value);
+}
 
 /*
  * getaddrinfo(3): bionic's struct addrinfo has ai_canonname before ai_addr; glibc's has them the

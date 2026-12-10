@@ -10,8 +10,9 @@
  *   looper's descriptors, and when one is ready posts its callbacks to the main Looper
  *   (ee.schimke.composeai.simulator.gl.NativeLoopers), where they run before it waits again.
  * - ASensorManager has no sensors: their list is empty, and a queue made for none never fires.
- * - AChoreographer has no instance, so a frame pacer (Android Frame Pacing, Unity's) uses Java's
- *   Choreographer, which runs on the simulator's clock.
+ * - AChoreographer is real: a thread's is a timerfd on its ALooper, firing on a 60 Hz grid of
+ *   CLOCK_MONOTONIC, whose frame callbacks get that vsync's time. Android Frame Pacing (Swappy,
+ *   in Unity's player) waits, as it starts, for its looper thread to have an instance.
  * - AConfiguration answers a phone's defaults (portrait, normal size, API 36), for code that asks before the Java side has told it otherwise.
  */
 #define _GNU_SOURCE
@@ -26,6 +27,7 @@
 #include <time.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/timerfd.h>
 #include <unistd.h>
 
 #define EXPORT __attribute__((visibility("default")))
@@ -464,6 +466,44 @@ EXPORT ASensorRef ASensorManager_getDefaultSensorEx(ASensorManager* manager, int
   (void)wakeUp;
   return NULL;
 }
+/* There are no sensors, so these are only ever asked of NULL; they answer as for an unknown one. */
+EXPORT const char* ASensor_getName(ASensorRef sensor) {
+  (void)sensor;
+  return "";
+}
+EXPORT const char* ASensor_getVendor(ASensorRef sensor) {
+  (void)sensor;
+  return "";
+}
+EXPORT int ASensor_getType(ASensorRef sensor) {
+  (void)sensor;
+  return 0;
+}
+EXPORT float ASensor_getResolution(ASensorRef sensor) {
+  (void)sensor;
+  return 0;
+}
+EXPORT int ASensor_getMinDelay(ASensorRef sensor) {
+  (void)sensor;
+  return 0;
+}
+EXPORT const char* ASensor_getStringType(ASensorRef sensor) {
+  (void)sensor;
+  return "";
+}
+EXPORT int ASensor_getReportingMode(ASensorRef sensor) {
+  (void)sensor;
+  return 0;
+}
+EXPORT int ASensor_isWakeUpSensor(ASensorRef sensor) {
+  (void)sensor;
+  return 0;
+}
+EXPORT int ASensor_getHandle(ASensorRef sensor) {
+  (void)sensor;
+  return 0;
+}
+
 EXPORT ASensorEventQueue* ASensorManager_createEventQueue(ASensorManager* manager, ALooper* looper,
                                                           int ident, ALooper_callbackFunc callback,
                                                           void* data) {
@@ -512,34 +552,151 @@ EXPORT ssize_t ASensorEventQueue_getEvents(ASensorEventQueue* queue, void* event
   return 0;
 }
 
-/* ---- AChoreographer: none; a frame pacer falls back to Java's Choreographer ---- */
+/* ---- AChoreographer: frame callbacks at 60 Hz on the thread's looper ---- */
 
-typedef struct AChoreographer AChoreographer;
-EXPORT AChoreographer* AChoreographer_getInstance(void) { return NULL; }
-EXPORT void AChoreographer_postFrameCallback(AChoreographer* c, void* callback, void* data) {
-  (void)c;
-  (void)callback;
-  (void)data;
+#define VSYNC_NANOS 16666667LL
+
+typedef void (*FrameCallback)(long frameTimeNanos, void* data);
+typedef void (*FrameCallback64)(int64_t frameTimeNanos, void* data);
+
+typedef struct FramePost {
+  struct FramePost* next;
+  int64_t due; /* CLOCK_MONOTONIC */
+  FrameCallback callback;
+  FrameCallback64 callback64;
+  void* data;
+} FramePost;
+
+typedef struct AChoreographer {
+  ALooper* looper;
+  int timer;
+  pthread_mutex_t lock;
+  FramePost* posts;
+} AChoreographer;
+
+static __thread AChoreographer* threadChoreographer;
+
+static int64_t monotonicNanos(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (int64_t)now.tv_sec * 1000000000LL + now.tv_nsec;
 }
-EXPORT void AChoreographer_postFrameCallbackDelayed(AChoreographer* c, void* callback, void* data,
-                                                    long delayMillis) {
-  (void)c;
-  (void)callback;
-  (void)data;
-  (void)delayMillis;
+
+/* The first vsync at or after `at`. */
+static int64_t vsyncAfter(int64_t at) { return (at + VSYNC_NANOS - 1) / VSYNC_NANOS * VSYNC_NANOS; }
+
+/* Arms the timer for the earliest post; with the lock held. */
+static void armChoreographer(AChoreographer* c) {
+  int64_t due = INT64_MAX;
+  for (FramePost* p = c->posts; p; p = p->next)
+    if (p->due < due) due = p->due;
+  struct itimerspec when = {0};
+  if (due != INT64_MAX) {
+    when.it_value.tv_sec = due / 1000000000LL;
+    when.it_value.tv_nsec = due % 1000000000LL;
+  }
+  timerfd_settime(c->timer, TFD_TIMER_ABSTIME, &when, NULL);
 }
-EXPORT void AChoreographer_postFrameCallback64(AChoreographer* c, void* callback, void* data) {
-  (void)c;
-  (void)callback;
-  (void)data;
+
+/* The looper's callback: runs every post that is due, at its vsync's time. */
+static int choreographerFired(int fd, int events, void* data) {
+  (void)events;
+  AChoreographer* c = data;
+  uint64_t expirations;
+  while (read(fd, &expirations, sizeof expirations) > 0) {
+  }
+  int64_t now = monotonicNanos();
+  int64_t frameTime = now / VSYNC_NANOS * VSYNC_NANOS;
+  FramePost* due = NULL;
+  pthread_mutex_lock(&c->lock);
+  for (FramePost** p = &c->posts; *p;) {
+    if ((*p)->due <= now) {
+      FramePost* post = *p;
+      *p = post->next;
+      post->next = due;
+      due = post;
+    } else {
+      p = &(*p)->next;
+    }
+  }
+  armChoreographer(c);
+  pthread_mutex_unlock(&c->lock);
+  /* In the order posted (the list above is reversed). */
+  FramePost* ordered = NULL;
+  while (due) {
+    FramePost* next = due->next;
+    due->next = ordered;
+    ordered = due;
+    due = next;
+  }
+  while (ordered) {
+    FramePost* post = ordered;
+    ordered = post->next;
+    if (post->callback64) post->callback64(frameTime, post->data);
+    else post->callback((long)frameTime, post->data);
+    free(post);
+  }
+  return 1;
 }
-EXPORT void AChoreographer_postFrameCallbackDelayed64(AChoreographer* c, void* callback, void* data,
-                                                      uint32_t delayMillis) {
-  (void)c;
-  (void)callback;
-  (void)data;
-  (void)delayMillis;
+
+/* This thread's, made on its looper (as on a device, none for a thread with no looper). */
+EXPORT AChoreographer* AChoreographer_getInstance(void) {
+  if (threadChoreographer) return threadChoreographer;
+  ALooper* looper = ALooper_forThread();
+  if (!looper) return NULL;
+  AChoreographer* c = calloc(1, sizeof *c);
+  if (!c) return NULL;
+  c->timer = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+  if (c->timer < 0) {
+    free(c);
+    return NULL;
+  }
+  pthread_mutex_init(&c->lock, NULL);
+  c->looper = looper;
+  if (ALooper_addFd(looper, c->timer, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT,
+                    choreographerFired, c) != 1) {
+    close(c->timer);
+    free(c);
+    return NULL;
+  }
+  threadChoreographer = c;
+  return c;
 }
+
+static void postFrame(AChoreographer* c, FrameCallback callback, FrameCallback64 callback64,
+                      void* data, int64_t delayMillis) {
+  if (!c || (!callback && !callback64)) return;
+  FramePost* post = calloc(1, sizeof *post);
+  if (!post) return;
+  post->callback = callback;
+  post->callback64 = callback64;
+  post->data = data;
+  /* The next vsync after the delay, never the one that is now (it has been drawn). */
+  post->due = vsyncAfter(monotonicNanos() + delayMillis * 1000000LL + 1);
+  pthread_mutex_lock(&c->lock);
+  post->next = c->posts;
+  c->posts = post;
+  armChoreographer(c);
+  pthread_mutex_unlock(&c->lock);
+}
+
+EXPORT void AChoreographer_postFrameCallback(AChoreographer* c, FrameCallback callback,
+                                             void* data) {
+  postFrame(c, callback, NULL, data, 0);
+}
+EXPORT void AChoreographer_postFrameCallbackDelayed(AChoreographer* c, FrameCallback callback,
+                                                    void* data, long delayMillis) {
+  postFrame(c, callback, NULL, data, delayMillis);
+}
+EXPORT void AChoreographer_postFrameCallback64(AChoreographer* c, FrameCallback64 callback,
+                                               void* data) {
+  postFrame(c, NULL, callback, data, 0);
+}
+EXPORT void AChoreographer_postFrameCallbackDelayed64(AChoreographer* c, FrameCallback64 callback,
+                                                      void* data, uint32_t delayMillis) {
+  postFrame(c, NULL, callback, data, delayMillis);
+}
+/* The rate never changes, so a refresh-rate callback is never called. */
 EXPORT void AChoreographer_registerRefreshRateCallback(AChoreographer* c, void* callback,
                                                        void* data) {
   (void)c;

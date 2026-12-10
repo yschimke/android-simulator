@@ -14,6 +14,14 @@
  * The Java classes are found through the simulator's sandbox class loader, which JNI_OnLoad finds
  * (the one that loads this library: SoLoaderHost's) when the simulator loads it: a native thread's FindClass would
  * search the system loader instead. libEGL.so (egl.c) finds HostGl the same way, here.
+ *
+ * An APK's own native code does the same: an engine's thread (Wwise's, in a Unity game) attaches
+ * and calls FindClass("android/content/Context"), which on a device the boot class path answers.
+ * HotSpot answers it from the system class path, which may hold a Context of its own that the app's
+ * objects are not instances of. So the JNIEnv's FindClass is swapped, once (JVMTI's
+ * SetJNIFunctionTable, which needs no capability), for one that on a thread with no Java frames,
+ * an attached native thread, asks the sandbox's loader first, and elsewhere falls back to it when
+ * the JVM's own lookup (the calling class's loader) finds nothing.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -106,6 +114,98 @@ static jclass classThrough(JNIEnv* env, jobject loader, const char* name) {
   return cleared(env) ? found : NULL;
 }
 
+/* JVMTI's function table, by slot (jvmti.h, which the build does not otherwise need): 1-based
+ * slot n is entry n - 1. */
+#define JVMTI_VERSION_1_2 0x30010200
+#define JVMTI_GET_FRAME_COUNT 15
+#define JVMTI_DEALLOCATE 46
+#define JVMTI_SET_JNI_FUNCTION_TABLE 119
+#define JVMTI_GET_JNI_FUNCTION_TABLE 120
+typedef void* const* JvmtiEnv;
+
+static JvmtiEnv* jvmtiEnv;
+static jclass (*jvmFindClass)(JNIEnv* env, const char* name);
+static jclass classClassRef;
+static jmethodID forNameMethod;
+
+/* The class [name] (slashed) through the sandbox's loader, initialized as FindClass's are, or
+ * NULL with no exception. */
+static jclass sandboxClass(JNIEnv* env, const char* name) {
+  size_t length = strlen(name);
+  char* dotted = malloc(length + 1);
+  if (dotted == NULL) return NULL;
+  for (size_t i = 0; i <= length; i++) dotted[i] = name[i] == '/' ? '.' : name[i];
+  jstring string = (*env)->NewStringUTF(env, dotted);
+  free(dotted);
+  jclass found = NULL;
+  if (string != NULL)
+    found = (jclass)(*env)->CallStaticObjectMethod(env, classClassRef, forNameMethod, string,
+                                                   JNI_TRUE, sandboxLoader);
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    found = NULL;
+  }
+  if (string != NULL) (*env)->DeleteLocalRef(env, string);
+  return found;
+}
+
+/* Whether this thread has no Java frames: an attached native thread's FindClass, which HotSpot
+ * answers from the system class path. */
+static int nativeOnly(void) {
+  typedef int (*GetFrameCount)(JvmtiEnv*, jobject, jint*);
+  jint frames = -1;
+  if (((GetFrameCount)(*jvmtiEnv)[JVMTI_GET_FRAME_COUNT])(jvmtiEnv, NULL, &frames) != 0) return 0;
+  return frames == 0;
+}
+
+static jclass findClassOrSandbox(JNIEnv* env, const char* name) {
+  if (sandboxLoader == NULL || name == NULL || (*env)->ExceptionCheck(env))
+    return jvmFindClass(env, name);
+  if (nativeOnly()) {
+    jclass found = sandboxClass(env, name);
+    if (found != NULL) return found;
+    return jvmFindClass(env, name);
+  }
+  jclass found = jvmFindClass(env, name);
+  if (found != NULL) return found;
+  jthrowable thrown = (*env)->ExceptionOccurred(env);
+  (*env)->ExceptionClear(env);
+  found = sandboxClass(env, name);
+  if (found == NULL && thrown != NULL) (*env)->Throw(env, thrown);
+  if (thrown != NULL) (*env)->DeleteLocalRef(env, thrown);
+  return found;
+}
+
+static void installFindClass(JavaVM* vm, JNIEnv* env) {
+  JvmtiEnv* jvmti = NULL;
+  if (jvmFindClass != NULL) return;
+  if ((*vm)->GetEnv(vm, (void**)&jvmti, JVMTI_VERSION_1_2) != JNI_OK || jvmti == NULL) return;
+  jvmtiEnv = jvmti;
+  jclass classClass = (*env)->FindClass(env, "java/lang/Class");
+  if (classClass == NULL) {
+    (*env)->ExceptionClear(env);
+    return;
+  }
+  classClassRef = (*env)->NewGlobalRef(env, classClass);
+  (*env)->DeleteLocalRef(env, classClass);
+  forNameMethod = (*env)->GetStaticMethodID(
+      env, classClassRef, "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;");
+  if (forNameMethod == NULL) {
+    (*env)->ExceptionClear(env);
+    return;
+  }
+  typedef int (*GetTable)(JvmtiEnv*, struct JNINativeInterface**);
+  typedef int (*SetTable)(JvmtiEnv*, const struct JNINativeInterface*);
+  typedef int (*Deallocate)(JvmtiEnv*, unsigned char*);
+  struct JNINativeInterface* table = NULL;
+  if (((GetTable)(*jvmti)[JVMTI_GET_JNI_FUNCTION_TABLE])(jvmti, &table) != 0 || table == NULL)
+    return;
+  jvmFindClass = table->FindClass;
+  table->FindClass = findClassOrSandbox;
+  if (((SetTable)(*jvmti)[JVMTI_SET_JNI_FUNCTION_TABLE])(jvmti, table) != 0) jvmFindClass = NULL;
+  ((Deallocate)(*jvmti)[JVMTI_DEALLOCATE])(jvmti, (unsigned char*)table);
+}
+
 /* Called as the simulator loads this library, on a thread whose FindClass sees its sandbox. */
 EXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {
   (void)reserved;
@@ -123,6 +223,7 @@ EXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {
   if (loader != NULL) {
     sandboxLoader = (*env)->NewGlobalRef(env, loader);
     (*env)->DeleteLocalRef(env, loader);
+    installFindClass(vm, env);
   }
   (*env)->DeleteLocalRef(env, windows);
   return JNI_VERSION_1_6;
