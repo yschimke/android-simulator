@@ -6,16 +6,18 @@ import android.os.Looper;
 import android.view.Surface;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeProvider;
-import java.lang.reflect.Field;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowSurfaceView;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -34,7 +36,14 @@ public final class FlutterHost {
 
   private FlutterHost() {}
 
-  private static final Handler MAIN = new Handler(Looper.getMainLooper());
+  /** The main looper's handler, made on first use so that loading the class needs no looper. */
+  private static final class Main {
+    static final Handler HANDLER = new Handler(Looper.getMainLooper());
+  }
+
+  private static Handler main() {
+    return Main.HANDLER;
+  }
 
   /** Runs the engine's platform task [task] of the runner [runner] (the shim's). */
   static native void runTask(long runner, long task);
@@ -48,16 +57,16 @@ public final class FlutterHost {
     Runnable run = () -> runTask(runner, task);
     long delayMillis = TimeUnit.NANOSECONDS.toMillis(Math.max(0, delayNanos));
     if (delayMillis <= 0) {
-      MAIN.post(run);
+      main().post(run);
     } else {
-      MAIN.postDelayed(run, delayMillis);
+      main().postDelayed(run, delayMillis);
     }
   }
 
   /**
    * Copies the APK's {@code assets/<from>} tree into [to]: the embedder engine reads its assets
    * (the kernel, fonts, images, shaders, the asset manifest) from a directory, where Android's
-   * reads them from the APK. A file already there at the same size is kept.
+   * reads them from the APK. A file already there with the same content is kept.
    */
   public static void extractAssets(AssetManager assets, String from, String to)
       throws IOException {
@@ -73,16 +82,39 @@ public final class FlutterHost {
       }
       return;
     }
-    try (InputStream in = assets.open(path)) {
-      File parent = target.getParentFile();
-      if (parent != null) parent.mkdirs();
-      long size = in.available();
-      if (target.isFile() && size > 0 && target.length() == size) return;
-      try (OutputStream out = new FileOutputStream(target)) {
-        in.transferTo(out);
+    try {
+      if (target.isFile()) {
+        try (InputStream asset = assets.open(path)) {
+          if (sameContent(asset, target)) return;
+        }
+      }
+      try (InputStream in = assets.open(path)) {
+        File parent = target.getParentFile();
+        if (parent != null) parent.mkdirs();
+        try (OutputStream out = new FileOutputStream(target)) {
+          in.transferTo(out);
+        }
       }
     } catch (FileNotFoundException e) {
       // An empty directory lists no children and does not open: nothing to copy.
+    }
+  }
+
+  /**
+   * Whether [target] already holds [asset]'s bytes. Sizes alone are not enough: an
+   * {@code update} that keeps the app's data brings the last APK's extracted files along, and a
+   * changed {@code kernel_blob.bin} can keep its length.
+   */
+  static boolean sameContent(InputStream asset, File target) throws IOException {
+    byte[] a = new byte[64 * 1024];
+    byte[] b = new byte[64 * 1024];
+    try (InputStream file = new FileInputStream(target)) {
+      while (true) {
+        int n = asset.readNBytes(a, 0, a.length);
+        int m = file.readNBytes(b, 0, b.length);
+        if (n != m || !Arrays.equals(a, 0, n, b, 0, m)) return false;
+        if (n < a.length) return true;
+      }
     }
   }
 
@@ -110,7 +142,7 @@ public final class FlutterHost {
    * first frame it draws: {@code FlutterSurfaceView} stays transparent until then.
    */
   public static void firstFrame(Object flutterJni) {
-    MAIN.post(
+    main().post(
         () -> {
           try {
             Method method = flutterJni.getClass().getMethod("onFirstFrame");
