@@ -54,6 +54,7 @@ public class CommonChecks(
         "firstFrame" to ::firstFrame,
         "navigation" to ::navigation,
         "recreate" to ::recreate,
+        "dontKeepActivities" to ::dontKeepActivities,
         "darkTheme" to { configuration("darkTheme", "+night", "+notnight") },
         "fontScale" to ::fontScale,
         "rightToLeft" to { configuration("rightToLeft", "+ldrtl", "+ldltr") },
@@ -236,6 +237,7 @@ public class CommonChecks(
         "firstFrame",
         "navigation",
         "recreate",
+        "dontKeepActivities",
         "darkTheme",
         "fontScale",
         "rightToLeft",
@@ -426,6 +428,68 @@ public class CommonChecks(
     val lost = texts - sim.texts().toSet()
     return if (lost.isEmpty()) "the screen came back the same"
     else "the screen came back without: ${lost.take(5).joinToString()}"
+  }
+
+  /**
+   * Developer options' "Don't keep activities": the first screen's activity, left for another
+   * through one of its labels, is destroyed with only its saved state; Back creates it again from
+   * that state. The screen comes back without an error and with its text.
+   */
+  private fun dontKeepActivities(): String {
+    sim.waitStill()
+    val home = sim.activity() ?: fail("no activity on screen")
+    val texts = sim.texts().toSet()
+    val labels = clickableLabels(sim.nodes()).distinct().take(maxLabels)
+    if (labels.isEmpty()) return "${SKIP}no clickable labels on the first screen"
+    fun dontKeep(on: Boolean) {
+      sim.command(
+        "settings",
+        "namespace" to "global",
+        "key" to "always_finish_activities",
+        "value" to if (on) 1 else 0,
+      )
+    }
+    var mark = sim.mark()
+    dontKeep(true)
+    try {
+      for (label in labels) {
+        if (sim.activity() != home) break
+        if (sim.find(label).isEmpty()) continue
+        if (runCatching { sim.tap(label) }.isFailure) continue
+        val opened = sim.activity()
+        if (opened == home) {
+          // Not another activity (a toggle, a Compose destination): nothing was left behind.
+          if (sim.texts().toSet() != texts) sim.back()
+          continue
+        }
+        if (opened == null) {
+          // A fresh simulator: the developer option and the events start over with it.
+          restart()
+          mark = sim.mark()
+          dontKeep(true)
+          continue
+        }
+        shot("dont-keep-activities-away")
+        noErrors(mark, "leaving $home for $opened")
+        sim.back()
+        sim.waitStill()
+        shot("dont-keep-activities-back")
+        noErrors(mark, "creating $home again from its saved state")
+        val back = sim.activity()
+        if (back != home) fail("Back from $opened (\"$label\") went to $back, not $home")
+        val lost = texts - sim.texts().toSet()
+        if (lost.isNotEmpty()) {
+          fail(
+            "$home, destroyed behind $opened (\"$label\"), came back without: " +
+              lost.take(5).joinToString(),
+          )
+        }
+        return "$home, destroyed behind $opened (\"$label\"), came back the same from its saved state"
+      }
+      return "${SKIP}no label on the first screen opens another activity"
+    } finally {
+      dontKeep(false)
+    }
   }
 
   /** A qualifier set and reset as configuration changes, with a screenshot of each. */

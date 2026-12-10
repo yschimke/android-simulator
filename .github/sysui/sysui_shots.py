@@ -104,6 +104,20 @@ def main() -> int:
         shot("sysui-keyboard", "System UI: the on-screen keyboard")
         sim.command("keyboard", op="hide")
 
+        # Developer options' Pointer location: the last gesture's trail, crosshairs and the
+        # strip of coordinates along the top.
+        sim.command("settings", op="put", namespace="system", key="pointer_location", value=1)
+        sim.command("swipe", x1=120, y1=760, x2=420, y2=560, durationMs=300)
+        shot("sysui-pointer-location", "System UI: Pointer location after a swipe")
+        sim.command("settings", op="put", namespace="system", key="pointer_location", value=0)
+
+        # Show taps: a disc under a finger held down (one that lifted fades after a second).
+        sim.command("settings", op="put", namespace="system", key="show_touches", value=1)
+        sim.command("touch", action="down", x=270, y=640)
+        shot("sysui-show-taps", "System UI: Show taps, a finger held down")
+        sim.command("touch", action="up", x=270, y=640)
+        sim.command("settings", op="put", namespace="system", key="show_touches", value=0)
+
         sim.command("home")
         shot("sysui-home", "System UI: the home screen")
         for provider in ("TodayWidget", "ProgressWidget", "ListWidget"):

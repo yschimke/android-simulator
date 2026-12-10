@@ -501,6 +501,7 @@ class SimulatorMcp(
       args.string("findings")?.let { addAll(listOf("--findings", it)) }
       args.string("findingsIgnore")?.let { addAll(listOf("--findings-ignore", it)) }
       if (args.boolean("screenReader") == true) add("--screen-reader")
+      if (args.boolean("dontKeepActivities") == true) add("--dont-keep-activities")
       args.string("qualifiers")?.let { addAll(listOf("--qualifiers", it)) }
       args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
       args.string("cutout")?.let { addAll(listOf("--cutout", it)) }
@@ -1822,6 +1823,7 @@ class SimulatorMcp(
             "findings":{"type":"string","description":"Opt in to runtime findings: problems the simulator notices as the app runs (crashes, main-thread stalls and I/O, touch targets, missing labels, contrast, overlapping text, round-screen clipping, system-bar and keyboard overlap, stretched layouts, recomposition loops), each naming the Android skill (`android skills add <id>`) and section that fixes it. `all`, a group (crash, app, state, perm, anr, compose, back, a11y, text, wear, e2e, adaptive) or rule ids, comma-separated. Each arrives as a `finding` event (simulator_logs); simulator_command findings {since, scan, enable, ignore, rules} lists them and changes the selection. Off by default."},
             "findingsIgnore":{"type":"string","description":"With findings: rules to leave off, as for findings (e.g. a11y.contrast)."},
             "screenReader":{"type":"boolean","description":"Start with the simulated screen reader enabled (TalkBack-style traversal, announcements, accessibility actions only)."},
+            "dontKeepActivities":{"type":"boolean","description":"Developer options' Don't keep activities: each activity is destroyed as it stops and created again from its saved state when it comes back."},
             "qualifiers":{"type":"string","description":"Display resource qualifiers, Robolectric syntax, e.g. w411dp-h891dp-xxhdpi-night. Default w360dp-h640dp-hdpi."},
             "fontScale":{"type":"string","description":"Font scale, e.g. 1.3."},
             "cutout":{"type":"string","enum":["none","punch-hole","tall","double","corner","waterfall"],"description":"The display's cutout, as the emulator's cutout overlays shape it (default none). The app sees it in its display-cutout insets; screenshots draw it black. simulator_command display {cutout} changes it later."},
