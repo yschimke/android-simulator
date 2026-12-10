@@ -4,7 +4,7 @@ agent drives it. `--cli` is the standalone `android-simulator` binary (`:simulat
 or `compose-preview`, which runs it as `compose-preview android-simulator`.
 
     simulator_smoke.py --cli <android-simulator> --apk <apk> \\
-        --check surface-view|host-natives|rive|gl|native-gl|unity \\
+        --check surface-view|host-natives|rive|gl|native-gl|unity|launch \\
         [--sdk 35] [--java <JDK 21 home>] [--out <dir>] [--expect <log text>]...
 
 Every run checks that the control channel's stdout carries only JSON (one object a line) and that
@@ -29,6 +29,8 @@ the app reaches `ready`. Then, per sample:
   unity          samples/unity's Unity player (built by .github/workflows/unity-sample.yml) logs
                  `UnitySample: PASS 60 frames`, and a screenshot shows its red square on green; a
                  tap turns the green blue.
+  launch         any app (a Unity APK someone else built): it is still running a minute after
+                 `ready`, and a screenshot is kept; the summary has the log's `Unity` lines.
 
 `--expect` (repeatable) also requires its text in the log once the check passes: `--expect
 "PASS compose: a GPU worker started"` for samples/rive on a host with OpenGL ES.
@@ -408,6 +410,27 @@ def check_unity(sim: Simulator, out: Path) -> str:
     )
 
 
+def check_launch(sim: Simulator, out: Path) -> str:
+    time.sleep(60)
+    if sim.process.poll() is not None:
+        raise SmokeFailure(f"the app's process ended within a minute (exit {sim.process.returncode})")
+    shot = out / "launch.png"
+    sim.command("screenshot", path=str(shot))
+    width, height, rows = decode_png(shot.read_bytes())
+    # How much of the screen is not one colour: 0 for a blank (or black) window.
+    first = rows[height // 2][0:4]
+    drawn = sum(
+        1 for y in range(0, height, 8) for x in range(0, width * 4, 32) if rows[y][x : x + 4] != first
+    )
+    unity = [line.strip() for line in sim.log().splitlines() if "/Unity" in line or "Unity:" in line]
+    return (
+        f"still running after a minute; the screenshot ({width}x{height}) differs from its "
+        f"middle-left pixel at {drawn} sampled points\n"
+        + "\n".join(unity[:40])
+        + f"\nscreenshot: {shot}"
+    )
+
+
 CHECKS = {
     "surface-view": check_surface_view,
     "host-natives": check_host_natives,
@@ -415,6 +438,7 @@ CHECKS = {
     "gl": check_gl,
     "native-gl": check_native_gl,
     "unity": check_unity,
+    "launch": check_launch,
 }
 
 
