@@ -1,0 +1,15 @@
+# Unity's working folders, and what the build writes.
+/Library/
+/Temp/
+/Logs/
+/obj/
+/Build/
+/UserSettings/
+/MemoryCaptures/
+/Assets/Scenes/
+/Assets/Scenes.meta
+*.csproj
+*.sln
+# Unity writes the project settings it lacks on first open; only the version is kept.
+/ProjectSettings/*
+!/ProjectSettings/ProjectVersion.txt
