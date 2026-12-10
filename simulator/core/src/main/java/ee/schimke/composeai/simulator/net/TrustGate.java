@@ -400,9 +400,10 @@ public final class TrustGate {
 
   /**
    * The platform's default trust manager: the app's config for the app's handshakes, the JVM's
-   * roots for everything else.
+   * roots for everything else. Public, so that {@code X509TrustManagerExtensions} (another package,
+   * no {@code setAccessible}) can call the host-aware {@code checkServerTrusted} by reflection.
    */
-  static final class ConfigTrustManager extends X509ExtendedTrustManager {
+  public static final class ConfigTrustManager extends X509ExtendedTrustManager {
 
     /** The config that applies now, or null for the JVM's roots. */
     private static NetworkSecurityConfig applies() {
