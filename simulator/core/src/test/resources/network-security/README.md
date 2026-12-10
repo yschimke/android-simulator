@@ -6,3 +6,6 @@ Test certificates for `CleartextGate`/`TrustGate` tests (not secrets: generated 
 
 Regenerate with openssl: a self-signed CA, a server key and CSR signed by it with
 `subjectAltName=DNS:localhost,IP:127.0.0.1` and `extendedKeyUsage=serverAuth`, exported to PKCS12.
+
+`ca.pem` is also `samples/network/src/main/res/raw/simulator_test_ca.pem`, the network sample's
+`@raw` trust anchor. Regenerating it means copying it there too.
