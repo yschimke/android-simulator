@@ -38,6 +38,7 @@ resolved by `:simulator-cli`'s `SharedFixturesTest`.
 | [`oauth/device.yaml`](oauth/device.yaml) | OAuth through a Custom Tab in the device's own browser: `--browser device`, the test tapping and typing | a Chromium |
 | [`home-assistant/instance.yaml`](home-assistant/instance.yaml) | A real Home Assistant (`ghcr.io/home-assistant/home-assistant:2026.11.1`, this directory's `configuration.yaml`), onboarded through its REST API with the owner `test` / `test`, at `http://10.0.2.2:8123` from the device | Docker |
 | [`home-assistant/sign-in.yaml`](home-assistant/sign-in.yaml) | The instance plus `oauth/script.yaml`: the app's own OAuth sign-in to it completes with no typing | Docker |
+| [`routes/city-jog.yaml`](routes/city-jog.yaml) | A 200-second jog out and back near Mountain View ([`city-jog.gpx`](routes/city-jog.gpx), 21 timed points at 3 m/s), played from launch: a fix a second through every location provider ([Location routes](../docs/SIMULATOR.md#location-routes)) | |
 
 ## Headphones
 

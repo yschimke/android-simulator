@@ -2657,6 +2657,11 @@ class Commands:
         altitude: Any = None,
         bearing: Any = None,
         speed: Any = None,
+        route: Any = None,
+        loop: Any = None,
+        interval_ms: Any = None,
+        meters_per_second: Any = None,
+        op: Any = None,
         device: str | None = None,
         timeout: float = 120,
         check: bool = True,
@@ -2667,7 +2672,15 @@ class Commands:
         (matching the Android Emulator) unless `--location` (`COMPOSE_PREVIEW_SIMULATOR_LOCATION`,
         or `SIM_LOCATION` in `simulator-service`) sets another city, `lat,lng`, or `none`.
         `Geocoder` resolves built-in cities and custom places offline for both reverse and forward
-        lookups
+        lookups. With `route`, plays a route back: a `.gpx`, `.kml` or `.geojson` file (absolute, or
+        relative to the simulator's working directory; a `--state` file's or scenario's relative to
+        that file) or a preset (`run`, `cycle`, `drive`) from the current fix, a fix every
+        `intervalMs` (1000) of the simulator's clock, so `clock advance` steps through it; `speed`
+        is then a multiplier. A `location` event reports each fix and each change of state; a fix of
+        its own stops the route. See Location routes
+          route: a `.gpx`, `.kml` or `.geojson` file, or `run` / `cycle` / `drive`
+          meters_per_second: for a route file whose points carry no times (5)
+          op: get / status / pause / resume / stop
         """
         return self._send(
             "location",
@@ -2685,6 +2698,11 @@ class Commands:
                 "altitude": altitude,
                 "bearing": bearing,
                 "speed": speed,
+                "route": route,
+                "loop": loop,
+                "intervalMs": interval_ms,
+                "metersPerSecond": meters_per_second,
+                "op": op,
             },
             device,
             timeout,

@@ -41,6 +41,15 @@ internal object StateFiles {
   private const val PEER = "peer"
   private const val NETWORK = "network"
   private const val HTTP = "http"
+  private const val LOCATION = "location"
+  private val ROUTE_PRESETS = setOf("run", "cycle", "drive")
+
+  /** A location section's `route` file relative to [file]; a preset (`run`) stays as it is. */
+  private fun withRouteFile(entry: JsonObject, file: File): JsonObject {
+    val route = (entry["route"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    if (route.isNullOrBlank() || route.lowercase() in ROUTE_PRESETS) return entry
+    return JsonObject(entry + ("route" to JsonPrimitive(resolvePath(route, file))))
+  }
 
   /** [entry] with `dir` absolute: [file]'s directory, or its `dir` resolved against that. */
   private fun withDir(entry: JsonObject, file: File): JsonObject {
@@ -345,6 +354,9 @@ internal object StateFiles {
           NETWORK,
           HTTP -> { entry ->
             withNetworkPaths(entry, file)
+          }
+          LOCATION -> { entry ->
+            withRouteFile(entry, file)
           }
           else -> { entry ->
             entry

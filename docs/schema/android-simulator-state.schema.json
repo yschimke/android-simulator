@@ -335,9 +335,18 @@
       "type": "object",
       "anyOf": [
         { "required": ["lat", "lng"] },
-        { "required": ["place"] }
+        { "required": ["place"] },
+        { "required": ["route"] }
       ],
       "properties": {
+        "route": {
+          "description": "A .gpx, .kml or .geojson file (relative to this file) or a preset (run, cycle, drive) played back from the start of the launch; `speed` is then a multiplier.",
+          "type": "string",
+          "minLength": 1
+        },
+        "loop": { "type": "boolean" },
+        "intervalMs": { "type": "integer", "minimum": 1 },
+        "metersPerSecond": { "type": "number", "exclusiveMinimum": 0 },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
         "accuracy": { "type": "number" },

@@ -37,6 +37,12 @@ class SharedFixturesTest {
       val resolved = StateFiles.resolve(listOf(file))
       val state = Json.parseToJsonElement(resolved.state!!).jsonObject
       for (peer in state["peer"]?.jsonArray.orEmpty()) checkPeer(file, peer.jsonObject)
+      // A location route file resolves against the fixture's own directory.
+      for (location in state["location"]?.jsonArray.orEmpty()) {
+        val route = location.jsonObject["route"]?.jsonPrimitive?.content ?: continue
+        if (route in setOf("run", "cycle", "drive")) continue
+        assertTrue(File(route).isAbsolute && File(route).isFile, "$file: route $route")
+      }
       for (service in resolved.services) {
         assertTrue(service.dir.isDirectory, "$file: ${service.name}'s dir ${service.dir}")
         for (step in service.setup) checkScript(file, service.dir, step)

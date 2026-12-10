@@ -192,7 +192,23 @@ final class WearHealthServices {
     registerService(
         shadowApp, ACTION_HEALTH_SERVICES, CLASS_HEALTH_SERVICES, whs.healthServicesBinder);
     registerService(shadowApp, ACTION_VERSION, CLASS_VERSION, whs.versionBinder);
+    // An exercise's LOCATION follows the device's fixes (`location`, a route) as a watch's GPS.
+    SimulatorHooks.addLocationObserver(whs.locationObserver);
     return whs;
+  }
+
+  private final java.util.function.Consumer<android.location.Location> locationObserver =
+      this::onLocation;
+
+  private void onLocation(android.location.Location fix) {
+    if (active != this) {
+      SimulatorHooks.removeLocationObserver(locationObserver);
+      return;
+    }
+    latitude = fix.getLatitude();
+    longitude = fix.getLongitude();
+    if (fix.hasAltitude()) altitude = fix.getAltitude();
+    if (fix.hasBearing()) bearing = fix.getBearing();
   }
 
   private static void registerService(

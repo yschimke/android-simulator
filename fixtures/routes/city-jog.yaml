@@ -1,0 +1,5 @@
+schema: android-simulator-state/v1
+name: City jog
+description: "A 200-second jog out and back near Mountain View (city-jog.gpx: 21 timed points at 3 m/s, up 6 m and down again), played from launch, a fix a second on the simulator's clock."
+location:
+  route: city-jog.gpx

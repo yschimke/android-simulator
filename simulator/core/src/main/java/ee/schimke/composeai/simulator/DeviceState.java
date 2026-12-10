@@ -363,6 +363,180 @@ final class DeviceState {
    * {@code getLastKnownLocation} returns it.
    */
   private JSONObject location(JSONObject c) throws JSONException {
+    String op = c.optString("op", "");
+    if (c.has("route") && !c.isNull("route")) return startRoute(c);
+    switch (op) {
+      case "stop":
+      case "pause":
+      case "resume":
+      case "status":
+        return routeOp(op);
+      default:
+        break;
+    }
+    // A fix of its own ends a route, as setting one in the emulator's extended controls does.
+    if (!"get".equals(op)
+        && (c.has("lat") || optNonBlank(c, "place", "city", "name", "query") != null)) {
+      stopRoute();
+    }
+    return locationFix(c);
+  }
+
+  private LocationPlayback playback;
+
+  /**
+   * {@code route}: a {@code .gpx}, {@code .kml} or {@code .geojson} file (absolute, or relative to
+   * the simulator's working directory) or a preset ({@code run}, {@code cycle}, {@code drive})
+   * laid out from the current fix; {@code speed} a multiplier (1), {@code loop}, {@code
+   * intervalMs} between fixes (1000), and for a file without times {@code metersPerSecond}.
+   */
+  private JSONObject startRoute(JSONObject c) throws JSONException {
+    String spec = c.getString("route").trim();
+    LocationRoute route;
+    if (LocationRoute.isPreset(spec)) {
+      LocationManager manager = app.getSystemService(LocationManager.class);
+      Location last = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+      SimulatorLocations.Place from = last == null ? SimulatorLocations.MOUNTAIN_VIEW : null;
+      double lat = last != null ? last.getLatitude() : from.lat;
+      double lng = last != null ? last.getLongitude() : from.lng;
+      if (c.has("lat") && c.has("lng")) {
+        lat = c.getDouble("lat");
+        lng = c.getDouble("lng");
+      }
+      route = LocationRoute.preset(spec, lat, lng);
+    } else {
+      java.io.File file = new java.io.File(spec);
+      if (!file.isAbsolute()) file = new java.io.File(System.getProperty("user.dir"), spec);
+      if (!file.isFile()) {
+        throw new IllegalArgumentException(
+            "location route " + spec + " is neither a file nor one of " + LocationRoute.PRESETS);
+      }
+      try {
+        route = LocationRoute.load(file, c.optDouble("metersPerSecond", 0));
+      } catch (java.io.IOException e) {
+        throw new IllegalArgumentException("location route " + file + ": " + e.getMessage(), e);
+      }
+    }
+    stopRoute();
+    LocationPlayback next =
+        new LocationPlayback(
+            route,
+            c.optDouble("speed", 1.0),
+            c.optBoolean("loop", false),
+            c.optLong("intervalMs", 1000),
+            SystemClock::elapsedRealtime,
+            new RouteSink());
+    playback = next;
+    DeviceClock clock = DeviceClock.current();
+    if (clock != null) clock.addTimer(next);
+    next.start();
+    scheduleRoute();
+    return next.describe();
+  }
+
+  private JSONObject routeOp(String op) throws JSONException {
+    if (playback == null) {
+      if ("status".equals(op)) return new Protocol.Json().put("state", "none").object();
+      throw new IllegalArgumentException("location " + op + ": no route is playing");
+    }
+    LocationPlayback current = playback;
+    switch (op) {
+      case "stop":
+        stopRoute();
+        break;
+      case "pause":
+        current.pause();
+        break;
+      case "resume":
+        current.resume();
+        scheduleRoute();
+        break;
+      default:
+        break;
+    }
+    return current.describe();
+  }
+
+  private void stopRoute() {
+    LocationPlayback current = playback;
+    if (current == null) return;
+    current.stop();
+    playback = null;
+    DeviceClock clock = DeviceClock.current();
+    if (clock != null) clock.removeTimer(current);
+    routeHandler.removeCallbacksAndMessages(null);
+  }
+
+  private final android.os.Handler routeHandler =
+      new android.os.Handler(android.os.Looper.getMainLooper());
+
+  /** The next fix, on the main looper: in real time, as the simulated clock keeps up. */
+  private void scheduleRoute() {
+    routeHandler.removeCallbacksAndMessages(null);
+    LocationPlayback current = playback;
+    if (current == null || !current.running()) return;
+    long delay = current.nextDueInMs();
+    if (delay == Long.MAX_VALUE) return;
+    routeHandler.postDelayed(
+        () -> {
+          if (playback != current) return;
+          current.tick();
+          scheduleRoute();
+        },
+        delay);
+  }
+
+  /** Delivers a route's fixes as {@code location} commands would, and reports each. */
+  private final class RouteSink implements LocationPlayback.Sink {
+    @Override
+    public void fix(int index, int lap, long routeMs, LocationRoute.Fix fix, long lateMs) {
+      try {
+        JSONObject extras =
+            new JSONObject()
+                .put("accuracy", fix.accuracy)
+                .put("bearing", fix.bearing)
+                .put("speed", fix.speed);
+        if (!Double.isNaN(fix.altitude)) extras.put("altitude", fix.altitude);
+        applyLocationFix(app, fix.lat, fix.lng, extras, null, lateMs, false);
+        Protocol protocol = navigator == null ? null : navigator.protocol();
+        if (protocol != null) {
+          Protocol.Json body =
+              new Protocol.Json()
+                  .put("state", "fix")
+                  .put("route", playback == null ? null : playback.route.name)
+                  .put("index", index)
+                  .put("lat", fix.lat)
+                  .put("lng", fix.lng)
+                  .put("bearing", fix.bearing)
+                  .put("speed", fix.speed)
+                  .put("accuracy", fix.accuracy)
+                  .put("routeMs", routeMs)
+                  .put("time", SimulatorHooks.currentTimeMillis() - lateMs);
+          if (!Double.isNaN(fix.altitude)) body.put("altitude", fix.altitude);
+          if (lap > 0) body.put("lap", lap);
+          protocol.event("location", body.object());
+        }
+      } catch (JSONException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
+    @Override
+    public void state(String state) {
+      Protocol protocol = navigator == null ? null : navigator.protocol();
+      LocationPlayback current = playback;
+      if (protocol == null || current == null) return;
+      protocol.event(
+          "location",
+          new Protocol.Json().put("state", state).put("route", current.route.name).object());
+      if ("finished".equals(state)) {
+        DeviceClock clock = DeviceClock.current();
+        if (clock != null) clock.removeTimer(current);
+      }
+    }
+  }
+
+  private JSONObject locationFix(JSONObject c) throws JSONException {
     boolean hasLat = c.has("lat") && !c.isNull("lat");
     boolean hasLng = (c.has("lng") && !c.isNull("lng")) || (c.has("lon") && !c.isNull("lon"));
     String placeName = optNonBlank(c, "place", "city", "name", "query");
@@ -473,6 +647,19 @@ final class DeviceState {
   private static JSONObject applyLocationFix(
       Application app, double lat, double lng, JSONObject extras, SimulatorLocations.Place place)
       throws JSONException {
+    return applyLocationFix(app, lat, lng, extras, place, 0, true);
+  }
+
+  /** As above, the fix stamped {@code lateMs} before now; {@code describe} answers with the fix. */
+  private static JSONObject applyLocationFix(
+      Application app,
+      double lat,
+      double lng,
+      JSONObject extras,
+      SimulatorLocations.Place place,
+      long lateMs,
+      boolean describe)
+      throws JSONException {
     LocationManager manager = app.getSystemService(LocationManager.class);
     ShadowLocationManager shadow = Shadow.extract(manager);
     shadow.setLocationEnabled(true);
@@ -495,13 +682,13 @@ final class DeviceState {
       if (extras != null && extras.has("speed") && !extras.isNull("speed")) {
         fix.setSpeed((float) extras.getDouble("speed"));
       }
-      fix.setTime(SimulatorHooks.currentTimeMillis());
-      fix.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+      fix.setTime(SimulatorHooks.currentTimeMillis() - lateMs);
+      fix.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos() - lateMs * 1_000_000L);
       shadow.simulateLocation(provider, fix);
       if ("fused".equals(provider)) fusedFix = fix;
     }
     if (fusedFix != null) SimulatorHooks.notifyLocation(fusedFix);
-    return describeLocation(app, place);
+    return describe ? describeLocation(app, place) : null;
   }
 
   private static JSONObject describeLocation(Application app, SimulatorLocations.Place place) {
