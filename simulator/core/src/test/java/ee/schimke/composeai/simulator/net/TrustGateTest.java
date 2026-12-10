@@ -15,6 +15,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.security.KeyStore;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
@@ -25,7 +27,6 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLParameters;
-import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
@@ -43,7 +44,7 @@ public class TrustGateTest {
 
   private static X509Certificate ca;
   private static X509Certificate otherCa;
-  private static SSLServerSocket server;
+  private static ServerSocket server;
   private static Thread acceptor;
 
   @BeforeClass
@@ -59,15 +60,18 @@ public class TrustGateTest {
     kmf.init(keys, "changeit".toCharArray());
     SSLContext context = SSLContext.getInstance("TLS", "SunJSSE");
     context.init(kmf.getKeyManagers(), null, null);
-    server =
-        (SSLServerSocket)
-            context.getServerSocketFactory().createServerSocket(0, 50, InetAddress.getLoopbackAddress());
+    javax.net.ssl.SSLSocketFactory tls = context.getSocketFactory();
+    // A plain listener whose connections are wrapped in TLS: an SSLServerSocket cannot accept once
+    // NetworkGate's socket factory is installed, which another test in this JVM may have done.
+    server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
     acceptor =
         new Thread(
             () -> {
               while (!server.isClosed()) {
                 try {
-                  SSLSocket socket = (SSLSocket) server.accept();
+                  Socket plain = server.accept();
+                  SSLSocket socket = (SSLSocket) tls.createSocket(plain, null, true);
+                  socket.setUseClientMode(false);
                   Thread one = new Thread(() -> answer(socket), "tls-test-connection");
                   one.setDaemon(true);
                   one.start();
@@ -151,6 +155,14 @@ public class TrustGateTest {
     } catch (SSLHandshakeException e) {
       return withoutAlert(e);
     }
+  }
+
+  /** An OkHttp client that gives up rather than hanging the suite. */
+  private static okhttp3.OkHttpClient client() {
+    return new okhttp3.OkHttpClient.Builder()
+        .callTimeout(java.time.Duration.ofSeconds(20))
+        .readTimeout(java.time.Duration.ofSeconds(10))
+        .build();
   }
 
   /** The failure's message without the alert JSSE names first ("(certificate_unknown) "). */
@@ -297,7 +309,7 @@ public class TrustGateTest {
   @Test
   public void okHttpTrustsTheConfigsCa() throws Exception {
     install(config(List.of(raw("@raw/test_ca", ca, false)), List.of(), null));
-    okhttp3.OkHttpClient client = new okhttp3.OkHttpClient();
+    okhttp3.OkHttpClient client = client();
     try (okhttp3.Response response =
         client
             .newCall(
@@ -308,7 +320,7 @@ public class TrustGateTest {
       assertEquals(204, response.code());
     }
     install(config(List.of(Anchor.named("system")), List.of(), null));
-    okhttp3.OkHttpClient fresh = new okhttp3.OkHttpClient();
+    okhttp3.OkHttpClient fresh = client();
     try (okhttp3.Response response =
         fresh
             .newCall(
@@ -482,7 +494,8 @@ public class TrustGateTest {
     // OkHttp's JVM chain cleaner builds its roots from getAcceptedIssuers(): with the config's CA
     // among them, a pin on that CA holds.
     okhttp3.OkHttpClient client =
-        new okhttp3.OkHttpClient.Builder()
+        client()
+            .newBuilder()
             .certificatePinner(
                 new okhttp3.CertificatePinner.Builder()
                     .add("localhost", "sha256/" + TrustGate.spkiSha256(ca))
@@ -509,6 +522,8 @@ public class TrustGateTest {
         (javax.net.ssl.HttpsURLConnection)
             new java.net.URL("https://localhost:" + server.getLocalPort() + "/")
                 .openConnection(java.net.Proxy.NO_PROXY);
+    connection.setConnectTimeout(10_000);
+    connection.setReadTimeout(10_000);
     try {
       assertEquals(204, connection.getResponseCode());
     } finally {
