@@ -157,9 +157,14 @@ public class TrustGateTest {
     }
   }
 
-  /** An OkHttp client that gives up rather than hanging the suite. */
+  /**
+   * An OkHttp client that gives up rather than hanging the suite, and that resolves every name to
+   * the loopback address the server listens on: the system resolver may answer {@code localhost}
+   * with {@code ::1} too, which nothing serves.
+   */
   private static okhttp3.OkHttpClient client() {
     return new okhttp3.OkHttpClient.Builder()
+        .dns(host -> List.of(InetAddress.getLoopbackAddress()))
         .callTimeout(java.time.Duration.ofSeconds(20))
         .readTimeout(java.time.Duration.ofSeconds(10))
         .build();
