@@ -21,10 +21,22 @@ import kotlinx.serialization.json.contentOrNull
  * their own ([ID_PREFIX]), and their replies come back here. Every other line — events, and the
  * replies to commands a `--control stdio` client sent through [forward] — goes to [onLine].
  */
-internal class SimulatorLink(command: List<String>, private val onLine: (String) -> Unit) {
+internal class SimulatorLink(
+  command: List<String>,
+  /** The JVM's JDWP agent's loopback port ([Jdwp.agent]), when it runs one. */
+  val jdwpPort: Int? = null,
+  /** Whether the JVM was started stopped until a debugger resumes it (`am set-debug-app -w`). */
+  val waitsForDebugger: Boolean = false,
+  private val onLine: (String) -> Unit,
+) {
 
   private val process: Process =
     ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+
+  /** The JVM's pid: what `track-jdwp` lists and `jdwp:<pid>` names, and logcat's pid. */
+  val pid: Long
+    get() = process.pid()
+
   private val writer =
     BufferedWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8))
   private val pending = ConcurrentHashMap<String, CompletableFuture<JsonObject>>()

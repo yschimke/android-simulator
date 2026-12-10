@@ -1026,6 +1026,11 @@ public final class Session {
         return HttpInspector.command(c);
       case "prefs":
         return ee.schimke.composeai.simulator.inspect.PrefsInspector.command(app, c);
+      case "datastore":
+        return commandError(() -> ee.schimke.composeai.simulator.inspect.PrefsInspector.datastore(app, c));
+      case "db":
+        return commandError(
+            () -> ee.schimke.composeai.simulator.inspect.DatabaseInspector.command(app, c));
       case "navigation":
         return navigation(c);
       case "audio":
@@ -1277,6 +1282,8 @@ public final class Session {
           appSettings.saveTo(to);
           return snapshot;
         }
+      case "snapshot":
+        return commandError(() -> snapshot(c));
       case "exportData":
         {
           // snapshotData, zipped into the answer: for a host that cannot read this JVM's files
@@ -1372,8 +1379,9 @@ public final class Session {
   /**
    * {@code am set-debug-app} / {@code clear-debug-app}, and the {@code DEBUG_SURFACE} operations of
    * the same names, which Android Studio sends around a Debug launch of a Wear surface. Recorded and
-   * acknowledged; the app does not wait for a debugger ({@code -w}), since none attaches to the
-   * simulator's process.
+   * acknowledged; this process does not wait for a debugger ({@code -w}) once it runs: the {@code
+   * --adb} device starts the app's process again stopped for one on its next {@code am start}, and
+   * {@code --wait-for-debugger} stops a launch before {@code main}.
    */
   private JSONObject debugApp(JSONObject c) {
     String pkg = c.optString("package", null);
@@ -2512,6 +2520,48 @@ public final class Session {
   }
 
   private ResourceStrings resourceStrings;
+
+
+  /**
+   * Runs an inspector's command: what it throws (a refused write, bad SQL, an unknown name) is the
+   * command's error, raised here so {@link #isAppCrash} does not take it for the app's.
+   */
+  private static JSONObject commandError(java.util.concurrent.Callable<JSONObject> command)
+      throws Exception {
+    try {
+      return command.call();
+    } catch (JSONException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      // The message alone: its frames are the inspector's, and would only repeat it.
+      throw new IllegalArgumentException(
+          e instanceof IllegalArgumentException && e.getMessage() != null
+              ? e.getMessage()
+              : e.toString());
+    }
+  }
+
+  /**
+   * Named snapshots of the app's data: {@code save} (what {@code snapshotData} copies, kept
+   * under a name for {@code launch --from-snapshot}), {@code list} and {@code delete}.
+   */
+  private JSONObject snapshot(JSONObject c) throws Exception {
+    if (c.has("save")) {
+      String name = SnapshotStore.checkName(c.getString("save"));
+      return SnapshotStore.save(
+          app,
+          name,
+          c.optBoolean("overwrite", false),
+          to -> {
+            JSONObject snapshot = files.snapshot(to);
+            navigator.permissions.saveTo(to);
+            appSettings.saveTo(to);
+            return snapshot;
+          });
+    }
+    if (c.has("delete")) return SnapshotStore.delete(app, c.getString("delete"));
+    return SnapshotStore.list(app, c.optBoolean("all", false));
+  }
 
   private JSONObject localization(JSONObject c) throws JSONException {
     if (resourceStrings == null) {

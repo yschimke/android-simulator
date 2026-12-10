@@ -174,7 +174,34 @@ public final class SoLoaderHost {
           "libz.so",
           "libstdc++.so",
           "libEGL.so",
+          "libGLESv2.so",
+          "libGLESv3.so",
+          "libOpenSLES.so",
+          "libnativewindow.so",
           "libbionicloader.so");
+
+  /** Whether [fileName] is one of build.sh's stand-ins rather than one of the APK's libraries. */
+  public static boolean isBionicStandIn(String fileName) {
+    return BIONIC_STAND_INS.contains(fileName);
+  }
+
+  /** Links each of the APK's libraries in the bionic route's [readied] directory into [lib]:
+   * the app's {@code nativeLibraryDir} (SimulatorTestEnvironment), as a device's holds them. */
+  public static void linkBionicLibraries(File lib, String readied) {
+    if (readied.isEmpty()) return;
+    File[] libraries = new File(readied).listFiles((d, name) -> name.endsWith(".so"));
+    if (libraries == null) return;
+    for (File library : libraries) {
+      if (isBionicStandIn(library.getName())) continue;
+      java.nio.file.Path link = new File(lib, library.getName()).toPath();
+      try {
+        java.nio.file.Files.deleteIfExists(link);
+        java.nio.file.Files.createSymbolicLink(link, library.toPath().toAbsolutePath());
+      } catch (java.io.IOException | UnsupportedOperationException e) {
+        System.err.println("android-simulator: could not link " + link + ": " + e);
+      }
+    }
+  }
 
   private static boolean bionicBound;
 
@@ -217,7 +244,13 @@ public final class SoLoaderHost {
     }
     if (library.getName().equals("libbionicloader.so")) return;
     if (BIONIC_STAND_INS.contains(library.getName())) {
-      System.load(library.getAbsolutePath());
+      // One the host cannot load (libGLESv2.so needs the host's OpenGL ES) leaves only what needs
+      // it unloaded, as on a device without that library.
+      try {
+        System.load(library.getAbsolutePath());
+      } catch (UnsatisfiedLinkError e) {
+        System.err.println("SoLoaderHost: " + e.getMessage());
+      }
       return;
     }
     String error = deepBind(library.getAbsolutePath());

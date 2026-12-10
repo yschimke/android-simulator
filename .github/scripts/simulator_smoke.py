@@ -3,7 +3,8 @@
 agent drives it. `--cli` is the standalone `android-simulator` binary (`:simulator-cli:installDist`),
 or `compose-preview`, which runs it as `compose-preview android-simulator`.
 
-    simulator_smoke.py --cli <android-simulator> --apk <apk> --check surface-view|host-natives|rive|gl \\
+    simulator_smoke.py --cli <android-simulator> --apk <apk> \\
+        --check surface-view|host-natives|rive|gl|native-gl \\
         [--sdk 35] [--java <JDK 21 home>] [--out <dir>] [--expect <log text>]...
 
 Every run checks that the control channel's stdout carries only JSON (one object a line) and that
@@ -20,6 +21,11 @@ the app reaches `ready`. Then, per sample:
   gl             samples/gl logs `GlSample: PASS` (ten GLSurfaceView frames, no GL error) and a
                  screenshot shows its frame: the blue clear and the yellow triangle, drawn on the
                  host's OpenGL ES. `--expect llvmpipe` also requires Mesa's renderer in the log.
+  native-gl      samples/native-gl, whose x86_64 libraries run on the bionic route, logs
+                 `NativeGlSample: PASS` (ten frames its own thread drew through ANativeWindow and
+                 EGL, then a message to the main thread through its native ALooper, as
+                 GameActivity sends them) and a screenshot shows its red triangle on green; a tap
+                 turns the green blue.
 
 `--expect` (repeatable) also requires its text in the log once the check passes: `--expect
 "PASS compose: a GPU worker started"` for samples/rive on a host with OpenGL ES.
@@ -308,11 +314,65 @@ def check_gl(sim: Simulator, out: Path) -> str:
     return f"the GLSurfaceView drew ({width}x{height}); {counts}\n{renderer.strip()}\nscreenshot: {shot}"
 
 
+def wait_for_log(sim: Simulator, passed: str, failed: str) -> None:
+    deadline = time.monotonic() + DONE_TIMEOUT_S
+    while time.monotonic() < deadline:
+        log = sim.log()
+        failures = [line for line in log.splitlines() if failed in line]
+        if failures:
+            raise SmokeFailure("\n".join(failures))
+        if passed in log:
+            return
+        if sim.process.poll() is not None:
+            raise SmokeFailure(f"the simulator ended before {passed} (exit {sim.process.returncode})")
+        time.sleep(1)
+    raise SmokeFailure(f"no `{passed}` within {DONE_TIMEOUT_S}s")
+
+
+def check_native_gl(sim: Simulator, out: Path) -> str:
+    wait_for_log(sim, "NativeGlSample: PASS 10 frames", "NativeGlSample: FAIL")
+    # GameActivity's way to the main thread: a pipe on its native looper, serviced by Java's.
+    wait_for_log(sim, "NativeGlSample: PASS main looper", "NativeGlSample: FAIL")
+    time.sleep(SCREENSHOT_SETTLE_S)
+    shot = out / "native-gl.png"
+    sim.command("screenshot", path=str(shot))
+    width, height, rows = decode_png(shot.read_bytes())
+    counts = color_counts(rows, 0, height)
+    floor = width * height // 20
+    missing = [name for name in ("green", "red") if counts[name] < floor]
+    if missing:
+        raise SmokeFailure(
+            f"the engine's frame is missing {', '.join(missing)} "
+            f"(pixels per colour: {counts}, need {floor}); see {shot}"
+        )
+    # Touches reach the engine, and its next frames reach the screen.
+    sim.command("tap", x=width // 2, y=height // 5)
+    deadline = time.monotonic() + 30
+    tapped = out / "native-gl-tapped.png"
+    while True:
+        time.sleep(1)
+        sim.command("screenshot", path=str(tapped))
+        _, _, tapped_rows = decode_png(tapped.read_bytes())
+        after = color_counts(tapped_rows, 0, height)
+        if after["blue"] >= floor and after["red"] >= floor:
+            break
+        if time.monotonic() > deadline:
+            raise SmokeFailure(f"a tap did not turn the engine's frame blue ({after}); see {tapped}")
+    renderer = next(
+        (line for line in sim.log().splitlines() if "NativeGlSample: renderer" in line), ""
+    )
+    return (
+        f"the engine drew ({width}x{height}); {counts}, then after a tap {after}\n"
+        f"{renderer.strip()}\nscreenshots: {shot}, {tapped}"
+    )
+
+
 CHECKS = {
     "surface-view": check_surface_view,
     "host-natives": check_host_natives,
     "rive": check_rive,
     "gl": check_gl,
+    "native-gl": check_native_gl,
 }
 
 

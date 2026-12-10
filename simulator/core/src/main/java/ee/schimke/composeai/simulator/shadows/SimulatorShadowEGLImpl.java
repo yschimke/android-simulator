@@ -1,13 +1,9 @@
 package ee.schimke.composeai.simulator.shadows;
 
-import android.graphics.Bitmap;
-import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.view.Surface;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
 import ee.schimke.composeai.simulator.gl.HostGl;
-import java.nio.ByteBuffer;
+import ee.schimke.composeai.simulator.gl.WindowFrames;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -74,9 +70,7 @@ public class SimulatorShadowEGLImpl {
     final boolean owned;
 
     HostGl.Surface host;
-    ByteBuffer scratch;
-    ByteBuffer pixels;
-    Bitmap frame;
+    final WindowFrames.Readback readback = new WindowFrames.Readback();
 
     SurfaceRecord(int[] size, boolean alpha, Surface window, boolean owned) {
       this.width = size[0];
@@ -244,7 +238,7 @@ public class SimulatorShadowEGLImpl {
       EGLDisplay display, EGLConfig config, Object window, int[] attribs) {
     return surface(
         new SurfaceRecord(
-            size(window),
+            WindowFrames.size(window),
             alpha(config),
             window instanceof Surface surface ? surface : null,
             false));
@@ -258,7 +252,7 @@ public class SimulatorShadowEGLImpl {
       return surface(new SurfaceRecord(new int[] {1, 1}, alpha(config), null, false));
     }
     int[] size = TextureFrames.size(texture);
-    if (size == null) size = displaySize();
+    if (size == null) size = WindowFrames.displaySize();
     return surface(new SurfaceRecord(size, alpha(config), new Surface(texture), true));
   }
 
@@ -339,28 +333,13 @@ public class SimulatorShadowEGLImpl {
     return CURRENT.get()[3];
   }
 
-  /** When each thread last swapped, for pacing. */
-  private static final ThreadLocal<long[]> LAST_SWAP = ThreadLocal.withInitial(() -> new long[1]);
-
-  private static final long FRAME_NANOS = 1_000_000_000L / 60;
-
   /**
    * Succeeds once a frame's time has passed since the thread's last swap, as a display's vsync
-   * paces it: a renderer drawing continuously runs at 60 frames a second, not as fast as a core
-   * can call it.
+   * paces it ({@link WindowFrames#pace}), and reads a window's host frame back into the window.
    */
   @Implementation
   protected boolean eglSwapBuffers(EGLDisplay display, EGLSurface surface) {
-    long[] last = LAST_SWAP.get();
-    long wait = last[0] + FRAME_NANOS - System.nanoTime();
-    if (wait > 0) {
-      try {
-        Thread.sleep(wait / 1_000_000, (int) (wait % 1_000_000));
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-      }
-    }
-    last[0] = System.nanoTime();
+    WindowFrames.pace();
     long id = handle(surface, "mEGLSurface");
     SurfaceRecord record = SURFACES.get(id);
     if (record == null) return false;
@@ -372,27 +351,8 @@ public class SimulatorShadowEGLImpl {
   private static void present(SurfaceRecord record) {
     HostGl.Surface host = record.host;
     if (host == null) return;
-    int width = host.width;
-    int height = host.height;
-    int bytes = width * height * 4;
-    if (record.pixels == null || record.pixels.capacity() != bytes) {
-      record.scratch = ByteBuffer.allocateDirect(bytes);
-      record.pixels = ByteBuffer.allocateDirect(bytes);
-    }
-    boolean bgra = SimulatorShadowSurfaceView.bitmapBgra();
-    // An opaque window ignores alpha; a pbuffer with no alpha channel reads back opaque already.
-    boolean opaque = host.alpha && !SimulatorShadowSurfaceView.translucent(record.window);
-    HostGl.readFrame(width, height, record.scratch, record.pixels, bgra, opaque);
-    if (SimulatorShadowSurfaceView.post(record.window, record.pixels, width, height)) return;
-    // Another surface (a TextureView's): drawn with a canvas.
-    if (record.frame == null
-        || record.frame.getWidth() != width
-        || record.frame.getHeight() != height) {
-      record.frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-    }
-    record.pixels.rewind();
-    record.frame.copyPixelsFromBuffer(record.pixels);
-    SimulatorShadowEGL14.draw(record.window, record.frame);
+    // A pbuffer with no alpha channel reads back opaque already.
+    record.readback.present(record.window, host.width, host.height, host.alpha);
   }
 
   @Implementation
@@ -444,36 +404,6 @@ public class SimulatorShadowEGLImpl {
     long id = NEXT.getAndIncrement();
     SURFACES.put(id, record);
     return id;
-  }
-
-  /** The size of the window a surface is made for: a view's, or its holder's frame. */
-  private static int[] size(Object window) {
-    SurfaceHolder holder = null;
-    if (window instanceof SurfaceView view) holder = view.getHolder();
-    if (window instanceof SurfaceHolder h) holder = h;
-    if (holder != null) {
-      Rect frame = holder.getSurfaceFrame();
-      if (frame != null && frame.width() > 0 && frame.height() > 0) {
-        return new int[] {frame.width(), frame.height()};
-      }
-    }
-    if (window instanceof SurfaceView view && view.getWidth() > 0) {
-      return new int[] {view.getWidth(), view.getHeight()};
-    }
-    if (window instanceof Surface surface) {
-      // A surface view's surface (what GLSurfaceView's holder gives EGLImpl) is its holder's size.
-      int[] size = SimulatorShadowSurfaceView.surfaceSize(surface);
-      if (size != null && size[0] > 0 && size[1] > 0) return size;
-      // Another bare Surface does not say its size; the display's is the usual answer.
-      return displaySize();
-    }
-    return new int[] {1, 1};
-  }
-
-  private static int[] displaySize() {
-    android.util.DisplayMetrics metrics =
-        org.robolectric.RuntimeEnvironment.getApplication().getResources().getDisplayMetrics();
-    return new int[] {metrics.widthPixels, metrics.heightPixels};
   }
 
   private static EGLConfig config(long id) {

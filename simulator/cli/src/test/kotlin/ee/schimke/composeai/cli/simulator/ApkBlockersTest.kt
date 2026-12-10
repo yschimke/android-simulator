@@ -53,6 +53,15 @@ class ApkBlockersTest {
     // Once every engine library has a host build, the framework is no longer a blocker.
     val served = ApkBlockers.find(setOf("flutter"), setOf("flutter"), emptySequence())
     assertEquals(emptyList(), served)
+
+    // Unity's player runs on the bionic route, whose readied directory is among the host builds:
+    // an APK with x86_64 libraries is no blocker there, an arm64-only one still is.
+    val unity = setOf("main", "unity", "il2cpp")
+    val classes = sequenceOf("com/unity3d/player/UnityPlayerActivity.class")
+    assertEquals(emptyList(), ApkBlockers.find(unity, unity, classes))
+    val arm64Only = ApkBlockers.find(unity, emptySet(), classes)
+    assertEquals("Unity", arm64Only.first().name)
+    assertEquals(Status.UNAVAILABLE, arm64Only.first().status)
   }
 
   @Test

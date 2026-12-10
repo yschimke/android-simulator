@@ -193,6 +193,30 @@ public class FindingScanTest {
   }
 
   @Test
+  public void textOrAControlUnderTheCutoutIsReported() {
+    Screen screen = phone();
+    // A landscape notch at the left edge, where no bar covers it.
+    screen.cutouts.add(new int[] {0, 414, 126, 666});
+    Node root =
+        new Node("DecorView", 0, 0, 2400, 1080)
+            .add(new Node("Button", 20, 500, 300, 600).text("Menu").flag("clickable"))
+            .add(new Node("Text", 126, 420, 600, 480).text("Beside it"))
+            // Brushing the notch by a pixel is not under it.
+            .add(new Node("Text", 0, 665, 600, 720).text("Grazing"))
+            .add(new Node("Image", 0, 400, 300, 700));
+    List<Hit> hits = scan(root, screen, "e2e.under-cutout");
+    assertEquals(List.of("\"Menu\" is under the display cutout"), summaries(hits));
+  }
+
+  @Test
+  public void withoutACutoutNothingIsUnderOne() {
+    Node root =
+        new Node("DecorView", 0, 0, 1080, 2400)
+            .add(new Node("Text", 400, 0, 700, 100).text("Title"));
+    assertTrue(scan(root, phone(), "e2e.under-cutout").isEmpty());
+  }
+
+  @Test
   public void theKeyboardCoveringTheFocusedFieldIsReported() {
     Screen screen = phone();
     screen.ime = 900;

@@ -266,7 +266,8 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     boolean wantDataStore =
         ee.schimke.composeai.simulator.net.DataStoreHook.wants(classResName);
     boolean wantNavigation = NavigationHook.wants(classResName);
-    if (!wantOkHttp && !wantDataStore && !wantNavigation) return app;
+    boolean wantRoom = ee.schimke.composeai.simulator.net.RoomHook.wants(classResName);
+    if (!wantOkHttp && !wantDataStore && !wantNavigation && !wantRoom) return app;
     try (InputStream in = app) {
       byte[] bytes = in.readAllBytes();
       if (wantOkHttp) {
@@ -278,6 +279,9 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       }
       if (wantNavigation) {
         bytes = NavigationHook.rewrite(bytes);
+      }
+      if (wantRoom) {
+        bytes = ee.schimke.composeai.simulator.net.RoomHook.rewrite(bytes);
       }
       return new ByteArrayInputStream(bytes);
     } catch (IOException e) {

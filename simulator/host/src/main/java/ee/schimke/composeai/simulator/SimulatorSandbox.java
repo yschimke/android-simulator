@@ -208,6 +208,8 @@ public final class SimulatorSandbox {
                 SimulatorShadowContentResolver.class,
                 // No contrast scrim under gesture navigation, as a device's window manager says.
                 SimulatorShadowWindowInsets.class,
+                // The display cutout in every window's insets (DisplayCutouts).
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowInsetsState.class,
                 // The device's settings, shared by its apps (DeviceSettings).
                 SimulatorShadowSettings.SimulatorShadowSystem.class,
                 SimulatorShadowSettings.SimulatorShadowSecure.class,

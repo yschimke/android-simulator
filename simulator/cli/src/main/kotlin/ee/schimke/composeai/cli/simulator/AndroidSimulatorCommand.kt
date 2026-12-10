@@ -23,6 +23,7 @@ import ee.schimke.composeai.cli.simulator.desktop.Screensaver
 import ee.schimke.composeai.cli.simulator.desktop.ShellWindow
 import ee.schimke.composeai.cli.simulator.desktop.StillWriter
 import ee.schimke.composeai.cli.simulator.device.DeviceHost
+import ee.schimke.composeai.cli.simulator.device.Jdwp
 import ee.schimke.composeai.cli.simulator.device.VirtualDevice
 import ee.schimke.composeai.io.composeAiCacheDir
 import ee.schimke.composeai.simulator.launch.AndroidNames
@@ -421,6 +422,9 @@ class AndroidSimulatorCommand(
     args.flagValue("--webview")?.let {
       if (it !in WEBVIEW_MODES) fail("--webview is ${WEBVIEW_MODES.joinToString(", ")}, not $it")
     }
+    args.flagValue("--cutout")?.let {
+      if (it !in CUTOUT_SHAPES) fail("--cutout is ${CUTOUT_SHAPES.joinToString(", ")}, not $it")
+    }
     args.flagValue("--audio")?.let {
       if (it !in AUDIO_MODES) fail("--audio is ${AUDIO_MODES.joinToString(", ")}, not $it")
     }
@@ -468,6 +472,12 @@ class AndroidSimulatorCommand(
       }
       .sandbox
     val sandboxed = sandbox !is Sandbox.None
+    if (sandboxed && debugOptions(args) != null) {
+      fail(
+        "--debug needs the simulator JVM's debugger port on this machine's loopback, which the " +
+          "--desktop sandbox does not open; add --no-sandbox to debug a desktop app",
+      )
+    }
     if (allowHostPorts.isNotEmpty() && (!sandboxed || sandboxNetwork != "proxy")) {
       fail(
         "--allow-host-ports opens host ports to a sandboxed app through its proxy; it needs the " +
@@ -1121,6 +1131,15 @@ class AndroidSimulatorCommand(
         else -> null
       }
     val hostApk = if (useDwfRuntime) dwfRuntime!! else apk
+    // --from-snapshot: a named snapshot's data (or a snapshotData directory's), restored before
+    // the app's Application is created, and the --state it was saved with when there is no other.
+    val fromSnapshot =
+      args.flagValue("--from-snapshot")?.let { value ->
+        if (adb) fail("--from-snapshot starts a simulator itself; drop --adb")
+        if (desktop) fail("--desktop keeps the app's data in its profile; drop --from-snapshot")
+        runCatching { NamedSnapshots.resolve(value, hostApk?.let(ApkFormFactor::packageOf)) }
+          .getOrElse { fail(it.message ?: "invalid --from-snapshot") }
+      }
     val formFactor =
       args.flagValue("--form-factor")?.let {
         ApkFormFactor.byId(it)
@@ -1338,7 +1357,7 @@ class AndroidSimulatorCommand(
             .flatMap { it.split(",") }
             .map(String::trim)
             .filter(String::isNotEmpty),
-        state = state,
+        state = state ?: fromSnapshot?.let(NamedSnapshots::state),
         firebaseEmulator = firebaseEmulator?.emulatorSpec,
         firebaseProject = firebaseEmulator?.projectId ?: firebaseProject,
         fontScale = args.flagValue("--font-scale"),
@@ -1419,6 +1438,8 @@ class AndroidSimulatorCommand(
         tiles = args.flagValuesAll("--tile"),
         watchface = watchface,
         wffApks = wffApks,
+        // --adb's device runs a JDWP agent in every simulator it starts, and its own -w.
+        debug = if (adb) null else debugOptions(args),
         jvmOptions =
           (when {
             deskClock -> DeskClock.JVM_OPTIONS
@@ -1441,6 +1462,12 @@ class AndroidSimulatorCommand(
             sandboxProperties +
             dwfPushCompilerProps +
             listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
+            listOfNotNull(fromSnapshot?.let { SimulatorSupervisor.RESTORE_PROPERTY to it.path }) +
+            // A desktop app's under its profile, which its sandbox may write.
+            mapOf(
+              NamedSnapshots.DIR_PROPERTY to
+                (desktopProfile?.let { File(it.dir, "snapshots") } ?: NamedSnapshots.root()).path,
+            ) +
             // A device with a screen lock: end-to-end encrypted backup, for Restore Credentials
             // and `disableIfNoEncryptionCapabilities`, as `biometric` `secure` sets it later.
             (if ("--screen-lock" in args) mapOf("composeai.simulator.screenLock" to "true")
@@ -1457,6 +1484,8 @@ class AndroidSimulatorCommand(
               .orEmpty() +
             // What the app's WebView is ([webViewProperties]): Chromium's unless --webview none.
             webViewProperties(args.flagValue("--webview")) +
+            // The default display's cutout, as the emulator's cutout overlays shape one.
+            args.flagValue("--cutout")?.let { mapOf(CUTOUT_PROPERTY to it) }.orEmpty() +
             audioProperties(args.flagValue("--audio"), args.flagValue("--audio-record")) +
             mapTilesProperties +
             assetLinksProperties +
@@ -1539,6 +1568,13 @@ class AndroidSimulatorCommand(
         } else {
           emptyMap()
         }
+      options.debug?.let {
+        System.err.println(
+          "compose-preview android-simulator: debugger: ${launch.apk.name}'s JVM serves JDWP on " +
+            "127.0.0.1:${it.port} (jdb -attach 127.0.0.1:${it.port})" +
+            if (it.suspend) "; it waits for one to attach" else "",
+        )
+      }
       return simulatorCommand(
         java = java.binary,
         classpath = simulatorJars + pluginJars + robolectricJars + androidJar,
@@ -1732,15 +1768,18 @@ class AndroidSimulatorCommand(
     fun supervise(
       device: String?,
       conversion: Conversion,
-      options: Options,
+      given: Options,
       emit: (String) -> Unit = PairedLaunch::emit,
       properties: Map<String, String> = emptyMap(),
     ): SimulatorSupervisor {
+      // --from-snapshot is the first JVM's data, not every replacement's: a restart that clears
+      // the data (or keeps it, from the running app) must not bring the snapshot back.
+      val options = given.copy(properties = given.properties - SimulatorSupervisor.RESTORE_PROPERTY)
       val launch =
         SimulatorSupervisor.Launch(
           conversion.apk,
           listOf(conversion.entry.classesJar),
-          properties,
+          given.properties.filterKeys { it == SimulatorSupervisor.RESTORE_PROPERTY } + properties,
         )
       if (verbose) {
         System.err.println(
@@ -1805,7 +1844,13 @@ class AndroidSimulatorCommand(
           outliveExits =
             !options.onDemand && outlivesExits(live != null, control != null, liveWatch),
           // The watch of a pair is not what reloads: no second JVM waiting for it.
-          standby = standby && control != null && (device == null || device == reloadable),
+          // Nor while debugging: the standby's JDWP agent would want the debugger's port, which
+          // the running JVM holds. A restart stops the old JVM first, so it keeps the port.
+          standby =
+            standby &&
+              control != null &&
+              (device == null || device == reloadable) &&
+              options.debug == null,
           hideDisplay = desktop || (headless && !adb),
           // A restart's snapshot of the app's data, where a sandboxed simulator can write it.
           scratch = desktopWork?.takeIf { sandboxed },
@@ -3082,6 +3127,8 @@ class AndroidSimulatorCommand(
     val watchface: String? = null,
     /** Resource-only Watch Face Format APKs installed alongside DWF runtime (`--dwf-runtime`). */
     val wffApks: List<File> = emptyList(),
+    /** A JDWP agent in the simulator JVM (`--debug`), so a debugger attaches to the app. */
+    val debug: Debug? = null,
     /** Extra simulator JVM options, from [JVM_OPTIONS_ENV] (`-Xlog:…` while profiling a launch). */
     val jvmOptions: List<String> = emptyList(),
     /**
@@ -3103,6 +3150,23 @@ class AndroidSimulatorCommand(
      */
     val noLaunch: Boolean = false,
   )
+
+  /**
+   * `--debug`: the simulator JVM's JDWP agent on 127.0.0.1:[port]; [suspend]
+   * (`--wait-for-debugger`) stops it before `main` until a debugger attaches and resumes it.
+   */
+  data class Debug(val port: Int, val suspend: Boolean)
+
+  /** `--debug`, `--debug-port <n>` and `--wait-for-debugger`, each implying the first. */
+  internal fun debugOptions(args: List<String>): Debug? {
+    val port =
+      args.flagValue("--debug-port")?.let {
+        it.toIntOrNull()?.takeIf { p -> p in 1..65535 } ?: fail("--debug-port takes a port")
+      }
+    val suspend = "--wait-for-debugger" in args
+    if ("--debug" !in args && port == null && !suspend) return null
+    return Debug(port ?: Jdwp.freePort(), suspend)
+  }
 
   /** What [hostNatives] adds to a simulator's command line. */
   data class HostNatives(val libraryPath: List<String>, val properties: Map<String, String>)
@@ -3917,6 +3981,7 @@ class AndroidSimulatorCommand(
       }
       properties.putAll(options.properties)
       properties.putAll(robolectricProperties)
+      val debug = options.debug
       return SimulatorJvm.command(
         java = java,
         classpath = classpath,
@@ -3926,7 +3991,8 @@ class AndroidSimulatorCommand(
         properties = properties,
         maxHeap = options.maxHeap,
         libraryPath = options.libraryPath,
-        jvmOptions = options.jvmOptions,
+        jvmOptions =
+          listOfNotNull(debug?.let { Jdwp.agent(it.port, it.suspend) }) + options.jvmOptions,
         headless = options.headless,
       )
     }
@@ -3941,6 +4007,14 @@ class AndroidSimulatorCommand(
       inspect: (File) -> ApkFormFactor.Detected = ApkFormFactor::inspect,
     ): Options {
       var own = options
+      if (own.debug != null && app != topology.first()) {
+        // Each JVM's agent on a port of its own; the first keeps --debug-port.
+        own = own.copy(debug = own.debug!!.copy(port = Jdwp.freePort()))
+      }
+      if (app != topology.first() && SimulatorSupervisor.RESTORE_PROPERTY in own.properties) {
+        // --from-snapshot is the first app's data.
+        own = own.copy(properties = own.properties - SimulatorSupervisor.RESTORE_PROPERTY)
+      }
       if (app.device != topology.first().device && HOME_PROPERTY in own.properties) {
         // The home app (--home) is the first device's: another device keeps its own.
         own = own.copy(properties = own.properties - HOME_PROPERTY)
@@ -4229,6 +4303,11 @@ class AndroidSimulatorCommand(
                               error event says so and the WebView stays blank); none is
                               Robolectric's WebView, which loads nothing and starts no
                               Chromium, for runs that must not start a browser.
+        --cutout <shape>      The display's cutout, as the emulator's cutout overlays shape
+                              it: none (the default), punch-hole, tall, double, corner or
+                              waterfall. Apps see it in WindowInsets.getDisplayCutout() and
+                              displayCutout() insets; screenshots draw it black. Change it
+                              later with the display command's cutout.
         --audio <mode>        Sound playback for AudioTrack, MediaPlayer and SoundPool:
                               host plays to the host's speakers (the default when a window
                               is open, falling back to real-time pacing when the host has no
@@ -4270,6 +4349,13 @@ class AndroidSimulatorCommand(
                               (`auth: {email: ...}`, `battery: {level: 12}`). Repeat to
                               layer files; a later one wins. Defaults apply to whatever
                               a file leaves out. See docs/SIMULATOR.md "Device state".
+        --from-snapshot <name|dir>
+                              Start from a named snapshot ({"cmd":"snapshot","save":"<name>"},
+                              kept per package under ~/.local/state/android-simulator/
+                              snapshots, or XDG_STATE_HOME's) or a snapshotData directory: the app's data,
+                              external storage, Play services data and permissions are in
+                              place before Application.onCreate(), and the --state it was
+                              saved with applies when no --state is given.
         --firebase-emulator <spec>
                               Connect Firebase SDKs (Auth, Firestore, Realtime Database,
                               Storage, Functions) to a real Firebase Local Emulator Suite:
@@ -4345,6 +4431,13 @@ class AndroidSimulatorCommand(
                               ahead of the run, and leave one started for the next
                               ($POOL_ENV=1 does the same). --pool-stop ends the pool.
         --font-scale <f>      Font scale (default 1.0).
+        --debug               Run the simulator JVM with a JDWP agent on a free loopback port
+                              (printed on stderr), so jdb or an IDE's "Remote JVM Debug"
+                              attaches to the app's code; --adb's device always does, behind
+                              jdwp:<pid>.
+        --debug-port <port>   The JDWP agent's port (implies --debug; one simulator JVM).
+        --wait-for-debugger   Stop the simulator JVM before main until a debugger attaches and
+                              resumes it, as am set-debug-app -w does (implies --debug).
         --max-heap <size>     Each simulator JVM's maximum heap, e.g. 2g (default: an eighth
                               of the machine's memory, 768m to 2g, for each of a pair).
         --fingerprint <f>     Build.FINGERPRINT (default Robolectric's "robolectric", which some
@@ -4475,6 +4568,12 @@ internal const val WEBVIEW_PROPERTY = "composeai.simulator.webview"
  */
 internal fun webViewProperties(flag: String?): Map<String, String> =
   flag?.let { mapOf(WEBVIEW_PROPERTY to it) }.orEmpty()
+
+/** The shapes `--cutout` takes (`DisplayCutouts.Shape`). */
+internal val CUTOUT_SHAPES = listOf("none", "punch-hole", "tall", "double", "corner", "waterfall")
+
+/** The simulator's system property for `--cutout` (`DisplayCutouts.PROPERTY`). */
+internal const val CUTOUT_PROPERTY = "composeai.simulator.cutout"
 
 internal const val AUDIO_HOST = "host"
 internal const val AUDIO_MUTE = "mute"

@@ -14,8 +14,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * The services the virtual device's adb transport opens, by name, as `adbd`'s `service_to_fd`
  * dispatches them. Supports `shell:`, `shell,v2:`, `exec:`, `abb_exec:`, `sync:`, `tcp:` (for `adb
- * forward`), `reverse:` (for `adb reverse`), `reboot:`, `root:`, `unroot:`, `remount:`, and
- * `track-jdwp:` / `track-app:`.
+ * forward`), `reverse:` (for `adb reverse`), `reboot:`, `root:`, `unroot:`, `remount:`,
+ * `track-jdwp:` / `track-app:` (the simulator JVM's pid), and `jdwp:<pid>` (its debugger).
  */
 internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable {
 
@@ -31,6 +31,10 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
   }
 
   fun resolve(name: String): AdbService? {
+    // adb opens these without a colon. `adb jdwp` opens `jdwp`: the pids as lines, unframed.
+    if (name == "jdwp" || name == "track-jdwp" || name == "track-app") {
+      return AdbService { track(name, it) }
+    }
     val colon = name.indexOf(':')
     if (colon < 0) return null
     val service = name.substring(0, colon)
@@ -67,12 +71,77 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
       service == "remount" ->
         AdbService { it.write("remount is not supported: the simulator has no system partition\n") }
       service == "track-jdwp" || service == "track-app" ->
-        AdbService { stream ->
-          // No debuggable processes to report; the host keeps the stream open and closes it.
-          if (service == "track-jdwp") stream.write("0000")
-          while (stream.input.read() >= 0) Unit
-        }
+        AdbService { stream -> track(service, stream) }
+      service == "jdwp" -> {
+        val pid = argument.toLongOrNull() ?: return null
+        val simulator = device.debuggable(pid) ?: return null
+        AdbService { stream -> jdwp(simulator, stream) }
+      }
       else -> null
+    }
+  }
+
+  /**
+   * `track-jdwp:` / `track-app:` — the debuggable processes, sent at once and again whenever they
+   * change (an install or reboot starts a new simulator JVM), until the host closes the stream.
+   */
+  private fun track(service: String, stream: AdbDeviceServer.AdbStream) {
+    val closed = java.util.concurrent.atomic.AtomicBoolean()
+    Thread(
+        {
+          runCatching { while (stream.input.read() >= 0) Unit }
+          closed.set(true)
+        },
+        "adb-$service-in",
+      )
+      .apply {
+        isDaemon = true
+        start()
+      }
+    var sent: List<Long>? = null
+    var version = -1
+    try {
+      while (!closed.get() && !device.exit.isDone) {
+        val now = device.processesVersion
+        if (now != version) {
+          version = now
+          val pids = device.debuggablePids()
+          if (pids != sent) {
+            sent = pids
+            stream.write(
+              when (service) {
+                "jdwp" -> pids.joinToString("") { "$it\n" }.toByteArray()
+                "track-jdwp" -> Jdwp.trackJdwp(pids)
+                else -> Jdwp.trackApp(pids, if (device.abi() == "arm64-v8a") "arm64" else "x86_64")
+              },
+            )
+          }
+        }
+        Thread.sleep(100)
+      }
+    } catch (_: IOException) {
+      // The host went away.
+    }
+  }
+
+  /** `jdwp:<pid>` — the simulator JVM's JDWP agent, behind [Jdwp.Proxy]. */
+  private fun jdwp(simulator: SimulatorLink, stream: AdbDeviceServer.AdbStream) {
+    val port = simulator.jdwpPort ?: return
+    var counted = false
+    try {
+      Jdwp.Proxy(
+          port,
+          device.jdwpProcess(simulator),
+          onDebugger = {
+            counted = true
+            device.debuggers.incrementAndGet()
+            device.log("jdwp: a debugger attached to ${simulator.pid}")
+          },
+          log = device.log,
+        )
+        .run(stream.input, stream.output, closeHost = stream::close)
+    } finally {
+      if (counted) device.debuggers.decrementAndGet()
     }
   }
 

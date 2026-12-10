@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <string>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
 
@@ -115,6 +117,93 @@ extern "C" int AAsset_read(AAsset* asset, void* buf, size_t count) {
   return static_cast<int>(n);
 }
 extern "C" void AAsset_close(AAsset* asset) { delete asset; }
+extern "C" off64_t AAsset_seek64(AAsset* asset, off64_t offset, int whence) {
+  off64_t base = whence == SEEK_SET   ? 0
+                 : whence == SEEK_CUR ? static_cast<off64_t>(asset->position)
+                 : whence == SEEK_END ? static_cast<off64_t>(asset->bytes.size())
+                                      : -1;
+  if (base < 0 || base + offset < 0 || base + offset > static_cast<off64_t>(asset->bytes.size())) {
+    return -1;
+  }
+  asset->position = static_cast<size_t>(base + offset);
+  return static_cast<off64_t>(asset->position);
+}
+extern "C" off_t AAsset_seek(AAsset* asset, off_t offset, int whence) {
+  return static_cast<off_t>(AAsset_seek64(asset, offset, whence));
+}
+extern "C" off64_t AAsset_getRemainingLength64(AAsset* asset) {
+  return asset->bytes.size() - asset->position;
+}
+extern "C" off_t AAsset_getRemainingLength(AAsset* asset) {
+  return static_cast<off_t>(AAsset_getRemainingLength64(asset));
+}
+// The asset is in memory here, not in the APK as stored: true for every asset.
+extern "C" int AAsset_isAllocated(AAsset*) { return 1; }
+// A file descriptor over the asset's bytes (an anonymous file), from offset 0, as a device gives
+// one into the APK for an asset stored uncompressed (an engine's media, a game's audio banks).
+extern "C" int AAsset_openFileDescriptor64(AAsset* asset, off64_t* start, off64_t* length) {
+#ifdef __linux__
+  int fd = memfd_create("asset", MFD_CLOEXEC);
+#else
+  char path[] = "/tmp/asset-XXXXXX";
+  int fd = mkstemp(path);
+  if (fd >= 0) unlink(path);
+#endif
+  if (fd < 0) return -1;
+  size_t written = 0;
+  while (written < asset->bytes.size()) {
+    ssize_t n = write(fd, asset->bytes.data() + written, asset->bytes.size() - written);
+    if (n <= 0) {
+      close(fd);
+      return -1;
+    }
+    written += static_cast<size_t>(n);
+  }
+  if (start) *start = 0;
+  if (length) *length = static_cast<off64_t>(asset->bytes.size());
+  return fd;
+}
+extern "C" int AAsset_openFileDescriptor(AAsset* asset, off_t* start, off_t* length) {
+  off64_t start64 = 0, length64 = 0;
+  int fd = AAsset_openFileDescriptor64(asset, &start64, &length64);
+  if (start) *start = static_cast<off_t>(start64);
+  if (length) *length = static_cast<off_t>(length64);
+  return fd;
+}
+
+// A directory of assets: the names Java's AssetManager.list gives for it.
+struct AAssetDir {
+  std::vector<std::string> names;
+  size_t next = 0;
+};
+extern "C" AAssetDir* AAssetManager_openDir(AAssetManager* mgr, const char* dirName) {
+  JNIEnv* env = envOf(mgr->vm);
+  auto* dir = new AAssetDir();
+  jclass managerClass = env->GetObjectClass(mgr->manager);
+  jmethodID list =
+      env->GetMethodID(managerClass, "list", "(Ljava/lang/String;)[Ljava/lang/String;");
+  jstring name = env->NewStringUTF(dirName ? dirName : "");
+  auto names = static_cast<jobjectArray>(env->CallObjectMethod(mgr->manager, list, name));
+  env->DeleteLocalRef(name);
+  if (env->ExceptionCheck() || names == nullptr) {
+    env->ExceptionClear();
+    return dir;
+  }
+  for (jsize i = 0, n = env->GetArrayLength(names); i < n; i++) {
+    auto entry = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+    const char* chars = env->GetStringUTFChars(entry, nullptr);
+    dir->names.emplace_back(chars);
+    env->ReleaseStringUTFChars(entry, chars);
+    env->DeleteLocalRef(entry);
+  }
+  env->DeleteLocalRef(names);
+  return dir;
+}
+extern "C" const char* AAssetDir_getNextFileName(AAssetDir* dir) {
+  return dir->next < dir->names.size() ? dir->names[dir->next++].c_str() : nullptr;
+}
+extern "C" void AAssetDir_rewind(AAssetDir* dir) { dir->next = 0; }
+extern "C" void AAssetDir_close(AAssetDir* dir) { delete dir; }
 
 // AHardwareBuffer: no graphics memory on the host, so none is ever allocated or converted.
 extern "C" int AHardwareBuffer_allocate(const AHardwareBuffer_Desc*, AHardwareBuffer** out) {
@@ -134,8 +223,10 @@ extern "C" int AHardwareBuffer_unlock(AHardwareBuffer*, int32_t*) { return -ENOS
 extern "C" AHardwareBuffer* AHardwareBuffer_fromHardwareBuffer(JNIEnv*, jobject) { return nullptr; }
 extern "C" jobject AHardwareBuffer_toHardwareBuffer(JNIEnv*, AHardwareBuffer*) { return nullptr; }
 
+#ifndef ANDROID_SIMULATOR_NATIVE_WINDOW
 // ANativeWindow: no Surface is backed by a native window on the host, so none is ever returned,
-// and a library that only links these (CameraX's image utilities) still loads.
+// and a library that only links these (CameraX's image utilities) still loads. The bionic route's
+// libandroid.so has real ones instead (host-natives/bionic/nativewindow.c).
 struct ANativeWindow;
 struct ANativeWindow_Buffer;
 extern "C" ANativeWindow* ANativeWindow_fromSurface(JNIEnv*, jobject) { return nullptr; }
@@ -149,6 +240,7 @@ extern "C" int32_t ANativeWindow_setBuffersGeometry(ANativeWindow*, int32_t, int
 }
 extern "C" int32_t ANativeWindow_lock(ANativeWindow*, ANativeWindow_Buffer*, ARect*) { return -EINVAL; }
 extern "C" int32_t ANativeWindow_unlockAndPost(ANativeWindow*) { return -EINVAL; }
+#endif
 
 // ATrace: tracing is never enabled here.
 extern "C" bool ATrace_isEnabled() { return false; }

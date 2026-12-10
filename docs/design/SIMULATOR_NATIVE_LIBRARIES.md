@@ -223,7 +223,9 @@ spike runs the 0.88 template that way:
 Flutter is the second: it does draw its own pixels, but the Android embedding reaches its engine
 only through `FlutterJNI`'s natives. A host shim registers those over Flutter's Linux embedder
 engine at the APK's revision, so a debug APK runs on Linux x86_64:
-[`SIMULATOR_FLUTTER.md`](SIMULATOR_FLUTTER.md). Unity remains out of scope.
+[`SIMULATOR_FLUTTER.md`](SIMULATOR_FLUTTER.md). Unity's player can run too, on Linux x86_64 from
+an APK built for x86-64: the bionic route loads its libraries and draws its native OpenGL ES
+([`SIMULATOR_UNITY.md`](SIMULATOR_UNITY.md)).
 
 ## Platform gaps in upstream host builds
 
@@ -516,8 +518,9 @@ A host library loads, but these apps then need something the simulator does not 
   (`host-natives/angle/fetch.sh`; they build it themselves only before that is out), and shipped beside the
   library as the index entry's `files` (`libEGL.dylib`, `libGLESv2.dylib`), which a CLI extracts
   into the same directory.
-- **Unity.** The game's own code is ARM machine code (`libil2cpp.so`); no host build can stand in
-  for it.
+- **Unity.** The game's own code is machine code (`libil2cpp.so`); no host build can stand in for
+  it. An APK built for x86-64 runs its own libraries on Linux x86_64 instead
+  ([`SIMULATOR_UNITY.md`](SIMULATOR_UNITY.md)).
 - **Godot.** Nobody publishes a desktop `libgodot_android.so`: its JNI layer depends on Android
   window, EGL, asset and audio APIs. [LibGodot](https://github.com/migeran/libgodot) builds the
   engine as a desktop shared library, but drives it through GDExtension, not the `GodotLib` JNI the
