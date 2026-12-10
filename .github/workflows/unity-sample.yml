@@ -11,6 +11,10 @@ name: Unity Sample
 #     UNITY_PASSWORD; or
 #   - UNITY_SERIAL: a Plus or Pro serial, with UNITY_EMAIL and UNITY_PASSWORD.
 #
+# Without a licence, `apk-urls` runs Unity APKs someone else built instead: each is downloaded, its
+# native libraries listed, and the first with x86_64 Unity libraries is run (`--check launch`: a
+# screenshot after a minute, and the player's log).
+#
 # The APK is kept as the `unity-sample-apk` artifact, so it can be run elsewhere:
 #   android-simulator unity-sample.apk --sdk 36
 # The `simulate` job runs simulator_smoke.py's `--check unity`, and keeps its screenshots and log.
@@ -27,6 +31,10 @@ on:
         type: choice
         options: [GameActivity, Activity]
         default: GameActivity
+      apk-urls:
+        description: Instead of building, Unity APKs to try (space-separated https URLs)
+        type: string
+        default: ''
       simulate:
         description: Also run the APK in the simulator
         type: boolean
@@ -45,7 +53,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the APKs
+        if: inputs.apk-urls != ''
+        env:
+          APK_URLS: ${{ inputs.apk-urls }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/unity/downloaded
+          i=0
+          for url in $APK_URLS; do
+            case "$url" in https://*) ;; *) echo "::error::not an https URL: $url"; exit 1 ;; esac
+            i=$((i + 1))
+            curl -fsSL --proto '=https' --retry 3 -o "build/unity/downloaded/$i.apk" "$url" \
+              || { echo "::warning::could not download $url"; continue; }
+            echo "$url" > "build/unity/downloaded/$i.url"
+          done
+
       - name: Check for a Unity licence
+        if: inputs.apk-urls == ''
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
@@ -60,22 +89,21 @@ jobs:
       # The editor image with Android's SDK and NDK is large; the runner's own Android SDK, .NET and
       # Haskell are not needed in this job.
       - name: Free disk space
+        if: inputs.apk-urls == ''
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
             /opt/hostedtoolcache/CodeQL
           df -h /
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: inputs.apk-urls == ''
         with:
           path: samples/unity/Library
           key: unity-sample-library-${{ inputs.unity-version }}-${{ hashFiles('samples/unity/Assets/**', 'samples/unity/Packages/**') }}
           restore-keys: unity-sample-library-${{ inputs.unity-version }}-
 
       - uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4.8.2
+        if: inputs.apk-urls == ''
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
@@ -93,17 +121,26 @@ jobs:
           # No version from git tags: the checkout is shallow, and the sample has no releases.
           versioning: None
 
-      - name: Show the APK's native libraries
+      # Each APK's ABIs; the first with an x86_64 libunity.so is the one kept and run.
+      - name: Show the APKs' native libraries
         run: |
           set -euo pipefail
-          apk=$(find build/unity -name '*.apk' | head -n 1)
-          [ -n "$apk" ] || { echo "::error::the build wrote no APK"; exit 1; }
-          sudo cp "$apk" "$RUNNER_TEMP/unity-sample.apk"
+          chosen=""
+          while IFS= read -r apk; do
+            url=$(cat "${apk%.apk}.url" 2>/dev/null || echo "$apk")
+            abis=$(unzip -Z1 "$apk" 'lib/*' 2>/dev/null | cut -d/ -f2 | sort -u | tr '\n' ' ' || true)
+            unity=$(unzip -Z1 "$apk" 'lib/*/libunity.so' 2>/dev/null | cut -d/ -f2 | tr '\n' ' ' || true)
+            echo "$url: ABIs [ ${abis}] libunity.so [ ${unity}]"
+            echo "- \`$url\`: ABIs ${abis:-none}; libunity.so in ${unity:-none}" >> "$GITHUB_STEP_SUMMARY"
+            if [ -z "$chosen" ] && unzip -Z1 "$apk" 'lib/x86_64/libunity.so' >/dev/null 2>&1; then
+              chosen="$apk"
+            fi
+          done < <(find build/unity -name '*.apk' | sort)
+          [ -n "$chosen" ] || { echo "::error::no APK has an x86_64 libunity.so"; exit 1; }
+          echo "running $chosen" | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo cp "$chosen" "$RUNNER_TEMP/unity-sample.apk"
           sudo chown "$(id -u)" "$RUNNER_TEMP/unity-sample.apk"
-          ls -l "$RUNNER_TEMP/unity-sample.apk"
-          unzip -l "$RUNNER_TEMP/unity-sample.apk" 'lib/*'
-          unzip -l "$RUNNER_TEMP/unity-sample.apk" 'lib/x86_64/libunity.so' >/dev/null \
-            || { echo "::error::the APK has no x86_64 libunity.so"; exit 1; }
+          unzip -l "$RUNNER_TEMP/unity-sample.apk" 'lib/x86_64/*'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -167,15 +204,18 @@ jobs:
             "$RUNNER_TEMP/unity-sample.apk" --blockers || true
 
       - name: Run the player
+        env:
+          # Our sample has a check of its own; another app is launched and photographed.
+          CHECK: ${{ inputs.apk-urls == '' && 'unity' || 'launch' }}
         run: |
           set -euo pipefail
           rc=0
           python3 .github/scripts/simulator_smoke.py \
             --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
             --apk "$RUNNER_TEMP/unity-sample.apk" \
-            --check unity --sdk 36 --java "$JAVA_HOME_21_X64" --out build/unity-smoke || rc=$?
+            --check "$CHECK" --sdk 36 --java "$JAVA_HOME_21_X64" --out build/unity-smoke || rc=$?
           # The C library imports nothing defines, and the loader's notes, as annotations.
-          grep -E '^(bionic|SoLoaderHost):' build/unity-smoke/unity.stderr.log | sort -u \
+          grep -E '^(bionic|SoLoaderHost):' "build/unity-smoke/$CHECK.stderr.log" | sort -u \
             | sed 's/^/::warning::/' || true
           exit "$rc"
 
