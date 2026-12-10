@@ -568,11 +568,17 @@ static void fault_trampoline(int s, siginfo_t* info, void* uc) {
     call_action(&jvm_action[s], s, info, uc);
     return;
   }
+  struct sigaction run = *app;
+  if (run.sa_flags & SA_RESETHAND) {
+    /* One shot, as the kernel would: the app's registration goes back to the default. */
+    memset(&app_action[s], 0, sizeof app_action[s]);
+    app_action[s].sa_handler = SIG_DFL;
+  }
   sigset_t saved;
-  sigset_t mask = app->sa_mask;
-  if (!(app->sa_flags & SA_NODEFER)) sigaddset(&mask, s);
+  sigset_t mask = run.sa_mask;
+  if (!(run.sa_flags & SA_NODEFER)) sigaddset(&mask, s);
   pthread_sigmask(SIG_SETMASK, &mask, &saved);
-  call_action(app, s, info, uc);
+  call_action(&run, s, info, uc);
   pthread_sigmask(SIG_SETMASK, &saved, NULL);
 }
 

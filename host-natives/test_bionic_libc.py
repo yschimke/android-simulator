@@ -87,7 +87,8 @@ int main(int argc, char** argv) {
 # checks fault on purpose in its JIT code). As ART's sigchain does on Android, a fault in the
 # runtime's code (here anonymous executable memory, as JIT code is) must still reach the runtime's
 # handler, and only a fault in other code the app's. The app's first "previous" action is the
-# runtime's, and setting that back hands the app its own.
+# runtime's, and setting that back hands the app its own. A one-shot (SA_RESETHAND) app handler
+# runs once and leaves the app's registration at the default, as the kernel's would.
 SIGNAL_CHAIN = r"""
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -121,8 +122,13 @@ int main(int argc, char** argv) {
   if (!sigsetjmp(jb, 1)) ((void (*)(void))jit)();
   if (!sigsetjmp(jb, 1)) *(volatile int*)0 = 1;
   bionic_sigaction(SIGSEGV, &previous, &back);
-  printf("previous=%s runtime=%d app=%d back=%s\n", previous.handler == (void*)runtime ? "runtime" : "other",
-         runtime_hits, app_hits, back.handler == (void*)app ? "app" : "other");
+  struct bionic_sigaction once = {4 | 0x80000000 /* SA_SIGINFO | SA_RESETHAND */, (void*)app, 0, 0}, after;
+  bionic_sigaction(SIGSEGV, &once, NULL);
+  if (!sigsetjmp(jb, 1)) *(volatile int*)0 = 1;
+  bionic_sigaction(SIGSEGV, &previous, &after);
+  printf("previous=%s runtime=%d app=%d back=%s reset=%s\n", previous.handler == (void*)runtime ? "runtime" : "other",
+         runtime_hits, app_hits, back.handler == (void*)app ? "app" : "other",
+         after.handler == (void*)0 /* SIG_DFL */ ? "default" : "kept");
   return 0;
 }
 """
@@ -181,7 +187,7 @@ class BionicLibcTest(unittest.TestCase):
             [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("previous=runtime runtime=1 app=1 back=app", run.stdout)
+        self.assertIn("previous=runtime runtime=1 app=2 back=app reset=default", run.stdout)
 
 
 if __name__ == "__main__":
