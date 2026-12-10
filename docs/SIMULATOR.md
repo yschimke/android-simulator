@@ -2275,7 +2275,10 @@ throughput both ways (and the bandwidth estimates with it), and `block` refuses 
 still fails on the name; the JVM's `InetAddress` resolver, wrapped; and a `SocketImplFactory` around
 the platform's sockets. Clients on `java.net.Socket` — OkHttp, `HttpURLConnection`, Ktor's OkHttp
 and Android engines — are covered; NIO channels (Ktor CIO, `java.net.http.HttpClient`) and SOCKS
-proxies see only the resolver. The reply's `traffic` counts what was `refused` and `cut`.
+proxies see only the resolver. Server sockets the app opens (an `SSLServerSocket` included) go
+through the gate's own factory too, so they can accept once the client factory is set, but the
+connections they accept are not shaped: the client end is. The reply's `traffic` counts what was
+`refused` and `cut`.
 
 #### Home network names
 

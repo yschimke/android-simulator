@@ -20,6 +20,11 @@ import java.util.Set;
  * A client socket that asks {@link NetworkGate} before it connects, can be cut while open, and
  * shapes its streams (latency before each response, a throughput cap). Everything else is the
  * platform's own socket, reached by reflection: {@code SocketImpl}'s methods are protected.
+ *
+ * <p>Server sockets use it too, unshaped: a platform server socket refuses to accept into a socket
+ * of this class, which is what an {@code SSLServerSocket} accepts into once {@link NetworkGate}
+ * installs the client factory. A connection it accepts passes through as the platform's socket
+ * would: the client end, when it is in this JVM, is the one gated.
  */
 final class GatedSocketImpl extends SocketImpl {
 
@@ -115,8 +120,13 @@ final class GatedSocketImpl extends SocketImpl {
   }
 
   static SocketImpl platform() {
+    return platform(false);
+  }
+
+  /** The platform's socket: a listening one when [server]. */
+  static SocketImpl platform(boolean server) {
     try {
-      return (SocketImpl) CREATE_PLATFORM.invoke(null, false);
+      return (SocketImpl) CREATE_PLATFORM.invoke(null, server);
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException(e);
     }
@@ -126,6 +136,9 @@ final class GatedSocketImpl extends SocketImpl {
   private volatile String host;
   private volatile InetSocketAddress remote;
   private volatile boolean cut;
+
+  /** A server socket, or a connection one accepted: no gating, shaping or recording. */
+  private volatile boolean passthrough;
 
   /** This socket in the network inspector's {@link SocketLog}; 0 when it was not recording. */
   private long logId;
@@ -144,6 +157,13 @@ final class GatedSocketImpl extends SocketImpl {
 
   GatedSocketImpl(SocketImpl delegate) {
     this.delegate = delegate;
+  }
+
+  /** A listening socket's: it and the connections it accepts are the platform's, unshaped. */
+  static GatedSocketImpl server() {
+    GatedSocketImpl server = new GatedSocketImpl(platform(true));
+    server.passthrough = true;
+    return server;
   }
 
   String host() {
@@ -276,12 +296,19 @@ final class GatedSocketImpl extends SocketImpl {
 
   @Override
   protected void accept(SocketImpl s) throws IOException {
-    call(ACCEPT, s instanceof GatedSocketImpl ? ((GatedSocketImpl) s).delegate : s);
+    if (s instanceof GatedSocketImpl) {
+      GatedSocketImpl accepted = (GatedSocketImpl) s;
+      accepted.passthrough = true;
+      call(ACCEPT, accepted.delegate);
+    } else {
+      call(ACCEPT, s);
+    }
   }
 
   @Override
   protected InputStream getInputStream() throws IOException {
     InputStream in = (InputStream) call(INPUT);
+    if (passthrough) return in;
     return new FilterInputStream(in) {
       @Override
       public int read() throws IOException {
@@ -312,6 +339,7 @@ final class GatedSocketImpl extends SocketImpl {
   @Override
   protected OutputStream getOutputStream() throws IOException {
     OutputStream out = (OutputStream) call(OUTPUT);
+    if (passthrough) return out;
     return new FilterOutputStream(out) {
       @Override
       public void write(int b) throws IOException {

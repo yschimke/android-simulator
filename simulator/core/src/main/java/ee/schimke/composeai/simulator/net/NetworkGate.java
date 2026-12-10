@@ -9,6 +9,7 @@ import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ProxySelector;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.URI;
@@ -87,6 +88,17 @@ public final class NetworkGate {
         seams.add("sockets");
       } catch (IOException e) {
         // Another factory is already set: leave it.
+      }
+      // With the client factory set, a platform server socket can no longer accept into the
+      // sockets an SSLServerSocket makes (they are this factory's): server sockets made from now
+      // on are the gate's too, and pass what they accept through unshaped.
+      if (seams.contains("sockets")) {
+        try {
+          ServerSocket.setSocketFactory(GatedSocketImpl::server);
+          seams.add("serverSockets");
+        } catch (IOException e) {
+          // Another factory is already set: leave it.
+        }
       }
     }
     return seams;
