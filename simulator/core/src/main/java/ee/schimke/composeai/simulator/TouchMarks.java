@@ -8,6 +8,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,8 +41,11 @@ final class TouchMarks {
   private TouchMarks() {}
 
   static void record(MotionEvent event) {
+    if (!touch(event)) return;
     synchronized (LOCK) {
       int action = event.getActionMasked();
+      // A move with no finger down is no gesture (a hover a source sent as one).
+      if (action == MotionEvent.ACTION_MOVE && !down) return;
       if (action == MotionEvent.ACTION_DOWN) {
         trail.clear();
         maxPointers = 0;
@@ -62,6 +66,27 @@ final class TouchMarks {
         down = true;
       }
     }
+  }
+
+  /**
+   * Whether [event] is a finger's, as a device's touch marks and pointer location draw: a down,
+   * move, up or cancel, not a hover, scroll or button, and not from a mouse (an event with no
+   * source, as an injected one may have, counts as a finger's).
+   */
+  static boolean touch(MotionEvent event) {
+    switch (event.getActionMasked()) {
+      case MotionEvent.ACTION_DOWN:
+      case MotionEvent.ACTION_MOVE:
+      case MotionEvent.ACTION_UP:
+      case MotionEvent.ACTION_CANCEL:
+      case MotionEvent.ACTION_POINTER_DOWN:
+      case MotionEvent.ACTION_POINTER_UP:
+        break;
+      default:
+        return false;
+    }
+    return !event.isFromSource(InputDevice.SOURCE_MOUSE)
+        && !event.isFromSource(InputDevice.SOURCE_TOUCHPAD);
   }
 
   /** Forgets the last gesture (a test's reset). */

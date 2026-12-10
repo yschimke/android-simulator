@@ -72,4 +72,20 @@ public class TouchMarksTest {
     assertNotEquals(Color.BLACK, out.getPixel(200, 500));
     assertNotEquals(Color.BLACK, out.getPixel(390, 2));
   }
+
+  @Test
+  public void hoversScrollsAndAMouseAreNoFinger() {
+    TouchMarks.reset();
+    long t = SystemClock.uptimeMillis();
+    TouchMarks.record(MotionEvent.obtain(t, t, MotionEvent.ACTION_HOVER_MOVE, 100, 300, 0));
+    TouchMarks.record(MotionEvent.obtain(t, t, MotionEvent.ACTION_SCROLL, 100, 300, 0));
+    TouchMarks.record(MotionEvent.obtain(t, t, MotionEvent.ACTION_MOVE, 100, 300, 0));
+    MotionEvent mouse = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 100, 300, 0);
+    mouse.setSource(android.view.InputDevice.SOURCE_MOUSE);
+    TouchMarks.record(mouse);
+    Settings.System.putInt(app.getContentResolver(), TouchMarks.SHOW_TOUCHES, 1);
+    Settings.System.putInt(app.getContentResolver(), TouchMarks.POINTER_LOCATION, 1);
+    Bitmap bitmap = white();
+    assertSame("no finger went down", bitmap, TouchMarks.draw(bitmap, app.getContentResolver(), 1f));
+  }
 }
