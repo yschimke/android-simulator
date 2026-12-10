@@ -135,7 +135,7 @@ final class LocationRoute {
     long span = times[i + 1] - times[i];
     double f = span <= 0 ? 1.0 : (double) (t - times[i]) / span;
     double lat = a.lat + (b.lat - a.lat) * f;
-    double lng = a.lng + (b.lng - a.lng) * f;
+    double lng = wrapLongitude(a.lng + shortestDelta(a.lng, b.lng) * f);
     double altitude =
         Double.isNaN(a.altitude) || Double.isNaN(b.altitude)
             ? (Double.isNaN(a.altitude) ? b.altitude : a.altitude)
@@ -144,6 +144,23 @@ final class LocationRoute {
     double speed = span <= 0 ? 0 : segment / (span / 1000.0) * speedMultiplier;
     double bearing = segment > 0 ? bearingDeg(a, b) : 0;
     return new Fix(lat, lng, altitude, bearing, speed, accuracy);
+  }
+
+  /**
+   * The signed degrees from {@code from} to {@code to} the short way round: across the
+   * antimeridian (179.999° to -179.999°) it is 0.002°, not -359.998°.
+   */
+  static double shortestDelta(double from, double to) {
+    double d = (to - from) % 360.0;
+    if (d > 180.0) d -= 360.0;
+    if (d < -180.0) d += 360.0;
+    return d;
+  }
+
+  /** {@code lng} in [-180, 180). */
+  static double wrapLongitude(double lng) {
+    double w = ((lng + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
+    return w;
   }
 
   JSONObject describe() throws JSONException {

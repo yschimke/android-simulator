@@ -194,4 +194,22 @@ public class LocationRouteTest {
     assertEquals(List.of(0, 0, 0, 1, 1), laps);
     assertTrue(playback.running());
   }
+
+  @Test
+  public void aSegmentAcrossTheAntimeridianGoesTheShortWay() throws Exception {
+    LocationRoute route =
+        LocationRoute.parse(
+            "dateline.geojson",
+            "{\"type\":\"LineString\",\"coordinates\":[[179.999,0],[-179.999,0]]}",
+            1.0);
+    // About 222 m: not most of the way round the world.
+    assertTrue(route.lengthM() < 300);
+    LocationRoute.Fix middle = route.sample(route.durationMs() / 2, 1.0);
+    assertEquals(180.0, Math.abs(middle.lng), 0.0005);
+    LocationRoute.Fix quarter = route.sample(route.durationMs() / 4, 1.0);
+    assertEquals(179.9995, quarter.lng, 0.0002);
+    LocationRoute.Fix late = route.sample(route.durationMs() * 3 / 4, 1.0);
+    assertEquals(-179.9995, late.lng, 0.0002);
+    assertEquals(90.0, middle.bearing, 0.5);
+  }
 }
