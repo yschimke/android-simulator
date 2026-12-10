@@ -86,12 +86,78 @@ bool CheckException(JNIEnv* env, const char* where) {
   return true;
 }
 
+// JNI's *UTF* string calls use modified UTF-8, which writes a character outside the BMP (an emoji)
+// as two 3-byte surrogates; the engine speaks standard UTF-8. These two convert through UTF-16.
+// Malformed input becomes U+FFFD.
 std::string JavaString(JNIEnv* env, jstring value) {
   if (value == nullptr) return std::string();
-  const char* chars = env->GetStringUTFChars(value, nullptr);
-  std::string result(chars);
-  env->ReleaseStringUTFChars(value, chars);
+  jsize length = env->GetStringLength(value);
+  const jchar* chars = env->GetStringChars(value, nullptr);
+  std::string result;
+  result.reserve(static_cast<size_t>(length));
+  for (jsize i = 0; i < length; i++) {
+    uint32_t c = chars[i];
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < length && chars[i + 1] >= 0xDC00 &&
+        chars[i + 1] <= 0xDFFF) {
+      c = 0x10000 + ((c - 0xD800) << 10) + (chars[++i] - 0xDC00);
+    } else if (c >= 0xD800 && c <= 0xDFFF) {
+      c = 0xFFFD;
+    }
+    if (c < 0x80) {
+      result += static_cast<char>(c);
+    } else if (c < 0x800) {
+      result += static_cast<char>(0xC0 | (c >> 6));
+      result += static_cast<char>(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+      result += static_cast<char>(0xE0 | (c >> 12));
+      result += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+      result += static_cast<char>(0x80 | (c & 0x3F));
+    } else {
+      result += static_cast<char>(0xF0 | (c >> 18));
+      result += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+      result += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+      result += static_cast<char>(0x80 | (c & 0x3F));
+    }
+  }
+  env->ReleaseStringChars(value, chars);
   return result;
+}
+
+jstring NewJavaString(JNIEnv* env, const char* utf8) {
+  if (utf8 == nullptr) return nullptr;
+  const unsigned char* p = reinterpret_cast<const unsigned char*>(utf8);
+  std::vector<jchar> out;
+  while (*p != 0) {
+    uint32_t c = *p;
+    int extra = c < 0x80             ? 0
+                : (c >> 5) == 0x6    ? 1
+                : (c >> 4) == 0xE    ? 2
+                : (c >> 3) == 0x1E   ? 3
+                                     : -1;
+    uint32_t min = extra == 1 ? 0x80 : extra == 2 ? 0x800 : 0x10000;
+    p++;
+    if (extra < 0) {
+      out.push_back(0xFFFD);
+      continue;
+    }
+    if (extra > 0) {
+      c &= 0x3F >> extra;
+      int i = 0;
+      for (; i < extra && (*p & 0xC0) == 0x80; i++, p++) c = (c << 6) | (*p & 0x3F);
+      if (i < extra || c < min || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) {
+        out.push_back(0xFFFD);
+        continue;
+      }
+    }
+    if (c >= 0x10000) {
+      c -= 0x10000;
+      out.push_back(static_cast<jchar>(0xD800 + (c >> 10)));
+      out.push_back(static_cast<jchar>(0xDC00 + (c & 0x3FF)));
+    } else {
+      out.push_back(static_cast<jchar>(c));
+    }
+  }
+  return env->NewString(out.data(), static_cast<jsize>(out.size()));
 }
 
 // One FlutterJNI's engine: what nativeAttach returns as the shell holder.
@@ -243,7 +309,7 @@ void OnPlatformMessage(const FlutterPlatformMessage* message, void* user_data) {
     memcpy(data, message->message, message->message_size);
     buffer = env->NewDirectByteBuffer(data, static_cast<jlong>(message->message_size));
   }
-  jstring channel = env->NewStringUTF(message->channel);
+  jstring channel = NewJavaString(env, message->channel);
   env->CallVoidMethod(shell->jni, g_handle_platform_message, channel, buffer, reply_id,
                       reinterpret_cast<jlong>(data));
   CheckException(env, "FlutterJNI.handlePlatformMessage");
@@ -313,7 +379,7 @@ void SendMetrics(Shell* shell) {
 void LogMessage(const char* tag, const char* message, void*) {
   JNIEnv* env = Env();
   jstring jtag = env->NewStringUTF(tag != nullptr ? tag : "flutter");
-  jstring jmessage = env->NewStringUTF(message);
+  jstring jmessage = NewJavaString(env, message);
   env->CallStaticIntMethod(g_log_class, g_log_println, 4 /* INFO */, jtag, jmessage);
   CheckException(env, "Log.println");
   env->DeleteLocalRef(jtag);
@@ -448,7 +514,7 @@ void OnUpdateSemantics(const FlutterSemanticsUpdate2* update, void* user_data) {
     jclass string_class = env->FindClass("java/lang/String");
     jobjectArray strings = env->NewObjectArray(actions.strings.size(), string_class, nullptr);
     for (size_t i = 0; i < actions.strings.size(); i++) {
-      jstring value = env->NewStringUTF(actions.strings[i].c_str());
+      jstring value = NewJavaString(env, actions.strings[i].c_str());
       env->SetObjectArrayElement(strings, i, value);
       env->DeleteLocalRef(value);
     }
@@ -518,7 +584,7 @@ void OnUpdateSemantics(const FlutterSemanticsUpdate2* update, void* user_data) {
   jclass string_class = env->FindClass("java/lang/String");
   jobjectArray strings = env->NewObjectArray(w.strings.size(), string_class, nullptr);
   for (size_t i = 0; i < w.strings.size(); i++) {
-    jstring value = env->NewStringUTF(w.strings[i].c_str());
+    jstring value = NewJavaString(env, w.strings[i].c_str());
     env->SetObjectArrayElement(strings, i, value);
     env->DeleteLocalRef(value);
   }
@@ -676,7 +742,7 @@ void JNICALL NativeInit(JNIEnv* env, jclass, jobject context, jobjectArray args,
   jmethodID get_assets = env->GetMethodID(context_class, "getAssets", "()Landroid/content/res/AssetManager;");
   jobject assets = env->CallObjectMethod(context, get_assets);
   jstring from = env->NewStringUTF("flutter_assets");
-  jstring to = env->NewStringUTF(g_assets_dir.c_str());
+  jstring to = NewJavaString(env, g_assets_dir.c_str());
   env->CallStaticVoidMethod(g_host_class, g_host_extract_assets, assets, from, to);
   CheckException(env, "FlutterHost.extractAssets");
   (void)engine_caches_path;
