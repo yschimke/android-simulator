@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.cli.BionicLibraries
+import ee.schimke.composeai.cli.FlutterHostEngine
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.browser.BrowserBroker
 import ee.schimke.composeai.cli.simulator.browser.BrowserLaunch
@@ -3122,11 +3123,20 @@ class AndroidSimulatorCommand(
         mapOf(BionicLibraries.PROPERTY to dir.absolutePath),
       )
     }
+    val fetcher = HostNativesProvision.fetcherFor(environment.httpClientFactory)
     val resolved =
       HostNativesProvision.resolve(
         apk = apk,
         sdk = options.sdk,
-        fetcher = HostNativesProvision.fetcherFor(environment.httpClientFactory),
+        fetcher = fetcher,
+        noNetwork = environment.isOffline(),
+      )
+    // A Flutter app's engine: the shim named libflutter.so, over Flutter's Linux embedder engine.
+    val flutter =
+      FlutterHostEngine.prepare(
+        apk,
+        HostNativesProvision.cacheRoot(),
+        fetcher,
         noNetwork = environment.isOffline(),
       )
     // The APK's other x86_64 libraries (its own C or C++), readied for glibc beside them.
@@ -3136,14 +3146,21 @@ class AndroidSimulatorCommand(
           apk,
           standIns,
           HostNativesProvision.cacheRoot(),
-          skip = resolved.served,
+          // Never Flutter's Android engine, which needs the device's GPU drivers (libGLESv2): it
+          // runs as the host engine above or not at all, as --blockers then says.
+          skip =
+            resolved.served +
+              if (FlutterHostEngine.isFlutter(apk)) setOf(FlutterHostEngine.LIBRARY)
+              else emptySet(),
         )
       }
-    val dirs = resolved.dirs + listOfNotNull(rest)
+    val dirs = listOfNotNull(flutter?.shimDir) + resolved.dirs + listOfNotNull(rest)
     if (dirs.isEmpty()) return HostNatives(emptyList(), emptyMap())
-    val properties =
-      if (rest == null) resolved.properties
-      else resolved.properties + (BionicLibraries.PROPERTY to rest.absolutePath)
+    var properties = resolved.properties
+    if (rest != null) properties = properties + (BionicLibraries.PROPERTY to rest.absolutePath)
+    if (flutter != null) {
+      properties = properties + (FlutterHostEngine.PROPERTY to flutter.engineDir.absolutePath)
+    }
     return HostNatives(
       withJvmLibraryPath(dirs, System.getProperty("java.library.path")),
       properties,

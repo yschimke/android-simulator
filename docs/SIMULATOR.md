@@ -63,7 +63,7 @@ CLI itself still runs on 17) and an Android SDK platform's `android.jar` (`ANDRO
 | Use | When |
 | --- | --- |
 | **The simulator** | An agent or CI needs a Compose or View app running in seconds, with no KVM, GPU or emulator image: in a cloud sandbox, a container, a laptop on battery. Scripted device state (a paired watch, Bluetooth peripherals, network modes, permissions, Play services answers, Firebase) and checks that read the hierarchy and take screenshots. |
-| **An emulator** | Pixel-exact rendering, GPU, camera or media pipelines, native code with no [host build](#constraints), Flutter apps and Unity apps built only for ARM (`--blockers` names them), real Play services, or behaviour the system enforces (Doze, process death, recents). |
+| **An emulator** | Pixel-exact rendering, GPU, camera or media pipelines, native code with no [host build](#constraints), Unity apps built only for ARM, React Native or Flutter apps off Linux x86_64 or Flutter release builds (`--blockers` names them), real Play services, or behaviour the system enforces (Doze, process death, recents). |
 | **A device** | Performance, sensors, radios, push delivery, and anything the hardware decides. |
 
 The simulator is not an emulator: it runs the app's classes on the host JVM over Robolectric's
@@ -3875,8 +3875,9 @@ there), and every sandboxed launch after binds that copy in read-only. An app ca
 the next app reads. A different simulator build or SDK warms a new copy.
 
 `--blockers` lists what the APK uses that the simulator cannot run, and exits: a framework whose
-engine is the app (React Native, Flutter or Unity, unless its libraries run on the
-[bionic route](design/SIMULATOR_BIONIC.md); `kind` `framework`, listed first), native libraries
+engine is the app (React Native, Flutter or Unity where the simulator has no [route](#constraints)
+for it, such as Unity's libraries off the [bionic route](design/SIMULATOR_BIONIC.md); `kind`
+`framework`, listed first), native libraries
 with no desktop build, and the Google Play services and Play APIs it calls, each `unavailable`,
 `degrades` (the app's own fallback takes over: a crash reporter's NDK half, ads) or `simulated`.
 `--desktop` prints the same before the window opens, the window's status line names the
@@ -6077,6 +6078,18 @@ What does not, or not yet:
   builds (an app's own C, such as Freebloks' `libktx` or Antimine's `libsgtatham`). How it works
   and what it covers:
   [`design/SIMULATOR_BIONIC.md`](design/SIMULATOR_BIONIC.md).
+
+  The third is a Flutter debug APK on a Linux x86_64 host. Its `libflutter.so` is not loaded: the
+  distribution's `lib-flutter/libflutter.so` stands in for it, a shim that implements the Android
+  embedding's `FlutterJNI` natives over Flutter's Linux embedder engine. `launch` reads the engine
+  revision from the APK, downloads that revision's `linux-x64-embedder.zip` from Flutter's storage
+  once (43 MB; `FLUTTER_STORAGE_BASE_URL` for a mirror) into
+  `${XDG_CACHE_HOME:-~/.cache}/composeai/host-natives/flutter/`, and runs the APK's Dart kernel on
+  it in JIT mode. Channels, plugins' Java halves, `tap` and `hierarchy` (from Flutter's semantics)
+  work; release and profile builds (AOT), textures and platform views do not.
+  `ANDROID_SIMULATOR_FLUTTER=off` turns it off; a directory holding `libflutter_engine.so` and
+  `icudtl.dat` replaces the download. How it works:
+  [`design/SIMULATOR_FLUTTER.md`](design/SIMULATOR_FLUTTER.md).
 - **Google Play services, DRM** — Play services is reported installed but does not run
   ([above](#google-play-services)): its common clients (sign-in, Block Store, Restore Credentials,
   location, Maps, billing, Play Core, Cast, Nearby, Pay, ads, the scanner and more) are simulated
