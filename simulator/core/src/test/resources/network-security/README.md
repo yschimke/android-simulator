@@ -12,4 +12,6 @@ Regenerate with openssl: a self-signed CA, a server key and CSR signed by it wit
 
 `cross/`: a cross-signed path. `intA.pem` and `intB.pem` are one intermediate ("Cross
 Intermediate", one key) signed by `rootA.pem` and `rootB.pem`; `leaf.pem` (`cross.example`) is
-signed by that intermediate's key, so either can issue it. Generated the same way, keys discarded.
+signed by that intermediate's key, so either can issue it. `intBExpired.pem` is the same
+intermediate signed by `rootB.pem` but valid only during 2020 (made with `openssl ca -startdate
+-enddate`). Generated the same way, keys discarded.

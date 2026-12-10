@@ -12,6 +12,13 @@ import java.security.Provider;
 import java.security.Security;
 import java.security.cert.CertPathValidatorException;
 import java.security.cert.CertificateException;
+import java.security.cert.CertPathBuilder;
+import java.security.cert.CertStore;
+import java.security.cert.CollectionCertStoreParameters;
+import java.security.cert.PKIXBuilderParameters;
+import java.security.cert.PKIXCertPathBuilderResult;
+import java.security.cert.TrustAnchor;
+import java.security.cert.X509CertSelector;
 import java.security.cert.X509Certificate;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
@@ -227,15 +234,18 @@ public final class TrustGate {
   }
 
   /**
-   * The path from [chain]'s leaf up to a certificate of [anchors]: each next certificate the
-   * previous one's issuer (by name and signature), taken from [chain] until an anchor issues it.
-   * Where several certificates could issue the same one (cross-signed intermediates sharing a name
-   * and key), it backtracks until a path reaches an anchor, as the validator did. With none, the
-   * leaf and the issuers it found first.
+   * The path from [chain]'s leaf up to a certificate of [anchors], as PKIX validates it: built by
+   * {@link CertPathBuilder} from [chain]'s certificates, so validity, basic constraints and key
+   * usage choose among cross-signed intermediates as the validator did. Should no valid path be
+   * found (the check that called this has already accepted the chain), the path by issuer name
+   * and signature, backtracking until it reaches an anchor; with none, the leaf and the issuers
+   * found first.
    */
   static List<X509Certificate> trustedPath(X509Certificate[] chain, List<X509Certificate> anchors) {
     List<X509Certificate> path = new ArrayList<>();
     if (chain.length == 0) return path;
+    List<X509Certificate> validated = validatedPath(chain, anchors);
+    if (validated != null) return validated;
     path.add(chain[0]);
     if (extend(path, List.of(chain), anchors)) return path;
     // No path reaches an anchor: the greedy one.
@@ -245,6 +255,34 @@ public final class TrustGate {
       path.add(next);
     }
     return path;
+  }
+
+  /** The PKIX path from [chain]'s leaf to one of [anchors], the anchor included; null if none. */
+  private static List<X509Certificate> validatedPath(
+      X509Certificate[] chain, List<X509Certificate> anchors) {
+    if (anchors.contains(chain[0])) return new ArrayList<>(List.of(chain[0]));
+    try {
+      java.util.Set<TrustAnchor> trust = new java.util.HashSet<>();
+      for (X509Certificate anchor : anchors) trust.add(new TrustAnchor(anchor, null));
+      if (trust.isEmpty()) return null;
+      X509CertSelector target = new X509CertSelector();
+      target.setCertificate(chain[0]);
+      PKIXBuilderParameters params = new PKIXBuilderParameters(trust, target);
+      params.setRevocationEnabled(false);
+      params.addCertStore(
+          CertStore.getInstance(
+              "Collection", new CollectionCertStoreParameters(List.of(chain))));
+      PKIXCertPathBuilderResult result =
+          (PKIXCertPathBuilderResult) CertPathBuilder.getInstance("PKIX").build(params);
+      List<X509Certificate> path = new ArrayList<>();
+      for (java.security.cert.Certificate cert : result.getCertPath().getCertificates()) {
+        path.add((X509Certificate) cert);
+      }
+      path.add(result.getTrustAnchor().getTrustedCert());
+      return path;
+    } catch (java.security.GeneralSecurityException e) {
+      return null;
+    }
   }
 
   /** Extends [path] (ending in a certificate not yet anchored) until an anchor; false if none. */

@@ -387,6 +387,41 @@ public class TrustGateTest {
   }
 
   @Test
+  public void anExpiredCrossSignedIntermediateIsNotThePinnedPath() throws Exception {
+    X509Certificate leaf = certificate("cross/leaf.pem");
+    X509Certificate intA = certificate("cross/intA.pem");
+    X509Certificate expiredIntB = certificate("cross/intBExpired.pem");
+    X509Certificate rootA = certificate("cross/rootA.pem");
+    X509Certificate rootB = certificate("cross/rootB.pem");
+    // Both roots trusted, but the path through B uses an expired intermediate: PKIX goes via A.
+    X509Certificate[] chain = {leaf, expiredIntB, intA};
+    assertEquals(List.of(leaf, intA, rootA), TrustGate.trustedPath(chain, List.of(rootB, rootA)));
+    Anchor both = new Anchor("@raw/roots", false, List.of(rootB, rootA));
+    NetworkSecurityConfig pinnedA =
+        new NetworkSecurityConfig(
+            "test",
+            34,
+            config(List.of(both), List.of(new Pin("SHA-256", TrustGate.spkiSha256(rootA))), null),
+            List.of(),
+            List.of());
+    assertEquals(
+        List.of(leaf, intA, rootA), TrustGate.check(pinnedA, null, chain, "RSA", null, null));
+    NetworkSecurityConfig pinnedB =
+        new NetworkSecurityConfig(
+            "test",
+            34,
+            config(List.of(both), List.of(new Pin("SHA-256", TrustGate.spkiSha256(rootB))), null),
+            List.of(),
+            List.of());
+    try {
+      TrustGate.check(pinnedB, null, chain, "RSA", null, null);
+      fail("a pin on the root of the expired path held");
+    } catch (java.security.cert.CertificateException e) {
+      assertEquals("Pin verification failed", e.getMessage());
+    }
+  }
+
+  @Test
   public void okHttpsCertificatePinnerFindsTheConfigsCa() throws Exception {
     install(config(List.of(raw("@raw/test_ca", ca, false)), List.of(), null));
     assertTrue(List.of(TrustGate.platformDefault().getAcceptedIssuers()).contains(ca));
