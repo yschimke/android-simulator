@@ -29,7 +29,8 @@ def abis(archive: zipfile.ZipFile) -> tuple[set[str], set[str]]:
             libs.add(parts[1])
             if parts[2] == "libunity.so":
                 unity.add(parts[1])
-        elif name.endswith(".apk") and "/" not in name.strip("/"):
+        elif name.endswith(".apk"):
+            # At the root of an .xapk or .apkm, under splits/ or standalones/ in an .apks.
             with zipfile.ZipFile(io.BytesIO(archive.read(name))) as inner:
                 inner_libs, inner_unity = abis(inner)
                 libs |= inner_libs
