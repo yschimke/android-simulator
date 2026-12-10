@@ -88,7 +88,6 @@ public final class TrustGate {
       Collections.synchronizedMap(new IdentityHashMap<>());
 
   private static volatile X509ExtendedTrustManager system;
-  private static volatile X509ExtendedTrustManager userManager;
 
   private TrustGate() {}
 
@@ -113,8 +112,11 @@ public final class TrustGate {
 
   /** The simulated device's user-installed CAs: what a {@code user} trust anchor trusts. */
   public static void userCertificates(List<X509Certificate> certificates) {
+    // A new list each time: its manager is cached under that list, so a manager built from the old
+    // CAs while they change is cached under the old list and never answers for the new one.
+    List<X509Certificate> old = user;
     user = Collections.unmodifiableList(new ArrayList<>(certificates));
-    userManager = null;
+    managers.remove(old);
   }
 
   public static List<X509Certificate> userCertificates() {
@@ -361,8 +363,11 @@ public final class TrustGate {
   private static X509ExtendedTrustManager manager(Anchor anchor) {
     if (anchor.isSystem()) return system();
     if (anchor.isUser()) {
-      X509ExtendedTrustManager m = userManager;
-      if (m == null && !user.isEmpty()) userManager = m = fromCertificates(user);
+      List<X509Certificate> current = user;
+      if (current.isEmpty()) return null;
+      X509ExtendedTrustManager m = managers.computeIfAbsent(current, TrustGate::fromCertificates);
+      // Replaced while it was built: the old list's manager must not stay cached.
+      if (current != user) managers.remove(current);
       return m;
     }
     if (anchor.certificates.isEmpty()) return null;
