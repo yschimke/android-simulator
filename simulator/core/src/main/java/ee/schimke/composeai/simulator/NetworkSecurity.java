@@ -237,7 +237,9 @@ public final class NetworkSecurity {
           case "certificates":
             if (anchors != null) {
               String src = certificatesSource(parser, resourceName);
-              boolean overridePins = "true".equals(parser.getAttributeValue(null, "overridePins"));
+              // Android's default is true inside <debug-overrides>, false elsewhere.
+              String override = parser.getAttributeValue(null, "overridePins");
+              boolean overridePins = override == null ? inOverrides : "true".equals(override);
               List<X509Certificate> certs =
                   "system".equals(src) || "user".equals(src) || src == null
                       ? Collections.emptyList()

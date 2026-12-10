@@ -123,6 +123,19 @@ public class NetworkSecurityTest {
         legacy.anchors.get(0).certificates.get(0).getSubjectX500Principal().getName());
     assertEquals(1, config.debugOverrides.size());
     assertTrue(config.debugOverrides.get(0).isUser());
+    // Inside <debug-overrides> overridePins defaults to true, elsewhere to false.
+    assertTrue(config.debugOverrides.get(0).overridePins);
+    assertFalse(legacy.anchors.get(0).overridePins);
+    assertFalse(
+        parse(
+                XML.replace(
+                    "<certificates src=\"user\"/>",
+                    "<certificates src=\"user\" overridePins=\"false\"/>"),
+                34,
+                true)
+            .debugOverrides
+            .get(0)
+            .overridePins);
     assertEquals(List.of(), parse(XML, 34, false).debugOverrides);
     // Below targetSdk 28 the platform's default is cleartext.
     assertTrue(parse(XML, 27, false).isCleartextTrafficPermitted("example.com"));

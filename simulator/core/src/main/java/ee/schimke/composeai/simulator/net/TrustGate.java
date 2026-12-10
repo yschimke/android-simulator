@@ -200,19 +200,64 @@ public final class TrustGate {
     }
   }
 
-  /** Whether a certificate of [chain], or of the [anchor] that issued it, has a pinned SPKI hash. */
+  /**
+   * Whether a certificate of the trusted path, from [chain]'s leaf to the certificate of [anchor]
+   * that issued it, has a pinned SPKI hash, as Android checks the chain it validated. Certificates
+   * the server sent but the path does not use, and the anchor's other CAs, do not count.
+   */
   static boolean pinned(List<Pin> pins, X509Certificate[] chain, Anchor anchor) {
-    List<X509Certificate> candidates = new ArrayList<>(List.of(chain));
-    if (anchor.isSystem()) candidates.addAll(List.of(system().getAcceptedIssuers()));
-    else if (anchor.isUser()) candidates.addAll(user);
-    else candidates.addAll(anchor.certificates);
-    for (X509Certificate cert : candidates) {
+    for (X509Certificate cert : trustedPath(chain, anchorCertificates(anchor))) {
       String hash = spkiSha256(cert);
       for (Pin pin : pins) {
         if (pin.digest.equalsIgnoreCase("SHA-256") && pin.value.equals(hash)) return true;
       }
     }
     return false;
+  }
+
+  private static List<X509Certificate> anchorCertificates(Anchor anchor) {
+    if (anchor.isSystem()) return List.of(system().getAcceptedIssuers());
+    if (anchor.isUser()) return user;
+    return anchor.certificates;
+  }
+
+  /**
+   * The path from [chain]'s leaf up to a certificate of [anchors]: each next certificate the
+   * previous one's issuer (by name and signature), taken from [chain] until an anchor issues it.
+   */
+  static List<X509Certificate> trustedPath(X509Certificate[] chain, List<X509Certificate> anchors) {
+    List<X509Certificate> path = new ArrayList<>();
+    if (chain.length == 0) return path;
+    X509Certificate current = chain[0];
+    while (path.size() <= chain.length) {
+      path.add(current);
+      if (anchors.contains(current)) return path;
+      X509Certificate anchor = issuer(current, anchors);
+      if (anchor != null) {
+        path.add(anchor);
+        return path;
+      }
+      X509Certificate next = issuer(current, List.of(chain));
+      if (next == null || path.contains(next)) return path;
+      current = next;
+    }
+    return path;
+  }
+
+  private static X509Certificate issuer(X509Certificate cert, List<X509Certificate> candidates) {
+    for (X509Certificate candidate : candidates) {
+      if (candidate.equals(cert)
+          || !candidate.getSubjectX500Principal().equals(cert.getIssuerX500Principal())) {
+        continue;
+      }
+      try {
+        cert.verify(candidate.getPublicKey());
+        return candidate;
+      } catch (java.security.GeneralSecurityException e) {
+        // Same name, another key.
+      }
+    }
+    return null;
   }
 
   /** The base64 SHA-256 of [cert]'s SubjectPublicKeyInfo: what a {@code <pin>} holds. */

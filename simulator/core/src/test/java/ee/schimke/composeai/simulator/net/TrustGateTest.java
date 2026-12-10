@@ -227,6 +227,27 @@ public class TrustGateTest {
   }
 
   @Test
+  public void aPinMatchesOnlyTheValidatedPathNotTheAnchorsOtherCas() throws Exception {
+    // A resource holding both CAs: only the one that issued the server's chain is on its path.
+    Anchor both = new Anchor("@raw/both", false, List.of(otherCa, ca));
+    install(
+        config(
+            List.of(both), List.of(new Pin("SHA-256", TrustGate.spkiSha256(otherCa))), null));
+    assertEquals("Pin verification failed", handshake("localhost"));
+    install(
+        config(List.of(both), List.of(new Pin("SHA-256", TrustGate.spkiSha256(ca))), null));
+    assertNull(handshake("localhost"));
+    // The same for the user's CAs.
+    TrustGate.userCertificates(List.of(otherCa, ca));
+    install(
+        config(
+            List.of(Anchor.named("user")),
+            List.of(new Pin("SHA-256", TrustGate.spkiSha256(otherCa))),
+            null));
+    assertEquals("Pin verification failed", handshake("localhost"));
+  }
+
+  @Test
   public void theSimulatorsOwnHandshakesUseTheJvmsRoots() throws Exception {
     install(config(List.of(raw("@raw/test_ca", ca, false)), List.of(), null));
     CleartextGate.appCode(type -> false);
