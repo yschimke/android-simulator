@@ -2334,10 +2334,16 @@ loads, NIO clients (Ktor CIO, `java.net.http.HttpClient`) and replayed routes ar
 CAs, so a self-signed `@raw/` CA the config trusts is not trusted here, and a pin mismatch does not
 fail.
 
+A library that asks the policy itself refuses on its own, as on a device: OkHttp 5's Android
+build (`okhttp-android`, or OkHttp 5 in an Android app) picks its Android platform whatever the
+JVM, and its `UnknownServiceException` comes from that answer. The seams catch the rest: OkHttp 4
+and below, and OkHttp 5's JVM build, run on their JVM platform here and never ask.
+
 `networkSecurity` shows the config (`source`: the XML resource, `android:usesCleartextTraffic`, or
 `default (targetSdk N)`), with `host` which configuration each host gets, and `enforcement`: what
-was refused, the last few with their host and client. `network`'s `traffic.cleartextRefused`
-counts them too. `enforce: false` lets cleartext through for the rest of the run.
+the seams refused, the last few with their host and client (a library's own refusals are not
+counted). `network`'s `traffic.cleartextRefused` counts them too. `enforce: false` lets cleartext
+through the seams for the rest of the run; `NetworkSecurityPolicy` still answers from the config.
 
 ```json
 {"id":1,"cmd":"networkSecurity","host":["10.0.2.2","api.example.com"]}
