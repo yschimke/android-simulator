@@ -64,6 +64,16 @@ typedef struct ALooper {
 
 static __thread ALooper* threadLooper;
 
+/* The thread's own reference to its looper, released when the thread exits, as Android's
+ * thread-local looper is: a native worker that prepares one and exits leaks nothing. */
+static pthread_key_t threadLooperKey;
+static pthread_once_t threadLooperKeyOnce = PTHREAD_ONCE_INIT;
+
+static void releaseThreadLooper(void* looper);
+static void makeThreadLooperKey(void) {
+  pthread_key_create(&threadLooperKey, releaseThreadLooper);
+}
+
 static uint32_t toEpoll(int events) {
   uint32_t out = 0;
   if (events & ALOOPER_EVENT_INPUT) out |= EPOLLIN;
@@ -90,6 +100,10 @@ EXPORT ALooper* ALooper_prepare(int opts) {
   ALooper* main = mainLooper();
   if (main) return main;
   threadLooper = newLooper(opts);
+  if (threadLooper) {
+    pthread_once(&threadLooperKeyOnce, makeThreadLooperKey);
+    pthread_setspecific(threadLooperKey, threadLooper);
+  }
   return threadLooper;
 }
 
@@ -124,6 +138,11 @@ EXPORT void ALooper_release(ALooper* looper) {
   free(looper);
 }
 
+static void releaseThreadLooper(void* looper) {
+  threadLooper = NULL;
+  ALooper_release((ALooper*)looper);
+}
+
 EXPORT void ALooper_wake(ALooper* looper) {
   if (looper == NULL) return;
   uint64_t one = 1;
@@ -155,6 +174,10 @@ EXPORT int ALooper_addFd(ALooper* looper, int fd, int ident, int events,
   request->data = data;
   struct epoll_event event = {.events = toEpoll(events), .data.fd = fd};
   int result = epoll_ctl(looper->epoll, existing ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, fd, &event);
+  /* A descriptor closed while registered left epoll on its own; its number, reused, is new. */
+  if (result != 0 && existing && errno == ENOENT) {
+    result = epoll_ctl(looper->epoll, EPOLL_CTL_ADD, fd, &event);
+  }
   pthread_mutex_unlock(&looper->lock);
   return result == 0 ? 1 : -1;
 }
