@@ -891,6 +891,8 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `find` | selector | matching nodes |
 | `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
 | `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50), `replay`?, `replayMiss`?, `ignoreQueryParams`?, `matchBody`?, `routes`?, `addRoute`?, `clearRoutes`?, `resetReplay`? | the [network inspector](#inspecting-traffic) and [replay / fault injection](#network-replay-and-fault-injection): `recording`, `hook`, `kept`, `replay`, `routes` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets |
+| `db` | `name`?, `sql`?, `args`? (bound in order), `limit`? (200), `write`? (false) | the app's SQLite databases, as Android Studio's Database Inspector: with no `sql`, each database (the files in `databases/` and every one the app has open, in-memory ones as `:memory:`) with its tables, views and columns; with `sql`, the statement's `columns` and `rows` (blobs as `{"base64":…}`), run on the app's live connection when it has the database open, else on the file read-only. A statement that writes needs `write`, and then Room's invalidation trackers refresh so observed queries re-emit ([below](#databases-and-datastore)) |
+| `datastore` | `name`? | the app's Preferences DataStore files (`files/datastore/*.preferences_pb`) decoded to JSON: each key's `type` and `value`, for every store or the one `name` names |
 | `navigation` | `clear`?, `display`? | live navigation state: `activity`, `activityBackStack`, `hook` (`hooked` / `skipped: …`), Jetpack Navigation `controllers` (their `graph.destinations`, `current` destination and `backStack`), active AndroidX `fragments`, and `coverage` (`destinationsVisited` / `destinationsTotal`, `unvisitedDestinations`, `activitiesVisited` / `activitiesTotal`, `fragmentsVisited`); `clear: true` resets visited counts |
 | `pcap` | `path`? (starts a capture there), `stop`?, `summary`? | a [Wireshark capture](#wireshark-capture) of the app's TCP connections: `capturing`, `path`, `connections`, `packets`, `bytes`, `dropped`; with `summary`, `tshark`'s conversations and HTTP counts when it is installed |
 | `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
@@ -989,6 +991,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `reload` | `full`?, `keepData`? (true), `settle`? (true) | with `--project`: compiles the edit and restarts the app on the changed classes; see [Live reload](#live-reload) |
 | `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
 | `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
+| `snapshot` | `save`, `overwrite`, `list`, `all`, `delete` | named full-state snapshots: `save` keeps what `snapshotData` copies (data, external storage, Play services data, permissions, app settings) under a name, per package, with the app's versionCode and the launch's `--state` document; `overwrite` replaces one of that name. `list` (the default; `all` for every package) and `delete`. `launch --from-snapshot <name>` starts from one, before `Application.onCreate()`, warning when it was saved by another versionCode |
 | `quit` | | exits |
 <!-- control-protocol: end -->
 
@@ -2488,6 +2491,53 @@ the app's reads return -1 and its writes fail.
 ← {"event":"rfcomm","op":"close","socket":1,…}
 ```
 
+### Databases and DataStore
+
+`db` is Android Studio's Database Inspector over the control channel (and MCP's
+`simulator_command`): what the app has stored in SQLite, read and changed while it runs.
+
+```
+{"cmd":"db"}                                                     # every database, its tables and columns
+{"cmd":"db","name":"app.db","sql":"SELECT * FROM item WHERE price > ?","args":[2],"limit":50}
+{"cmd":"db","name":"app.db","sql":"UPDATE item SET price = 3 WHERE id = 1","write":true}
+{"cmd":"datastore"}                                              # Preferences DataStore files as JSON
+adb shell run-as com.example sqlite3 databases/app.db "SELECT count(*) FROM item"
+```
+
+The list holds the files in the app's `databases/` directory (not SQLite's own `-wal`, `-shm` and
+`-journal`) and every database the app has open, in-memory ones as `:memory:`, `:memory:1`, …
+Each comes with its `version` (`PRAGMA user_version`), whether it is `open`, `room` when Room made
+it, and its tables and views: their `CREATE` statement and columns (`name`, `type`, `notNull`,
+`primaryKey`, `default`). `name` is the file's name, its path (`databases/app.db`,
+`/data/data/<pkg>/databases/app.db`) or the in-memory label.
+
+A query runs on the app's **live** connection when it has the database open: the simulator runs
+SQLite natively (Robolectric's `NATIVE` mode), so the platform's own `SQLiteDatabase` is what Room,
+`SupportSQLiteOpenHelper` and `SQLiteOpenHelper` open, and it tracks what is open as on a device
+(`SQLiteDatabase.getActiveDatabases`, which `dumpsys dbinfo` reads). So a query sees what the app
+sees: rows still in the WAL, and in-memory databases. A database the app has not opened is opened
+read-only for the query and closed after it. The answer is `columns`, `rows` (integers, reals,
+strings, `null`, and blobs as `{"base64":…}`), `count`, and `truncated` past `limit` (200).
+
+A statement that changes anything (anything but `SELECT`, `EXPLAIN`, a `WITH … SELECT` and a
+`PRAGMA` that sets nothing) is refused without `"write":true`. With it, the statement runs in a
+transaction on the live connection, the answer carries `changes` (and `lastInsertRowId` for an
+insert), and every Room `InvalidationTracker` refreshes (`invalidated`, how many), so the app's
+`Flow` and `LiveData` queries re-run and the screen follows, as Studio's inspector does. The
+simulator finds the trackers by hooking `androidx.room.InvalidationTracker`'s constructors as the
+app's classes load; an R8 build that renamed Room's classes keeps its data readable but its screens
+do not refresh. Room on the bundled SQLite driver (`androidx.sqlite:sqlite-bundled`) does not use
+the platform's connection, so its databases read from the file.
+
+`run-as <pkg> sqlite3 <db> "<sql>"` (or `sqlite3 /data/data/<pkg>/databases/<db> …`) is the same
+command, printed as sqlite3's list mode prints it (`|` between values, `NULL` empty), with `.tables`
+and `.schema`; a statement that writes runs, as sqlite3 on a device runs it. One statement per
+line and no interactive shell.
+
+`datastore` decodes each Preferences DataStore file (`files/datastore/<name>.preferences_pb`) to
+JSON, each key's `type` and `value`; `prefs` reads and edits them, SharedPreferences and Proto
+DataStore files too.
+
 ### USB devices and removable storage
 
 `usb attach` plugs in a USB device (`vendorId`, `productId`, as numbers or hex strings like
@@ -2736,6 +2786,58 @@ the built-in defaults, so a section cannot itself contain a `clear` (nor, for `a
 Every other section is applied as a command when the session starts. In a Robolectric test, call
 `LaunchState.load(json)` before the engine installs, or send the engine's `command(json)`
 afterwards; `GmsAuth.current().configure(json)` sets the account directly.
+
+### Named snapshots
+
+`--state` describes a device in a few lines of what the simulator should *say*: signed in or not,
+the battery, Play's answers. A named snapshot keeps what the app itself *wrote*: its databases,
+preferences, DataStore files, caches and external storage, as an emulator's Quick Boot snapshot or
+`xcrun simctl clone` does. Get the app to a state once, by hand or with a scenario, save it, and
+start any number of later launches from it.
+
+```
+{"cmd":"snapshot","save":"onboarded"}                 # → {"name":…,"path":…,"versionCode":…,"files":…}
+{"cmd":"snapshot","save":"onboarded","overwrite":true}
+{"cmd":"snapshot"}                                    # list this app's ({"all":true}: every package's)
+{"cmd":"snapshot","delete":"onboarded"}
+```
+
+```sh
+compose-preview launch app-debug.apk --from-snapshot onboarded
+```
+
+`save` copies what `snapshotData` (and so `restart`) does: the app's data directory and external
+storage, Play services' data for the app, its runtime permissions and its per-app settings. It goes
+to `~/.local/state/android-simulator/snapshots/<package>/<name>/` (`$XDG_STATE_HOME` when set,
+`$COMPOSE_PREVIEW_SIMULATOR_SNAPSHOTS` in place of the whole path), written beside it first and
+renamed into place, so a failed save leaves the previous one whole. A name exists once per package;
+saving over it needs `"overwrite":true`.
+
+`--from-snapshot <name>` (MCP `simulator_launch` `fromSnapshot`, a scenario's top-level
+`snapshot: <name>`) restores it into a fresh simulator before the `Application` and its providers
+are created, the moment `restart` uses. A value with a `/` is a directory instead: any
+`snapshotData` output, or a snapshot copied from another machine or checked into a test's fixtures.
+An unknown name fails the launch with the names the package has.
+
+Each snapshot records the app's `versionCode` and `versionName` in `snapshot.json`. Restoring one
+saved by another version works (as `adb install -r` over old data does, so a Room migration runs),
+with a warning on stderr; `list` reports `"sameVersion"` for each.
+
+When the launch that saved it had `--state` fixtures, the snapshot keeps the merged document as
+`state.json` and a later `--from-snapshot` launch with no `--state` of its own applies it, so the
+simulated world and the app's data stay together. A `--state` given at launch wins.
+
+| | `--state` fixtures | named snapshot |
+|---|---|---|
+| What | the simulated device and services: account, battery, Play, network, peers | the app's own files: databases, prefs, DataStore, caches, external storage, permissions |
+| Form | YAML or JSON you write and review | a directory the simulator writes |
+| Survives an app update | yes: it names no app internals | mostly: data migrates as on a phone, with a warning |
+| Use for | "signed out on a low battery" | "after onboarding, with 40 items in the cart" |
+
+`--from-snapshot` is not combined with `--adb` (the virtual device boots its own simulator) or
+`--desktop` (which keeps the app's data in its profile; a desktop app's `snapshot save` goes under
+that profile's `snapshots/`, which its sandbox may write). The snapshot is the first simulator's
+data only: a later `restart` keeps the running app's data, and `"clearData":true` starts empty.
 
 ### Peers
 
@@ -3788,7 +3890,8 @@ absolute path given to `screencap` is a host path. Other packages' paths are ref
 | `am start-service` / `start-foreground-service` / `stopservice` | `startService` / `stopService` | |
 | `am broadcast` | `broadcast` | runtime and manifest receivers; `--receiver-*` flags; `--user` and `--receiver-permission` ignored |
 | `am broadcast -a com.google.android.wearable.app.DEBUG_SURFACE` / `DEBUG_SYSUI --es operation …` | `debugSurface` → `tiles` / `watchface` / `widget` | Android Studio's Wear run configurations ([below](#android-studios-wear-run-configurations)): `version` (`4`), `add-tile` / `add-widget` (`--ecn component`) add to the carousel and show it, replying with its page `index`; `show-tile` (`--ei index`), `remove-tile` / `remove-widget`; `set-watchface` (`--ecn component` or `--es watchFaceId`), `set-complication` (`--ecn component --ecn watchface --ei slot --ei type`), `unset-watchface`, `unset-complication`, `show-watchface`; `set-debug-app` / `clear-debug-app`. On a phone with the home screen, `add-widget` places an app widget |
-| `am set-debug-app [-w] <pkg>` / `am clear-debug-app` | `debugApp` | recorded; nothing waits for a debugger, since none attaches |
+| `am set-debug-app [-w] [--persistent] <pkg>` / `am clear-debug-app` | `debugApp` | recorded; on the [`--adb` device](#debugging-jdwp) `-w` makes the next `am start` of the app wait for a debugger. Elsewhere attach with [`--debug`](#debugging-jdwp) / `--wait-for-debugger` |
+| `am start -D` | `startActivity` | on the [`--adb` device](#debugging-jdwp) the app's process starts again, stopped until a debugger attaches; elsewhere `-D` is accepted and ignored |
 | `dumpsys package com.google.android.wearable.protolayout.renderer` | | on a watch, `versionName=1.6.1`: Studio's Wear Widget launch requires that renderer, and the simulator hosts widgets itself |
 | `am force-stop` | `forceStop` | partly: see below |
 | `am kill` | `kill` | the task comes back from its saved state on the next start; partly: see below |
@@ -3818,6 +3921,7 @@ absolute path given to `screencap` is a host path. Other packages' paths are ref
 | `uiautomator dump [file]` | `hierarchy` `flat` | JSON nodes, not UI Automator XML |
 | `run-as <pkg> ls [-R]` / `cat` / `rm [-r]` / `mkdir`; the same on `/data/data/<pkg>` paths | `files` | `cat … > file` pulls |
 | `adb pull` / `adb push` | `files` `pull` / `push` | files or directories |
+| `run-as <pkg> sqlite3 <db> "<sql>"`, `sqlite3 /data/data/<pkg>/databases/<db> …` | `db` | on the app's live connection when it has the database open; sqlite3's list-mode output; `.tables` and `.schema` ([Databases](#databases-and-datastore)) |
 | `getprop [name]` | `getprop` | |
 | `monkey -p <pkg> 1` | `launch` | only as a launcher; random events are refused |
 
@@ -4311,9 +4415,10 @@ follows once, unfiltered, and the device hands each entry to every follower in i
 format, so Studio and a terminal can follow at once; an install's new simulator follows for them
 too, and the simulator stops following when the last one leaves. An entry logged as a follower
 starts, in both the printed log and the stream, is printed once. The pid is the simulator JVM's
-(Robolectric's `Process.myPid()` is 0). In the text formats Studio shows the process as `pid-N`,
-as the device reports no process names (`track-jdwp` lists none), so there its `package:mine`
-filter matches nothing. `adb push` / `pull`
+(Robolectric's `Process.myPid()` is 0), which is also the pid `track-jdwp` lists and whose
+`HELO` names the installed package ([Debugging](#debugging-jdwp)); Studio learns process names
+that way, so its text formats can show the package rather than `pid-N` (not yet checked against
+Studio's `package:mine` filter). `adb push` / `pull`
 and `ls`, `rm`, `mkdir`, `cat` reach `/data/local/tmp` and `/sdcard`, kept under the device's
 directory in the cache; an app's private files are `run-as`, which the simulator answers. A
 native binary pushed there (Studio's deployer) does not run: `can't execute`, exit 126.
@@ -4399,9 +4504,81 @@ complication data source and an androidx watch face:
 | Wear OS Watch Face | `version` (≥ 2); `set-watchface --ecn component`; `DEBUG_SYSUI show-watchface`; on stop `unset-watchface` | the app's androidx face hosted |
 | Watch Face Format face | `version` (≥ 4); `set-watchface --es watchFaceId` | hosted via `--dwf-runtime` (`DeclarativeWatchFaceRuntime.apk`) or built-in WFF→RemoteCompose compilation |
 
-**Not yet:** `--pair` with `--adb`; debugging (`jdwp:`, `track-jdwp` lists nothing); `adb root`
-(it reports already root). `adb forward tcp:… tcp:…` and `adb reverse tcp:… tcp:…` (including
+**Not yet:** `--pair` with `--adb`; `adb root` (it reports already root). `adb forward tcp:… tcp:…` and `adb reverse tcp:… tcp:…` (including
 `tcp:0`, `norebind`, `--list`, `--remove`, and `--remove-all`) are supported over loopback.
+
+### Debugging (JDWP)
+
+The app's code runs on a real host JVM (its dex converted to JVM classes), so a Java debugger
+attaches to it the way it attaches to any JVM: through the JDK's own JDWP agent, on a loopback
+port.
+
+```
+android-simulator app.apk --debug                 # JDWP on a free port, printed on stderr
+android-simulator app.apk --debug-port 5005       # on 5005: IntelliJ's "Remote JVM Debug"
+android-simulator app.apk --wait-for-debugger     # stopped before main until one attaches
+jdb -attach 127.0.0.1:5005
+```
+
+`--wait-for-debugger` is `suspend=y`: the JVM stops before anything runs (Robolectric's setup,
+`Application.onCreate()`, the first activity) until a debugger attaches and resumes it, so a
+breakpoint in `onCreate` hits on the first launch. With several simulator JVMs (`--pair`,
+`--app`) each gets a free port of its own; `--debug-port` is the first's.
+
+**On the `--adb` device** every simulator JVM runs the agent, and adb reaches it the way it
+reaches an app on a device: `track-jdwp` (and `track-app`, adb's protobuf of the same) lists the
+simulator JVM's pid, and `jdwp:<pid>` is its debugger connection.
+
+```
+adb jdwp                                          # 41234 (the simulator JVM's pid)
+adb forward tcp:8700 jdwp:41234
+jdb -attach localhost:8700
+adb shell am set-debug-app -w com.example         # the next am start waits for a debugger
+adb shell am start -n com.example/.MainActivity   # or am start -D …, as Studio's Debug runs it
+```
+
+`am start -D`, or an `am start` after `am set-debug-app -w` names the installed app, starts the
+app's process again stopped until a debugger attaches, as a device starts a new process for a
+debug launch: `track-jdwp` lists the new pid at once, and the activity starts once the debugger
+lets the JVM run. `am start` returns at once, as on a device; other commands wait for the app
+meanwhile. `set-debug-app` without `--persistent` is used up by that launch. Only `am start`
+waits: a tile or watch face Studio debugs on a watch runs in the process already running, which
+the debugger attaches to all the same.
+
+ART also answers DDM (JDWP command set `0xc7`), which ddmlib and Android Studio use to name a
+process (`HELO`) and ask what it supports (`FEAT`). HotSpot has no DDM, so the device answers it
+for the JVM: `HELO` gives the pid, the installed package as the app and process name, and the ABI,
+and every other chunk (heap, thread and allocation tracking) an empty reply. Everything else on
+`jdwp:` passes to the JVM untouched. Like ART, the device counts a debugger only once a
+connection sends a command that is not DDM, as ddmlib keeps a DDM-only connection to every
+debuggable process it sees.
+
+What a debugger sees:
+
+- **Breakpoints and line numbers.** The converter keeps the dex's line tables and each class's
+  source file, so a breakpoint on a line of a Kotlin or Java source hits and a frame reads
+  `ComposeActivity.onCreate (ComposeActivity.kt:44)`. Local variable names and Kotlin's inline
+  function mappings (`SourceDebugExtension`) do not come through: `locals` has none, and a line
+  inside an inlined lambda maps to the caller. A release build's R8 output also needs its mapping
+  file, as on a device.
+- **Stacks.** Below the app's frames are Robolectric's and the simulator's (`org.robolectric.*`,
+  `ee.schimke.composeai.simulator.*`) where a device shows `android.app.ActivityThread`'s, and
+  framework classes are Robolectric's instrumented copies of `android-all`: stepping into one
+  steps into its JVM build, whose sources an IDE does not attach by default.
+- **One debugger at a time.** HotSpot's agent serves one connection; a second `jdwp:` (or a
+  second `jdb -attach`) is not answered while the first is attached, and the device closes it
+  after ten seconds. Studio's own DDM connection to the process
+  is one: with Studio connected, attach from Studio.
+- **Not in the desktop sandbox.** A sandboxed `--desktop` app cannot open a loopback port, so
+  `--debug` with it fails; add `--no-sandbox` to debug it.
+- **No standby while debugging.** `--debug` turns off `--standby` (and `--project`'s default
+  standby): the second JVM's agent would need the port the running one holds. `restart` and
+  `reload` still keep it, as the old JVM is stopped before the new one starts.
+- **Hot swap.** The debugger's own class redefinition works within the JVM's limits (method
+  bodies); [Hot swap](#hot-swap) is the simulator's richer route.
+
+Not yet: `am start -N` (native debugging), `am attach-agent`, `am profile` and DDM's heap and
+method tracing.
 
 ## On a simulator service
 

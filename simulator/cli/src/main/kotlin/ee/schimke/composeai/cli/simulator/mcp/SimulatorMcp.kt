@@ -510,6 +510,7 @@ class SimulatorMcp(
       args.string("location")?.let { addAll(listOf("--location", it)) }
       args.string("networkReplay")?.let { addAll(listOf("--network-replay", it)) }
       args.string("networkReplayMiss")?.let { addAll(listOf("--network-replay-miss", it)) }
+      args.string("fromSnapshot")?.let { addAll(listOf("--from-snapshot", it)) }
       args.string("java")?.let { addAll(listOf("--java", it)) }
       args.string("dataLayer")?.let { addAll(listOf("--data-layer", it)) }
       args.string("fingerprint")?.let { addAll(listOf("--fingerprint", it)) }
@@ -1830,6 +1831,7 @@ class SimulatorMcp(
             "location":{"type":"string","description":"Default startup location: a city name (e.g. London, New York, Tokyo), coordinates 'lat,lng', or 'none'. Default Mountain View (matching the Android Emulator)."},
             "networkReplay":{"type":"string","description":"Path to a HAR 1.2 recording to replay for matching OkHttp 5 requests without hitting the network."},
             "networkReplayMiss":{"type":"string","enum":["fail","pass","error"],"description":"What an unmatched request does under networkReplay: fail (default), pass, or error."},
+            "fromSnapshot":{"type":"string","description":"Start from a saved snapshot: a name {\"cmd\":\"snapshot\",\"save\":…} gave for this app, or a snapshotData directory. Its data, external storage, Play services data and permissions are in place before Application.onCreate()."},
             "java":{"type":"string","description":"JDK 21+ home or java binary, when the default JDK is older."},
             "dataLayer":{"type":"string","enum":["agent"],"description":"Simulate the Wearable Data Layer with you as the peer: what the app sends arrives as datalayer events of kind send; simulator_command dataLayer {action} connects a peer, puts data items, sends messages and replies."},
             "fingerprint":{"type":"string","description":"Build.FINGERPRINT in place of Robolectric's 'robolectric', which some apps check to skip real work under tests."},
@@ -2556,6 +2558,9 @@ class SimulatorMcp(
         "usb",
         "http",
         "prefs",
+        "db",
+        "datastore",
+        "snapshot",
         "navigation",
         "pcap",
         "inspector",

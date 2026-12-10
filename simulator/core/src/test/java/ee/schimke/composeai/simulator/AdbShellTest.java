@@ -430,6 +430,16 @@ public class AdbShellTest {
     assertEquals("app.db", pull.get("to"));
     assertEquals("delete", t("rm -rf /data/data/com.x/cache").get("op"));
     assertThrows(AdbShell.UnsupportedException.class, () -> t("run-as com.x sqlite3 db"));
+    Map<String, Object> select = t("run-as com.x sqlite3 databases/app.db 'select * from t'");
+    assertEquals("db", select.get("cmd"));
+    assertEquals("databases/app.db", select.get("name"));
+    assertEquals("select * from t", select.get("sql"));
+    assertEquals(true, select.get("write"));
+    assertEquals("sqlite3", select.get("format"));
+    Map<String, Object> tables = t("sqlite3 /data/data/com.x/databases/app.db .tables");
+    assertEquals("tables", tables.get("dot"));
+    assertThrows(
+        AdbShell.UnsupportedException.class, () -> t("run-as com.x sqlite3 app.db .dump"));
   }
 
   @Test

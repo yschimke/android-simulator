@@ -197,6 +197,7 @@ final class AppFiles {
   static int restore(Context app) {
     String from = System.getProperty(RESTORE_PROPERTY);
     if (from == null || from.isEmpty()) return 0;
+    SnapshotStore.checkVersion(app, new File(from));
     try {
       PlayServicesData.restoreFrom(new File(from));
       int files =
