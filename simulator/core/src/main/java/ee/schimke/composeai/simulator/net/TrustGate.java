@@ -229,27 +229,53 @@ public final class TrustGate {
   /**
    * The path from [chain]'s leaf up to a certificate of [anchors]: each next certificate the
    * previous one's issuer (by name and signature), taken from [chain] until an anchor issues it.
+   * Where several certificates could issue the same one (cross-signed intermediates sharing a name
+   * and key), it backtracks until a path reaches an anchor, as the validator did. With none, the
+   * leaf and the issuers it found first.
    */
   static List<X509Certificate> trustedPath(X509Certificate[] chain, List<X509Certificate> anchors) {
     List<X509Certificate> path = new ArrayList<>();
     if (chain.length == 0) return path;
-    X509Certificate current = chain[0];
-    while (path.size() <= chain.length) {
-      path.add(current);
-      if (anchors.contains(current)) return path;
-      X509Certificate anchor = issuer(current, anchors);
-      if (anchor != null) {
-        path.add(anchor);
-        return path;
-      }
-      X509Certificate next = issuer(current, List.of(chain));
-      if (next == null || path.contains(next)) return path;
-      current = next;
+    path.add(chain[0]);
+    if (extend(path, List.of(chain), anchors)) return path;
+    // No path reaches an anchor: the greedy one.
+    path.subList(1, path.size()).clear();
+    X509Certificate next;
+    while ((next = first(issuers(path.get(path.size() - 1), List.of(chain)), path)) != null) {
+      path.add(next);
     }
     return path;
   }
 
-  private static X509Certificate issuer(X509Certificate cert, List<X509Certificate> candidates) {
+  /** Extends [path] (ending in a certificate not yet anchored) until an anchor; false if none. */
+  private static boolean extend(
+      List<X509Certificate> path, List<X509Certificate> chain, List<X509Certificate> anchors) {
+    X509Certificate last = path.get(path.size() - 1);
+    if (anchors.contains(last)) return true;
+    List<X509Certificate> anchoring = issuers(last, anchors);
+    if (!anchoring.isEmpty()) {
+      path.add(anchoring.get(0));
+      return true;
+    }
+    if (path.size() > chain.size()) return false;
+    for (X509Certificate next : issuers(last, chain)) {
+      if (path.contains(next)) continue;
+      path.add(next);
+      if (extend(path, chain, anchors)) return true;
+      path.remove(path.size() - 1);
+    }
+    return false;
+  }
+
+  private static X509Certificate first(List<X509Certificate> candidates, List<X509Certificate> not) {
+    for (X509Certificate c : candidates) if (!not.contains(c)) return c;
+    return null;
+  }
+
+  /** The certificates of [candidates] that issued [cert]: by name, and by signature. */
+  private static List<X509Certificate> issuers(
+      X509Certificate cert, List<X509Certificate> candidates) {
+    List<X509Certificate> out = new ArrayList<>();
     for (X509Certificate candidate : candidates) {
       if (candidate.equals(cert)
           || !candidate.getSubjectX500Principal().equals(cert.getIssuerX500Principal())) {
@@ -257,12 +283,12 @@ public final class TrustGate {
       }
       try {
         cert.verify(candidate.getPublicKey());
-        return candidate;
+        out.add(candidate);
       } catch (java.security.GeneralSecurityException e) {
         // Same name, another key.
       }
     }
-    return null;
+    return out;
   }
 
   /** The base64 SHA-256 of [cert]'s SubjectPublicKeyInfo: what a {@code <pin>} holds. */

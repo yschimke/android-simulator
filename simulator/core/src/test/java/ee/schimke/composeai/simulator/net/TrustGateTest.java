@@ -345,6 +345,48 @@ public class TrustGateTest {
   }
 
   @Test
+  public void aCrossSignedPathIsFollowedToTheTrustedRoot() throws Exception {
+    X509Certificate leaf = certificate("cross/leaf.pem");
+    X509Certificate intA = certificate("cross/intA.pem");
+    X509Certificate intB = certificate("cross/intB.pem");
+    X509Certificate rootA = certificate("cross/rootA.pem");
+    X509Certificate rootB = certificate("cross/rootB.pem");
+    X509Certificate[] chain = {leaf, intB, intA};
+    // intB comes first and issues the leaf too, but only rootA is trusted: backtrack to intA.
+    assertEquals(List.of(leaf, intA, rootA), TrustGate.trustedPath(chain, List.of(rootA)));
+    assertEquals(List.of(leaf, intB, rootB), TrustGate.trustedPath(chain, List.of(rootB)));
+    // So a pin on the trusted root holds, and one on the other root fails.
+    NetworkSecurityConfig pinned =
+        new NetworkSecurityConfig(
+            "test",
+            34,
+            config(
+                List.of(raw("@raw/root_a", rootA, false)),
+                List.of(new Pin("SHA-256", TrustGate.spkiSha256(rootA))),
+                null),
+            List.of(),
+            List.of());
+    assertEquals(
+        List.of(leaf, intA, rootA), TrustGate.check(pinned, null, chain, "RSA", null, null));
+    NetworkSecurityConfig wrong =
+        new NetworkSecurityConfig(
+            "test",
+            34,
+            config(
+                List.of(raw("@raw/root_a", rootA, false)),
+                List.of(new Pin("SHA-256", TrustGate.spkiSha256(rootB))),
+                null),
+            List.of(),
+            List.of());
+    try {
+      TrustGate.check(wrong, null, chain, "RSA", null, null);
+      fail("a pin on the untrusted root held");
+    } catch (java.security.cert.CertificateException e) {
+      assertEquals("Pin verification failed", e.getMessage());
+    }
+  }
+
+  @Test
   public void okHttpsCertificatePinnerFindsTheConfigsCa() throws Exception {
     install(config(List.of(raw("@raw/test_ca", ca, false)), List.of(), null));
     assertTrue(List.of(TrustGate.platformDefault().getAcceptedIssuers()).contains(ca));
