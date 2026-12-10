@@ -277,6 +277,7 @@ class AndroidSimulatorCommand(
           .getOrElse { fail(it.message ?: "bad --store-layout") }
       }
     val scenarioStoreOut = args.flagValue("--store-out")?.let(::File)
+    val updateGoldens = "--update-goldens" in args
     val scenarioStoreClean =
       when {
         "--store-clean" in args -> true
@@ -2090,6 +2091,8 @@ class AndroidSimulatorCommand(
             storeLayoutOverride = scenarioStoreLayout,
             storeOutOverride = scenarioStoreOut,
             storeCleanOverride = scenarioStoreClean,
+            updateGoldens = updateGoldens,
+            goldenCell = matrixCell?.name,
           ) { input, output ->
             val supervisor =
               supervise(
@@ -2167,6 +2170,8 @@ class AndroidSimulatorCommand(
             storeLayoutOverride = scenarioStoreLayout,
             storeOutOverride = scenarioStoreOut,
             storeCleanOverride = scenarioStoreClean,
+            updateGoldens = updateGoldens,
+            goldenCell = matrixCell?.name,
           ) { input, output ->
             launchTopology(
               topology,
@@ -2265,6 +2270,8 @@ class AndroidSimulatorCommand(
           storeLayoutOverride = scenarioStoreLayout,
           storeOutOverride = scenarioStoreOut,
           storeCleanOverride = scenarioStoreClean,
+          updateGoldens = updateGoldens,
+          goldenCell = matrixCell?.name,
         ) { input, output ->
           // `--browser host`: the broker answers the `browser` command, and its events go to the
           // scenario with the simulator's.
@@ -4310,6 +4317,8 @@ class AndroidSimulatorCommand(
                               (resolving taps to selectors, inserting screen-change waitFor
                               steps, capturing crashes and starting --state fixture).
         --report-dir <dir>    Output directory for --scenario snapshots and report.json.
+        --update-goldens      With --scenario: write each frame.matchesGolden golden from
+                              this run instead of comparing against it.
         --instrument <test.apk>
                               Run an instrumentation APK's tests (assembleDebugAndroidTest)
                               against the app, inside the simulator, then exit 0 when all
