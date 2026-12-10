@@ -98,12 +98,23 @@ def _frames(path):
         return None
 
 
+def _timing(path):
+    """`path`'s loop count and each frame's duration in milliseconds (a PNG's are None)."""
+    from PIL import Image, ImageSequence
+
+    with Image.open(path) as image:
+        return image.info.get("loop"), [f.info.get("duration") for f in ImageSequence.Iterator(image)]
+
+
 def same_picture(a, b):
     """Whether the pictures at paths `a` and `b` differ only by rendering noise.
 
     False when Pillow is missing or cannot read either, so states then compare by bytes alone."""
     frames_a, frames_b = _frames(a), _frames(b)
     if frames_a is None or frames_b is None or len(frames_a) != len(frames_b):
+        return False
+    # A GIF played at another pace, or looping differently, is a real change, however it draws.
+    if _timing(a) != _timing(b):
         return False
     from PIL import ImageChops
 

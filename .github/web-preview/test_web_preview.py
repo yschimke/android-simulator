@@ -164,6 +164,20 @@ class WebPreviewTest(unittest.TestCase):
         self.assertFalse(web_preview.same_picture(a, c), "a frame changed")
         self.assertFalse(web_preview.same_picture(a, d), "a frame went")
 
+    @unittest.skipUnless(HAVE_PIL, "needs Pillow")
+    def test_a_gif_at_another_pace_is_a_real_change(self):
+        from PIL import Image
+
+        def gif(path, duration, loop=0):
+            images = [Image.new("RGB", (40, 40), c) for c in [(10, 10, 10), (200, 0, 0)]]
+            images[0].save(path, save_all=True, append_images=images[1:], duration=duration, loop=loop)
+            return path
+
+        a = gif(os.path.join(self.tmp.name, "a.gif"), 80)
+        self.assertTrue(web_preview.same_picture(a, gif(os.path.join(self.tmp.name, "b.gif"), 80)))
+        self.assertFalse(web_preview.same_picture(a, gif(os.path.join(self.tmp.name, "c.gif"), 60)), "faster")
+        self.assertFalse(web_preview.same_picture(a, gif(os.path.join(self.tmp.name, "d.gif"), 80, 1)), "loops once")
+
     def test_missing_renders_load_as_nothing(self):
         self.assertEqual(web_preview.load(""), [])
         self.assertEqual(web_preview.load(os.path.join(self.tmp.name, "absent")), [])
