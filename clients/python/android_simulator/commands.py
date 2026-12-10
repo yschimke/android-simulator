@@ -385,6 +385,55 @@ class Commands:
             args,
         )
 
+    def db(
+        self,
+        *,
+        name: Any = None,
+        sql: Any = None,
+        args_: Any = None,
+        limit: Any = None,
+        write: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`db`: the app's SQLite databases, as Android Studio's Database Inspector: with no `sql`,
+        each database (the files in `databases/` and every one the app has open, in-memory ones as
+        `:memory:`) with its tables, views and columns; with `sql`, the statement's `columns` and
+        `rows` (blobs as `{"base64":…}`), run on the app's live connection when it has the database
+        open, else on the file read-only. A statement that writes needs `write`, and then Room's
+        invalidation trackers refresh so observed queries re-emit (below)
+        """
+        return self._send(
+            "db",
+            {
+                "name": name,
+                "sql": sql,
+                "args": args_,
+                "limit": limit,
+                "write": write,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
+    def datastore(
+        self,
+        *,
+        name: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`datastore`: the app's Preferences DataStore files (`files/datastore/*.preferences_pb`)
+        decoded to JSON: each key's `type` and `value`, for every store or the one `name` names
+        """
+        return self._send("datastore", {"name": name}, device, timeout, check, args)
+
     def navigation(
         self,
         *,

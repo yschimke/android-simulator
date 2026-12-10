@@ -1026,6 +1026,10 @@ public final class Session {
         return HttpInspector.command(c);
       case "prefs":
         return ee.schimke.composeai.simulator.inspect.PrefsInspector.command(app, c);
+      case "datastore":
+        return ee.schimke.composeai.simulator.inspect.PrefsInspector.datastore(app, c);
+      case "db":
+        return ee.schimke.composeai.simulator.inspect.DatabaseInspector.command(app, c);
       case "navigation":
         return navigation(c);
       case "audio":
@@ -1372,8 +1376,9 @@ public final class Session {
   /**
    * {@code am set-debug-app} / {@code clear-debug-app}, and the {@code DEBUG_SURFACE} operations of
    * the same names, which Android Studio sends around a Debug launch of a Wear surface. Recorded and
-   * acknowledged; the app does not wait for a debugger ({@code -w}), since none attaches to the
-   * simulator's process.
+   * acknowledged; this process does not wait for a debugger ({@code -w}) once it runs: the {@code
+   * --adb} device starts the app's process again stopped for one on its next {@code am start}, and
+   * {@code --wait-for-debugger} stops a launch before {@code main}.
    */
   private JSONObject debugApp(JSONObject c) {
     String pkg = c.optString("package", null);

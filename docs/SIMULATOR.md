@@ -891,6 +891,8 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `find` | selector | matching nodes |
 | `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
 | `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50), `replay`?, `replayMiss`?, `ignoreQueryParams`?, `matchBody`?, `routes`?, `addRoute`?, `clearRoutes`?, `resetReplay`? | the [network inspector](#inspecting-traffic) and [replay / fault injection](#network-replay-and-fault-injection): `recording`, `hook`, `kept`, `replay`, `routes` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets |
+| `db` | `name`?, `sql`?, `args`? (bound in order), `limit`? (200), `write`? (false) | the app's SQLite databases, as Android Studio's Database Inspector: with no `sql`, each database (the files in `databases/` and every one the app has open, in-memory ones as `:memory:`) with its tables, views and columns; with `sql`, the statement's `columns` and `rows` (blobs as `{"base64":…}`), run on the app's live connection when it has the database open, else on the file read-only. A statement that writes needs `write`, and then Room's invalidation trackers refresh so observed queries re-emit ([below](#databases-and-datastore)) |
+| `datastore` | `name`? | the app's Preferences DataStore files (`files/datastore/*.preferences_pb`) decoded to JSON: each key's `type` and `value`, for every store or the one `name` names |
 | `navigation` | `clear`?, `display`? | live navigation state: `activity`, `activityBackStack`, `hook` (`hooked` / `skipped: …`), Jetpack Navigation `controllers` (their `graph.destinations`, `current` destination and `backStack`), active AndroidX `fragments`, and `coverage` (`destinationsVisited` / `destinationsTotal`, `unvisitedDestinations`, `activitiesVisited` / `activitiesTotal`, `fragmentsVisited`); `clear: true` resets visited counts |
 | `pcap` | `path`? (starts a capture there), `stop`?, `summary`? | a [Wireshark capture](#wireshark-capture) of the app's TCP connections: `capturing`, `path`, `connections`, `packets`, `bytes`, `dropped`; with `summary`, `tshark`'s conversations and HTTP counts when it is installed |
 | `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
@@ -2427,6 +2429,53 @@ the app's reads return -1 and its writes fail.
 ← {"event":"rfcomm","op":"close","socket":1,…}
 ```
 
+### Databases and DataStore
+
+`db` is Android Studio's Database Inspector over the control channel (and MCP's
+`simulator_command`): what the app has stored in SQLite, read and changed while it runs.
+
+```
+{"cmd":"db"}                                                     # every database, its tables and columns
+{"cmd":"db","name":"app.db","sql":"SELECT * FROM item WHERE price > ?","args":[2],"limit":50}
+{"cmd":"db","name":"app.db","sql":"UPDATE item SET price = 3 WHERE id = 1","write":true}
+{"cmd":"datastore"}                                              # Preferences DataStore files as JSON
+adb shell run-as com.example sqlite3 databases/app.db "SELECT count(*) FROM item"
+```
+
+The list holds the files in the app's `databases/` directory (not SQLite's own `-wal`, `-shm` and
+`-journal`) and every database the app has open, in-memory ones as `:memory:`, `:memory:1`, …
+Each comes with its `version` (`PRAGMA user_version`), whether it is `open`, `room` when Room made
+it, and its tables and views: their `CREATE` statement and columns (`name`, `type`, `notNull`,
+`primaryKey`, `default`). `name` is the file's name, its path (`databases/app.db`,
+`/data/data/<pkg>/databases/app.db`) or the in-memory label.
+
+A query runs on the app's **live** connection when it has the database open: the simulator runs
+SQLite natively (Robolectric's `NATIVE` mode), so the platform's own `SQLiteDatabase` is what Room,
+`SupportSQLiteOpenHelper` and `SQLiteOpenHelper` open, and it tracks what is open as on a device
+(`SQLiteDatabase.getActiveDatabases`, which `dumpsys dbinfo` reads). So a query sees what the app
+sees: rows still in the WAL, and in-memory databases. A database the app has not opened is opened
+read-only for the query and closed after it. The answer is `columns`, `rows` (integers, reals,
+strings, `null`, and blobs as `{"base64":…}`), `count`, and `truncated` past `limit` (200).
+
+A statement that changes anything (anything but `SELECT`, `EXPLAIN`, a `WITH … SELECT` and a
+`PRAGMA` that sets nothing) is refused without `"write":true`. With it, the statement runs in a
+transaction on the live connection, the answer carries `changes` (and `lastInsertRowId` for an
+insert), and every Room `InvalidationTracker` refreshes (`invalidated`, how many), so the app's
+`Flow` and `LiveData` queries re-run and the screen follows, as Studio's inspector does. The
+simulator finds the trackers by hooking `androidx.room.InvalidationTracker`'s constructors as the
+app's classes load; an R8 build that renamed Room's classes keeps its data readable but its screens
+do not refresh. Room on the bundled SQLite driver (`androidx.sqlite:sqlite-bundled`) does not use
+the platform's connection, so its databases read from the file.
+
+`run-as <pkg> sqlite3 <db> "<sql>"` (or `sqlite3 /data/data/<pkg>/databases/<db> …`) is the same
+command, printed as sqlite3's list mode prints it (`|` between values, `NULL` empty), with `.tables`
+and `.schema`; a statement that writes runs, as sqlite3 on a device runs it. One statement per
+line and no interactive shell.
+
+`datastore` decodes each Preferences DataStore file (`files/datastore/<name>.preferences_pb`) to
+JSON, each key's `type` and `value`; `prefs` reads and edits them, SharedPreferences and Proto
+DataStore files too.
+
 ### USB devices and removable storage
 
 `usb attach` plugs in a USB device (`vendorId`, `productId`, as numbers or hex strings like
@@ -3755,6 +3804,7 @@ absolute path given to `screencap` is a host path. Other packages' paths are ref
 | `uiautomator dump [file]` | `hierarchy` `flat` | JSON nodes, not UI Automator XML |
 | `run-as <pkg> ls [-R]` / `cat` / `rm [-r]` / `mkdir`; the same on `/data/data/<pkg>` paths | `files` | `cat … > file` pulls |
 | `adb pull` / `adb push` | `files` `pull` / `push` | files or directories |
+| `run-as <pkg> sqlite3 <db> "<sql>"`, `sqlite3 /data/data/<pkg>/databases/<db> …` | `db` | on the app's live connection when it has the database open; sqlite3's list-mode output; `.tables` and `.schema` ([Databases](#databases-and-datastore)) |
 | `getprop [name]` | `getprop` | |
 | `monkey -p <pkg> 1` | `launch` | only as a launcher; random events are refused |
 

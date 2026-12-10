@@ -255,6 +255,30 @@
           "resetReplay": {}
         }
       },
+      "db": {
+        "description": "the app's SQLite databases, as Android Studio's Database Inspector: with no `sql`, each database (the files in `databases/` and every one the app has open, in-memory ones as `:memory:`) with its tables, views and columns; with `sql`, the statement's `columns` and `rows` (blobs as `{\"base64\":…}`), run on the app's live connection when it has the database open, else on the file read-only. A statement that writes needs `write`, and then Room's invalidation trackers refresh so observed queries re-emit ([below](#databases-and-datastore))",
+        "x-arguments": "`name`?, `sql`?, `args`? (bound in order), `limit`? (200), `write`? (false)",
+        "properties": {
+          "name": {},
+          "sql": {},
+          "args": {
+            "type": "array"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "write": {
+            "type": "boolean"
+          }
+        }
+      },
+      "datastore": {
+        "description": "the app's Preferences DataStore files (`files/datastore/*.preferences_pb`) decoded to JSON: each key's `type` and `value`, for every store or the one `name` names",
+        "x-arguments": "`name`?",
+        "properties": {
+          "name": {}
+        }
+      },
       "navigation": {
         "description": "live navigation state: `activity`, `activityBackStack`, `hook` (`hooked` / `skipped: …`), Jetpack Navigation `controllers` (their `graph.destinations`, `current` destination and `backStack`), active AndroidX `fragments`, and `coverage` (`destinationsVisited` / `destinationsTotal`, `unvisitedDestinations`, `activitiesVisited` / `activitiesTotal`, `fragmentsVisited`); `clear: true` resets visited counts",
         "x-arguments": "`clear`?, `display`?",

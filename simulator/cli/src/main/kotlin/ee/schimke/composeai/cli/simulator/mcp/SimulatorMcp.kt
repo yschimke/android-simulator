@@ -2554,6 +2554,8 @@ class SimulatorMcp(
         "usb",
         "http",
         "prefs",
+        "db",
+        "datastore",
         "navigation",
         "pcap",
         "inspector",
