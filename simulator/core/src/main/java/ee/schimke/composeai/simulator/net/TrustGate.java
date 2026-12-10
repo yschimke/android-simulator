@@ -135,7 +135,7 @@ public final class TrustGate {
    * Checks [chain] for [host] against [config] ({@code configFor(host)} and its debug overrides).
    * Throws as Android's {@code NetworkSecurityTrustManager} does.
    */
-  static void check(
+  static List<X509Certificate> check(
       NetworkSecurityConfig config,
       String host,
       X509Certificate[] chain,
@@ -180,6 +180,7 @@ public final class TrustGate {
         throw refuse(host, "pins", new CertificateException("Pin verification failed"));
       }
     }
+    return trustedPath(chain, anchorCertificates(issuer));
   }
 
   private static CertificateException refuse(String host, String why, CertificateException e) {
@@ -373,14 +374,18 @@ public final class TrustGate {
     /**
      * Android's {@code RootTrustManager.checkServerTrusted(chain, authType, host)}, which {@code
      * android.net.http.X509TrustManagerExtensions} (and OkHttp's Android chain cleaner) find by
-     * reflection: checks [chain] for [host], and answers it.
+     * reflection: checks [chain] for [host], and answers the path it validated, from the leaf to
+     * its trust anchor, whether or not the server sent the anchor.
      */
     public List<X509Certificate> checkServerTrusted(
         X509Certificate[] chain, String authType, String host) throws CertificateException {
       NetworkSecurityConfig config = applies();
-      if (config == null) system().checkServerTrusted(chain, authType);
-      else check(config, host, chain, authType, null, null);
-      return new ArrayList<>(List.of(chain));
+      if (config == null) {
+        X509ExtendedTrustManager system = system();
+        system.checkServerTrusted(chain, authType);
+        return trustedPath(chain, List.of(system.getAcceptedIssuers()));
+      }
+      return check(config, host, chain, authType, null, null);
     }
 
     @Override

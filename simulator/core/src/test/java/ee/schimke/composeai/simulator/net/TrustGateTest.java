@@ -327,6 +327,24 @@ public class TrustGateTest {
   }
 
   @Test
+  public void theHostAwareCheckAnswersTheValidatedPathWithItsAnchor() throws Exception {
+    install(config(List.of(raw("@raw/test_ca", ca, false)), List.of(), null));
+    X509Certificate leaf;
+    KeyStore keys = KeyStore.getInstance("PKCS12");
+    try (InputStream in = resource("server.p12")) {
+      keys.load(in, "changeit".toCharArray());
+    }
+    leaf = (X509Certificate) keys.getCertificate(keys.aliases().nextElement());
+    // The server sent only its leaf: the answer still ends in the CA that anchors it.
+    Object answer =
+        TrustGate.platformDefault()
+            .getClass()
+            .getMethod("checkServerTrusted", X509Certificate[].class, String.class, String.class)
+            .invoke(TrustGate.platformDefault(), new X509Certificate[] {leaf}, "RSA", "localhost");
+    assertEquals(List.of(leaf, ca), answer);
+  }
+
+  @Test
   public void okHttpsCertificatePinnerFindsTheConfigsCa() throws Exception {
     install(config(List.of(raw("@raw/test_ca", ca, false)), List.of(), null));
     assertTrue(List.of(TrustGate.platformDefault().getAcceptedIssuers()).contains(ca));
