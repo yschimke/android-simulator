@@ -327,6 +327,33 @@ public class TrustGateTest {
   }
 
   @Test
+  public void okHttpsCertificatePinnerFindsTheConfigsCa() throws Exception {
+    install(config(List.of(raw("@raw/test_ca", ca, false)), List.of(), null));
+    assertTrue(List.of(TrustGate.platformDefault().getAcceptedIssuers()).contains(ca));
+    // OkHttp's JVM chain cleaner builds its roots from getAcceptedIssuers(): with the config's CA
+    // among them, a pin on that CA holds.
+    okhttp3.OkHttpClient client =
+        new okhttp3.OkHttpClient.Builder()
+            .certificatePinner(
+                new okhttp3.CertificatePinner.Builder()
+                    .add("localhost", "sha256/" + TrustGate.spkiSha256(ca))
+                    .build())
+            .build();
+    try (okhttp3.Response response =
+        client
+            .newCall(
+                new okhttp3.Request.Builder()
+                    .url("https://localhost:" + server.getLocalPort() + "/")
+                    .build())
+            .execute()) {
+      assertEquals(204, response.code());
+    } finally {
+      client.dispatcher().executorService().shutdown();
+      client.connectionPool().evictAll();
+    }
+  }
+
+  @Test
   public void httpsUrlConnectionTrustsTheConfigsCa() throws Exception {
     install(config(List.of(raw("@raw/test_ca", ca, false)), List.of(), null));
     javax.net.ssl.HttpsURLConnection connection =

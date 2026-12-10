@@ -401,9 +401,25 @@ public final class TrustGate {
       system().checkClientTrusted(chain, authType);
     }
 
+    /**
+     * The JVM's roots plus every CA the config's anchors hold (resources, and the user's CAs where
+     * a {@code user} anchor names them): what a chain cleaner, like OkHttp's for {@code
+     * CertificatePinner}, needs to find the root of a chain this manager trusts.
+     */
     @Override
     public X509Certificate[] getAcceptedIssuers() {
-      return system().getAcceptedIssuers();
+      NetworkSecurityConfig config = CleartextGate.config();
+      X509Certificate[] system = system().getAcceptedIssuers();
+      if (config == null || !CleartextGate.enforcing()) return system;
+      java.util.LinkedHashSet<X509Certificate> issuers = new java.util.LinkedHashSet<>();
+      issuers.addAll(List.of(system));
+      List<Anchor> anchors = new ArrayList<>(config.base.anchors);
+      for (NetworkSecurityConfig.Config c : config.domainConfigs) anchors.addAll(c.anchors);
+      anchors.addAll(config.debugOverrides);
+      for (Anchor anchor : anchors) {
+        if (!anchor.isSystem()) issuers.addAll(anchorCertificates(anchor));
+      }
+      return issuers.toArray(new X509Certificate[0]);
     }
   }
 
