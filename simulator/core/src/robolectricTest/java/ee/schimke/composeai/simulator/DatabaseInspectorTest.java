@@ -89,9 +89,18 @@ public class DatabaseInspectorTest {
       assertTrue(columns.getJSONObject(1).getBoolean("notNull"));
       assertTrue(find(app.getJSONArray("tables"), "android_metadata").getBoolean("internal"));
 
-      JSONObject inMemory = find(databases, ":memory:");
-      assertTrue(inMemory.getBoolean("inMemory"));
-      find(inMemory.getJSONArray("tables"), "scratch");
+      // Another test's in-memory databases may still be open in this JVM: one of them is ours.
+      boolean scratch = false;
+      for (int i = 0; i < databases.length(); i++) {
+        JSONObject entry = databases.getJSONObject(i);
+        if (!entry.optBoolean("inMemory")) continue;
+        assertTrue(entry.getString("name").startsWith(":memory:"));
+        JSONArray tables = entry.getJSONArray("tables");
+        for (int t = 0; t < tables.length(); t++) {
+          scratch |= tables.getJSONObject(t).getString("name").equals("scratch");
+        }
+      }
+      assertTrue(scratch);
 
       JSONObject onDisk = find(databases, "closed.db");
       assertFalse(onDisk.getBoolean("open"));

@@ -991,6 +991,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `reload` | `full`?, `keepData`? (true), `settle`? (true) | with `--project`: compiles the edit and restarts the app on the changed classes; see [Live reload](#live-reload) |
 | `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
 | `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
+| `snapshot` | `save`, `overwrite`, `list`, `all`, `delete` | named full-state snapshots: `save` keeps what `snapshotData` copies (data, external storage, Play services data, permissions, app settings) under a name, per package, with the app's versionCode and the launch's `--state` document; `overwrite` replaces one of that name. `list` (the default; `all` for every package) and `delete`. `launch --from-snapshot <name>` starts from one, before `Application.onCreate()`, warning when it was saved by another versionCode |
 | `quit` | | exits |
 <!-- control-protocol: end -->
 
@@ -2724,6 +2725,56 @@ the built-in defaults, so a section cannot itself contain a `clear` (nor, for `a
 Every other section is applied as a command when the session starts. In a Robolectric test, call
 `LaunchState.load(json)` before the engine installs, or send the engine's `command(json)`
 afterwards; `GmsAuth.current().configure(json)` sets the account directly.
+
+### Named snapshots
+
+`--state` describes a device in a few lines of what the simulator should *say*: signed in or not,
+the battery, Play's answers. A named snapshot keeps what the app itself *wrote*: its databases,
+preferences, DataStore files, caches and external storage, as an emulator's Quick Boot snapshot or
+`xcrun simctl clone` does. Get the app to a state once, by hand or with a scenario, save it, and
+start any number of later launches from it.
+
+```
+{"cmd":"snapshot","save":"onboarded"}                 # → {"name":…,"path":…,"versionCode":…,"files":…}
+{"cmd":"snapshot","save":"onboarded","overwrite":true}
+{"cmd":"snapshot"}                                    # list this app's ({"all":true}: every package's)
+{"cmd":"snapshot","delete":"onboarded"}
+```
+
+```sh
+compose-preview launch app-debug.apk --from-snapshot onboarded
+```
+
+`save` copies what `snapshotData` (and so `restart`) does: the app's data directory and external
+storage, Play services' data for the app, its runtime permissions and its per-app settings. It goes
+to `~/.local/state/android-simulator/snapshots/<package>/<name>/` (`$XDG_STATE_HOME` when set,
+`$COMPOSE_PREVIEW_SIMULATOR_SNAPSHOTS` in place of the whole path), written beside it first and
+renamed into place, so a failed save leaves the previous one whole. A name exists once per package;
+saving over it needs `"overwrite":true`.
+
+`--from-snapshot <name>` (MCP `simulator_launch` `fromSnapshot`, a scenario's top-level
+`snapshot: <name>`) restores it into a fresh simulator before the `Application` and its providers
+are created, the moment `restart` uses. A value with a `/` is a directory instead: any
+`snapshotData` output, or a snapshot copied from another machine or checked into a test's fixtures.
+An unknown name fails the launch with the names the package has.
+
+Each snapshot records the app's `versionCode` and `versionName` in `snapshot.json`. Restoring one
+saved by another version works (as `adb install -r` over old data does, so a Room migration runs),
+with a warning on stderr; `list` reports `"sameVersion"` for each.
+
+When the launch that saved it had `--state` fixtures, the snapshot keeps the merged document as
+`state.json` and a later `--from-snapshot` launch with no `--state` of its own applies it, so the
+simulated world and the app's data stay together. A `--state` given at launch wins.
+
+| | `--state` fixtures | named snapshot |
+|---|---|---|
+| What | the simulated device and services: account, battery, Play, network, peers | the app's own files: databases, prefs, DataStore, caches, external storage, permissions |
+| Form | YAML or JSON you write and review | a directory the simulator writes |
+| Survives an app update | yes: it names no app internals | mostly: data migrates as on a phone, with a warning |
+| Use for | "signed out on a low battery" | "after onboarding, with 40 items in the cart" |
+
+`--from-snapshot` is not combined with `--adb` (the virtual device boots its own simulator) or
+`--desktop` (which keeps the app's data in its profile).
 
 ### Peers
 

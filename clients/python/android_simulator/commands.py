@@ -3085,6 +3085,41 @@ class Commands:
         """
         return self._send("snapshotData", {"to": to}, device, timeout, check, args)
 
+    def snapshot(
+        self,
+        *,
+        save: Any = None,
+        overwrite: Any = None,
+        list: Any = None,
+        all: Any = None,
+        delete: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`snapshot`: named full-state snapshots: `save` keeps what `snapshotData` copies (data,
+        external storage, Play services data, permissions, app settings) under a name, per package,
+        with the app's versionCode and the launch's `--state` document; `overwrite` replaces one of
+        that name. `list` (the default; `all` for every package) and `delete`. `launch
+        --from-snapshot <name>` starts from one, before `Application.onCreate()`, warning when it
+        was saved by another versionCode
+        """
+        return self._send(
+            "snapshot",
+            {
+                "save": save,
+                "overwrite": overwrite,
+                "list": list,
+                "all": all,
+                "delete": delete,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
     def quit(
         self,
         *,

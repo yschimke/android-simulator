@@ -91,6 +91,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--debug-port",
     "--device",
     "--disable-plugin",
+    "--from-snapshot",
     "--display",
     "--dwf-renderer-apk",
     "--dwf-runtime",

@@ -1761,6 +1761,27 @@
           "to"
         ]
       },
+      "snapshot": {
+        "description": "named full-state snapshots: `save` keeps what `snapshotData` copies (data, external storage, Play services data, permissions, app settings) under a name, per package, with the app's versionCode and the launch's `--state` document; `overwrite` replaces one of that name. `list` (the default; `all` for every package) and `delete`. `launch --from-snapshot <name>` starts from one, before `Application.onCreate()`, warning when it was saved by another versionCode",
+        "x-arguments": "`save`, `overwrite`, `list`, `all`, `delete`",
+        "properties": {
+          "save": {
+            "type": "string"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "list": {
+            "type": "boolean"
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "delete": {
+            "type": "string"
+          }
+        }
+      },
       "quit": {
         "description": "exits",
         "x-arguments": "",

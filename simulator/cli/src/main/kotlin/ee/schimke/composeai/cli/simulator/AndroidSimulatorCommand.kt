@@ -1122,6 +1122,15 @@ class AndroidSimulatorCommand(
         else -> null
       }
     val hostApk = if (useDwfRuntime) dwfRuntime!! else apk
+    // --from-snapshot: a named snapshot's data (or a snapshotData directory's), restored before
+    // the app's Application is created, and the --state it was saved with when there is no other.
+    val fromSnapshot =
+      args.flagValue("--from-snapshot")?.let { value ->
+        if (adb) fail("--from-snapshot starts a simulator itself; drop --adb")
+        if (desktop) fail("--desktop keeps the app's data in its profile; drop --from-snapshot")
+        runCatching { NamedSnapshots.resolve(value, hostApk?.let(ApkFormFactor::packageOf)) }
+          .getOrElse { fail(it.message ?: "invalid --from-snapshot") }
+      }
     val formFactor =
       args.flagValue("--form-factor")?.let {
         ApkFormFactor.byId(it)
@@ -1339,7 +1348,7 @@ class AndroidSimulatorCommand(
             .flatMap { it.split(",") }
             .map(String::trim)
             .filter(String::isNotEmpty),
-        state = state,
+        state = state ?: fromSnapshot?.let(NamedSnapshots::state),
         firebaseEmulator = firebaseEmulator?.emulatorSpec,
         firebaseProject = firebaseEmulator?.projectId ?: firebaseProject,
         fontScale = args.flagValue("--font-scale"),
@@ -1443,6 +1452,8 @@ class AndroidSimulatorCommand(
             sandboxProperties +
             dwfPushCompilerProps +
             listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
+            listOfNotNull(fromSnapshot?.let { SimulatorSupervisor.RESTORE_PROPERTY to it.path }) +
+            mapOf(NamedSnapshots.DIR_PROPERTY to NamedSnapshots.root().path) +
             // A device with a screen lock: end-to-end encrypted backup, for Restore Credentials
             // and `disableIfNoEncryptionCapabilities`, as `biometric` `secure` sets it later.
             (if ("--screen-lock" in args) mapOf("composeai.simulator.screenLock" to "true")
@@ -3970,6 +3981,10 @@ class AndroidSimulatorCommand(
         // Each JVM's agent on a port of its own; the first keeps --debug-port.
         own = own.copy(debug = own.debug!!.copy(port = Jdwp.freePort()))
       }
+      if (app != topology.first() && SimulatorSupervisor.RESTORE_PROPERTY in own.properties) {
+        // --from-snapshot is the first app's data.
+        own = own.copy(properties = own.properties - SimulatorSupervisor.RESTORE_PROPERTY)
+      }
       if (app.device != topology.first().device && HOME_PROPERTY in own.properties) {
         // The home app (--home) is the first device's: another device keeps its own.
         own = own.copy(properties = own.properties - HOME_PROPERTY)
@@ -4294,6 +4309,13 @@ class AndroidSimulatorCommand(
                               (`auth: {email: ...}`, `battery: {level: 12}`). Repeat to
                               layer files; a later one wins. Defaults apply to whatever
                               a file leaves out. See docs/SIMULATOR.md "Device state".
+        --from-snapshot <name|dir>
+                              Start from a named snapshot ({"cmd":"snapshot","save":"<name>"},
+                              kept per package under ~/.local/state/android-simulator/
+                              snapshots, or XDG_STATE_HOME's) or a snapshotData directory: the app's data,
+                              external storage, Play services data and permissions are in
+                              place before Application.onCreate(), and the --state it was
+                              saved with applies when no --state is given.
         --firebase-emulator <spec>
                               Connect Firebase SDKs (Auth, Firestore, Realtime Database,
                               Storage, Functions) to a real Firebase Local Emulator Suite:

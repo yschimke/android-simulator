@@ -89,7 +89,10 @@ object ScenarioRunner {
     val steps: List<JsonObject>,
     /** `state`: the `--state` fixtures the scenario starts from, resolved against its file. */
     val state: List<File> = emptyList(),
-    /** `launch`: flags as a fixture's `launch` sets them; `browser: <mode>` is short for one. */
+    /**
+     * `launch`: flags as a fixture's `launch` sets them; `browser: <mode>` and `snapshot: <name>`
+     * (`from-snapshot`) are short for one.
+     */
     val launch: JsonObject? = null,
     /** `matrix`: each axis (`device`, `locale`, `fontScale`, `theme`) and its values. */
     val matrix: JsonObject? = null,
@@ -1530,12 +1533,21 @@ object ScenarioRunner {
       "$where: launch must map flags to values"
     }
     val browser = (root["browser"] as? JsonPrimitive)?.contentOrNull
-    val launch =
-      if (browser == null) launchEl as JsonObject?
-      else
-        JsonObject(
-          mapOf("browser" to JsonPrimitive(browser)) + (launchEl as JsonObject? ?: emptyMap()),
+    // `snapshot: <name>` starts from a saved snapshot (`--from-snapshot`): a name, or a directory
+    // relative to the scenario.
+    val snapshot =
+      (root["snapshot"] as? JsonPrimitive)?.contentOrNull?.let {
+        if ('/' in it || it.startsWith(".")) resolveAgainst(baseDir, it).path else it
+      }
+    val shorthands =
+      listOfNotNull(
+          browser?.let { "browser" to JsonPrimitive(it) },
+          snapshot?.let { "from-snapshot" to JsonPrimitive(it) },
         )
+        .toMap()
+    val launch =
+      if (shorthands.isEmpty()) launchEl as JsonObject?
+      else JsonObject(shorthands + (launchEl as JsonObject? ?: emptyMap()))
     val matrix = root["matrix"]
     require(matrix == null || matrix is JsonObject) { "$where: matrix must map axes to values" }
     val storeEl = root["store"]
