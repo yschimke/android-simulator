@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.PushbackInputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -367,8 +368,9 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
   }
 
   /** A shell with a prompt, echoing what is typed as a terminal on a pty does. */
-  private fun interactive(input: InputStream, out: ShellOutput): Int {
+  private fun interactive(terminal: InputStream, out: ShellOutput): Int {
     val prompt = "${device.config.serial}:/ $ "
+    val input = PushbackInputStream(terminal)
     out.write(prompt.toByteArray())
     out.stdout.flush()
     val line = StringBuilder()
@@ -383,9 +385,8 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
           val text = line.toString().trim()
           line.clear()
           if (text == "exit") return exit
-          if (text.isNotEmpty())
-            exit = device.shell.run(text, InputStream.nullInputStream(), crlf(out))
-          out.write(prompt.toByteArray())
+          if (text.isNotEmpty()) exit = foreground(text, prompt, input, out) ?: return exit
+          else out.write(prompt.toByteArray())
         }
         0x7f,
         0x08 ->
@@ -405,6 +406,75 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
       }
       out.stdout.flush()
     }
+  }
+
+  /**
+   * Runs [text] as the terminal's foreground command: what is typed while it runs is its stdin, and
+   * Ctrl-C (or Ctrl-D) ends that stdin after handing it the `0x03` (`0x04`), as an interrupt ends
+   * `logcat` or `screenrecord` on a device. The command reads its own queue, never the terminal, so
+   * a reader it leaves behind cannot take the next prompt's keys. The command's thread writes the
+   * next [prompt] as it ends, since this one is waiting for a key. Its exit code, or null when the
+   * terminal closed under it.
+   */
+  private fun foreground(
+    text: String,
+    prompt: String,
+    input: PushbackInputStream,
+    out: ShellOutput,
+  ): Int? {
+    val keys = java.util.concurrent.LinkedBlockingQueue<Int>()
+    val stdin =
+      object : InputStream() {
+        @Volatile private var ended = false
+
+        override fun read(): Int {
+          if (ended) return -1
+          val c = keys.take()
+          if (c < 0) ended = true
+          return c
+        }
+      }
+    val done = java.util.concurrent.CompletableFuture<Int>()
+    Thread(
+        {
+          val code = runCatching {
+            device.shell.run(text, stdin, crlf(out))
+          }
+            .getOrElse {
+              out.write("${it.message ?: it}\r\n".toByteArray())
+              1
+            }
+          keys.put(-1)
+          done.complete(code)
+          out.write(prompt.toByteArray())
+          out.stdout.flush()
+        },
+        "shell-foreground",
+      )
+      .apply {
+        isDaemon = true
+        start()
+      }
+    while (!done.isDone) {
+      val c = input.read()
+      if (done.isDone) {
+        // The command ended while this waited for a key: the key is the prompt's.
+        if (c >= 0) input.unread(c)
+        break
+      }
+      if (c < 0) {
+        keys.put(-1)
+        done.get()
+        return null
+      }
+      keys.put(c)
+      if (c == 3 || c == 4) {
+        if (c == 3) out.write("^C\r\n".toByteArray())
+        out.stdout.flush()
+        keys.put(-1)
+      }
+    }
+    return done.get()
   }
 
   /** A terminal in raw mode wants `\r\n`. */

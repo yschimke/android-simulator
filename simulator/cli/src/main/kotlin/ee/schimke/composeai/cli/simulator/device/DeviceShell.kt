@@ -492,9 +492,8 @@ internal class DeviceShell(private val device: VirtualDevice) {
       if (written != null && written != target.absolutePath) {
         out.err("screenrecord: no H.264 encoder on the host (ffmpeg with libx264); wrote $written")
       }
-      // Ctrl-C on a terminal (`adb shell -t`) ends the recording too. The end of stdin does not:
-      // the interactive shell runs commands with none, and a shell-v2 client may close it while it
-      // still reads the output.
+      // Ctrl-C on a terminal (`adb shell -t`, or the interactive prompt) ends the recording too.
+      // The end of stdin does not: a shell-v2 client may close it while it still reads the output.
       Thread(
           {
             runCatching {
