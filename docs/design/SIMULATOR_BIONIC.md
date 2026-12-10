@@ -56,6 +56,12 @@ once its imports resolve. In LNReader's 30 libraries:
      - `sigset_t` is 8 bytes in bionic and 128 in glibc, so `sigemptyset` and friends are
        wrapped.
      - bionic's `struct sigaction` is `{flags, handler, mask, restorer}`.
+     - An app's handler for `SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGFPE` does not replace the
+       JVM's, as on Android ART's sigchain keeps the runtime's first. HotSpot faults on purpose
+       (safepoint polls, implicit null checks) in its JIT code. Unity's crash handler, put in its
+       place, took a safepoint poll on a Java-attached thread for a crash and shut the game down.
+       A trampoline sends a fault in anonymous code or the JDK's libraries to the JVM's handler
+       and any other to the app's.
      - bionic's `jmp_buf` is 88 bytes, too small for glibc's `setjmp` to save the signal mask
        into, so `setjmp` tail-calls `_setjmp`.
      - `sysconf` and `pathconf` names are numbered differently. The tables are generated from

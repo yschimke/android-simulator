@@ -36,6 +36,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/ucontext.h>
 #include <linux/futex.h>
 #include <limits.h>
 #include <time.h>
@@ -514,6 +515,86 @@ int bionic_sigprocmask(int how, const bionic_sigset_t* set, bionic_sigset_t* old
   return mask_call(how, set, old, 0);
 }
 
+/*
+ * Fault signals the JVM raises itself and must see first, as ART's do on Android through its
+ * sigchain: HotSpot's safepoint polls, implicit null checks and stack banging fault on purpose, in
+ * its JIT code, interpreter and stubs. An app's crash handler (Unity installs one for SIGSEGV)
+ * would otherwise replace HotSpot's and take a safepoint poll on any thread running Java code for
+ * a crash. So the first time an app sets one of these, the JVM's handler stays installed behind a
+ * trampoline that sends a fault in the JVM's code (anonymous JIT code, or a library under the
+ * JDK's lib directory) to the JVM and every other one to the app's handler, and the app sees and
+ * replaces only its own registration. Its first "previous" action is the JVM's, so an app handler
+ * that forwards a crash it has reported still ends in the JVM's error report.
+ */
+static int jvm_fault_signal(int s) { return s == SIGSEGV || s == SIGBUS || s == SIGILL || s == SIGFPE; }
+
+static struct sigaction jvm_action[NSIG];
+static struct sigaction app_action[NSIG];
+static volatile int chained[NSIG];
+static char jdk_lib[PATH_MAX];
+static size_t jdk_lib_len;
+
+static int handler_is(const struct sigaction* a, void (*f)(int)) { return a->sa_handler == f; }
+
+static void find_jdk_lib(void) {
+  Dl_info info;
+  void* jvm = dlsym(RTLD_DEFAULT, "JNI_CreateJavaVM");
+  if (!jvm || !dladdr(jvm, &info) || !info.dli_fname) return;
+  const char* lib = strstr(info.dli_fname, "/lib/");
+  for (const char* next = lib; next; next = strstr(next + 1, "/lib/")) lib = next;
+  if (!lib || (size_t)(lib - info.dli_fname) + 5 >= sizeof jdk_lib) return;
+  jdk_lib_len = (size_t)(lib - info.dli_fname) + 5;
+  memcpy(jdk_lib, info.dli_fname, jdk_lib_len);
+}
+
+static int jvm_code(const void* pc) {
+  Dl_info info;
+  if (!dladdr(pc, &info) || !info.dli_fname || !info.dli_fname[0]) return 1;
+  return jdk_lib_len && strncmp(info.dli_fname, jdk_lib, jdk_lib_len) == 0;
+}
+
+static void call_action(const struct sigaction* a, int s, siginfo_t* info, void* uc) {
+  if (a->sa_flags & SA_SIGINFO) {
+    a->sa_sigaction(s, info, uc);
+  } else {
+    a->sa_handler(s);
+  }
+}
+
+static void fault_trampoline(int s, siginfo_t* info, void* uc) {
+  const void* pc = (const void*)((ucontext_t*)uc)->uc_mcontext.gregs[REG_RIP];
+  const struct sigaction* app = &app_action[s];
+  if (jvm_code(pc) || handler_is(app, SIG_DFL) || handler_is(app, SIG_IGN)) {
+    call_action(&jvm_action[s], s, info, uc);
+    return;
+  }
+  sigset_t saved;
+  sigset_t mask = app->sa_mask;
+  if (!(app->sa_flags & SA_NODEFER)) sigaddset(&mask, s);
+  pthread_sigmask(SIG_SETMASK, &mask, &saved);
+  call_action(app, s, info, uc);
+  pthread_sigmask(SIG_SETMASK, &saved, NULL);
+}
+
+typedef int (*sigaction_fn)(int, const struct sigaction*, struct sigaction*);
+
+/* Puts the trampoline in front of the JVM's handler for s; 1 if s is (now) chained. */
+static int chain(int s) {
+  if (chained[s]) return 1;
+  struct sigaction current;
+  if (HOST(sigaction_fn, sigaction)(s, NULL, &current) != 0) return 0;
+  if (handler_is(&current, SIG_DFL) || handler_is(&current, SIG_IGN)) return 0;
+  if (!jdk_lib_len) find_jdk_lib();
+  jvm_action[s] = current;
+  app_action[s] = current;
+  struct sigaction trampoline = current;
+  trampoline.sa_sigaction = fault_trampoline;
+  trampoline.sa_flags = (current.sa_flags | SA_SIGINFO | SA_ONSTACK) & ~SA_RESETHAND;
+  if (HOST(sigaction_fn, sigaction)(s, &trampoline, NULL) != 0) return 0;
+  chained[s] = 1;
+  return 1;
+}
+
 int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_sigaction* old) EXPORT(sigaction);
 int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_sigaction* old) {
   struct sigaction in, out;
@@ -523,8 +604,13 @@ int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_si
     in.sa_flags = act->sa_flags & ~0x04000000; /* SA_RESTORER: glibc supplies its own */
     to_host_set(&act->sa_mask, &in.sa_mask);
   }
-  typedef int (*sigaction_fn)(int, const struct sigaction*, struct sigaction*);
-  int r = HOST(sigaction_fn, sigaction)(s, act ? &in : NULL, old ? &out : NULL);
+  int r = 0;
+  if (s > 0 && s < NSIG && jvm_fault_signal(s) && chain(s)) {
+    out = app_action[s];
+    if (act) app_action[s] = in;
+  } else {
+    r = HOST(sigaction_fn, sigaction)(s, act ? &in : NULL, old ? &out : NULL);
+  }
   if (r == 0 && old) {
     old->handler = (void*)out.sa_handler;
     old->sa_flags = out.sa_flags & ~0x04000000;

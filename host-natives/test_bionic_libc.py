@@ -82,6 +82,51 @@ int main(int argc, char** argv) {
 }
 """
 
+# A crash handler an APK installs for SIGSEGV (Unity's), through the stand-in's sigaction, in a
+# process whose runtime already handles SIGSEGV itself (HotSpot: safepoint polls and implicit null
+# checks fault on purpose in its JIT code). As ART's sigchain does on Android, a fault in the
+# runtime's code (here anonymous executable memory, as JIT code is) must still reach the runtime's
+# handler, and only a fault in other code the app's. The app's first "previous" action is the
+# runtime's, and setting that back hands the app its own.
+SIGNAL_CHAIN = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static sigjmp_buf jb;
+static int runtime_hits, app_hits;
+static void runtime(int s, siginfo_t* i, void* uc) { runtime_hits++; siglongjmp(jb, 1); }
+static void app(int s, siginfo_t* i, void* uc) { app_hits++; siglongjmp(jb, 1); }
+
+int main(int argc, char** argv) {
+  struct sigaction a;
+  memset(&a, 0, sizeof a);
+  a.sa_sigaction = runtime;
+  a.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &a, NULL);
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  if (!libc) { printf("dlopen: %s\n", dlerror()); return 2; }
+  int (*bionic_sigaction)(int, const struct bionic_sigaction*, struct bionic_sigaction*) =
+      dlsym(libc, "sigaction");
+  struct bionic_sigaction mine = {4 /* SA_SIGINFO */, (void*)app, 0, 0}, previous, back;
+  bionic_sigaction(SIGSEGV, &mine, &previous);
+  static const unsigned char load_null[] = {0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0xc3};
+  void* jit = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  memcpy(jit, load_null, sizeof load_null);
+  if (!sigsetjmp(jb, 1)) ((void (*)(void))jit)();
+  if (!sigsetjmp(jb, 1)) *(volatile int*)0 = 1;
+  bionic_sigaction(SIGSEGV, &previous, &back);
+  printf("previous=%s runtime=%d app=%d back=%s\n", previous.handler == (void*)runtime ? "runtime" : "other",
+         runtime_hits, app_hits, back.handler == (void*)app ? "app" : "other");
+  return 0;
+}
+"""
+
 
 @unittest.skipUnless(shutil.which("clang") and os.uname().sysname == "Linux", "needs clang on Linux")
 class BionicLibcTest(unittest.TestCase):
@@ -126,6 +171,17 @@ class BionicLibcTest(unittest.TestCase):
         run = subprocess.run([str(exe), str(user)], capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("libgcc_s.so.1", run.stdout)
+
+    def test_runtime_faults_reach_the_runtime_past_an_app_handler(self) -> None:
+        src = self.out / "chain.c"
+        src.write_text(SIGNAL_CHAIN)
+        exe = self.out / "chain"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("previous=runtime runtime=1 app=1 back=app", run.stdout)
 
 
 if __name__ == "__main__":
