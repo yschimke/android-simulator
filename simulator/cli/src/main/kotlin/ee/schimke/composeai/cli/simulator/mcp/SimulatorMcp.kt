@@ -891,6 +891,8 @@ class SimulatorMcp(
       args["display"]?.let { put("display", it) }
       args.boolean("square")?.let { put("square", it) }
       args.boolean("app")?.let { put("app", it) }
+      args.string("vision")?.let { put("vision", it) }
+      args["radius"]?.let { put("radius", it) }
     }
     return when (val reply = simulator.send(payload, commandTimeoutMs)) {
       is Reply.Failed -> error("screenshot: ${reply.message}", simulator.drainEvents())
@@ -2122,6 +2124,8 @@ class SimulatorMcp(
             "display":{"type":["integer","string"],"description":"Target display id, or 'all' to write one per display."},
             "square":{"type":"boolean","description":"On a round Wear display, keep the square corners instead of cropping to the circle."},
             "app":{"type":"boolean","description":"On split screen, capture only this app's half."},
+            "vision":{"type":"string","enum":["protanopia","deuteranopia","tritanopia","achromatopsia","blurred"],"description":"Show the screen as someone with this colour-vision deficiency or blurred vision sees it (only the image is filtered)."},
+            "radius":{"type":"integer","description":"With vision 'blurred': the blur radius in pixels (default 2 dp)."},
             "viewer":{"type":"string","description":"The interactive view's own id, for which of several views is live. Leave out."},
             "claim":{"type":"boolean","description":"With viewer: make this view the live one. Leave out."}
           }}
