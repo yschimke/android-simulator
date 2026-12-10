@@ -231,7 +231,7 @@ EXPORT int ALooper_pollAll(int timeoutMillis, int* outFd, int* outEvents, void**
   for (;;) {
     int result = ALooper_pollOnce(remaining, outFd, outEvents, outData);
     if (result != ALOOPER_POLL_CALLBACK) return result;
-    if (timeoutMillis == 0) return ALOOPER_POLL_TIMEOUT;
+    /* A zero timeout drains what is ready, more than one pollOnce batch, until pollOnce times out. */
     if (timeoutMillis > 0) {
       int64_t left = deadline - nowMillis();
       if (left <= 0) return ALOOPER_POLL_TIMEOUT;
