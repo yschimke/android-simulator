@@ -320,8 +320,9 @@ static void JNICALL dispatchMain(JNIEnv* env, jclass cls, jlong unused) {
   (void)unused;
   ALooper* saved = threadLooper;
   threadLooper = theMainLooper;
-  while (ALooper_pollOnce(0, NULL, NULL, NULL) == ALOOPER_POLL_CALLBACK) {
-  }
+  /* One batch, then back to the Java message queue: a descriptor that stays ready (a writable
+   * socket) is dispatched again when the watcher, still seeing it ready, posts the next turn. */
+  ALooper_pollOnce(0, NULL, NULL, NULL);
   threadLooper = saved;
   pthread_mutex_lock(&mainLock);
   mainPending = 0;
