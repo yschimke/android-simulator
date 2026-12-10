@@ -31,6 +31,11 @@ int __android_log_write(int prio, const char* tag, const char* text) {
   std::fflush(stderr);
   return dprintf(log_fd, "%c/%s: %s\n", level, tag ? tag : "", text ? text : "");
 }
+// One log here, whichever buffer (main, system, crash) it names.
+int __android_log_buf_write(int bufID, int prio, const char* tag, const char* text) {
+  (void)bufID;
+  return __android_log_write(prio, tag, text);
+}
 int __android_log_vprint(int prio, const char* tag, const char* fmt, va_list ap) {
   char buffer[4096];
   std::vsnprintf(buffer, sizeof buffer, fmt, ap);

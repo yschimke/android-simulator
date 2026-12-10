@@ -60,7 +60,9 @@ object BionicLibraries {
   private const val DT_FINI_ARRAYSZ = 28L
   private const val DT_ANDROID_RELA = 0x60000011L
   private const val DT_ANDROID_RELASZ = 0x60000012L
-  private val BIONIC = setOf("libc.so", "libm.so", "libdl.so")
+  // libstdc++.so: bionic's is operator new/delete and the C++ static-initialization guards
+  // (__cxa_guard_*, at LIBC_O), which the shim defines; the rest bind to the host's.
+  private val BIONIC = setOf("libc.so", "libm.so", "libdl.so", "libstdc++.so")
 
   /**
    * The host libraries an import that the shim does not define must be found in: glibc, and
@@ -206,11 +208,11 @@ object BionicLibraries {
 
   /**
    * Edits [data], an x86_64 bionic library, in place (`.gnu.version` and `.gnu.version_r` only):
-   * - an import from libc.so, libm.so or libdl.so that [shim] does not define has its version
-   *   cleared, so it binds to glibc's own definition;
+   * - an import from libc.so, libm.so, libdl.so or libstdc++.so that [shim] does not define has its
+   *   version cleared, so it binds to glibc's own definition;
    * - one the shim defines is pointed at the library's `LIBC` need on libc.so, the version the
    *   shim's definitions carry;
-   * - every version need on those three is made weak, so one the shim does not define (`LIBC_N`) is
+   * - every version need on those four is made weak, so one the shim does not define (`LIBC_N`) is
    *   no error.
    */
   fun rewrite(data: ByteArray, shim: Set<String>): Rewrite {

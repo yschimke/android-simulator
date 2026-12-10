@@ -458,6 +458,8 @@ def main() -> int:
     # The standalone binary takes the APK first; compose-preview needs its subcommand.
     subcommand = [] if Path(args.cli).name == "android-simulator" else ["android-simulator"]
     command = [args.cli, *subcommand, args.apk, "--headless", "--control", "stdio", "--sdk", args.sdk]
+    # Extra options for the simulator's JVM, to debug a run (SMOKE_JVM_OPTS="-Xcheck:jni").
+    command += [f"--jvm-opt={o}" for o in os.environ.get("SMOKE_JVM_OPTS", "").split()]
     if args.java:
         command += ["--java", args.java]
     print("$ " + " ".join(command), flush=True)
