@@ -117,7 +117,7 @@ final class ScriptBrowser {
     // The browser is on screen now: the app's activity under it is paused and stopped, as a
     // Custom Tab or the browser's task covers it. AppAuth relies on that: the onResume after it
     // is how its AuthorizationManagementActivity learns the browser closed.
-    if (pending.size() == 1) covered = navigator.screenOff();
+    if (pending.size() == 1) covered = navigator.coveredByAnotherApp();
     if (HOST.equals(mode)) {
       // For the CLI's host browser to open: a handoff, as without --browser, naming the page.
       protocol.event(

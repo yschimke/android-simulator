@@ -243,4 +243,28 @@ public class DontKeepActivitiesTest {
     assertFalse(top.isFinishing());
     assertFalse(top.isDestroyed());
   }
+
+  @Test
+  public void anActivityCoveredByAnotherAppIsDestroyedButNotOneTheScreenSleepsOver()
+      throws Exception {
+    Navigator.setDontKeepActivities(true);
+    navigator.startActivity(new Intent().setComponent(new ComponentName(app, Counter.class)), -1);
+    Counter first = (Counter) navigator.top().activity();
+    first.count = 4;
+
+    // The screen sleeps: stopped, kept.
+    Navigator.Entry slept = navigator.screenOff();
+    assertFalse(first.isDestroyed());
+    navigator.screenOn(slept);
+    assertSame(first, navigator.top().activity());
+
+    // A browser covers it: destroyed, and created again from its state when it comes back.
+    Navigator.Entry covered = navigator.coveredByAnotherApp();
+    assertTrue(first.isDestroyed());
+    navigator.screenOn(covered);
+    Counter back = (Counter) navigator.top().activity();
+    assertNotSame(first, back);
+    assertEquals(4, back.count);
+    assertFalse(back.isDestroyed());
+  }
 }

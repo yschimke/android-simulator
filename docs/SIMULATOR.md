@@ -2006,8 +2006,9 @@ The developer options an app is tested against, each a setting as on a device (`
 put …`, or `{"cmd":"settings","namespace":…,"key":…,"value":…}`, which puts when it has a value):
 
 - **Don't keep activities** (`global always_finish_activities` 1, or `--dont-keep-activities` from
-  launch). An activity the user leaves, for another of the app's or for the home screen, is
-  destroyed once it stops, keeping only its saved state, which goes through a parcel as the system
+  launch). An activity the user leaves, for another of the app's, the home screen, or another app
+  (a [`--browser`](#the-browser---browser) page, an app the simulator hands off to), is destroyed once it stops,
+  though not one the screen merely sleeps over, keeping only its saved state, which goes through a parcel as the system
   keeps it. When it comes back (Back, the launcher's icon, a result) it is created again from that
   state through the app's `AppComponentFactory`: `onCreate` with the bundle, `onStart`,
   `onRestoreInstanceState`, `onActivityResult` when it asked for one, then `onResume`. The

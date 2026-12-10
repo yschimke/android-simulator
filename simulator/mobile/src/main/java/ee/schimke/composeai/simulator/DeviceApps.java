@@ -982,7 +982,7 @@ final class DeviceApps {
       Navigator.Entry top = navigator.top(Display.DEFAULT_DISPLAY);
       if (top != null && !top.system) home.goHome();
     } else {
-      navigator.screenOff();
+      navigator.coveredByAnotherApp();
     }
     SwingUtilities.invokeLater(this::hideWindows);
     event();

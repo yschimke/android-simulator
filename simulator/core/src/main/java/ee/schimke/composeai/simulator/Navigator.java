@@ -1252,12 +1252,28 @@ public final class Navigator {
    * null when nothing was resumed there.
    */
   Entry screenOff() {
+    return stopTop(false);
+  }
+
+  /**
+   * Another app (a browser's Custom Tab, an app the simulator hands off to) covers this one: its
+   * top activity on the default display is paused and stopped, as {@link #screenOff}, and with
+   * Don't keep activities destroyed, keeping its saved state, as an activity the user leaves is.
+   * Returns that entry, or null when nothing was resumed there; {@link #screenOn} brings it back.
+   */
+  Entry coveredByAnotherApp() {
+    return stopTop(true);
+  }
+
+  private Entry stopTop(boolean left) {
     Entry top = top(Display.DEFAULT_DISPLAY);
     if (top == null || top.stopped) return null;
     top.controller.pause();
-    top.controller.saveInstanceState(new Bundle()).stop();
+    Bundle state = new Bundle();
+    top.controller.saveInstanceState(state).stop();
     top.stopped = true;
     protocol.event("activity", describe(top, "stopped"));
+    if (left && dontKeepActivities && top.isApps()) discard(top, state);
     return top;
   }
 
