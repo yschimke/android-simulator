@@ -161,6 +161,7 @@ final class DeviceDisplay {
       case "display":
         // `wm size` / `wm density` (size / density) are Device's; bare, this describes the display.
         if (c.has("size") || c.has("density")) return null;
+        if (c.has("cutout")) cutout(DisplayCutouts.Shape.of(c.getString("cutout")));
         return describe();
       default:
         return null;
@@ -750,6 +751,7 @@ final class DeviceDisplay {
     if (display != null) {
       ShadowDisplay shadow = Shadow.extract(display);
       shadow.setRotation(rotation);
+      if (DisplayCutouts.everActive()) displayCutout(shadow);
     }
     Navigator.Entry top = navigator.top();
     if (top != null) {
@@ -766,6 +768,34 @@ final class DeviceDisplay {
     }
     folds.publish();
     followWindow();
+  }
+
+  /**
+   * Gives the default display [shape]'s cutout, as enabling an emulator cutout overlay does:
+   * {@code Display.getCutout()}, every window's insets (laid out again) and the status bar's
+   * height follow, and an event says so.
+   */
+  void cutout(DisplayCutouts.Shape shape) {
+    if (shape == DisplayCutouts.current()) return;
+    DisplayCutouts.set(shape);
+    Display display =
+        app.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+    if (display != null) displayCutout(Shadow.extract(display));
+    DisplayCutouts.relayout();
+    org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+    Protocol protocol = navigator.protocol();
+    if (protocol != null) {
+      protocol.event("cutout", DisplayCutouts.describe());
+    }
+  }
+
+  /** {@code Display.getCutout()}: the cutout for the display's size and rotation now, or none. */
+  private static void displayCutout(ShadowDisplay shadow) {
+    try {
+      shadow.setDisplayCutout(DisplayCutouts.cutout());
+    } catch (RuntimeException | LinkageError e) {
+      // An Android before cutouts: the insets still carry it where they can.
+    }
   }
 
   /**
@@ -808,6 +838,7 @@ final class DeviceDisplay {
         .put("night", night(config))
         .put("locale", config.getLocales().get(0).toLanguageTag())
         .put("fold", folds.describe())
+        .put("cutout", DisplayCutouts.describe())
         .put("hinge", Float.isNaN(hingeAngle) ? null : hinge())
         .put("qualifiers", RuntimeEnvironment.getQualifiers())
         .object();

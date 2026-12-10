@@ -270,6 +270,14 @@ final class Findings {
               "Step 3: apply insets; Checklist",
               null),
           new Rule(
+              "e2e.under-cutout",
+              Severity.WARN,
+              true,
+              "Text and controls do not draw under the display cutout.",
+              "edge-to-edge",
+              "Display cutouts (WindowInsets.displayCutout / safeDrawing)",
+              null),
+          new Rule(
               "e2e.ime-covers-field",
               Severity.ERROR,
               true,

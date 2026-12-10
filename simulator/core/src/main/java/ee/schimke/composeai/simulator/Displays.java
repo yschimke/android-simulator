@@ -784,6 +784,10 @@ public final class Displays {
       window.recycle();
       drawnAny = true;
     }
+    if (id == Display.DEFAULT_DISPLAY && DisplayCutouts.active()) {
+      // Over every window, as the emulator fills its overlay's cutout black.
+      DisplayCutouts.draw(canvas != null ? canvas : new Canvas(screen), size.x, size.y);
+    }
     return screen;
   }
 

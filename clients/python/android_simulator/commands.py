@@ -2497,21 +2497,25 @@ class Commands:
         *,
         size: Any = None,
         density: Any = None,
+        cutout: Any = None,
         device: str | None = None,
         timeout: float = 120,
         check: bool = True,
         **args: Any,
     ) -> Any:
         """`display`: without arguments: size, density, orientation, rotation, font scale, night,
-        locale, fold and qualifiers; with them, as `wm size` / `wm density`
+        locale, fold, cutout and qualifiers; with them, as `wm size` / `wm density`, or the display
+        cutout an emulator cutout overlay gives it
           size: `"WxH"` px or `reset`
           density: dpi or `reset`
+          cutout: none / punch-hole / tall / double / corner / waterfall
         """
         return self._send(
             "display",
             {
                 "size": size,
                 "density": density,
+                "cutout": cutout,
             },
             device,
             timeout,

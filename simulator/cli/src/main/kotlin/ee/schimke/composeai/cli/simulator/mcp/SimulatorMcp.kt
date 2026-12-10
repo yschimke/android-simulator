@@ -503,6 +503,7 @@ class SimulatorMcp(
       if (args.boolean("screenReader") == true) add("--screen-reader")
       args.string("qualifiers")?.let { addAll(listOf("--qualifiers", it)) }
       args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
+      args.string("cutout")?.let { addAll(listOf("--cutout", it)) }
       // App Functions are API 36's, which the default level (37) has.
       args.int("sdk")?.let { addAll(listOf("--sdk", it.toString())) }
       args.string("network")?.let { addAll(listOf("--network", it)) }
@@ -1822,6 +1823,7 @@ class SimulatorMcp(
             "screenReader":{"type":"boolean","description":"Start with the simulated screen reader enabled (TalkBack-style traversal, announcements, accessibility actions only)."},
             "qualifiers":{"type":"string","description":"Display resource qualifiers, Robolectric syntax, e.g. w411dp-h891dp-xxhdpi-night. Default w360dp-h640dp-hdpi."},
             "fontScale":{"type":"string","description":"Font scale, e.g. 1.3."},
+            "cutout":{"type":"string","enum":["none","punch-hole","tall","double","corner","waterfall"],"description":"The display's cutout, as the emulator's cutout overlays shape it (default none). The app sees it in its display-cutout insets; screenshots draw it black. simulator_command display {cutout} changes it later."},
             "sdk":{"type":"integer","description":"Android API level to simulate (default 37; App Functions need 36 or later)."},
             "appFunctions":{"type":"boolean","description":"Expose the app's App Functions (its AppFunctionService's functions, from androidx.appfunctions' generated metadata) as MCP tools of their own, named app_<function>, with the function's parameters and return value as their schemas. Calling one runs it as Android does for an agent. The tool list changes (tools/list_changed) as simulators start and stop. Needs sdk 36 or later, as the default is. Off unless the server runs with --app-functions."},
             "network":{"type":"string","description":"Start on wifi (default), cellular, ethernet, vpn, captive (no internet) or offline; append ,airplane (or just airplane) for airplane mode."},

@@ -193,6 +193,7 @@ final class FindingWatch {
             screen.statusBar,
             screen.navigationBar,
             screen.ime,
+            cutoutsHash(screen),
             pixels == null ? 0 : pixelHash(shot));
     if (signature == lastSignature) {
       if (shot != null) shot.recycle();
@@ -206,6 +207,12 @@ final class FindingWatch {
     } finally {
       if (shot != null) shot.recycle();
     }
+  }
+
+  private static int cutoutsHash(FindingScan.Screen screen) {
+    int hash = 1;
+    for (int[] c : screen.cutouts) hash = 31 * hash + java.util.Arrays.hashCode(c);
+    return hash;
   }
 
   private Bitmap capture() {
@@ -236,6 +243,29 @@ final class FindingWatch {
     screen.statusBar = insets.getInsets(WindowInsets.Type.statusBars()).top;
     screen.navigationBar = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
     screen.ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
+    cutouts(decor, insets, screen);
+  }
+
+  /**
+   * The cutout's rects, on screen, when the window reaches into them: its insets carry the cutout
+   * (an edge-to-edge window, or any from API 35), and it has not asked to be kept clear of it
+   * ({@code LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER}, which a device honours by moving the window).
+   */
+  private static void cutouts(View decor, WindowInsets insets, FindingScan.Screen screen) {
+    android.view.DisplayCutout cutout = insets.getDisplayCutout();
+    if (cutout == null) return;
+    if (decor.getLayoutParams() instanceof android.view.WindowManager.LayoutParams params
+        && params.layoutInDisplayCutoutMode
+            == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER) {
+      return;
+    }
+    int[] xy = new int[2];
+    decor.getLocationOnScreen(xy);
+    for (android.graphics.Rect r : cutout.getBoundingRects()) {
+      if (r.isEmpty()) continue;
+      screen.cutouts.add(
+          new int[] {r.left + xy[0], r.top + xy[1], r.right + xy[0], r.bottom + xy[1]});
+    }
   }
 
   static FindingScan.Node convert(Hierarchy.Node from) {

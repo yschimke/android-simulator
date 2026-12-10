@@ -1,0 +1,217 @@
+package ee.schimke.composeai.simulator;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.view.DisplayCutout;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowInsetsState;
+import java.util.List;
+import org.junit.After;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowLooper;
+
+/**
+ * The emulator's cutout overlays as {@link DisplayCutouts} builds them, and an app's window
+ * getting one in its insets ({@link SimulatorShadowInsetsState}) with a status bar as tall as it.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35, qualifiers = "w411dp-h914dp-420dpi", shadows = SimulatorShadowInsetsState.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class DisplayCutoutsTest {
+
+  /** A 1080 x 2400 display at 420 dpi, as the emulator's Pixel. */
+  private static final int WIDTH = 1080;
+
+  private static final int HEIGHT = 2400;
+
+  private static final float DENSITY = 2.625f;
+
+  @After
+  public void noCutout() {
+    DisplayCutouts.set(DisplayCutouts.Shape.NONE);
+  }
+
+  @Test
+  public void namesTakeTheOverlaysToo() {
+    assertEquals(DisplayCutouts.Shape.PUNCH_HOLE, DisplayCutouts.Shape.of("hole"));
+    assertEquals(DisplayCutouts.Shape.PUNCH_HOLE, DisplayCutouts.Shape.of("punch-hole"));
+    assertEquals(
+        DisplayCutouts.Shape.TALL,
+        DisplayCutouts.Shape.of("com.android.internal.display.cutout.emulation.tall"));
+    assertEquals(DisplayCutouts.Shape.NONE, DisplayCutouts.Shape.of("none"));
+  }
+
+  @Test
+  public void tallIsANotchAtTheTopCentre() {
+    DisplayCutout cutout = cutout(DisplayCutouts.Shape.TALL, 0);
+    List<Rect> rects = cutout.getBoundingRects();
+    assertEquals(1, rects.size());
+    Rect notch = rects.get(0);
+    assertEquals(0, notch.top);
+    // 96dp wide, 48dp deep, centred.
+    assertEquals(Math.round(48 * DENSITY), notch.bottom, 1);
+    assertEquals(WIDTH / 2f, notch.exactCenterX(), 2);
+    assertEquals(Math.round(96 * DENSITY), notch.width(), 2);
+    assertEquals(notch.bottom, cutout.getSafeInsetTop());
+    assertEquals(0, cutout.getSafeInsetBottom());
+    assertNotNull(cutout.getCutoutPath());
+    assertFalse(cutout.getCutoutPath().isEmpty());
+  }
+
+  @Test
+  public void eachShapeSitsWhereTheOverlayPutsIt() {
+    Rect hole = cutout(DisplayCutouts.Shape.PUNCH_HOLE, 0).getBoundingRects().get(0);
+    assertTrue("near the left: " + hole, hole.right < WIDTH / 3);
+    Rect corner = cutout(DisplayCutouts.Shape.CORNER, 0).getBoundingRects().get(0);
+    assertEquals(WIDTH, corner.right, 1);
+    DisplayCutout dbl = cutout(DisplayCutouts.Shape.DOUBLE, 0);
+    assertEquals(2, dbl.getBoundingRects().size());
+    assertTrue(dbl.getSafeInsetTop() > 0);
+    assertTrue(dbl.getSafeInsetBottom() > 0);
+    DisplayCutout waterfall = cutout(DisplayCutouts.Shape.WATERFALL, 0);
+    assertEquals(Math.round(20 * DENSITY), waterfall.getWaterfallInsets().left);
+    assertEquals(Math.round(20 * DENSITY), waterfall.getWaterfallInsets().right);
+    assertEquals(0, waterfall.getWaterfallInsets().top);
+  }
+
+  @Test
+  public void turnsWithTheDisplay() {
+    // A quarter turn: the top of the natural display is now the left edge.
+    DisplayCutout turned = cutout(DisplayCutouts.Shape.TALL, 1);
+    assertEquals(0, turned.getSafeInsetTop());
+    assertEquals(Math.round(48 * DENSITY), turned.getSafeInsetLeft(), 1);
+  }
+
+  @Test
+  public void anEdgeToEdgeWindowGetsTheCutoutInItsInsets() {
+    SystemBars.robolectricStatusBar();
+    DisplayCutouts.set(DisplayCutouts.Shape.TALL);
+    Activity activity = Robolectric.buildActivity(EdgeToEdge.class).setup().get();
+    ShadowLooper.idleMainLooper();
+    WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
+    assertNotNull(insets);
+    DisplayCutout cutout = insets.getDisplayCutout();
+    assertNotNull("the window's insets carry the cutout", cutout);
+    int depth = Math.round(48 * DENSITY);
+    assertEquals(depth, cutout.getSafeInsetTop(), 1);
+    Insets type = insets.getInsets(WindowInsets.Type.displayCutout());
+    assertEquals(depth, type.top, 1);
+    // The status bar is at least as tall as the cutout: the overlay's 48dp.
+    assertEquals(depth, insets.getInsets(WindowInsets.Type.statusBars()).top, 1);
+  }
+
+  @Test
+  public void takingTheCutoutAwayTakesItFromTheInsets() {
+    SystemBars.robolectricStatusBar();
+    DisplayCutouts.set(DisplayCutouts.Shape.CORNER);
+    Activity activity = Robolectric.buildActivity(EdgeToEdge.class).setup().get();
+    ShadowLooper.idleMainLooper();
+    View decor = activity.getWindow().getDecorView();
+    assertNotNull(decor.getRootWindowInsets().getDisplayCutout());
+
+    DisplayCutouts.set(DisplayCutouts.Shape.NONE);
+    DisplayCutouts.relayout();
+    ShadowLooper.idleMainLooper();
+
+    WindowInsets insets = decor.getRootWindowInsets();
+    assertNull(insets.getDisplayCutout());
+    assertEquals(Insets.NONE, insets.getInsets(WindowInsets.Type.displayCutout()));
+    assertEquals(Math.round(24 * DENSITY), insets.getInsets(WindowInsets.Type.statusBars()).top, 1);
+  }
+
+  @Test
+  public void api35EnforcesEdgeToEdgeSoAPlainActivitySeesTheCutout() {
+    SystemBars.robolectricStatusBar();
+    DisplayCutouts.set(DisplayCutouts.Shape.TALL);
+    Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+    activity.setContentView(new View(activity));
+    ShadowLooper.idleMainLooper();
+    WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
+    assertEquals(
+        Math.round(48 * DENSITY), insets.getInsets(WindowInsets.Type.displayCutout()).top, 1);
+  }
+
+  @Test
+  @Config(sdk = 34)
+  public void beforeApi35ADecorThatFitsTheBarsKeepsContentBelowTheCutout() {
+    SystemBars.robolectricStatusBar();
+    DisplayCutouts.set(DisplayCutouts.Shape.TALL);
+    Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+    View content = new View(activity);
+    activity.setContentView(content);
+    ShadowLooper.idleMainLooper();
+    int[] xy = new int[2];
+    content.getLocationOnScreen(xy);
+    // The status bar is the overlay's 48dp, the notch's depth, and the content starts under it.
+    assertTrue("content at " + xy[1], xy[1] >= Math.round(48 * DENSITY) - 1);
+  }
+
+  @Test
+  public void withoutACutoutTheInsetsHaveNone() {
+    SystemBars.robolectricStatusBar();
+    Activity activity = Robolectric.buildActivity(EdgeToEdge.class).setup().get();
+    ShadowLooper.idleMainLooper();
+    WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
+    assertNull(insets.getDisplayCutout());
+    assertEquals(Math.round(24 * DENSITY), insets.getInsets(WindowInsets.Type.statusBars()).top, 1);
+  }
+
+  @Test
+  public void aCaptureDrawsTheCutoutBlack() {
+    DisplayCutouts.set(DisplayCutouts.Shape.TALL);
+    Robolectric.buildActivity(EdgeToEdge.class).setup();
+    ShadowLooper.idleMainLooper();
+    android.util.DisplayMetrics metrics =
+        org.robolectric.RuntimeEnvironment.getApplication().getResources().getDisplayMetrics();
+    int width = metrics.widthPixels;
+    int height = metrics.heightPixels;
+    Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    bitmap.eraseColor(Color.WHITE);
+    DisplayCutouts.draw(new Canvas(bitmap), width, height);
+    int notchMiddle = Math.round(24 * DENSITY);
+    assertEquals(Color.BLACK, bitmap.getPixel(width / 2, notchMiddle));
+    assertEquals(Color.WHITE, bitmap.getPixel(10, notchMiddle));
+    assertEquals(Color.WHITE, bitmap.getPixel(width / 2, height / 2));
+  }
+
+  private static DisplayCutout cutout(DisplayCutouts.Shape shape, int rotation) {
+    boolean turned = rotation % 2 == 1;
+    DisplayCutout cutout =
+        DisplayCutouts.cutout(
+            shape, turned ? HEIGHT : WIDTH, turned ? WIDTH : HEIGHT, DENSITY, rotation);
+    assertNotNull(shape + " builds", cutout);
+    return cutout;
+  }
+
+  /** Laid out behind the system bars, as {@code enableEdgeToEdge()} has it. */
+  public static class EdgeToEdge extends Activity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+      super.onCreate(savedInstanceState);
+      getWindow().setDecorFitsSystemWindows(false);
+      getWindow().getAttributes().layoutInDisplayCutoutMode =
+          android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+      FrameLayout root = new FrameLayout(this);
+      root.addView(new View(this));
+      setContentView(root);
+    }
+  }
+}
