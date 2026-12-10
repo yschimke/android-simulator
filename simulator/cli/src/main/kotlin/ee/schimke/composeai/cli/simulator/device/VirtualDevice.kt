@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * A simulated device that outlives the app on it: `compose-preview android-simulator --adb`. The
@@ -139,10 +140,27 @@ internal class VirtualDevice(
    */
   fun restartForDebugger(): CompletableFuture<SimulatorLink> {
     val apk = installed?.apk ?: config.systemApk
-    val command = simulatorCommand(apk)
+    // The app's data outlives its process on a device: what the running simulator has is copied
+    // (`snapshotData`) and restored into the new one before its Application is created.
+    val saved = kotlin.io.path.createTempDirectory("debug-restart").toFile()
+    val data = File(saved, "data")
+    val kept =
+      link
+        ?.takeIf { it.alive }
+        ?.let {
+          runCatching { it.request("snapshotData", "to" to JsonPrimitive(data.absolutePath)) }
+        }
+        ?.isSuccess == true
+    val command = simulatorCommand(apk).let { if (kept) withRestoreDir(it, data) else it }
     val started = lock.withLock { bootCommand(command, suspend = true) }
-    return started?.ready?.thenApply { started }
-      ?: CompletableFuture.failedFuture(SimulatorLink.SimulatorError("the device has shut down"))
+    if (started == null) {
+      saved.deleteRecursively()
+      return CompletableFuture.failedFuture(
+        SimulatorLink.SimulatorError("the device has shut down"),
+      )
+    }
+    started.onExit().thenRun { saved.deleteRecursively() }
+    return started.ready.whenComplete { _, _ -> saved.deleteRecursively() }.thenApply { started }
   }
 
   /**

@@ -131,6 +131,12 @@ public class DatabaseInspectorTest {
     assertTrue(rows.getJSONArray(1).isNull(2));
     assertTrue(result.getBoolean("truncated"));
 
+    // A JSON null binds as SQL NULL in a read, as in a write.
+    JSONObject nulls =
+        db("{\"name\":\"app.db\",\"sql\":\"SELECT ? IS NULL, ?\",\"args\":[null,\"x\"]}");
+    assertEquals(1L, nulls.getJSONArray("rows").getJSONArray(0).getLong(0));
+    assertEquals("x", nulls.getJSONArray("rows").getJSONArray(0).getString(1));
+
     JSONObject blob =
         db("{\"name\":\"/data/data/x/databases/app.db\",\"sql\":\"SELECT photo FROM item WHERE"
             + " name = 'scone'\"}");

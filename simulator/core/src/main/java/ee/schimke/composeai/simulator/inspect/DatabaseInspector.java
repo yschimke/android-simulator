@@ -314,7 +314,19 @@ public final class DatabaseInspector {
     try (Handle handle = open(entry, !reads)) {
       SQLiteDatabase db = handle.db;
       if (reads) {
-        try (Cursor c = db.rawQuery(sql, bind)) {
+        // rawQuery(sql, String[]) binds each argument with bindString, which refuses null: bind
+        // through the cursor factory instead, a JSON null as SQL NULL.
+        SQLiteDatabase.CursorFactory binding =
+            (database, driver, editTable, program) -> {
+              if (bind != null) {
+                for (int i = 0; i < bind.length; i++) {
+                  if (bind[i] == null) program.bindNull(i + 1);
+                  else program.bindString(i + 1, bind[i]);
+                }
+              }
+              return new android.database.sqlite.SQLiteCursor(driver, editTable, program);
+            };
+        try (Cursor c = db.rawQueryWithFactory(binding, sql, null, null)) {
           rows(c, Math.max(0, limit), out);
         }
         return out;
