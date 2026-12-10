@@ -247,25 +247,50 @@ final class FindingWatch {
   }
 
   /**
-   * The cutout's rects, on screen, when the window reaches into them: its insets carry the cutout
-   * (an edge-to-edge window, or any from API 35), and it has not asked to be kept clear of it
-   * ({@code LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER}, which a device honours by moving the window).
+   * The cutout's rects, on screen, where the window reaches into them as it would on a device,
+   * which moves a window clear of the rest (the simulator does not move its frame): none for
+   * {@code LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER}; for {@code DEFAULT} without edge to edge enforced
+   * (before API 35, or an app targeting less), only those inside the status or navigation bar, as
+   * a side cutout in landscape or a waterfall edge is kept clear of.
    */
   private static void cutouts(View decor, WindowInsets insets, FindingScan.Screen screen) {
     android.view.DisplayCutout cutout = insets.getDisplayCutout();
     if (cutout == null) return;
-    if (decor.getLayoutParams() instanceof android.view.WindowManager.LayoutParams params
-        && params.layoutInDisplayCutoutMode
-            == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER) {
-      return;
+    boolean barsOnly = false;
+    if (decor.getLayoutParams() instanceof android.view.WindowManager.LayoutParams params) {
+      int mode = params.layoutInDisplayCutoutMode;
+      if (mode == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER) {
+        return;
+      }
+      barsOnly =
+          mode == android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+              && !edgeToEdgeEnforced(decor);
     }
+    int height = decor.getHeight();
     int[] xy = new int[2];
     decor.getLocationOnScreen(xy);
     for (android.graphics.Rect r : cutout.getBoundingRects()) {
       if (r.isEmpty()) continue;
+      if (barsOnly && !inABar(r, height, screen.statusBar, screen.navigationBar)) continue;
       screen.cutouts.add(
           new int[] {r.left + xy[0], r.top + xy[1], r.right + xy[0], r.bottom + xy[1]});
     }
+  }
+
+  /**
+   * Whether [r], in the window's coordinates, lies within the status bar along the top or the
+   * navigation bar along the bottom of a window [height] tall: where a {@code DEFAULT} window is
+   * laid out into a cutout.
+   */
+  static boolean inABar(android.graphics.Rect r, int height, int statusBar, int navigationBar) {
+    if (r.top <= 0 && r.bottom <= statusBar) return true;
+    return navigationBar > 0 && r.bottom >= height && r.top >= height - navigationBar;
+  }
+
+  /** Android 15's edge to edge: API 35 or later, for an app that targets it. */
+  private static boolean edgeToEdgeEnforced(View decor) {
+    return Build.VERSION.SDK_INT >= 35
+        && decor.getContext().getApplicationInfo().targetSdkVersion >= 35;
   }
 
   static FindingScan.Node convert(Hierarchy.Node from) {

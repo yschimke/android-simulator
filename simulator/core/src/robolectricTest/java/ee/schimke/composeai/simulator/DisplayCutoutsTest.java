@@ -230,6 +230,24 @@ public class DisplayCutoutsTest {
     assertEquals(Insets.NONE, insets.getInsets(WindowInsets.Type.displayCutout()));
   }
 
+  @Test
+  public void aDefaultModeWindowReachesOnlyACutoutInsideABar() {
+    int bar = Math.round(48 * DENSITY);
+    int nav = Math.round(24 * DENSITY);
+    // Upright: the tall notch is inside the status bar.
+    DisplayCutout upright = cutout(DisplayCutouts.Shape.TALL, 0);
+    assertTrue(FindingWatch.inABar(upright.getBoundingRects().get(0), HEIGHT, bar, nav));
+    // Turned: the notch is at the side, where a device keeps the window clear of it.
+    DisplayCutout turned = cutout(DisplayCutouts.Shape.TALL, 1);
+    int barLandscape = Math.round(24 * DENSITY);
+    assertFalse(FindingWatch.inABar(turned.getBoundingRects().get(0), WIDTH, barLandscape, nav));
+    // A waterfall's edges run the display's height: not in a bar either.
+    for (Rect edge : cutout(DisplayCutouts.Shape.WATERFALL, 0).getBoundingRects()) {
+      if (edge.isEmpty()) continue;
+      assertFalse(edge.toString(), FindingWatch.inABar(edge, HEIGHT, bar, nav));
+    }
+  }
+
   private static DisplayCutout cutout(DisplayCutouts.Shape shape, int rotation) {
     boolean turned = rotation % 2 == 1;
     DisplayCutout cutout =
