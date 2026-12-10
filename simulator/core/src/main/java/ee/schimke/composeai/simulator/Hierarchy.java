@@ -200,6 +200,7 @@ final class Hierarchy {
       detectTextViewOverflow(text, node);
     }
     AccessibilityNodeProvider provider = view.getAccessibilityNodeProvider();
+    if (provider == null) provider = FlutterHost.provider(view);
     if (provider != null) {
       AccessibilityNodeInfo host =
           provider.createAccessibilityNodeInfo(AccessibilityNodeProvider.HOST_VIEW_ID);

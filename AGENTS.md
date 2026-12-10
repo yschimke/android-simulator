@@ -91,4 +91,4 @@ python3 .github/sysui/wear_shots.py --java <JDK 21> --faketime "2026-06-01 09:30
 
 `release-please` cuts a draft release from the PR titles; `release.yml` builds and attaches
 `android-simulator-<version>.tar.gz` (containing `bin/android-simulator`, `lib/`, `lib-simulator/`,
-`lib-dex2jar/`, and `lib-bionic/`), then publishes the release.
+`lib-dex2jar/`, `lib-bionic/`, and `lib-flutter/`), then publishes the release.

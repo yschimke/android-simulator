@@ -218,7 +218,12 @@ the Android framework doesn't apply to them.
 React Native turned out to be the exception. Its engine computes layout, but it mounts ordinary
 Android Views through Java, so the simulator can draw it once its libraries have host builds. A
 spike runs the 0.88 template that way:
-[`SIMULATOR_REACT_NATIVE.md`](SIMULATOR_REACT_NATIVE.md). Flutter and Unity remain out of scope.
+[`SIMULATOR_REACT_NATIVE.md`](SIMULATOR_REACT_NATIVE.md).
+
+Flutter is the second: it does draw its own pixels, but the Android embedding reaches its engine
+only through `FlutterJNI`'s natives. A host shim registers those over Flutter's Linux embedder
+engine at the APK's revision, so a debug APK runs on Linux x86_64:
+[`SIMULATOR_FLUTTER.md`](SIMULATOR_FLUTTER.md). Unity remains out of scope.
 
 ## Platform gaps in upstream host builds
 
