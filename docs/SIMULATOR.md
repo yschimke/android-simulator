@@ -972,7 +972,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `display` | `size`? (`"WxH"` px or `reset`), `density`? (dpi or `reset`) | without arguments: size, density, orientation, rotation, font scale, night, locale, fold and qualifiers; with them, as `wm size` / `wm density` |
 | `displays` | `action`? (`list`, `add`, `remove`, `change`), `display`, `name`?, `type`? (`external` / `virtual` / `rear`), `widthDp`?, `heightDp`?, `density`?, `qualifiers`? | the displays, and secondary ones plugged in, unplugged and resized; see [More than one display](#more-than-one-display) |
 | `battery` | `level`?, `plugged`? (`ac` / `usb` / `wireless` / `none`) or `charging`?, `powerSave`? | `BatteryManager`, the sticky `BATTERY_CHANGED`, and the power connected / disconnected, low / okay (at 15% / 20%, as `BatteryService` does) and power-save broadcasts |
-| `location` | `place`? or `lat` + `lng`, `locality`?, `adminArea`?, `country`?, `countryCode`?, `postalCode`?, `address`?, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers (and GMS fused location), shared across every context's `LocationManager`. Starts at Mountain View (matching the Android Emulator) unless `--location` (`COMPOSE_PREVIEW_SIMULATOR_LOCATION`, or `SIM_LOCATION` in `simulator-service`) sets another city, `lat,lng`, or `none`. `Geocoder` resolves built-in cities and custom places offline for both reverse and forward lookups |
+| `location` | `place`? or `lat` + `lng`, `locality`?, `adminArea`?, `country`?, `countryCode`?, `postalCode`?, `address`?, `accuracy`?, `altitude`?, `bearing`?, `speed`?; or `route`, `speed`? (a multiplier), `loop`?, `intervalMs`?, `metersPerSecond`?; or `op` (`get` / `status` / `pause` / `resume` / `stop`) | a fix from the platform's GPS, network and fused providers (and GMS fused location), shared across every context's `LocationManager`. Starts at Mountain View (matching the Android Emulator) unless `--location` (`COMPOSE_PREVIEW_SIMULATOR_LOCATION`, or `SIM_LOCATION` in `simulator-service`) sets another city, `lat,lng`, or `none`. `Geocoder` resolves built-in cities and custom places offline for both reverse and forward lookups. With `route`, plays a route back: a `.gpx`, `.kml` or `.geojson` file (absolute, or relative to the simulator's working directory; a `--state` file's or scenario's relative to that file) or a preset (`run`, `cycle`, `drive`) from the current fix, a fix every `intervalMs` (1000) of the simulator's clock, so `clock advance` steps through it; `speed` is then a multiplier. A `location` event reports each fix and each change of state; a fix of its own stops the route. See [Location routes](#location-routes) |
 | `controls` | `op`? (`list` / `set`), `panel`, `key` + `value` or `values` | lists the control panels (`location`, on a watch `whs`, and plugins') with their controls, values and whether the app is using each, or sets values within each control's range; see [Control panels](#control-panels) |
 | `splash` | `op`? (`state` / `show` / `hide`) | the splash screen's state and its last launch's; `show` holds the resumed activity's splash up until `hide`; see [Splash screen](#splash-screen) |
 | `timezone` | `value` (`Asia/Tokyo`) | the default time zone, and `TIMEZONE_CHANGED` |
@@ -1939,6 +1939,49 @@ Nothing is exposed otherwise; a launch can opt out with `appFunctions: false`.
 - What the simulator does not do: the system's enabled state (`setAppFunctionEnabled`; a function
   not enabled by default says so in its description but still runs), functions an app registers
   at run time rather than from a service, and `Parcelable` parameters, which JSON cannot carry.
+
+### Location routes
+
+`location` with `route` plays a route back, as the emulator's extended controls play a GPX or KML
+file and Xcode plays City Run or Freeway Drive. It is a file, or a preset laid out from the current
+fix:
+
+```
+→ {"cmd":"location","route":"fixtures/routes/city-jog.gpx"}
+→ {"cmd":"location","route":"run","speed":2,"loop":true}
+→ {"cmd":"location","op":"pause"}            pause, resume, stop; status reports it
+→ {"cmd":"clock","advance":"5m"}             300 fixes, each at its own time
+```
+
+| Route | What it is |
+| --- | --- |
+| a `.gpx` file | its track points (`trkpt`), else its route points, else its waypoints, with `ele` and `time` |
+| a `.kml` file | a `gx:Track`'s `gx:coord`s and `when`s, else its `LineString`s' and `Point`s' coordinates |
+| a `.geojson` file | `LineString`, `MultiLineString`, `MultiPoint` and `Point` coordinates (`[lng, lat, alt]`), timed by a feature's `coordTimes` (or `times`) |
+| `run` | a 2 km loop at 3 m/s, climbing and falling 8 m |
+| `cycle` | a 6 km loop at 6 m/s, climbing and falling 15 m |
+| `drive` | 20 km out along a gently curving road at 30 m/s (108 km/h), and back a lane over |
+
+A file's points move at their own times; points without times at `metersPerSecond` (5). A path is
+absolute or relative to the simulator's working directory; in a `--state` file
+(`location: { route: city-jog.gpx }`) or a scenario's step it is relative to that file. `speed`
+plays it faster or slower (the reported ground speed scales with it), `loop` starts it again at its
+end, and `intervalMs` (1000) is the time between fixes. A route that does not loop ends on its last
+point.
+
+Each fix is interpolated along the route with its bearing (the segment's), ground speed, altitude
+and accuracy (5 m, `drive` 10 m), and goes where a `location` fix goes: the platform's GPS, network
+and fused providers, Google Play services' fused location, and plugins that observe location (Wear
+Health Services' exercise location). Fixes follow the simulator's own clock: while the app runs they
+come a second apart in real time, and `clock advance` steps to each fix's time in turn, so a jump
+of a minute delivers sixty fixes with their own timestamps, the same on every run. A `location`
+event reports each one (`state: "fix"`, `index`, `lat`, `lng`, `altitude`, `bearing`, `speed`,
+`accuracy`, `routeMs`, `time`, and `lap` when looping) and each change (`started`, `paused`,
+`resumed`, `stopped`, `finished`). A fix of its own (`lat`/`lng` or `place`) stops the route, as
+it does in the emulator. In a scenario, the step is `location: { route: … }`, and the recorder
+keeps it. The emulator console's `geo fix` and `geo nmea` set single fixes, which is what Android
+Studio's route playback sends.
+[`fixtures/routes`](../fixtures/routes) has a 200-second jog to try.
 
 ### Display, fold and device state
 
@@ -4289,7 +4332,8 @@ own `emulator_controller.proto` and `ui_controller_service.proto`
 
 The emulator console (`telnet localhost 5554` and `adb emu …`; `~/.emulator_console_auth_token` is
 created automatically when absent so `adb emu` prints command output) supports `avd`, `fold`,
-`unfold`, `posture`, `resize-display`, `rotate`, `geo fix`, `power`, `sms send`, `finger`, `sensor`,
+`unfold`, `posture`, `resize-display`, `rotate`, `geo fix` (velocity in knots, as the emulator's) and
+`geo nmea` (a `$GPGGA` or `$GPRMC` sentence, as Android Studio's GPX/KML playback sends), `power`, `sms send`, `finger`, `sensor`,
 `physics`, `network`, `gsm` (`status`, `data`, `call`, `accept`, `hold`, `cancel`, `list`),
 `multidisplay`, `screenrecord screenshot`, `event`, `restart`, `ping`, and `kill`.
 

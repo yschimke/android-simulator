@@ -1598,7 +1598,7 @@ object ScenarioRunner {
         val include = obj["include"]
         if (include == null) {
           require(++made <= maxSteps) { "$where: expands to more than $maxSteps steps" }
-          out += obj
+          out += withRouteFile(obj, dir)
           return@forEachIndexed
         }
         val extra = obj.keys - setOf("include", "device")
@@ -1617,6 +1617,31 @@ object ScenarioRunner {
         }
       }
       return out
+    }
+
+    /**
+     * A `location` step's `route` file (`location: { route: run.gpx }` or `cmd: location`) relative
+     * to the scenario's directory; a preset (`run`, `cycle`, `drive`) stays as it is.
+     */
+    private fun withRouteFile(step: JsonObject, dir: File?): JsonObject {
+      if (dir == null) return step
+      fun resolved(entry: JsonObject): JsonObject? {
+        val route = (entry["route"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (route.isNullOrBlank() || route.lowercase() in setOf("run", "cycle", "drive")) {
+          return null
+        }
+        if (File(route).isAbsolute) return null
+        val file = File(dir, route).absoluteFile.normalize()
+        return JsonObject(entry + ("route" to JsonPrimitive(file.path)))
+      }
+      val shorthand = step["location"] as? JsonObject
+      if (shorthand != null) {
+        return resolved(shorthand)?.let { JsonObject(step + ("location" to it)) } ?: step
+      }
+      if ((step["cmd"] as? JsonPrimitive)?.contentOrNull == "location") {
+        return resolved(step) ?: step
+      }
+      return step
     }
 
     private fun resolve(

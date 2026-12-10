@@ -1509,8 +1509,8 @@
         }
       },
       "location": {
-        "description": "a fix from the platform's GPS, network and fused providers (and GMS fused location), shared across every context's `LocationManager`. Starts at Mountain View (matching the Android Emulator) unless `--location` (`COMPOSE_PREVIEW_SIMULATOR_LOCATION`, or `SIM_LOCATION` in `simulator-service`) sets another city, `lat,lng`, or `none`. `Geocoder` resolves built-in cities and custom places offline for both reverse and forward lookups",
-        "x-arguments": "`place`? or `lat` + `lng`, `locality`?, `adminArea`?, `country`?, `countryCode`?, `postalCode`?, `address`?, `accuracy`?, `altitude`?, `bearing`?, `speed`?",
+        "description": "a fix from the platform's GPS, network and fused providers (and GMS fused location), shared across every context's `LocationManager`. Starts at Mountain View (matching the Android Emulator) unless `--location` (`COMPOSE_PREVIEW_SIMULATOR_LOCATION`, or `SIM_LOCATION` in `simulator-service`) sets another city, `lat,lng`, or `none`. `Geocoder` resolves built-in cities and custom places offline for both reverse and forward lookups. With `route`, plays a route back: a `.gpx`, `.kml` or `.geojson` file (absolute, or relative to the simulator's working directory; a `--state` file's or scenario's relative to that file) or a preset (`run`, `cycle`, `drive`) from the current fix, a fix every `intervalMs` (1000) of the simulator's clock, so `clock advance` steps through it; `speed` is then a multiplier. A `location` event reports each fix and each change of state; a fix of its own stops the route. See [Location routes](#location-routes)",
+        "x-arguments": "`place`? or `lat` + `lng`, `locality`?, `adminArea`?, `country`?, `countryCode`?, `postalCode`?, `address`?, `accuracy`?, `altitude`?, `bearing`?, `speed`?; or `route`, `speed`? (a multiplier), `loop`?, `intervalMs`?, `metersPerSecond`?; or `op` (`get` / `status` / `pause` / `resume` / `stop`)",
         "properties": {
           "place": {},
           "lat": {},
@@ -1524,7 +1524,24 @@
           "accuracy": {},
           "altitude": {},
           "bearing": {},
-          "speed": {}
+          "speed": {},
+          "route": {
+            "description": "a `.gpx`, `.kml` or `.geojson` file, or `run` / `cycle` / `drive`"
+          },
+          "loop": {},
+          "intervalMs": {},
+          "metersPerSecond": {
+            "description": "for a route file whose points carry no times (5)"
+          },
+          "op": {
+            "enum": [
+              "get",
+              "status",
+              "pause",
+              "resume",
+              "stop"
+            ]
+          }
         }
       },
       "controls": {

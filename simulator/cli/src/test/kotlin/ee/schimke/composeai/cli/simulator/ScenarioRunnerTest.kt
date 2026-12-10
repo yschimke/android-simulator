@@ -172,6 +172,39 @@ class ScenarioRunnerTest {
   }
 
   @Test
+  fun `a location route file resolves against the scenario's directory`() {
+    val dir = Files.createTempDirectory("scenario-route").toFile()
+    try {
+      val file = File(dir, "jog.jsonl")
+      file.writeText(
+        """
+        {"location": {"route": "routes/jog.gpx", "speed": 2}}
+        {"cmd": "location", "route": "jog.kml"}
+        {"location": {"route": "run"}}
+        """
+          .trimIndent(),
+      )
+      val steps = ScenarioRunner.parseScenarioFile(file).steps
+      val shorthand = steps[0]["location"] as JsonObject
+      assertEquals(
+        File(dir, "routes/jog.gpx").absoluteFile.normalize().path,
+        shorthand["route"]?.jsonPrimitive?.contentOrNull,
+      )
+      assertEquals("2", shorthand["speed"]?.jsonPrimitive?.contentOrNull)
+      assertEquals(
+        File(dir, "jog.kml").absoluteFile.normalize().path,
+        steps[1]["route"]?.jsonPrimitive?.contentOrNull,
+      )
+      assertEquals(
+        "run",
+        (steps[2]["location"] as JsonObject)["route"]?.jsonPrimitive?.contentOrNull,
+      )
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
   fun `piped transport correlates against command id and watchface config preserves configId`() {
     val reader = java.io.PipedReader()
     val writer = java.io.PipedWriter(reader)

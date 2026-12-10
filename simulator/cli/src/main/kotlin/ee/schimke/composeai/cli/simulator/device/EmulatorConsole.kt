@@ -168,20 +168,34 @@ internal class EmulatorConsole(
       }
       "posture" -> posture(words.drop(1))
       "resize-display" -> resizeDisplay(words.drop(1))
-      "geo" -> {
-        if (words.getOrNull(1) != "fix" || words.size < 4)
-          "KO: usage: geo fix <longitude> <latitude> [<altitude> [<satellites> [<velocity>]]]"
-        else {
-          val args = buildList {
-            add("lng" to JsonPrimitive(words[2].toDouble()))
-            add("lat" to JsonPrimitive(words[3].toDouble()))
-            words.getOrNull(4)?.toDoubleOrNull()?.let { add("altitude" to JsonPrimitive(it)) }
-            words.getOrNull(6)?.toDoubleOrNull()?.let { add("speed" to JsonPrimitive(it)) }
+      "geo" ->
+        when (words.getOrNull(1)) {
+          "fix" ->
+            if (words.size < 4)
+              "KO: usage: geo fix <longitude> <latitude> [<altitude> [<satellites> [<velocity>]]]"
+            else {
+              val args = buildList {
+                add("lng" to JsonPrimitive(words[2].toDouble()))
+                add("lat" to JsonPrimitive(words[3].toDouble()))
+                words.getOrNull(4)?.toDoubleOrNull()?.let { add("altitude" to JsonPrimitive(it)) }
+                // The console's velocity is in knots, as the emulator's.
+                words.getOrNull(6)?.toDoubleOrNull()?.let {
+                  add("speed" to JsonPrimitive(it * KNOT_MPS))
+                }
+              }
+              device.simulator().request("location", *args.toTypedArray())
+              "OK"
+            }
+          "nmea" -> {
+            val fix = words.getOrNull(2)?.let(::nmeaFix)
+            if (fix == null) "KO: usage: geo nmea <\$GPGGA or \$GPRMC sentence with a fix>"
+            else {
+              device.simulator().request("location", *fix.toList().toTypedArray())
+              "OK"
+            }
           }
-          device.simulator().request("location", *args.toTypedArray())
-          "OK"
+          else -> "KO: usage: geo fix <longitude> <latitude> … | geo nmea <sentence>"
         }
-      }
       "power" -> power(words.drop(1))
       "rotate" -> {
         device.simulator().request("rotate")
@@ -720,6 +734,47 @@ internal class EmulatorConsole(
   }
 
   companion object {
+    const val KNOT_MPS = 0.514444
+
+    /**
+     * A `location` command's fields from one NMEA 0183 sentence, as the emulator's `geo nmea`
+     * takes: `$GPGGA` (position and altitude) or `$GPRMC` (position, speed over ground in knots and
+     * course); null for any other sentence or one without a valid fix.
+     */
+    fun nmeaFix(sentence: String): Map<String, JsonPrimitive>? {
+      val fields = sentence.substringBefore('*').split(',')
+      val type = fields.firstOrNull()?.removePrefix("$")?.takeLast(3) ?: return null
+      fun coord(value: String?, hemi: String?, degreeDigits: Int): Double? {
+        if (value.isNullOrEmpty() || value.length < degreeDigits) return null
+        val deg = value.substring(0, degreeDigits).toDoubleOrNull() ?: return null
+        val min = value.substring(degreeDigits).toDoubleOrNull() ?: return null
+        val v = deg + min / 60.0
+        return if (hemi == "S" || hemi == "W") -v else v
+      }
+      val out = LinkedHashMap<String, JsonPrimitive>()
+      when (type) {
+        "GGA" -> {
+          if ((fields.getOrNull(6)?.toIntOrNull() ?: 0) == 0) return null
+          out["lat"] =
+            JsonPrimitive(coord(fields.getOrNull(2), fields.getOrNull(3), 2) ?: return null)
+          out["lng"] =
+            JsonPrimitive(coord(fields.getOrNull(4), fields.getOrNull(5), 3) ?: return null)
+          fields.getOrNull(9)?.toDoubleOrNull()?.let { out["altitude"] = JsonPrimitive(it) }
+        }
+        "RMC" -> {
+          if (fields.getOrNull(2) != "A") return null
+          out["lat"] =
+            JsonPrimitive(coord(fields.getOrNull(3), fields.getOrNull(4), 2) ?: return null)
+          out["lng"] =
+            JsonPrimitive(coord(fields.getOrNull(5), fields.getOrNull(6), 3) ?: return null)
+          fields.getOrNull(7)?.toDoubleOrNull()?.let { out["speed"] = JsonPrimitive(it * KNOT_MPS) }
+          fields.getOrNull(8)?.toDoubleOrNull()?.let { out["bearing"] = JsonPrimitive(it) }
+        }
+        else -> return null
+      }
+      return out
+    }
+
     internal const val EV_KEY = 1
     internal const val EV_SW = 5
     internal const val SW_LID = 0
