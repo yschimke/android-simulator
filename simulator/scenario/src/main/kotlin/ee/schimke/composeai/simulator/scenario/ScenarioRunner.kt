@@ -491,9 +491,15 @@ object ScenarioRunner {
         }
 
         // 2. Capture named snapshot if requested.
-        val snapName = (step["snapshot"] as? JsonPrimitive)?.contentOrNull
+        // `snapshot: <name>`, or `snapshot: {name, vision, radius}` for the screen as a vision
+        // deficiency sees it (the `screenshot` command's `vision` and `radius`).
+        val snapSpec = step["snapshot"] as? JsonObject
+        val snapName =
+          ((snapSpec?.get("name") ?: step["snapshot"]) as? JsonPrimitive)?.contentOrNull
         if (!snapName.isNullOrBlank()) {
-          val snap = captureSnapshot(snapName, reportDir, device, transport)
+          val filter =
+            JsonObject(snapSpec.orEmpty().filterKeys { it == "vision" || it == "radius" })
+          val snap = captureSnapshot(snapName, reportDir, device, transport, filter)
           snapshots[snapName] = snap
           latestFrame = snap
           snapshotNameRecorded = snapName
@@ -697,6 +703,7 @@ object ScenarioRunner {
     reportDir: File,
     device: String?,
     transport: Transport,
+    filter: JsonObject = JsonObject(emptyMap()),
   ): SnapshotRecord {
     val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
     val outFile = File(reportDir, "$safeName.png").absoluteFile
@@ -707,6 +714,7 @@ object ScenarioRunner {
           put("cmd", "screenshot")
           put("path", outFile.absolutePath)
           device?.let { put("device", it) }
+          filter.forEach { (k, v) -> put(k, v) }
         },
       )
     if ((shotReply["ok"] as? JsonPrimitive)?.booleanOrNull == false) {

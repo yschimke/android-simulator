@@ -3051,8 +3051,9 @@ the image is filtered; the app, its configuration and its accessibility tree are
 
 ![The adaptive sample's Photos tab: as drawn, then deuteranopia, protanopia, tritanopia, achromatopsia and blurred](design/evidence/vision-filters/photos-tab.png)
 
-The MCP `simulator_screenshot` tool takes `vision` (and `radius`) too, and a scenario can take one
-as a command step (`- { cmd: screenshot, vision: protanopia, path: protan.png }`). Use it beside
+The MCP `simulator_screenshot` tool takes `vision` (and `radius`) too, and a scenario takes one as
+a named snapshot, `- snapshot: { name: protan, vision: protanopia }` (`radius` beside it for
+`blurred`), which a hosted scenario returns with its other snapshots. Use it beside
 the [`a11y.contrast` finding](#runtime-findings---findings): contrast catches text too faint for
 everyone, `vision` catches state that only colour carries (a red error field, a green "online"
 dot, a chart's series).
@@ -3889,7 +3890,8 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
 - **Scenario runner** (`--scenario <file.jsonl|json|yaml> [--report-dir <dir>]`) replays steps
   headlessly against single-app or `--install` multi-app topologies. A step is a control command
   (`{"cmd":"clock",…}`, or the `clock` / `health` / `battery` / `weather` / `accel` / `watchface` /
-  `ambient` / `tap` shorthands), optionally with `snapshot` (a named PNG in the report directory) and
+  `ambient` / `tap` shorthands), optionally with `snapshot` (a named PNG in the report directory; `{name, vision, radius}`
+  takes it [as a vision deficiency sees it](#vision-deficiencies)) and
   `expect` (dotted paths into `last` — the step's command result — `status` (`watchface op:status`)
   and `events`, matched by value, `#RRGGBB±tol`, `"> 0.1"`-style comparisons, `contains`,
   `events.contains` and `frame.changedFrom` / `unchangedFrom` / `litPixelRatio` / `regionColor` /

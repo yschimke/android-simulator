@@ -1431,6 +1431,34 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `a scenario's vision screenshot asks the simulator for the filter`() {
+    start()
+    registerPair("""{"access":"signed-in"}""")
+    signedIn = "github:someone"
+    val (code, started) = startSession("phone", admin = false)
+    assertEquals(201, code, "$started")
+    awaitLive(started)
+    val (ok, result) =
+      scenario(
+        started,
+        """{"name": "colour", "steps": [
+             {"snapshot": {"name": "protan", "vision": "protanopia", "radius": 3}}
+           ]}""",
+      )
+    assertEquals(200, ok, "$result")
+    val step = result["report"]!!.jsonObject["steps"]!!.jsonArray.single().jsonObject
+    assertEquals("true", step["ok"]!!.jsonPrimitive.content, "$step")
+    assertTrue(result["snapshots"]!!.jsonObject["protan"]!!.jsonPrimitive.content.isNotEmpty())
+    val shot =
+      runtime.commands
+        .map { it.command }
+        .last { (it["cmd"] as JsonPrimitive).content == "screenshot" }
+    assertEquals("protanopia", shot["vision"]!!.jsonPrimitive.content, "$shot")
+    assertEquals("3", shot["radius"]!!.jsonPrimitive.content, "$shot")
+    assertTrue("path" !in shot, "the simulator writes no file of this host's: $shot")
+  }
+
+  @Test
   fun `a scenario that would reach this host is refused before it runs`() {
     start()
     registerPair()
