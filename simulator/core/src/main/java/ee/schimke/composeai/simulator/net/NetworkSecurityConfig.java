@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.net;
 
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -41,6 +42,47 @@ public final class NetworkSecurityConfig {
     }
   }
 
+  /**
+   * A {@code <certificates>} trust anchor: {@code system} (the host JVM's roots), {@code user} (the
+   * simulated device's user-installed CAs), or the certificates of an APK resource.
+   */
+  public static final class Anchor {
+    public final String source;
+    public final boolean overridePins;
+
+    /** A resource's certificates; empty for {@code system} and {@code user}, read when used. */
+    public final List<X509Certificate> certificates;
+
+    public Anchor(String source, boolean overridePins, List<X509Certificate> certificates) {
+      this.source = source;
+      this.overridePins = overridePins;
+      this.certificates = Collections.unmodifiableList(new ArrayList<>(certificates));
+    }
+
+    public static Anchor named(String source) {
+      return new Anchor(source, false, Collections.emptyList());
+    }
+
+    public boolean isSystem() {
+      return "system".equals(source);
+    }
+
+    public boolean isUser() {
+      return "user".equals(source);
+    }
+
+    /** How it is reported: its source, and {@code (overridePins)} when it overrides them. */
+    public String name() {
+      return overridePins ? source + " (overridePins)" : source;
+    }
+  }
+
+  static List<String> names(List<Anchor> anchors) {
+    List<String> names = new ArrayList<>();
+    for (Anchor anchor : anchors) names.add(anchor.name());
+    return names;
+  }
+
   /** One configuration, base or per domain, with everything it inherits filled in. */
   public static final class Config {
     /** Empty for the base configuration. */
@@ -48,8 +90,11 @@ public final class NetworkSecurityConfig {
 
     public final boolean cleartextTrafficPermitted;
 
-    /** Each {@code <certificates src>}: {@code system}, {@code user} or a resource name. */
+    /** Each {@code <certificates src>}, by name: {@code system}, {@code user} or a resource. */
     public final List<String> trustAnchors;
+
+    /** The same trust anchors, with a resource's certificates. */
+    public final List<Anchor> anchors;
 
     public final List<Pin> pins;
 
@@ -59,12 +104,13 @@ public final class NetworkSecurityConfig {
     public Config(
         List<Domain> domains,
         boolean cleartextTrafficPermitted,
-        List<String> trustAnchors,
+        List<Anchor> anchors,
         List<Pin> pins,
         String pinExpiration) {
       this.domains = Collections.unmodifiableList(new ArrayList<>(domains));
       this.cleartextTrafficPermitted = cleartextTrafficPermitted;
-      this.trustAnchors = Collections.unmodifiableList(new ArrayList<>(trustAnchors));
+      this.anchors = Collections.unmodifiableList(new ArrayList<>(anchors));
+      this.trustAnchors = Collections.unmodifiableList(names(anchors));
       this.pins = Collections.unmodifiableList(new ArrayList<>(pins));
       this.pinExpiration = pinExpiration;
     }
@@ -83,6 +129,18 @@ public final class NetworkSecurityConfig {
       }
       out.put("cleartextTrafficPermitted", cleartextTrafficPermitted);
       out.put("trustAnchors", new ArrayList<>(trustAnchors));
+      for (Anchor anchor : anchors) {
+        if (!anchor.certificates.isEmpty()) {
+          out.computeIfAbsent("certificates", k -> new LinkedHashMap<String, Object>());
+          @SuppressWarnings("unchecked")
+          Map<String, Object> certs = (Map<String, Object>) out.get("certificates");
+          List<Object> subjects = new ArrayList<>();
+          for (X509Certificate cert : anchor.certificates) {
+            subjects.add(cert.getSubjectX500Principal().getName());
+          }
+          certs.put(anchor.source, subjects);
+        }
+      }
       if (!pins.isEmpty()) {
         List<Object> list = new ArrayList<>();
         for (Pin pin : pins) list.add(pin.digest + "/" + pin.value);
@@ -101,14 +159,14 @@ public final class NetworkSecurityConfig {
   public final List<Config> domainConfigs;
 
   /** {@code <debug-overrides>}'s trust anchors, when the app is debuggable; else empty. */
-  public final List<String> debugOverrides;
+  public final List<Anchor> debugOverrides;
 
   public NetworkSecurityConfig(
       String source,
       int targetSdk,
       Config base,
       List<Config> domainConfigs,
-      List<String> debugOverrides) {
+      List<Anchor> debugOverrides) {
     this.source = source;
     this.targetSdk = targetSdk;
     this.base = base;
@@ -147,10 +205,10 @@ public final class NetworkSecurityConfig {
   }
 
   /** The trust anchors Android starts from: the system's, and the user's up to targetSdk 23. */
-  public static List<String> defaultTrustAnchors(int targetSdk) {
-    List<String> anchors = new ArrayList<>();
-    anchors.add("system");
-    if (targetSdk <= 23) anchors.add("user");
+  public static List<Anchor> defaultTrustAnchors(int targetSdk) {
+    List<Anchor> anchors = new ArrayList<>();
+    anchors.add(Anchor.named("system"));
+    if (targetSdk <= 23) anchors.add(Anchor.named("user"));
     return anchors;
   }
 
@@ -230,7 +288,7 @@ public final class NetworkSecurityConfig {
     List<Object> domains = new ArrayList<>();
     for (Config config : domainConfigs) domains.add(config.describe());
     out.put("domainConfigs", domains);
-    if (!debugOverrides.isEmpty()) out.put("debugOverrides", new ArrayList<>(debugOverrides));
+    if (!debugOverrides.isEmpty()) out.put("debugOverrides", names(debugOverrides));
     return out;
   }
 

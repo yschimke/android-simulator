@@ -38,7 +38,11 @@ public class CleartextGateTest {
 
   private static Config config(boolean cleartext, Domain... domains) {
     return new Config(
-        List.of(domains), cleartext, List.of("system"), Collections.emptyList(), null);
+        List.of(domains),
+        cleartext,
+        List.of(NetworkSecurityConfig.Anchor.named("system")),
+        Collections.emptyList(),
+        null);
   }
 
   /** targetSdk 34, no cleartext but to the emulator's host alias and *.dev.example. */

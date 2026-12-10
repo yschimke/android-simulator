@@ -1,0 +1,416 @@
+package ee.schimke.composeai.simulator.net;
+
+import ee.schimke.composeai.simulator.net.NetworkSecurityConfig.Anchor;
+import ee.schimke.composeai.simulator.net.NetworkSecurityConfig.Config;
+import ee.schimke.composeai.simulator.net.NetworkSecurityConfig.Pin;
+import java.net.Socket;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.Provider;
+import java.security.Security;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.ManagerFactoryParameters;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.TrustManagerFactorySpi;
+import javax.net.ssl.X509ExtendedTrustManager;
+import javax.net.ssl.X509TrustManager;
+
+/**
+ * The app's network security config applied to its TLS, as Android's {@code
+ * NetworkSecurityConfigProvider} applies it: the platform's default trust manager ({@code
+ * TrustManagerFactory.getInstance(...).init((KeyStore) null)}, which OkHttp, {@code
+ * HttpsURLConnection} and {@code SSLContext.getDefault()} use) checks a server against the trust
+ * anchors of the configuration for its host, then its pins.
+ *
+ * <ul>
+ *   <li>{@code system}: the host JVM's roots (its {@code javax.net.ssl.trustStore}, which {@code
+ *       --proxy-ca} adds to).
+ *   <li>{@code user}: the simulated device's user-installed CAs ({@link #userCertificates}); none
+ *       until some are installed.
+ *   <li>A resource ({@code @raw/my_ca}): its certificates, read from the APK.
+ *   <li>{@code <debug-overrides>}: added to every configuration of a debuggable app.
+ * </ul>
+ *
+ * A chain no anchor issued fails as on a device: {@code javax.net.ssl.SSLHandshakeException:
+ * java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.}
+ * With a {@code <pin-set>} (not expired), one certificate of the chain or its anchor must have one
+ * of the pinned SHA-256 SPKI hashes, unless the anchor that issued it says {@code overridePins}:
+ * else {@code java.security.cert.CertificateException: Pin verification failed}.
+ *
+ * <p>Only the app's handshakes ({@link CleartextGate#appCode}'s classes on the stack) meet the
+ * config; the simulator's own, and a trust manager the app builds from its own {@code KeyStore},
+ * use the JVM's roots as before. Kept outside Robolectric's sandbox, like {@link NetworkGate}: JCA
+ * providers are JVM-wide.
+ */
+public final class TrustGate {
+
+  /** The provider's name, first in the JVM's list once installed. */
+  public static final String PROVIDER = "AndroidNSSP";
+
+  private static volatile List<X509Certificate> user = Collections.emptyList();
+  private static boolean installed;
+  private static final AtomicLong refused = new AtomicLong();
+  private static final Deque<Map<String, Object>> recent = new ArrayDeque<>();
+  private static final int RECENT = 20;
+
+  /** Trust managers per anchor certificate set, built once. */
+  private static final Map<List<X509Certificate>, X509ExtendedTrustManager> managers =
+      Collections.synchronizedMap(new IdentityHashMap<>());
+
+  private static volatile X509ExtendedTrustManager system;
+  private static volatile X509ExtendedTrustManager userManager;
+
+  private TrustGate() {}
+
+  /**
+   * Puts the provider first, so the platform's default trust manager is this one, and makes the
+   * default {@code SSLContext} and {@code HttpsURLConnection}'s factory use it. Once; later calls
+   * do nothing.
+   */
+  public static synchronized void install() {
+    if (installed) return;
+    installed = true;
+    Security.insertProviderAt(new NetworkSecurityProvider(), 1);
+    try {
+      SSLContext context = SSLContext.getInstance("TLS");
+      context.init(null, new TrustManager[] {new ConfigTrustManager()}, null);
+      SSLContext.setDefault(context);
+      HttpsURLConnection.setDefaultSSLSocketFactory(context.getSocketFactory());
+    } catch (GeneralSecurityException e) {
+      // The provider alone still answers TrustManagerFactory.
+    }
+  }
+
+  /** The simulated device's user-installed CAs: what a {@code user} trust anchor trusts. */
+  public static void userCertificates(List<X509Certificate> certificates) {
+    user = Collections.unmodifiableList(new ArrayList<>(certificates));
+    userManager = null;
+  }
+
+  public static List<X509Certificate> userCertificates() {
+    return user;
+  }
+
+  /** How many handshakes it failed, and the last few: host, why. */
+  public static Map<String, Object> state() {
+    Map<String, Object> out = new LinkedHashMap<>();
+    List<Object> names = new ArrayList<>();
+    for (X509Certificate cert : user) names.add(cert.getSubjectX500Principal().getName());
+    out.put("userCertificates", names);
+    out.put("refused", refused.get());
+    List<Object> last;
+    synchronized (recent) {
+      last = new ArrayList<>(recent);
+    }
+    out.put("recent", last);
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Checks [chain] for [host] against [config] ({@code configFor(host)} and its debug overrides).
+   * Throws as Android's {@code NetworkSecurityTrustManager} does.
+   */
+  static void check(
+      NetworkSecurityConfig config,
+      String host,
+      X509Certificate[] chain,
+      String authType,
+      Socket socket,
+      SSLEngine engine)
+      throws CertificateException {
+    Config c = config.configFor(host);
+    List<Anchor> anchors = new ArrayList<>(c.anchors);
+    anchors.addAll(config.debugOverrides);
+    Anchor issuer = null;
+    CertificateException last = null;
+    for (Anchor anchor : anchors) {
+      X509ExtendedTrustManager manager = manager(anchor);
+      if (manager == null) continue;
+      try {
+        if (socket != null) manager.checkServerTrusted(chain, authType, socket);
+        else if (engine != null) manager.checkServerTrusted(chain, authType, engine);
+        else manager.checkServerTrusted(chain, authType);
+        issuer = anchor;
+        break;
+      } catch (CertificateException e) {
+        last = e;
+      }
+    }
+    if (issuer == null) {
+      // A failure of the host's name, not of the anchors, keeps its own message.
+      if (last != null && last.getMessage() != null && last.getMessage().contains("No subject")) {
+        throw last;
+      }
+      throw refuse(
+          host,
+          "untrusted",
+          new CertificateException(
+              new CertPathValidatorException("Trust anchor for certification path not found.")));
+    }
+    if (!c.pins.isEmpty() && !issuer.overridePins && !expired(c.pinExpiration)) {
+      if (!pinned(c.pins, chain, issuer)) {
+        throw refuse(host, "pins", new CertificateException("Pin verification failed"));
+      }
+    }
+  }
+
+  private static CertificateException refuse(String host, String why, CertificateException e) {
+    refused.incrementAndGet();
+    Map<String, Object> entry = new LinkedHashMap<>();
+    entry.put("host", host);
+    entry.put("why", why);
+    synchronized (recent) {
+      recent.addLast(entry);
+      while (recent.size() > RECENT) recent.removeFirst();
+    }
+    return e;
+  }
+
+  /** Whether the pin set's {@code expiration} ({@code yyyy-MM-dd}) has passed: pins no longer apply. */
+  static boolean expired(String expiration) {
+    if (expiration == null) return false;
+    try {
+      return LocalDate.parse(expiration.trim()).isBefore(LocalDate.now());
+    } catch (DateTimeParseException e) {
+      return false;
+    }
+  }
+
+  /** Whether a certificate of [chain], or of the [anchor] that issued it, has a pinned SPKI hash. */
+  static boolean pinned(List<Pin> pins, X509Certificate[] chain, Anchor anchor) {
+    List<X509Certificate> candidates = new ArrayList<>(List.of(chain));
+    if (anchor.isSystem()) candidates.addAll(List.of(system().getAcceptedIssuers()));
+    else if (anchor.isUser()) candidates.addAll(user);
+    else candidates.addAll(anchor.certificates);
+    for (X509Certificate cert : candidates) {
+      String hash = spkiSha256(cert);
+      for (Pin pin : pins) {
+        if (pin.digest.equalsIgnoreCase("SHA-256") && pin.value.equals(hash)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** The base64 SHA-256 of [cert]'s SubjectPublicKeyInfo: what a {@code <pin>} holds. */
+  public static String spkiSha256(X509Certificate cert) {
+    try {
+      byte[] digest = MessageDigest.getInstance("SHA-256").digest(cert.getPublicKey().getEncoded());
+      return Base64.getEncoder().encodeToString(digest);
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static X509ExtendedTrustManager manager(Anchor anchor) {
+    if (anchor.isSystem()) return system();
+    if (anchor.isUser()) {
+      X509ExtendedTrustManager m = userManager;
+      if (m == null && !user.isEmpty()) userManager = m = fromCertificates(user);
+      return m;
+    }
+    if (anchor.certificates.isEmpty()) return null;
+    return managers.computeIfAbsent(anchor.certificates, TrustGate::fromCertificates);
+  }
+
+  /** The JVM's own default trust manager, from SunJSSE: this provider is first and not asked. */
+  static X509ExtendedTrustManager system() {
+    X509ExtendedTrustManager m = system;
+    if (m == null) system = m = jsse(null);
+    return m;
+  }
+
+  private static X509ExtendedTrustManager fromCertificates(List<X509Certificate> certificates) {
+    try {
+      KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
+      store.load(null, null);
+      int i = 0;
+      for (X509Certificate cert : certificates) store.setCertificateEntry("anchor-" + i++, cert);
+      return jsse(store);
+    } catch (GeneralSecurityException | java.io.IOException e) {
+      throw new IllegalStateException("could not hold the trust anchors: " + e, e);
+    }
+  }
+
+  private static X509ExtendedTrustManager jsse(KeyStore store) {
+    try {
+      TrustManagerFactory factory = TrustManagerFactory.getInstance("PKIX", "SunJSSE");
+      factory.init(store);
+      for (TrustManager manager : factory.getTrustManagers()) {
+        if (manager instanceof X509ExtendedTrustManager) return (X509ExtendedTrustManager) manager;
+      }
+      throw new IllegalStateException("SunJSSE has no X509ExtendedTrustManager");
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static String host(Socket socket) {
+    if (socket instanceof SSLSocket) {
+      SSLSession session = ((SSLSocket) socket).getHandshakeSession();
+      if (session != null && session.getPeerHost() != null) return session.getPeerHost();
+    }
+    return socket == null || socket.getInetAddress() == null
+        ? null
+        : socket.getInetAddress().getHostName();
+  }
+
+  private static String host(SSLEngine engine) {
+    SSLSession session = engine.getHandshakeSession();
+    if (session != null && session.getPeerHost() != null) return session.getPeerHost();
+    return engine.getPeerHost();
+  }
+
+  /**
+   * The platform's default trust manager: the app's config for the app's handshakes, the JVM's
+   * roots for everything else.
+   */
+  static final class ConfigTrustManager extends X509ExtendedTrustManager {
+
+    /** The config that applies now, or null for the JVM's roots. */
+    private static NetworkSecurityConfig applies() {
+      NetworkSecurityConfig config = CleartextGate.config();
+      if (config == null || !CleartextGate.enforcing() || !CleartextGate.fromApp()) return null;
+      return config;
+    }
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket)
+        throws CertificateException {
+      NetworkSecurityConfig config = applies();
+      if (config == null) system().checkServerTrusted(chain, authType, socket);
+      else check(config, host(socket), chain, authType, socket, null);
+    }
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
+        throws CertificateException {
+      NetworkSecurityConfig config = applies();
+      if (config == null) system().checkServerTrusted(chain, authType, engine);
+      else check(config, host(engine), chain, authType, null, engine);
+    }
+
+    @Override
+    public void checkServerTrusted(X509Certificate[] chain, String authType)
+        throws CertificateException {
+      NetworkSecurityConfig config = applies();
+      if (config == null) system().checkServerTrusted(chain, authType);
+      else check(config, null, chain, authType, null, null);
+    }
+
+    /**
+     * Android's {@code RootTrustManager.checkServerTrusted(chain, authType, host)}, which {@code
+     * android.net.http.X509TrustManagerExtensions} (and OkHttp's Android chain cleaner) find by
+     * reflection: checks [chain] for [host], and answers it.
+     */
+    public List<X509Certificate> checkServerTrusted(
+        X509Certificate[] chain, String authType, String host) throws CertificateException {
+      NetworkSecurityConfig config = applies();
+      if (config == null) system().checkServerTrusted(chain, authType);
+      else check(config, host, chain, authType, null, null);
+      return new ArrayList<>(List.of(chain));
+    }
+
+    @Override
+    public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket)
+        throws CertificateException {
+      system().checkClientTrusted(chain, authType, socket);
+    }
+
+    @Override
+    public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
+        throws CertificateException {
+      system().checkClientTrusted(chain, authType, engine);
+    }
+
+    @Override
+    public void checkClientTrusted(X509Certificate[] chain, String authType)
+        throws CertificateException {
+      system().checkClientTrusted(chain, authType);
+    }
+
+    @Override
+    public X509Certificate[] getAcceptedIssuers() {
+      return system().getAcceptedIssuers();
+    }
+  }
+
+  /**
+   * {@code TrustManagerFactory} {@code PKIX} and {@code SunX509}: with no {@code KeyStore} (the
+   * platform's default), {@link ConfigTrustManager}; with the app's own, SunJSSE's over it, as on
+   * Android, where a store the app chose bypasses the config.
+   */
+  static final class Factory extends TrustManagerFactorySpi {
+    private TrustManager[] managers;
+
+    @Override
+    protected void engineInit(KeyStore store) {
+      managers =
+          new TrustManager[] {store == null ? new ConfigTrustManager() : jsse(store)};
+    }
+
+    @Override
+    protected void engineInit(ManagerFactoryParameters spec) {
+      throw new UnsupportedOperationException(
+          "ManagerFactoryParameters: use TrustManagerFactory.getInstance(\"PKIX\", \"SunJSSE\")");
+    }
+
+    @Override
+    protected TrustManager[] engineGetTrustManagers() {
+      if (managers == null) throw new IllegalStateException("TrustManagerFactory is not initialized");
+      return managers.clone();
+    }
+  }
+
+  private static final class NetworkSecurityProvider extends Provider {
+    NetworkSecurityProvider() {
+      super(PROVIDER, "1.0", "The app's network security config's trust anchors and pins");
+      for (String algorithm : new String[] {"PKIX", "SunX509"}) {
+        putService(
+            new Service(
+                this,
+                "TrustManagerFactory",
+                algorithm,
+                Factory.class.getName(),
+                algorithm.equals("PKIX") ? List.of("X509", "X.509") : null,
+                null) {
+              @Override
+              public Object newInstance(Object parameter) {
+                return new Factory();
+              }
+            });
+      }
+    }
+  }
+
+  /** {@link X509TrustManager} the default factory gives now, for tests. */
+  static X509TrustManager platformDefault() throws GeneralSecurityException {
+    TrustManagerFactory factory =
+        TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+    factory.init((KeyStore) null);
+    return (X509TrustManager) factory.getTrustManagers()[0];
+  }
+}

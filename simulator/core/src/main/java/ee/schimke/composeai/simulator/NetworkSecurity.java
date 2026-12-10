@@ -7,14 +7,21 @@ import android.content.res.XmlResourceParser;
 import android.util.AttributeSet;
 import ee.schimke.composeai.simulator.net.CleartextGate;
 import ee.schimke.composeai.simulator.net.NetworkSecurityConfig;
+import ee.schimke.composeai.simulator.net.NetworkSecurityConfig.Anchor;
 import ee.schimke.composeai.simulator.net.NetworkSecurityConfig.Config;
 import ee.schimke.composeai.simulator.net.NetworkSecurityConfig.Domain;
 import ee.schimke.composeai.simulator.net.NetworkSecurityConfig.Pin;
+import ee.schimke.composeai.simulator.net.TrustGate;
 import java.io.IOException;
+import java.io.InputStream;
+import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -45,6 +52,8 @@ public final class NetworkSecurity {
   static void install(Application app) {
     try {
       CleartextGate.install(read(app));
+      // Its trust anchors and pins: the platform's default trust manager answers from them.
+      TrustGate.install();
     } catch (RuntimeException e) {
       System.err.println("compose-preview: could not read the network security config: " + e);
     }
@@ -78,11 +87,48 @@ public final class NetworkSecurity {
           "@xml/" + resources.getResourceEntryName(xml),
           targetSdk,
           debuggable,
-          id -> resourceName(resources, id));
+          id -> resourceName(resources, id),
+          name -> resourceCertificates(app, name));
     } catch (XmlPullParserException | IOException e) {
       throw new IllegalStateException(
           "could not read " + resources.getResourceName(xml) + ": " + e, e);
     }
+  }
+
+  /**
+   * The certificates of the resource [name] ({@code @raw/my_ca}), PEM or DER, one or several, as
+   * Android's {@code ResourceCertificateSource} reads them. A resource that is missing or holds no
+   * certificate fails the app's start on a device; here it is logged and trusts nothing.
+   */
+  static List<X509Certificate> resourceCertificates(Application app, String name) {
+    Resources resources = app.getResources();
+    String ref = name.startsWith("@") ? name.substring(1) : name;
+    int slash = ref.indexOf('/');
+    int id =
+        slash < 0
+            ? 0
+            : resources.getIdentifier(
+                ref.substring(slash + 1), ref.substring(0, slash), app.getPackageName());
+    if (id == 0) {
+      System.err.println("compose-preview: network security config: no resource " + name);
+      return Collections.emptyList();
+    }
+    try (InputStream in = resources.openRawResource(id)) {
+      return readCertificates(in);
+    } catch (IOException | CertificateException | RuntimeException e) {
+      System.err.println("compose-preview: network security config: could not read " + name + ": " + e);
+      return Collections.emptyList();
+    }
+  }
+
+  /** Every X.509 certificate in [in], PEM or DER. */
+  static List<X509Certificate> readCertificates(InputStream in) throws CertificateException {
+    List<X509Certificate> out = new ArrayList<>();
+    for (java.security.cert.Certificate cert :
+        CertificateFactory.getInstance("X.509").generateCertificates(in)) {
+      if (cert instanceof X509Certificate) out.add((X509Certificate) cert);
+    }
+    return out;
   }
 
   private static String resourceName(Resources resources, int id) {
@@ -98,7 +144,7 @@ public final class NetworkSecurity {
     final Builder parent;
     final List<Domain> domains = new ArrayList<>();
     Boolean cleartext;
-    List<String> trustAnchors;
+    List<Anchor> trustAnchors;
     List<Pin> pins;
     String pinExpiration;
 
@@ -110,7 +156,7 @@ public final class NetworkSecurity {
       return cleartext != null ? cleartext : parent.cleartext();
     }
 
-    List<String> trustAnchors() {
+    List<Anchor> trustAnchors() {
       return trustAnchors != null ? trustAnchors : parent.trustAnchors();
     }
 
@@ -129,14 +175,16 @@ public final class NetworkSecurity {
 
   /**
    * The configuration in [parser], a {@code <network-security-config>} document named [source];
-   * [resourceName] names a {@code <certificates src>} resource.
+   * [resourceName] names a {@code <certificates src>} resource, and [certificates] reads the
+   * certificates of one by its name ({@code @raw/my_ca}).
    */
   static NetworkSecurityConfig parse(
       XmlPullParser parser,
       String source,
       int targetSdk,
       boolean debuggable,
-      IntFunction<String> resourceName)
+      IntFunction<String> resourceName,
+      Function<String, List<X509Certificate>> certificates)
       throws XmlPullParserException, IOException {
     // The platform's defaults, which <base-config> overrides and everything else inherits.
     Builder platform = new Builder(null);
@@ -144,11 +192,11 @@ public final class NetworkSecurity {
     platform.trustAnchors = NetworkSecurityConfig.defaultTrustAnchors(targetSdk);
     Builder base = new Builder(platform);
     List<Builder> domains = new ArrayList<>();
-    List<String> overrides = new ArrayList<>();
+    List<Anchor> overrides = new ArrayList<>();
 
     // The element being read, innermost last; null entries stand for elements not tracked.
     List<Builder> open = new ArrayList<>();
-    List<String> anchors = null;
+    List<Anchor> anchors = null;
     List<Pin> pins = null;
     Builder pinsOwner = null;
     Builder anchorsOwner = null;
@@ -188,11 +236,13 @@ public final class NetworkSecurity {
             break;
           case "certificates":
             if (anchors != null) {
-              String src = certificates(parser, resourceName);
-              if ("true".equals(parser.getAttributeValue(null, "overridePins"))) {
-                src += " (overridePins)";
-              }
-              anchors.add(src);
+              String src = certificatesSource(parser, resourceName);
+              boolean overridePins = "true".equals(parser.getAttributeValue(null, "overridePins"));
+              List<X509Certificate> certs =
+                  "system".equals(src) || "user".equals(src) || src == null
+                      ? Collections.emptyList()
+                      : certificates.apply(src);
+              anchors.add(new Anchor(String.valueOf(src), overridePins, certs));
             }
             break;
           case "pin-set":
@@ -247,7 +297,8 @@ public final class NetworkSecurity {
   }
 
   /** A {@code <certificates src>}: {@code system}, {@code user}, or the resource's name. */
-  private static String certificates(XmlPullParser parser, IntFunction<String> resourceName) {
+  private static String certificatesSource(
+      XmlPullParser parser, IntFunction<String> resourceName) {
     if (parser instanceof AttributeSet) {
       int id = ((AttributeSet) parser).getAttributeResourceValue(null, "src", 0);
       if (id != 0) return resourceName.apply(id);
@@ -274,10 +325,28 @@ public final class NetworkSecurity {
   /**
    * The app's configuration: where it came from, its base and domain configurations, and what was
    * refused. {@code host} (a name, or a list of them) adds which configuration each gets and
-   * whether it may use cleartext; {@code enforce} turns the refusal of cleartext requests off or on.
+   * whether it may use cleartext; {@code enforce} turns the config's refusals (cleartext, trust
+   * anchors, pins) off or on; {@code userCertificates} (PEM or DER files) are the device's
+   * user-installed CAs, which a {@code user} trust anchor trusts.
    */
   static JSONObject command(JSONObject c) throws JSONException {
     if (c.has("enforce")) CleartextGate.enforce(c.getBoolean("enforce"));
+    if (c.has("userCertificates")) {
+      List<X509Certificate> certs = new ArrayList<>();
+      JSONArray paths =
+          c.isNull("userCertificates") ? new JSONArray() : c.getJSONArray("userCertificates");
+      for (int i = 0; i < paths.length(); i++) {
+        String path = paths.getString(i);
+        try (InputStream in = new java.io.FileInputStream(path)) {
+          List<X509Certificate> read = readCertificates(in);
+          if (read.isEmpty()) throw new IllegalArgumentException("no certificate in " + path);
+          certs.addAll(read);
+        } catch (IOException | CertificateException e) {
+          throw new IllegalArgumentException("could not read " + path + ": " + e.getMessage(), e);
+        }
+      }
+      TrustGate.userCertificates(certs);
+    }
     NetworkSecurityConfig config = CleartextGate.config();
     Protocol.Json out = new Protocol.Json();
     if (config == null) {
@@ -288,6 +357,7 @@ public final class NetworkSecurity {
       }
     }
     out.put("enforcement", JSONObject.wrap(CleartextGate.state()));
+    out.put("trust", JSONObject.wrap(TrustGate.state()));
     if (c.has("host") && config != null) {
       Object host = c.get("host");
       JSONArray decisions = new JSONArray();
