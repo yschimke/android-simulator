@@ -118,6 +118,36 @@ class WebPreviewTest(unittest.TestCase):
         self.assertEqual(web_preview.classify(after, before), ([], [], [], ["s"]))
 
     @unittest.skipUnless(HAVE_PIL, "needs Pillow")
+    def test_a_sliver_on_an_edge_is_noise_and_more_of_them_is_not(self):
+        from PIL import Image
+
+        def striped(path, pixels=()):
+            # A light body beside a dark one, the edge at x = 50, as a 3D view's silhouette is.
+            image = Image.new("RGB", (100, 100), (230, 230, 230))
+            image.paste((40, 40, 40), (50, 0, 100, 100))
+            for xy, rgb in pixels:
+                image.putpixel(xy, rgb)
+            image.save(path)
+            return path
+
+        base = striped(os.path.join(self.tmp.name, "edge.png"))
+        # Two pixels on the edge, one runner's llvmpipe covering a sliver the other's misses.
+        sliver = striped(
+            os.path.join(self.tmp.name, "sliver.png"), [((49, 30), (40, 40, 40)), ((50, 31), (230, 230, 230))]
+        )
+        self.assertTrue(web_preview.same_picture(base, sliver))
+        self.assertTrue(web_preview.same_picture(sliver, base))
+        # The same, but far from the edge: on a flat fill, a real change.
+        dot = striped(os.path.join(self.tmp.name, "dot.png"), [((20, 30), (40, 40, 40))])
+        self.assertFalse(web_preview.same_picture(base, dot))
+        # An edge moved along more than a few pixels is a real change too.
+        moved = striped(
+            os.path.join(self.tmp.name, "moved.png"),
+            [((49, y), (40, 40, 40)) for y in range(web_preview.NOISE_EDGE_PIXELS + 1)],
+        )
+        self.assertFalse(web_preview.same_picture(base, moved))
+
+    @unittest.skipUnless(HAVE_PIL, "needs Pillow")
     def test_a_gif_is_compared_frame_by_frame(self):
         from PIL import Image
 

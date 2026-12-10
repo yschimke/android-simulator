@@ -73,11 +73,15 @@ def merge(out, sources):
 # same scene a few levels apart from one CI runner to the next. Two pictures of a state are the
 # same when every frame has the same size, no pixel is more than NOISE_MAX levels off in any
 # channel, and at most NOISE_SHARE of its pixels are more than NOISE_LEVELS off (a GIF's palette,
-# rebuilt per frame, moves a few edge pixels further). A real change, however small to the eye,
-# moves some pixel further than that.
+# rebuilt per frame, moves a few edge pixels further). On a silhouette or a seam a sliver under a
+# pixel can land in it on one runner and miss it on the next, so up to NOISE_EDGE_PIXELS a frame
+# may be further off still, where neither picture is flat around them (each one's 3x3 neighbourhood
+# spans more than NOISE_LEVELS). A real change, however small to the eye, moves some pixel further
+# than that: one drawn on a flat background, or more than a few pixels.
 NOISE_LEVELS = 12
 NOISE_MAX = 64
 NOISE_SHARE = 0.0002
+NOISE_EDGE_PIXELS = 8
 
 
 def _frames(path):
@@ -110,11 +114,34 @@ def same_picture(a, b):
         r, g, b = ImageChops.difference(fa, fb).split()
         worst = ImageChops.lighter(ImageChops.lighter(r, g), b)
         histogram = worst.histogram()
-        if any(histogram[NOISE_MAX + 1 :]):
-            return False
         if sum(histogram[NOISE_LEVELS + 1 :]) > NOISE_SHARE * fa.width * fa.height:
             return False
+        if any(histogram[NOISE_MAX + 1 :]) and not _edge_slivers(worst, fa, fb):
+            return False
     return True
+
+
+def _busy(frame):
+    """A mask of `frame`'s pixels whose 3x3 neighbourhood spans more than NOISE_LEVELS in some
+    channel: on an edge or in texture, not on a flat fill."""
+    from PIL import ImageChops, ImageFilter
+
+    r, g, b = ImageChops.subtract(
+        frame.filter(ImageFilter.MaxFilter(3)), frame.filter(ImageFilter.MinFilter(3))
+    ).split()
+    spread = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    return spread.point(lambda v: 255 if v > NOISE_LEVELS else 0)
+
+
+def _edge_slivers(worst, fa, fb):
+    """Whether every pixel more than NOISE_MAX off (`worst` is each pixel's largest channel
+    difference) is where neither picture is flat, and there are at most NOISE_EDGE_PIXELS."""
+    from PIL import ImageChops
+
+    far = worst.point(lambda v: 255 if v > NOISE_MAX else 0)
+    excused = ImageChops.multiply(ImageChops.multiply(far, _busy(fa)), _busy(fb))
+    far_count = far.histogram()[255]
+    return far_count <= NOISE_EDGE_PIXELS and excused.histogram()[255] == far_count
 
 
 def classify(after, before):
