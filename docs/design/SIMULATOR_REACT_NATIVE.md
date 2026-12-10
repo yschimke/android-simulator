@@ -18,7 +18,8 @@ The simulator-side change it needed, `ShadowSoLoader`, is in.
 
 [`SIMULATOR_NATIVE_LIBRARIES.md`](SIMULATOR_NATIVE_LIBRARIES.md#out-of-scope-frameworks-that-are-the-app)
 put React Native out of scope as "a framework that is the app". That is true of Flutter and Unity,
-which draw their own pixels. It is not true of React Native. Its C++ core (Fabric) computes layout
+which draw their own pixels (Flutter has since taken another route:
+[`SIMULATOR_FLUTTER.md`](SIMULATOR_FLUTTER.md)). It is not true of React Native. Its C++ core (Fabric) computes layout
 and then mounts real `android.view.View`s through Java:
 - `ReactViewGroup`
 - `ReactTextView`, which measures text with `StaticLayout`

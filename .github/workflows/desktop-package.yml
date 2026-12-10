@@ -108,7 +108,8 @@ jobs:
           if [[ -n "$RELEASE_TAG" ]]; then
             export SIMULATOR_VERSION="${RELEASE_TAG#v}"
           fi
-          # The bionic stand-ins (lib-bionic/) are Linux x86_64 binaries: the .deb alone has them.
+          # The bionic stand-ins (lib-bionic/) and the Flutter shim (lib-flutter/) are Linux x86_64
+          # binaries: the .deb alone has them.
           bionic=false
           if [[ "$RUNNER_OS" == Linux ]]; then bionic=true; fi
           ./gradlew :simulator-cli:packageInstaller -Pandroid-simulator.systemApps=true \

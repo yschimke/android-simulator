@@ -43,9 +43,11 @@ internal object ApkBlockers {
     listOf("sentry", "crashlytics", "bugsnag", "datadog", "datastore_shared_counter")
 
   /**
-   * Frameworks whose engine is the app: its UI comes from native code the simulator has no desktop
-   * build of (design/SIMULATOR_NATIVE_LIBRARIES.md, "frameworks that are the app"). Each is found
-   * by its engine's load names or, when an APK's libraries were split off, its embedding classes.
+   * Frameworks whose engine is the app: its UI comes from native code (design/
+   * SIMULATOR_NATIVE_LIBRARIES.md, "frameworks that are the app"). Each is found by its engine's
+   * load names or, when an APK's libraries were split off, its embedding classes, and is no blocker
+   * when the launch has a host build of every engine library: React Native's on Linux x86_64
+   * (SIMULATOR_REACT_NATIVE.md, SIMULATOR_BIONIC.md), Flutter's shim there (SIMULATOR_FLUTTER.md).
    */
   internal data class Framework(
     val name: String,
@@ -69,13 +71,16 @@ internal object ApkBlockers {
         ),
         "com/facebook/react/",
         "its UI is built by React Native's native core (Hermes, fbjni, libreactnative), which " +
-          "has no desktop build; the app stops at startup",
+          "the simulator loads only on Linux x86_64, from the APK's own x86_64 libraries " +
+          "(lib-bionic) or host builds; the app stops at startup",
       ),
       Framework(
         "Flutter",
         setOf("flutter"),
         "io/flutter/embedding/",
-        "its UI is drawn by the Flutter engine (libflutter), which has no desktop build",
+        "its UI is drawn by the Flutter engine (libflutter), which the simulator runs only on " +
+          "Linux x86_64, as Flutter's Linux engine for a debug APK (lib-flutter); the app stops " +
+          "at startup",
       ),
       Framework(
         "Unity",

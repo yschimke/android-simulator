@@ -407,6 +407,20 @@ val stageBionic =
     commandLine("bash", script.absolutePath, out.get().asFile.absolutePath)
   }
 
+// The host Flutter shim (host-natives/flutter/build.sh, docs/design/SIMULATOR_FLUTTER.md), as
+// `lib-flutter/`, with the stand-ins above and under the same property: it needs a C++ compiler,
+// and it is a Linux x86_64 binary. The engine it runs is fetched per APK, not bundled.
+val stageFlutter =
+  tasks.register<Exec>("stageFlutter") {
+    val script = rootProject.file("host-natives/flutter/build.sh")
+    val out = layout.buildDirectory.dir("staged/lib-flutter")
+    inputs.dir(rootProject.file("host-natives/flutter/shim"))
+    inputs.file(script)
+    outputs.dir(out)
+    doFirst { out.get().asFile.apply { deleteRecursively() }.mkdirs() }
+    commandLine("bash", script.absolutePath, out.get().asFile.absolutePath)
+  }
+
 distributions {
   main {
     distributionBaseName.set("android-simulator")
@@ -418,6 +432,7 @@ distributions {
       into("lib-filament") { from(filamentSidecar) }
       if (includeSystemApps) into("lib-apps") { from(stageSystemApps) }
       if (includeBionic) into("lib-bionic") { from(stageBionic) }
+      if (includeBionic) into("lib-flutter") { from(stageFlutter) }
     }
   }
 }
@@ -552,8 +567,8 @@ abstract class PackageInstallerTask : DefaultTask() {
         listOf(
           "--app-content",
           // `lib-apps/` too when the distribution has the system apps
-          // (`android-simulator.systemApps`), and `lib-bionic/` its stand-ins
-          // (`android-simulator.bionic`).
+          // (`android-simulator.systemApps`), and `lib-bionic/` its stand-ins and `lib-flutter/`
+          // the host Flutter shim (`android-simulator.bionic`).
           listOf(
               "lib-simulator",
               "lib-robolectric",
@@ -562,6 +577,7 @@ abstract class PackageInstallerTask : DefaultTask() {
               "lib-filament",
               "lib-apps",
               "lib-bionic",
+              "lib-flutter",
             )
             .map { File(dist, it) }
             .filter { it.isDirectory }

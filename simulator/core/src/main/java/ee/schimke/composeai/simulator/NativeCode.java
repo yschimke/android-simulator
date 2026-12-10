@@ -27,7 +27,27 @@ final class NativeCode {
         + "). The simulator runs on the host JVM and cannot load an APK's bionic libraries (.so)."
         + (framework == null
             ? ""
-            : " This is a " + framework + " app, whose UI comes from that native engine.");
+            : " This is a "
+                + framework
+                + " app, whose UI comes from that native engine."
+                + route(framework));
+  }
+
+  /**
+   * Where the simulator does run [framework]'s engine, for [explain]: the host has to be Linux
+   * x86_64, and the distribution has to carry what the route needs.
+   */
+  static String route(String framework) {
+    switch (framework) {
+      case "React Native":
+        return " The simulator runs React Native on Linux x86_64, from the APK's own x86_64"
+            + " libraries (lib-bionic/) or host builds (design/SIMULATOR_REACT_NATIVE.md).";
+      case "Flutter":
+        return " The simulator runs a Flutter debug APK on Linux x86_64, on Flutter's Linux engine"
+            + " for the APK's engine revision (lib-flutter/; design/SIMULATOR_FLUTTER.md).";
+      default:
+        return "";
+    }
   }
 
   /**

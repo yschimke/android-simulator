@@ -1,0 +1,123 @@
+{
+ "nodes": [
+  {
+   "cls": "android.view.View",
+   "resourceId": "",
+   "bounds": [
+    0,
+    0,
+    540,
+    960
+   ]
+  },
+  {
+   "cls": "android.view.View",
+   "resourceId": "",
+   "bounds": [
+    0,
+    0,
+    540,
+    960
+   ]
+  },
+  {
+   "cls": "android.view.View",
+   "resourceId": "",
+   "bounds": [
+    0,
+    0,
+    540,
+    960
+   ]
+  },
+  {
+   "cls": "android.view.View",
+   "resourceId": "",
+   "bounds": [
+    0,
+    0,
+    540,
+    960
+   ]
+  },
+  {
+   "cls": "android.view.View",
+   "resourceId": "",
+   "bounds": [
+    0,
+    0,
+    540,
+    84
+   ]
+  },
+  {
+   "cls": "android.view.View",
+   "desc": "Flutter Demo Home Page",
+   "resourceId": "",
+   "bounds": [
+    24,
+    21,
+    440,
+    63
+   ]
+  },
+  {
+   "cls": "android.view.View",
+   "desc": "Java says: robolectric robolectric (API 37)",
+   "resourceId": "",
+   "bounds": [
+    46,
+    432,
+    494,
+    462
+   ]
+  },
+  {
+   "cls": "android.view.View",
+   "desc": "Dart: android / android",
+   "resourceId": "",
+   "bounds": [
+    146,
+    462,
+    394,
+    492
+   ]
+  },
+  {
+   "cls": "android.view.View",
+   "desc": "You have pushed the button this many times:",
+   "resourceId": "",
+   "bounds": [
+    23,
+    528,
+    517,
+    558
+   ]
+  },
+  {
+   "cls": "android.view.View",
+   "desc": "2",
+   "resourceId": "",
+   "bounds": [
+    257,
+    558,
+    283,
+    612
+   ]
+  },
+  {
+   "cls": "android.widget.Button",
+   "desc": "Increment",
+   "resourceId": "",
+   "bounds": [
+    432,
+    852,
+    516,
+    936
+   ],
+   "flags": [
+    "clickable"
+   ]
+  }
+ ]
+}

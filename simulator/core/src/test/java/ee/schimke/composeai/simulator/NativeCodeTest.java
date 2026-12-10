@@ -25,6 +25,12 @@ public class NativeCodeTest {
         NativeCode.explain(
             new UnsatisfiedLinkError("couldn't find DSO to load: libreactnative.so"));
     assertTrue(message, message.contains("This is a React Native app"));
+    assertTrue(message, message.contains("lib-bionic/"));
+    String flutter =
+        NativeCode.explain(
+            new UnsatisfiedLinkError("no flutter in java.library.path: \"flutter\""));
+    assertTrue(flutter, flutter.contains("This is a Flutter app"));
+    assertTrue(flutter, flutter.contains("SIMULATOR_FLUTTER.md"));
     assertSame("Flutter", NativeCode.framework("no flutter in java.library.path: \"flutter\""));
     assertSame("Unity", NativeCode.framework("dlopen failed: libunity.so"));
     assertNull(NativeCode.framework("no sqlcipher in java.library.path"));
