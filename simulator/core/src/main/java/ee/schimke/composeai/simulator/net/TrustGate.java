@@ -212,7 +212,9 @@ public final class TrustGate {
   static boolean expired(String expiration) {
     if (expiration == null) return false;
     try {
-      return LocalDate.parse(expiration.trim()).isBefore(LocalDate.now());
+      // Android parses the date to its first instant (local midnight) and stops enforcing the
+      // pins from then: expired on the date itself, not the day after.
+      return !LocalDate.parse(expiration.trim()).isAfter(LocalDate.now());
     } catch (DateTimeParseException e) {
       return false;
     }

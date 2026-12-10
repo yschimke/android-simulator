@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.net;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -419,6 +420,15 @@ public class TrustGateTest {
     } catch (java.security.cert.CertificateException e) {
       assertEquals("Pin verification failed", e.getMessage());
     }
+  }
+
+  @Test
+  public void pinsExpireAtTheStartOfTheirExpirationDate() {
+    java.time.LocalDate today = java.time.LocalDate.now();
+    assertTrue(TrustGate.expired(today.toString()));
+    assertTrue(TrustGate.expired(today.minusDays(1).toString()));
+    assertFalse(TrustGate.expired(today.plusDays(1).toString()));
+    assertFalse(TrustGate.expired(null));
   }
 
   @Test
