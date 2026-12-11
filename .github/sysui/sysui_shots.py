@@ -90,6 +90,15 @@ def main() -> int:
         sim.command("startActivity", intent={"component": f"{PKG}/.MainActivity"})
         shot("sysui-app", "System UI: an app, its notifications in the status bar")
 
+        # The app shares its list: the share sheet over it, then the app's own target picked.
+        sim.command("startActivity", intent={
+            "component": f"{PKG}/.MainActivity",
+            "extras": {"share": {"type": "boolean", "value": True}}})
+        shot("sysui-share-sheet", "System UI: the share sheet")
+        sim.command("share", answer="Add to Tasks")
+        shot("sysui-share-picked", "System UI: the app's own share target, picked")
+        sim.command("back")
+
         sim.command("notifications", op="open")
         shot("sysui-shade", "System UI: the notification shade")
         sim.command("notification", op="expand", key=2)

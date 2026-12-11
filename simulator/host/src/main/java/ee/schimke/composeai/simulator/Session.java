@@ -100,6 +100,10 @@ public final class Session {
 
   /** The phone's status bar and notification shade, with {@code --launcher} or {@code --home}. */
   private final PhoneSystemUi phoneUi;
+  private final Handoffs handoffs;
+
+  /** The phone's share sheet over the app; null on a watch, a car, a TV and the headsets. */
+  private final ShareSheet shareSheet;
   private final Radios radios;
   private final SystemPrompts prompts;
   private final BackgroundWork background;
@@ -418,7 +422,8 @@ public final class Session {
     Toasts.install(protocol);
     VirtualCamera.install(protocol);
     VirtualMicrophone.install(protocol);
-    new Handoffs(app, protocol, navigator);
+    this.handoffs = new Handoffs(app, protocol, navigator);
+    this.shareSheet = ShareSheet.create(app, handoffs);
     this.appActions = new AppActions(app, navigator);
     this.appFunctions = new AppFunctions(app, protocol);
     // On a device with other apps (--install): join it, and serve their calls into this one.
@@ -949,6 +954,7 @@ public final class Session {
       }
     }
     if (emulated == null && phoneUi != null) emulated = phoneUi.command(name, c);
+    if (emulated == null) emulated = handoffs.command(name, c);
     if (emulated == null) emulated = notifications.command(name, c);
     if (emulated == null) emulated = launcherCommand(name, c);
     if (emulated == null) emulated = radios.command(name, c);
@@ -1570,6 +1576,7 @@ public final class Session {
     if (wear != null) json.put("surface", wear.surface());
     if (home != null) json.put("surface", home.surface());
     if (phoneUi != null) json.put("surface", phoneUi.surface());
+    if (shareSheet != null && shareSheet.open()) json.put("surface", "shareSheet");
     json.put("backStack", navigator.backStack().size());
     json.put("services", navigator.describeServices().length());
     return json.object();
@@ -2426,12 +2433,32 @@ public final class Session {
     }
   }
 
+  /** The shade or the lock screen is up: drawn above the share sheet, they hear Back first. */
+  private boolean systemUiAboveShareSheet() {
+    if (phoneUi == null) return false;
+    String surface = phoneUi.surface();
+    return "notificationShade".equals(surface) || "lockScreen".equals(surface);
+  }
+
   private JSONObject key(int code, boolean longPress, int displayId, int meta)
       throws JSONException {
     if (displayId == android.view.Display.DEFAULT_DISPLAY) {
       // POWER, SLEEP and WAKEUP are the system's; any other key wakes a sleeping screen first.
       JSONObject power = screen.key(code);
       if (power != null) return power.put("keyCode", code);
+    }
+    if (shareSheet != null
+        && displayId == android.view.Display.DEFAULT_DISPLAY
+        && BackRoute.isSystemBack(code, longPress)
+        && !systemUiAboveShareSheet()
+        && shareSheet.back()) {
+      // The share sheet's: Back dismisses it, as the chooser's activity finishes on Back. The
+      // shade and the lock screen draw above it, so Back closes those first and the share waits.
+      return new Protocol.Json()
+          .put("keyCode", code)
+          .put("via", "systemUi")
+          .put("surface", "shareSheet")
+          .object();
     }
     if (phoneUi != null
         && displayId == android.view.Display.DEFAULT_DISPLAY

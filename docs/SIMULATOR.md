@@ -955,6 +955,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `jobs` | `run`? (a job id) | the `JobScheduler` jobs pending and what each `waitingFor` (`latency`, `network`, `charging`, …); `run` starts one now |
 | `downloads` | | the `DownloadManager` requests: `pending`, `running`, `successful` or `failed`, with destination and bytes |
 | `pick` | `policy`? (`ask` / `cancel`), `answer`? (a request id, or `"next"`), `files`?, `path`?, `cancel`? | the documents, photo and camera pickers the app opened ([below](#pickers-sharing-and-other-apps)); without an answer, the policy and the requests waiting |
+| `share` | `policy`? (`sheet` / `handoff`), `answer`? (`dismiss` / `copy` / a target's component, package or label) | the share sheet a phone draws when the app shares ([below](#pickers-sharing-and-other-apps)): answers it as a tap would, or sets whether shares draw it; without arguments, the policy and the sheet showing |
 | `browser` | `answer`? (a page id, or `"next"`), `url`?, `cancel`? | with `--browser script`, the pages open in the device's browser ([below](#the-browser---browser)); `url` answers one with where the browser went, `cancel` closes it; without an answer, the mode and the open pages |
 | `browser` (`--browser device`) | `url`?, `start`? | the device browser's open pages (`url`, `title`, `customTab`), and `available: false` with the `error` once its Chromium could not start; `start` starts it now rather than on the first link (`available` either way); `url` opens one, as a link from elsewhere does ([below](#the-browser---browser)) |
 | `browser` (`--browser host`) | `op`? (`state` / `open` / `screenshot` / `fill` / `click` / `eval` / `wait` / `close`), `tab`?, `url`?, `selector`?, `value`?, `expression`?, `path`?, `timeoutMs`? (10000) | answered by the CLI: the host Chromium's tabs ([below](#the-browser---browser)); `state` (the default) lists `tabs` (`tab`, `url`, `title`, `opener`); `fill` types `value` into `selector`, `click` clicks it, `wait` waits for `selector` or for `url` in the tab's URL (`met`), `eval` returns the `value` of `expression`, `screenshot` writes a PNG to `path` (else base64 `png`). All but `state` and `open` act on `tab`, default the last opened still open |
@@ -1417,14 +1418,14 @@ packages with an activity and intent filters but no code, so `resolveActivity` a
 | `com.android.documentsui` | `OPEN_DOCUMENT`, `CREATE_DOCUMENT`, `GET_CONTENT`, `OPEN_DOCUMENT_TREE` | a `pick` |
 | `com.android.providers.media.module` | `PICK_IMAGES` | a `pick` |
 | `com.android.camera2` | `IMAGE_CAPTURE` (a `pick`); `VIDEO_CAPTURE`, `STILL_IMAGE_CAMERA`, `VIDEO_CAMERA` | a `pick`, else a handoff |
-| `com.android.intentresolver` | `CHOOSER`, `SEND`, `SEND_MULTIPLE` | a handoff |
+| `com.android.intentresolver` | `CHOOSER`, `SEND`, `SEND_MULTIPLE` | on a phone, [the share sheet](#the-share-sheet); elsewhere a handoff |
 | `com.android.browser` | `VIEW` of `http(s)` | [the browser](#the-browser---browser) |
 | `com.android.dialer` | `DIAL`, `VIEW`, `CALL` of `tel:` | a handoff |
-| `com.android.email` | `SENDTO`, `VIEW` of `mailto:` | a handoff |
+| `com.android.email` | `SENDTO`, `VIEW` of `mailto:`; `SEND`, `SEND_MULTIPLE` of any type | a handoff |
 | `com.android.settings` | the `Settings.ACTION_*` screens, with or without a `package:` URI (app details, notification and channel settings, battery optimisation, overlay, exact alarms, all-files access, the app's locale, location, accessibility, …) | a `systemUi` event for the radios' screens and panels and the home and default-apps screens, a handoff for the rest |
 | `com.android.deskclock` | `AlarmClock`'s `SET_ALARM`, `SHOW_ALARMS`, `DISMISS_ALARM`, `SNOOZE_ALARM`, `SET_TIMER`, `SHOW_TIMERS`, `DISMISS_TIMER` | a handoff |
 | `com.android.contacts` | `PICK` of a contact, phone, email or address list; `INSERT` / `INSERT_OR_EDIT` a contact; `VIEW` / `EDIT` / `QUICK_CONTACT` of one; `SHOW_OR_CREATE_CONTACT` of `mailto:` / `tel:` | a handoff |
-| `com.android.messaging` | `SENDTO`, `VIEW` of `sms:`, `smsto:`, `mms:`, `mmsto:` | a handoff |
+| `com.android.messaging` | `SENDTO`, `VIEW` of `sms:`, `smsto:`, `mms:`, `mmsto:`; `SEND`, `SEND_MULTIPLE` of text, images, video and audio | a handoff |
 | `com.android.calendar` | `INSERT`, `EDIT`, `VIEW` of an event; `VIEW` of `content://com.android.calendar/…` | a handoff |
 | `com.android.gallery3d` | `VIEW` of `image/*`, `video/*`; `PICK` of an image or video | a handoff |
 | `com.google.android.apps.maps` | `VIEW` of `geo:`, `google.navigation:`, `google.streetview:` | a handoff |
@@ -1505,7 +1506,7 @@ through `DocumentsContract`. `takePersistableUriPermission` is kept, and
 ```
 
 **Handoffs.** An intent that only one of those system apps handles and nothing else answers
-(`ACTION_CHOOSER`, `SEND`, a `VIEW` of an `http(s)` link where the device has no
+(`ACTION_CHOOSER` and `SEND` where no [share sheet](#the-share-sheet) is drawn, a `VIEW` of an `http(s)` link where the device has no
 [browser](#the-browser---browser), `DIAL` / `VIEW` of `tel:`, `SENDTO` `mailto:`, a settings
 screen, an alarm, a contact, a map, …) goes nowhere, as if the
 other app had opened and been closed: a `handoff` event names the `handler` package, the intent
@@ -1521,6 +1522,39 @@ is.
 A for-result start that nothing handles at all is answered `RESULT_CANCELED` too, beside its
 `error` event: a device throws `ActivityNotFoundException`, which Robolectric does not, and the
 caller would otherwise wait for good.
+### The share sheet
+
+On a phone (and a tablet), an app's share opens the share sheet, drawn over the app as a device's
+`com.android.intentresolver` is: `Intent.createChooser(...)`, or a `SEND` / `SEND_MULTIPLE` that
+none of the app's own activities takes. From the top it shows a preview of what is shared (the
+shared intent's `EXTRA_TITLE` over its text, or "Sharing 2 files"), a **Copy** action, and a grid
+of the apps that take the shared intent: the app's own activities first, then every other app
+that does, by label. The Messages and email stand-ins take `SEND`, as a device's Messages and
+Gmail do, so a plain phone lists them; another app installed with `--install` or `--apps` is
+listed when it takes the intent, and the chooser's `EXTRA_EXCLUDE_COMPONENTS` are left out.
+
+Opening it is a `handoff` event as before, with `sheet: true`, its `shareId`, and the `targets`
+it lists (`component`, `label`, `own`, `standIn`); `answer` is null, as a caller waiting for a
+result still waits. The sheet stays until it is answered:
+
+| Answer | By touch | By command | What follows |
+| --- | --- | --- | --- |
+| Dismiss | Back, or a tap on the dimmed app | `share {answer: "dismiss"}` | nothing more |
+| Copy | **Copy** | `share {answer: "copy"}` | the text (or the first file's URI) is the primary clip |
+| A target | its icon (`sim:id/share_target`, the component as its description) | `share {answer: "<component, package or label>"}` | the app's own activity or another installed app is started with what was shared; a stand-in is a `handoff` to it (`via: "shareSheet"`) |
+
+Each ends with a `share` event (`shareId`, `outcome`: `dismissed`, `copied` or `chosen`, the
+`target` picked), then the chooser's `EXTRA_CHOSEN_COMPONENT_INTENT_SENDER` hears the pick, and a
+caller for a result gets `RESULT_CANCELED`, as a device's sheet answers. A second share while one
+is showing dismisses the first. `info` reports `surface: "shareSheet"` while it is up, and its views
+carry `sim:id/share_sheet`, `share_preview`, `share_copy`, `share_target` and `share_empty` (no app
+takes it) for `find` and `tap`.
+
+`share {policy: "handoff"}` goes back to the bare handoff: the event, `RESULT_CANCELED` at once and
+nothing drawn, as on a watch, a car, a TV and the headsets, which have no share sheet.
+`share {policy: "sheet"}` draws it again. In the desktop window (`--desktop`) the sheet is drawn in
+the window, and what a person picks there is shared through the host as a handoff is.
+
 ### The browser (`--browser`)
 
 A link the app opens in the browser (a `VIEW` of an `http(s)` URL only the browser handles, a
