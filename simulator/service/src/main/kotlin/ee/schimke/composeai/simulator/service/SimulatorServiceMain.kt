@@ -215,6 +215,7 @@ private constructor(
         sandbox = sandbox,
         robolectricDepsDir = config.robolectricDepsDir,
         hostNativesDir = config.hostNativesDir,
+        fontsDir = config.fontsDir,
         maxHeap = config.maxHeap,
         egress = config.egressProxy,
         dwfRuntime = config.dwfRuntimeApk,

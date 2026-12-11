@@ -425,6 +425,8 @@ public final class Session {
     AppFunctions.serveOnBus(app);
     // Broadcasts to and from the device's other apps, and calls into this app's providers.
     DeviceBroadcasts.attach(app, navigator, protocol);
+    // Google Fonts the host fetches on demand: the fonts provider's and a Flutter app's.
+    GoogleFontsCache.attach(protocol);
     DeviceProviders.serve(app);
     DeviceServices.serve(app);
     ComplicationSourceClient.serveOnBus(app);
