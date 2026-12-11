@@ -2433,6 +2433,13 @@ public final class Session {
     }
   }
 
+  /** The shade or the lock screen is up: drawn above the share sheet, they hear Back first. */
+  private boolean systemUiAboveShareSheet() {
+    if (phoneUi == null) return false;
+    String surface = phoneUi.surface();
+    return "notificationShade".equals(surface) || "lockScreen".equals(surface);
+  }
+
   private JSONObject key(int code, boolean longPress, int displayId, int meta)
       throws JSONException {
     if (displayId == android.view.Display.DEFAULT_DISPLAY) {
@@ -2443,8 +2450,10 @@ public final class Session {
     if (shareSheet != null
         && displayId == android.view.Display.DEFAULT_DISPLAY
         && BackRoute.isSystemBack(code, longPress)
+        && !systemUiAboveShareSheet()
         && shareSheet.back()) {
-      // The share sheet's: Back dismisses it, as the chooser's activity finishes on Back.
+      // The share sheet's: Back dismisses it, as the chooser's activity finishes on Back. The
+      // shade and the lock screen draw above it, so Back closes those first and the share waits.
       return new Protocol.Json()
           .put("keyCode", code)
           .put("via", "systemUi")

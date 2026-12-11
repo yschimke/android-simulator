@@ -11,6 +11,7 @@ import android.app.Application;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.net.Uri;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
@@ -139,6 +140,25 @@ public class ShareSheetHandoffsTest {
     assertEquals("copied words", clipboard.getPrimaryClip().getItemAt(0).getText().toString());
     JSONObject closed = events("share").get(0);
     assertEquals("copied", closed.getString("outcome"));
+  }
+
+  @Test
+  public void copyOfSeveralFilesPutsTheFirstOnTheClipboard() throws Exception {
+    ArrayList<Uri> photos = new ArrayList<>();
+    photos.add(Uri.parse("content://ee.schimke.test.photos/1"));
+    photos.add(Uri.parse("content://ee.schimke.test.photos/2"));
+    share(
+        Intent.createChooser(
+            new Intent(Intent.ACTION_SEND_MULTIPLE)
+                .setType("image/*")
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, photos),
+            null));
+    assertEquals(2, sheet.showing.fileCount());
+
+    handoffs.command("share", new JSONObject().put("answer", "copy"));
+
+    ClipboardManager clipboard = app.getSystemService(ClipboardManager.class);
+    assertEquals(photos.get(0), clipboard.getPrimaryClip().getItemAt(0).getUri());
   }
 
   @Test

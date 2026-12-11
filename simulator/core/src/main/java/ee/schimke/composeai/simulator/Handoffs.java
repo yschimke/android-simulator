@@ -398,9 +398,12 @@ final class Handoffs {
       clipboard.setPrimaryClip(ClipData.newPlainText(share.title, share.text));
       return;
     }
-    Uri stream = share.target.getParcelableExtra(Intent.EXTRA_STREAM);
-    if (stream != null) {
-      clipboard.setPrimaryClip(ClipData.newUri(app.getContentResolver(), share.title, stream));
+    // EXTRA_STREAM is one Uri for SEND and a list for SEND_MULTIPLE; a share may carry its files
+    // only as ClipData.
+    Set<Uri> uris = sharedUris(share.target);
+    if (!uris.isEmpty()) {
+      Uri first = uris.iterator().next();
+      clipboard.setPrimaryClip(ClipData.newUri(app.getContentResolver(), share.title, first));
     }
   }
 
@@ -490,6 +493,20 @@ final class Handoffs {
 
   /** The content URIs [intent] hands over, each copied out; one that cannot be read says why. */
   private JSONArray copyShared(Intent intent) {
+    Set<Uri> uris = sharedUris(intent);
+    JSONArray files = new JSONArray();
+    if (uris.isEmpty()) return files;
+    File dir =
+        new File(
+            Environment.getExternalStorageDirectory().getParentFile(),
+            "local-tmp/handoff/" + (++sequence));
+    dir.mkdirs();
+    for (Uri uri : uris) files.put(copy(uri, dir));
+    return files;
+  }
+
+  /** The content URIs [intent] hands over: its data, EXTRA_STREAM (one or a list) and its clip. */
+  private static Set<Uri> sharedUris(Intent intent) {
     Set<Uri> uris = new LinkedHashSet<>();
     Uri data = intent.getData();
     if (data != null && "content".equals(data.getScheme())) uris.add(data);
@@ -505,15 +522,7 @@ final class Handoffs {
         if (uri != null) uris.add(uri);
       }
     }
-    JSONArray files = new JSONArray();
-    if (uris.isEmpty()) return files;
-    File dir =
-        new File(
-            Environment.getExternalStorageDirectory().getParentFile(),
-            "local-tmp/handoff/" + (++sequence));
-    dir.mkdirs();
-    for (Uri uri : uris) files.put(copy(uri, dir));
-    return files;
+    return uris;
   }
 
   private JSONObject copy(Uri uri, File dir) {
