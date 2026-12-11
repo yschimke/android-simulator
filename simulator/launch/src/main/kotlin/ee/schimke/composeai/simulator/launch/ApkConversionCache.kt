@@ -367,7 +367,9 @@ public class ApkConversionCache(
     private fun stamp(converterJars: List<File>, platform: String): String {
       val digest = MessageDigest.getInstance("SHA-256")
       for (jar in converterJars.sortedBy { it.name }) {
-        digest.update(jar.name.toByteArray())
+        // The name without its version: a release renames every jar (`simulator-core-0.45.0.jar`)
+        // while the converter in it is unchanged, and the part below already covers its content.
+        digest.update(unversioned(jar.name).toByteArray())
         // Each jar's part, remembered while the jar is unchanged: the dex2jar jars are read whole.
         val part =
           FileFacts.remember(jar, "converter-jar-1") {
@@ -387,6 +389,14 @@ public class ApkConversionCache(
       digest.update(platform.toByteArray())
       return digest.digest().toHex().take(16)
     }
+
+    /**
+     * [name] without a trailing version: `simulator-core-0.45.0.jar` and `dex-tools-2.4.39.jar`
+     * read as `simulator-core.jar` and `dex-tools.jar`.
+     */
+    internal fun unversioned(name: String): String = name.replace(VERSION_SUFFIX, ".jar")
+
+    private val VERSION_SUFFIX = Regex("""-\d[0-9A-Za-z.+_-]*\.jar$""")
 
     /** Digests [jar]'s converter classes, by name; false when it holds none. */
     private fun digestConverterClasses(jar: File, digest: MessageDigest): Boolean {

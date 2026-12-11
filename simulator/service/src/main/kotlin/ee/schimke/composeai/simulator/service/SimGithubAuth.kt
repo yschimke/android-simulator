@@ -521,8 +521,12 @@ class SimGithubAuth(
     const val SESSION = "sim_session"
     private const val STATE = "sim_oauth_state"
 
-    /** A session's life: a working day. */
-    const val SESSION_SECONDS = 12L * 60 * 60
+    /**
+     * A session's life: a week, as a command-line token's ([CLI_TOKEN_SECONDS]). It is signed with
+     * the cookie secret alone, so it outlives restarts and deploys; rotating that secret ends it.
+     * Access is checked at sign-in, so an account that loses it keeps its session until then.
+     */
+    const val SESSION_SECONDS = 7L * 24 * 60 * 60
     private const val STATE_SECONDS = 600
     private val TIMEOUT = Duration.ofSeconds(15)
     private val B64 = Base64.getUrlEncoder().withoutPadding()

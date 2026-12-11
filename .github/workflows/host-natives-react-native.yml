@@ -63,8 +63,7 @@ jobs:
       # Ubuntu 24.04's Boost is React Native's 1.83; clang 18 and its libc++ as on Android.
       - name: Install the toolchain
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends clang-18 lld-18 libc++-18-dev \
+          .github/scripts/apt-install.sh --no-install-recommends clang-18 lld-18 libc++-18-dev \
             libc++abi-18-dev libunwind-18-dev libicu-dev libboost-dev ninja-build
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
           sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 100

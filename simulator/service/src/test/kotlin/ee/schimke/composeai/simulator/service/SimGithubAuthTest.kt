@@ -230,6 +230,27 @@ class SimGithubAuthTest {
   }
 
   @Test
+  fun `a session outlives a restart, and lasts a week`() {
+    var session: String? = null
+    testApplication {
+      install(auth())
+      val (callback, signed) = signIn()
+      session = signed
+      val setCookie = callback.headers.getAll(HttpHeaders.SetCookie)!!.first { "sim_session" in it }
+      assertTrue("Max-Age=${7 * 24 * 60 * 60}" in setCookie, setCookie)
+    }
+    // A new process: nothing in memory, the same cookie secret from its file.
+    testApplication {
+      install(auth())
+      assertEquals(HttpStatusCode.OK, whoami(session).status)
+      now.addAndGet(6L * 24 * 60 * 60 * 1000)
+      assertEquals(HttpStatusCode.OK, whoami(session).status)
+      now.addAndGet(2L * 24 * 60 * 60 * 1000)
+      assertEquals(HttpStatusCode.Unauthorized, whoami(session).status)
+    }
+  }
+
+  @Test
   fun `a forged, altered or expired session is nobody`() = testApplication {
     install(auth())
     val session = signIn().second!!

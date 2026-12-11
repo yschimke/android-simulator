@@ -164,7 +164,7 @@ jobs:
           JDK21: ${{ steps.jdk21.outputs.path }}
         run: |
           set -euo pipefail
-          command -v faketime >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq faketime; }
+          command -v faketime >/dev/null || .github/scripts/apt-install.sh faketime
           ./gradlew :simulator-cli:installDist :samples:sysui:assembleDebug :samples:wearsysui:assembleDebug
           cli=simulator/cli/build/install/android-simulator/bin/android-simulator
           # One shot on the real clock first, so the simulator downloads and caches android-all.
@@ -214,5 +214,5 @@ jobs:
         run: |
           # Pillow, to tell a real change from rendering noise (web_preview.same_picture); without
           # it states compare by their bytes alone.
-          python3 -c 'import PIL' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil; }
+          python3 -c 'import PIL' 2>/dev/null || .github/scripts/apt-install.sh python3-pil
           bash .github/web-preview/publish.sh build/ui-previews
