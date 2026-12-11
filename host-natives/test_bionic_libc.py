@@ -941,6 +941,14 @@ int main(int argc, char** argv) {
   char* text = errors();
   printf("global=%s dlerror=%s\n%s", global ? "yes" : "no", dlerrorKept ? "kept" : "lost", text);
   free(text);
+
+  /* A clear empties the report: the same error again is a first sighting, printed again. */
+  void (*clear)(void) = dlsym(RTLD_DEFAULT, "android_simulator_errors_clear");
+  clear();
+  shimDlopen("libnope.so", 0);
+  text = errors();
+  printf("after clear:\n%s", text);
+  free(text);
   return 0;
 }
 """
@@ -1162,9 +1170,12 @@ class BionicLibcTest(unittest.TestCase):
                 "app\tProbe\t2\tbad thing 7",
                 "simulator\taudio\t1\tOpenSL ES has no output here: slCreateEngine answered "
                 "SL_RESULT_FEATURE_UNSUPPORTED (AAudio, libaaudio.so, plays)",
+                "after clear:",
+                "simulator\tdlopen\t1\tlibnope.so: cannot open shared object file: "
+                "No such file or directory",
             ],
         )
-        self.assertEqual(run.stderr.count("android-simulator: dlopen: libnope.so"), 1)
+        self.assertEqual(run.stderr.count("android-simulator: dlopen: libnope.so"), 2)
         self.assertEqual(run.stderr.count("E/Probe: bad thing 7"), 2)
 
     def test_aaudio_streams_play_in_real_time(self) -> None:

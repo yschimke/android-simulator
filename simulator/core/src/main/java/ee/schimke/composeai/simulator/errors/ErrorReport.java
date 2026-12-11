@@ -52,12 +52,9 @@ public final class ErrorReport {
   private static final Map<Key, long[]> entries = new LinkedHashMap<>();
   private static long dropped;
   private static volatile Supplier<String> nativeSource;
-  /** Native entries already counted by a {@link #clear}, subtracted from the native counts. */
-  private static final Map<Key, Long> nativeCleared = new LinkedHashMap<>();
-  /** Native code's dropped count now, and as it was at the last {@link #clear}. */
+  private static volatile Runnable nativeClear;
+  /** Native code's dropped count, as of its last read. */
   private static long nativeDropped;
-
-  private static long nativeDroppedCleared;
 
   private ErrorReport() {}
 
@@ -98,10 +95,12 @@ public final class ErrorReport {
 
   /**
    * Where native code's entries are read: libbionicloader.so's text, one entry a line as {@code
-   * source\tarea\tcount\tmessage}, and {@code dropped\t<n>} when it had too many.
+   * source\tarea\tcount\tmessage}, and {@code dropped\t<n>} when it had too many; and how it is
+   * emptied, for {@link #clear}.
    */
-  public static void nativeSource(Supplier<String> source) {
+  public static void nativeSource(Supplier<String> source, Runnable clear) {
     nativeSource = source;
+    nativeClear = clear;
   }
 
   /** Every entry: the simulator's, the network's, then the app's; each in first-seen order. */
@@ -112,10 +111,7 @@ public final class ErrorReport {
         Key k = e.getKey();
         all.add(new Entry(k.source(), k.area(), k.message(), e.getValue()[0]));
       }
-      for (Entry e : nativeEntries()) {
-        long seen = nativeCleared.getOrDefault(new Key(e.source(), e.area(), e.message()), 0L);
-        if (e.count() > seen) all.add(new Entry(e.source(), e.area(), e.message(), e.count() - seen));
-      }
+      all.addAll(nativeEntries());
     }
     List<Entry> sorted = new ArrayList<>();
     for (String source : List.of(SIMULATOR, NETWORK, APP)) {
@@ -138,16 +134,19 @@ public final class ErrorReport {
     synchronized (entries) {
       entries.clear();
       dropped = 0;
-      nativeCleared.clear();
-      for (Entry e : nativeEntries()) {
-        nativeCleared.put(new Key(e.source(), e.area(), e.message()), e.count());
-      }
-      nativeDroppedCleared += nativeDropped;
       nativeDropped = 0;
+      Runnable clear = nativeClear;
+      if (clear != null) {
+        try {
+          clear.run();
+        } catch (RuntimeException | LinkageError e) {
+          // No native report to empty.
+        }
+      }
     }
   }
 
-  /** Native code's entries, as it counts them (since the process started). Holding the lock. */
+  /** Native code's entries, as it counts them since its last clear. Holding the lock. */
   private static List<Entry> nativeEntries() {
     List<Entry> parsed = new ArrayList<>();
     Supplier<String> source = nativeSource;
@@ -159,10 +158,11 @@ public final class ErrorReport {
       return parsed;
     }
     if (text == null) return parsed;
+    nativeDropped = 0;
     for (String line : text.split("\n")) {
       String[] fields = line.split("\t", 4);
       if (fields.length == 2 && fields[0].equals("dropped")) {
-        nativeDropped = Math.max(0, parseLong(fields[1]) - nativeDroppedCleared);
+        nativeDropped = parseLong(fields[1]);
       } else if (fields.length == 4) {
         parsed.add(new Entry(fields[0], fields[1], fields[3], parseLong(fields[2])));
       }

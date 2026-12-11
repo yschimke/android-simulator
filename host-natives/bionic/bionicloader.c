@@ -189,3 +189,24 @@ Java_ee_schimke_composeai_simulator_SoLoaderHost_nativeErrors(JNIEnv* env, jclas
   free(text);
   return result;
 }
+
+/* Starts the native report again: its entries freed, so the cap counts from none. */
+__attribute__((visibility("default"))) void android_simulator_errors_clear(void) {
+  pthread_mutex_lock(&errorsLock);
+  for (int i = 0; i < errorCount; i++) {
+    free(errors[i].source);
+    free(errors[i].area);
+    free(errors[i].message);
+  }
+  errorCount = 0;
+  dropped = 0;
+  pthread_mutex_unlock(&errorsLock);
+}
+
+/* SoLoaderHost.nativeClearErrors. */
+JNIEXPORT void JNICALL
+Java_ee_schimke_composeai_simulator_SoLoaderHost_nativeClearErrors(JNIEnv* env, jclass cls) {
+  (void)env;
+  (void)cls;
+  android_simulator_errors_clear();
+}
