@@ -579,16 +579,6 @@ static size_t jdk_lib_len;
 
 static int handler_is(const struct sigaction* a, void (*f)(int)) { return a->sa_handler == f; }
 
-static void find_jdk_lib(void) {
-  Dl_info info;
-  void* jvm = dlsym(RTLD_DEFAULT, "JNI_CreateJavaVM");
-  if (!jvm || !dladdr(jvm, &info) || !info.dli_fname) return;
-  const char* lib = strstr(info.dli_fname, "/lib/");
-  for (const char* next = lib; next; next = strstr(next + 1, "/lib/")) lib = next;
-  if (!lib || (size_t)(lib - info.dli_fname) + 5 >= sizeof jdk_lib) return;
-  jdk_lib_len = (size_t)(lib - info.dli_fname) + 5;
-  memcpy(jdk_lib, info.dli_fname, jdk_lib_len);
-}
 
 /*
  * Where a fault was, found without the loader's lock: dladdr takes it, and a fault on a thread
@@ -607,6 +597,30 @@ struct found_object {
 };
 typedef int (*find_object_fn)(void*, struct found_object*);
 static find_object_fn find_object;
+
+/*
+ * What chain() needs from the loader, looked up before chain_lock is taken: dlsym and dladdr take
+ * the loader's lock, and a library constructor (which holds it) may be waiting for chain_lock in
+ * its own sigaction call. Each caller looks up its own copy; chain() keeps the first.
+ */
+struct loader_facts {
+  char jdk_lib[PATH_MAX];
+  size_t jdk_lib_len;
+  find_object_fn find_object;
+};
+
+static void look_up_loader(struct loader_facts* facts) {
+  facts->jdk_lib_len = 0;
+  facts->find_object = (find_object_fn)dlsym(RTLD_DEFAULT, "_dl_find_object");
+  Dl_info info;
+  void* jvm = dlsym(RTLD_DEFAULT, "JNI_CreateJavaVM");
+  if (!jvm || !dladdr(jvm, &info) || !info.dli_fname) return;
+  const char* lib = strstr(info.dli_fname, "/lib/");
+  for (const char* next = lib; next; next = strstr(next + 1, "/lib/")) lib = next;
+  if (!lib || (size_t)(lib - info.dli_fname) + 5 >= sizeof facts->jdk_lib) return;
+  facts->jdk_lib_len = (size_t)(lib - info.dli_fname) + 5;
+  memcpy(facts->jdk_lib, info.dli_fname, facts->jdk_lib_len);
+}
 
 static int jvm_code(const void* pc) {
   const char* name;
@@ -664,21 +678,27 @@ static void fault_trampoline(int s, siginfo_t* info, void* uc) {
  */
 static pthread_mutex_t chain_lock = PTHREAD_MUTEX_INITIALIZER;
 
-/* Puts the trampoline in front of the JVM's handler for s; 1 if s is (now) chained. Under chain_lock. */
-static int chain(int s) {
+/*
+ * Puts the trampoline in front of the JVM's handler for s; 1 if s is (now) chained. Under
+ * chain_lock, and so takes nothing from the loader itself: facts were looked up before it.
+ */
+static int chain(int s, const struct loader_facts* facts) {
   if (chained[s]) return 1;
   struct sigaction current;
   if (host_sigaction(s, NULL, &current) != 0) return 0;
   if (handler_is(&current, SIG_DFL) || handler_is(&current, SIG_IGN)) return 0;
-  if (!jdk_lib_len) find_jdk_lib();
-  if (!find_object) find_object = (find_object_fn)dlsym(RTLD_DEFAULT, "_dl_find_object");
+  if (!jdk_lib_len && facts->jdk_lib_len) {
+    memcpy(jdk_lib, facts->jdk_lib, facts->jdk_lib_len);
+    jdk_lib_len = facts->jdk_lib_len;
+  }
+  if (!find_object) find_object = facts->find_object;
   jvm_action[s] = current;
   set_app_action(s, &current);
   struct sigaction trampoline = current;
   trampoline.sa_sigaction = fault_trampoline;
   trampoline.sa_flags = (current.sa_flags | SA_SIGINFO | SA_ONSTACK) & ~SA_RESETHAND;
   if (host_sigaction(s, &trampoline, NULL) != 0) return 0;
-  chained[s] = 1;
+  __atomic_store_n(&chained[s], 1, __ATOMIC_RELEASE);
   return 1;
 }
 
@@ -699,13 +719,17 @@ int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_si
    * interrupted thread forever.
    */
   resolve_signal_hosts();
+  static struct loader_facts none;
+  struct loader_facts facts;
+  int lookup = fault && !__atomic_load_n(&chained[s], __ATOMIC_ACQUIRE);
+  if (lookup) look_up_loader(&facts);
   sigset_t all, saved;
   if (fault) {
     memset(&all, 0xff, sizeof all);
     host_sigmask(SIG_SETMASK, &all, &saved);
     pthread_mutex_lock(&chain_lock);
   }
-  if (fault && chain(s)) {
+  if (fault && chain(s, lookup ? &facts : &none)) {
     out = *app_action(s);
     if (act) set_app_action(s, &in);
   } else {

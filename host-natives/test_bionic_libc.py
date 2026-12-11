@@ -294,6 +294,71 @@ int main(int argc, char** argv) {
 }
 """
 
+# A library constructor (holding the loader's lock) asking for a fault signal's action while
+# another thread is installing the chain: the installer must not hold chain_lock while it asks the
+# loader anything, or each waits on the other forever.
+REGISTERING_CONSTRUCTOR = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <unistd.h>
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+__attribute__((constructor)) static void register_while_loading(void) {
+  int (**shim)(int, const struct bionic_sigaction*, struct bionic_sigaction*) =
+      dlsym(RTLD_DEFAULT, "shim_sigaction");
+  write(atoi(getenv("STARTED_FD")), "x", 1);
+  usleep(300 * 1000);
+  struct bionic_sigaction old;
+  (*shim)(SIGBUS, NULL, &old);
+}
+"""
+
+SIGNAL_CHAIN_CONSTRUCTOR = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+int (*shim_sigaction)(int, const struct bionic_sigaction*, struct bionic_sigaction*);
+static void runtime(int s, siginfo_t* i, void* uc) {}
+static void app(int s, siginfo_t* i, void* uc) {}
+static void* load(void* path) { return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
+
+int main(int argc, char** argv) {
+  struct sigaction a;
+  memset(&a, 0, sizeof a);
+  a.sa_sigaction = runtime;
+  a.sa_flags = SA_SIGINFO;
+  sigaction(SIGBUS, &a, NULL);
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+  if (!libc) { printf("dlopen: %s\n", dlerror()); return 2; }
+  shim_sigaction = dlsym(libc, "sigaction");
+  /* A first, unchained call, so the shim's own host functions are already resolved. */
+  struct bionic_sigaction old;
+  shim_sigaction(SIGUSR2, NULL, &old);
+  int started[2];
+  pipe(started);
+  char fd[16];
+  snprintf(fd, sizeof fd, "%d", started[1]);
+  setenv("STARTED_FD", fd, 1);
+  pthread_t loader;
+  pthread_create(&loader, NULL, load, argv[2]);
+  char c;
+  read(started[0], &c, 1);
+  struct bionic_sigaction mine = {4 /* SA_SIGINFO */, (void*)app, 0, 0};
+  shim_sigaction(SIGBUS, &mine, NULL);
+  pthread_join(loader, NULL);
+  printf("registered\n");
+  return 0;
+}
+"""
+
 # A signal handler that itself asks for a chained action (as sigaction may be called from one),
 # interrupting a thread that is asking too: it must not wait on a lock its own thread holds.
 SIGNAL_CHAIN_REENTRY = r"""
@@ -523,6 +588,31 @@ class BionicLibcTest(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("runtime=1 app=1 prompt=yes", run.stdout)
+
+    def test_a_constructor_registering_during_chain_installation_does_not_deadlock(self) -> None:
+        (self.out / "ctor.c").write_text(REGISTERING_CONSTRUCTOR)
+        ctor = self.out / "libctor.so"
+        subprocess.run(
+            ["clang", "-shared", "-fPIC", "-o", str(ctor), str(self.out / "ctor.c"), "-ldl"],
+            check=True,
+        )
+        src = self.out / "ctorchain.c"
+        src.write_text(SIGNAL_CHAIN_CONSTRUCTOR)
+        exe = self.out / "ctorchain"
+        subprocess.run(
+            ["clang", "-O0", "-rdynamic", "-o", str(exe), str(src), "-ldl", "-lpthread"], check=True
+        )
+        try:
+            run = subprocess.run(
+                [str(exe), str(self.out / "lib" / "libc.so"), str(ctor)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except subprocess.TimeoutExpired:
+            self.fail("deadlocked: chain installation and a loading constructor")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("registered", run.stdout)
 
     def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:
         src = self.out / "reentry.c"
