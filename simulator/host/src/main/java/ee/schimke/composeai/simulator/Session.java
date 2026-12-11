@@ -266,7 +266,6 @@ public final class Session {
     this.display = new DeviceDisplay(app, navigator);
     this.device = new Device(app, navigator, display);
     this.logcat = new Logcat(protocol);
-    AppErrors.install();
     this.findings =
         FindingWatch.create(
             app,

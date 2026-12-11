@@ -2,7 +2,6 @@ package ee.schimke.composeai.simulator;
 
 import android.util.Log;
 import ee.schimke.composeai.simulator.errors.ErrorReport;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +26,7 @@ final class AppErrors {
   private static final java.util.concurrent.atomic.AtomicBoolean printed =
       new java.util.concurrent.atomic.AtomicBoolean();
 
-  /** ShadowLog entries before this were counted before the last clear. */
+  /** ShadowLog entries before this are already in the report. */
   private static int logCursor;
 
   private AppErrors() {}
@@ -91,58 +90,44 @@ final class AppErrors {
         .object();
   }
 
-  /** ErrorReport's entries, with the app's error logs since the last clear among the app's. */
+  /** ErrorReport's entries, with the app's error logs collected up to now. */
   static List<ErrorReport.Entry> entries() {
-    List<ErrorReport.Entry> reported = ErrorReport.entries();
-    Map<List<String>, long[]> logged = new LinkedHashMap<>();
+    collect();
+    return ErrorReport.entries();
+  }
+
+  /**
+   * Adds the app's error and assert logs since the last call to the report, which keeps them: a
+   * logcat clear, or a log cut short, loses nothing already collected.
+   */
+  static synchronized void collect() {
     List<ShadowLog.LogItem> logs;
     try {
       logs = ShadowLog.getLogs();
     } catch (RuntimeException e) {
-      logs = List.of();
+      return;
     }
-    int from;
-    synchronized (AppErrors.class) {
-      // A logcat clear empties ShadowLog: what it has now is all since.
-      if (logs.size() < logCursor) logCursor = 0;
-      from = logCursor;
-    }
-    for (int i = from; i < logs.size(); i++) {
+    // Shorter than last time: cleared by something else (the app's own test helpers). All new.
+    if (logs.size() < logCursor) logCursor = 0;
+    for (int i = logCursor; i < logs.size(); i++) {
       ShadowLog.LogItem item = logs.get(i);
       if (item.type < Log.ERROR) continue;
       String message =
-          (String.valueOf(item.msg) + (item.throwable == null ? "" : ": " + item.throwable))
-              .strip();
-      logged.computeIfAbsent(List.of(String.valueOf(item.tag), message), k -> new long[1])[0]++;
+          String.valueOf(item.msg) + (item.throwable == null ? "" : ": " + item.throwable);
+      ErrorReport.app(String.valueOf(item.tag), message);
     }
-    List<ErrorReport.Entry> all = new ArrayList<>();
-    for (ErrorReport.Entry e : reported) {
-      long[] more =
-          e.source().equals(ErrorReport.APP) ? logged.remove(List.of(e.area(), e.message())) : null;
-      all.add(
-          more == null
-              ? e
-              : new ErrorReport.Entry(e.source(), e.area(), e.message(), e.count() + more[0]));
-    }
-    for (Map.Entry<List<String>, long[]> e : logged.entrySet()) {
-      all.add(
-          new ErrorReport.Entry(
-              ErrorReport.APP, e.getKey().get(0), e.getKey().get(1), e.getValue()[0]));
-    }
-    return all;
+    logCursor = logs.size();
   }
 
-  static void clear() {
+  /** Before {@code logcat -c} empties ShadowLog: collect what it holds, and start again at 0. */
+  static synchronized void beforeLogCleared() {
+    collect();
+    logCursor = 0;
+  }
+
+  static synchronized void clear() {
+    collect();
     ErrorReport.clear();
-    int size;
-    try {
-      size = ShadowLog.getLogs().size();
-    } catch (RuntimeException e) {
-      size = 0;
-    }
-    synchronized (AppErrors.class) {
-      logCursor = size;
-    }
   }
 
   /** The end-of-run summary on stderr; nothing when the run had no errors. */

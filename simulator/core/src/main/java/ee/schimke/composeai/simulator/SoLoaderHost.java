@@ -212,6 +212,9 @@ public final class SoLoaderHost {
   /** Native code's error report (libbionicloader.so's android_simulator_errors), for ErrorReport. */
   private static native String nativeErrors();
 
+  /** Empties native code's error report (android_simulator_errors_clear). */
+  private static native void nativeClearErrors();
+
   /**
    * Loads {@link #BIONIC_DIR}'s libraries now, if it is set: before the app starts, so that an app
    * which calls {@code System.loadLibrary} itself, not through SoLoader, finds them loaded. Once.
@@ -231,7 +234,8 @@ public final class SoLoaderHost {
     if (libs == null) return;
     java.util.Arrays.sort(libs);
     System.load(new File(dir, "libbionicloader.so").getAbsolutePath());
-    ee.schimke.composeai.simulator.errors.ErrorReport.nativeSource(SoLoaderHost::nativeErrors);
+    ee.schimke.composeai.simulator.errors.ErrorReport.nativeSource(
+        SoLoaderHost::nativeErrors, SoLoaderHost::nativeClearErrors);
     Set<String> visited = new HashSet<>();
     for (File lib : libs) bindInOrder(lib, visited);
   }

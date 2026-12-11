@@ -691,6 +691,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       // Its services in its other processes, and other apps', from its onCreate on.
       DeviceServices.install(app);
       Logcat.install();
+      // The run's error report: an app that fails in its onCreate or a provider is reported too.
+      AppErrors.install();
       // The device's /sdcard, shared with its other apps (--app), before anything opens a file.
       DevicePeers.shareStorage();
       // The storage service (mount): its volumes, before the app's first StorageManager.

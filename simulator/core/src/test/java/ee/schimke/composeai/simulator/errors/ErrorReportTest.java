@@ -16,20 +16,22 @@ public class ErrorReportTest {
   private final ByteArrayOutputStream stderr = new ByteArrayOutputStream();
   private PrintStream realStderr;
   private String nativeText;
+  private int nativeClears;
 
   @Before
   public void setUp() {
     realStderr = System.err;
     System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
     nativeText = null;
-    ErrorReport.nativeSource(() -> nativeText);
+    nativeClears = 0;
+    ErrorReport.nativeSource(() -> nativeText, () -> nativeClears++);
     ErrorReport.clear();
   }
 
   @After
   public void tearDown() {
     System.setErr(realStderr);
-    ErrorReport.nativeSource(null);
+    ErrorReport.nativeSource(null, null);
     ErrorReport.clear();
   }
 
@@ -56,10 +58,11 @@ public class ErrorReportTest {
   }
 
   @Test
-  public void nativeCodesEntriesJoinTheReportAndAClearCountsThemFromThen() {
+  public void nativeCodesEntriesJoinTheReportAndAClearEmptiesNativeCodesToo() {
     nativeText =
         "simulator\taudio\t1\tOpenSL ES has no output here\n"
-            + "app\tUnity\t3\t[GDPR] isgdpr failed: Failed to receive data\n";
+            + "app\tUnity\t3\t[GDPR] isgdpr failed: Failed to receive data\n"
+            + "dropped\t4\n";
     ErrorReport.simulator("AudioManager", "getProperty(x) has no value here");
 
     assertEquals(
@@ -68,18 +71,18 @@ public class ErrorReportTest {
             new ErrorReport.Entry("simulator", "audio", "OpenSL ES has no output here", 1),
             new ErrorReport.Entry("app", "Unity", "[GDPR] isgdpr failed: Failed to receive data", 3)),
         ErrorReport.entries());
+    assertEquals(4, ErrorReport.dropped());
 
+    int before = nativeClears;
     ErrorReport.clear();
-    assertEquals(List.of(), ErrorReport.entries());
-    nativeText =
-        "simulator\taudio\t1\tOpenSL ES has no output here\n"
-            + "app\tUnity\t5\t[GDPR] isgdpr failed: Failed to receive data\n"
-            + "dropped\t4\n";
+    // Native code's recorder is emptied, its cap with it, not just counted from here.
+    assertEquals(before + 1, nativeClears);
+    nativeText = "app\tUnity\t2\t[GDPR] isgdpr failed: Failed to receive data\n";
     assertEquals(
         List.of(
             new ErrorReport.Entry("app", "Unity", "[GDPR] isgdpr failed: Failed to receive data", 2)),
         ErrorReport.entries());
-    assertEquals(4, ErrorReport.dropped());
+    assertEquals(0, ErrorReport.dropped());
   }
 
   @Test
