@@ -99,9 +99,17 @@ class WebPreviewShots {
         Triple("cardemo", "Road Trip", SimulatorDevice.CAR),
         Triple("glassesdemo", "Glance", SimulatorDevice.GLIMMER),
       )
+    // Each on its own framework, so the index's framework chips have something to choose between.
+    val marks =
+      mapOf(
+        "tvdemo" to listOf("META-INF/androidx.compose.runtime_runtime.version"),
+        "cardemo" to listOf("lib/x86_64/libflutter.so"),
+        "glassesdemo" to listOf("assets/index.android.bundle"),
+      )
     for ((id, label, device) in others) {
-      registry.installApk(id, SimulatorDevice.PHONE, SimulatorFixtures.phoneApk("com.example.$id"))
-      registry.installApk(id, device, SimulatorFixtures.phoneApk("com.example.$id"))
+      val apk = SimulatorFixtures.apk("com.example.$id", watch = false, extra = marks.getValue(id))
+      registry.installApk(id, SimulatorDevice.PHONE, apk)
+      registry.installApk(id, device, apk)
       registry.putConfig(id, SimulatorAppConfig(label = label))
       startupShots.store(id, null, frame(SimulatorDevice.PHONE, splash(SimulatorDevice.PHONE)))
     }
@@ -207,6 +215,14 @@ class WebPreviewShots {
     page.navigate("$base/")
     await("text=Demo")
     shot("index", "Index: the apps an operator can start, other devices badged in the corner")
+    page.click("#sim-filters .chip[data-value=\"flutter\"]")
+    await("#sim-filters .count:has-text(\"1 app\")")
+    shot("index-filtered", "Index: the Flutter chip chosen, only that framework's apps left")
+    page.fill("#sim-filters input[name=\"q\"]", "nothing like this")
+    await("#sim-filter-none:visible")
+    shot("index-filter-none", "Index: filters that match no app, and the message that says so")
+    page.navigate("$base/")
+    await("text=Demo")
     page.setViewportSize(560, 820)
     shot("index-narrow", "Index: a narrow window, the apps' row wrapping rather than scrolling")
     page.setViewportSize(1100, 820)

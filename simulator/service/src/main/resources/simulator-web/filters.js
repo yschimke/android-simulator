@@ -17,9 +17,13 @@
   input.value = params.get('q') || '';
   groups.forEach((g) => {
     const key = g.dataset.filter;
-    const values = (params.get(key) || '').split(',').filter(Boolean);
+    const chips = Array.from(g.querySelectorAll('button.chip'));
+    // Only values with a chip on this page: one from an old or edited link that has none could
+    // never be cleared, and would hide every app.
+    const offered = new Set(chips.map((b) => b.dataset.value));
+    const values = (params.get(key) || '').split(',').filter((v) => offered.has(v));
     chosen[key] = new Set(values);
-    g.querySelectorAll('button.chip').forEach((b) => {
+    chips.forEach((b) => {
       b.setAttribute('aria-pressed', chosen[key].has(b.dataset.value) ? 'true' : 'false');
     });
   });
