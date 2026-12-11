@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.43.0](https://github.com/yschimke/android-simulator/compare/v0.42.0...v0.43.0) (2026-12-11)
+
+
+### Features
+
+* **bionic:** give native mixers an AAudio output that keeps time ([#506](https://github.com/yschimke/android-simulator/issues/506)) ([bac60e7](https://github.com/yschimke/android-simulator/commit/bac60e7336fcbfd8ac9802de46d5ac5e1657c903))
+* **controls:** control panels in the MCP App, featured and in-use panels shown by default ([#507](https://github.com/yschimke/android-simulator/issues/507)) ([c8590fd](https://github.com/yschimke/android-simulator/commit/c8590fd5cb357a84d0f71aa803094bd9ae1017aa))
+* **service:** quick filters on the app index ([#513](https://github.com/yschimke/android-simulator/issues/513)) ([d9e3f18](https://github.com/yschimke/android-simulator/commit/d9e3f18c93097a452001d5b39e963a423b281cb3))
+* **simulator:** --user-ca installs the device's user CAs at launch ([#499](https://github.com/yschimke/android-simulator/issues/499)) ([0fd4e7e](https://github.com/yschimke/android-simulator/commit/0fd4e7e282c6a9e6e0949acee6925e4438661ba2))
+* **simulator:** enforce the network security config's trust anchors and pins ([#496](https://github.com/yschimke/android-simulator/issues/496)) ([df0c608](https://github.com/yschimke/android-simulator/commit/df0c6080cd159a6d3272e2402335a9ed63dec18a))
+* **simulator:** Google Fonts from a cache filled on demand ([#512](https://github.com/yschimke/android-simulator/issues/512)) ([eaf479e](https://github.com/yschimke/android-simulator/commit/eaf479ed71c5f7c77554e0493c5b43efa2561583))
+* **simulator:** report the run's errors in one list ([#508](https://github.com/yschimke/android-simulator/issues/508)) ([44eefd1](https://github.com/yschimke/android-simulator/commit/44eefd1d43d96a36f471795e7a4c49eec1c02520))
+* **simulator:** run Flutter debug APKs in a simulator service ([#511](https://github.com/yschimke/android-simulator/issues/511)) ([f0504d7](https://github.com/yschimke/android-simulator/commit/f0504d77e0cba8e1fae9f78a1f5a7c86c0173c7c))
+
+
+### Bug Fixes
+
+* **bionic:** don't run an APK library's destructors at the JVM's exit ([#505](https://github.com/yschimke/android-simulator/issues/505)) ([509078b](https://github.com/yschimke/android-simulator/commit/509078b19795320c3a632c5f802b2da1248b8f3a))
+* **bionic:** keep the JVM's fault handler ahead of an app's ([#504](https://github.com/yschimke/android-simulator/issues/504)) ([a48f6f7](https://github.com/yschimke/android-simulator/commit/a48f6f73c165ea78a570b12cd66d6fe5825ccefa))
+* **bionic:** run a Unity store game (Alto's Odyssey) in the simulator ([#500](https://github.com/yschimke/android-simulator/issues/500)) ([adf7a2e](https://github.com/yschimke/android-simulator/commit/adf7a2e23a567846d316857eb7484d779887cd4c))
+* **simulator:** let an app's SSLServerSocket accept under the network gate ([#502](https://github.com/yschimke/android-simulator/issues/502)) ([1262a16](https://github.com/yschimke/android-simulator/commit/1262a1667daddfa8a946e7ccfe5972319c745418))
+* **simulator:** list the errors command for MCP and harden apk triage ([#510](https://github.com/yschimke/android-simulator/issues/510)) ([991794b](https://github.com/yschimke/android-simulator/commit/991794b5fdcdf171606b14b087898f494351f9c5))
+
 ## [0.42.0](https://github.com/yschimke/android-simulator/compare/v0.41.0...v0.42.0) (2026-12-10)
 
 
