@@ -402,14 +402,24 @@ public final class Navigator {
     if (entry.discarded != null) return;
     Bundle state = new Bundle();
     boolean wasStopped = entry.stopped;
+    Activity old = entry.activity();
+    boolean changing = false;
+    if (keepNonConfiguration) {
+      // Before onPause and onStop, as ActivityThread marks a relaunch: what listens for the stop
+      // (the share sheet, a lifecycle observer) sees isChangingConfigurations() and stays.
+      try {
+        ReflectionHelpers.setField(Activity.class, old, "mChangingConfigurations", true);
+        changing = true;
+      } catch (RuntimeException e) {
+        changing = false;
+      }
+    }
     if (!wasStopped) entry.controller.pause();
     entry.controller.saveInstanceState(state);
     if (!wasStopped) entry.controller.stop();
-    Activity old = entry.activity();
     Object retained = null;
-    if (keepNonConfiguration) {
+    if (changing) {
       try {
-        ReflectionHelpers.setField(Activity.class, old, "mChangingConfigurations", true);
         retained = ReflectionHelpers.callInstanceMethod(old, "retainNonConfigurationInstances");
       } catch (RuntimeException e) {
         retained = null;
