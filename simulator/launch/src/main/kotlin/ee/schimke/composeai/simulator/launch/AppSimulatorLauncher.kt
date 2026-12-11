@@ -934,7 +934,7 @@ public object AppSimulatorLauncher {
         java.util.concurrent.atomic.AtomicReference(
           pooledIndex?.let { i ->
             val (device, apk) = bundle[i]
-            val natives = hostNatives(host, apk, launch.sdkOf(device))
+            val natives = hostNatives(host, apk, launch.sdkOf(device), launch.properties)
             if (natives.dirs.all { dir -> nativeRoots(host).any { dir.startsWith(it) } }) {
               pool!!.take(poolKey(launch, device), host.sandbox)
             } else null
@@ -1053,7 +1053,7 @@ public object AppSimulatorLauncher {
             (if (host.sandbox == null) emptyMap()
             else mapOf(PROPERTY_PID to "${jailPids.getAndIncrement()}"))
         val classes = conversion(i).classesJar
-        val natives = hostNatives(host, apk, launchNow.sdkOf(device))
+        val natives = hostNatives(host, apk, launchNow.sdkOf(device), launchNow.properties)
         // Only the first start of the pooled app: a restart is a JVM of its own.
         if (i == pooledIndex) {
           pooledJvm.getAndSet(null)?.let { jvm ->
@@ -1456,10 +1456,20 @@ public object AppSimulatorLauncher {
    */
   /**
    * [libraryNatives], with the font cache's property when [AppSimulatorHost.fonts] is set. The
-   * cache itself is bound into a jail beside them ([fontReads]), never put on the library path.
+   * cache itself is bound into a jail beside them ([fontReads]), never put on the library path. A
+   * launch whose [properties] name its own `java.library.path` gets none of them, as the CLI's
+   * `-Djava.library.path` does: neither host builds nor the bionic route, whose libraries
+   * `SoLoaderHost` would otherwise load ahead of the ones that path names.
    */
-  private fun hostNatives(host: AppSimulatorHost, apk: File, sdk: Int): HostNatives.Resolution {
-    val natives = libraryNatives(host, apk, sdk)
+  internal fun hostNatives(
+    host: AppSimulatorHost,
+    apk: File,
+    sdk: Int,
+    properties: Map<String, String>,
+  ): HostNatives.Resolution {
+    val natives =
+      if (OWN_LIBRARY_PATH in properties) HostNatives.Resolution.NONE
+      else libraryNatives(host, apk, sdk)
     val fonts = host.fonts ?: return natives
     return HostNatives.Resolution(
       natives.dirs,
@@ -1467,6 +1477,9 @@ public object AppSimulatorLauncher {
       natives.served,
     )
   }
+
+  /** A launch property that sets the simulator's library path itself. */
+  private const val OWN_LIBRARY_PATH = "java.library.path"
 
   /** The font cache a jail reads, made now so there is something to bind. */
   internal fun fontReads(host: AppSimulatorHost): List<File> =

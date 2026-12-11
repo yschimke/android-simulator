@@ -206,6 +206,36 @@ class BionicLibrariesTest {
   }
 
   @Test
+  fun aLaunchWithItsOwnLibraryPathTakesNoRoute() {
+    val root = Files.createTempDirectory("bionic").toFile()
+    val home = File(root, "android-simulator")
+    File(home, BionicLibraries.SIDECAR).apply {
+      mkdirs()
+      File(this, "libc.so").writeBytes(library())
+      File(this, "libbionicloader.so").writeBytes(byteArrayOf(1))
+    }
+    val apk =
+      File(root, "rn.apk").also { file ->
+        ZipOutputStream(file.outputStream()).use { zip ->
+          zip.putNextEntry(ZipEntry("lib/x86_64/libreactnative.so"))
+          zip.write(library())
+        }
+      }
+    val host = AppSimulatorHost(home = home, cacheDir = File(root, "cache/simulator"))
+
+    val natives =
+      AppSimulatorLauncher.hostNatives(
+        host,
+        apk,
+        AppSimulatorLaunch.DEFAULT_SDK,
+        mapOf("java.library.path" to "/opt/natives"),
+      )
+
+    assertEquals(HostNatives.Resolution.NONE, natives)
+    assertFalse(File(root, "cache/host-natives/bionic").exists())
+  }
+
+  @Test
   fun librariesAHostBuildStandsInForAreLeftOut() {
     val root = Files.createTempDirectory("bionic").toFile()
     val standIns = File(root, "stand-ins").apply { mkdirs() }
