@@ -218,6 +218,7 @@ public final class SimulatorControls {
         .put("title", panel.title())
         .put("order", panel.order())
         .put("active", panel.isActive())
+        .put("featured", panel.isFeatured())
         .put("document", entry.document != null)
         .put("controls", controls)
         .put("values", values == null ? new JSONObject() : values);

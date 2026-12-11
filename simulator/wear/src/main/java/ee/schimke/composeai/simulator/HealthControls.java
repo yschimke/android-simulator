@@ -34,6 +34,11 @@ final class HealthControls implements ControlPanel {
   }
 
   @Override
+  public boolean isFeatured() {
+    return PANEL.featured;
+  }
+
+  @Override
   public List<ControlSpec> controls() {
     return PANEL.controls;
   }

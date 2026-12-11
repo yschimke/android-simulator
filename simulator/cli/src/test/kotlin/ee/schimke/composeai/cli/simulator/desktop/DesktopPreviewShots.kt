@@ -87,12 +87,20 @@ class DesktopPreviewShots {
     shot("desktop-logcat", "Desktop: the logcat window, every level", dialog)
     logcat.close()
 
+    // Location is featured, so it shows before the app asks for a fix; a service's panel the app
+    // is not using waits behind "Show 1 more panel".
     val controls = ControlsWindow(phone.frame, set = { _, _, _ -> })
     controls.update(locationPanel())
+    controls.update(unusedServicePanel())
+    controls.toggle()
     val controlsDialog = awaitWindow { it is JDialog && it.title == "Controls" && it.isShowing }
     Thread.sleep(2_000) // the panel's document, written off the EDT
     awaitPainted { (controlsDialog as JDialog).contentPane.componentCount > 0 }
-    shot("desktop-controls", "Desktop: the controls window, a location panel", controlsDialog)
+    shot(
+      "desktop-controls",
+      "Desktop: the controls window, a featured location panel and one more",
+      controlsDialog,
+    )
     controls.close()
 
     // The 3D view, where Filament can start here (EGL and filament-jni); skipped, with a note,
@@ -388,7 +396,7 @@ class DesktopPreviewShots {
   private fun locationPanel(): JsonObject =
     kotlinx.serialization.json.Json.parseToJsonElement(
         """
-        {"id":"location","title":"Location","order":0,"active":true,
+        {"id":"location","title":"Location","order":0,"active":false,"featured":true,
          "controls":[
           {"key":"lat","label":"Latitude","type":"number","min":-90,"max":90,"step":0.0001},
           {"key":"lng","label":"Longitude","type":"number","min":-180,"max":180,"step":0.0001},
@@ -396,6 +404,16 @@ class DesktopPreviewShots {
           {"key":"provider","label":"Provider","type":"choice","options":["gps","network"]}
          ],
          "values":{"lat":51.5072,"lng":-0.1276,"mock":true,"provider":"gps"}}
+        """,
+      )
+      .let { it as JsonObject }
+
+  private fun unusedServicePanel(): JsonObject =
+    kotlinx.serialization.json.Json.parseToJsonElement(
+        """
+        {"id":"gms-pay","title":"Google Pay","order":60,"active":false,
+         "controls":[{"key":"ready","label":"Ready to pay","type":"toggle"}],
+         "values":{"ready":true}}
         """,
       )
       .let { it as JsonObject }

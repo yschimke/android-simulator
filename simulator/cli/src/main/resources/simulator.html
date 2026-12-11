@@ -360,7 +360,7 @@
     <div class="drawer-bar">
       <label class="controls-idle" id="controls-idle" hidden>
         <input type="checkbox" id="controls-show-idle">
-        <span id="controls-idle-label">Show panels the app is not using</span>
+        <span id="controls-idle-label">Show more panels</span>
       </label>
       <span class="status" id="controls-status"></span>
     </div>
@@ -912,7 +912,9 @@
   function appendEvents(events) {
     if (!Array.isArray(events) || !events.length) return;
     for (const evt of events) {
-      if (evt && typeof evt === 'object' && evt.event === 'controls' && evt.panel) onControlsEvent(evt.panel);
+      if (evt && typeof evt === 'object' && evt.event === 'controls' && evt.panel && controlsEventIsOurs(evt)) {
+        onControlsEvent(evt.panel);
+      }
       const text = typeof evt === 'string' ? evt : JSON.stringify(evt);
       state.events.push(text);
     }
@@ -1682,10 +1684,12 @@
 
   // ---------------------------------------------------------------------------------------------
   // Control panels (`controls`): the simulator's and its plugins' user-facing values, such as the
-  // device's location or Health Services' steps. Hidden until the ⋯ menu opens the drawer; while
-  // open, the panels are listed again every CONTROLS_POLL_MS (and from any `controls` event a
-  // reply carries), and an edit is sent as `controls set`. Each control is a plain HTML input, not
-  // the panel's Remote Compose document: the App carries no player.
+  // device's location or Health Services' steps. Hidden until the ⋯ menu opens the drawer. It
+  // lists the featured panels (generally useful, such as Location) and those the app is using; the
+  // rest wait behind "Show N more panels". While open, the panels are listed again every
+  // CONTROLS_POLL_MS (and from any `controls` event a reply carries), and an edit is sent as
+  // `controls set`. Each control is a plain HTML input, not the panel's Remote Compose document:
+  // the App carries no player.
   // ---------------------------------------------------------------------------------------------
 
   const CONTROLS_POLL_MS = 1500;
@@ -1869,7 +1873,19 @@
     return { card, badge, inputs };
   }
 
-  /** A panel as the simulator describes it: `{id, title, order, active, controls, values}`. */
+  /**
+   * Whether a drained `controls` event is the selected device's: a paired session's replies carry
+   * every device's events, each naming its `device`, and the drawer shows one device's panels.
+   */
+  function controlsEventIsOurs(evt) {
+    if (typeof evt.device !== 'string' || !isPaired()) return true;
+    return evt.device === state.device;
+  }
+
+  /**
+   * A panel as the simulator describes it: `{id, title, order, active, featured, controls,
+   * values}`.
+   */
   function onControlsEvent(p) {
     if (!p || typeof p.id !== 'string') return;
     const key = controlsKey();
@@ -1892,16 +1908,17 @@
     renderControls();
   }
 
-  /** Places the panels in order: those the app uses, then (if asked for) the rest. */
+  /** Shown without asking: featured (generally useful, such as Location) or in use by the app. */
+  const panelShown = e => Boolean(e.described.featured || e.described.active);
+
+  /** Places the panels in order: featured and in-use ones, then (if asked for) the rest. */
   function renderControls() {
     const all = Array.from(controls.panels.values()).sort((a, b) =>
       (a.described.order || 0) - (b.described.order || 0) || String(a.described.id).localeCompare(String(b.described.id)));
-    const idle = all.filter(e => !e.described.active).length;
+    const idle = all.filter(e => !panelShown(e)).length;
     controlsIdle.hidden = idle === 0;
-    controlsIdleLabel.textContent = idle === 1
-      ? 'Show 1 panel the app is not using'
-      : `Show ${idle} panels the app is not using`;
-    const shown = all.filter(e => e.described.active || controls.showIdle);
+    controlsIdleLabel.textContent = idle === 1 ? 'Show 1 more panel' : `Show ${idle} more panels`;
+    const shown = all.filter(e => panelShown(e) || controls.showIdle);
     const wanted = shown.map(e => e.card);
     // Leaves the cards (and so a focused field) in place when nothing moved.
     const current = Array.from(controlsView.children).filter(n => n.classList.contains('cp'));

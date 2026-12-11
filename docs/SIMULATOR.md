@@ -6308,9 +6308,13 @@ A plugin can also give people controls for the state it simulates: a fitness SDK
 sensor's reading, a fake server's mode. Implement `ControlPanel` and register it from
 `onSessionStart`; sim.coo.ee shows it under the device, the desktop simulator in its Controls
 window (View › Controls), and the MCP App in a Controls drawer that stays hidden until its ⋯ menu
-opens it (there each control is a plain HTML input, not the panel's document). On sim.coo.ee the panels the app is using, and those it has used this
-session, are on the page; an **Add a control panel** menu lists the rest, and a panel added from it
-stays (for that app, in that browser) until its × takes it off. Each panel is a Remote Compose document, written by default from the
+opens it (there each control is a plain HTML input, not the panel's document). Every host shows
+the **featured** panels (generally useful whatever the app does: `location`, and on a watch `whs`)
+and those the app is using; the rest wait behind a menu. On sim.coo.ee the featured panels, those
+the app is using and those it has used this session are on the page; an **Add a control panel**
+menu lists the rest, and a panel added from it stays (for that app, in that browser) until its ×
+takes it off (a featured panel taken off stays off until it is added again). The desktop's Controls
+window and the MCP App's drawer put the rest behind **Show N more panels**. Each panel is a Remote Compose document, written by default from the
 panel's controls, so a plugin writes no UI:
 
 ```java
@@ -6344,6 +6348,10 @@ public void onSessionStart(PluginSessionContext context) {
   order, controls) and it reads values from `describe()` (plus `derived()` for status lines and
   renamed fields), sends edits as one `command(fields)` and an action as `command({"action":
   key})`.
+- **Featured.** `isFeatured()` (or `ControlPanelSpec`'s `featured` argument) marks a panel that is
+  worth offering before the app uses it, such as the device's location; the `controls` listing and
+  event carry it as `featured`. Leave it `false` for a panel about one service: hosts show those
+  once the app uses them.
 - **Activity.** The simulator polls `isActive()` and `values()` every main-loop cycle, at most
   every 250 ms, and sends `{"event":"controls","panel":{…}}` when either changes. sim.coo.ee opens a
   panel by itself when it becomes active (the app registered a callback, asked for updates) and

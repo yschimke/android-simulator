@@ -59,6 +59,11 @@ public abstract class CommandControlPanel implements ControlPanel {
   }
 
   @Override
+  public final boolean isFeatured() {
+    return spec.featured;
+  }
+
+  @Override
   public final List<ControlSpec> controls() {
     return spec.controls;
   }
