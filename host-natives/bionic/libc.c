@@ -36,8 +36,10 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/ucontext.h>
 #include <linux/futex.h>
 #include <limits.h>
+#include <link.h>
 #include <time.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -514,6 +516,259 @@ int bionic_sigprocmask(int how, const bionic_sigset_t* set, bionic_sigset_t* old
   return mask_call(how, set, old, 0);
 }
 
+/*
+ * Fault signals the JVM raises itself and must see first, as ART's do on Android through its
+ * sigchain: HotSpot's safepoint polls, implicit null checks and stack banging fault on purpose, in
+ * its JIT code, interpreter and stubs. An app's crash handler (Unity installs one for SIGSEGV)
+ * would otherwise replace HotSpot's and take a safepoint poll on any thread running Java code for
+ * a crash. So the first time an app sets one of these, the JVM's handler stays installed behind a
+ * trampoline that sends a fault in the JVM's code (anonymous JIT code, or a library under the
+ * JDK's lib directory) to the JVM and every other one to the app's handler, and the app sees and
+ * replaces only its own registration. Its first "previous" action is the JVM's, so an app handler
+ * that forwards a crash it has reported still ends in the JVM's error report.
+ */
+static int jvm_fault_signal(int s) { return s == SIGSEGV || s == SIGBUS || s == SIGILL || s == SIGFPE; }
+
+static struct sigaction jvm_action[NSIG];
+static volatile int chained[NSIG];
+
+/*
+ * The app's registration for each chained signal, read by the trampoline without a lock: each one
+ * is written once into a slot of its own and then published by pointer, so a reader copying it
+ * never sees half of one registration and half of another. Slots come from a ring per signal
+ * rather than malloc, which a handler's own sigaction must not call. A signal's published slot is
+ * always the newest in its own ring, so no registration overwrites it, and an older one is reused
+ * only after 31 newer registrations of the same signal, long after a reader has copied it.
+ */
+enum { SLOTS = 32 };
+static struct sigaction action_slots[4][SLOTS];
+static unsigned next_slot[4];
+static struct sigaction* app_actions[NSIG];
+static struct sigaction default_action; /* SIG_DFL, no flags, empty mask */
+
+static int fault_index(int s) { return s == SIGSEGV ? 0 : s == SIGBUS ? 1 : s == SIGILL ? 2 : 3; }
+
+static const struct sigaction* app_action(int s) { return __atomic_load_n(&app_actions[s], __ATOMIC_ACQUIRE); }
+
+/* Publishes a copy of a as the app's registration for s, one of jvm_fault_signal's. Under chain_lock. */
+static void set_app_action(int s, const struct sigaction* a) {
+  int i = fault_index(s);
+  struct sigaction* slot = &action_slots[i][next_slot[i]++ % SLOTS];
+  *slot = *a;
+  __atomic_store_n(&app_actions[s], slot, __ATOMIC_RELEASE);
+}
+
+/*
+ * glibc's sigaction and pthread_sigmask, resolved before any handler needs them: host() calls
+ * dlsym, which takes the loader's lock, and in this library a plain call reaches the bionic
+ * wrapper (RTLD_DEEPBIND binds it here), which calls host().
+ */
+typedef int (*sigaction_fn)(int, const struct sigaction*, struct sigaction*);
+typedef int (*mask_fn)(int, const sigset_t*, sigset_t*);
+static sigaction_fn host_sigaction;
+static mask_fn host_sigmask;
+
+static void resolve_signal_hosts(void) {
+  if (!__atomic_load_n(&host_sigmask, __ATOMIC_ACQUIRE)) {
+    __atomic_store_n(&host_sigaction, HOST(sigaction_fn, sigaction), __ATOMIC_RELEASE);
+    __atomic_store_n(&host_sigmask, HOST(mask_fn, pthread_sigmask), __ATOMIC_RELEASE);
+  }
+}
+static char jdk_lib[PATH_MAX];
+static size_t jdk_lib_len;
+
+static int handler_is(const struct sigaction* a, void (*f)(int)) { return a->sa_handler == f; }
+
+
+/*
+ * Where a fault was, found without the loader's lock: dladdr takes it, and a fault on a thread
+ * that another thread inside dlopen waits for would then never be handled. glibc's
+ * _dl_find_object (2.35 and later) is lock-free and async-signal-safe; it is looked up when the
+ * chain is installed, and dladdr stands in only on an older glibc. Its result is laid out here,
+ * rather than taken from <dlfcn.h>, with room for the fields later versions add. The main program
+ * (no name) is the java launcher, so its code counts as the JVM's.
+ */
+struct found_object {
+  unsigned long long flags;
+  void* map_start;
+  void* map_end;
+  struct link_map* link_map;
+  void* rest[16];
+};
+typedef int (*find_object_fn)(void*, struct found_object*);
+static find_object_fn find_object;
+
+/*
+ * What chain() needs from the loader, looked up before chain_lock is taken: dlsym and dladdr take
+ * the loader's lock, and a library constructor (which holds it) may be waiting for chain_lock in
+ * its own sigaction call. Each caller looks up its own copy; chain() keeps the first.
+ */
+struct loader_facts {
+  char jdk_lib[PATH_MAX];
+  size_t jdk_lib_len;
+  find_object_fn find_object;
+};
+
+static void look_up_loader(struct loader_facts* facts) {
+  facts->jdk_lib_len = 0;
+  facts->find_object = (find_object_fn)dlsym(RTLD_DEFAULT, "_dl_find_object");
+  Dl_info info;
+  void* jvm = dlsym(RTLD_DEFAULT, "JNI_CreateJavaVM");
+  if (!jvm || !dladdr(jvm, &info) || !info.dli_fname) return;
+  const char* lib = strstr(info.dli_fname, "/lib/");
+  for (const char* next = lib; next; next = strstr(next + 1, "/lib/")) lib = next;
+  if (!lib || (size_t)(lib - info.dli_fname) + 5 >= sizeof facts->jdk_lib) return;
+  facts->jdk_lib_len = (size_t)(lib - info.dli_fname) + 5;
+  memcpy(facts->jdk_lib, info.dli_fname, facts->jdk_lib_len);
+}
+
+static int jvm_code(const void* pc) {
+  const char* name;
+  if (find_object) {
+    struct found_object found;
+    if (find_object((void*)pc, &found) != 0 || !found.link_map) return 1;
+    name = found.link_map->l_name;
+  } else {
+    Dl_info info;
+    if (!dladdr(pc, &info)) return 1;
+    name = info.dli_fname;
+  }
+  if (!name || !name[0]) return 1;
+  return jdk_lib_len && strncmp(name, jdk_lib, jdk_lib_len) == 0;
+}
+
+static void call_action(const struct sigaction* a, int s, siginfo_t* info, void* uc) {
+  if (a->sa_flags & SA_SIGINFO) {
+    a->sa_sigaction(s, info, uc);
+  } else {
+    a->sa_handler(s);
+  }
+}
+
+static void fault_trampoline(int s, siginfo_t* info, void* uc) {
+  const void* pc = (const void*)((ucontext_t*)uc)->uc_mcontext.gregs[REG_RIP];
+  struct sigaction* app = (struct sigaction*)app_action(s);
+  /*
+   * A signal something sent (kill, tgkill, sigqueue: si_code <= 0) faulted nowhere, wherever it
+   * interrupted the thread, so it is the app's, as ART's fault manager leaves it to the app too.
+   */
+  int sent = info && info->si_code <= 0;
+  if (sent && handler_is(app, SIG_IGN)) return;
+  if (sent && handler_is(app, SIG_DFL)) {
+    /*
+     * The default action, as the kernel would take it: the signal is blocked in here, so sent again
+     * it is delivered as the handler returns, to the default (which ends the process).
+     */
+    struct sigaction dfl;
+    memset(&dfl, 0, sizeof dfl);
+    dfl.sa_handler = SIG_DFL;
+    host_sigaction(s, &dfl, NULL);
+    syscall(SYS_tgkill, getpid(), syscall(SYS_gettid), s);
+    return;
+  }
+  if ((!sent && jvm_code(pc)) || handler_is(app, SIG_DFL) || handler_is(app, SIG_IGN)) {
+    call_action(&jvm_action[s], s, info, uc);
+    return;
+  }
+  struct sigaction run = *app;
+  if (run.sa_flags & SA_RESETHAND) {
+    /* One shot, as the kernel would: the app's registration goes back to the default, once. */
+    __atomic_compare_exchange_n(&app_actions[s], &app, &default_action, 0, __ATOMIC_ACQ_REL,
+                                __ATOMIC_ACQUIRE);
+  }
+  /*
+   * The interrupted thread's mask, with the app's added, as the kernel builds a handler's: by the
+   * word, since in this library sigaddset and friends are bionic's.
+   */
+  sigset_t saved;
+  sigset_t mask = ((ucontext_t*)uc)->uc_sigmask;
+  for (size_t i = 0; i < sizeof mask.__val / sizeof mask.__val[0]; i++) mask.__val[i] |= run.sa_mask.__val[i];
+  if (!(run.sa_flags & SA_NODEFER)) mask.__val[(s - 1) / (8 * sizeof(unsigned long))] |= 1UL << ((s - 1) % (8 * sizeof(unsigned long)));
+  host_sigmask(SIG_SETMASK, &mask, &saved);
+  call_action(&run, s, info, uc);
+  host_sigmask(SIG_SETMASK, &saved, NULL);
+}
+
+/*
+ * Serializes installing the chain and the app's registrations, so two threads setting a first
+ * handler at once cannot read the kernel's action after the other has put the trampoline there,
+ * and save the trampoline as the JVM's. Every signal is blocked while it is held, so only its own
+ * thread can come back for it (from an atfork callback that asks for an action, say), and it lets
+ * that thread in again. Its owner is a thread of one process: a child forked while another thread
+ * held it has no thread to let it go, so a holder from another process counts as none. A pthread
+ * mutex can do neither, and atfork handlers cannot fix it in time for a child's earlier ones.
+ */
+static unsigned long long chain_owner; /* pid << 32 | thread number, or 0 */
+static int chain_depth;
+static unsigned thread_count;
+static __thread unsigned thread_number;
+
+static void lock_chain(void) {
+  if (!thread_number) thread_number = __atomic_add_fetch(&thread_count, 1, __ATOMIC_RELAXED);
+  unsigned long long pid = (unsigned long long)(unsigned)getpid();
+  unsigned long long mine = pid << 32 | thread_number;
+  for (;;) {
+    unsigned long long owner = __atomic_load_n(&chain_owner, __ATOMIC_ACQUIRE);
+    if (owner == mine) {
+      chain_depth++;
+      return;
+    }
+    if ((owner == 0 || owner >> 32 != pid) &&
+        __atomic_compare_exchange_n(&chain_owner, &owner, mine, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+      chain_depth = 1;
+      return;
+    }
+    __builtin_ia32_pause();
+  }
+}
+
+static void unlock_chain(void) {
+  if (--chain_depth == 0) __atomic_store_n(&chain_owner, 0ULL, __ATOMIC_RELEASE);
+}
+
+/*
+ * (Re)installs the trampoline for s with the JVM's flags, except SA_RESTART, which follows the
+ * app's registration while it has a handler: the kernel reads it from the installed action when a
+ * signal (one sent, as a fault never interrupts a system call) cuts a blocking call short. Under
+ * chain_lock.
+ */
+static int install_trampoline(int s) {
+  const struct sigaction* app = app_action(s);
+  struct sigaction trampoline = jvm_action[s];
+  trampoline.sa_sigaction = fault_trampoline;
+  trampoline.sa_flags = (trampoline.sa_flags | SA_SIGINFO | SA_ONSTACK) & ~SA_RESETHAND;
+  if (!handler_is(app, SIG_DFL) && !handler_is(app, SIG_IGN)) {
+    trampoline.sa_flags = (trampoline.sa_flags & ~SA_RESTART) | (app->sa_flags & SA_RESTART);
+  }
+  return host_sigaction(s, &trampoline, NULL);
+}
+
+/*
+ * Puts the trampoline in front of the JVM's handler for s; 1 if s is (now) chained. Under
+ * chain_lock, and so takes nothing from the loader itself: facts were looked up before it.
+ */
+static int chain(int s, const struct loader_facts* facts) {
+  if (chained[s]) return 1;
+  struct sigaction current;
+  if (host_sigaction(s, NULL, &current) != 0) return 0;
+  if (handler_is(&current, SIG_DFL) || handler_is(&current, SIG_IGN)) return 0;
+  /* Installed by a holder this process was forked from, after it had saved the JVM's action. */
+  if (current.sa_sigaction == fault_trampoline) {
+    __atomic_store_n(&chained[s], 1, __ATOMIC_RELEASE);
+    return 1;
+  }
+  if (!jdk_lib_len && facts->jdk_lib_len) {
+    memcpy(jdk_lib, facts->jdk_lib, facts->jdk_lib_len);
+    jdk_lib_len = facts->jdk_lib_len;
+  }
+  if (!find_object) find_object = facts->find_object;
+  jvm_action[s] = current;
+  set_app_action(s, &current);
+  if (install_trampoline(s) != 0) return 0;
+  __atomic_store_n(&chained[s], 1, __ATOMIC_RELEASE);
+  return 1;
+}
+
 int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_sigaction* old) EXPORT(sigaction);
 int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_sigaction* old) {
   struct sigaction in, out;
@@ -523,8 +778,37 @@ int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_si
     in.sa_flags = act->sa_flags & ~0x04000000; /* SA_RESTORER: glibc supplies its own */
     to_host_set(&act->sa_mask, &in.sa_mask);
   }
-  typedef int (*sigaction_fn)(int, const struct sigaction*, struct sigaction*);
-  int r = HOST(sigaction_fn, sigaction)(s, act ? &in : NULL, old ? &out : NULL);
+  int r = 0;
+  int fault = s > 0 && s < NSIG && jvm_fault_signal(s);
+  /*
+   * Every signal is blocked while chain_lock is held, so no handler can run on a thread that holds
+   * it: sigaction is async-signal-safe, and a handler's own call would otherwise wait on its
+   * interrupted thread forever.
+   */
+  resolve_signal_hosts();
+  static struct loader_facts none;
+  struct loader_facts facts;
+  int lookup = fault && !__atomic_load_n(&chained[s], __ATOMIC_ACQUIRE);
+  if (lookup) look_up_loader(&facts);
+  sigset_t all, saved;
+  if (fault) {
+    memset(&all, 0xff, sizeof all);
+    host_sigmask(SIG_SETMASK, &all, &saved);
+    lock_chain();
+  }
+  if (fault && chain(s, lookup ? &facts : &none)) {
+    out = *app_action(s);
+    if (act) {
+      set_app_action(s, &in);
+      r = install_trampoline(s);
+    }
+  } else {
+    r = host_sigaction(s, act ? &in : NULL, old ? &out : NULL);
+  }
+  if (fault) {
+    unlock_chain();
+    host_sigmask(SIG_SETMASK, &saved, NULL);
+  }
   if (r == 0 && old) {
     old->handler = (void*)out.sa_handler;
     old->sa_flags = out.sa_flags & ~0x04000000;
