@@ -674,29 +674,38 @@ static void fault_trampoline(int s, siginfo_t* info, void* uc) {
 /*
  * Serializes installing the chain and the app's registrations, so two threads setting a first
  * handler at once cannot read the kernel's action after the other has put the trampoline there,
- * and save the trampoline as the JVM's.
+ * and save the trampoline as the JVM's. Every signal is blocked while it is held, so only its own
+ * thread can come back for it (from an atfork callback that asks for an action, say), and it lets
+ * that thread in again. Its owner is a thread of one process: a child forked while another thread
+ * held it has no thread to let it go, so a holder from another process counts as none. A pthread
+ * mutex can do neither, and atfork handlers cannot fix it in time for a child's earlier ones.
  */
-static pthread_mutex_t chain_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned long long chain_owner; /* pid << 32 | thread number, or 0 */
+static int chain_depth;
+static unsigned thread_count;
+static __thread unsigned thread_number;
 
-/*
- * A child forked while another thread held chain_lock would inherit it locked, with no thread left
- * to unlock it, and hang in its next fault-signal sigaction (say, resetting handlers before exec).
- * So fork takes it first, with every signal blocked as any holder does, and both sides let it go.
- */
-static __thread sigset_t fork_saved;
-static void fork_prepare(void) {
-  sigset_t all;
-  memset(&all, 0xff, sizeof all);
-  host_sigmask(SIG_SETMASK, &all, &fork_saved);
-  pthread_mutex_lock(&chain_lock);
+static void lock_chain(void) {
+  if (!thread_number) thread_number = __atomic_add_fetch(&thread_count, 1, __ATOMIC_RELAXED);
+  unsigned long long pid = (unsigned long long)(unsigned)getpid();
+  unsigned long long mine = pid << 32 | thread_number;
+  for (;;) {
+    unsigned long long owner = __atomic_load_n(&chain_owner, __ATOMIC_ACQUIRE);
+    if (owner == mine) {
+      chain_depth++;
+      return;
+    }
+    if ((owner == 0 || owner >> 32 != pid) &&
+        __atomic_compare_exchange_n(&chain_owner, &owner, mine, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+      chain_depth = 1;
+      return;
+    }
+    __builtin_ia32_pause();
+  }
 }
-static void fork_release(void) {
-  pthread_mutex_unlock(&chain_lock);
-  host_sigmask(SIG_SETMASK, &fork_saved, NULL);
-}
-__attribute__((constructor)) static void guard_chain_lock_across_fork(void) {
-  resolve_signal_hosts();
-  pthread_atfork(fork_prepare, fork_release, fork_release);
+
+static void unlock_chain(void) {
+  if (--chain_depth == 0) __atomic_store_n(&chain_owner, 0ULL, __ATOMIC_RELEASE);
 }
 
 /*
@@ -725,6 +734,11 @@ static int chain(int s, const struct loader_facts* facts) {
   struct sigaction current;
   if (host_sigaction(s, NULL, &current) != 0) return 0;
   if (handler_is(&current, SIG_DFL) || handler_is(&current, SIG_IGN)) return 0;
+  /* Installed by a holder this process was forked from, after it had saved the JVM's action. */
+  if (current.sa_sigaction == fault_trampoline) {
+    __atomic_store_n(&chained[s], 1, __ATOMIC_RELEASE);
+    return 1;
+  }
   if (!jdk_lib_len && facts->jdk_lib_len) {
     memcpy(jdk_lib, facts->jdk_lib, facts->jdk_lib_len);
     jdk_lib_len = facts->jdk_lib_len;
@@ -762,7 +776,7 @@ int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_si
   if (fault) {
     memset(&all, 0xff, sizeof all);
     host_sigmask(SIG_SETMASK, &all, &saved);
-    pthread_mutex_lock(&chain_lock);
+    lock_chain();
   }
   if (fault && chain(s, lookup ? &facts : &none)) {
     out = *app_action(s);
@@ -774,7 +788,7 @@ int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_si
     r = host_sigaction(s, act ? &in : NULL, old ? &out : NULL);
   }
   if (fault) {
-    pthread_mutex_unlock(&chain_lock);
+    unlock_chain();
     host_sigmask(SIG_SETMASK, &saved, NULL);
   }
   if (r == 0 && old) {

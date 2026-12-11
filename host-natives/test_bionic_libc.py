@@ -492,6 +492,63 @@ int main(int argc, char** argv) {
 }
 """
 
+# atfork callbacks, registered before the shim was loaded, that ask for a chained action in the
+# parent before and after fork and in the child, while another thread keeps asking too.
+SIGNAL_CHAIN_ATFORK = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static int (*shim)(int, const struct bionic_sigaction*, struct bionic_sigaction*);
+static volatile int stop;
+static void runtime(int s, siginfo_t* i, void* uc) {}
+static void app(int s, siginfo_t* i, void* uc) {}
+static void query(void) {
+  struct bionic_sigaction old;
+  if (shim) shim(SIGSEGV, NULL, &old);
+}
+static void* ask(void* unused) {
+  while (!stop) query();
+  return NULL;
+}
+
+int main(int argc, char** argv) {
+  pthread_atfork(query, query, query);
+  struct sigaction a;
+  memset(&a, 0, sizeof a);
+  a.sa_sigaction = runtime;
+  a.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &a, NULL);
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+  shim = dlsym(libc, "sigaction");
+  struct bionic_sigaction mine = {4 /* SA_SIGINFO */, (void*)app, 0, 0};
+  shim(SIGSEGV, &mine, NULL);
+  pthread_t t;
+  pthread_create(&t, NULL, ask, NULL);
+  int failed = 0;
+  for (int i = 0; i < 100; i++) {
+    pid_t child = fork();
+    if (child == 0) {
+      query();
+      _exit(0);
+    }
+    int status;
+    waitpid(child, &status, 0);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) failed++;
+  }
+  stop = 1;
+  pthread_join(t, NULL);
+  printf("forks=100 failed=%d\n", failed);
+  return 0;
+}
+"""
+
 # A signal handler that itself asks for a chained action (as sigaction may be called from one),
 # interrupting a thread that is asking too: it must not wait on a lock its own thread holds.
 SIGNAL_CHAIN_REENTRY = r"""
@@ -768,6 +825,23 @@ class BionicLibcTest(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("hung=0", run.stdout)
+
+    def test_atfork_callbacks_can_ask_for_a_chained_action(self) -> None:
+        src = self.out / "atfork.c"
+        src.write_text(SIGNAL_CHAIN_ATFORK)
+        exe = self.out / "atfork"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl", "-lpthread"], check=True)
+        try:
+            run = subprocess.run(
+                [str(exe), str(self.out / "lib" / "libc.so")],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            self.fail("deadlocked: an atfork callback asking for a chained action")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("forks=100 failed=0", run.stdout)
 
     def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:
         src = self.out / "reentry.c"
