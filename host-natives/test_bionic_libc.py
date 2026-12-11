@@ -630,6 +630,134 @@ int main(int argc, char** argv) {
 }
 """
 
+# dlopen as bionic takes it: RTLD_LOCAL alone (0, no binding mode), which glibc refuses as invalid.
+DLOPEN_MODES = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+
+int main(int argc, char** argv) {
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+  void* (*bionic_dlopen)(const char*, int) = dlsym(libc, "dlopen");
+  void* host = dlopen(argv[2], 0);
+  void* shim = bionic_dlopen(argv[2], 0);
+  printf("host=%s shim=%s crash=%s\n", host ? "opened" : "refused", shim ? "opened" : "refused",
+         shim && dlsym(shim, "crash") ? "found" : "missing");
+  return 0;
+}
+"""
+
+# libaaudio.so's output streams keep time with no device: a callback stream's data callback asks
+# for the stream's rate in frames per second, and a blocking write takes as long as its frames play.
+AAUDIO_PACING = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+#include <unistd.h>
+
+typedef struct S S;
+typedef struct B B;
+static atomic_long frames;
+static int32_t fill(S* s, void* user, void* data, int32_t n) {
+  (void)s, (void)user, (void)data;
+  atomic_fetch_add(&frames, n);
+  return 0;
+}
+static double now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+int main(int argc, char** argv) {
+  void* lib = dlopen(argv[1], RTLD_NOW);
+  int32_t (*create)(B**) = dlsym(lib, "AAudio_createStreamBuilder");
+  void (*callback)(B*, void*, void*) = dlsym(lib, "AAudioStreamBuilder_setDataCallback");
+  void (*rate)(B*, int32_t) = dlsym(lib, "AAudioStreamBuilder_setSampleRate");
+  int32_t (*open)(B*, S**) = dlsym(lib, "AAudioStreamBuilder_openStream");
+  int32_t (*start)(S*) = dlsym(lib, "AAudioStream_requestStart");
+  int32_t (*stop)(S*) = dlsym(lib, "AAudioStream_requestStop");
+  int32_t (*close)(S*) = dlsym(lib, "AAudioStream_close");
+  int32_t (*write)(S*, const void*, int32_t, int64_t) = dlsym(lib, "AAudioStream_write");
+  int32_t (*state)(S*) = dlsym(lib, "AAudioStream_getState");
+  int32_t (*pause)(S*) = dlsym(lib, "AAudioStream_requestPause");
+  int32_t (*flush)(S*) = dlsym(lib, "AAudioStream_requestFlush");
+  int64_t (*writtenCount)(S*) = dlsym(lib, "AAudioStream_getFramesWritten");
+  int64_t (*readCount)(S*) = dlsym(lib, "AAudioStream_getFramesRead");
+  int32_t (*xrunCount)(S*) = dlsym(lib, "AAudioStream_getXRunCount");
+  int32_t (*waitFor)(S*, int32_t, int32_t*, int64_t) = dlsym(lib, "AAudioStream_waitForStateChange");
+
+  B* b;
+  S* s;
+  create(&b);
+  callback(b, (void*)fill, NULL);
+  rate(b, 48000);
+  open(b, &s);
+  double t0 = now();
+  start(s);
+  usleep(400 * 1000);
+  stop(s);
+  double elapsed = now() - t0;
+  long expected = (long)(48000 * elapsed);
+  long got = atomic_load(&frames);
+  int callbackOk = got > expected * 8 / 10 && got < expected * 12 / 10;
+  int stopped = state(s) == 10;
+  close(s);
+
+  create(&b);
+  rate(b, 48000);
+  open(b, &s);
+  start(s);
+  static float silence[2 * 24000];
+  t0 = now();
+  int32_t written = write(s, silence, 24000, 2000000000LL);
+  double took = now() - t0;
+  int writeOk = written == 24000 && took > 0.4 && took < 0.7;
+
+  /* Starved for a second, the device does not bank that time as room to write ahead into. */
+  usleep(1100 * 1000);
+  t0 = now();
+  written = write(s, silence, 24000, 2000000000LL);
+  double afterUnderrun = now() - t0;
+  int underrunOk = written == 24000 && afterUnderrun > 0.4 && afterUnderrun < 0.7;
+  int xruns = xrunCount(s) > 0;
+
+  /* A timed wait for a state the stream stays out of lasts its timeout. */
+  int32_t next;
+  t0 = now();
+  int32_t timedOut = waitFor(s, 4 /* STARTED */, &next, 200000000LL);
+  double waited = now() - t0;
+  int waitOk = timedOut == -885 /* AAUDIO_ERROR_TIMEOUT */ && waited > 0.15 && waited < 0.5;
+  close(s);
+
+  /* A flush, from open, paused, stopped or flushed, drops queued frames by reading past them. */
+  create(&b);
+  open(b, &s);
+  write(s, silence, 384, 0);
+  int flushOk = flush(s) == 0 && writtenCount(s) == 384 && readCount(s) == 384;
+  flushOk = flushOk && flush(s) == 0;
+  start(s);
+  write(s, silence, 384, 0);
+  pause(s);
+  flushOk = flushOk && flush(s) == 0 && writtenCount(s) == 768 && readCount(s) == 768;
+  start(s);
+  write(s, silence, 384, 0);
+  stop(s);
+  flushOk = flushOk && flush(s) == 0 && writtenCount(s) == 1152 && readCount(s) == 1152;
+  close(s);
+  printf("flush=%s ", flushOk ? "ok" : "off");
+  printf("callback=%s stopped=%s write=%s underrun=%s xrun=%s wait=%s "
+         "(%ld of %ld frames; write %.3f s; after underrun %.3f s; wait %.3f s)\n",
+         callbackOk ? "ok" : "off", stopped ? "yes" : "no", writeOk ? "ok" : "off",
+         underrunOk ? "ok" : "off", xruns ? "counted" : "missed", waitOk ? "ok" : "off", got,
+         expected, took, afterUnderrun, waited);
+  return 0;
+}
+"""
+
 # A signal handler that itself asks for a chained action (as sigaction may be called from one),
 # interrupting a thread that is asking too: it must not wait on a lock its own thread holds.
 SIGNAL_CHAIN_REENTRY = r"""
@@ -945,6 +1073,36 @@ class BionicLibcTest(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("ign=ignored dfl=default", run.stdout)
+
+    def test_dlopen_takes_bionics_mode_with_no_binding(self) -> None:
+        src = self.out / "dlmodes.c"
+        src.write_text(DLOPEN_MODES)
+        exe = self.out / "dlmodes"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so"), str(self.app_library())],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("host=refused shim=opened crash=found", run.stdout)
+
+    def test_aaudio_streams_play_in_real_time(self) -> None:
+        src = self.out / "aaudio.c"
+        src.write_text(AAUDIO_PACING)
+        exe = self.out / "aaudio"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libaaudio.so")],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn(
+            "flush=ok callback=ok stopped=yes write=ok underrun=ok xrun=counted wait=ok", run.stdout
+        )
 
     def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:
         src = self.out / "reentry.c"

@@ -338,6 +338,9 @@ def check_native_gl(sim: Simulator, out: Path) -> str:
     wait_for_log(sim, "NativeGlSample: PASS 10 frames", "NativeGlSample: FAIL")
     # GameActivity's way to the main thread: a pipe on its native looper, serviced by Java's.
     wait_for_log(sim, "NativeGlSample: PASS main looper", "NativeGlSample: FAIL")
+    # A native mixer's output: AudioManager's properties, then an AAudio stream that keeps time.
+    wait_for_log(sim, "NativeGlSample: PASS audio output", "NativeGlSample: FAIL")
+    wait_for_log(sim, "NativeGlSample: PASS audio: AAudio", "NativeGlSample: FAIL")
     time.sleep(SCREENSHOT_SETTLE_S)
     shot = out / "native-gl.png"
     sim.command("screenshot", path=str(shot))

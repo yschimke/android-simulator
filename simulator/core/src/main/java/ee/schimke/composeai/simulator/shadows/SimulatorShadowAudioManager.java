@@ -12,6 +12,8 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ShadowAudioManager;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /**
  * Robolectric's {@code AudioManager} shadow wired to {@link HostAudio}:
@@ -25,6 +27,9 @@ import org.robolectric.shadows.ShadowAudioManager;
  *   <li>{@code isOffloadedPlaybackSupported} / {@code getPlaybackOffloadSupport} report no hardware
  *       offload so ExoPlayer / Media3 decodes compressed audio to PCM and plays through {@code
  *       AudioTrack}.
+ *   <li>{@code getProperty} answers the output's sample rate and frames per buffer as a device's
+ *       low-latency path does; the platform asks AudioSystem, which has no output here and leaves
+ *       them null, and a native mixer that sizes its stream from them (Wwise) then opens none.
  * </ul>
  *
  * <p>Added to the shadow map by name by {@link SimulatorSandbox} unless {@code --audio none}.
@@ -127,6 +132,20 @@ public class SimulatorShadowAudioManager extends ShadowAudioManager {
   @Implementation(minSdk = Build.VERSION_CODES.S)
   protected static int getPlaybackOffloadSupport(AudioFormat format, AudioAttributes attributes) {
     return AudioManager.PLAYBACK_OFFLOAD_NOT_SUPPORTED;
+  }
+
+  /** The output's rate, as {@code AudioTrack.getNativeOutputSampleRate} answers it. */
+  static final String OUTPUT_SAMPLE_RATE = "48000";
+
+  /** A burst of the low-latency path: 4 ms at 48 kHz, as AAudio's stand-in uses. */
+  static final String OUTPUT_FRAMES_PER_BUFFER = "192";
+
+  @Implementation
+  protected String getProperty(String key) {
+    if (AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE.equals(key)) return OUTPUT_SAMPLE_RATE;
+    if (AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER.equals(key)) return OUTPUT_FRAMES_PER_BUFFER;
+    return Shadow.directlyOn(
+        realAudioManager, AudioManager.class, "getProperty", ClassParameter.from(String.class, key));
   }
 
   private void onStreamChanged(int streamType, int prev, int now) {

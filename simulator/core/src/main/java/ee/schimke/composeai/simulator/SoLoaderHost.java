@@ -177,6 +177,7 @@ public final class SoLoaderHost {
           "libGLESv2.so",
           "libGLESv3.so",
           "libOpenSLES.so",
+          "libaaudio.so",
           "libnativewindow.so",
           "libbionicloader.so");
 

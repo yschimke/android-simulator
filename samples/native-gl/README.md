@@ -11,7 +11,11 @@ A native renderer laid out like a game engine's Android player (Unity's), with n
   main thread's `ALooper`, as GameActivity (Unity 6's default) does, and the main thread logs
   `NativeGlSample: PASS main looper …`.
 - At startup it asks OpenSL ES for an engine, as a game's mixer does, and goes on silent without
-  one.
+  one. It reads `AudioManager`'s output sample rate and frames per buffer, as Wwise does, and logs
+  `NativeGlSample: PASS audio output …`. It then opens `libaaudio.so` with `dlopen` and
+  `RTLD_LOCAL` alone, as Wwise does, plays half a second of silence through a callback stream, and
+  logs `NativeGlSample: PASS audio: AAudio played …` when the callback kept up with the stream's
+  rate.
 
 The simulator runs its x86_64 libraries on the bionic route (Linux x86_64) and draws on the host's
 OpenGL ES (Mesa's; llvmpipe without a GPU): [`SIMULATOR_UNITY.md`](../../docs/design/SIMULATOR_UNITY.md).

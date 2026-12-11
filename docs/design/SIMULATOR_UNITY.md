@@ -50,17 +50,21 @@ These are the steps of Unity's Android player, and which part of the simulator s
    - *Simulator:* touches reach native code unchanged. The main thread's `ALooper` is real now:
      a native thread waits on its file descriptors, and the main `Looper` runs their callbacks
      (`NativeLoopers`).
-6. **Audio:** FMOD's OpenSL ES output (or AAudio, which it loads with `dlopen`).
-   - *Simulator:* the stand-in `libOpenSLES.so` answers `SL_RESULT_FEATURE_UNSUPPORTED`, and
-     `libaaudio.so` is absent, so FMOD's no-sound output should take over and keep mixing on
-     time. The game is silent.
+6. **Audio:** FMOD's OpenSL ES output, or AAudio, which FMOD and Wwise load with `dlopen`. Wwise
+   sizes its stream from `AudioManager`'s `PROPERTY_OUTPUT_SAMPLE_RATE` and
+   `PROPERTY_OUTPUT_FRAMES_PER_BUFFER` first.
+   - *Simulator:* the stand-in `libOpenSLES.so` answers `SL_RESULT_FEATURE_UNSUPPORTED`. The
+     stand-in `libaaudio.so` opens output streams with no device behind them that still play in
+     real time, and `AudioManager` answers those two properties (48000 Hz, 192 frames) where
+     Robolectric left them null. The game is silent, but its mixer keeps time.
 
 Each step has a counterpart in `samples/native-gl`. Its loader library opens the engine from
 `nativeLibraryDir` and runs the engine's `JNI_OnLoad`. The engine registers its methods there, adds
-a pipe to the main thread's `ALooper` and probes OpenSL ES. Its render thread draws OpenGL ES 3
-through `ANativeWindow` and EGL. `simulator_smoke.py --check native-gl` checks three things: that
-frame, that a tap reaches the engine, and that the engine's message reaches the main thread through
-the looper. CI runs the check.
+a pipe to the main thread's `ALooper`, probes OpenSL ES and plays half a second through AAudio.
+Its render thread draws OpenGL ES 3 through `ANativeWindow` and EGL. `simulator_smoke.py --check
+native-gl` checks four things: that frame, that a tap reaches the engine, that the engine's message
+reaches the main thread through the looper, and that the audio output's properties are answered
+and an AAudio stream keeps time. CI runs the check.
 
 ## Building a Unity app for the simulator
 

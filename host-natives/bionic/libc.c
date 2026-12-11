@@ -64,6 +64,21 @@ static void* host(const char* name) {
 }
 #define HOST(type, name) ((type)host(#name))
 
+/*
+ * dlopen: bionic binds every library now and takes a mode with neither RTLD_LAZY nor RTLD_NOW
+ * (RTLD_LOCAL alone, which is 0), where glibc refuses it as invalid. Wwise asks for libaaudio.so
+ * that way, and on a refusal goes on with no audio output. Its other flags are glibc's.
+ */
+typedef void* (*dlopen_fn)(const char*, int);
+void* bionic_dlopen(const char* name, int flags) EXPORT(dlopen);
+void* bionic_dlopen(const char* name, int flags) {
+  static dlopen_fn real;
+  if (!real) real = (dlopen_fn)dlvsym(RTLD_DEFAULT, "dlopen", "GLIBC_2.34");
+  if (!real) real = (dlopen_fn)dlvsym(RTLD_DEFAULT, "dlopen", "GLIBC_2.2.5");
+  if (!(flags & (RTLD_LAZY | RTLD_NOW))) flags |= RTLD_NOW;
+  return real(name, flags);
+}
+
 /* errno */
 
 int* bionic___errno(void) EXPORT(__errno);

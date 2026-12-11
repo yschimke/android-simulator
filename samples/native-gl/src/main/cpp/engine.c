@@ -4,11 +4,16 @@
 // into it through EGL: a red triangle on green, or on blue once the view is tapped. After ten
 // frames it logs `NativeGlSample: PASS` and tells the main thread, through a pipe on the main
 // thread's ALooper (GameActivity's way, Unity 6's default), which calls Renderer.onEngineMessage
-// there. It asks OpenSL ES for an engine as a game's mixer would at startup.
+// there. It asks OpenSL ES for an engine as a game's mixer would at startup, and plays half a second
+// of silence through AAudio as Wwise and Oboe find it: dlopen'd by name with RTLD_LOCAL alone (no
+// binding mode, which bionic takes), its stream's data callback counting frames, which must keep
+// up with the stream's rate as a device's would (`NativeGlSample: PASS audio …`).
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <SLES/OpenSLES.h>
+#include <aaudio/AAudio.h>
 #include <android/log.h>
+#include <dlfcn.h>
 #include <android/looper.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
@@ -16,6 +21,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define TAG "NativeGlSample"
@@ -211,6 +217,82 @@ static void audio(void) {
   }
 }
 
+// AAudio's functions, looked up as a mixer that also runs where it is missing does.
+static struct {
+  aaudio_result_t (*createBuilder)(AAudioStreamBuilder**);
+  void (*setDataCallback)(AAudioStreamBuilder*, AAudioStream_dataCallback, void*);
+  void (*setPerformanceMode)(AAudioStreamBuilder*, aaudio_performance_mode_t);
+  aaudio_result_t (*openStream)(AAudioStreamBuilder*, AAudioStream**);
+  aaudio_result_t (*deleteBuilder)(AAudioStreamBuilder*);
+  int32_t (*sampleRate)(AAudioStream*);
+  aaudio_result_t (*start)(AAudioStream*);
+  aaudio_result_t (*stop)(AAudioStream*);
+  aaudio_result_t (*close)(AAudioStream*);
+} aaudio;
+
+static atomic_long callbackFrames;
+
+static aaudio_data_callback_result_t fill(AAudioStream* stream, void* user, void* data, int32_t frames) {
+  (void)stream, (void)user, (void)data;
+  atomic_fetch_add(&callbackFrames, frames);
+  return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+static long long millis(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+// Half a second of a callback stream: its callback must have been asked for about that much audio.
+static void* playAAudio(void* unused) {
+  (void)unused;
+  void* lib = dlopen("libaaudio.so", RTLD_LOCAL);
+  if (lib == NULL) {
+    LOGE("FAIL audio: dlopen(libaaudio.so, RTLD_LOCAL): %s", dlerror());
+    return NULL;
+  }
+  *(void**)&aaudio.createBuilder = dlsym(lib, "AAudio_createStreamBuilder");
+  *(void**)&aaudio.setDataCallback = dlsym(lib, "AAudioStreamBuilder_setDataCallback");
+  *(void**)&aaudio.setPerformanceMode = dlsym(lib, "AAudioStreamBuilder_setPerformanceMode");
+  *(void**)&aaudio.openStream = dlsym(lib, "AAudioStreamBuilder_openStream");
+  *(void**)&aaudio.deleteBuilder = dlsym(lib, "AAudioStreamBuilder_delete");
+  *(void**)&aaudio.sampleRate = dlsym(lib, "AAudioStream_getSampleRate");
+  *(void**)&aaudio.start = dlsym(lib, "AAudioStream_requestStart");
+  *(void**)&aaudio.stop = dlsym(lib, "AAudioStream_requestStop");
+  *(void**)&aaudio.close = dlsym(lib, "AAudioStream_close");
+  AAudioStreamBuilder* builder;
+  AAudioStream* stream = NULL;
+  if (!aaudio.createBuilder || !aaudio.close || aaudio.createBuilder(&builder) != AAUDIO_OK) {
+    LOGE("FAIL audio: no AAudio stream builder");
+    return NULL;
+  }
+  aaudio.setDataCallback(builder, fill, NULL);
+  aaudio.setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+  aaudio_result_t opened = aaudio.openStream(builder, &stream);
+  aaudio.deleteBuilder(builder);
+  if (opened != AAUDIO_OK) {
+    LOGE("FAIL audio: AAudio stream did not open (%d)", opened);
+    return NULL;
+  }
+  int32_t rate = aaudio.sampleRate(stream);
+  long long started = millis();
+  aaudio.start(stream);
+  usleep(500 * 1000);
+  aaudio.stop(stream);
+  long long elapsed = millis() - started;
+  long frames = atomic_load(&callbackFrames);
+  aaudio.close(stream);
+  long expected = (long)rate * elapsed / 1000;
+  if (frames >= expected / 2 && frames <= expected * 2) {
+    LOGI("PASS audio: AAudio played %ld frames in %lld ms at %d Hz", frames, elapsed, rate);
+  } else {
+    LOGE("FAIL audio: AAudio played %ld frames in %lld ms at %d Hz (%ld expected)", frames, elapsed,
+         rate, expected);
+  }
+  return NULL;
+}
+
 JNIEXPORT jint JNI_OnLoad(JavaVM* loaded, void* reserved) {
   (void)reserved;
   vm = loaded;
@@ -237,6 +319,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* loaded, void* reserved) {
   }
   audio();
   pthread_t thread;
+  pthread_create(&thread, NULL, playAAudio, NULL);
+  pthread_detach(thread);
   pthread_create(&thread, NULL, render, NULL);
   pthread_detach(thread);
   return JNI_VERSION_1_6;
