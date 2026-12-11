@@ -88,10 +88,10 @@ public object FlutterEngines {
 
   /**
    * [apk]'s host engine, from [root] (a provisioned directory) and [home]'s shim: the shim's
-   * directory for `java.library.path` and the engine's in [PROPERTY]. [HostNatives.Resolution.NONE]
-   * for any APK but a Flutter debug build, and, logged, for one whose engine revision [root] does
-   * not hold or with no shim in [home]: the app then fails at `System.loadLibrary("flutter")`, as
-   * `--blockers` says.
+   * directory first on `java.library.path`, then the engine's, which [PROPERTY] also names (a jail
+   * mounts exactly a resolution's directories). [HostNatives.Resolution.NONE] for any APK but a
+   * Flutter debug build, and, logged, for one whose engine revision [root] does not hold or with no
+   * shim in [home]: the app then fails at `System.loadLibrary("flutter")`, as `--blockers` says.
    */
   internal fun resolve(
     apk: File,
@@ -118,7 +118,10 @@ public object FlutterEngines {
           return HostNatives.Resolution.NONE
         }
     return HostNatives.Resolution(
-      dirs = listOf(shim),
+      // The engine's directory too: a jail reads only these directories, and the shim opens the
+      // engine and its ICU data by the path in PROPERTY. It holds no libflutter.so, so being on
+      // java.library.path after the shim changes nothing there.
+      dirs = listOf(shim, engine),
       properties = mapOf(PROPERTY to engine.absolutePath),
       served = setOf(LIBRARY),
     )

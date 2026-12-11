@@ -53,7 +53,11 @@ class FlutterEnginesTest {
 
     val resolution = FlutterEngines.resolve(apk("app.apk"), root, home) { error(it) }
 
-    assertEquals(listOf(File(home, "lib-flutter")), resolution.dirs)
+    // The engine's directory as well as the shim's: a jail mounts exactly these.
+    assertEquals(
+      listOf(File(home, "lib-flutter"), File(root, "flutter/$revision")),
+      resolution.dirs,
+    )
     assertEquals(
       mapOf(FlutterEngines.PROPERTY to File(root, "flutter/$revision").absolutePath),
       resolution.properties,
