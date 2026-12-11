@@ -1167,6 +1167,28 @@ class BionicLibcTest(unittest.TestCase):
         self.assertEqual(run.stderr.count("android-simulator: dlopen: libnope.so"), 1)
         self.assertEqual(run.stderr.count("E/Probe: bad thing 7"), 2)
 
+    def test_dlopen_trace_prints_each_call_when_asked(self) -> None:
+        src = self.out / "trace.c"
+        src.write_text(ERROR_REPORT)
+        exe = self.out / "trace"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl"], check=True)
+        lib = str(self.out / "lib")
+        quiet = subprocess.run([str(exe), lib], capture_output=True, text=True, timeout=60)
+        self.assertNotIn("trace:", quiet.stderr)
+        env = dict(os.environ, ANDROID_SIMULATOR_TRACE="dlopen")
+        run = subprocess.run([str(exe), lib], capture_output=True, text=True, timeout=60, env=env)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        # The app's calls; the stand-in's own lookups of the host's libc.so.6 are traced too.
+        traced = [line for line in run.stderr.splitlines() if "trace: dlopen(libnope" in line]
+        self.assertEqual(
+            traced,
+            [
+                "android-simulator: trace: dlopen(libnope.so, 0x0) = failed",
+                "android-simulator: trace: dlopen(libnope.so, 0x0) = failed",
+                "android-simulator: trace: dlopen(libnope.so, 0x6) = failed",
+            ],
+        )
+
     def test_aaudio_streams_play_in_real_time(self) -> None:
         src = self.out / "aaudio.c"
         src.write_text(AAUDIO_PACING)

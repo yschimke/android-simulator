@@ -238,6 +238,18 @@ jobs:
             | sed 's/^ *//; s/^/::warning::/' || true
           exit "$rc"
 
+      # A store game has no check of its own: a triage run (docs/design/SIMULATOR_TRIAGE.md) says
+      # whether it started, what its screen did and what failed, in the job's summary.
+      - name: Triage the game
+        if: always() && inputs.simulate && (inputs.apk-urls != '' || inputs.apkpure-packages != '')
+        run: |
+          rc=0
+          python3 scripts/apk_triage.py "$(ls "$RUNNER_TEMP"/unity-apk/unity-sample.*)" \
+            --sdk 36 --java "$JAVA_HOME_21_X64" --seconds 120 --shots 15,30,60 \
+            --out build/unity-smoke/triage || rc=$?
+          cat build/unity-smoke/triage/report.md >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+
       - name: Upload the screenshots and log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
