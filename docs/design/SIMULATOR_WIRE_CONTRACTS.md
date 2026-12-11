@@ -1,0 +1,255 @@
+# Wire contracts between simulator hosts
+
+**Status:** review and proposal. Nothing here changes code yet. It inventories every way one
+simulator JVM talks to another — apps on one device, and devices across the Wearable Data Layer —
+says which parts already work as language-neutral contracts and which only work because both ends
+are Robolectric on a JVM, and proposes how to make them stable, versioned and checked, so that a
+peer could be something else: a real emulator bridged in by an agent APK, a world in Rust or Wasm, a
+browser page, a scripted test double.
+
+Companion docs: [`SIMULATOR_PROTOCOL.md`](SIMULATOR_PROTOCOL.md) (the control channel, already a
+schema), [`SIMULATOR_WORLD.md`](SIMULATOR_WORLD.md) (`binder-wire/1`, the one portable parcel form),
+[`SIMULATOR_DATALAYER.md`](SIMULATOR_DATALAYER.md) (the Data Layer's behaviour).
+
+## The surfaces today
+
+```
+                   ┌──────────────────── device "phone" ─────────────────────┐
+ control channel   │  DataLayerHub #1 (device bus)                           │
+ (JSON lines,      │   ├─ app A JVM ── DeviceBus ── request/reply/broadcast  │
+  schema'd)  ────► │   ├─ app B JVM ── DeviceBus      ops: serviceBind, …    │
+                   │   ├─ app A:remote JVM            binderTransact, …      │
+                   │   └─ World (plain JVM, addr "android")  binder-wire/1   │
+                   │  shared: /sdcard dir, FIFOs, PFD paths, -D properties   │
+                   └──────────────┬──────────────────────────────────────────┘
+                                  │ DataLayerHub #2 (Data Layer), one node per device,
+                                  │ one connection per app that has Play services' Wearable
+                   ┌──────────────┴─────────── device "watch" ───────────────┐
+                   │  DataLayerHub #1' … the same shape                      │
+                   └─────────────────────────────────────────────────────────┘
+```
+
+Five layers, from the bytes up:
+
+| Layer | Where | Portable today? |
+|---|---|---|
+| **L0 transport**: framed JSON over a loopback TCP port or Unix socket, relayed by a hub | `DataLayerHub` (CLI side), `DataLayerLink` (simulator side) | **Yes.** 4-byte big-endian length, UTF-8 JSON object, ≤ 64 MiB. Undocumented outside KDoc. |
+| **L1a device bus**: one hub per device, apps (and their processes) as nodes | `DeviceBus` | Envelope yes; **op bodies mostly no** (below). |
+| **L1b Data Layer**: one hub across devices, one node per device, apps distinguished by `package` | `DataLayer`, `DataLayerAgent`, `ChannelPipes` | **Mostly yes.** Base64 payloads, JSON frames, already driven by a non-JVM peer (`--data-layer agent` from the control channel). |
+| **L2 payload encodings**: how Android objects ride inside L1 | `Parcels`, `BinderParcels`, `ParcelItems`, `Intents`, `DeviceProviders.rows` | Split: `binder-wire/1`, cursor rows and DataMap bytes are portable; **`Parcel.marshall()` is Java serialization of Robolectric's `ShadowParcel` items** — readable only by another Robolectric JVM of a compatible version. |
+| **L3 out-of-band**: what both sides assume without a frame | system properties, shared filesystem | **No.** 300+ `composeai.simulator.*` `-D` properties, `/sdcard` as a shared host directory, `ParcelFileDescriptor` and pipes as host paths/FIFOs. |
+
+## L0: the transport
+
+What a peer must do, all of it currently true but written only in `DataLayerHub.kt` /
+`DataLayerLink.java`:
+
+- Connect to the address it is given: a decimal loopback port, or an absolute Unix-socket path
+  (sandboxed simulators).
+- Exchange frames: `int32 BE length` + that many bytes of one UTF-8 JSON object. Max
+  `64 * 1024 * 1024`. A length outside `[0, MAX]` closes the connection.
+- Say `hello` within 30 s (`HELLO_DEADLINE_MILLIS`) or be dropped; at most 64 connections.
+- The hub relays every frame **to every other connection** and writes exactly one frame itself:
+  `{"type":"bye","from":<node>,"package"?:<pkg>}` when a connection that said `hello` closes, or on
+  `abandon(pkg)`.
+- With on-demand start (`--apps`), a `request` whose `to` is not connected is held (≤ 4 MiB in all)
+  until a `hello` from that `to` arrives, then delivered after the hello is relayed.
+
+This layer is already a good contract. Gaps: it is unversioned, it fans every frame out to every node
+(each node filters, so N apps cost N² frame parses and every app sees every other's traffic), and the
+hub's own parsing depends on L1 field names (`hello.from`, `hello.package`, `request.to`) that the two
+L1 protocols spell differently (below).
+
+## L1a: the device bus (apps on one device)
+
+**Envelope** (`DeviceBus.java`):
+
+| `type` | Fields | Notes |
+|---|---|---|
+| `hello` | `from` (address), `pid`, `pkg`, `early`? | Address is `<package>` or `<package>:<process>`. |
+| `request` | `from`, `pid`, `pkg`, `to`, `id` (sender-scoped long), `op`, `body`, `early`? | Runs on the receiver's main looper, or a binder thread for ops registered with `onBinderThread`. |
+| `reply` | `from`, `to`, `id`, `body` | An error is a **body** `{"busError": "<text>"}`, not an envelope field. |
+| `broadcast` | `from`, `event`, `body` | To every node; receiver runs it on its main looper. |
+| `bye` | `from`, `package`? | Written by the hub. Fails every request waiting on `from`; `onGone` listeners (binder death). |
+
+Built-in op: `ping` (answered as soon as a node serves; used to wait for on-demand starts).
+
+**Op catalogue** (every `DeviceBus.on`/`onBinderThread`/`onBroadcast` in `simulator/*/src/main`):
+
+| Area | Requests (`op`) | Broadcasts (`event`) | Body encoding |
+|---|---|---|---|
+| Binder | `binderTransact` (binder thread; oneway calls serialized per binder) | — | `data`/`reply`: base64 **jser** parcel, *or* `items`: `binder-wire/1` (only when `to == "android"`) |
+| Services | `serviceStart`, `serviceStop`, `serviceBind`, `serviceUnbind`, `serviceTransact` | — | `intent`: base64 **jser** `Intent`; bind answers a binder token |
+| Broadcasts | `orderedTargets`, `orderedDeliver` | `intent` | `intent`, `extras`: **jser** |
+| Providers | `provider` (query/insert/update/delete/call/openFile…), `grantClaim` | `notifyChange` | `values`/`extras`: **jser**; cursor: typed rows `["i"|"f"|"s"|"b"|"n", v]` (portable) |
+| PendingIntents | `pendingSend`, `pendingCancel` (binder thread) | — | `fillIn`: **jser**; token `{id, life}` |
+| Processes | `processExit` | `processPermissions`, `processAppSettings` | JSON |
+| Settings / clipboard | — | `setting`, `settingsSync`, `clipboard`, `clipboardSync` | JSON |
+| App Functions | `appFunction.execute` | — | JSON |
+| Launcher / screens | `activityResult`, `screenshot` | `foreground`, `label` | JSON |
+| Fonts | — | `font` | JSON |
+| Wear complications | `complicationActivate`, `…Update`, `…Reevaluate`, `…Deactivate`, `…Data`, `…Tap` | `complicationRequestUpdate`, `watchfacePalette`, `watchfacePaletteSync` | `data`: **jser** `ComplicationData` parcelable, plus a JSON summary |
+| World | `worldServices` (to `android`) | — | JSON + `binder-wire/1` |
+
+**Semantics a second implementation must match**, today found only in code:
+
+- Threading: requests run on the receiver's main looper unless registered for a binder thread;
+  binder-thread requests with the same order key (a binder's oneway calls) run serially in arrival
+  order; others concurrently.
+- Identity: the caller's address → `Binder.getCallingUid/Pid` (`DevicePeers.asCaller`), and a
+  request from an app makes it visible to the receiver (`PackageVisibility.interacted`), as on a
+  device.
+- Lifetimes: `life` (a random per-JVM hex) in every binder and PendingIntent token; a token from a
+  dead life is a dead object even if the address restarted. `bye` → `DeadObjectException` and
+  `linkToDeath` recipients.
+- Timeouts: 10 s per binder call (`BinderParcels.TIMEOUT_S`), 180 s for an on-demand start.
+- Early join: a node that joined before serving marks its frames `early`; others ping it first.
+
+## L1b: the Data Layer (across devices)
+
+**Frames** (`DataLayer.frame(type)` adds `type` and `from` = node id; `sendFrame` adds `package` =
+sending app):
+
+| `type` | Fields | Scope |
+|---|---|---|
+| `hello` | `name`, `package`, `capabilities[]`, `reply`, `internet`?, `bluetooth`?, `nearby`?, `beacon`? | node-wide |
+| `bye` | `package`? | node-wide (hub-written) |
+| `capabilities` | `capabilities[]` | node-wide |
+| `network` | `internet`, `bluetooth` | node-wide |
+| `message` | `to`, `path`, `data` (b64), `requestId`? | same package only |
+| `response` | `to`, `requestId`, `data`? \| `error` | same package |
+| `data` | `uri` (`wear://<node>/<path>`), `data` (b64 or null), `assets` {key→sha1}, `assetBytes` {sha1→b64}, `deleted`?, `to`? | same package |
+| `activity` / `activityResult` | `to`, `requestId`, `intent` (`Intents.toJson`) / `result`, `state` | same package |
+| `oauth` / `oauthResult` | `to`, `requestId`, `url`, `package` / `responseUrl`, `errorCode` | same package |
+| `channelOpen` / `channelData` / `channelEof` / `channelClose` | `to`, `token`, `path` / `data` (≤ 64 KiB) / — / `errorCode` | same package |
+
+This is the closest thing to a finished contract: the agent mode already proves a non-Robolectric
+peer works, every payload is opaque bytes the apps themselves produced (a DataMap is Play services'
+own serialization, so any peer can store and forward it; `DataMapJson` is only a view), and the
+delivery rules (same-package, sync on connect, unchanged puts not resent) are written down in
+`SIMULATOR_DATALAYER.md`.
+
+## Findings: what ties the contracts to Robolectric on a JVM
+
+Ordered by how much they block another implementation.
+
+1. **`Parcel.marshall()` on the device bus.** `Parcels.encode` and `BinderParcels.marshall` send
+   base64 of Robolectric's `marshall()`, which is `ObjectOutputStream` over `ShadowParcel`'s
+   item objects. Every `Intent`, `Bundle`, `ContentValues` and every app-to-app `binderTransact`
+   crosses this way. Nothing but a Robolectric JVM with compatible shadow classes can read it — not
+   a real device, not the world, not a different Robolectric version. `binder-wire/1` already
+   solves this and is chosen per *destination* (`ParcelItems.speaks(owner)` is
+   `owner == "android"`), not negotiated.
+2. **Two binder-reference forms.** Inside jser parcels a binder is the string
+   `"\u0001composeai-binder\u0001<owner>\u0001<life>\u0001<id>"`; in `binder-wire/1` it is
+   `{"owner","life","id"}`. The string form is an in-band sentinel that a real `String` extra could
+   collide with.
+3. **Intents over the Data Layer are lossy.** `Intents.toJson` writes extras as
+   `String.valueOf(value)`, so a remote activity's `int`/`boolean`/`Bundle` extras arrive as strings,
+   and `fromJson` cannot restore them. On a device `RemoteActivityHelper` keeps them typed.
+4. **No version or capability negotiation.** Neither `hello` says which protocol revision or payload
+   encodings it speaks, so adding `binder-wire/1` for app-to-app calls, or changing a frame, is a
+   flag day.
+5. **The two `hello`s disagree with each other and with the hub.** The device bus says `pkg`, the
+   Data Layer and hub say `package`; `from` is an app address on one bus and a node id on the other;
+   the hub reads only `package`, so its `bye` on the device bus never carries one. Errors are a
+   `busError` body on one bus and an `error` field on the other. Ids are a sender-scoped `long` on
+   one and an `int requestId` on the other.
+6. **Out-of-band shared filesystem.** `/sdcard` is a host directory every app's JVM mounts
+   (`DevicePeers.SDCARD_PROPERTY`); a `ParcelFileDescriptor` crosses as a host path, mode and
+   position (`SimulatorShadowParcelFileDescriptor`, magic `PfDp`); `createPipe()` is a host FIFO with
+   a marker-file handshake. A peer on another machine, in a browser, or a real device cannot open
+   those. The contract needs either "nodes of one device share a filesystem namespace" stated as a
+   precondition, or a stream-over-bus fallback (the Data Layer's channel frames are the pattern).
+7. **Bootstrap through `-D` system properties.** Bus address, node id, peers, process name, pid,
+   world on/off, sdcard, request timeout… 300+ `composeai.simulator.*` keys, read wherever they are
+   needed. A non-JVM host needs a launch manifest (one JSON document, or env vars) instead.
+8. **Java-isms in bodies.** Errors are `String.valueOf(exception)`; components are
+   `ComponentName.flattenToString()` (fine, but unspecified); service-bind answers depend on
+   Robolectric's `ServiceConnection` behaviour (`nullBinding`).
+9. **Broadcast-to-all relay.** Every frame reaches every node, each filters by `to`/`package`. A
+   contract that says the hub routes by `to` (it already parses `to` for holds) lets a peer
+   implement only what is addressed to it, and stops apps seeing each other's traffic.
+10. **Unspecified Data Layer details**: `requestId` scope (per sender node, int), what an absent `to`
+    means (all peers), asset digest (SHA-1 hex), `nearby`/`beacon` semantics, channel flow control
+    (none: a writer never blocks), whether a node with several apps sends one `hello` per app (it
+    does, the receiver merges by node id).
+
+## Proposal: `sim-bus` contracts
+
+Treat the inter-host protocols the way `SIMULATOR_PROTOCOL.md` treats the control channel: one
+machine-readable source, generated docs and clients, checked in CI. Four documents, versioned
+independently:
+
+| Contract | Covers | First version from |
+|---|---|---|
+| `sim-transport/1` | L0: framing, limits, hello deadline, hub routing, `bye`, held requests | `DataLayerHub` as is, plus routing by `to` |
+| `sim-device-bus/1` | L1a envelope and each op's request/reply body | `DeviceBus` + the op catalogue above |
+| `wear-datalayer/1` | L1b frames | `DataLayer` frames as is, with the fixes below |
+| `android-values/1` | L2: how `Intent`, `Bundle`, `ContentValues`, `Cursor`, binder refs, file descriptors cross | `binder-wire/1` + `DataMapJson`'s typed values + `DeviceProviders.rows` |
+
+Concretely:
+
+1. **Schemas.** `docs/schema/sim-transport.schema.json`, `sim-device-bus.schema.json`,
+   `wear-datalayer.schema.json`, JSON Schema 2020-12 like the control schema, one `$defs` entry per
+   frame type and per op (`request` and `reply` bodies). Generate a markdown reference and a Python
+   client from them with `scripts/control_protocol.py`'s machinery.
+2. **One `hello`.** Both buses send
+   `{"type":"hello","proto":"sim-device-bus/1"|"wear-datalayer/1","from","package","process"?,"pid"?,"speaks":["binder-wire/1","android-values/1","parcel-jser/robolectric-4.x"]}`.
+   Keep reading `pkg` for one release. A sender picks the best encoding both sides list; the jser form
+   becomes a named, optional, deprecated encoding instead of the default.
+3. **`android-values/1`.** A typed JSON value per Android type, reusing what exists:
+   - Parcel: `binder-wire/1` items, unchanged.
+   - `Bundle`/extras: `{key: [tag, value]}` with the DataMap tag set (`i`,`l`,`f`,`d`,`z`,`s`,`b`,
+     arrays, nested bundle, `parcelable` → `{class, items}` written by its `writeToParcel` as
+     items). A `Parcelable` class only the receiving app has still unparcels there, as on a device.
+   - `Intent`: `{action, data, type, component, package, categories, flags, extras: Bundle,
+     clipData?, selector?}`, replacing both the jser form and the lossy `Intents.toJson`.
+   - `ContentValues`: a `Bundle` without parcelables. Cursor: today's typed rows.
+   - Binder: `{"owner","life","id"}` everywhere; the sentinel string goes.
+   - File descriptor: `{"path", "mode", "position"}` under a stated shared-filesystem precondition,
+     plus `{"stream": <channel token>}` for peers that do not share it, using the Data Layer's
+     channel frames.
+   - Errors: `{"error": {"code": <EX_* or status>, "class"?, "message"}}` in the envelope on both
+     buses, replacing `busError` and `String.valueOf(e)`.
+4. **Write down the semantics** next to each op in the schema (`x-thread: main|binder`,
+   `x-order: per-binder-oneway`, `x-timeout-ms`, `x-on-gone`) so a port knows what it must
+   reproduce, not just what to parse.
+5. **Launch manifest.** One JSON document per node (`--manifest <file>` or an env var holding it):
+   node id, device, bus address, process, peers, world, sdcard, timeouts. The JVM launcher keeps
+   writing `-D` properties from it; other hosts read the document.
+6. **Conformance kit.** Recorded transcripts (hello → ops → bye) as fixtures under `fixtures/bus/`,
+   replayed against both sides in CI, and a second, non-Robolectric peer in the build:
+   - the World already is one for `binderTransact` with items;
+   - a small Python peer in `clients/python` that joins a device bus, exposes a bound service
+     answering one AIDL method over `binder-wire/1`, and a Data Layer node that echoes messages —
+     run against a sample app in `robolectricTest`.
+   A schema-validating debug mode in `DeviceBus`/`DataLayer` (as `SIMULATOR_PROTOCOL.md` plans for
+   `Session`) catches drift in every existing test.
+
+## What a different host would then need
+
+| To be… | It implements |
+|---|---|
+| A world in Rust/Wasm | `sim-transport/1` + `binderTransact` with `binder-wire/1` (already possible today) |
+| A scripted test double for "the other app" | transport + the ops it serves, values in `android-values/1` |
+| A real emulator/device joined to a simulated device | an agent APK bridging `binderTransact`, `serviceBind`, `intent`, `provider` to real Binder calls, using `android-values/1` both ways; file descriptors as streams |
+| A real watch/phone joined over the Data Layer | a companion APK that maps `wear-datalayer/1` frames to the real `DataClient`/`MessageClient`/`ChannelClient` (all payloads are already the apps' own bytes) |
+| A browser peer (e.g. the service's pages) | transport over a WebSocket (same frames, the length prefix replaced by the message boundary) + the frames it uses |
+
+## Suggested order
+
+| Step | Size |
+|---|---|
+| Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode | 1–2 days |
+| `hello.speaks` negotiation; app-to-app `binderTransact` over `binder-wire/1` when both speak it (World path generalised); jser kept as fallback | 2–3 days |
+| `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras) | 3–4 days |
+| Unified error envelope; hub routes by `to` | 1 day |
+| Per-op body schemas with semantic annotations | 2–3 days |
+| Python conformance peer + recorded fixtures in CI | 2–3 days |
+| Launch manifest; stream fallback for file descriptors | 2–4 days |
+
+The cheap first win is the Data Layer: it is already portable apart from typed intent extras and an
+unwritten spec, so publishing `wear-datalayer/1` as a schema is mostly writing down what is there.
+The device bus is the real work, and its blocker is a single choice: make `binder-wire/1` (and
+`android-values/1` built on it) the default encoding between apps, not only towards the world.
