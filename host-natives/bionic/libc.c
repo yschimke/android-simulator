@@ -39,6 +39,7 @@
 #include <sys/ucontext.h>
 #include <linux/futex.h>
 #include <limits.h>
+#include <link.h>
 #include <time.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -547,10 +548,37 @@ static void find_jdk_lib(void) {
   memcpy(jdk_lib, info.dli_fname, jdk_lib_len);
 }
 
+/*
+ * Where a fault was, found without the loader's lock: dladdr takes it, and a fault on a thread
+ * that another thread inside dlopen waits for would then never be handled. glibc's
+ * _dl_find_object (2.35 and later) is lock-free and async-signal-safe; it is looked up when the
+ * chain is installed, and dladdr stands in only on an older glibc. Its result is laid out here,
+ * rather than taken from <dlfcn.h>, with room for the fields later versions add. The main program
+ * (no name) is the java launcher, so its code counts as the JVM's.
+ */
+struct found_object {
+  unsigned long long flags;
+  void* map_start;
+  void* map_end;
+  struct link_map* link_map;
+  void* rest[16];
+};
+typedef int (*find_object_fn)(void*, struct found_object*);
+static find_object_fn find_object;
+
 static int jvm_code(const void* pc) {
-  Dl_info info;
-  if (!dladdr(pc, &info) || !info.dli_fname || !info.dli_fname[0]) return 1;
-  return jdk_lib_len && strncmp(info.dli_fname, jdk_lib, jdk_lib_len) == 0;
+  const char* name;
+  if (find_object) {
+    struct found_object found;
+    if (find_object((void*)pc, &found) != 0 || !found.link_map) return 1;
+    name = found.link_map->l_name;
+  } else {
+    Dl_info info;
+    if (!dladdr(pc, &info)) return 1;
+    name = info.dli_fname;
+  }
+  if (!name || !name[0]) return 1;
+  return jdk_lib_len && strncmp(name, jdk_lib, jdk_lib_len) == 0;
 }
 
 static void call_action(const struct sigaction* a, int s, siginfo_t* info, void* uc) {
@@ -588,13 +616,21 @@ static void fault_trampoline(int s, siginfo_t* info, void* uc) {
 
 typedef int (*sigaction_fn)(int, const struct sigaction*, struct sigaction*);
 
-/* Puts the trampoline in front of the JVM's handler for s; 1 if s is (now) chained. */
+/*
+ * Serializes installing the chain and the app's registrations, so two threads setting a first
+ * handler at once cannot read the kernel's action after the other has put the trampoline there,
+ * and save the trampoline as the JVM's.
+ */
+static pthread_mutex_t chain_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Puts the trampoline in front of the JVM's handler for s; 1 if s is (now) chained. Under chain_lock. */
 static int chain(int s) {
   if (chained[s]) return 1;
   struct sigaction current;
   if (HOST(sigaction_fn, sigaction)(s, NULL, &current) != 0) return 0;
   if (handler_is(&current, SIG_DFL) || handler_is(&current, SIG_IGN)) return 0;
   if (!jdk_lib_len) find_jdk_lib();
+  if (!find_object) find_object = (find_object_fn)dlsym(RTLD_DEFAULT, "_dl_find_object");
   jvm_action[s] = current;
   app_action[s] = current;
   struct sigaction trampoline = current;
@@ -615,12 +651,15 @@ int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_si
     to_host_set(&act->sa_mask, &in.sa_mask);
   }
   int r = 0;
-  if (s > 0 && s < NSIG && jvm_fault_signal(s) && chain(s)) {
+  int fault = s > 0 && s < NSIG && jvm_fault_signal(s);
+  if (fault) pthread_mutex_lock(&chain_lock);
+  if (fault && chain(s)) {
     out = app_action[s];
     if (act) app_action[s] = in;
   } else {
     r = HOST(sigaction_fn, sigaction)(s, act ? &in : NULL, old ? &out : NULL);
   }
+  if (fault) pthread_mutex_unlock(&chain_lock);
   if (r == 0 && old) {
     old->handler = (void*)out.sa_handler;
     old->sa_flags = out.sa_flags & ~0x04000000;

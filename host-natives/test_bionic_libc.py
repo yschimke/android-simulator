@@ -82,12 +82,17 @@ int main(int argc, char** argv) {
 }
 """
 
+APP_LIBRARY = r"""
+void crash(void) { *(volatile int*)0 = 1; }
+"""
+
 # A crash handler an APK installs for SIGSEGV (Unity's), through the stand-in's sigaction, in a
 # process whose runtime already handles SIGSEGV itself (HotSpot: safepoint polls and implicit null
 # checks fault on purpose in its JIT code). As ART's sigchain does on Android, a fault in the
 # runtime's code (here anonymous executable memory, as JIT code is) must still reach the runtime's
 # handler, and only a fault in other code the app's. The app's first "previous" action is the
-# runtime's, and setting that back hands the app its own. A one-shot (SA_RESETHAND) app handler
+# runtime's, and setting that back hands the app its own. The app's code is a library of its own
+# (APP_LIBRARY): the main program is the runtime's (the java launcher). A one-shot (SA_RESETHAND) app handler
 # runs once and leaves the app's registration at the default, as the kernel's would, and a handler
 # runs with the signals the faulting thread had blocked still blocked.
 SIGNAL_CHAIN = r"""
@@ -123,6 +128,9 @@ int main(int argc, char** argv) {
   if (!libc) { printf("dlopen: %s\n", dlerror()); return 2; }
   int (*bionic_sigaction)(int, const struct bionic_sigaction*, struct bionic_sigaction*) =
       dlsym(libc, "sigaction");
+  void* app_library = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
+  if (!app_library) { printf("dlopen: %s\n", dlerror()); return 2; }
+  void (*crash)(void) = (void (*)(void))dlsym(app_library, "crash");
   struct bionic_sigaction mine = {4 /* SA_SIGINFO */, (void*)app, 0, 0}, previous, back;
   bionic_sigaction(SIGSEGV, &mine, &previous);
   static const unsigned char load_null[] = {0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0xc3};
@@ -133,16 +141,151 @@ int main(int argc, char** argv) {
   sigemptyset(&usr1);
   sigaddset(&usr1, SIGUSR1);
   pthread_sigmask(SIG_BLOCK, &usr1, NULL);
-  if (!sigsetjmp(jb, 1)) *(volatile int*)0 = 1;
+  if (!sigsetjmp(jb, 1)) crash();
   pthread_sigmask(SIG_UNBLOCK, &usr1, NULL);
   bionic_sigaction(SIGSEGV, &previous, &back);
   struct bionic_sigaction once = {4 | 0x80000000 /* SA_SIGINFO | SA_RESETHAND */, (void*)app, 0, 0}, after;
   bionic_sigaction(SIGSEGV, &once, NULL);
-  if (!sigsetjmp(jb, 1)) *(volatile int*)0 = 1;
+  if (!sigsetjmp(jb, 1)) crash();
   bionic_sigaction(SIGSEGV, &previous, &after);
   printf("previous=%s runtime=%d app=%d back=%s reset=%s usr1=%s\n", previous.handler == (void*)runtime ? "runtime" : "other",
          runtime_hits, app_hits, back.handler == (void*)app ? "app" : "other",
          after.handler == (void*)0 /* SIG_DFL */ ? "default" : "kept", usr1_blocked == 1 ? "blocked" : "unblocked");
+  return 0;
+}
+"""
+
+# Many threads setting a first handler for the same signal at once. The trampoline must never
+# become its own downstream handler: afterwards a fault in anonymous code (an undefined
+# instruction, SIGILL) still reaches the runtime's handler. Each race runs in a fresh child.
+SIGNAL_CHAIN_RACE = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <pthread.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static int (*bionic_sigaction)(int, const struct bionic_sigaction*, struct bionic_sigaction*);
+static sigjmp_buf jb;
+static volatile int runtime_hits;
+static pthread_barrier_t start;
+static void runtime(int s, siginfo_t* i, void* uc) { runtime_hits++; siglongjmp(jb, 1); }
+static void app(int s, siginfo_t* i, void* uc) { _exit(3); }
+static void* registrar(void* unused) {
+  struct bionic_sigaction mine = {4 /* SA_SIGINFO */, (void*)app, 0, 0};
+  pthread_barrier_wait(&start);
+  bionic_sigaction(SIGILL, &mine, NULL);
+  return NULL;
+}
+
+static int race(const char* path) {
+  struct sigaction a;
+  memset(&a, 0, sizeof a);
+  a.sa_sigaction = runtime;
+  a.sa_flags = SA_SIGINFO;
+  sigaction(SIGILL, &a, NULL);
+  void* libc = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (!libc) return 2;
+  bionic_sigaction = dlsym(libc, "sigaction");
+  enum { THREADS = 32 };
+  pthread_t threads[THREADS];
+  pthread_barrier_init(&start, NULL, THREADS);
+  for (int i = 0; i < THREADS; i++) pthread_create(&threads[i], NULL, registrar, NULL);
+  for (int i = 0; i < THREADS; i++) pthread_join(threads[i], NULL);
+  static const unsigned char ud2[] = {0x0f, 0x0b};
+  void* jit = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  memcpy(jit, ud2, sizeof ud2);
+  if (!sigsetjmp(jb, 1)) ((void (*)(void))jit)();
+  return runtime_hits == 1 ? 0 : 4;
+}
+
+int main(int argc, char** argv) {
+  int failed = 0;
+  for (int i = 0; i < 40; i++) {
+    pid_t child = fork();
+    if (child == 0) _exit(race(argv[1]));
+    int status;
+    waitpid(child, &status, 0);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) failed++;
+  }
+  printf("failed=%d\n", failed);
+  return 0;
+}
+"""
+
+# A fault in anonymous code while another thread is inside dlopen, running a constructor that
+# waits for the faulting thread: dladdr would block on the loader's lock until the constructor
+# gave up (here after 5 seconds); the fault must be handled at once.
+SLOW_CONSTRUCTOR = r"""
+#include <poll.h>
+#include <stdlib.h>
+#include <unistd.h>
+__attribute__((constructor)) static void wait_for_main(void) {
+  struct pollfd p = {atoi(getenv("RELEASE_FD")), POLLIN, 0};
+  poll(&p, 1, 5000);
+}
+"""
+
+SIGNAL_CHAIN_LOADER_LOCK = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <pthread.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static sigjmp_buf jb;
+static int runtime_hits;
+static void runtime(int s, siginfo_t* i, void* uc) { runtime_hits++; siglongjmp(jb, 1); }
+static void app(int s, siginfo_t* i, void* uc) { _exit(3); }
+static void* load(void* path) { return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
+static double now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+int main(int argc, char** argv) {
+  struct sigaction a;
+  memset(&a, 0, sizeof a);
+  a.sa_sigaction = runtime;
+  a.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &a, NULL);
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  if (!libc) { printf("dlopen: %s\n", dlerror()); return 2; }
+  int (*bionic_sigaction)(int, const struct bionic_sigaction*, struct bionic_sigaction*) =
+      dlsym(libc, "sigaction");
+  struct bionic_sigaction mine = {4 /* SA_SIGINFO */, (void*)app, 0, 0};
+  bionic_sigaction(SIGSEGV, &mine, NULL);
+  int release[2];
+  pipe(release);
+  char fd[16];
+  snprintf(fd, sizeof fd, "%d", release[0]);
+  setenv("RELEASE_FD", fd, 1);
+  pthread_t loader;
+  pthread_create(&loader, NULL, load, argv[2]);
+  usleep(300 * 1000);
+  static const unsigned char load_null[] = {0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0xc3};
+  void* jit = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  memcpy(jit, load_null, sizeof load_null);
+  double before = now();
+  if (!sigsetjmp(jb, 1)) ((void (*)(void))jit)();
+  double handled = now() - before;
+  write(release[1], "x", 1);
+  pthread_join(loader, NULL);
+  printf("runtime=%d prompt=%s\n", runtime_hits, handled < 2.0 ? "yes" : "no");
   return 0;
 }
 """
@@ -193,15 +336,50 @@ class BionicLibcTest(unittest.TestCase):
         self.assertIn("libgcc_s.so.1", run.stdout)
 
     def test_runtime_faults_reach_the_runtime_past_an_app_handler(self) -> None:
+        (self.out / "app.c").write_text(APP_LIBRARY)
+        app = self.out / "libapp.so"
+        subprocess.run(
+            ["clang", "-O0", "-shared", "-fPIC", "-o", str(app), str(self.out / "app.c")], check=True
+        )
         src = self.out / "chain.c"
         src.write_text(SIGNAL_CHAIN)
         exe = self.out / "chain"
         subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl"], check=True)
         run = subprocess.run(
-            [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True
+            [str(exe), str(self.out / "lib" / "libc.so"), str(app)], capture_output=True, text=True
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("previous=runtime runtime=1 app=2 back=app reset=default usr1=blocked", run.stdout)
+
+    def test_concurrent_first_registrations_keep_the_runtime_downstream(self) -> None:
+        src = self.out / "race.c"
+        src.write_text(SIGNAL_CHAIN_RACE)
+        exe = self.out / "race"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl", "-lpthread"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("failed=0", run.stdout)
+
+    def test_a_fault_during_another_threads_dlopen_is_handled_at_once(self) -> None:
+        (self.out / "slow.c").write_text(SLOW_CONSTRUCTOR)
+        slow = self.out / "libslow.so"
+        subprocess.run(
+            ["clang", "-shared", "-fPIC", "-o", str(slow), str(self.out / "slow.c")], check=True
+        )
+        src = self.out / "loaderlock.c"
+        src.write_text(SIGNAL_CHAIN_LOADER_LOCK)
+        exe = self.out / "loaderlock"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl", "-lpthread"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so"), str(slow)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("runtime=1 prompt=yes", run.stdout)
 
 
 if __name__ == "__main__":
