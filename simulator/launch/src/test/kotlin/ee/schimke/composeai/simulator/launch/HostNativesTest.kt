@@ -145,6 +145,26 @@ class HostNativesTest {
   }
 
   @Test
+  fun `joined properties append search paths and replace the rest`() {
+    val sep = File.pathSeparator
+    assertEquals(
+      mapOf(
+        "jna.library.path" to listOf("/h/a", "/h/b", "/bionic").joinToString(sep),
+        "x" to "2",
+        "y" to "3",
+      ),
+      HostNatives.joinProperties(
+        mapOf("jna.library.path" to listOf("/h/a", "/h/b").joinToString(sep), "x" to "1"),
+        mapOf(
+          "jna.library.path" to listOf("/h/b", "/bionic").joinToString(sep),
+          "x" to "2",
+          "y" to "3",
+        ),
+      ),
+    )
+  }
+
+  @Test
   fun `the index parser keeps every field and rejects another schema`() {
     val index =
       HostNatives.parseIndex(File(provisioned(), HostNatives.PROVISIONED_INDEX).readText())

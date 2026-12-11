@@ -142,6 +142,11 @@ builds come only from its provisioned directory, so the libraries left are those
 does not serve, less a Flutter APK's `libflutter.so`. It readies them under the host-natives root
 beside its converted-APK cache (`<cache>/host-natives/bionic/`), which a pooled jail already binds.
 
+JNA does not read `java.library.path`, so the route also puts its directory on `jna.library.path`,
+joined with any host build's (a `*.library.path` property joins every value). A UniFFI binding
+then finds its library there: Element X's `libmatrix_sdk_ffi.so` loads as its Android build when
+no host build matches the release, and Element X starts to its onboarding screen.
+
 The route does nothing on another host, for an APK without x86_64 libraries, or with `-Djava.library.path` given.
 
 The distribution builds the stand-ins with `-Pandroid-simulator.bionic=true`

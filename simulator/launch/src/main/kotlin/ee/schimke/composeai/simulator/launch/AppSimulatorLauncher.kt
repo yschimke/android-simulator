@@ -1598,16 +1598,17 @@ public object AppSimulatorLauncher {
         log("bionic: could not ready ${apk.name}'s libraries: $e")
         null
       } ?: return null
-    return HostNatives.Resolution(
-      listOf(dir.absoluteFile),
-      mapOf(BionicLibraries.PROPERTY to dir.absolutePath),
-    )
+    return HostNatives.Resolution(listOf(dir.absoluteFile), BionicLibraries.properties(dir))
   }
 
   private operator fun HostNatives.Resolution.plus(
     other: HostNatives.Resolution,
   ): HostNatives.Resolution =
-    HostNatives.Resolution(dirs + other.dirs, properties + other.properties, served + other.served)
+    HostNatives.Resolution(
+      dirs + other.dirs,
+      HostNatives.joinProperties(properties, other.properties),
+      served + other.served,
+    )
 
   /**
    * [natives]' directories ahead of this JVM's default `java.library.path`, so the system's

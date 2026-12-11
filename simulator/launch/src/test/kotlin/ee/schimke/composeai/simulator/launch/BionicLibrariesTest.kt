@@ -98,7 +98,13 @@ class BionicLibrariesTest {
     val dir = natives.dirs.single()
     // Beside the converted-APK cache, under the root a pooled jail binds.
     assertEquals(File(root, "cache/host-natives/bionic").absoluteFile, dir.parentFile)
-    assertEquals(mapOf(BionicLibraries.PROPERTY to dir.absolutePath), natives.properties)
+    assertEquals(
+      mapOf(
+        BionicLibraries.PROPERTY to dir.absolutePath,
+        BionicLibraries.JNA_LIBRARY_PATH to dir.absolutePath,
+      ),
+      natives.properties,
+    )
     assertTrue(File(dir, "libreactnative.so").isFile, dir.list()!!.toList().toString())
     // Any other APK, another host, the route turned off or no stand-ins: none.
     assertNull(
@@ -161,7 +167,13 @@ class BionicLibrariesTest {
 
     val dir = natives.dirs.single()
     assertEquals(File(root, "cache/host-natives/bionic").absoluteFile, dir.parentFile)
-    assertEquals(mapOf(BionicLibraries.PROPERTY to dir.absolutePath), natives.properties)
+    assertEquals(
+      mapOf(
+        BionicLibraries.PROPERTY to dir.absolutePath,
+        BionicLibraries.JNA_LIBRARY_PATH to dir.absolutePath,
+      ),
+      natives.properties,
+    )
     // The host build's library is left to it; the app's own is readied.
     assertTrue(File(dir, "libktx.so").isFile, dir.list()!!.toList().toString())
     assertFalse(File(dir, "libgdx.so").exists())

@@ -338,10 +338,12 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorSession$Def
 public final class ee/schimke/composeai/simulator/launch/BionicLibraries {
 	public static final field ENV Ljava/lang/String;
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/BionicLibraries;
+	public static final field JNA_LIBRARY_PATH Ljava/lang/String;
 	public static final field PROPERTY Ljava/lang/String;
 	public static final field SIDECAR Ljava/lang/String;
 	public final fun prepare (Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;)Ljava/io/File;
 	public static synthetic fun prepare$default (Lee/schimke/composeai/simulator/launch/BionicLibraries;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;ILjava/lang/Object;)Ljava/io/File;
+	public final fun properties (Ljava/io/File;)Ljava/util/Map;
 	public final fun rewrite ([BLjava/util/Set;)Lee/schimke/composeai/simulator/launch/BionicLibraries$Rewrite;
 	public final fun standInsFor (Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Ljava/lang/String;)Ljava/io/File;
 	public static synthetic fun standInsFor$default (Lee/schimke/composeai/simulator/launch/BionicLibraries;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Ljava/lang/String;ILjava/lang/Object;)Ljava/io/File;
@@ -443,6 +445,7 @@ public final class ee/schimke/composeai/simulator/launch/HostNatives {
 	public final fun fromDirectory (Ljava/io/File;Ljava/io/File;ILjava/lang/String;Ljava/io/File;Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
 	public static synthetic fun fromDirectory$default (Lee/schimke/composeai/simulator/launch/HostNatives;Ljava/io/File;Ljava/io/File;ILjava/lang/String;Ljava/io/File;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
 	public final fun isComplete (Ljava/io/File;Lee/schimke/composeai/simulator/launch/HostNatives$Choice;Ljava/lang/String;)Z
+	public final fun joinProperties (Ljava/util/Map;Ljava/util/Map;)Ljava/util/Map;
 	public final fun loadNameOf (Lee/schimke/composeai/simulator/launch/HostNatives$Library;Lee/schimke/composeai/simulator/launch/HostNatives$Entry;)Ljava/lang/String;
 	public final fun parseIndex (Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/HostNatives$Index;
 	public final fun plan (Lee/schimke/composeai/simulator/launch/HostNatives$ApkNatives;ILee/schimke/composeai/simulator/launch/HostNatives$Index;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Ljava/util/List;
