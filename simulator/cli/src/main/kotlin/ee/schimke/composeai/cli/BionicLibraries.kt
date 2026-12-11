@@ -39,7 +39,7 @@ object BionicLibraries {
   const val PROPERTY = "composeai.simulator.bionic.dir"
 
   /** Bumped when [rewrite] changes what it writes, so cached directories are rebuilt. */
-  internal const val STAMP = "bionic-3"
+  internal const val STAMP = "bionic-4"
 
   private const val ABI_DIR = "lib/x86_64/"
   private const val SHT_DYNSYM = 11
