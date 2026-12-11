@@ -14,8 +14,9 @@
   side-by-side. The screen is the card: the agent drives the app, and the App draws what it did
   (a tap's dot, a swipe's trail, typed text) from each tool result's `_meta` mark. A caption line
   under the screen names the app and the latest action; everything else (Back, Home, typing,
-  logcat, events, restart, stop) is under its ⋯ menu and the screen's right-click menu. The person
-  can still click to tap, drag to swipe, hold to long-press, and type while the screen has focus.
+  control panels, logcat, events, restart, stop) is under its ⋯ menu and the screen's right-click
+  menu; the Controls, Logcat and Events drawers stay hidden until opened there. The person can still
+  click to tap, drag to swipe, hold to long-press, and type while the screen has focus.
 
   Works over either:
   - MCP Apps postMessage JSON-RPC 2.0 (inline host card), or
@@ -234,7 +235,8 @@
   :root[data-simulator-state="idle"] .caption .title,
   :root[data-simulator-state="idle"] .caption .where,
   :root[data-simulator-state="idle"] .menu-btn,
-  :root[data-simulator-state="idle"] #logcat { display: none; }
+  :root[data-simulator-state="idle"] #logcat,
+  :root[data-simulator-state="idle"] #controls { display: none; }
   details.drawer { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
   details.drawer summary { cursor: pointer; font-weight: 600; font-size: 12px; }
   details.drawer summary::after { content: " · close"; font-weight: 400; color: var(--fg-2); }
@@ -268,6 +270,28 @@
   .lc-E .lc-level, .lc-E .lc-msg, .lc-F .lc-level, .lc-F .lc-msg { color: var(--danger); }
   :root[data-theme="dark"] .lc-D .lc-level { color: #7cacf8; }
   :root[data-theme="dark"] .lc-W .lc-level, :root[data-theme="dark"] .lc-W .lc-msg { color: #fdd663; }
+  /* Control panels: each a card of its controls, as the simulator lists them. */
+  .controls-view { display: grid; gap: 8px; max-height: 420px; overflow: auto; }
+  .controls-view .empty-log { color: var(--fg-2); }
+  .cp { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; display: grid; gap: 4px; }
+  .cp-head { display: flex; gap: 6px; align-items: baseline; }
+  .cp-title { font-weight: 600; }
+  .cp-badge { font-size: 11px; color: var(--fg-2); }
+  .cp.active .cp-badge { color: var(--accent); }
+  .cp-group { font-size: 11px; font-weight: 600; color: var(--fg-2); margin-top: 4px; }
+  .cp-row { display: grid; grid-template-columns: minmax(6em, 10em) 1fr; gap: 8px; align-items: center; }
+  .cp-row > label { color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cp-field { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .cp-field input[type="range"] { flex: 1 1 6em; min-width: 4em; }
+  .cp-field input[type="number"] { width: 7em; }
+  .cp-field input[type="text"] { flex: 1 1 auto; min-width: 4em; }
+  .cp-field input[type="number"], .cp-field input[type="text"] {
+    padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg);
+  }
+  .cp-unit { color: var(--fg-2); font-size: 11px; min-width: 1.5em; }
+  .cp-status { white-space: pre-wrap; word-break: break-word; }
+  .cp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .controls-idle { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--fg-2); }
 </style>
 <body>
 <div class="app">
@@ -328,6 +352,20 @@
     </div>
     <div class="logcat-view" id="logcat-view" role="log" aria-live="off">
       <div class="empty-log">Open while a simulator runs to follow its logcat.</div>
+    </div>
+  </details>
+
+  <details class="drawer" id="controls" hidden>
+    <summary>Controls</summary>
+    <div class="drawer-bar">
+      <label class="controls-idle" id="controls-idle" hidden>
+        <input type="checkbox" id="controls-show-idle">
+        <span id="controls-idle-label">Show more panels</span>
+      </label>
+      <span class="status" id="controls-status"></span>
+    </div>
+    <div class="controls-view" id="controls-view">
+      <div class="empty-log">Open while a simulator runs to set its control panels.</div>
     </div>
   </details>
 
@@ -426,6 +464,12 @@
   const logcatClear = $('logcat-clear');
   const logcatStatus = $('logcat-status');
   const logcatView = $('logcat-view');
+  const controlsEl = $('controls');
+  const controlsView = $('controls-view');
+  const controlsStatus = $('controls-status');
+  const controlsIdle = $('controls-idle');
+  const controlsShowIdle = $('controls-show-idle');
+  const controlsIdleLabel = $('controls-idle-label');
 
   const pending = new Map();
   const screenCards = new Map(); // deviceKey -> { card, wrap, img, dims }
@@ -707,6 +751,12 @@
     if (!device || state.device === device) return;
     state.device = device;
     syncScreenCards();
+    // The drawer showed the previous device's panels: take them down now, not at the next poll, so
+    // no edit meant for one device reaches the other.
+    if (controls.key && controls.key !== controlsKey()) {
+      resetControls(controlsKey());
+      void pollControls();
+    }
   }
 
   /** A paired screen's one-word caption: `phone/1` is Phone. */
@@ -868,6 +918,9 @@
   function appendEvents(events) {
     if (!Array.isArray(events) || !events.length) return;
     for (const evt of events) {
+      if (evt && typeof evt === 'object' && evt.event === 'controls' && evt.panel && controlsEventIsOurs(evt)) {
+        onControlsEvent(evt.panel);
+      }
       const text = typeof evt === 'string' ? evt : JSON.stringify(evt);
       state.events.push(text);
     }
@@ -1636,6 +1689,316 @@
   });
 
   // ---------------------------------------------------------------------------------------------
+  // Control panels (`controls`): the simulator's and its plugins' user-facing values, such as the
+  // device's location or Health Services' steps. Hidden until the ⋯ menu opens the drawer. It
+  // lists the featured panels (generally useful, such as Location) and those the app is using; the
+  // rest wait behind "Show N more panels". While open, the panels are listed again every
+  // CONTROLS_POLL_MS (and from any `controls` event a reply carries), and an edit is sent as
+  // `controls set`. Each control is a plain HTML input, not the panel's Remote Compose document:
+  // the App carries no player.
+  // ---------------------------------------------------------------------------------------------
+
+  const CONTROLS_POLL_MS = 1500;
+  const controls = {
+    key: null,
+    panels: new Map(), // id -> { described, card, inputs: Map(key -> { set(value) }) }
+    inFlight: false,
+    timer: null,
+    showIdle: false,
+  };
+
+  function controlsKey() {
+    return state.simulatorId ? `${state.simulatorId}|${state.device || ''}` : null;
+  }
+
+  function resetControls(key) {
+    controls.key = key;
+    controls.panels.clear();
+    controlsView.textContent = '';
+    renderControls();
+  }
+
+  /** A number as the control takes it, or undefined while it is not one (a half-typed field). */
+  function controlNumber(c, raw) {
+    if (raw === '' || raw == null) return undefined;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return undefined;
+    const min = Number(c.min), max = Number(c.max);
+    let v = Math.min(Number.isFinite(max) ? max : n, Math.max(Number.isFinite(min) ? min : n, n));
+    if (c.type === 'integer') v = Math.round(v);
+    return v;
+  }
+
+  async function setControl(panelId, key, value) {
+    if (!state.running || snapshot || elsewhere) return;
+    const ckey = controlsKey();
+    // A card still showing another device's (or simulator's) panel: its edit is not this one's.
+    if (controls.key !== ckey) return;
+    try {
+      const res = await callTool('simulator_command', simArgs({ cmd: 'controls', op: 'set', panel: panelId, key, value }));
+      if (ckey !== controlsKey()) return;
+      if (!res || res.isError) {
+        const text = Array.isArray(res?.content)
+          ? res.content.filter(b => b?.type === 'text').map(b => b.text).join(' ')
+          : '';
+        controlsStatus.textContent = `${panelId}: ${text.slice(0, 160) || 'refused'}`;
+        return;
+      }
+      controlsStatus.textContent = '';
+      const structured = res.structuredContent || {};
+      if (Array.isArray(structured.events)) appendEvents(structured.events);
+      const panel = structured.result?.panel;
+      if (panel) onControlsEvent(panel);
+      state.lastAction = `the person set ${panelId} ${key} in the simulator view's controls`;
+      updateModelContext();
+      // A value the app reacts to shows on the screen: look again soon, rather than at the next poll.
+      if (!liveTimer) void refreshScreenshot({ quiet: true });
+    } catch (err) {
+      controlsStatus.textContent = `${panelId}: ${err.message}`;
+    }
+  }
+
+  /** One control's row: its input(s), and how to show a value the simulator reports. */
+  function controlRow(panelId, c) {
+    const row = document.createElement('div');
+    row.className = 'cp-row';
+    const label = document.createElement('label');
+    label.textContent = c.label || c.key;
+    label.title = c.label || c.key;
+    const field = document.createElement('div');
+    field.className = 'cp-field';
+    row.append(label, field);
+    const id = `cp-${panelId}-${c.key}`.replace(/[^A-Za-z0-9_-]/g, '_');
+    let set = () => {};
+    const unit = (reserve = false) => {
+      if (c.unit || reserve) field.appendChild(Object.assign(document.createElement('span'), { className: 'cp-unit', textContent: c.unit || '' }));
+    };
+    const editing = el => document.activeElement === el;
+
+    if (c.type === 'number' || c.type === 'integer') {
+      const range = document.createElement('input');
+      range.type = 'range';
+      const num = document.createElement('input');
+      num.type = 'number';
+      num.id = id;
+      for (const el of [range, num]) {
+        if (c.min != null) el.min = String(c.min);
+        if (c.max != null) el.max = String(c.max);
+        el.step = String(c.step || (c.type === 'integer' ? 1 : 'any'));
+      }
+      range.setAttribute('aria-label', c.label || c.key);
+      range.addEventListener('input', () => { num.value = range.value; });
+      range.addEventListener('change', () => {
+        const v = controlNumber(c, range.value);
+        if (v !== undefined) void setControl(panelId, c.key, v);
+      });
+      const commit = () => {
+        const v = controlNumber(c, num.value);
+        if (v !== undefined) { range.value = String(v); void setControl(panelId, c.key, v); }
+      };
+      num.addEventListener('change', commit);
+      field.append(range, num);
+      // Every number row keeps a unit's column, so the fields line up.
+      unit(true);
+      set = v => {
+        const n = v == null ? '' : String(v);
+        if (!editing(range)) range.value = n;
+        if (!editing(num)) num.value = n;
+      };
+    } else if (c.type === 'toggle') {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.id = id;
+      box.addEventListener('change', () => void setControl(panelId, c.key, box.checked));
+      field.appendChild(box);
+      set = v => { box.checked = Boolean(v); };
+    } else if (c.type === 'choice') {
+      const sel = document.createElement('select');
+      sel.id = id;
+      for (const o of Array.isArray(c.options) ? c.options : []) {
+        sel.appendChild(Object.assign(document.createElement('option'), { value: String(o), textContent: String(o) }));
+      }
+      sel.addEventListener('change', () => void setControl(panelId, c.key, sel.value));
+      field.appendChild(sel);
+      set = v => { if (!editing(sel) && v != null) sel.value = String(v); };
+    } else if (c.type === 'text') {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.id = id;
+      if (c.maxLength > 0) input.maxLength = c.maxLength;
+      input.addEventListener('change', () => void setControl(panelId, c.key, input.value));
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
+      field.appendChild(input);
+      unit();
+      set = v => { if (!editing(input)) input.value = v == null ? '' : String(v); };
+    } else {
+      // status, or a type this view does not know: the value as text.
+      const out = document.createElement('span');
+      out.className = 'cp-status';
+      out.id = id;
+      field.appendChild(out);
+      unit();
+      set = v => { out.textContent = v == null ? '—' : (typeof v === 'object' ? JSON.stringify(v) : String(v)); };
+    }
+    label.htmlFor = id;
+    return { row, set };
+  }
+
+  /** A panel's card, built once for its controls (and again if they change). */
+  function buildPanelCard(p) {
+    const card = document.createElement('section');
+    card.className = 'cp';
+    const head = document.createElement('div');
+    head.className = 'cp-head';
+    const title = Object.assign(document.createElement('span'), { className: 'cp-title', textContent: p.title || p.id });
+    const badge = Object.assign(document.createElement('span'), { className: 'cp-badge' });
+    head.append(title, badge);
+    card.appendChild(head);
+    const inputs = new Map();
+    const actions = [];
+    let group = null;
+    for (const c of Array.isArray(p.controls) ? p.controls : []) {
+      if (!c || typeof c.key !== 'string') continue;
+      if (c.type === 'action') { actions.push(c); continue; }
+      if (c.group && c.group !== group) {
+        group = c.group;
+        card.appendChild(Object.assign(document.createElement('div'), { className: 'cp-group', textContent: group }));
+      }
+      const made = controlRow(p.id, c);
+      inputs.set(c.key, made);
+      card.appendChild(made.row);
+    }
+    if (actions.length) {
+      const bar = document.createElement('div');
+      bar.className = 'cp-actions';
+      for (const c of actions) {
+        const b = Object.assign(document.createElement('button'), { type: 'button', textContent: c.label || c.key });
+        b.addEventListener('click', () => void setControl(p.id, c.key, true));
+        bar.appendChild(b);
+      }
+      card.appendChild(bar);
+    }
+    return { card, badge, inputs };
+  }
+
+  /**
+   * Whether a drained `controls` event is the selected device's: a paired session's replies carry
+   * every device's events, each naming its `device`, and the drawer shows one device's panels.
+   */
+  function controlsEventIsOurs(evt) {
+    if (typeof evt.device !== 'string' || !isPaired()) return true;
+    return evt.device === state.device;
+  }
+
+  /**
+   * A panel as the simulator describes it: `{id, title, order, active, featured, controls,
+   * values}`.
+   */
+  function onControlsEvent(p) {
+    if (!p || typeof p.id !== 'string') return;
+    const key = controlsKey();
+    if (key !== controls.key) resetControls(key);
+    const controlsJson = JSON.stringify(p.controls || []);
+    let entry = controls.panels.get(p.id);
+    if (!entry || entry.controlsJson !== controlsJson) {
+      entry?.card.remove();
+      entry = { ...buildPanelCard(p), controlsJson, described: p };
+      controls.panels.set(p.id, entry);
+    }
+    entry.described = p;
+    const values = p.values && typeof p.values === 'object' ? p.values : {};
+    for (const [k, made] of entry.inputs) {
+      // A key left out keeps the value shown; an explicit null clears it.
+      if (k in values) made.set(values[k]);
+    }
+    entry.card.classList.toggle('active', Boolean(p.active));
+    entry.badge.textContent = p.active ? 'in use' : 'not in use';
+    renderControls();
+  }
+
+  /** Shown without asking: featured (generally useful, such as Location) or in use by the app. */
+  const panelShown = e => Boolean(e.described.featured || e.described.active);
+
+  /** Places the panels in order: featured and in-use ones, then (if asked for) the rest. */
+  function renderControls() {
+    const all = Array.from(controls.panels.values()).sort((a, b) =>
+      (a.described.order || 0) - (b.described.order || 0) || String(a.described.id).localeCompare(String(b.described.id)));
+    const idle = all.filter(e => !panelShown(e)).length;
+    controlsIdle.hidden = idle === 0;
+    controlsIdleLabel.textContent = idle === 1 ? 'Show 1 more panel' : `Show ${idle} more panels`;
+    const shown = all.filter(e => panelShown(e) || controls.showIdle);
+    const wanted = shown.map(e => e.card);
+    // Leaves the cards (and so a focused field) in place when nothing moved.
+    const current = Array.from(controlsView.children).filter(n => n.classList.contains('cp'));
+    if (wanted.length !== current.length || wanted.some((c, i) => c !== current[i])) {
+      controlsView.textContent = '';
+      for (const c of wanted) controlsView.appendChild(c);
+    }
+    if (!wanted.length) {
+      if (!controlsView.querySelector('.empty-log')) {
+        controlsView.appendChild(Object.assign(document.createElement('div'), { className: 'empty-log' }));
+      }
+      controlsView.querySelector('.empty-log').textContent = !state.running
+        ? 'Open while a simulator runs to set its control panels.'
+        : all.length ? 'The app is not using any control panel yet.' : 'No control panels.';
+    }
+    if (!controlsEl.hidden) reportSize();
+  }
+
+  async function pollControls() {
+    if (!controlsEl.open || controls.inFlight || !initialized || snapshot) return;
+    if (document.visibilityState === 'hidden' || !state.running) return;
+    const key = controlsKey();
+    if (!key) return;
+    if (key !== controls.key) resetControls(key);
+    controls.inFlight = true;
+    try {
+      const res = await callTool('simulator_command', simArgs({ cmd: 'controls', op: 'list' }));
+      if (key !== controlsKey()) return;
+      if (!res || res.isError) {
+        const text = Array.isArray(res?.content)
+          ? res.content.filter(b => b?.type === 'text').map(b => b.text).join(' ')
+          : '';
+        controlsStatus.textContent = `Controls failed${text ? `: ${text.slice(0, 120)}` : ''}`;
+        return;
+      }
+      const structured = res.structuredContent || {};
+      if (Array.isArray(structured.events)) appendEvents(structured.events);
+      const list = Array.isArray(structured.result?.panels) ? structured.result.panels : [];
+      const listed = new Set(list.map(p => p?.id));
+      for (const [id, entry] of controls.panels) {
+        if (!listed.has(id)) { entry.card.remove(); controls.panels.delete(id); }
+      }
+      for (const p of list) onControlsEvent(p);
+      renderControls();
+    } catch (err) {
+      controlsStatus.textContent = `Controls failed: ${err.message}`;
+    } finally {
+      controls.inFlight = false;
+    }
+  }
+
+  function syncControlsTimer() {
+    const want = controlsEl.open && !snapshot;
+    if (want && !controls.timer) {
+      controls.timer = setInterval(() => void pollControls(), CONTROLS_POLL_MS);
+      void pollControls();
+    } else if (!want && controls.timer) {
+      clearInterval(controls.timer);
+      controls.timer = null;
+    }
+  }
+
+  controlsEl.addEventListener('toggle', () => {
+    if (controlsEl.open) renderControls();
+    syncControlsTimer();
+  });
+  controlsShowIdle.addEventListener('change', () => {
+    controls.showIdle = controlsShowIdle.checked;
+    renderControls();
+  });
+
+  // ---------------------------------------------------------------------------------------------
   // Pointer gesture handling on each device screen
   // ---------------------------------------------------------------------------------------------
 
@@ -1807,6 +2170,7 @@
       { label: 'Live updates', checked: Boolean(liveTimer), disabled: !state.running, run: toggleLive },
       { label: 'Refresh screen', disabled: !initialized || busy || !state.simulatorId, run: () => void refreshScreenshot() },
       ...(isHttpTransport ? [] : [{ label: 'Snapshot to chat', disabled: !initialized || !currentFrames().length, run: () => void snapshotToChat() }]),
+      ...(snapshot ? [] : [{ label: 'Controls', checked: !controlsEl.hidden, disabled: !state.running, run: () => togglePanel(controlsEl) }]),
       { label: 'Logcat', checked: !logcatEl.hidden, run: () => togglePanel(logcatEl) },
       { label: 'Events', checked: !eventsEl.hidden, run: () => togglePanel(eventsEl) },
       { sep: true },
@@ -1873,7 +2237,7 @@
     }
   }
 
-  /** Logcat and Events open below the screen and close again; nothing remembers them. */
+  /** Controls, Logcat and Events open below the screen and close again; nothing remembers them. */
   function togglePanel(panel) {
     const open = panel.hidden;
     panel.hidden = !open;
@@ -1881,7 +2245,7 @@
     if (open) panel.scrollIntoView({ block: 'nearest' });
     reportSize();
   }
-  for (const panel of [logcatEl, eventsEl]) {
+  for (const panel of [controlsEl, logcatEl, eventsEl]) {
     panel.addEventListener('toggle', () => {
       if (!panel.open && !panel.hidden) { panel.hidden = true; reportSize(); }
     });

@@ -41,6 +41,11 @@ final class WearWatchFaceControls implements ControlPanel {
   }
 
   @Override
+  public boolean isFeatured() {
+    return spec.featured;
+  }
+
+  @Override
   public List<ControlSpec> controls() {
     return spec.controls;
   }

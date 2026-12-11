@@ -29,7 +29,10 @@ public final class BuiltInControlPanels {
               "Tallinn",
               "Custom"));
 
-  /** The device's location fix, as the {@code location} command sets it. */
+  /**
+   * The device's location fix, as the {@code location} command sets it. Featured: hosts offer it
+   * whether or not the app has asked for a location yet.
+   */
   public static final ControlPanelSpec LOCATION =
       new ControlPanelSpec(
           "location",
@@ -42,12 +45,14 @@ public final class BuiltInControlPanels {
               ControlSpec.number("accuracy", "Accuracy", 0, 5_000, 1).withUnit("m"),
               ControlSpec.number("altitude", "Altitude", -500, 9_000, 1).withUnit("m"),
               ControlSpec.number("speed", "Speed", 0, 100, 0.1).withUnit("m/s"),
-              ControlSpec.number("bearing", "Bearing", 0, 360, 1).withUnit("°")));
+              ControlSpec.number("bearing", "Bearing", 0, 360, 1).withUnit("°")),
+          /* featured= */ true);
 
   /**
    * A watch's heart rate and daily totals, as the {@code health} command sets them, and the
    * exercise in progress: its state, laps, active time and totals, with the buttons a watch's
    * exercise app offers (pause, resume, lap, end), as the {@code whs} command drives them.
+   * Featured: a watch's sensors are worth setting before the app first reads them.
    */
   public static final ControlPanelSpec HEALTH_SERVICES =
       new ControlPanelSpec(
@@ -69,7 +74,8 @@ public final class BuiltInControlPanels {
               ControlSpec.action("pause", "Pause").inGroup("Exercise"),
               ControlSpec.action("resume", "Resume").inGroup("Exercise"),
               ControlSpec.action("lap", "Lap").inGroup("Exercise"),
-              ControlSpec.action("end", "End exercise").inGroup("Exercise")));
+              ControlSpec.action("end", "End exercise").inGroup("Exercise")),
+          /* featured= */ true);
 
   /**
    * A TV's remote: its D-pad, select, Back, Home and play/pause, each pressed as the {@code key}

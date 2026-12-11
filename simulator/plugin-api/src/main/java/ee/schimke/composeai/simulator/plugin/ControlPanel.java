@@ -55,6 +55,16 @@ public interface ControlPanel {
     return false;
   }
 
+  /**
+   * Whether hosts offer this panel by default, whether or not the app is using it: controls that
+   * are generally useful on any app, such as the device's location, rather than ones for a single
+   * service, which hosts show once the app {@link #isActive() uses} them and otherwise keep behind
+   * a "more panels" choice. Defaults to {@code false}.
+   */
+  default boolean isFeatured() {
+    return false;
+  }
+
   /** Display order among panels: lower first, then by {@link #id()}. Defaults to {@code 0}. */
   default int order() {
     return 0;

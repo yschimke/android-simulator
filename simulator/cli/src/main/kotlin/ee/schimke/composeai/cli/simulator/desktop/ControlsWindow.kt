@@ -60,9 +60,10 @@ import kotlinx.serialization.json.intOrNull
  * whose values become the document's named values; the document reports an edit as a host action,
  * which is sent back through [set] as `controls` `set`.
  *
- * The window shows itself the first time a panel becomes active (the app registered a Health
- * Services callback, asked for location…), unless the person has closed it; View › Controls shows
- * and hides it.
+ * The window lists the featured panels (generally useful, such as the device's location) and those
+ * the app is using; the rest wait behind "Show N more panels". It shows itself the first time a
+ * panel becomes active (the app registered a Health Services callback, asked for location…), unless
+ * the person has closed it; View › Controls shows and hides it.
  */
 internal class ControlsWindow(
   private val owner: Frame,
@@ -133,8 +134,8 @@ internal class ControlsWindow(
 
   /** Sizes to the panels shown, but no taller than [MAX_HEIGHT]: past that, the list scrolls. */
   private fun fit() {
-    val visible = panels.values.filter { it.isActive || showIdle }
-    val idleHeader = if (panels.values.any { !it.isActive }) 44 else 0
+    val visible = panels.values.filter { it.isShown || showIdle }
+    val idleHeader = if (panels.values.any { !it.isShown }) 44 else 0
     val panelsHeight = visible.sumOf { it.heightDp + 17 }
     val height = (idleHeader + panelsHeight + 16).coerceIn(MIN_HEIGHT, MAX_HEIGHT)
     val size = scaledSize(WINDOW_WIDTH, height)
@@ -174,17 +175,15 @@ internal class ControlsWindow(
   @Composable
   private fun Content() {
     val all = panels.values.toList()
-    val idleCount = all.count { !it.isActive }
+    val idleCount = all.count { !it.isShown }
     val visible =
-      all.filter { it.isActive || showIdle }.sortedWith(compareBy({ it.order }, { it.id }))
+      all.filter { it.isShown || showIdle }.sortedWith(compareBy({ it.order }, { it.id }))
     val scrollState = rememberScrollState()
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
       Column(modifier = Modifier.fillMaxSize()) {
         if (idleCount > 0) {
-          val label =
-            if (idleCount == 1) "Show 1 panel the app is not using"
-            else "Show $idleCount panels the app is not using"
+          val label = if (idleCount == 1) "Show 1 more panel" else "Show $idleCount more panels"
           Row(
             modifier =
               Modifier.fillMaxWidth()
@@ -248,6 +247,8 @@ internal class ControlsWindow(
 
   private inner class PanelState(val id: String, described: JsonObject) {
     val order = (described["order"] as? JsonPrimitive)?.intOrNull ?: 0
+    /** Generally useful (the device's location): shown whether or not the app uses it. */
+    val featured = (described["featured"] as? JsonPrimitive)?.booleanOrNull == true
     /** The controls this view was written for, as the simulator listed them. */
     val controlsJson: String = described["controls"].toString()
     private val controls = NativeControlPanelDocument.controls(described)
@@ -262,6 +263,10 @@ internal class ControlsWindow(
     /** Whether the app is using this panel's service, as the simulator last said. */
     val isActive: Boolean
       get() = active == true
+
+    /** Shown without asking: featured, or in use by the app. The rest wait behind "more". */
+    val isShown: Boolean
+      get() = featured || isActive
 
     init {
       setNativeValues(namedValues, controls, described)

@@ -1200,20 +1200,26 @@
   }
 
   // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
-  // Services' steps or the device's location. On the page are the panels the app is using (each
-  // opens by itself when the app starts using it), those it has used this session, and those the
-  // person added from the menu; the menu lists the rest. Added panels are kept for the app in this
-  // browser (`localStorage`, `sim-panels:<appId>`), and each has a × to take it off again.
+  // Services' steps or the device's location. On the page are the featured panels (generally
+  // useful whatever the app does, such as Location: collapsed until the app uses one or the person
+  // opens it), the panels the app is using (each opens by itself when the app starts using it),
+  // those it has used this session, and those the person added from the menu; the menu lists the
+  // rest. Added panels are kept for the app in this browser (`localStorage`, `sim-panels:<appId>`),
+  // and each has a × to take it off again; a featured panel taken off stays off for the app
+  // (`sim-panels-off:<appId>`) until it is added again.
   const panels = new Map();
   const PINS_KEY = 'sim-panels:' + cfg.appId;
   let pins = (() => { try { const v = JSON.parse(localStorage.getItem(PINS_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; } })();
   function savePins() { try { localStorage.setItem(PINS_KEY, JSON.stringify(pins)); } catch (_) {} }
+  const OFF_KEY = 'sim-panels-off:' + cfg.appId;
+  let offs = (() => { try { const v = JSON.parse(localStorage.getItem(OFF_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; } })();
+  function saveOffs() { try { localStorage.setItem(OFF_KEY, JSON.stringify(offs)); } catch (_) {} }
   // The panels the app has used this session, by key: kept when a new lane reloads the panels (a
   // device joining), forgotten when the session ends.
   const usedPanels = new Set();
   let controlsGen = 0;
   function controlsReset(sessionEnded) { controlsGen++; panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); if (sessionEnded) usedPanels.clear(); const root = $('sim-controls'); root.innerHTML = ''; root.hidden = true; controlsCount(); }
-  const onPage = (e) => e.active || usedPanels.has(e.key) || pins.includes(e.key);
+  const onPage = (e) => e.active || usedPanels.has(e.key) || pins.includes(e.key) || (e.featured && !offs.includes(e.key));
   function placePanel(e) {
     const shown = onPage(e);
     const wasOff = e.det.classList.contains('off');
@@ -1235,6 +1241,7 @@
   function addPanel(key) {
     const e = panels.get(key); if (!e) return;
     if (!pins.includes(key)) { pins = pins.concat([key]); savePins(); }
+    if (offs.includes(key)) { offs = offs.filter((k) => k !== key); saveOffs(); }
     placePanel(e);
     if (!e.det.open) { e.programmatic = true; e.det.open = true; }
     fit(e); controlsBar();
@@ -1243,6 +1250,7 @@
   function removePanel(key) {
     const e = panels.get(key); if (!e) return;
     pins = pins.filter((k) => k !== key); savePins();
+    if (e.featured && !offs.includes(key)) { offs = offs.concat([key]); saveOffs(); }
     usedPanels.delete(key); placePanel(e); controlsBar();
   }
   // The menu of the panels not on the page, by title (and device, with several).
@@ -1587,7 +1595,7 @@
       const canvas = document.createElement('canvas'); canvas.className = 'rc'; canvas.setAttribute('aria-label', (p.title || p.id) + ' controls');
       const stage = document.createElement('div'); stage.className = 'rc-stage'; stage.appendChild(canvas);
       det.appendChild(stage);
-      entry = { key: k, device, unpin, det, badge, canvas, title: p.title || p.id, controls: p.controls || [], controlsKey: JSON.stringify(p.controls || []), gen: 0, drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
+      entry = { key: k, device, unpin, det, badge, canvas, title: p.title || p.id, controls: p.controls || [], controlsKey: JSON.stringify(p.controls || []), gen: 0, drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, featured: !!p.featured, order: p.order || 0 };
       det.addEventListener('toggle', () => { if (det.open) play(entry); fit(entry); if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
       panels.set(k, entry);
       const after = Array.from(panels.values()).filter((e) => e !== entry && e.det.isConnected && e.order > entry.order).sort((a, b) => a.order - b.order)[0];

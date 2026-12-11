@@ -17,11 +17,20 @@ public final class ControlPanelSpec {
   public final int order;
   public final List<ControlSpec> controls;
 
+  /** Whether hosts offer the panel by default: see {@link ControlPanel#isFeatured()}. */
+  public final boolean featured;
+
   public ControlPanelSpec(String id, String title, int order, List<ControlSpec> controls) {
+    this(id, title, order, controls, false);
+  }
+
+  public ControlPanelSpec(
+      String id, String title, int order, List<ControlSpec> controls, boolean featured) {
     this.id = Objects.requireNonNull(id, "id");
     this.title = Objects.requireNonNull(title, "title");
     this.order = order;
     this.controls = Collections.unmodifiableList(new ArrayList<>(controls));
+    this.featured = featured;
   }
 
   /** The control keyed {@code key}, or {@code null}. */

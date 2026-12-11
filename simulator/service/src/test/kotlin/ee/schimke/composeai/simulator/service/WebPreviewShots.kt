@@ -279,8 +279,10 @@ class WebPreviewShots {
     shot("viewer-paired-dismissed", "Viewer: the watch dismissed, to add later")
     context.close()
 
-    // Control panels: one the app uses, shown; the rest in the menu, one of them then added. A
-    // fresh context, so no earlier session is resumed and no panel was added before.
+    // Control panels: a featured one (Location, collapsed until opened) and one the app uses,
+    // shown; the rest in the menu, one of them then added. A fresh context, so no earlier session
+    // is
+    // resumed and no panel was added before.
     runtime.answers["controls"] = Json.parseToJsonElement(CONTROL_PANELS)
     val controls = browser.newContext(contextOptions())
     page = controls.newPage()
@@ -294,7 +296,14 @@ class WebPreviewShots {
     page.click("#sim-status-tools")
     await("#sim-controls details.active canvas.rc")
     page.waitForTimeout(800.0)
-    shot("viewer-controls", "Viewer: the control panel the app uses, the others in a menu")
+    assertTrue(
+      page.isVisible("#sim-controls details:not(.off):not(.active) summary:has-text('Location')"),
+      "the featured Location panel is not on the page",
+    )
+    shot(
+      "viewer-controls",
+      "Viewer: the featured control panel and the one the app uses, the others in a menu",
+    )
 
     page.selectOption("#sim-controls .controls-bar select", "phone/battery")
     page.waitForTimeout(800.0)
@@ -890,7 +899,7 @@ class WebPreviewShots {
     const val CONTROL_PANELS =
       """
       {"document":null,"panels":[
-        {"id":"location","title":"Location","active":true,"order":1,"controls":[
+        {"id":"location","title":"Location","active":false,"featured":true,"order":1,"controls":[
           {"key":"lat","label":"Latitude","type":"number","min":-90,"max":90,"step":0.0001},
           {"key":"lng","label":"Longitude","type":"number","min":-180,"max":180,"step":0.0001},
           {"key":"mock","label":"Mock location","type":"toggle"}],
@@ -899,7 +908,7 @@ class WebPreviewShots {
           {"key":"level","label":"Level","type":"integer","min":0,"max":100,"step":1,"unit":"%"},
           {"key":"charging","label":"Charging","type":"toggle"}],
           "values":{"level":76,"charging":false}},
-        {"id":"network","title":"Network","active":false,"order":3,"controls":[
+        {"id":"network","title":"Network","active":true,"order":3,"controls":[
           {"key":"online","label":"Online","type":"toggle"},
           {"key":"metered","label":"Metered","type":"toggle"}],
           "values":{"online":true,"metered":false}},
