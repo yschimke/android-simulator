@@ -72,7 +72,9 @@ once its imports resolve. In LNReader's 30 libraries:
      - `__cxa_atexit` registers nothing. glibc would run the libraries' static destructors at
        the JVM's exit, on its VM thread, which is not attached, and fbjni's then aborted the
        process ("Unable to retrieve jni environment"). An app's process is killed on Android,
-       not exited.
+       not exited. For the same reason `BionicLibraries` empties each library's `.fini_array`,
+       which glibc's linker also runs at exit: ZigZag's `libnms.so` lists a function that takes a
+       `JavaVM*` there, and the VM thread jumped into its data calling it.
    - **`liblog.so`, `libandroid.so`, `libjnigraphics.so`** reuse the React Native host builds'
      shims. `libandroid.so` adds a real `ANativeWindow` over the Java `Surface` it is made from
      (`nativewindow.c`), and the APIs a native main loop uses (`platform.c`): `ALooper` (epoll,
