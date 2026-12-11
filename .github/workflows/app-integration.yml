@@ -33,7 +33,7 @@ on:
       - samples/scenarios/react-native/**
       - host-natives/bionic/**
       - host-natives/react-native/shim/**
-      - simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/BionicLibraries.kt
+      - simulator/launch/src/main/kotlin/ee/schimke/composeai/simulator/launch/BionicLibraries.kt
 
 permissions:
   contents: read
