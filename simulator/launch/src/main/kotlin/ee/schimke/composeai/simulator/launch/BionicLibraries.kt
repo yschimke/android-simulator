@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli
+package ee.schimke.composeai.simulator.launch
 
 import java.io.File
 import java.nio.ByteBuffer
@@ -22,21 +22,21 @@ import java.util.zip.ZipFile
  * to glibc. The simulator gets the directory as its `java.library.path` and as [PROPERTY], which
  * has `SoLoaderHost` load every library in it `RTLD_DEEPBIND` and in dependency order.
  */
-object BionicLibraries {
+public object BionicLibraries {
   /**
    * A directory of stand-ins (`host-natives/bionic/build.sh <dir>`), used for any APK with x86_64
    * libraries; or `off`, for none.
    */
-  const val ENV = "ANDROID_SIMULATOR_BIONIC"
+  public const val ENV: String = "ANDROID_SIMULATOR_BIONIC"
 
   /** The distribution's stand-ins, built by `:simulator-cli:stageBionic`. */
-  const val SIDECAR = "lib-bionic"
+  public const val SIDECAR: String = "lib-bionic"
 
   /** A library only a React Native APK carries: those take the route by default. */
   private const val REACT_NATIVE = "libreactnative.so"
 
   /** `SoLoaderHost.BIONIC_DIR`. */
-  const val PROPERTY = "composeai.simulator.bionic.dir"
+  public const val PROPERTY: String = "composeai.simulator.bionic.dir"
 
   /** Bumped when [rewrite] changes what it writes, so cached directories are rebuilt. */
   internal const val STAMP = "bionic-4"
@@ -78,13 +78,12 @@ object BionicLibraries {
    * directory for any APK, else the distribution's ([bundled]) for a React Native APK on Linux
    * x86_64 (other hosts fall back to host builds without a word).
    */
-  fun standInsFor(
+  public fun standInsFor(
     apk: File,
     env: (String) -> String? = System::getenv,
-    bundled: () -> File? = {
-      ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport.locateSidecarDir(SIDECAR)
-    },
-    platform: String? = HostNativesProvision.currentPlatformToken(),
+    /** The distribution's [SIDECAR] directory, when it has one. */
+    bundled: () -> File?,
+    platform: String? = HostNatives.currentPlatformToken(),
   ): File? {
     val setting = env(ENV)?.trim().orEmpty()
     if (setting.lowercase() in setOf("off", "0", "false")) return null
@@ -103,12 +102,11 @@ object BionicLibraries {
    * its Android build. Null when [ENV] is `off` or names a directory ([standInsFor] then decides
    * for every library), or on any other host.
    */
-  fun standInsForRest(
+  public fun standInsForRest(
     env: (String) -> String? = System::getenv,
-    bundled: () -> File? = {
-      ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport.locateSidecarDir(SIDECAR)
-    },
-    platform: String? = HostNativesProvision.currentPlatformToken(),
+    /** The distribution's [SIDECAR] directory, when it has one. */
+    bundled: () -> File?,
+    platform: String? = HostNatives.currentPlatformToken(),
   ): File? {
     if (env(ENV)?.trim().orEmpty().isNotEmpty()) return null
     if (platform != "linux-x86_64") return null
@@ -119,12 +117,12 @@ object BionicLibraries {
    * The readied directory for [apk], or null (logged) when this host or APK cannot take the route:
    * not Linux x86_64, no x86_64 libraries in the APK, or the stand-ins missing.
    */
-  fun prepare(
+  public fun prepare(
     apk: File,
     standIns: File,
     cacheRoot: File,
     log: (String) -> Unit = { System.err.println(it) },
-    platform: String? = HostNativesProvision.currentPlatformToken(),
+    platform: String? = HostNatives.currentPlatformToken(),
     /** File names (`libgdx.so`) left out: those a host build stands in for. */
     skip: Set<String> = emptySet(),
   ): File? {
@@ -204,7 +202,7 @@ object BionicLibraries {
   }
 
   /** What one library's [rewrite] did: the imports bound to glibc's and to the shim's. */
-  data class Rewrite(val cleared: List<String>, val kept: List<String>)
+  public data class Rewrite(val cleared: List<String>, val kept: List<String>)
 
   /**
    * Edits [data], an x86_64 bionic library, in place (`.gnu.version` and `.gnu.version_r` only):
@@ -215,7 +213,7 @@ object BionicLibraries {
    * - every version need on those four is made weak, so one the shim does not define (`LIBC_N`) is
    *   no error.
    */
-  fun rewrite(data: ByteArray, shim: Set<String>): Rewrite {
+  public fun rewrite(data: ByteArray, shim: Set<String>): Rewrite {
     val elf = Elf(data)
     val dynsym = elf.section(SHT_DYNSYM)
     val versym = elf.section(SHT_GNU_VERSYM)

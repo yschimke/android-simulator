@@ -1472,11 +1472,15 @@ public object AppSimulatorLauncher {
     listOfNotNull(host.fonts?.dir?.absoluteFile?.also(File::mkdirs))
 
   private fun libraryNatives(host: AppSimulatorHost, apk: File, sdk: Int): HostNatives.Resolution {
+    val log: (String) -> Unit = { System.err.println("app-simulator: $it") }
+    // A React Native APK's own x86_64 libraries, readied for glibc, in place of host builds.
+    bionicNatives(host, apk, log = log)?.let {
+      return it
+    }
     val dir = host.hostNativesDir?.absoluteFile ?: return HostNatives.Resolution.NONE
     // A library aliased under the APK's own load name goes beside the converted-APK cache, where
     // the CLI keeps its host natives (`<cache>/composeai/host-natives`).
     val aliases = File(cacheRoot(host).parentFile, "host-natives")
-    val log: (String) -> Unit = { System.err.println("app-simulator: $it") }
     val libraries = runCatching {
       HostNatives.fromDirectory(dir, apk, sdk, aliasRoot = aliases, log = log)
     }
@@ -1487,6 +1491,48 @@ public object AppSimulatorLauncher {
     }
       .getOrDefault(HostNatives.Resolution.NONE)
     return if (flutter.dirs.isEmpty()) libraries else flutter + libraries
+  }
+
+  /**
+   * The bionic route (`docs/design/SIMULATOR_BIONIC.md`) for [apk], as the CLI takes it: a React
+   * Native APK's own x86_64 libraries, readied against the distribution's `lib-bionic/` stand-ins
+   * into a directory beside the converted-APK cache, under the host-natives root a pooled jail
+   * already binds ([nativeRoots]). Null when the APK does not take the route (not React Native, not
+   * Linux x86_64, no stand-ins) or it could not be readied, which costs the app its native code,
+   * never the launch.
+   */
+  internal fun bionicNatives(
+    host: AppSimulatorHost,
+    apk: File,
+    env: (String) -> String? = System::getenv,
+    log: (String) -> Unit = { System.err.println("app-simulator: $it") },
+    platform: String? = HostNatives.currentPlatformToken(),
+  ): HostNatives.Resolution? {
+    val home = host.home ?: distribution()
+    val standIns =
+      BionicLibraries.standInsFor(
+        apk,
+        env,
+        bundled = { home?.let { File(it, BionicLibraries.SIDECAR) }?.takeIf(File::isDirectory) },
+        platform,
+      ) ?: return null
+    val dir =
+      try {
+        BionicLibraries.prepare(
+          apk,
+          standIns,
+          File(cacheRoot(host).parentFile, "host-natives"),
+          log = { log(it) },
+          platform = platform,
+        )
+      } catch (e: Exception) {
+        log("bionic: could not ready ${apk.name}'s libraries: $e")
+        null
+      } ?: return null
+    return HostNatives.Resolution(
+      listOf(dir.absoluteFile),
+      mapOf(BionicLibraries.PROPERTY to dir.absolutePath),
+    )
   }
 
   private operator fun HostNatives.Resolution.plus(

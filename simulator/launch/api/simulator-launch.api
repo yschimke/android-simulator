@@ -335,6 +335,33 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorSession$Def
 	public static synthetic fun startDevice$default (Lee/schimke/composeai/simulator/launch/AppSimulatorSession;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Lee/schimke/composeai/simulator/launch/AppSimulatorDeviceSetup;ILjava/lang/Object;)V
 }
 
+public final class ee/schimke/composeai/simulator/launch/BionicLibraries {
+	public static final field ENV Ljava/lang/String;
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/BionicLibraries;
+	public static final field PROPERTY Ljava/lang/String;
+	public static final field SIDECAR Ljava/lang/String;
+	public final fun prepare (Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;)Ljava/io/File;
+	public static synthetic fun prepare$default (Lee/schimke/composeai/simulator/launch/BionicLibraries;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;ILjava/lang/Object;)Ljava/io/File;
+	public final fun rewrite ([BLjava/util/Set;)Lee/schimke/composeai/simulator/launch/BionicLibraries$Rewrite;
+	public final fun standInsFor (Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Ljava/lang/String;)Ljava/io/File;
+	public static synthetic fun standInsFor$default (Lee/schimke/composeai/simulator/launch/BionicLibraries;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Ljava/lang/String;ILjava/lang/Object;)Ljava/io/File;
+	public final fun standInsForRest (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Ljava/lang/String;)Ljava/io/File;
+	public static synthetic fun standInsForRest$default (Lee/schimke/composeai/simulator/launch/BionicLibraries;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Ljava/lang/String;ILjava/lang/Object;)Ljava/io/File;
+}
+
+public final class ee/schimke/composeai/simulator/launch/BionicLibraries$Rewrite {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Lee/schimke/composeai/simulator/launch/BionicLibraries$Rewrite;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/BionicLibraries$Rewrite;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/BionicLibraries$Rewrite;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCleared ()Ljava/util/List;
+	public final fun getKept ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class ee/schimke/composeai/simulator/launch/DataLayerHub : java/lang/AutoCloseable {
 	public static final field Companion Lee/schimke/composeai/simulator/launch/DataLayerHub$Companion;
 	public static final field DEFAULT_MAX_CONNECTIONS I

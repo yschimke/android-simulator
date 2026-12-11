@@ -9,8 +9,10 @@ pipeline (`SIMULATOR_REACT_NATIVE.md`) instead compiles every library again for 
 app version.
 
 An APK that carries `lib/x86_64/libreactnative.so` takes this route on a Linux x86_64 host. It
-uses the stand-ins the distribution ships in `lib-bionic/`. The CLI (`BionicLibraries`) readies
-the APK's libraries at launch, and `SoLoaderHost` loads them. `ANDROID_SIMULATOR_BIONIC` changes
+uses the stand-ins the distribution ships in `lib-bionic/`. `BionicLibraries` (in
+`:simulator-launch`) readies the APK's libraries at launch, for the CLI and for a hosted simulator
+(`AppSimulatorLauncher`, which binds the readied directory into the app's jail), and
+`SoLoaderHost` loads them. `ANDROID_SIMULATOR_BIONIC` changes
 that:
 - `off` turns the route off;
 - a directory of stand-ins (`host-natives/bionic/build.sh <dir>`) is used instead, for any APK

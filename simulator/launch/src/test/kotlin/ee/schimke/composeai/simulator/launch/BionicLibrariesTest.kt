@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli
+package ee.schimke.composeai.simulator.launch
 
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -69,6 +69,62 @@ class BionicLibrariesTest {
         .toInt(),
     )
     assertTrue(logs.none { "only on Linux" in it }, logs.toString())
+  }
+
+  @Test
+  fun aHostedLauncherReadiesAReactNativeApkFromTheDistributionsStandIns() {
+    val root = Files.createTempDirectory("bionic").toFile()
+    val home = File(root, "android-simulator")
+    File(home, BionicLibraries.SIDECAR).apply {
+      mkdirs()
+      File(this, "libc.so").writeBytes(library())
+      File(this, "libbionicloader.so").writeBytes(byteArrayOf(1))
+    }
+    fun apk(name: String, library: String) =
+      File(root, name).also { file ->
+        ZipOutputStream(file.outputStream()).use { zip ->
+          zip.putNextEntry(ZipEntry("lib/x86_64/$library"))
+          zip.write(library())
+        }
+      }
+    val reactNative = apk("rn.apk", "libreactnative.so")
+    val host = AppSimulatorHost(home = home, cacheDir = File(root, "cache/simulator"))
+    val noEnv: (String) -> String? = { null }
+    val logs = mutableListOf<String>()
+
+    val natives =
+      AppSimulatorLauncher.bionicNatives(host, reactNative, noEnv, logs::add, "linux-x86_64")!!
+
+    val dir = natives.dirs.single()
+    // Beside the converted-APK cache, under the root a pooled jail binds.
+    assertEquals(File(root, "cache/host-natives/bionic").absoluteFile, dir.parentFile)
+    assertEquals(mapOf(BionicLibraries.PROPERTY to dir.absolutePath), natives.properties)
+    assertTrue(File(dir, "libreactnative.so").isFile, dir.list()!!.toList().toString())
+    // Any other APK, another host, the route turned off or no stand-ins: none.
+    assertNull(
+      AppSimulatorLauncher.bionicNatives(
+        host,
+        apk("other.apk", "libapp.so"),
+        noEnv,
+        logs::add,
+        "linux-x86_64",
+      ),
+    )
+    assertNull(
+      AppSimulatorLauncher.bionicNatives(host, reactNative, noEnv, logs::add, "macos-arm64"),
+    )
+    assertNull(
+      AppSimulatorLauncher.bionicNatives(host, reactNative, { "off" }, logs::add, "linux-x86_64"),
+    )
+    assertNull(
+      AppSimulatorLauncher.bionicNatives(
+        AppSimulatorHost(home = File(root, "empty"), cacheDir = File(root, "cache/simulator")),
+        reactNative,
+        noEnv,
+        logs::add,
+        "linux-x86_64",
+      ),
+    )
   }
 
   @Test

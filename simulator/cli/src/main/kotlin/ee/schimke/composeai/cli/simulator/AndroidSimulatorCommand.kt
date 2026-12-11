@@ -1,6 +1,5 @@
 package ee.schimke.composeai.cli.simulator
 
-import ee.schimke.composeai.cli.BionicLibraries
 import ee.schimke.composeai.cli.FlutterHostEngine
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.browser.BrowserBroker
@@ -29,6 +28,7 @@ import ee.schimke.composeai.io.composeAiCacheDir
 import ee.schimke.composeai.simulator.launch.AndroidNames
 import ee.schimke.composeai.simulator.launch.ApkConversionCache
 import ee.schimke.composeai.simulator.launch.ApkConverter
+import ee.schimke.composeai.simulator.launch.BionicLibraries
 import ee.schimke.composeai.simulator.launch.DataLayerHub
 import ee.schimke.composeai.simulator.launch.FileFacts
 import ee.schimke.composeai.simulator.launch.SimulatorJvm
@@ -3181,6 +3181,10 @@ class AndroidSimulatorCommand(
     return Debug(port ?: Jdwp.freePort(), suspend)
   }
 
+  /** The distribution's stand-ins for the bionic route, built by `:simulator-cli:stageBionic`. */
+  private fun bionicSidecar(): File? =
+    SimulatorRuntimeSupport.locateSidecarDir(BionicLibraries.SIDECAR)
+
   /** What [hostNatives] adds to a simulator's command line. */
   data class HostNatives(val libraryPath: List<String>, val properties: Map<String, String>)
 
@@ -3195,7 +3199,7 @@ class AndroidSimulatorCommand(
       return HostNatives(emptyList(), emptyMap())
     }
     // A React Native APK's own x86_64 libraries, readied for glibc, in place of host builds.
-    BionicLibraries.standInsFor(apk)?.let { standIns ->
+    BionicLibraries.standInsFor(apk, bundled = ::bionicSidecar)?.let { standIns ->
       val dir =
         BionicLibraries.prepare(apk, standIns, HostNativesProvision.cacheRoot()) ?: return@let
       return HostNatives(
@@ -3221,7 +3225,7 @@ class AndroidSimulatorCommand(
       )
     // The APK's other x86_64 libraries (its own C or C++), readied for glibc beside them.
     val rest =
-      BionicLibraries.standInsForRest()?.let { standIns ->
+      BionicLibraries.standInsForRest(bundled = ::bionicSidecar)?.let { standIns ->
         BionicLibraries.prepare(
           apk,
           standIns,
