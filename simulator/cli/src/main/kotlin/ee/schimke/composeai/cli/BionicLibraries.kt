@@ -39,7 +39,7 @@ object BionicLibraries {
   const val PROPERTY = "composeai.simulator.bionic.dir"
 
   /** Bumped when [rewrite] changes what it writes, so cached directories are rebuilt. */
-  internal const val STAMP = "bionic-3"
+  internal const val STAMP = "bionic-4"
 
   private const val ABI_DIR = "lib/x86_64/"
   private const val SHT_DYNSYM = 11
@@ -369,11 +369,17 @@ object BionicLibraries {
   }
 
   /**
-   * Shortens [data]'s `DT_INIT_ARRAY` and `DT_FINI_ARRAY` past their trailing entries that are 0 or
-   * -1 and that no `DT_RELA` relocation fills, in place, and returns whether it did. Bionic's
-   * linker skips such entries; glibc's calls them, and jumped to address 0 in the constructors of
-   * libraries older NDKs built (Status' `libucrop.so` ends both arrays with a 0). Runs after
-   * [unpackRelocations], whose table the relocated entries are then in.
+   * Shortens [data]'s `DT_INIT_ARRAY` past its trailing entries that are 0 or -1 and that no
+   * `DT_RELA` relocation fills, and empties its `DT_FINI_ARRAY`, in place, and returns whether it
+   * changed either. Bionic's linker skips such entries; glibc's calls them, and jumped to address 0
+   * in the constructors of libraries older NDKs built (Status' `libucrop.so` ends both arrays with
+   * a 0). Runs after [unpackRelocations], whose table the relocated entries are then in.
+   *
+   * Bionic runs a library's destructors only when it is unloaded, and an app's libraries never are:
+   * its process is killed, not exited. glibc runs every loaded library's at the JVM's exit, on its
+   * VM thread, which these libraries never expect (ZigZag's `libnms.so` lists a function that takes
+   * a `JavaVM*` among them, and jumped into its own data when glibc called it). The stand-in
+   * `__cxa_atexit` drops the destructors registered at run time for the same reason.
    */
   internal fun dropNullConstructors(data: ByteArray): Boolean {
     val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
@@ -410,7 +416,7 @@ object BionicLibraries {
       val sizeTag = tags[size] ?: continue
       val address = buf.getLong(arrayTag + 8)
       val start = fileOffset(address) ?: continue
-      var bytes = buf.getLong(sizeTag + 8)
+      var bytes = if (array == DT_FINI_ARRAY) 0L else buf.getLong(sizeTag + 8)
       while (bytes >= 8) {
         val entry = address + bytes - 8
         val value = buf.getLong(start + (bytes - 8).toInt())

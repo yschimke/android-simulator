@@ -227,6 +227,33 @@ class BionicLibrariesTest {
     assertFalse(BionicLibraries.dropNullConstructors(data))
   }
 
+  @Test
+  fun destructorsAreDropped() {
+    // INIT_ARRAY at 0x2000: [0x1000]; FINI_ARRAY at 0x2100: [0x1100, 0x1200], both real.
+    val buf = ByteBuffer.allocate(0x3000).order(ByteOrder.LITTLE_ENDIAN)
+    buf.putInt(0, 0x464c457f).put(4, 2).put(5, 1)
+    buf.putLong(0x20, 0x40).putShort(0x36, 56).putShort(0x38, 2)
+    buf
+      .putInt(0x40, 1)
+      .putLong(0x48, 0)
+      .putLong(0x50, 0)
+      .putLong(0x60, 0x3000)
+      .putLong(0x68, 0x3000)
+    buf.putInt(0x78, 2).putLong(0x80, 0x800).putLong(0x88, 0x800).putLong(0x98, 80)
+    listOf(25L, 0x2000L, 27L, 8L, 26L, 0x2100L, 28L, 16L, 0L, 0L).forEachIndexed { i, v ->
+      buf.putLong(0x800 + i * 8, v)
+    }
+    buf.putLong(0x2000, 0x1000).putLong(0x2100, 0x1100).putLong(0x2108, 0x1200)
+    val data = buf.array()
+
+    assertTrue(BionicLibraries.dropNullConstructors(data))
+
+    val out = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+    assertEquals(8L, out.getLong(0x800 + 3 * 8))
+    assertEquals(0L, out.getLong(0x800 + 7 * 8))
+    assertFalse(BionicLibraries.dropNullConstructors(data))
+  }
+
   private companion object {
     /**
      * A library with a PT_LOAD of 0x5000 bytes, PT_DYNAMIC and PT_NOTE, whose dynamic section has
