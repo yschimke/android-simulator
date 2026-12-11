@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -103,6 +105,65 @@ class VerdictsTest(unittest.TestCase):
         text = triage.markdown(report)
         self.assertIn("| 10 | 2.0% |  | 2 | `t10s.png` |", text)
         self.assertIn("| simulator | dlopen | a\\|b | 2 |", text)
+
+    def test_a_failure_after_start_is_a_verdict(self) -> None:
+        report = {"ready_ms": 5000, "failure": "BrokenPipeError: [Errno 32] Broken pipe"}
+        self.assertEqual(
+            triage.verdicts(report)[0], "**Failed during the run:** BrokenPipeError: [Errno 32] Broken pipe"
+        )
+
+
+class FakeProcess:
+    def __init__(self, exit_code: int | None) -> None:
+        self.exit_code = exit_code
+
+    def poll(self) -> int | None:
+        return self.exit_code
+
+
+class FakeSimulator:
+    """Starts, then behaves as `script` says: the process's exit code and what `command` does."""
+
+    def __init__(self, exit_code: int | None, command_error: Exception | None) -> None:
+        self.process = FakeProcess(exit_code)
+        self.command_error = command_error
+        self.commands: list[str] = []
+
+    def wait_for(self, *_args) -> dict:
+        return {"event": "ready"}
+
+    def command(self, name: str, **_kwargs) -> dict:
+        self.commands.append(name)
+        if self.command_error:
+            raise self.command_error
+        return {}
+
+    def close(self) -> int:
+        return self.process.exit_code or 0
+
+
+class RunTest(unittest.TestCase):
+    def run_with(self, fake: FakeSimulator, taps: list) -> dict:
+        with tempfile.TemporaryDirectory() as out:
+            args = argparse.Namespace(
+                out=Path(out), java=None, cli=Path("android-simulator"), apk=Path("game.apk"), sdk=36,
+                seconds=0, shots=[], pref=[], tap=taps, startup_timeout=1,
+            )
+            with mock.patch.object(triage.smoke, "Simulator", lambda *_a: fake):
+                return triage.run(args)
+
+    def test_no_tap_is_sent_to_a_simulator_that_has_exited(self) -> None:
+        fake = FakeSimulator(exit_code=134, command_error=None)
+        report = self.run_with(fake, [(0.0, 10, 10)])
+        self.assertEqual(fake.commands, [])
+        self.assertTrue(report["exited_early"])
+        self.assertEqual(report["exited"], 134)
+
+    def test_a_broken_pipe_mid_run_still_gives_a_report_that_fails(self) -> None:
+        fake = FakeSimulator(exit_code=None, command_error=BrokenPipeError(32, "Broken pipe"))
+        report = self.run_with(fake, [(0.0, 10, 10)])
+        self.assertEqual(report["failure"], "BrokenPipeError: [Errno 32] Broken pipe")
+        self.assertIn("**Failed during the run:**", triage.verdicts(report)[0])
 
 
 if __name__ == "__main__":
