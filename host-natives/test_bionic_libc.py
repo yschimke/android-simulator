@@ -219,9 +219,10 @@ int main(int argc, char** argv) {
 }
 """
 
-# A fault in anonymous code while another thread is inside dlopen, running a constructor that
-# waits for the faulting thread: dladdr would block on the loader's lock until the constructor
-# gave up (here after 5 seconds); the fault must be handled at once.
+# Faults in anonymous code and in an app library while another thread is inside dlopen, running a
+# constructor that waits for the faulting thread: anything that takes the loader's lock (dladdr,
+# dlsym) would block until the constructor gave up (here after 5 seconds); both faults must be
+# handled at once. The shim is loaded with RTLD_DEEPBIND, as bionicloader.c loads it.
 SLOW_CONSTRUCTOR = r"""
 #include <poll.h>
 #include <stdlib.h>
@@ -247,9 +248,9 @@ SIGNAL_CHAIN_LOADER_LOCK = r"""
 
 struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
 static sigjmp_buf jb;
-static int runtime_hits;
+static int runtime_hits, app_hits;
 static void runtime(int s, siginfo_t* i, void* uc) { runtime_hits++; siglongjmp(jb, 1); }
-static void app(int s, siginfo_t* i, void* uc) { _exit(3); }
+static void app(int s, siginfo_t* i, void* uc) { app_hits++; siglongjmp(jb, 1); }
 static void* load(void* path) { return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
 static double now(void) {
   struct timespec t;
@@ -263,10 +264,12 @@ int main(int argc, char** argv) {
   a.sa_sigaction = runtime;
   a.sa_flags = SA_SIGINFO;
   sigaction(SIGSEGV, &a, NULL);
-  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  /* As bionicloader.c loads it. */
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
   if (!libc) { printf("dlopen: %s\n", dlerror()); return 2; }
   int (*bionic_sigaction)(int, const struct bionic_sigaction*, struct bionic_sigaction*) =
       dlsym(libc, "sigaction");
+  void (*crash)(void) = (void (*)(void))dlsym(dlopen(argv[3], RTLD_NOW | RTLD_LOCAL), "crash");
   struct bionic_sigaction mine = {4 /* SA_SIGINFO */, (void*)app, 0, 0};
   bionic_sigaction(SIGSEGV, &mine, NULL);
   int release[2];
@@ -282,10 +285,11 @@ int main(int argc, char** argv) {
   memcpy(jit, load_null, sizeof load_null);
   double before = now();
   if (!sigsetjmp(jb, 1)) ((void (*)(void))jit)();
+  if (!sigsetjmp(jb, 1)) crash();
   double handled = now() - before;
   write(release[1], "x", 1);
   pthread_join(loader, NULL);
-  printf("runtime=%d prompt=%s\n", runtime_hits, handled < 2.0 ? "yes" : "no");
+  printf("runtime=%d app=%d prompt=%s\n", runtime_hits, app_hits, handled < 2.0 ? "yes" : "no");
   return 0;
 }
 """
@@ -331,6 +335,65 @@ int main(int argc, char** argv) {
 }
 """
 
+# One thread swapping the app's handler between two registrations with different masks while
+# another faults in an app library over and over: every handler must run with its own
+# registration's mask, never one registration's handler with the other's mask.
+SIGNAL_CHAIN_SNAPSHOT = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <pthread.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static int (*bionic_sigaction)(int, const struct bionic_sigaction*, struct bionic_sigaction*);
+static __thread sigjmp_buf jb;
+static volatile int done;
+static long calls, mismatched;
+static int usr1_blocked(void) {
+  sigset_t now;
+  pthread_sigmask(SIG_SETMASK, NULL, &now);
+  return sigismember(&now, SIGUSR1);
+}
+static void blocking(int s, siginfo_t* i, void* uc) { calls++; if (!usr1_blocked()) mismatched++; siglongjmp(jb, 1); }
+static void open_(int s, siginfo_t* i, void* uc) { calls++; if (usr1_blocked()) mismatched++; siglongjmp(jb, 1); }
+static void runtime(int s, siginfo_t* i, void* uc) { siglongjmp(jb, 1); }
+static void* swapper(void* unused) {
+  struct bionic_sigaction a = {4 /* SA_SIGINFO */, (void*)blocking, 1UL << (SIGUSR1 - 1), 0};
+  struct bionic_sigaction b = {4 /* SA_SIGINFO */, (void*)open_, 0, 0};
+  while (!done) {
+    bionic_sigaction(SIGSEGV, &a, NULL);
+    bionic_sigaction(SIGSEGV, &b, NULL);
+  }
+  return NULL;
+}
+
+int main(int argc, char** argv) {
+  struct sigaction r;
+  memset(&r, 0, sizeof r);
+  r.sa_sigaction = runtime;
+  r.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &r, NULL);
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+  if (!libc) { printf("dlopen: %s\n", dlerror()); return 2; }
+  bionic_sigaction = dlsym(libc, "sigaction");
+  void (*crash)(void) = (void (*)(void))dlsym(dlopen(argv[2], RTLD_NOW | RTLD_LOCAL), "crash");
+  struct bionic_sigaction b = {4, (void*)open_, 0, 0};
+  bionic_sigaction(SIGSEGV, &b, NULL);
+  pthread_t t;
+  pthread_create(&t, NULL, swapper, NULL);
+  for (int i = 0; i < 100000; i++) {
+    if (!sigsetjmp(jb, 1)) crash();
+  }
+  done = 1;
+  pthread_join(t, NULL);
+  printf("calls=%ld mismatched=%ld\n", calls, mismatched);
+  return 0;
+}
+"""
+
 
 @unittest.skipUnless(shutil.which("clang") and os.uname().sysname == "Linux", "needs clang on Linux")
 class BionicLibcTest(unittest.TestCase):
@@ -347,6 +410,16 @@ class BionicLibcTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         cls.tmp.cleanup()
+
+    def app_library(self) -> Path:
+        app = self.out / "libapp.so"
+        if not app.exists():
+            (self.out / "app.c").write_text(APP_LIBRARY)
+            subprocess.run(
+                ["clang", "-O0", "-shared", "-fPIC", "-o", str(app), str(self.out / "app.c")],
+                check=True,
+            )
+        return app
 
     def test_getaddrinfo_returns_bionic_layout(self) -> None:
         src = self.out / "caller.c"
@@ -377,11 +450,7 @@ class BionicLibcTest(unittest.TestCase):
         self.assertIn("libgcc_s.so.1", run.stdout)
 
     def test_runtime_faults_reach_the_runtime_past_an_app_handler(self) -> None:
-        (self.out / "app.c").write_text(APP_LIBRARY)
-        app = self.out / "libapp.so"
-        subprocess.run(
-            ["clang", "-O0", "-shared", "-fPIC", "-o", str(app), str(self.out / "app.c")], check=True
-        )
+        app = self.app_library()
         src = self.out / "chain.c"
         src.write_text(SIGNAL_CHAIN)
         exe = self.out / "chain"
@@ -414,13 +483,13 @@ class BionicLibcTest(unittest.TestCase):
         exe = self.out / "loaderlock"
         subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl", "-lpthread"], check=True)
         run = subprocess.run(
-            [str(exe), str(self.out / "lib" / "libc.so"), str(slow)],
+            [str(exe), str(self.out / "lib" / "libc.so"), str(slow), str(self.app_library())],
             capture_output=True,
             text=True,
             timeout=60,
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("runtime=1 prompt=yes", run.stdout)
+        self.assertIn("runtime=1 app=1 prompt=yes", run.stdout)
 
     def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:
         src = self.out / "reentry.c"
@@ -432,6 +501,20 @@ class BionicLibcTest(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("ticks=", run.stdout)
+
+    def test_a_handler_runs_with_its_own_registrations_mask(self) -> None:
+        src = self.out / "snapshot.c"
+        src.write_text(SIGNAL_CHAIN_SNAPSHOT)
+        exe = self.out / "snapshot"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl", "-lpthread"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so"), str(self.app_library())],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("calls=100000 mismatched=0", run.stdout)
 
 
 if __name__ == "__main__":

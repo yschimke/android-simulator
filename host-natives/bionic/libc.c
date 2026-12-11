@@ -530,8 +530,45 @@ int bionic_sigprocmask(int how, const bionic_sigset_t* set, bionic_sigset_t* old
 static int jvm_fault_signal(int s) { return s == SIGSEGV || s == SIGBUS || s == SIGILL || s == SIGFPE; }
 
 static struct sigaction jvm_action[NSIG];
-static struct sigaction app_action[NSIG];
 static volatile int chained[NSIG];
+
+/*
+ * The app's registration for each chained signal, read by the trampoline without a lock: each one
+ * is written once into a slot of its own and then published by pointer, so a reader copying it
+ * never sees half of one registration and half of another. Slots come from a pool rather than
+ * malloc, which a handler's own sigaction must not call; the pool wraps around only after 256
+ * registrations, long after a reader of the oldest has finished with it.
+ */
+static struct sigaction action_slots[256];
+static unsigned next_slot;
+static struct sigaction* app_actions[NSIG];
+static struct sigaction default_action; /* SIG_DFL, no flags, empty mask */
+
+static const struct sigaction* app_action(int s) { return __atomic_load_n(&app_actions[s], __ATOMIC_ACQUIRE); }
+
+/* Publishes a copy of a as the app's registration for s. Under chain_lock. */
+static void set_app_action(int s, const struct sigaction* a) {
+  struct sigaction* slot = &action_slots[next_slot++ % (sizeof action_slots / sizeof action_slots[0])];
+  *slot = *a;
+  __atomic_store_n(&app_actions[s], slot, __ATOMIC_RELEASE);
+}
+
+/*
+ * glibc's sigaction and pthread_sigmask, resolved before any handler needs them: host() calls
+ * dlsym, which takes the loader's lock, and in this library a plain call reaches the bionic
+ * wrapper (RTLD_DEEPBIND binds it here), which calls host().
+ */
+typedef int (*sigaction_fn)(int, const struct sigaction*, struct sigaction*);
+typedef int (*mask_fn)(int, const sigset_t*, sigset_t*);
+static sigaction_fn host_sigaction;
+static mask_fn host_sigmask;
+
+static void resolve_signal_hosts(void) {
+  if (!__atomic_load_n(&host_sigmask, __ATOMIC_ACQUIRE)) {
+    __atomic_store_n(&host_sigaction, HOST(sigaction_fn, sigaction), __ATOMIC_RELEASE);
+    __atomic_store_n(&host_sigmask, HOST(mask_fn, pthread_sigmask), __ATOMIC_RELEASE);
+  }
+}
 static char jdk_lib[PATH_MAX];
 static size_t jdk_lib_len;
 
@@ -591,30 +628,29 @@ static void call_action(const struct sigaction* a, int s, siginfo_t* info, void*
 
 static void fault_trampoline(int s, siginfo_t* info, void* uc) {
   const void* pc = (const void*)((ucontext_t*)uc)->uc_mcontext.gregs[REG_RIP];
-  const struct sigaction* app = &app_action[s];
+  struct sigaction* app = (struct sigaction*)app_action(s);
   if (jvm_code(pc) || handler_is(app, SIG_DFL) || handler_is(app, SIG_IGN)) {
     call_action(&jvm_action[s], s, info, uc);
     return;
   }
   struct sigaction run = *app;
   if (run.sa_flags & SA_RESETHAND) {
-    /* One shot, as the kernel would: the app's registration goes back to the default. */
-    memset(&app_action[s], 0, sizeof app_action[s]);
-    app_action[s].sa_handler = SIG_DFL;
+    /* One shot, as the kernel would: the app's registration goes back to the default, once. */
+    __atomic_compare_exchange_n(&app_actions[s], &app, &default_action, 0, __ATOMIC_ACQ_REL,
+                                __ATOMIC_ACQUIRE);
   }
-  /* The interrupted thread's mask, with the app's added, as the kernel builds a handler's. */
+  /*
+   * The interrupted thread's mask, with the app's added, as the kernel builds a handler's: by the
+   * word, since in this library sigaddset and friends are bionic's.
+   */
   sigset_t saved;
   sigset_t mask = ((ucontext_t*)uc)->uc_sigmask;
-  for (int i = 1; i < NSIG; i++) {
-    if (sigismember(&run.sa_mask, i) == 1) sigaddset(&mask, i);
-  }
-  if (!(run.sa_flags & SA_NODEFER)) sigaddset(&mask, s);
-  pthread_sigmask(SIG_SETMASK, &mask, &saved);
+  for (size_t i = 0; i < sizeof mask.__val / sizeof mask.__val[0]; i++) mask.__val[i] |= run.sa_mask.__val[i];
+  if (!(run.sa_flags & SA_NODEFER)) mask.__val[(s - 1) / (8 * sizeof(unsigned long))] |= 1UL << ((s - 1) % (8 * sizeof(unsigned long)));
+  host_sigmask(SIG_SETMASK, &mask, &saved);
   call_action(&run, s, info, uc);
-  pthread_sigmask(SIG_SETMASK, &saved, NULL);
+  host_sigmask(SIG_SETMASK, &saved, NULL);
 }
-
-typedef int (*sigaction_fn)(int, const struct sigaction*, struct sigaction*);
 
 /*
  * Serializes installing the chain and the app's registrations, so two threads setting a first
@@ -627,16 +663,16 @@ static pthread_mutex_t chain_lock = PTHREAD_MUTEX_INITIALIZER;
 static int chain(int s) {
   if (chained[s]) return 1;
   struct sigaction current;
-  if (HOST(sigaction_fn, sigaction)(s, NULL, &current) != 0) return 0;
+  if (host_sigaction(s, NULL, &current) != 0) return 0;
   if (handler_is(&current, SIG_DFL) || handler_is(&current, SIG_IGN)) return 0;
   if (!jdk_lib_len) find_jdk_lib();
   if (!find_object) find_object = (find_object_fn)dlsym(RTLD_DEFAULT, "_dl_find_object");
   jvm_action[s] = current;
-  app_action[s] = current;
+  set_app_action(s, &current);
   struct sigaction trampoline = current;
   trampoline.sa_sigaction = fault_trampoline;
   trampoline.sa_flags = (current.sa_flags | SA_SIGINFO | SA_ONSTACK) & ~SA_RESETHAND;
-  if (HOST(sigaction_fn, sigaction)(s, &trampoline, NULL) != 0) return 0;
+  if (host_sigaction(s, &trampoline, NULL) != 0) return 0;
   chained[s] = 1;
   return 1;
 }
@@ -657,22 +693,22 @@ int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_si
    * it: sigaction is async-signal-safe, and a handler's own call would otherwise wait on its
    * interrupted thread forever.
    */
-  typedef int (*mask_fn)(int, const sigset_t*, sigset_t*);
+  resolve_signal_hosts();
   sigset_t all, saved;
   if (fault) {
     memset(&all, 0xff, sizeof all);
-    HOST(mask_fn, pthread_sigmask)(SIG_SETMASK, &all, &saved);
+    host_sigmask(SIG_SETMASK, &all, &saved);
     pthread_mutex_lock(&chain_lock);
   }
   if (fault && chain(s)) {
-    out = app_action[s];
-    if (act) app_action[s] = in;
+    out = *app_action(s);
+    if (act) set_app_action(s, &in);
   } else {
-    r = HOST(sigaction_fn, sigaction)(s, act ? &in : NULL, old ? &out : NULL);
+    r = host_sigaction(s, act ? &in : NULL, old ? &out : NULL);
   }
   if (fault) {
     pthread_mutex_unlock(&chain_lock);
-    HOST(mask_fn, pthread_sigmask)(SIG_SETMASK, &saved, NULL);
+    host_sigmask(SIG_SETMASK, &saved, NULL);
   }
   if (r == 0 && old) {
     old->handler = (void*)out.sa_handler;
