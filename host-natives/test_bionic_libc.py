@@ -88,10 +88,12 @@ int main(int argc, char** argv) {
 # runtime's code (here anonymous executable memory, as JIT code is) must still reach the runtime's
 # handler, and only a fault in other code the app's. The app's first "previous" action is the
 # runtime's, and setting that back hands the app its own. A one-shot (SA_RESETHAND) app handler
-# runs once and leaves the app's registration at the default, as the kernel's would.
+# runs once and leaves the app's registration at the default, as the kernel's would, and a handler
+# runs with the signals the faulting thread had blocked still blocked.
 SIGNAL_CHAIN = r"""
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
@@ -102,7 +104,14 @@ struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* re
 static sigjmp_buf jb;
 static int runtime_hits, app_hits;
 static void runtime(int s, siginfo_t* i, void* uc) { runtime_hits++; siglongjmp(jb, 1); }
-static void app(int s, siginfo_t* i, void* uc) { app_hits++; siglongjmp(jb, 1); }
+static int usr1_blocked = -1;
+static void app(int s, siginfo_t* i, void* uc) {
+  sigset_t now;
+  pthread_sigmask(SIG_SETMASK, NULL, &now);
+  if (usr1_blocked < 0) usr1_blocked = sigismember(&now, SIGUSR1);
+  app_hits++;
+  siglongjmp(jb, 1);
+}
 
 int main(int argc, char** argv) {
   struct sigaction a;
@@ -120,15 +129,20 @@ int main(int argc, char** argv) {
   void* jit = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   memcpy(jit, load_null, sizeof load_null);
   if (!sigsetjmp(jb, 1)) ((void (*)(void))jit)();
+  sigset_t usr1;
+  sigemptyset(&usr1);
+  sigaddset(&usr1, SIGUSR1);
+  pthread_sigmask(SIG_BLOCK, &usr1, NULL);
   if (!sigsetjmp(jb, 1)) *(volatile int*)0 = 1;
+  pthread_sigmask(SIG_UNBLOCK, &usr1, NULL);
   bionic_sigaction(SIGSEGV, &previous, &back);
   struct bionic_sigaction once = {4 | 0x80000000 /* SA_SIGINFO | SA_RESETHAND */, (void*)app, 0, 0}, after;
   bionic_sigaction(SIGSEGV, &once, NULL);
   if (!sigsetjmp(jb, 1)) *(volatile int*)0 = 1;
   bionic_sigaction(SIGSEGV, &previous, &after);
-  printf("previous=%s runtime=%d app=%d back=%s reset=%s\n", previous.handler == (void*)runtime ? "runtime" : "other",
+  printf("previous=%s runtime=%d app=%d back=%s reset=%s usr1=%s\n", previous.handler == (void*)runtime ? "runtime" : "other",
          runtime_hits, app_hits, back.handler == (void*)app ? "app" : "other",
-         after.handler == (void*)0 /* SIG_DFL */ ? "default" : "kept");
+         after.handler == (void*)0 /* SIG_DFL */ ? "default" : "kept", usr1_blocked == 1 ? "blocked" : "unblocked");
   return 0;
 }
 """
@@ -187,7 +201,7 @@ class BionicLibcTest(unittest.TestCase):
             [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("previous=runtime runtime=1 app=2 back=app reset=default", run.stdout)
+        self.assertIn("previous=runtime runtime=1 app=2 back=app reset=default usr1=blocked", run.stdout)
 
 
 if __name__ == "__main__":

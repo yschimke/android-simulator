@@ -574,8 +574,12 @@ static void fault_trampoline(int s, siginfo_t* info, void* uc) {
     memset(&app_action[s], 0, sizeof app_action[s]);
     app_action[s].sa_handler = SIG_DFL;
   }
+  /* The interrupted thread's mask, with the app's added, as the kernel builds a handler's. */
   sigset_t saved;
-  sigset_t mask = run.sa_mask;
+  sigset_t mask = ((ucontext_t*)uc)->uc_sigmask;
+  for (int i = 1; i < NSIG; i++) {
+    if (sigismember(&run.sa_mask, i) == 1) sigaddset(&mask, i);
+  }
   if (!(run.sa_flags & SA_NODEFER)) sigaddset(&mask, s);
   pthread_sigmask(SIG_SETMASK, &mask, &saved);
   call_action(&run, s, info, uc);
