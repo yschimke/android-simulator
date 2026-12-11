@@ -114,6 +114,9 @@ jobs:
       - name: Test the Python client
         run: python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
 
+      - name: Test the developer scripts (apk_triage.py)
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       - name: Test the web previews' comment
         run: python3 -m unittest discover -s .github/web-preview -p 'test_*.py'
 

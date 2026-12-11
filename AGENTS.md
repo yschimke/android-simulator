@@ -67,6 +67,7 @@ renamed".
 ./gradlew ktfmtCheckAll check :simulator-cli:distTar
 python3 -m unittest discover -s host-natives -p 'test_*.py'
 python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
+python3 -m unittest discover -s scripts -p 'test_*.py'
 python3 -m unittest discover -s fixtures -p 'test_*.py'   # needs PyYAML and jsonschema
 ```
 
@@ -86,6 +87,24 @@ python3 .github/sysui/wear_shots.py --java <JDK 21> --faketime "2026-06-01 09:30
   --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
   --apk samples/wearsysui/build/outputs/apk/debug/wearsysui-debug.apk --out build/wear-previews
 ```
+
+## When an app misbehaves in the simulator
+
+Start from a report, not a log. [`docs/design/SIMULATOR_TRIAGE.md`](docs/design/SIMULATOR_TRIAGE.md)
+has the whole loop:
+
+```sh
+./gradlew :simulator-cli:installDist -Pandroid-simulator.bionic=true   # native code needs bionic
+python3 scripts/apk_triage.py app.apk --seconds 120                    # build/triage/<apk>/report.md
+ANDROID_SIMULATOR_TRACE=dlopen python3 scripts/apk_triage.py app.apk   # what native code loads
+scripts/run-at.sh HEAD~1 host-natives --with host-natives/test_bionic_libc.py -- \
+  python3 -m unittest host-natives.test_bionic_libc                    # the new test fails before
+```
+
+- **Where to start:** the report's `simulator` errors are what the simulator refused the app
+  ([`SIMULATOR_ERRORS.md`](docs/design/SIMULATOR_ERRORS.md)).
+- **Fix the gap for every app:** change the stand-in or the shadow, not the one app. Where the
+  simulator has to say no, report it so the next triage names it.
 
 ## Releasing
 
