@@ -123,6 +123,10 @@ class WearDataLayerTest(unittest.TestCase):
                 "data": "A" * 87388,
             },
             "a hello without its app": {"type": "hello", "from": "p"},
+            # DataLayer.onMessage answers only a requestId other than 0.
+            "a request numbered 0": {
+                "type": "message", "from": "w", "to": "p", "path": "/p", "requestId": 0,
+            },
         }
         for why, frame in bad.items():
             with self.subTest(why):

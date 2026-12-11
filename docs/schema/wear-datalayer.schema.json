@@ -70,8 +70,9 @@
       "contentEncoding": "base64"
     },
     "requestId": {
-      "description": "Chosen by the sender, unique among its open requests of that frame type; the answer echoes it.",
-      "type": "integer"
+      "description": "Chosen by the sender, unique among its open requests of that frame type; the answer echoes it. Never 0: a receiver reads an absent requestId as 0, so a `message` with 0 is a plain message and is never answered.",
+      "type": "integer",
+      "minimum": 1
     },
     "path": {
       "description": "A Data Layer path, as the app gave it (starts with /).",
