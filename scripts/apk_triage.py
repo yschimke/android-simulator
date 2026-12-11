@@ -94,8 +94,10 @@ def parse_tap(text: str) -> tuple[float, int, int]:
 def verdicts(report: dict) -> list[str]:
     """The report's headline, a line each: what a reader should look at first."""
     lines = []
-    if not report.get("ready_ms"):
+    if report.get("ready_ms") is None:
         lines.append(f"**Did not start:** {report.get('failure') or 'no ready event'}")
+    elif report.get("failure"):
+        lines.append(f"**Failed during the run:** {report['failure']}")
     if report.get("exited") is not None and report.get("exited_early"):
         lines.append(f"**Exited** during the run (exit {report['exited']}).")
     shots = report.get("screenshots", [])
@@ -127,7 +129,7 @@ def markdown(report: dict) -> str:
     out = [f"# Triage: {report['apk']}", ""]
     out += [f"- {line}" for line in verdicts(report)]
     out += ["", "## Run", ""]
-    out.append(f"- Started in {report['ready_ms']} ms" if report.get("ready_ms") else "- Never ready")
+    out.append(f"- Started in {report['ready_ms']} ms" if report.get("ready_ms") is not None else "- Never ready")
     if report.get("prefs"):
         out.append(
             "- Preferences set, then restarted with its data kept: "
@@ -199,9 +201,11 @@ def run(args: argparse.Namespace) -> dict:
         for seconds in sorted(set(args.shots + [args.seconds])):
             if seconds > args.seconds:
                 continue
-            while taps and taps[0][0] <= seconds:
+            while taps and taps[0][0] <= seconds and sim.process.poll() is None:
                 when, x, y = taps.pop(0)
                 time.sleep(max(0.0, when - (time.monotonic() - begin)))
+                if sim.process.poll() is not None:
+                    break
                 sim.command("tap", x=x, y=y)
                 report["taps"].append({"seconds": when, "x": x, "y": y})
             time.sleep(max(0.0, seconds - (time.monotonic() - begin)))
@@ -219,12 +223,16 @@ def run(args: argparse.Namespace) -> dict:
         if sim.process.poll() is None:
             try:
                 report["errors"] = sim.command("errors")
-            except smoke.SmokeFailure as e:
+            except (smoke.SmokeFailure, OSError) as e:
                 report["errors_unavailable"] = str(e)
         else:
             report["exited_early"] = True
-    except smoke.SmokeFailure as e:
-        report["failure"] = str(e)
+    except (smoke.SmokeFailure, OSError) as e:
+        # OSError: a write to a simulator that has just exited (BrokenPipeError). The run so far
+        # is still worth a report.
+        report["failure"] = f"{type(e).__name__}: {e}" if isinstance(e, OSError) else str(e)
+        if sim.process.poll() is not None:
+            report["exited_early"] = True
     finally:
         report["exited"] = sim.close()
     return report
@@ -258,7 +266,7 @@ def main() -> int:
     text = markdown(report)
     (args.out / "report.md").write_text(text)
     print(text)
-    return 0 if report.get("ready_ms") else 1
+    return 0 if report.get("ready_ms") is not None and not report.get("failure") else 1
 
 
 if __name__ == "__main__":
