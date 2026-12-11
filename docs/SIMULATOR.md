@@ -6309,7 +6309,8 @@ sensor's reading, a fake server's mode. Implement `ControlPanel` and register it
 `onSessionStart`; sim.coo.ee shows it under the device, the desktop simulator in its Controls
 window (View › Controls), and the MCP App in a Controls drawer that stays hidden until its ⋯ menu
 opens it (there each control is a plain HTML input, not the panel's document). Every host shows
-the **featured** panels (generally useful whatever the app does: `location`, and on a watch `whs`)
+the **featured** panels (generally useful whatever the app does: `location`, and on a watch `whs`
+and `wear-watchface`)
 and those the app is using; the rest wait behind a menu. On sim.coo.ee the featured panels, those
 the app is using and those it has used this session are on the page; an **Add a control panel**
 menu lists the rest, and a panel added from it stays (for that app, in that browser) until its ×

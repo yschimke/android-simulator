@@ -68,6 +68,8 @@ public class ControlsSpecTest {
                 new WearWatchFaceControlsSpec.Style("Ticks", true, Collections.emptyList())));
     ControlPanelSpec spec = WearWatchFaceControlsSpec.spec(model);
     assertEquals("wear-watchface", spec.id);
+    // Offered on every watch, before the app sets a face or fills a slot.
+    assertTrue(spec.featured);
     assertEquals(
         Arrays.asList("Built-in", "Analog"),
         spec.control(WearWatchFaceControlsSpec.FACE).options());

@@ -121,7 +121,8 @@ public final class WearWatchFaceControlsSpec {
               .inGroup("Options"));
     }
     controls.add(ControlSpec.action(SHOW, "Show watch face"));
-    return new ControlPanelSpec(ID, TITLE, ORDER, controls);
+    // Featured: which face a watch shows, and its slots, are worth setting on any watch app.
+    return new ControlPanelSpec(ID, TITLE, ORDER, controls, /* featured= */ true);
   }
 
   private static ControlSpec choice(String key, String label, List<String> options) {
