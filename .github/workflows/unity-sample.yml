@@ -230,9 +230,12 @@ jobs:
             --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
             --apk "$(ls "$RUNNER_TEMP"/unity-apk/unity-sample.*)" \
             --check "$CHECK" --sdk 36 --java "$JAVA_HOME_21_X64" --out build/unity-smoke || rc=$?
-          # The C library imports nothing defines, and the loader's notes, as annotations.
-          grep -E '^(bionic|SoLoaderHost):' "build/unity-smoke/$CHECK.stderr.log" | sort -u \
-            | sed 's/^/::warning::/' || true
+          # The C library imports nothing defines, and the run's error report (SIMULATOR_ERRORS.md),
+          # as annotations.
+          log="build/unity-smoke/$CHECK.stderr.log"
+          grep -E '^bionic:' "$log" | sort -u | sed 's/^/::warning::/' || true
+          sed -n '/^android-simulator: errors this run:/,/^$/p' "$log" | grep -v '^$' \
+            | sed 's/^ *//; s/^/::warning::/' || true
           exit "$rc"
 
       - name: Upload the screenshots and log
