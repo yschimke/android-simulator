@@ -683,6 +683,10 @@ int main(int argc, char** argv) {
   int32_t (*close)(S*) = dlsym(lib, "AAudioStream_close");
   int32_t (*write)(S*, const void*, int32_t, int64_t) = dlsym(lib, "AAudioStream_write");
   int32_t (*state)(S*) = dlsym(lib, "AAudioStream_getState");
+  int32_t (*pause)(S*) = dlsym(lib, "AAudioStream_requestPause");
+  int32_t (*flush)(S*) = dlsym(lib, "AAudioStream_requestFlush");
+  int64_t (*writtenCount)(S*) = dlsym(lib, "AAudioStream_getFramesWritten");
+  int64_t (*readCount)(S*) = dlsym(lib, "AAudioStream_getFramesRead");
   int32_t (*xrunCount)(S*) = dlsym(lib, "AAudioStream_getXRunCount");
   int32_t (*waitFor)(S*, int32_t, int32_t*, int64_t) = dlsym(lib, "AAudioStream_waitForStateChange");
 
@@ -728,6 +732,23 @@ int main(int argc, char** argv) {
   double waited = now() - t0;
   int waitOk = timedOut == -885 /* AAUDIO_ERROR_TIMEOUT */ && waited > 0.15 && waited < 0.5;
   close(s);
+
+  /* A flush, from open, paused, stopped or flushed, drops queued frames by reading past them. */
+  create(&b);
+  open(b, &s);
+  write(s, silence, 384, 0);
+  int flushOk = flush(s) == 0 && writtenCount(s) == 384 && readCount(s) == 384;
+  flushOk = flushOk && flush(s) == 0;
+  start(s);
+  write(s, silence, 384, 0);
+  pause(s);
+  flushOk = flushOk && flush(s) == 0 && writtenCount(s) == 768 && readCount(s) == 768;
+  start(s);
+  write(s, silence, 384, 0);
+  stop(s);
+  flushOk = flushOk && flush(s) == 0 && writtenCount(s) == 1152 && readCount(s) == 1152;
+  close(s);
+  printf("flush=%s ", flushOk ? "ok" : "off");
   printf("callback=%s stopped=%s write=%s underrun=%s xrun=%s wait=%s "
          "(%ld of %ld frames; write %.3f s; after underrun %.3f s; wait %.3f s)\n",
          callbackOk ? "ok" : "off", stopped ? "yes" : "no", writeOk ? "ok" : "off",
@@ -1080,7 +1101,7 @@ class BionicLibcTest(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn(
-            "callback=ok stopped=yes write=ok underrun=ok xrun=counted wait=ok", run.stdout
+            "flush=ok callback=ok stopped=yes write=ok underrun=ok xrun=counted wait=ok", run.stdout
         )
 
     def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:

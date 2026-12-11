@@ -283,8 +283,10 @@ EXPORT aaudio_result_t AAudioStream_requestFlush(AAudioStream* s) {
   if (!s) return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
   pthread_mutex_lock(&s->lock);
   aaudio_result_t r = AAUDIO_OK;
-  if (s->state == AAUDIO_STREAM_STATE_PAUSED || s->state == AAUDIO_STREAM_STATE_OPEN) {
-    s->framesWritten = s->framesPlayed;
+  if (s->state == AAUDIO_STREAM_STATE_PAUSED || s->state == AAUDIO_STREAM_STATE_OPEN ||
+      s->state == AAUDIO_STREAM_STATE_STOPPED || s->state == AAUDIO_STREAM_STATE_FLUSHED) {
+    /* Queued frames are dropped by reading past them: both counters only ever move forward. */
+    s->framesPlayed = s->framesWritten;
     setState(s, AAUDIO_STREAM_STATE_FLUSHED);
   } else {
     r = AAUDIO_ERROR_INVALID_STATE;
