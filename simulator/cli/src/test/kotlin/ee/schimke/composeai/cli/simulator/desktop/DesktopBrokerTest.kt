@@ -235,6 +235,30 @@ class DesktopBrokerTest {
   }
 
   @Test
+  fun `a drawn share sheet waits for its pick before the host shares`() {
+    broker().use {
+      it.onEvent(
+        event(
+          """{"event":"handoff","action":"android.intent.action.CHOOSER","text":"sheet words",
+            "sheet":true,"intent":{"action":"android.intent.action.SEND"},"files":[]}""",
+        ),
+      )
+      it.drain()
+      assertEquals(null, host.clipboard)
+      // Messages picked on the sheet: a handoff to the stand-in, shared through the host.
+      it.onEvent(
+        event(
+          """{"event":"handoff","action":"android.intent.action.SEND","text":"sheet words",
+            "handler":"com.android.messaging","via":"shareSheet",
+            "intent":{"action":"android.intent.action.SEND"},"files":[]}""",
+        ),
+      )
+      it.drain()
+    }
+    assertEquals("sheet words", host.clipboard)
+  }
+
+  @Test
   fun `an open picker answers with the host's files, or cancels`() {
     val file = Files.createTempFile("picked", ".txt").toFile()
     host.files = listOf(file)

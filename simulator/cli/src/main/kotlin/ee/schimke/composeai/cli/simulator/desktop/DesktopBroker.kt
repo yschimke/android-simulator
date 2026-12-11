@@ -141,6 +141,9 @@ internal class DesktopBroker(
   }
 
   private fun handoff(event: JsonObject) {
+    // The phone's share sheet is drawn in the window and waits for a person there: what they pick
+    // is a handoff of its own (a stand-in's SEND), shared then; Copy reaches the host's clipboard.
+    if (event["sheet"]?.jsonPrimitive?.booleanOrNull == true) return
     val intent = event["intent"] as? JsonObject
     val action = intent?.string("action") ?: event.string("action")
     val data = intent?.string("data")

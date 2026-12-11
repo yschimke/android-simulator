@@ -1198,6 +1198,21 @@
           "cancel": {}
         }
       },
+      "share": {
+        "description": "the share sheet a phone draws when the app shares ([below](#pickers-sharing-and-other-apps)): answers it as a tap would, or sets whether shares draw it; without arguments, the policy and the sheet showing",
+        "x-arguments": "`policy`? (`sheet` / `handoff`), `answer`? (`dismiss` / `copy` / a target's component, package or label)",
+        "properties": {
+          "policy": {
+            "enum": [
+              "sheet",
+              "handoff"
+            ]
+          },
+          "answer": {
+            "description": "`dismiss` / `copy` / a target's component, package or label"
+          }
+        }
+      },
       "browser": {
         "x-docs-rows": [
           {

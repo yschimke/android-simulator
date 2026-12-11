@@ -2114,6 +2114,33 @@ class Commands:
             args,
         )
 
+    def share(
+        self,
+        *,
+        policy: Any = None,
+        answer: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`share`: the share sheet a phone draws when the app shares (below): answers it as a tap
+        would, or sets whether shares draw it; without arguments, the policy and the sheet showing
+          policy: sheet / handoff
+          answer: `dismiss` / `copy` / a target's component, package or label
+        """
+        return self._send(
+            "share",
+            {
+                "policy": policy,
+                "answer": answer,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
     def browser(
         self,
         *,

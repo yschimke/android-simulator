@@ -65,6 +65,27 @@ final class SystemApps {
   private static final java.util.Set<String> STAND_INS =
       java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+  /** What a device names each stand-in, as the share sheet and a picker list it. */
+  private static final java.util.Map<String, String> LABELS =
+      java.util.Map.ofEntries(
+          java.util.Map.entry(DOCUMENTS, "Files"),
+          java.util.Map.entry(MEDIA, "Media picker"),
+          java.util.Map.entry(CAMERA, "Camera"),
+          java.util.Map.entry(RESOLVER, "Share"),
+          java.util.Map.entry(BROWSER, "Browser"),
+          java.util.Map.entry(DIALER, "Phone"),
+          java.util.Map.entry(EMAIL, "Email"),
+          java.util.Map.entry(SETTINGS, "Settings"),
+          java.util.Map.entry(CONTACTS, "Contacts"),
+          java.util.Map.entry(MESSAGING, "Messages"),
+          java.util.Map.entry(CALENDAR, "Calendar"),
+          java.util.Map.entry(CLOCK, "Clock"),
+          java.util.Map.entry(GALLERY, "Gallery"),
+          java.util.Map.entry(MAPS, "Maps"));
+
+  /** What a message or an email can carry when shared to it ({@code SEND}). */
+  private static final String[] MESSAGE_TYPES = {"text/plain", "image/*", "video/*", "audio/*"};
+
   private static final String[] ANY_TYPE = {"*/*"};
   private static final String[] NONE = {};
   private static final String[] CONTENT = {"content"};
@@ -296,7 +317,13 @@ final class SystemApps {
             new String[] {Intent.ACTION_SENDTO, Intent.ACTION_VIEW},
             new String[] {Intent.CATEGORY_BROWSABLE},
             new String[] {"mailto"},
-            NONE));
+            NONE),
+        // Shared to: an email with the text or the files attached, as Gmail and AOSP Email take.
+        filter(
+            new String[] {Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE},
+            NONE,
+            NONE,
+            ANY_TYPE));
   }
 
   /** Settings' screens, with and without the {@code package:} URI that names an app. */
@@ -365,7 +392,13 @@ final class SystemApps {
             new String[] {Intent.ACTION_SENDTO, Intent.ACTION_VIEW},
             new String[] {Intent.CATEGORY_BROWSABLE},
             new String[] {"sms", "smsto", "mms", "mmsto"},
-            NONE));
+            NONE),
+        // Shared to: a new message with the text or the media, as a device's Messages takes.
+        filter(
+            new String[] {Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE},
+            NONE,
+            NONE,
+            MESSAGE_TYPES));
   }
 
   /** Adding, editing and showing an event ({@code CalendarContract}), and a day of the calendar. */
@@ -429,6 +462,7 @@ final class SystemApps {
     application.packageName = pkg;
     application.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED;
     application.enabled = true;
+    application.nonLocalizedLabel = LABELS.get(pkg);
     PackageInfo info = new PackageInfo();
     info.packageName = pkg;
     info.applicationInfo = application;

@@ -14,6 +14,15 @@
       <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
     </activity>
 
+    <!-- Shared text becomes tasks: the share sheet lists it as the app's own target. -->
+    <activity android:name=".AddTasksActivity" android:exported="true" android:label="Add to Tasks">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+      </intent-filter>
+    </activity>
+
     <receiver android:name=".TodayWidget" android:exported="false" android:label="Today">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

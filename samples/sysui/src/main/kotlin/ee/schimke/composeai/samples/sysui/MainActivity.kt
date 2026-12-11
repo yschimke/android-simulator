@@ -19,7 +19,8 @@ import android.widget.TextView
 /**
  * A to-do list's one screen, with a field to type a task in. Opening it posts its notifications,
  * one of each style the shade draws, and its dynamic shortcut. With `heads_up` (an intent extra) it
- * posts one urgent notification as well, which the system shows as a heads-up card.
+ * posts one urgent notification as well, which the system shows as a heads-up card; with `share`,
+ * it shares the list, which opens the system's share sheet.
  */
 class MainActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,6 +50,7 @@ class MainActivity : Activity() {
     shortcuts()
     ProgressWidget.publishPreview(this)
     if (intent.getBooleanExtra("heads_up", false)) headsUp()
+    if (intent.getBooleanExtra("share", false)) share()
   }
 
   // Opened again (once POST_NOTIFICATIONS is granted, say), it posts them again.
@@ -56,6 +58,17 @@ class MainActivity : Activity() {
     super.onNewIntent(intent)
     notifications()
     if (intent.getBooleanExtra("heads_up", false)) headsUp()
+    if (intent.getBooleanExtra("share", false)) share()
+  }
+
+  /** The list as text, through the system's share sheet. */
+  private fun share() {
+    val send =
+      Intent(Intent.ACTION_SEND)
+        .setType("text/plain")
+        .putExtra(Intent.EXTRA_TITLE, "Tasks for today")
+        .putExtra(Intent.EXTRA_TEXT, TASKS.joinToString("\n") { "• $it" })
+    startActivity(Intent.createChooser(send, null))
   }
 
   private val manager
