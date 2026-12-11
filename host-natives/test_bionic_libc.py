@@ -1197,6 +1197,8 @@ class BionicLibcTest(unittest.TestCase):
                 "android-simulator: trace: dlopen(libnope.so, 0x0) = failed",
                 "android-simulator: trace: dlopen(libnope.so, 0x0) = failed",
                 "android-simulator: trace: dlopen(libnope.so, 0x6) = failed",
+                # After the probe clears its error report, the same dlopen once more.
+                "android-simulator: trace: dlopen(libnope.so, 0x0) = failed",
             ],
         )
 
