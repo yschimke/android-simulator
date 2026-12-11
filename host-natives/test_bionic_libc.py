@@ -586,6 +586,50 @@ int main(int argc, char** argv) {
 }
 """
 
+# A fault signal sent while the app's disposition is SIG_IGN is ignored, and while it is SIG_DFL
+# takes the default action (the process ends by that signal); the runtime's handler sees neither.
+SIGNAL_CHAIN_SENT_DISPOSITIONS = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static void runtime(int s, siginfo_t* i, void* uc) { _exit(3); }
+
+static const char* attempt(const char* shim_path, void* disposition) {
+  pid_t child = fork();
+  if (child == 0) {
+    struct sigaction a;
+    memset(&a, 0, sizeof a);
+    a.sa_sigaction = runtime;
+    a.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &a, NULL);
+    void* libc = dlopen(shim_path, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+    int (*shim)(int, const struct bionic_sigaction*, struct bionic_sigaction*) =
+        dlsym(libc, "sigaction");
+    struct bionic_sigaction mine = {0, disposition, 0, 0};
+    shim(SIGSEGV, &mine, NULL);
+    raise(SIGSEGV);
+    _exit(0);
+  }
+  int status;
+  waitpid(child, &status, 0);
+  if (WIFEXITED(status)) return WEXITSTATUS(status) == 0 ? "ignored" : "runtime";
+  return WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV ? "default" : "other";
+}
+
+int main(int argc, char** argv) {
+  const char* ign = attempt(argv[1], (void*)SIG_IGN);
+  const char* dfl = attempt(argv[1], (void*)SIG_DFL);
+  printf("ign=%s dfl=%s\n", ign, dfl);
+  return 0;
+}
+"""
+
 # A signal handler that itself asks for a chained action (as sigaction may be called from one),
 # interrupting a thread that is asking too: it must not wait on a lock its own thread holds.
 SIGNAL_CHAIN_REENTRY = r"""
@@ -890,6 +934,17 @@ class BionicLibcTest(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("runtime=0 app=1", run.stdout)
+
+    def test_a_sent_fault_signal_follows_the_apps_ignore_or_default(self) -> None:
+        src = self.out / "sentdisp.c"
+        src.write_text(SIGNAL_CHAIN_SENT_DISPOSITIONS)
+        exe = self.out / "sentdisp"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("ign=ignored dfl=default", run.stdout)
 
     def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:
         src = self.out / "reentry.c"

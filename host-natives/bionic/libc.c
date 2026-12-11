@@ -653,6 +653,19 @@ static void fault_trampoline(int s, siginfo_t* info, void* uc) {
    * interrupted the thread, so it is the app's, as ART's fault manager leaves it to the app too.
    */
   int sent = info && info->si_code <= 0;
+  if (sent && handler_is(app, SIG_IGN)) return;
+  if (sent && handler_is(app, SIG_DFL)) {
+    /*
+     * The default action, as the kernel would take it: the signal is blocked in here, so sent again
+     * it is delivered as the handler returns, to the default (which ends the process).
+     */
+    struct sigaction dfl;
+    memset(&dfl, 0, sizeof dfl);
+    dfl.sa_handler = SIG_DFL;
+    host_sigaction(s, &dfl, NULL);
+    syscall(SYS_tgkill, getpid(), syscall(SYS_gettid), s);
+    return;
+  }
   if ((!sent && jvm_code(pc)) || handler_is(app, SIG_DFL) || handler_is(app, SIG_IGN)) {
     call_action(&jvm_action[s], s, info, uc);
     return;
