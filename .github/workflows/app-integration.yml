@@ -57,14 +57,8 @@ jobs:
           distribution: temurin
           java-version: 17.0.21+100000002
 
-      - name: Ensure Android SDK platform 36 is installed
-        run: |
-          set -euo pipefail
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          if [ ! -f "$SDK/platforms/android-36/android.jar" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" >/dev/null
-          fi
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+      - name: Ensure Android SDK platform 36 and the NDK are installed
+        run: .github/scripts/android-sdk-install.sh --ndk "platforms;android-36"
 
       # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
       - name: Resolve Maven Central through its mirror
@@ -166,6 +160,15 @@ jobs:
               || curl -fsSL --proto '=https' --retry 3 -o "$file" "https://f-droid.org/archive/$APK"
           fi
           echo "$APK_SHA256  $file" | sha256sum -c -
+
+      # Mesa's EGL and OpenGL ES, which the apps' React Native graphics and the WebView's Chromium
+      # draw through: ubuntu-26.04 images from 20261207 no longer ship libGLESv2.so.2.
+      - name: Install Mesa's EGL and OpenGL ES
+        run: |
+          dpkg -s libegl-mesa0 libgles2 >/dev/null 2>&1 \
+            || .github/scripts/apt-install.sh libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
+          # The WebView's browser: ChromiumFinder looks for these on PATH.
+          command -v google-chrome chromium chromium-browser || echo "::warning::no Chrome on PATH"
 
       # The simulator runs on Java 21; the runner image has one.
       - name: Run the scenario

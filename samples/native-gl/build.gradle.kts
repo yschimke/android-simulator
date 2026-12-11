@@ -13,6 +13,9 @@ plugins {
 android {
   namespace = "ee.schimke.composeai.samples.nativegl"
   compileSdk = 36
+  // Pinned so CI installs it before Gradle runs (.github/scripts/android-sdk-install.sh --ndk) and
+  // retries a bad download; left to the plugin, it downloads while configuring this project.
+  ndkVersion = "28.2.13676358"
 
   defaultConfig {
     applicationId = "ee.schimke.composeai.samples.nativegl"

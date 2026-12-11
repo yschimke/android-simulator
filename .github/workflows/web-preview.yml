@@ -122,14 +122,8 @@ jobs:
           distribution: temurin
           java-version: 17.0.21+100000002
 
-      - name: Ensure Android SDK platform 36 is installed
-        run: |
-          set -euo pipefail
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          if [ ! -f "$SDK/platforms/android-36/android.jar" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
-          fi
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+      - name: Ensure Android SDK platform 36 and the NDK are installed
+        run: .github/scripts/android-sdk-install.sh --ndk "platforms;android-36"
 
       # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
       - name: Resolve Maven Central through its mirror
