@@ -7,4 +7,4 @@ target_link_libraries(nativeglmain dl log)
 
 # The engine: draws through ANativeWindow and EGL, plays (or tries to) through OpenSL ES.
 add_library(nativegl SHARED engine.c)
-target_link_libraries(nativegl android log EGL GLESv3 OpenSLES)
+target_link_libraries(nativegl android dl log EGL GLESv3 OpenSLES)

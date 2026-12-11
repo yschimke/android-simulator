@@ -27,6 +27,15 @@ class MainActivity : Activity() {
     // What an engine checks before it asks EGL for an OpenGL ES 3 context, as Unity's player does.
     val glEs = getSystemService(android.app.ActivityManager::class.java).deviceConfigurationInfo
     Log.i(TAG, "device OpenGL ES version 0x${Integer.toHexString(glEs.reqGlEsVersion)}")
+    // What a native mixer (Wwise) sizes its output stream from, before it opens one.
+    val audio = getSystemService(android.media.AudioManager::class.java)
+    val rate = audio.getProperty(android.media.AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+    val burst = audio.getProperty(android.media.AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)
+    if (rate != null && burst != null) {
+      Log.i(TAG, "PASS audio output: $rate Hz, $burst frames per buffer")
+    } else {
+      Log.e(TAG, "FAIL audio output: sample rate $rate, frames per buffer $burst")
+    }
     val loaded = NativeLoader.load(applicationInfo.nativeLibraryDir)
     label =
       TextView(this).apply {

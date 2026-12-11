@@ -92,8 +92,14 @@ once its imports resolve. In LNReader's 30 libraries:
      [`SIMULATOR_OPENGL.md`](SIMULATOR_OPENGL.md)). **`libGLESv2.so`** and **`libGLESv3.so`** need the host's
      `libGLESv2.so.2`. Without a host EGL, or with `ANDROID_SIMULATOR_GL=off`, `libEGL.so` has
      no display, as before. **`libOpenSLES.so`** has no audio device: `slCreateEngine` answers
-     unsupported. Together these run a game engine's renderer ([`SIMULATOR_UNITY.md`](SIMULATOR_UNITY.md)).
-   - **`libdl.so`, `libm.so`, `libz.so`** are empty, or forward to glibc's.
+     unsupported. **`libaaudio.so`** has none either, but its output streams play on time: a
+     callback stream's data callback runs on a thread of the stream's own once per burst at the
+     stream's rate, and a blocking write takes as long as its frames would play (`aaudio.c`). A
+     mixer timed by its output (Wwise's) then keeps time, where with no output at all it would
+     not. Together these run a game engine's renderer ([`SIMULATOR_UNITY.md`](SIMULATOR_UNITY.md)).
+   - **`libdl.so`, `libm.so`, `libz.so`** are empty, or forward to glibc's. `dlopen` itself is
+     the shim's: bionic takes a mode with neither `RTLD_LAZY` nor `RTLD_NOW` (`RTLD_LOCAL`
+     alone) and binds now, where glibc refuses it, and Wwise opens `libaaudio.so` that way.
    - The rewritten libraries sit beside the stand-ins, in a directory cached by the APK's
      libraries and the stand-ins. The dynamic linker searches no such directory, but takes a
      needed library that is already loaded by its name, so `SoLoaderHost` loads them in

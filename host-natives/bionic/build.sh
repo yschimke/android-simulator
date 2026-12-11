@@ -21,6 +21,8 @@
 # - libGLESv2.so, libGLESv3.so: empty; they need the host's libGLESv2.so.2 (Mesa's, through glvnd),
 #   which draws in the context egl.c made current;
 # - libOpenSLES.so: OpenSL ES with no audio device (opensles.c), so a game's mixer goes on silent;
+# - libaaudio.so: AAudio with no audio device whose output streams still play on time (aaudio.c),
+#   so a mixer timed by its stream (Wwise's) keeps time;
 # - libbionicloader.so: not one of Android's; SoLoaderHost's loader (bionicloader.c).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -42,6 +44,8 @@ echo "" > "$work/empty.c"
 "$cc" -shared -fPIC -Wl,-soname,libstdc++.so -o "$out/libstdc++.so" "$work/empty.c"
 "$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libOpenSLES.so \
   -o "$out/libOpenSLES.so" "$here/opensles.c"
+"$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libaaudio.so \
+  -o "$out/libaaudio.so" "$here/aaudio.c" -lpthread
 
 # OpenGL ES is the host's: an empty library that needs libGLESv2.so.2 by name, which the dynamic
 # linker finds on the host that runs it. Linked against an empty one of that name, so the build
