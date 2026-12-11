@@ -359,6 +359,77 @@ int main(int argc, char** argv) {
 }
 """
 
+# A fault signal sent to a thread blocked in read(): whether the read restarts is the app
+# registration's SA_RESTART, not the runtime's, in both directions.
+SIGNAL_CHAIN_RESTART = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static void runtime(int s, siginfo_t* i, void* uc) {}
+static void app(int s, siginfo_t* i, void* uc) {}
+static int fds[2];
+static void* reader(void* result) {
+  char c;
+  ssize_t n = read(fds[0], &c, 1);
+  ((int*)result)[0] = (int)n;
+  ((int*)result)[1] = n < 0 ? errno : 0;
+  return NULL;
+}
+
+/* In a child of its own, since the chain is installed once per process. */
+static const char* attempt(const char* shim, int runtime_flags, int app_flags) {
+  int out[2];
+  pipe(out);
+  if (fork() == 0) {
+    struct sigaction a;
+    memset(&a, 0, sizeof a);
+    a.sa_sigaction = runtime;
+    a.sa_flags = SA_SIGINFO | runtime_flags;
+    sigaction(SIGSEGV, &a, NULL);
+    void* libc = dlopen(shim, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+    int (*bionic_sigaction)(int, const struct bionic_sigaction*, struct bionic_sigaction*) =
+        dlsym(libc, "sigaction");
+    struct bionic_sigaction mine = {4 /* SA_SIGINFO */ | app_flags, (void*)app, 0, 0};
+    bionic_sigaction(SIGSEGV, &mine, NULL);
+    pipe(fds);
+    int result[2] = {0, 0};
+    pthread_t t;
+    pthread_create(&t, NULL, reader, result);
+    usleep(200 * 1000);
+    pthread_kill(t, SIGSEGV);
+    usleep(300 * 1000);
+    write(fds[1], "x", 1);
+    pthread_join(t, NULL);
+    const char* r = result[0] == 1 ? "restarted" : result[1] == EINTR ? "interrupted" : "other";
+    write(out[1], r, strlen(r));
+    _exit(0);
+  }
+  close(out[1]);
+  static char buf[2][32];
+  static int which;
+  char* b = buf[which++ % 2];
+  ssize_t n = read(out[0], b, 31);
+  b[n > 0 ? n : 0] = 0;
+  wait(NULL);
+  return b;
+}
+
+int main(int argc, char** argv) {
+  const char* a = attempt(argv[1], SA_RESTART, 0);
+  const char* b = attempt(argv[1], 0, SA_RESTART);
+  printf("app-without=%s app-with=%s\n", a, b);
+  return 0;
+}
+"""
+
 # A signal handler that itself asks for a chained action (as sigaction may be called from one),
 # interrupting a thread that is asking too: it must not wait on a lock its own thread holds.
 SIGNAL_CHAIN_REENTRY = r"""
@@ -613,6 +684,17 @@ class BionicLibcTest(unittest.TestCase):
             self.fail("deadlocked: chain installation and a loading constructor")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("registered", run.stdout)
+
+    def test_an_interrupted_call_restarts_as_the_app_registration_asks(self) -> None:
+        src = self.out / "restart.c"
+        src.write_text(SIGNAL_CHAIN_RESTART)
+        exe = self.out / "restart"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl", "-lpthread"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("app-without=interrupted app-with=restarted", run.stdout)
 
     def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:
         src = self.out / "reentry.c"

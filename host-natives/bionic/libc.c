@@ -679,6 +679,23 @@ static void fault_trampoline(int s, siginfo_t* info, void* uc) {
 static pthread_mutex_t chain_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /*
+ * (Re)installs the trampoline for s with the JVM's flags, except SA_RESTART, which follows the
+ * app's registration while it has a handler: the kernel reads it from the installed action when a
+ * signal (one sent, as a fault never interrupts a system call) cuts a blocking call short. Under
+ * chain_lock.
+ */
+static int install_trampoline(int s) {
+  const struct sigaction* app = app_action(s);
+  struct sigaction trampoline = jvm_action[s];
+  trampoline.sa_sigaction = fault_trampoline;
+  trampoline.sa_flags = (trampoline.sa_flags | SA_SIGINFO | SA_ONSTACK) & ~SA_RESETHAND;
+  if (!handler_is(app, SIG_DFL) && !handler_is(app, SIG_IGN)) {
+    trampoline.sa_flags = (trampoline.sa_flags & ~SA_RESTART) | (app->sa_flags & SA_RESTART);
+  }
+  return host_sigaction(s, &trampoline, NULL);
+}
+
+/*
  * Puts the trampoline in front of the JVM's handler for s; 1 if s is (now) chained. Under
  * chain_lock, and so takes nothing from the loader itself: facts were looked up before it.
  */
@@ -694,10 +711,7 @@ static int chain(int s, const struct loader_facts* facts) {
   if (!find_object) find_object = facts->find_object;
   jvm_action[s] = current;
   set_app_action(s, &current);
-  struct sigaction trampoline = current;
-  trampoline.sa_sigaction = fault_trampoline;
-  trampoline.sa_flags = (current.sa_flags | SA_SIGINFO | SA_ONSTACK) & ~SA_RESETHAND;
-  if (host_sigaction(s, &trampoline, NULL) != 0) return 0;
+  if (install_trampoline(s) != 0) return 0;
   __atomic_store_n(&chained[s], 1, __ATOMIC_RELEASE);
   return 1;
 }
@@ -731,7 +745,10 @@ int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_si
   }
   if (fault && chain(s, lookup ? &facts : &none)) {
     out = *app_action(s);
-    if (act) set_app_action(s, &in);
+    if (act) {
+      set_app_action(s, &in);
+      r = install_trampoline(s);
+    }
   } else {
     r = host_sigaction(s, act ? &in : NULL, old ? &out : NULL);
   }
