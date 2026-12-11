@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.ComponentCallbacks;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -57,6 +58,12 @@ final class ShareSheet implements Handoffs.Sheet {
   private final Context context;
   private Handoffs.Share share;
   private View root;
+  private WindowManager.LayoutParams params;
+
+  /** The display size the sheet was laid out for: [width, height] in pixels. */
+  private int builtWidth;
+
+  private int builtHeight;
 
   private ShareSheet(Application app, Handoffs handoffs) {
     this.app = app;
@@ -71,6 +78,16 @@ final class ShareSheet implements Handoffs.Sheet {
     ShareSheet sheet = new ShareSheet(app, handoffs);
     handoffs.sheet(sheet);
     app.registerActivityLifecycleCallbacks(sheet.new Foreground());
+    app.registerComponentCallbacks(
+        new ComponentCallbacks() {
+          @Override
+          public void onConfigurationChanged(Configuration newConfig) {
+            sheet.followDisplay();
+          }
+
+          @Override
+          public void onLowMemory() {}
+        });
     return sheet;
   }
 
@@ -100,7 +117,10 @@ final class ShareSheet implements Handoffs.Sheet {
     public void onActivityCreated(Activity activity, Bundle savedInstanceState) {}
 
     @Override
-    public void onActivityResumed(Activity activity) {}
+    public void onActivityResumed(Activity activity) {
+      // After a rotation recreates the app under the sheet.
+      followDisplay();
+    }
 
     @Override
     public void onActivityPaused(Activity activity) {}
@@ -118,7 +138,7 @@ final class ShareSheet implements Handoffs.Sheet {
     if (this.share != null) handoffs.close(this.share, "dismissed", null);
     this.share = share;
     root = build(share);
-    WindowManager.LayoutParams params =
+    params =
         new WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -129,6 +149,20 @@ final class ShareSheet implements Handoffs.Sheet {
     params.gravity = Gravity.TOP | Gravity.START;
     params.setFitInsetsTypes(0);
     params.setTitle("ShareSheet");
+    windows.addView(root, params);
+  }
+
+  /**
+   * Lays the sheet out again for a turned, resized or folded display: Robolectric sizes a {@code
+   * MATCH_PARENT} window once, when it is added, so the sheet would keep the old width, and its
+   * grid the old cap, as the status bar's {@code followDisplay} explains.
+   */
+  private void followDisplay() {
+    if (root == null || share == null) return;
+    android.util.DisplayMetrics metrics = app.getResources().getDisplayMetrics();
+    if (metrics.widthPixels == builtWidth && metrics.heightPixels == builtHeight) return;
+    windows.removeViewImmediate(root);
+    root = build(share);
     windows.addView(root, params);
   }
 
@@ -169,6 +203,8 @@ final class ShareSheet implements Handoffs.Sheet {
   // The views
 
   private View build(Handoffs.Share share) {
+    builtWidth = app.getResources().getDisplayMetrics().widthPixels;
+    builtHeight = app.getResources().getDisplayMetrics().heightPixels;
     boolean night =
         (app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
@@ -237,7 +273,13 @@ final class ShareSheet implements Handoffs.Sheet {
         new ScrollView(context) {
           @Override
           protected void onMeasure(int widthSpec, int heightSpec) {
-            super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(maxGrid, MeasureSpec.AT_MOST));
+            // No taller than the panel has left either, so the last row scrolls into view
+            // rather than under the screen's edge.
+            int cap = maxGrid;
+            if (MeasureSpec.getMode(heightSpec) != MeasureSpec.UNSPECIFIED) {
+              cap = Math.min(cap, MeasureSpec.getSize(heightSpec));
+            }
+            super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
           }
         };
     apps.setVerticalScrollBarEnabled(true);

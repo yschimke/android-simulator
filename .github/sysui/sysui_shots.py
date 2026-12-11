@@ -95,6 +95,13 @@ def main() -> int:
             "component": f"{PKG}/.MainActivity",
             "extras": {"share": {"type": "boolean", "value": True}}})
         shot("sysui-share-sheet", "System UI: the share sheet")
+        # Turned, the apps outgrow the rows the sheet gives them: the grid scrolls, the preview
+        # and Copy stay put, and the last row comes into view.
+        sim.command("rotate", value="landscape")
+        shot("sysui-share-sheet-landscape", "System UI: the share sheet in landscape, its apps capped")
+        sim.command("swipe", x1=480, y1=480, x2=480, y2=200, durationMs=400)
+        shot("sysui-share-sheet-scrolled", "System UI: the share sheet in landscape, scrolled to its last apps")
+        sim.command("rotate", value="portrait")
         sim.command("share", answer="Add to Tasks")
         shot("sysui-share-picked", "System UI: the app's own share target, picked")
         sim.command("back")
