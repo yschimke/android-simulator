@@ -811,7 +811,15 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       SimulatorPluginHost pluginHost =
           SimulatorPluginHost.initialize(
               SystemImageProfile.current(), android.os.Build.VERSION.SDK_INT);
-      pluginHost.onBeforeProviders(app);
+      SystemWork.run(
+          () -> {
+            pluginHost.onBeforeProviders(app);
+            return null;
+          });
+      // The leak detector watches the activities the app destroys (cheap: a weak reference each);
+      // --strict-mode's policies, before the app's providers and onCreate, as a debug build's.
+      ee.schimke.composeai.simulator.leaks.LeakDetector.install(app);
+      StrictModeWatch.install();
       // Privacy audit canaries and hooks, before app providers and Application.onCreate().
       ee.schimke.composeai.simulator.privacy.PrivacyAudit.installBeforeProviders(app);
       // Restored from a backup set: the backup agent's onRestoreFinished, as a restored phone's
@@ -821,7 +829,11 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       Providers.installBeforeOnCreate(app);
       // Post-provider, pre-Application.onCreate plugin hooks (for example, wiring Firebase
       // emulators right after FirebaseInitProvider so useEmulator() runs before app code).
-      pluginHost.onBeforeApplicationCreate(app);
+      SystemWork.run(
+          () -> {
+            pluginHost.onBeforeApplicationCreate(app);
+            return null;
+          });
       super.callApplicationOnCreate(app);
       Startup.mark(Startup.APPLICATION);
     }

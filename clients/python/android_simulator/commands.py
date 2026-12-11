@@ -384,6 +384,7 @@ class Commands:
         netlog: Any = None,
         redact: Any = None,
         limit: Any = None,
+        logcat: Any = None,
         replay: Any = None,
         replay_miss: Any = None,
         ignore_query_params: Any = None,
@@ -400,12 +401,13 @@ class Commands:
         """`http`: the network inspector and replay / fault injection: `recording`, `hook`, `kept`,
         `replay`, `routes` and the newest `exchanges`; with `exchange`, that one's headers and
         bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a Chrome NetLog of them and
-        their sockets
+        their sockets; with `logcat`, each exchange in logcat as it ends
           exchange: an id it listed
           har: a path
           netlog: a path
           redact: default true
           limit: default 50
+          logcat: none / basic / headers / body
         """
         return self._send(
             "http",
@@ -417,6 +419,7 @@ class Commands:
                 "netlog": netlog,
                 "redact": redact,
                 "limit": limit,
+                "logcat": logcat,
                 "replay": replay,
                 "replayMiss": replay_miss,
                 "ignoreQueryParams": ignore_query_params,
@@ -1461,6 +1464,55 @@ class Commands:
           op: list / clear, default "list"
         """
         return self._send("errors", {"op": op, "max": max}, device, timeout, check, args)
+
+    def leaks(
+        self,
+        *,
+        op: Any = None,
+        wait: Any = None,
+        hprof: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`leaks`: the leak detector: `retained` (each `key`, `className`, `description`, `ageMs`),
+        `pending`, `analyzing`, `analyses`, the `leaks` found so far by signature, `libraryLeaks`
+        and the `last` analysis. `analyze` dumps the heap and runs Shark; with `wait`, the reply is
+        the analysis (`applicationLeaks`, `libraryLeaks`, each with its leak `trace`), and otherwise
+        it comes as a `leaks` event
+          op: status / analyze / clear, default "status"
+          wait: with `analyze`
+          hprof: a path to keep the dump
+        """
+        return self._send(
+            "leaks",
+            {
+                "op": op,
+                "wait": wait,
+                "hprof": hprof,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
+    def strict_mode(
+        self,
+        *,
+        op: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`strictMode`: StrictMode's violations under `--strict-mode` (or since `enable`): `enabled`,
+        `total`, and `violations` (each `type`, `message`, `thread`, `count`, `stack`), grouped by
+        kind and stack
+          op: list / clear / enable, default "list"
+        """
+        return self._send("strictMode", {"op": op}, device, timeout, check, args)
 
     def files(
         self,

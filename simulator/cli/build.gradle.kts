@@ -64,6 +64,15 @@ val simulatorExtractors =
     isCanBeConsumed = false
   }
 
+// The leak detector's heap analysis (Shark) and its dependencies, as `lib-leaks/`: the simulator's
+// `LeakDetector` loads them in a class loader of its own, never on the simulator's classpath, where
+// an app's own LeakCanary (and its Shark) would take their place.
+val simulatorLeaks =
+  configurations.create("simulatorLeaks") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+  }
+
 // The desktop's 3D device view renderer and Filament's Java classes, as `lib-filament/`: loaded in
 // a class loader of their own (FilamentDeviceView), never on the CLI's classpath. Kotlin's
 // standard library and the bodies come from the CLI's own `lib/`.
@@ -140,6 +149,7 @@ dependencies {
       }
     }
   add("filamentSidecar", project(":simulator-device-filament"))
+  add("simulatorLeaks", project(":simulator-leaks"))
   // What `:simulator-host` and the modules it wires compile against but leave to the runtime.
   add("simulatorRobolectric", libs.robolectric)
   add("simulatorRobolectric", libs.junit)
@@ -429,6 +439,7 @@ distributions {
       into("lib-robolectric") { from(stageRobolectric) }
       into("lib-dex2jar") { from(simulatorDex2jar) }
       into("lib-extractors") { from(simulatorExtractors) }
+      into("lib-leaks") { from(simulatorLeaks) }
       into("lib-filament") { from(filamentSidecar) }
       if (includeSystemApps) into("lib-apps") { from(stageSystemApps) }
       if (includeBionic) into("lib-bionic") { from(stageBionic) }
@@ -574,6 +585,7 @@ abstract class PackageInstallerTask : DefaultTask() {
               "lib-robolectric",
               "lib-dex2jar",
               "lib-extractors",
+              "lib-leaks",
               "lib-filament",
               "lib-apps",
               "lib-bionic",

@@ -35,6 +35,7 @@ ktor = "3.6.1"
 lwjgl = "3.4.3"
 maven-publish = "0.37.0"
 okhttp = "5.5.1"
+shark = "2.14"
 # Drives Chromium for the web previews (`:simulator-service:webPreviews`); CI installs the browser
 # this version names (`npx playwright@<this> install chromium`).
 playwright = "1.63.0"
@@ -127,6 +128,7 @@ ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
 ktor-server-websockets = { module = "io.ktor:ktor-server-websockets", version.ref = "ktor" }
 ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+shark-android = { module = "com.squareup.leakcanary:shark-android", version.ref = "shark" }
 # Bouncy Castle's provider, which lib-robolectric/ carries through Robolectric: for :simulator-core's tests
 # of AndroidPbeProvider. Kept at the version Robolectric resolves.
 bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version = "1.86" }

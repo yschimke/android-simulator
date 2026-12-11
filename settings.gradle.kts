@@ -73,6 +73,10 @@ include(":simulator-core")
 
 project(":simulator-core").projectDir = file("simulator/core")
 
+include(":simulator-leaks")
+
+project(":simulator-leaks").projectDir = file("simulator/leaks")
+
 include(":simulator-wearable")
 
 project(":simulator-wearable").projectDir = file("simulator/wearable")

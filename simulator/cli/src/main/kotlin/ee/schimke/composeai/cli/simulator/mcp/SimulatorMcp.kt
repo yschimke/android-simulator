@@ -502,6 +502,9 @@ class SimulatorMcp(
       args.string("findingsIgnore")?.let { addAll(listOf("--findings-ignore", it)) }
       if (args.boolean("screenReader") == true) add("--screen-reader")
       if (args.boolean("dontKeepActivities") == true) add("--dont-keep-activities")
+      if (args.boolean("detectLeaks") == true) add("--detect-leaks")
+      if (args.boolean("strictMode") == true) add("--strict-mode")
+      args.string("logNetwork")?.let { addAll(listOf("--log-network", it)) }
       args.string("qualifiers")?.let { addAll(listOf("--qualifiers", it)) }
       args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
       args.string("cutout")?.let { addAll(listOf("--cutout", it)) }
@@ -1826,6 +1829,9 @@ class SimulatorMcp(
             "findingsIgnore":{"type":"string","description":"With findings: rules to leave off, as for findings (e.g. a11y.contrast)."},
             "screenReader":{"type":"boolean","description":"Start with the simulated screen reader enabled (TalkBack-style traversal, announcements, accessibility actions only)."},
             "dontKeepActivities":{"type":"boolean","description":"Developer options' Don't keep activities: each activity is destroyed as it stops and created again from its saved state when it comes back."},
+            "detectLeaks":{"type":"boolean","description":"Find leaked activities as LeakCanary would, without it in the APK: a destroyed activity still reachable 5 s later is analysed with Shark and its leak trace written to logcat (LeakDetector) and sent as a `leaks` event. The `leaks` command checks and analyses on request without it."},
+            "strictMode":{"type":"boolean","description":"Run the app's main thread and VM under StrictMode from launch: violations in logcat (StrictMode), as `strictMode` events and in the `strictMode` command."},
+            "logNetwork":{"type":"string","enum":["basic","headers","body"],"description":"Write the app's OkHttp 5 exchanges to logcat (NetworkInspector) as HttpLoggingInterceptor does, without it in the APK. Credential headers are redacted."},
             "qualifiers":{"type":"string","description":"Display resource qualifiers, Robolectric syntax, e.g. w411dp-h891dp-xxhdpi-night. Default w360dp-h640dp-hdpi."},
             "fontScale":{"type":"string","description":"Font scale, e.g. 1.3."},
             "cutout":{"type":"string","enum":["none","punch-hole","tall","double","corner","waterfall"],"description":"The display's cutout, as the emulator's cutout overlays shape it (default none). The app sees it in its display-cutout insets; screenshots draw it black. simulator_command display {cutout} changes it later."},
@@ -2496,6 +2502,8 @@ class SimulatorMcp(
         "settings",
         "logcat",
         "errors",
+        "leaks",
+        "strictMode",
         "findings",
         "localization",
         "screenReader",

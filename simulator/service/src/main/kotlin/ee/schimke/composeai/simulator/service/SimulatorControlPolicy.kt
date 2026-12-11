@@ -690,6 +690,27 @@ object SimulatorControlPolicy {
         ),
       "forceStop" to Spec(Tier.OPERATOR),
       "clearData" to Spec(Tier.OPERATOR),
+      // The debug tools an APK would otherwise have to bundle: leak analysis (no heap dump path:
+      // the dump stays on the server, and is deleted), StrictMode, and the network inspector's
+      // exchanges, credential headers redacted, and its logcat writer (no HAR or NetLog paths).
+      "leaks" to
+        Spec(
+          Tier.OPERATOR,
+          mapOf("op" to Arg.Text(7, setOf("status", "analyze", "clear")), "wait" to Arg.Flag),
+        ),
+      "strictMode" to
+        Spec(Tier.OPERATOR, mapOf("op" to Arg.Text(6, setOf("list", "clear", "enable")))),
+      "http" to
+        Spec(
+          Tier.OPERATOR,
+          mapOf(
+            "record" to Arg.Flag,
+            "clear" to Arg.Flag,
+            "limit" to Arg.Whole(1, 1_000),
+            "exchange" to Arg.Whole(1, Long.MAX_VALUE),
+            "logcat" to Arg.Text(7, setOf("none", "basic", "headers", "body")),
+          ),
+        ),
       "recreate" to Spec(Tier.OPERATOR),
       "kill" to Spec(Tier.OPERATOR),
       "savedState" to Spec(Tier.OPERATOR),

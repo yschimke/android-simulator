@@ -125,6 +125,30 @@ class SimulatorControlPolicyTest {
   }
 
   @Test
+  fun `the operator's debug tools take no host path`() {
+    val leaks =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"leaks","op":"analyze","wait":true,"hprof":"/tmp/heap.hprof"}""",
+          tier = Tier.OPERATOR,
+        ),
+      )
+    assertEquals(obj("""{"cmd":"leaks","op":"analyze","wait":true}"""), leaks.command)
+    assertIs<Decision.Refused>(check("""{"cmd":"leaks"}""", tier = Tier.VIEWER))
+    val http =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"http","logcat":"headers","har":"/tmp/x.har"}""", tier = Tier.OPERATOR),
+      )
+    assertEquals(obj("""{"cmd":"http","logcat":"headers"}"""), http.command)
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"strictMode","op":"follow"}""", tier = Tier.OPERATOR),
+    )
+    assertIs<Decision.Allowed>(
+      check("""{"cmd":"strictMode","op":"enable"}""", tier = Tier.OPERATOR),
+    )
+  }
+
+  @Test
   fun `a known argument with a bad value refuses the command`() {
     assertIs<Decision.Refused>(check("""{"cmd":"touch","action":"explode","x":1,"y":1}"""))
     assertIs<Decision.Refused>(check("""{"cmd":"tap","x":"10","y":1}"""))

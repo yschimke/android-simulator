@@ -891,7 +891,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `theme` | `display`? | the Material themes and fonts on screen, in compose-preview-daemon's `compose/theme` and `fonts/used` shapes: `themes`, each a `MaterialTheme` the layouts on screen were composed under (the most used first), with its `system` (`material3`, `material`, `wear-material3`, `wear-material`), `resolvedTokens` (`colorScheme` role to `#AARRGGBB`, `typography` role to its style, `shapes` role to its description), `nodes` and `bounds`; and `fonts.fonts`, each family, weight and style the text on screen resolved, with `uses` and a few `samples` |
 | `find` | selector | matching nodes |
 | `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
-| `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50), `replay`?, `replayMiss`?, `ignoreQueryParams`?, `matchBody`?, `routes`?, `addRoute`?, `clearRoutes`?, `resetReplay`? | the [network inspector](#inspecting-traffic) and [replay / fault injection](#network-replay-and-fault-injection): `recording`, `hook`, `kept`, `replay`, `routes` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets |
+| `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50), `logcat`? (`none` / `basic` / `headers` / `body`), `replay`?, `replayMiss`?, `ignoreQueryParams`?, `matchBody`?, `routes`?, `addRoute`?, `clearRoutes`?, `resetReplay`? | the [network inspector](#inspecting-traffic) and [replay / fault injection](#network-replay-and-fault-injection): `recording`, `hook`, `kept`, `replay`, `routes` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets; with `logcat`, [each exchange in logcat](#debug-tools-without-them-in-the-apk) as it ends |
 | `db` | `name`?, `sql`?, `args`? (bound in order), `limit`? (200), `write`? (false) | the app's SQLite databases, as Android Studio's Database Inspector: with no `sql`, each database (the files in `databases/` and every one the app has open, in-memory ones as `:memory:`) with its tables, views and columns; with `sql`, the statement's `columns` and `rows` (blobs as `{"base64":…}`), run on the app's live connection when it has the database open, else on the file read-only. A statement that writes needs `write`, and then Room's invalidation trackers refresh so observed queries re-emit ([below](#databases-and-datastore)) |
 | `datastore` | `name`? | the app's Preferences DataStore files (`files/datastore/*.preferences_pb`) decoded to JSON: each key's `type` and `value`, for every store or the one `name` names |
 | `navigation` | `clear`?, `display`? | live navigation state: `activity`, `activityBackStack`, `hook` (`hooked` / `skipped: …`), Jetpack Navigation `controllers` (their `graph.destinations`, `current` destination and `backStack`), active AndroidX `fragments`, and `coverage` (`destinationsVisited` / `destinationsTotal`, `unvisitedDestinations`, `activitiesVisited` / `activitiesTotal`, `fragmentsVisited`); `clear: true` resets visited counts |
@@ -932,6 +932,8 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
 | `logcat` | `op` (`dump` / `clear` / `follow` / `stop`), `filters`? (`{tag: level}`), `default`? (level), `regex`?, `tail`?, `since`?, `generation`? | the app's `android.util.Log`, as `threadtime` `lines` and as `entries` (`time`, `level`, `tag`, `message`, `pid`); `follow` streams each as a `log` event. A `dump`'s `next` is the `since` to ask with next time, for only what was logged after; send back its `generation` too (the log's clears) so that a clear since is noticed however far the log has grown again (`reset: true`, and the entries are from its start): how the viewer and the desktop window's Logcat poll without taking `adb logcat`'s follower |
 | `errors` | `op`? (`list` / `clear`), `max`? | the run's error report: each distinct error once, with its `count`, as `errors` (`source`, `area`, `message`, `count`). `source` is `simulator` (what the simulator refused or failed to do for the app: a library that would not load, an API with nothing behind it), `network` (a host the app could not resolve or reach) or `app` (its own error and fatal logs, Java's and native code's, and its uncaught exceptions). Also `counts` per source, `dropped` (past the cap), and `summary`, the lines the simulator prints at the end of the run. `clear` starts the report again. See [SIMULATOR_ERRORS.md](design/SIMULATOR_ERRORS.md) |
+| `leaks` | `op`? (`status` / `analyze` / `clear`), `wait`? (with `analyze`), `hprof`? (a path to keep the dump) | the [leak detector](#debug-tools-without-them-in-the-apk): `retained` (each `key`, `className`, `description`, `ageMs`), `pending`, `analyzing`, `analyses`, the `leaks` found so far by signature, `libraryLeaks` and the `last` analysis. `analyze` dumps the heap and runs Shark; with `wait`, the reply is the analysis (`applicationLeaks`, `libraryLeaks`, each with its leak `trace`), and otherwise it comes as a `leaks` event |
+| `strictMode` | `op`? (`list` / `clear` / `enable`) | [StrictMode](#debug-tools-without-them-in-the-apk)'s violations under `--strict-mode` (or since `enable`): `enabled`, `total`, and `violations` (each `type`, `message`, `thread`, `count`, `stack`), grouped by kind and stack |
 | `files` | `op` (`list` / `read` / `write` / `mkdir` / `delete` / `pull` / `push`), `path`, `to`? / `from`?, `text`? / `base64`?, `recursive`? | the app's storage; every answer carries `hostPath` |
 | `getprop` | `name`? | `ro.build.*`, `ro.product.*` and a few more, from `Build` |
 | `package` / `packages` | `filter`? | version, APK path, data dir, permission state / the one package |
@@ -2601,6 +2603,76 @@ The app does not see the simulator's JUnit. LeakCanary, like other libraries, re
 `org.junit.Test` as "running in a unit test" and turns itself off. A lookup from the APK's own code
 (`Class.forName`, or a class it links) finds `org.junit.*` and `junit.*` only when the APK bundles
 JUnit or the run is an [instrumentation run](#instrumentation-tests).
+
+#### Debug tools without them in the APK
+
+What an app's debug build adds for its developers, the simulator does for any APK, debug or release,
+without rebuilding it: find leaked activities (LeakCanary), run StrictMode, and log OkHttp's traffic
+(`HttpLoggingInterceptor`). Each writes to logcat, so it reaches whoever can read the app's log,
+the hosted service's operator included; each also has a command for an agent.
+
+```sh
+android-simulator app.apk --detect-leaks --strict-mode --log-network headers
+```
+
+**Leaks** (`--detect-leaks`, the `leaks` command). The simulator watches every activity the app
+destroys (a weak reference each, always). One still reachable five seconds later, after a garbage
+collection, is *retained*, as LeakCanary's `ObjectWatcher` decides. Analysing it dumps the simulator
+JVM's heap (as above) and runs [Shark](https://square.github.io/leakcanary/shark/), LeakCanary's
+analyzer, with LeakCanary's Android reference matchers and object inspectors, for each retained
+object's shortest strong path from a GC root: its leak trace, in LeakCanary's format. Shark comes
+from the distribution's `lib-leaks/`, loaded in a class loader of its own, so an APK that bundles
+LeakCanary (and its own Shark) changes nothing, and both find the same leak.
+
+- `--detect-leaks` checks each watched activity when it is due and, two seconds after the last one
+  retained, analyses: `LeakDetector` in logcat (`1 APPLICATION LEAK, 0 LIBRARY LEAKS`, then each
+  leak's trace) and a `leaks` event with the result.
+- Without it, nothing is collected or dumped until asked. `{"cmd":"leaks"}` collects garbage and
+  lists what is `retained`, what is `pending` (destroyed less than five seconds ago) and the leaks
+  found so far, by signature. `{"cmd":"leaks","op":"analyze","wait":true}` waits for the pending
+  ones, dumps and analyses, and answers with `applicationLeaks` and `libraryLeaks` (each
+  `signature`, `shortDescription`, `className`, `leakingReason`, `retainedBytes`, `count`,
+  `trace`), `dumpMillis` and `analysisMillis`; without `wait` it answers at once and the result
+  comes as a `leaks` event. `"hprof":"<path>"` keeps the dump there (otherwise it is deleted).
+  `op: clear` forgets everything watched and found.
+- An analysis takes seconds while the app runs on: [`samples/debug-tools`](../samples/debug-tools)'
+  release build, with no LeakCanary in it, dumps in about 0.3 s and Shark takes about 8 s. Each
+  retained object is analysed once.
+- The trace starts at a thread of the simulator's and runs through the sandbox's class loader to
+  the leaking class (`ClassLoader.classes`, then `static LeakyActivity.leaked`): on a device the
+  same static field is reached from a system class. The part through the app's classes is the
+  same.
+- Only activities are watched. Fragments, view models and services are not yet.
+
+**StrictMode** (`--strict-mode`, the `strictMode` command). The app's main thread runs under
+`ThreadPolicy.detectAll()`, and its VM under the checks a JVM can see the app make (leaked
+closeables, SQLite objects and registrations, file URIs, content URIs without permission, incorrect
+context use, unsafe intent launches), all with `penaltyLog`, set before its content providers and
+`Application.onCreate()`, as a debug build that turns StrictMode on does. Violations are in logcat
+under `StrictMode`, as `strictMode` events (the first of each kind and stack) and in
+`{"cmd":"strictMode"}`: each `type` (`DiskReadViolation`, `CustomViolation`, …), `message`,
+`thread`, `count` and `stack` from the app's caller down. The simulator's own work on the main thread
+runs under no policy, and a violation whose nearest caller outside the platform is the simulator's
+is left out. `{"cmd":"strictMode","op":"enable"}` turns it on in a session launched without the
+flag, from then on; `op: clear` empties the list. An app that sets its own policies replaces these,
+as on a device: its violations are still in logcat, but not in the list. Disk reads and writes are
+the ones the framework itself reports (`SharedPreferences`, `Context.getCacheDir`'s first
+`mkdir`, …) and those that pass through Android's `libcore` (`android.system.Os`): the JVM's own
+file and socket calls do not go through its `BlockGuard`, so most main-thread I/O, network included,
+goes unreported.
+
+**Network logcat** (`--log-network <basic|headers|body>`, or `http` with `"logcat":"<level>"`). The
+network inspector's exchanges are written to logcat under `NetworkInspector`, line for line as
+OkHttp's `HttpLoggingInterceptor` writes them at that level, once each exchange ends: `--> POST
+https://… h2`, its headers and body, `--> END POST (22-byte body)`, then `<-- 200 OK https://…
+(84ms)`, headers, body and `<-- END HTTP`. They are the inspector's view, after the app's own
+interceptors and OkHttp's bridge (with `Host`, `Accept-Encoding` and `User-Agent`), with gzip bodies
+decoded. `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` values are always written
+as `██`. It turns recording on, and needs the inspector's hook: only OkHttp 5, and not with
+`--no-inspect-network`. `"logcat":"none"` stops it.
+
+`.github/scripts/simulator_smoke.py --check debug-tools` runs samples/debug-tools' release build
+with `--log-network basic`, and checks its GET in logcat and its leak in `leaks`.
 
 #### Inspecting layout
 
@@ -4902,6 +4974,12 @@ the mouse, wheel and keys as the service's own page does; `--keep` leaves the se
 the command ends. Commands, events and frames go over the session's WebSocket; where a proxy drops
 WebSocket upgrades, `remote run` says so and falls back to REST (`--transport rest` asks for it).
 Commands and screenshots still work then, but events do not arrive.
+
+The debug tools need no flags there: at the operator tier, `leaks` (`status`, `analyze`, `clear`;
+the dump stays on the service and is deleted), `strictMode` (with `op: enable`) and `http` (its
+`logcat` level, `record`, `clear`, `limit` and `exchange`; credential headers redacted, no HAR or
+NetLog paths) are allowed, and `logcat` reads what they write. See
+[Debug tools without them in the APK](#debug-tools-without-them-in-the-apk).
 
 **Running here.** `remote pull <app> [--device phone|watch] [--version <tag>] [-o <dir>]` downloads an
 app's APKs and keeps each only if its SHA-256 is the one the service sent. `remote local <app>
