@@ -394,6 +394,39 @@ int main(int argc, char** argv) {
 }
 """
 
+# Many registrations of one chained signal must leave another's alone.
+SIGNAL_CHAIN_SEPARATE = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static void runtime(int s, siginfo_t* i, void* uc) {}
+static void segv(int s, siginfo_t* i, void* uc) {}
+static void bus(int s, siginfo_t* i, void* uc) {}
+
+int main(int argc, char** argv) {
+  struct sigaction a;
+  memset(&a, 0, sizeof a);
+  a.sa_sigaction = runtime;
+  a.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &a, NULL);
+  sigaction(SIGBUS, &a, NULL);
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  if (!libc) { printf("dlopen: %s\n", dlerror()); return 2; }
+  int (*bionic_sigaction)(int, const struct bionic_sigaction*, struct bionic_sigaction*) =
+      dlsym(libc, "sigaction");
+  struct bionic_sigaction s1 = {4, (void*)segv, 0, 0}, b1 = {4, (void*)bus, 0, 0}, now;
+  bionic_sigaction(SIGSEGV, &s1, NULL);
+  for (int i = 0; i < 1000; i++) bionic_sigaction(SIGBUS, &b1, NULL);
+  bionic_sigaction(SIGSEGV, NULL, &now);
+  printf("segv=%s\n", now.handler == (void*)segv ? "kept" : "overwritten");
+  return 0;
+}
+"""
+
 
 @unittest.skipUnless(shutil.which("clang") and os.uname().sysname == "Linux", "needs clang on Linux")
 class BionicLibcTest(unittest.TestCase):
@@ -515,6 +548,17 @@ class BionicLibcTest(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("calls=100000 mismatched=0", run.stdout)
+
+    def test_registrations_of_one_signal_leave_anothers_alone(self) -> None:
+        src = self.out / "separate.c"
+        src.write_text(SIGNAL_CHAIN_SEPARATE)
+        exe = self.out / "separate"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("segv=kept", run.stdout)
 
 
 if __name__ == "__main__":

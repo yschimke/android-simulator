@@ -535,20 +535,25 @@ static volatile int chained[NSIG];
 /*
  * The app's registration for each chained signal, read by the trampoline without a lock: each one
  * is written once into a slot of its own and then published by pointer, so a reader copying it
- * never sees half of one registration and half of another. Slots come from a pool rather than
- * malloc, which a handler's own sigaction must not call; the pool wraps around only after 256
- * registrations, long after a reader of the oldest has finished with it.
+ * never sees half of one registration and half of another. Slots come from a ring per signal
+ * rather than malloc, which a handler's own sigaction must not call. A signal's published slot is
+ * always the newest in its own ring, so no registration overwrites it, and an older one is reused
+ * only after 31 newer registrations of the same signal, long after a reader has copied it.
  */
-static struct sigaction action_slots[256];
-static unsigned next_slot;
+enum { SLOTS = 32 };
+static struct sigaction action_slots[4][SLOTS];
+static unsigned next_slot[4];
 static struct sigaction* app_actions[NSIG];
 static struct sigaction default_action; /* SIG_DFL, no flags, empty mask */
 
+static int fault_index(int s) { return s == SIGSEGV ? 0 : s == SIGBUS ? 1 : s == SIGILL ? 2 : 3; }
+
 static const struct sigaction* app_action(int s) { return __atomic_load_n(&app_actions[s], __ATOMIC_ACQUIRE); }
 
-/* Publishes a copy of a as the app's registration for s. Under chain_lock. */
+/* Publishes a copy of a as the app's registration for s, one of jvm_fault_signal's. Under chain_lock. */
 static void set_app_action(int s, const struct sigaction* a) {
-  struct sigaction* slot = &action_slots[next_slot++ % (sizeof action_slots / sizeof action_slots[0])];
+  int i = fault_index(s);
+  struct sigaction* slot = &action_slots[i][next_slot[i]++ % SLOTS];
   *slot = *a;
   __atomic_store_n(&app_actions[s], slot, __ATOMIC_RELEASE);
 }
