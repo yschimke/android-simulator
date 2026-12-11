@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.45.0](https://github.com/yschimke/android-simulator/compare/v0.44.0...v0.45.0) (2026-12-11)
+
+
+### Features
+
+* **simulator:** run LeakCanary: heap dumps, and no JUnit for app code ([#521](https://github.com/yschimke/android-simulator/issues/521)) ([d03955b](https://github.com/yschimke/android-simulator/commit/d03955b27c18aae6671acb21adcefac1a7c32437))
+
+
+### Bug Fixes
+
+* **service:** run React Native apps on their own x86_64 libraries in the hosted simulator ([#522](https://github.com/yschimke/android-simulator/issues/522)) ([dced0e2](https://github.com/yschimke/android-simulator/commit/dced0e25017b18c66fb5b06d498780e50f21d9b1))
+
 ## [0.44.0](https://github.com/yschimke/android-simulator/compare/v0.43.0...v0.44.0) (2026-12-11)
 
 
