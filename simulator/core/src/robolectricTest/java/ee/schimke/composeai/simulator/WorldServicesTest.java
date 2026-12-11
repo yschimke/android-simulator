@@ -11,6 +11,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import ee.schimke.composeai.simulator.launch.DataLayerHub;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowPowerManager;
+import ee.schimke.composeai.simulator.world.NotificationService;
 import ee.schimke.composeai.simulator.world.ThermalService;
 import ee.schimke.composeai.simulator.world.World;
 import java.util.List;
@@ -42,6 +43,8 @@ public class WorldServicesTest {
 
   private static ThermalService thermal;
 
+  private static NotificationService notifications;
+
   private Application app;
 
   @Before
@@ -50,7 +53,8 @@ public class WorldServicesTest {
     if (hub == null) {
       hub = new DataLayerHub(line -> Unit.INSTANCE).start();
       thermal = new ThermalService();
-      new World(List.of(thermal), World.SYSTEM, line -> Unit.INSTANCE)
+      notifications = new NotificationService();
+      new World(List.of(thermal), World.SYSTEM, line -> Unit.INSTANCE, List.of(notifications))
           .connect(String.valueOf(hub.getPort()));
       System.setProperty(DeviceBus.BUS_PROPERTY, String.valueOf(hub.getPort()));
       System.setProperty(WorldServices.PROPERTY, "true");
@@ -178,6 +182,78 @@ public class WorldServicesTest {
 
     own.removeThermalStatusListener(listener);
     assertTrue(thermal.getStatusListeners().isEmpty());
+  }
+
+  @Test
+  public void theAppsNotificationsAreTheWorldsToo() throws Exception {
+    shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    android.app.NotificationManager manager =
+        app.getSystemService(android.app.NotificationManager.class);
+    manager.createNotificationChannel(
+        new android.app.NotificationChannel(
+            "chat", "Chat", android.app.NotificationManager.IMPORTANCE_HIGH));
+    android.app.PendingIntent open =
+        android.app.PendingIntent.getActivity(
+            app,
+            0,
+            new android.content.Intent("open"),
+            android.app.PendingIntent.FLAG_IMMUTABLE);
+    android.app.Notification posted =
+        new android.app.Notification.Builder(app, "chat")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Ada")
+            .setContentText("Lunch?")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .addAction(
+                new android.app.Notification.Action.Builder(null, "Open", open).build())
+            .build();
+    NotificationStream stream =
+        new NotificationStream(app, new Navigator(app, Protocol.create()), Protocol.create());
+    stream.cycle();
+    manager.notify("chat", 42, posted);
+    stream.cycle();
+
+    await(() -> notifications.notifications().size() == 1);
+    NotificationService.Posted item = notifications.notifications().get(0);
+    assertEquals(app.getPackageName(), item.getPkg());
+    assertEquals("chat:42", item.getKey());
+    assertTrue(item.getShown());
+    assertTrue(item.getHeadsUp());
+    org.json.JSONObject body = new org.json.JSONObject(item.getBody().toString());
+    assertEquals("Ada", body.getString("title"));
+    assertEquals(4, body.getJSONObject("channel").getInt("importance"));
+    assertTrue(body.getBoolean("autoCancel"));
+    org.json.JSONObject intent = body.getJSONObject("contentIntent");
+    assertEquals(app.getPackageName(), intent.getString("owner"));
+    assertEquals(DeviceBus.LIFE, intent.getString("life"));
+    assertEquals(
+        intent.toString(),
+        body.getJSONArray("actions").getJSONObject(0).getJSONObject("intent").toString());
+    assertTrue(body.isNull("deleteIntent"));
+    // The world sends the reference back as the token: it names this app's own PendingIntent.
+    assertTrue(
+        PendingIntentTokens.read(
+                intent.getString("owner")
+                    + "\u0001"
+                    + intent.getString("life")
+                    + "\u0001"
+                    + intent.getLong("id"))
+            == open);
+
+    // Turning the app's notifications off hides it: the world hears it again, not shown.
+    shadowOf(manager).setNotificationsEnabled(false);
+    stream.cycle();
+    await(() -> !notifications.notifications().get(0).getShown());
+    assertEquals(
+        "notifications disabled for the app",
+        new org.json.JSONObject(notifications.notifications().get(0).getBody().toString())
+            .getString("hiddenBecause"));
+    shadowOf(manager).setNotificationsEnabled(true);
+
+    manager.cancel("chat", 42);
+    stream.cycle();
+    await(() -> notifications.notifications().isEmpty());
   }
 
   /** Lets the main looper run until [done]: callbacks arrive on binder threads, then post to it. */

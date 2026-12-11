@@ -220,7 +220,7 @@ class SimSysuiTest(unittest.TestCase):
             "a request numbered 0": numbered_0,
             "a hidden notification without its reason": hidden,
             "views that dropped ops": drawn,
-            "a post without its views": changed(post, views=None),
+            "a post without its intents": changed(post, contentIntent=None),
             "a reply with both text and a choice": changed(reply, choice="Yes"),
             "a reply with neither": changed(reply, text=None),
             "an unknown op": dict(post, op="notificationExplode"),

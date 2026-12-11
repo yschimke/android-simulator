@@ -140,7 +140,7 @@
       }
     },
     "summary": {
-      "description": "What the device's list says of one notification: notificationPost's fields without its views.",
+      "description": "What the device's list says of one notification: a few of notificationPost's fields, and its `views` when the list was asked for them.",
       "type": "object",
       "required": ["package", "key"],
       "properties": {
@@ -150,7 +150,8 @@
         "text": { "type": ["string", "null"] },
         "shown": { "type": "boolean" },
         "headsUp": { "type": "boolean" },
-        "postTime": { "type": "integer" }
+        "postTime": { "type": "integer" },
+        "views": { "$ref": "#/$defs/views" }
       }
     },
     "ops": {
@@ -160,7 +161,7 @@
         "x-to": "world",
         "request": {
           "type": "object",
-          "required": ["package", "key", "id", "channel", "shown", "postTime", "actions", "contentIntent", "deleteIntent", "headsUp", "views"],
+          "required": ["package", "key", "id", "channel", "shown", "postTime", "actions", "contentIntent", "deleteIntent", "headsUp"],
           "properties": {
             "package": { "$ref": "#/$defs/package" },
             "key": { "$ref": "#/$defs/key" },
@@ -216,7 +217,10 @@
               "type": "object",
               "properties": { "compactActions": { "type": "array", "items": { "type": "integer", "minimum": 0 } } }
             },
-            "views": { "$ref": "#/$defs/views" }
+            "views": {
+              "description": "Absent when the poster does not draw its notifications for others: a peer with no renderer, or the simulator before the design's step 3. A shade then draws the template fields (title, text, actions) itself.",
+              "$ref": "#/$defs/views"
+            }
           },
           "allOf": [
             { "if": { "properties": { "shown": { "const": false } } }, "then": { "required": ["hiddenBecause"] } }
@@ -299,7 +303,7 @@
         }
       },
       "notificationList": {
-        "description": "The device's notifications in the shade's order: interrupting ones first, then newest first; a group's children, not its summary. `views` false (the default) leaves the views out.",
+        "description": "The device's notifications in the shade's order: interrupting ones first, then newest first; a group's children, not its summary. Hidden ones are listed too, with `shown` false. `views` false (the default) leaves the views out; true adds each one's `views`, where its post had them.",
         "x-from": "any",
         "x-to": "world",
         "request": {

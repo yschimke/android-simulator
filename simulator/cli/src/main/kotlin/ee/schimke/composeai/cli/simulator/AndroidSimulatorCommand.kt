@@ -46,6 +46,7 @@ import ee.schimke.composeai.simulator.scenario.INPUT_MODE_SWITCH
 import ee.schimke.composeai.simulator.scenario.INPUT_MODE_TOUCH
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import ee.schimke.composeai.simulator.scenario.StoreLayout
+import ee.schimke.composeai.simulator.world.NotificationService
 import ee.schimke.composeai.simulator.world.ThermalService
 import ee.schimke.composeai.simulator.world.World
 import java.awt.GraphicsEnvironment
@@ -2716,6 +2717,7 @@ class AndroidSimulatorCommand(
       World(
           listOf(ThermalService()),
           log = { System.err.println("compose-preview android-simulator: [$device world] $it") },
+          parts = listOf(NotificationService()),
         )
         .connect(bus.port.toString())
     }
@@ -4529,7 +4531,9 @@ class AndroidSimulatorCommand(
         --world               Run each device's world beside its apps: a process on the
                               device's bus serving system services (thermalservice) to
                               every app over binder-wire/1, as system_server does. The
-                              apps' managers reach it through ServiceManager.
+                              apps' managers reach it through ServiceManager. It keeps
+                              the device's notifications too: each app posts its own
+                              to it (sim-sysui/1).
         --one-process         Run all of an app's components in its one simulator, whatever
                               android:process they declare. By default each other process
                               (":remote") is a simulator of its own, started when something
