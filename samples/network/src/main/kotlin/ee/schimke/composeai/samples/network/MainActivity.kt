@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     setContentView(
       LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
+        // Edge to edge (targetSdk 35+): below the action bar and status bar, not under them.
+        fitsSystemWindows = true
         addView(url)
         addView(get)
         addView(post)
