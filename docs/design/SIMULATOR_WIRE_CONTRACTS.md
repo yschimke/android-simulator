@@ -255,7 +255,7 @@ Ranked by what they save:
    broadcasts `settingsSync` with `ask`, and each app already there broadcasts all of its changes to
    every app. Joining a device of N apps therefore costs O(N) broadcasts of the full state, each
    parsed by N−1 JVMs. As services of the world (`SIMULATOR_WORLD.md`), they are one store and one
-   request per change. That is only cheap to port once the ops are contracts rather than code.
+   request per change. That is only cheap to port once the ops are contracts rather than code. The system UI is the largest case: [`SIMULATOR_SYSUI_WORLD.md`](SIMULATOR_SYSUI_WORLD.md).
 3. **Route by the envelope instead of relaying to everyone.** The hub sends every frame to every
    connection, and each JVM parses it (Android's `org.json`, under Robolectric) only to drop most of
    them. Data items of tens of KB (Home Assistant's dashboards) reach every Wearable-using app on both

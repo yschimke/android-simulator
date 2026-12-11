@@ -1,0 +1,188 @@
+# The system UI as a device process, not a copy in every app
+
+**Status:** design. Nothing here is built. It proposes moving the phone's and the watch's system UI
+(status bar, notification shade, heads-up, home screen, watch face host, tiles carousel) out of each
+app's simulator into the device's world (`SIMULATOR_WORLD.md`). That is one owner per device, in the
+host JVM that already runs, speaking the bus contracts in `SIMULATOR_WIRE_CONTRACTS.md`.
+Notifications and the shade come first.
+
+## The problem
+
+On a device, SystemUI and the launcher are processes of their own. They hold the device's
+notifications, draw the status bar from the device's state, and keep running whichever app is in
+front. In the simulator they are code in `:simulator-mobile` and `:simulator-wear` that runs
+**inside every app's Robolectric sandbox** (`PhoneSystemUi`, `HomeScreen`, `PhoneHome`,
+`WidgetHost`, `WearSystemUi`, `WatchFaceHost`, `TileHost`). That has three costs:
+
+1. **It is wrong on a device of several apps.** The shade lists "each notification the app has
+   showing" (`SIMULATOR.md` → Status bar and notification shade): `NotificationStream` reads the
+   shadow `NotificationManager` of its own JVM. App B's notifications are never in app A's shade,
+   and they vanish when B's JVM exits, where a device keeps them until they are cancelled. The status
+   bar draws the network, battery and clock of the app it is in. The system's own broadcasts
+   (`TIME_TICK`, `CONNECTIVITY_CHANGE`) "are each app's simulator's", so two apps can show two
+   batteries.
+2. **It is copied N times and kept in step by broadcasts.** Every app draws its own home screen and
+   tells the others its icons and label (`DeviceApps`'s `foreground` and `label` broadcasts). Each
+   keeps its own copy of settings, the clipboard and the watch face palette (`settingsSync`,
+   `clipboardSync`, `watchfacePaletteSync`). A joining app asks, and every app already there
+   rebroadcasts its whole state to every app.
+3. **It costs a Robolectric JVM even when no app needs one.** With no APK the device "boots to its
+   system UI alone" (`android-simulator --help`): a simulator JVM on its own system package. One
+   simulator JVM is 410–530 MB and seconds to start (`SIMULATOR.md` → Bundles), all of it to draw a
+   home screen or a watch face.
+
+## Options considered
+
+**(a) Stand-ins in another language (Rust).** A small process speaking the bus contracts would cost a
+few MB. But what makes a stand-in cheap is that it is *not a Robolectric sandbox*, not that it is not
+a JVM. The host JVM (the CLI, the desktop app or the service) runs anyway and already hosts the device
+bus's hub and the world, so a service there costs a thread and some heap. Rust would add a second
+toolchain and, for UI, a second renderer, for no saving on a host that has a JVM. It pays off where
+there is none: a browser or Wasm build, or many sessions packed onto one machine on sim.coo.ee. The
+contracts keep that a port for later. **Not now.**
+
+**(b) One JVM running several simulators.** Robolectric's statics are per sandbox class loader, so
+several sandboxes in one JVM are possible in principle. But:
+- most of a simulator's memory is per sandbox anyway: about 140 MB of instrumented framework class
+  metadata, which no class loader can share, plus a 110–130 MB live heap;
+- a lot of state is global to the JVM: about 330 `composeai.simulator.*` system properties configure
+  a simulator, its stdout is its control channel, `Session` calls `System.exit`, and process death is
+  simulated by ending the JVM (`ProcessDeath`);
+- a native library binds to one class loader per JVM, so two apps could not both load
+  `libflutter.so`, React Native's libraries or a SoLoader host build;
+- the native graphics runtime (`GraphicsMode.NATIVE`) would have to be shown to serve two sandboxes;
+- one app's OOM or hang would take the others down with it.
+
+The saving is the JVM's own overhead, perhaps 100–150 MB of 530. **Rejected for apps.** It also does
+not help the system UI, which needs no sandbox at all.
+
+**(c) The system UI as a device process in the world.** **Chosen.** One owner per device holds the
+system UI's state. Each app renders only what is its own and runs only its own intents. The system
+UI's chrome is drawn from data. This is how a device divides the work. The repository already has
+each piece: the world (`:simulator-world`, plain Kotlin, in the host JVM), cross-app `PendingIntent`
+tokens (`PendingIntentTokens`), frames as data (`displaylist/1`, `DisplayLists`; RemoteCompose
+`.rc` streams), and a UI drawn as Remote Compose documents outside the sandbox (`:simulator-controls-rc`,
+played by rc-players' CMP player on the desktop and its TypeScript player on the service's pages).
+The watch already works this way for faces: the app's face draws a frame and the host composites it
+(`WatchFaceHost.Display.frame(Bitmap)`).
+
+## Who does what
+
+| Piece | Today | Proposed owner |
+|---|---|---|
+| The device's notifications: active list, ranking, groups, heads-up, snooze, timeouts | each app's `NotificationStream`, its own only | **world** (`notifications` service) |
+| A notification's views (`contentView`, `bigContentView`, heads-up, custom `RemoteViews`) | inflated in the app's sandbox | **the posting app**: it inflates and draws them (only it has the resources and classes) and sends the drawing as `displaylist/1` |
+| What a tap, an action, a reply or a dismissal does | in the app's sandbox | **the posting app**: the world sends `pendingSend` with the notification's token (exists), or asks the owner to reply or dismiss by key |
+| Status bar state: clock, radios, battery, notification icons | each app's `NetworkSim`, battery and clock | **world**: device state services, read by every app's managers (as `ThermalService` is) |
+| Which app is on screen, the tasks, recents | `DeviceApps` broadcasts between apps | **world** (`activity` service: the `foreground` events become requests to it) |
+| Home grid, icons, labels, placed widgets, shortcuts | every app's `HomeScreen` | **world** holds the layout; icons are already sent by each app; a widget is drawn by its own app, as a notification is |
+| Drawing the chrome (bar, shade, home, heads-up, watch face frame, tiles carousel) | Android views in the app's sandbox | phase 1: the foreground app's sandbox, from the world's state; phase 2: the host, as Remote Compose documents |
+| Watch face frames, complication data, tile layouts | `WatchFaceHost` / `ComplicationSourceClient` / `TileHost` in the watch app's sandbox, over bus ops | **world** hosts and binds; the face's, source's and tile's own apps render, as they do now over the bus |
+
+## The contract: `sim-sysui/1`
+
+Device-bus ops to and from the world (address `android`), in the envelope of `sim-device-bus/1`, with
+values in `android-values/1` where they carry Android objects. First the notification ops:
+
+| Op | From → to | Body |
+|---|---|---|
+| `notificationPost` | app → world | `key` (`<user>|<package>|<id>|<tag>|<uid>`, as `StatusBarNotification.getKey()`), `package`, `channel` (id, importance, blocked), `shown` + `reason` (the app's simulator decides: channel blocked, `POST_NOTIFICATIONS` denied), `when`, `flags` (ongoing, auto-cancel, only-alert-once, group summary), `group`, `sortKey`, `category`, `visibility`, `smallIcon` (an image id), template fields for the status bar and accessibility (`title`, `text`), `actions` (title, token, remote inputs: key, label, choices), `contentIntent` / `deleteIntent` / `fullScreenIntent` tokens, `media` (for the shade's player), and `views`: `collapsed`, `expanded`, `headsUp`, each a `displaylist/1` frame at the width the world asks for (`widthPx`, `density`) |
+| `notificationRemove` | app → world | `key`, `reason` (app cancel, timeout) |
+| `notificationViews` | world → app | `key`, `widthPx`, `density`, `night`: draw again at this size (a rotation, a fold, the shade's width) |
+| `notificationReply` | world → app | `key`, `action`, `text` / `choice`: the app fills the `RemoteInput` and sends the action (`NotificationStream.reply` today) |
+| `notificationDismiss` | world → app | `key`: the app's `deleteIntent`, auto-group bookkeeping |
+| `notificationList` | anyone → world | the device's list, in shade order |
+
+A tap or an action needs no new op. The world holds the `PendingIntent` token and sends `pendingSend`
+to its owner, which runs it with the owner's identity. If the app is not running, the hub starts it on
+demand, as it does for any request (`--apps`).
+
+## Phase 1: one device list, drawn where it is drawn today
+
+Keep `PhoneSystemUi` and `WearSystemUi` as they are, in the sandbox of the app on screen, and change
+only where their list comes from:
+
+- each app's `NotificationStream` stops being the model for the shade. It reports its own
+  notifications to the world (`notificationPost` / `notificationRemove`) from the cycle that emits
+  `notification` events today;
+- the shade, heads-up and status bar icons of whichever app is on screen draw the world's list. Its
+  own notifications keep inflating locally, as now. Another app's are replayed from their
+  `displaylist/1` frames with `DisplayLists.replay`, which draws onto an Android `Canvas` and so works
+  in any sandbox;
+- taps, actions, replies and dismissals of another app's notification go through the world to their
+  owner.
+
+Screenshots, `hierarchy` ids (`notification_card`, `notification_action`, …), touch dispatch and the
+`notifications` / `notification` / `statusBar` commands are unchanged. So are the system UI preview
+shots (`.github/sysui/sysui_shots.py`, `wear_shots.py`): a device of one app must render exactly as
+before, and they show it. What changes is a device of several apps: B's notification is in A's shade,
+and it outlives B's process.
+
+Phase 1 also moves the status bar's sources (battery, connectivity, the wall clock's minute) into
+world services. Then every app's managers and the bar agree, and `TIME_TICK` / `CONNECTIVITY_CHANGE`
+are the device's.
+
+## Phase 2: the chrome drawn by the host
+
+The status bar, shade, heads-up, home grid and the watch's tiles carousel become Remote Compose
+documents written in the world's process, as `:simulator-controls-rc` writes its panels. The device's
+screen is then a composite of layers: the app on screen (its frame, or its display list), the system
+UI's document, and the embedded app-owned pieces (notification views, widgets, a face's frame, tiles).
+Frontends already play `.rc` (the CMP player on the desktop, the TypeScript or Wasm player on
+sim.coo.ee).
+
+What that buys:
+- **The system UI alone needs no Robolectric JVM.** A device booted with no app, a home screen
+  between apps, or an `--apps` device with every app stopped costs the host a document, not 410–530 MB.
+- **No sysui code in the sandbox.** No `PhoneSystemUi` window per app, and no N home screens.
+- **The browser draws the chrome itself.** It plays the document at its own scale, as display lists
+  are meant to be used.
+
+What it costs, and must be designed before it starts:
+- **Screenshots and `hierarchy` span processes.** The composite is assembled by the host, not by
+  one sandbox's window manager. The host merges the system UI document's semantics (its ids, the same
+  `sim:id/...` names) with the app's hierarchy, offsetting each layer by its bounds.
+- **Input routing.** A touch is hit-tested against the system UI layer first (the bar, the open shade,
+  a heads-up card), then goes to the app, as `InputDispatcher` does with SystemUI's windows.
+- **Clocks.** Each app's simulator has its own simulated clock (`clock advance` is per JVM). A
+  composite of frames taken at different simulated times must say whose time it shows. The system UI
+  takes the device's wall clock from the world. Phase 1 has no such problem, which is one reason to do
+  it first.
+- **Insets.** The app still needs the status bar's height and visibility (Robolectric's inset is
+  switched on today). The world reports them, and each app's window manager applies them.
+
+## The watch
+
+- **Notifications.** The same registry feeds `WearSystemUi`'s stream and cards.
+- **Bridging.** A paired watch on a device shows the phone's notifications. With the phone's
+  notifications in its world, bridging becomes a Data Layer frame between the two worlds: a node-scope
+  `notification` frame, a minor version of `wear-datalayer/1`. The phone's world sends it, honouring
+  `BridgingManager`'s config, which the simulator already captures. Today the paired phone's
+  bridged notifications are not shown on the watch (`SIMULATOR.md` → what does not work).
+- **Watch face, complications, tiles.** `WatchFaceHost`, `ComplicationSourceClient` and `TileHost`
+  already split "who binds and hosts" from "who renders" over bus ops (`complicationActivate`,
+  `complicationData`, `complicationTap`, …). Hosting moves to the world, and those ops stay as they
+  are. Once phase 2 draws the chrome on the host, a watch booted with no app shows its built-in face
+  without a simulator JVM.
+
+## Out of scope
+
+The soft keyboard, share sheet, picture-in-picture and the system dialogs stay in the app's sandbox.
+They act on the app's own windows or are answered for it. `--home <launcher.apk>` (a real launcher
+app) keeps working: the world's home is the default, and an installed home app replaces it, as on a
+device.
+
+## Plan
+
+| Step | What | Size |
+|---|---|---|
+| 1 | `sim-sysui/1` notification ops as a schema (`docs/schema/`), with a transcript, as `wear-datalayer/1` | 1 day |
+| 2 | World `notifications` service; `NotificationStream` reports to it; `--world` only | 2–3 days |
+| 3 | Shade, heads-up and bar icons of the app on screen draw the device list; other apps' views as `displaylist/1`; interactions routed to owners. Evidence: a two-app shade before and after; existing sysui shots unchanged | 3–4 days |
+| 4 | Battery, connectivity and minute ticks as world services; the bar and every app read them | 2–3 days |
+| 5 | Phone → watch notification bridging between worlds | 2 days |
+| 6 | Phase 2 design spike: the status bar alone as an `.rc` document composited by the desktop host; screenshot, hierarchy and input merging for that one layer; measure a no-app boot | 1 week |
+| 7 | `--world` on by default once the sysui shots and the paired evidence runs match | — |
+
+Steps 1–5 fix the bugs in "The problem" and need no new rendering path. Step 6 is where the memory is
+saved, and it decides whether the rest of phase 2 is worth doing.
