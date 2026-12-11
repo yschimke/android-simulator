@@ -920,7 +920,10 @@ int main(int argc, char** argv) {
   shimDlopen("libnope.so", 0);
   shimDlopen("libnope.so", RTLD_NOW | RTLD_NOLOAD); /* a probe, not an error */
   void* res = NULL;
-  shimGetaddrinfo("no-such-host.invalid", "443", NULL, &res);
+  /* Bionic's addrinfo starts with ai_flags; AI_NUMERICHOST (4) fails a name without any DNS. */
+  long long hints[8] = {0};
+  *(int*)hints = 4;
+  shimGetaddrinfo("no-such-host.invalid", "443", hints, &res);
 
   snprintf(path, sizeof path, "%s/liblog.so", dir);
   void* liblog = dlopen(path, RTLD_NOW | RTLD_LOCAL);
