@@ -279,15 +279,18 @@ public final class LeakDetector {
       // The watched references are in the dump: `retained` holds them until it is written.
       SimulatorShadowDebug.dump(file);
       long dumpMillis = (System.nanoTime() - dumpStart) / 1_000_000;
-      // As LeakCanary, what a dump saw is not reported again by the next.
-      synchronized (watched) {
-        watched.removeAll(retained);
-      }
       @SuppressWarnings("unchecked")
       Map<String, Object> found =
           (Map<String, Object>)
               analyze.invoke(null, file.toString(), WatchedReference.class.getName());
       JSONObject result = toJson(found);
+      if (!result.has("error")) {
+        // As LeakCanary, what an analysis saw is not reported again by the next. A failed one
+        // keeps them watched, so `leaks analyze` can try again.
+        synchronized (watched) {
+          watched.removeAll(retained);
+        }
+      }
       result.put("analyzed", !result.has("error"));
       result.put("dumpMillis", dumpMillis);
       if (keep != null) result.put("heapDump", file.toString());
