@@ -1,6 +1,11 @@
 # Wire contracts between simulator hosts
 
-**Status:** review and proposal. Nothing here changes code yet. It inventories every way one
+**Status:** review and proposal; first contract published. `wear-datalayer/1` is a schema,
+[`docs/schema/wear-datalayer.schema.json`](../schema/wear-datalayer.schema.json), with a sample
+transcript ([`fixtures/wire/wear-datalayer.jsonl`](../../fixtures/wire/wear-datalayer.jsonl)) and a
+check ([`fixtures/test_wire.py`](../../fixtures/test_wire.py)) that the frame types and scopes it
+lists are exactly the ones `DataLayer`, `ChannelPipes`, `DataLayerAgent`, `NetworkBeacon` and the hub
+send and read. The rest is still proposal. This doc inventories every way one
 simulator JVM talks to another — apps on one device, and devices across the Wearable Data Layer —
 says which parts already work as language-neutral contracts and which only work because both ends
 are Robolectric on a JVM, and proposes how to make them stable, versioned and checked, so that a
@@ -185,7 +190,7 @@ independently:
 |---|---|---|
 | `sim-transport/1` | L0: framing, limits, hello deadline, hub routing, `bye`, held requests | `DataLayerHub` as is, plus routing by `to` |
 | `sim-device-bus/1` | L1a envelope and each op's request/reply body | `DeviceBus` + the op catalogue above |
-| `wear-datalayer/1` | L1b frames | `DataLayer` frames as is, with the fixes below |
+| `wear-datalayer/1` | L1b frames | **Published**: `DataLayer`'s frames as they are, gaps (string extras, no channel flow control) noted in the schema |
 | `android-values/1` | L2: how `Intent`, `Bundle`, `ContentValues`, `Cursor`, binder refs, file descriptors cross | `binder-wire/1` + `DataMapJson`'s typed values + `DeviceProviders.rows` |
 
 Concretely:
@@ -227,6 +232,48 @@ Concretely:
    A schema-validating debug mode in `DeviceBus`/`DataLayer` (as `SIMULATOR_PROTOCOL.md` plans for
    `Session`) catches drift in every existing test.
 
+## Efficiency: what the contracts let the simulator stop doing
+
+Every app, every extra process of an app and every paired device is a simulator JVM of its own:
+about 530 MB and several seconds to start (a second phone app on screen 6.5 s after it was asked for,
+[`SIMULATOR.md`](../SIMULATOR.md)). A peer that only has to *speak the contract*, rather than
+run an APK under Robolectric, costs a thread. So the biggest savings come from replacing a JVM with a
+peer where nobody needs the far side's real code. Shaving microseconds off a frame matters much less.
+Ranked by what they save:
+
+1. **Replayed peers instead of a second device.** A watch app tested against its phone needs a phone
+   JVM today, or an agent that drives `--data-layer agent` by hand. A recorded `wear-datalayer/1`
+   transcript, in the fixture's format, can be replayed by a peer in the CLI's own JVM. That peer
+   answers `hello`, syncs the recorded `data` items, and answers each `message` request with the
+   recorded `response` for its path. The second JVM goes (about 530 MB and its start-up), and the run
+   becomes deterministic. Recording is a tap on the hub (`DataLayerHub.onFrame` already sees every
+   frame). The schema is what makes a recording a stable artifact rather than a dump of today's
+   internals. Same idea on the device bus once ops are schema'd: an app that only *queries* another
+   (a provider, a bound service, a `PendingIntent`) can be served a recording instead of starting it.
+2. **Device-wide state in one owner, not N copies.** `DeviceSettings`, `DeviceClipboard` and
+   `WatchFaceDynamicColors` keep a copy in every app and reconcile by broadcast. A newcomer
+   broadcasts `settingsSync` with `ask`, and each app already there broadcasts all of its changes to
+   every app. Joining a device of N apps therefore costs O(N) broadcasts of the full state, each
+   parsed by N−1 JVMs. As services of the world (`SIMULATOR_WORLD.md`), they are one store and one
+   request per change. That is only cheap to port once the ops are contracts rather than code.
+3. **Route by the envelope instead of relaying to everyone.** The hub sends every frame to every
+   connection, and each JVM parses it (Android's `org.json`, under Robolectric) only to drop most of
+   them. Data items of tens of KB (Home Assistant's dashboards) reach every Wearable-using app on both
+   devices. `wear-datalayer/1` now writes down `to` and `x-scope`, so the hub can deliver an app-scope
+   frame only to connections of that node and package. That is one parse in the hub instead of N−1
+   parses in simulators. One caveat on the device bus first: `DeviceBus` learns which apps are running
+   by *overhearing* their traffic. Routing needs presence to come from `hello`/`bye` alone, so it must
+   be its own change, with a benchmark of a device of several apps (`--apps`) before and after.
+4. **Bulk bytes without base64 and two hops.** A world call is about 130 µs, mostly the JSON frame
+   and its two loopback hops through the hub (`SIMULATOR_WORLD.md`). Channel data, assets and parcels
+   pay 33 % base64 inflation plus string copies at both ends and in the hub. A `sim-transport/2`,
+   negotiated through `hello.speaks`, could carry binary attachments after the JSON header and let
+   two nodes that talk a lot open a direct socket, with the hub as rendezvous only. Worth it for
+   channels and media; small next to items 1–3.
+
+Not helped: an app's own extra processes (`android:process`) run its code, so each still needs a
+simulator. The contracts let their *callers* be anything; they do not make the processes cheaper.
+
 ## What a different host would then need
 
 | To be… | It implements |
@@ -249,7 +296,8 @@ Concretely:
 | Python conformance peer + recorded fixtures in CI | 2–3 days |
 | Launch manifest; stream fallback for file descriptors | 2–4 days |
 
-The cheap first win is the Data Layer: it is already portable apart from typed intent extras and an
-unwritten spec, so publishing `wear-datalayer/1` as a schema is mostly writing down what is there.
+The first win, publishing `wear-datalayer/1`, is done: the Data Layer was already portable apart
+from typed intent extras, so the schema mostly writes down what was there. The best next step for
+efficiency is the replayed peer (above), which builds on it directly.
 The device bus is the real work, and its blocker is a single choice: make `binder-wire/1` (and
 `android-values/1` built on it) the default encoding between apps, not only towards the world.

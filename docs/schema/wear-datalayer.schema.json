@@ -1,0 +1,593 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yschimke/android-simulator/docs/schema/wear-datalayer.schema.json",
+  "title": "wear-datalayer/1",
+  "description": "The simulated Wearable Data Layer between devices (docs/design/SIMULATOR_DATALAYER.md, docs/design/SIMULATOR_WIRE_CONTRACTS.md). Each frame is one JSON object, sent over the hub as a big-endian int32 length and that many UTF-8 bytes (at most 64 MiB). The hub relays every frame to every other connection and writes only `bye`. A node is a device (`from`, e.g. `phone-sim`); each app on it with Play services' Wearable connects on its own and says which app it is in `package`. Frames of x-scope `node` are seen by every app of the receiving node; frames of x-scope `app` only by the app of the same package. A frame with a `to` is for that node only; one without is for every peer. Binary payloads are base64; an absent payload is a missing key or JSON null, never the text \"null\". Unknown keys are ignored, so a later minor version may add them.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/frames/hello"
+    },
+    {
+      "$ref": "#/$defs/frames/bye"
+    },
+    {
+      "$ref": "#/$defs/frames/capabilities"
+    },
+    {
+      "$ref": "#/$defs/frames/network"
+    },
+    {
+      "$ref": "#/$defs/frames/message"
+    },
+    {
+      "$ref": "#/$defs/frames/response"
+    },
+    {
+      "$ref": "#/$defs/frames/data"
+    },
+    {
+      "$ref": "#/$defs/frames/activity"
+    },
+    {
+      "$ref": "#/$defs/frames/activityResult"
+    },
+    {
+      "$ref": "#/$defs/frames/oauth"
+    },
+    {
+      "$ref": "#/$defs/frames/oauthResult"
+    },
+    {
+      "$ref": "#/$defs/frames/channelOpen"
+    },
+    {
+      "$ref": "#/$defs/frames/channelData"
+    },
+    {
+      "$ref": "#/$defs/frames/channelEof"
+    },
+    {
+      "$ref": "#/$defs/frames/channelClose"
+    }
+  ],
+  "$defs": {
+    "nodeId": {
+      "description": "A node's id, as Node.getId() reports it (phone-sim, watch-sim, or an agent's).",
+      "type": "string",
+      "minLength": 1
+    },
+    "package": {
+      "description": "The sending app's package. Every frame an app's DataLayer sends over the hub carries it. A frame without one (the hub's `bye` for a whole node, or one the agent injects in-process) is for every app of the receiving node.",
+      "type": "string",
+      "minLength": 1
+    },
+    "base64": {
+      "description": "Bytes, base64 (RFC 4648, with padding), or null for none.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "contentEncoding": "base64"
+    },
+    "requestId": {
+      "description": "Chosen by the sender, unique among its open requests of that frame type; the answer echoes it. Never 0: a receiver reads an absent requestId as 0, so a `message` with 0 is a plain message and is never answered.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "path": {
+      "description": "A Data Layer path, as the app gave it (starts with /).",
+      "type": "string"
+    },
+    "capabilities": {
+      "description": "Capability names: the app's android_wear_capabilities resource plus addLocalCapability.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "sha1": {
+      "description": "An asset's digest: SHA-1 of its bytes, lower-case hex.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "envelope": {
+      "type": "object",
+      "required": [
+        "type",
+        "from"
+      ],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/$defs/nodeId"
+        },
+        "to": {
+          "description": "The one node this frame is for; absent or null for every peer.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/nodeId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "package": {
+          "$ref": "#/$defs/package"
+        }
+      }
+    },
+    "intent": {
+      "description": "An intent as Intents.toJson writes it. In wear-datalayer/1 extras are strings (String.valueOf of each value): typed extras are lost, a known gap that android-values/1 will close.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string"
+        },
+        "package": {
+          "type": "string"
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "flags": {
+          "type": "integer"
+        },
+        "extras": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "frames": {
+      "hello": {
+        "description": "An app joins (`reply` false), or answers another's hello (`reply` true, `to` that node). Its node's data items are synced to a node it hears for the first time. A node with several apps sends one hello per app; the receiver merges them by node id. A `beacon` hello is a device whose app has no Wearable API: its network only, never a node an app sees.",
+        "x-scope": "node",
+        "x-sent-by": [
+          "DataLayer.hello",
+          "DataLayerAgent connect",
+          "NetworkBeacon"
+        ],
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "package"
+        ],
+        "properties": {
+          "type": {
+            "const": "hello"
+          },
+          "name": {
+            "description": "The node's display name (Node.getDisplayName()).",
+            "type": "string"
+          },
+          "capabilities": {
+            "$ref": "#/$defs/capabilities"
+          },
+          "reply": {
+            "type": "boolean",
+            "default": false
+          },
+          "internet": {
+            "description": "Whether this device reaches the internet (a watch on Bluetooth reaches it through its phone).",
+            "type": "boolean",
+            "default": true
+          },
+          "bluetooth": {
+            "description": "Whether this device's Bluetooth radio is on; without it no watch reaches it.",
+            "type": "boolean",
+            "default": true
+          },
+          "nearby": {
+            "description": "Node.isNearby().",
+            "type": "boolean",
+            "default": true
+          },
+          "beacon": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "bye": {
+        "description": "Written by the hub when a connection that said hello closes (or for an app that will not start). With a `package`, that app of the node left; without, the whole node. Fails the requests and closes the channels waiting on it.",
+        "x-scope": "node",
+        "x-sent-by": [
+          "DataLayerHub",
+          "DataLayerAgent disconnect"
+        ],
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "properties": {
+          "type": {
+            "const": "bye"
+          }
+        }
+      },
+      "capabilities": {
+        "description": "The sending app's capabilities changed (addLocalCapability / removeLocalCapability): the full set, replacing the last one it announced.",
+        "x-scope": "node",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "capabilities"
+        ],
+        "properties": {
+          "type": {
+            "const": "capabilities"
+          },
+          "capabilities": {
+            "$ref": "#/$defs/capabilities"
+          }
+        }
+      },
+      "network": {
+        "description": "This device's network changed, as in hello's `internet` and `bluetooth`.",
+        "x-scope": "node",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "internet"
+        ],
+        "properties": {
+          "type": {
+            "const": "network"
+          },
+          "internet": {
+            "type": "boolean"
+          },
+          "bluetooth": {
+            "type": "boolean",
+            "default": true
+          },
+          "beacon": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "message": {
+        "description": "MessageClient.sendMessage, or with `requestId` sendRequest. Delivered to live listeners, then to manifest MESSAGE_RECEIVED (or, for a request, REQUEST_RECEIVED or MESSAGE_RECEIVED) services. A request is answered by one `response`.",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "to",
+          "path"
+        ],
+        "properties": {
+          "type": {
+            "const": "message"
+          },
+          "path": {
+            "$ref": "#/$defs/path"
+          },
+          "data": {
+            "$ref": "#/$defs/base64"
+          },
+          "requestId": {
+            "$ref": "#/$defs/requestId"
+          }
+        }
+      },
+      "response": {
+        "description": "The answer to a request `message`: its bytes, or an error (no service answers the path, or the app's task failed).",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "to",
+          "requestId"
+        ],
+        "properties": {
+          "type": {
+            "const": "response"
+          },
+          "requestId": {
+            "$ref": "#/$defs/requestId"
+          },
+          "data": {
+            "$ref": "#/$defs/base64"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "not": {
+          "required": [
+            "data",
+            "error"
+          ]
+        }
+      },
+      "data": {
+        "description": "A data item put (or `deleted`) on the sending node, `wear://<from>/<path>`. Without `to`, every peer; with `to`, the sync of a node's items to a node that just connected. The receiver stores it and calls onDataChanged only when the bytes or assets changed. `assets` maps each asset key to its digest, and `assetBytes` carries the digests' bytes.",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "uri"
+        ],
+        "properties": {
+          "type": {
+            "const": "data"
+          },
+          "uri": {
+            "type": "string",
+            "pattern": "^wear://[^/]+/"
+          },
+          "data": {
+            "$ref": "#/$defs/base64"
+          },
+          "deleted": {
+            "type": "boolean",
+            "default": false
+          },
+          "assets": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/sha1"
+            }
+          },
+          "assetBytes": {
+            "type": "object",
+            "propertyNames": {
+              "$ref": "#/$defs/sha1"
+            },
+            "additionalProperties": {
+              "$ref": "#/$defs/base64"
+            }
+          }
+        }
+      },
+      "activity": {
+        "description": "RemoteActivityHelper.startRemoteActivity (or Horologist's): start this intent on the node; answered by `activityResult`.",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "to",
+          "requestId",
+          "intent"
+        ],
+        "properties": {
+          "type": {
+            "const": "activity"
+          },
+          "requestId": {
+            "$ref": "#/$defs/requestId"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          }
+        }
+      },
+      "activityResult": {
+        "description": "How an `activity` went: `result` is the code the app's ResultReceiver gets (RemoteActivityHelper's RESULT_OK 0 / RESULT_FAILED 1), `state` a word for people.",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "to",
+          "requestId",
+          "result"
+        ],
+        "properties": {
+          "type": {
+            "const": "activityResult"
+          },
+          "requestId": {
+            "$ref": "#/$defs/requestId"
+          },
+          "result": {
+            "type": "integer"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "oauth": {
+        "description": "A watch app's RemoteAuthClient.sendAuthorizationRequest: open `url` on the phone; answered by `oauthResult`.",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "to",
+          "requestId",
+          "url"
+        ],
+        "properties": {
+          "type": {
+            "const": "oauth"
+          },
+          "requestId": {
+            "$ref": "#/$defs/requestId"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "oauthResult": {
+        "description": "The phone's answer to `oauth`: the redirect URL the browser reached, or an error code (RemoteAuthClient's ERROR_*).",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "to",
+          "requestId"
+        ],
+        "properties": {
+          "type": {
+            "const": "oauthResult"
+          },
+          "requestId": {
+            "$ref": "#/$defs/requestId"
+          },
+          "responseUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorCode": {
+            "type": "integer",
+            "default": 0
+          }
+        }
+      },
+      "channelOpen": {
+        "description": "ChannelClient.openChannel to `to` on `path`. `token` names the channel in every later frame of it, from either side; the opener makes it unique (`<node>/<n>`).",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "to",
+          "token",
+          "path"
+        ],
+        "properties": {
+          "type": {
+            "const": "channelOpen"
+          },
+          "token": {
+            "type": "string"
+          },
+          "path": {
+            "$ref": "#/$defs/path"
+          }
+        }
+      },
+      "channelData": {
+        "description": "The next bytes written to the channel, in order, at most 64 KiB each. No flow control in /1: a writer never waits for its reader.",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "to",
+          "token",
+          "data"
+        ],
+        "properties": {
+          "type": {
+            "const": "channelData"
+          },
+          "token": {
+            "type": "string"
+          },
+          "data": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "maxLength": 87384
+          }
+        }
+      },
+      "channelEof": {
+        "description": "The sender closed its output: the peer's input ends (onInputClosed, CLOSE_REASON_NORMAL).",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "to",
+          "token"
+        ],
+        "properties": {
+          "type": {
+            "const": "channelEof"
+          },
+          "token": {
+            "type": "string"
+          }
+        }
+      },
+      "channelClose": {
+        "description": "The sender closed the channel: CLOSE_REASON_LOCAL_CLOSE on its side, REMOTE_CLOSE on the peer's, with the app's error code.",
+        "x-scope": "app",
+        "allOf": [
+          {
+            "$ref": "#/$defs/envelope"
+          }
+        ],
+        "required": [
+          "to",
+          "token"
+        ],
+        "properties": {
+          "type": {
+            "const": "channelClose"
+          },
+          "token": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": "integer",
+            "default": 0
+          }
+        }
+      }
+    }
+  }
+}
