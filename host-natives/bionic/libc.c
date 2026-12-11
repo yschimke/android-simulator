@@ -652,14 +652,28 @@ int bionic_sigaction(int s, const struct bionic_sigaction* act, struct bionic_si
   }
   int r = 0;
   int fault = s > 0 && s < NSIG && jvm_fault_signal(s);
-  if (fault) pthread_mutex_lock(&chain_lock);
+  /*
+   * Every signal is blocked while chain_lock is held, so no handler can run on a thread that holds
+   * it: sigaction is async-signal-safe, and a handler's own call would otherwise wait on its
+   * interrupted thread forever.
+   */
+  typedef int (*mask_fn)(int, const sigset_t*, sigset_t*);
+  sigset_t all, saved;
+  if (fault) {
+    memset(&all, 0xff, sizeof all);
+    HOST(mask_fn, pthread_sigmask)(SIG_SETMASK, &all, &saved);
+    pthread_mutex_lock(&chain_lock);
+  }
   if (fault && chain(s)) {
     out = app_action[s];
     if (act) app_action[s] = in;
   } else {
     r = HOST(sigaction_fn, sigaction)(s, act ? &in : NULL, old ? &out : NULL);
   }
-  if (fault) pthread_mutex_unlock(&chain_lock);
+  if (fault) {
+    pthread_mutex_unlock(&chain_lock);
+    HOST(mask_fn, pthread_sigmask)(SIG_SETMASK, &saved, NULL);
+  }
   if (r == 0 && old) {
     old->handler = (void*)out.sa_handler;
     old->sa_flags = out.sa_flags & ~0x04000000;

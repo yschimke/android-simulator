@@ -290,6 +290,47 @@ int main(int argc, char** argv) {
 }
 """
 
+# A signal handler that itself asks for a chained action (as sigaction may be called from one),
+# interrupting a thread that is asking too: it must not wait on a lock its own thread holds.
+SIGNAL_CHAIN_REENTRY = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/time.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static int (*bionic_sigaction)(int, const struct bionic_sigaction*, struct bionic_sigaction*);
+static volatile int ticks;
+static void runtime(int s, siginfo_t* i, void* uc) {}
+static void app(int s, siginfo_t* i, void* uc) {}
+static void tick(int s) {
+  struct bionic_sigaction current;
+  bionic_sigaction(SIGSEGV, NULL, &current);
+  ticks++;
+}
+
+int main(int argc, char** argv) {
+  struct sigaction a;
+  memset(&a, 0, sizeof a);
+  a.sa_sigaction = runtime;
+  a.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &a, NULL);
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  if (!libc) { printf("dlopen: %s\n", dlerror()); return 2; }
+  bionic_sigaction = dlsym(libc, "sigaction");
+  struct bionic_sigaction mine = {4 /* SA_SIGINFO */, (void*)app, 0, 0}, current;
+  bionic_sigaction(SIGSEGV, &mine, NULL);
+  signal(SIGALRM, tick);
+  struct itimerval every = {{0, 50}, {0, 50}};
+  setitimer(ITIMER_REAL, &every, NULL);
+  for (long i = 0; i < 2000000 && ticks < 200; i++) bionic_sigaction(SIGSEGV, NULL, &current);
+  printf("ticks=%d\n", ticks);
+  return 0;
+}
+"""
+
 
 @unittest.skipUnless(shutil.which("clang") and os.uname().sysname == "Linux", "needs clang on Linux")
 class BionicLibcTest(unittest.TestCase):
@@ -380,6 +421,17 @@ class BionicLibcTest(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("runtime=1 prompt=yes", run.stdout)
+
+    def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:
+        src = self.out / "reentry.c"
+        src.write_text(SIGNAL_CHAIN_REENTRY)
+        exe = self.out / "reentry"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("ticks=", run.stdout)
 
 
 if __name__ == "__main__":
