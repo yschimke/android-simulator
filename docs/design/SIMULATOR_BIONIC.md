@@ -137,6 +137,11 @@ builds, so an app's own C or C++ loads as its Android build. Freebloks draws its
 and its texture library `libktx` loads on the route. Antimine's libGDX is a host build, and its
 `libsgtatham` takes the route. `ANDROID_SIMULATOR_BIONIC=off` turns this off too.
 
+A hosted simulator (`AppSimulatorLauncher`) takes both uses of the route as the CLI does. Its host
+builds come only from its provisioned directory, so the libraries left are those that directory
+does not serve, less a Flutter APK's `libflutter.so`. It readies them under the host-natives root
+beside its converted-APK cache (`<cache>/host-natives/bionic/`), which a pooled jail already binds.
+
 The route does nothing on another host, for an APK without x86_64 libraries, or with `-Djava.library.path` given.
 
 The distribution builds the stand-ins with `-Pandroid-simulator.bionic=true`

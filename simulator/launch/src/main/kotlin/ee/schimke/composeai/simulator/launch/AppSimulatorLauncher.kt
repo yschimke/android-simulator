@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.ZipFile
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -1477,20 +1478,40 @@ public object AppSimulatorLauncher {
     bionicNatives(host, apk, log = log)?.let {
       return it
     }
-    val dir = host.hostNativesDir?.absoluteFile ?: return HostNatives.Resolution.NONE
+    val dir = host.hostNativesDir?.absoluteFile
     // A library aliased under the APK's own load name goes beside the converted-APK cache, where
     // the CLI keeps its host natives (`<cache>/composeai/host-natives`).
     val aliases = File(cacheRoot(host).parentFile, "host-natives")
-    val libraries = runCatching {
-      HostNatives.fromDirectory(dir, apk, sdk, aliasRoot = aliases, log = log)
-    }
-      .getOrDefault(HostNatives.Resolution.NONE)
+    val libraries =
+      dir?.let {
+        runCatching { HostNatives.fromDirectory(it, apk, sdk, aliasRoot = aliases, log = log) }
+          .getOrDefault(HostNatives.Resolution.NONE)
+      } ?: HostNatives.Resolution.NONE
     // A Flutter debug APK's engine: the distribution's shim, over the provisioned Linux engine.
-    val flutter = runCatching {
-      FlutterEngines.resolve(apk, dir, host.home ?: distribution(), log)
+    val flutter =
+      dir?.let {
+        runCatching { FlutterEngines.resolve(apk, it, host.home ?: distribution(), log) }
+          .getOrDefault(HostNatives.Resolution.NONE)
+      } ?: HostNatives.Resolution.NONE
+    // The APK's other x86_64 libraries (its own C or C++), readied for glibc beside them. Never
+    // Flutter's Android engine, which needs the device's GPU drivers: it runs as the host engine
+    // above or not at all.
+    val isFlutter = runCatching {
+      ZipFile(apk).use { FlutterEngines.engineEntry(it) != null }
     }
-      .getOrDefault(HostNatives.Resolution.NONE)
-    return if (flutter.dirs.isEmpty()) libraries else flutter + libraries
+      .getOrDefault(false)
+    val rest =
+      restNatives(
+        host,
+        apk,
+        skip =
+          libraries.served +
+            flutter.served +
+            if (isFlutter) setOf(FlutterEngines.LIBRARY) else emptySet(),
+        log = log,
+      ) ?: HostNatives.Resolution.NONE
+    val hosted = if (flutter.dirs.isEmpty()) libraries else flutter + libraries
+    return hosted + rest
   }
 
   /**
@@ -1508,14 +1529,48 @@ public object AppSimulatorLauncher {
     log: (String) -> Unit = { System.err.println("app-simulator: $it") },
     platform: String? = HostNatives.currentPlatformToken(),
   ): HostNatives.Resolution? {
-    val home = host.home ?: distribution()
     val standIns =
-      BionicLibraries.standInsFor(
-        apk,
-        env,
-        bundled = { home?.let { File(it, BionicLibraries.SIDECAR) }?.takeIf(File::isDirectory) },
-        platform,
-      ) ?: return null
+      BionicLibraries.standInsFor(apk, env, bundled = { bionicSidecar(host) }, platform)
+        ?: return null
+    return readied(host, apk, standIns, emptySet(), log, platform)
+  }
+
+  /**
+   * The bionic route's second use, as the CLI takes it: the libraries of [apk] no host build stands
+   * in for ([skip], file names), an app's own C or C++, readied as [bionicNatives] readies a React
+   * Native APK's, to load beside the host builds. Null when there are none, the route is off
+   * (`ANDROID_SIMULATOR_BIONIC` names stand-ins, which [bionicNatives] then uses for every
+   * library), the host is not Linux x86_64 or the distribution has no stand-ins.
+   */
+  internal fun restNatives(
+    host: AppSimulatorHost,
+    apk: File,
+    skip: Set<String>,
+    env: (String) -> String? = System::getenv,
+    log: (String) -> Unit = { System.err.println("app-simulator: $it") },
+    platform: String? = HostNatives.currentPlatformToken(),
+  ): HostNatives.Resolution? {
+    val standIns =
+      BionicLibraries.standInsForRest(env, bundled = { bionicSidecar(host) }, platform)
+        ?: return null
+    return readied(host, apk, standIns, skip, log, platform)
+  }
+
+  /** The distribution's `lib-bionic/` stand-ins, when it has them. */
+  private fun bionicSidecar(host: AppSimulatorHost): File? =
+    (host.home ?: distribution())
+      ?.let { File(it, BionicLibraries.SIDECAR) }
+      ?.takeIf(File::isDirectory)
+
+  /** [apk]'s libraries readied against [standIns] under the host-natives root, or null. */
+  private fun readied(
+    host: AppSimulatorHost,
+    apk: File,
+    standIns: File,
+    skip: Set<String>,
+    log: (String) -> Unit,
+    platform: String?,
+  ): HostNatives.Resolution? {
     val dir =
       try {
         BionicLibraries.prepare(
@@ -1524,6 +1579,7 @@ public object AppSimulatorLauncher {
           File(cacheRoot(host).parentFile, "host-natives"),
           log = { log(it) },
           platform = platform,
+          skip = skip,
         )
       } catch (e: Exception) {
         log("bionic: could not ready ${apk.name}'s libraries: $e")

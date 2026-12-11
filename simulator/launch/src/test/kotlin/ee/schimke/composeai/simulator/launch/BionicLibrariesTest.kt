@@ -128,6 +128,84 @@ class BionicLibrariesTest {
   }
 
   @Test
+  fun aHostedLauncherReadiesAnAppsOwnLibrariesNoHostBuildStandsIn() {
+    val root = Files.createTempDirectory("bionic").toFile()
+    val home = File(root, "android-simulator")
+    File(home, BionicLibraries.SIDECAR).apply {
+      mkdirs()
+      File(this, "libc.so").writeBytes(library())
+      File(this, "libbionicloader.so").writeBytes(byteArrayOf(1))
+    }
+    val apk =
+      File(root, "app.apk").also { file ->
+        ZipOutputStream(file.outputStream()).use { zip ->
+          for (name in listOf("libgdx.so", "libktx.so")) {
+            zip.putNextEntry(ZipEntry("lib/x86_64/$name"))
+            zip.write(library())
+          }
+        }
+      }
+    val host = AppSimulatorHost(home = home, cacheDir = File(root, "cache/simulator"))
+    val noEnv: (String) -> String? = { null }
+    val logs = mutableListOf<String>()
+
+    val natives =
+      AppSimulatorLauncher.restNatives(
+        host,
+        apk,
+        skip = setOf("libgdx.so"),
+        env = noEnv,
+        log = logs::add,
+        platform = "linux-x86_64",
+      )!!
+
+    val dir = natives.dirs.single()
+    assertEquals(File(root, "cache/host-natives/bionic").absoluteFile, dir.parentFile)
+    assertEquals(mapOf(BionicLibraries.PROPERTY to dir.absolutePath), natives.properties)
+    // The host build's library is left to it; the app's own is readied.
+    assertTrue(File(dir, "libktx.so").isFile, dir.list()!!.toList().toString())
+    assertFalse(File(dir, "libgdx.so").exists())
+    // Another host, the route off or naming stand-ins (the React Native route then decides), no
+    // stand-ins, or nothing left to ready: none.
+    assertNull(
+      AppSimulatorLauncher.restNatives(host, apk, emptySet(), noEnv, logs::add, "macos-arm64"),
+    )
+    assertNull(
+      AppSimulatorLauncher.restNatives(host, apk, emptySet(), { "off" }, logs::add, "linux-x86_64"),
+    )
+    assertNull(
+      AppSimulatorLauncher.restNatives(
+        host,
+        apk,
+        emptySet(),
+        { "/stand-ins" },
+        logs::add,
+        "linux-x86_64",
+      ),
+    )
+    assertNull(
+      AppSimulatorLauncher.restNatives(
+        AppSimulatorHost(home = File(root, "empty"), cacheDir = File(root, "cache/simulator")),
+        apk,
+        emptySet(),
+        noEnv,
+        logs::add,
+        "linux-x86_64",
+      ),
+    )
+    assertNull(
+      AppSimulatorLauncher.restNatives(
+        host,
+        apk,
+        setOf("libgdx.so", "libktx.so"),
+        noEnv,
+        logs::add,
+        "linux-x86_64",
+      ),
+    )
+  }
+
+  @Test
   fun librariesAHostBuildStandsInForAreLeftOut() {
     val root = Files.createTempDirectory("bionic").toFile()
     val standIns = File(root, "stand-ins").apply { mkdirs() }
