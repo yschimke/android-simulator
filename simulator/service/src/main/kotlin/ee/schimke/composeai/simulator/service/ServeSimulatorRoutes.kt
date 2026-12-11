@@ -325,6 +325,12 @@ internal data class SimulatorAppSummaryV1(
   /** The live pull request builds of it this caller may list, newest first: the version menu's. */
   val builds: List<SimulatorAppBuildV1> = emptyList(),
   /**
+   * The UI frameworks its APKs are built with ([SimulatorAppRegistry.frameworkOf]: `compose`,
+   * `views`, `flutter`, `react-native`, `unity`, `watch-face`), what the index's platform filter
+   * matches.
+   */
+  val frameworks: List<String> = emptyList(),
+  /**
    * Its startup screens ([SimulatorStartupShots]), by name (a device's id for its default display,
    * else a display's profile id), each when it was taken: what the viewer shows in a display's
    * frame before it starts, at `/simulator/{appId}/startup/{name}.png`.
@@ -857,6 +863,7 @@ internal fun Route.installSimulatorRoutes(
             operator,
             buildsOf(app, apps, builds),
             simulator.startupShots?.shots(app.appId).orEmpty(),
+            registry.frameworks(app),
           )
         },
       ),
@@ -1840,7 +1847,12 @@ internal fun Route.installSimulatorRoutes(
     val account = if (operator) null else signedInAccount(call)
     val actor = account?.let { "github:${it.login}" }
     val login = account?.login
-    val apps = if (enabled) startable(operator, signedIn = actor != null).map(::summary) else null
+    val apps =
+      if (enabled) {
+        startable(operator, signedIn = actor != null).map {
+          summary(it, frameworks = withContext(Dispatchers.IO) { registry.frameworks(it) })
+        }
+      } else null
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
     val shots =
       apps?.associate { a -> a.appId to (simulator.startupShots?.taken(a.appId) ?: emptyMap()) }
@@ -2030,6 +2042,7 @@ private fun summary(
   operator: Boolean = false,
   builds: List<SimulatorBuildRecord> = emptyList(),
   startupShots: Map<String, Long> = emptyMap(),
+  frameworks: List<String> = emptyList(),
 ) =
   SimulatorAppSummaryV1(
     appId = app.appId,
@@ -2047,6 +2060,7 @@ private fun summary(
         SimulatorAppBuildV1(it.buildId, pr = it.pr, sha = it.shortSha(), path = "/b/${it.buildId}")
       },
     startupShots = startupShots,
+    frameworks = frameworks,
   )
 
 /**

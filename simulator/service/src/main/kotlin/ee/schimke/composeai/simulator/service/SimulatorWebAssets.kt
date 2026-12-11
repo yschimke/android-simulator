@@ -11,9 +11,9 @@ import java.security.MessageDigest
 
 /**
  * The pages' script and style, from the jar's `simulator-web/` resources: the viewer (`viewer.js`),
- * the index's favourites (`favourites.js`) and every page's style (`viewer.css`). Served from this
- * origin, as the embed's CSP allows, each under a URL carrying its content's hash, so a browser
- * keeps it until a release changes it.
+ * the index's favourites (`favourites.js`) and quick filters (`filters.js`) and every page's style
+ * (`viewer.css`). Served from this origin, as the embed's CSP allows, each under a URL carrying its
+ * content's hash, so a browser keeps it until a release changes it.
  */
 internal object SimulatorWebAssets {
   class Asset(val bytes: ByteArray, val type: ContentType, val version: String)
@@ -22,6 +22,7 @@ internal object SimulatorWebAssets {
     listOf(
         "viewer.js" to ContentType.Application.JavaScript,
         "favourites.js" to ContentType.Application.JavaScript,
+        "filters.js" to ContentType.Application.JavaScript,
         "viewer.css" to ContentType.Text.CSS,
       )
       .associate { (name, type) ->

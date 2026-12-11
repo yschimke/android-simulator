@@ -319,7 +319,11 @@ private fun simulatorRepoGroups(
   val favourites =
     """<section class="repo favs" id="sim-fav-apps" hidden><h2><span class="star">★</span>""" +
       """<span class="title"><span class="rname">Favourite apps</span></span></h2><ul class="strip"></ul></section>"""
-  return """<div id="sim-repos">$favourites$sections</div><script src="${SimulatorWebAssets.url("favourites.js")}"></script>"""
+  return simulatorFilterBar(apps) +
+    """<div id="sim-repos">$favourites$sections</div>""" +
+    """<p id="sim-filter-none" class="message" hidden>No apps match these filters.</p>""" +
+    """<script src="${SimulatorWebAssets.url("favourites.js")}"></script>""" +
+    """<script src="${SimulatorWebAssets.url("filters.js")}"></script>"""
 }
 
 /**
@@ -332,13 +336,7 @@ private fun simulatorThumb(app: SimulatorAppSummaryV1, taken: Map<String, Long>)
   fun img(device: String, cls: String) =
     """<img class="$cls $device" loading="lazy" alt="" """ +
       """src="/simulator/${html(app.appId)}/startup/$device.png?t=${taken.getValue(device)}">"""
-  val runsOn =
-    SimulatorDevice.entries
-      .map { it.id }
-      .filter { d ->
-        d in app.packages ||
-          app.modes.any { m -> SimulatorMode.of(m)?.devices?.any { it.id == d } == true }
-      }
+  val runsOn = simulatorRunsOn(app)
   val primary =
     when {
       "phone" in runsOn -> "phone"
@@ -361,12 +359,83 @@ private fun simulatorThumb(app: SimulatorAppSummaryV1, taken: Map<String, Long>)
   return """<span class="thumb $primary" aria-hidden="true">$main$corner</span>"""
 }
 
+/** The devices [app] runs on, in [SimulatorDevice] order: its APKs' and its modes'. */
+private fun simulatorRunsOn(app: SimulatorAppSummaryV1): List<String> =
+  SimulatorDevice.entries
+    .map { it.id }
+    .filter { d ->
+      d in app.packages ||
+        app.modes.any { m -> SimulatorMode.of(m)?.devices?.any { it.id == d } == true }
+    }
+
+/**
+ * What the index's filters ([simulatorFilterBar], `filters.js`) match an app tile or item by:
+ * `data-search`, its lower-case name, id, description, repository and packages; `data-frameworks`,
+ * its APKs' frameworks; and `data-devices`, the devices it runs on.
+ */
+private fun simulatorFilterAttributes(app: SimulatorAppSummaryV1): String {
+  val search =
+    (listOf(app.label, app.appId, app.description.orEmpty(), app.repository.orEmpty()) +
+        app.packages.values)
+      .filter { it.isNotEmpty() }
+      .joinToString(" ")
+      .lowercase()
+  return """ data-search="${html(search)}" data-frameworks="${html(app.frameworks.joinToString(" "))}" """ +
+    """data-devices="${html(simulatorRunsOn(app).joinToString(" "))}""""
+}
+
+/** The framework filter's chip labels, by [SimulatorAppRegistry.frameworkOf]'s names. */
+private val SIMULATOR_FRAMEWORK_LABELS =
+  mapOf(
+    "compose" to "Compose",
+    "views" to "Views",
+    "flutter" to "Flutter",
+    "react-native" to "React Native",
+    "unity" to "Unity",
+    "watch-face" to "Watch face",
+  )
+
+/**
+ * The index's quick filters, above the repositories: a text search, then a chip for each app
+ * framework and each form factor that at least one of [apps] has, so a filter never matches
+ * nothing. `filters.js` applies them and keeps them in the URL (`?q=`, `?framework=`, `?device=`).
+ * Shown only with more than one app.
+ */
+private fun simulatorFilterBar(apps: List<SimulatorAppSummaryV1>): String {
+  if (apps.size < 2) return ""
+  fun chips(key: String, label: String, values: List<Pair<String, String>>): String =
+    if (values.size < 2) ""
+    else
+      values.joinToString(
+        "",
+        """<span class="chips" role="group" aria-label="${html(label)}" data-filter="$key">""",
+        "</span>",
+      ) { (value, text) ->
+        """<button type="button" class="chip" aria-pressed="false" data-value="${html(value)}">""" +
+          """${html(text)}</button>"""
+      }
+  val frameworks =
+    SimulatorAppRegistry.FRAMEWORKS.filter { f -> apps.any { f in it.frameworks } }
+      .map { it to (SIMULATOR_FRAMEWORK_LABELS[it] ?: it) }
+  val devices =
+    SimulatorDevice.entries
+      .map { it.id }
+      .filter { d -> apps.any { d in simulatorRunsOn(it) } }
+      .map { it to (SIMULATOR_MODE_BUTTONS[it] ?: it) }
+  return """<form id="sim-filters" class="filters" role="search" onsubmit="return false">""" +
+    """<input type="search" name="q" placeholder="Search apps" aria-label="Search apps" """ +
+    """autocomplete="off">""" +
+    chips("framework", "Framework", frameworks) +
+    chips("device", "Form factor", devices) +
+    """<span class="muted count" aria-live="polite"></span></form>"""
+}
+
 /** The devices an app's thumbnail marks with a corner badge when it also runs on them. */
 private val SIMULATOR_BADGE_DEVICES = setOf("watch", "tv", "car", "glimmer", "xr")
 
 /** One app in a collapsed repository's row: its startup screen and name, linked to its page. */
 private fun simulatorAppTile(app: SimulatorAppSummaryV1, taken: Map<String, Long>): String =
-  """<li class="tile" data-app="${html(app.appId)}"><a href="/simulator/${html(app.appId)}" """ +
+  """<li class="tile" data-app="${html(app.appId)}"${simulatorFilterAttributes(app)}><a href="/simulator/${html(app.appId)}" """ +
     """title="${html(app.description ?: app.label)}">${simulatorThumb(app, taken)}""" +
     """<span class="tname">${html(app.label)}</span></a>${simulatorAppStar(app)}</li>"""
 
@@ -420,7 +489,7 @@ private fun simulatorAppItem(app: SimulatorAppSummaryV1, taken: Map<String, Long
     details.joinToString("", """<dl class="details">""", "</dl>") { (k, v) ->
       "<dt>${html(k)}</dt><dd>$v</dd>"
     }
-  return """<li class="app" data-app="${html(app.appId)}"><a class="thumb-link" href="$path" """ +
+  return """<li class="app" data-app="${html(app.appId)}"${simulatorFilterAttributes(app)}><a class="thumb-link" href="$path" """ +
     """tabindex="-1">${simulatorThumb(app, taken)}</a><div class="body"><div class="head">""" +
     """${simulatorAppStar(app)}<a href="$path"><strong>${html(app.label)}</strong></a>""" +
     """$launch</div>$description$dl</div></li>"""

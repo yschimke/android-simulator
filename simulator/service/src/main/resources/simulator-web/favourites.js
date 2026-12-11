@@ -42,6 +42,7 @@
       row.appendChild(copy);
     });
     favRow.hidden = !row.children.length;
+    root.dispatchEvent(new Event('sim-rendered'));
   }
   root.addEventListener('click', (e) => {
     const t = e.target.closest('button.toggle');
