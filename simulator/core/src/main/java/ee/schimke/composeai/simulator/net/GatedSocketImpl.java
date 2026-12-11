@@ -249,6 +249,8 @@ final class GatedSocketImpl extends SocketImpl {
       call(CONNECT_ADDRESS, effective != null ? effective : address, timeout);
     } catch (IOException | RuntimeException e) {
       SocketLog.add(logId, SocketLog.Kind.CONNECT_FAILED, name, to, null, 0, String.valueOf(e));
+      ee.schimke.composeai.simulator.errors.ErrorReport.network(
+          "connect", (name != null && !to.startsWith(name) ? name + " (" + to + ")" : to) + ": " + e);
       throw e;
     }
     InetSocketAddress local = localAddress();

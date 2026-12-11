@@ -43,9 +43,9 @@ echo "" > "$work/empty.c"
 "$cc" -shared -fPIC -Wl,-soname,libm.so -o "$out/libm.so" "$work/empty.c" -lm
 "$cc" -shared -fPIC -Wl,-soname,libstdc++.so -o "$out/libstdc++.so" "$work/empty.c"
 "$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libOpenSLES.so \
-  -o "$out/libOpenSLES.so" "$here/opensles.c"
+  -o "$out/libOpenSLES.so" "$here/opensles.c" -ldl
 "$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libaaudio.so \
-  -o "$out/libaaudio.so" "$here/aaudio.c" -lpthread
+  -o "$out/libaaudio.so" "$here/aaudio.c" -lpthread -ldl
 
 # OpenGL ES is the host's: an empty library that needs libGLESv2.so.2 by name, which the dynamic
 # linker finds on the host that runs it. Linked against an empty one of that name, so the build
@@ -61,7 +61,7 @@ inc=(-I"$shim/jni" -I"$shim/include")
 # Both from androidshim.cpp, and neither with its ANativeWindow stubs: a library needing liblog.so
 # before libandroid.so would otherwise bind ANativeWindow_fromSurface to a stub that makes none.
 "$cxx" -shared -fPIC -O2 -std=c++17 "${inc[@]}" -DANDROID_SIMULATOR_NATIVE_WINDOW \
-  -Wl,-soname,liblog.so -o "$out/liblog.so" "$shim/androidshim.cpp"
+  -Wl,-soname,liblog.so -o "$out/liblog.so" "$shim/androidshim.cpp" -ldl
 "$cc" -c -fPIC -O2 -Wall -fvisibility=hidden -I"$shim/jni" -o "$work/nativewindow.o" \
   "$here/nativewindow.c"
 "$cc" -c -fPIC -O2 -Wall -fvisibility=hidden -I"$shim/jni" -o "$work/platform.o" "$here/platform.c"
@@ -77,5 +77,5 @@ inc=(-I"$shim/jni" -I"$shim/include")
   -o "$out/libjnigraphics.so" "$shim/bitmapshim.cpp"
 # SoLoaderHost's RTLD_DEEPBIND loader (bionicloader.c), against the NDK's jni.h like the rest.
 "$cc" -shared -fPIC -O2 -I"$shim/jni" -Wl,-soname,libbionicloader.so -o "$out/libbionicloader.so" \
-  "$here/bionicloader.c" -ldl
+  "$here/bionicloader.c" -ldl -lpthread
 ls "$out"

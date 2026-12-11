@@ -209,6 +209,12 @@ public final class SoLoaderHost {
   /** Loads [path] RTLD_DEEPBIND; null, or what dlopen said went wrong. */
   private static native String deepBind(String path);
 
+  /** Native code's error report (libbionicloader.so's android_simulator_errors), for ErrorReport. */
+  private static native String nativeErrors();
+
+  /** Empties native code's error report (android_simulator_errors_clear). */
+  private static native void nativeClearErrors();
+
   /**
    * Loads {@link #BIONIC_DIR}'s libraries now, if it is set: before the app starts, so that an app
    * which calls {@code System.loadLibrary} itself, not through SoLoader, finds them loaded. Once.
@@ -228,6 +234,8 @@ public final class SoLoaderHost {
     if (libs == null) return;
     java.util.Arrays.sort(libs);
     System.load(new File(dir, "libbionicloader.so").getAbsolutePath());
+    ee.schimke.composeai.simulator.errors.ErrorReport.nativeSource(
+        SoLoaderHost::nativeErrors, SoLoaderHost::nativeClearErrors);
     Set<String> visited = new HashSet<>();
     for (File lib : libs) bindInOrder(lib, visited);
   }
@@ -250,12 +258,15 @@ public final class SoLoaderHost {
       try {
         System.load(library.getAbsolutePath());
       } catch (UnsatisfiedLinkError e) {
-        System.err.println("SoLoaderHost: " + e.getMessage());
+        ee.schimke.composeai.simulator.errors.ErrorReport.simulator(
+            "native library", String.valueOf(e.getMessage()));
       }
       return;
     }
     String error = deepBind(library.getAbsolutePath());
-    if (error != null) System.err.println("SoLoaderHost: " + error);
+    if (error != null) {
+      ee.schimke.composeai.simulator.errors.ErrorReport.simulator("native library", error);
+    }
   }
 
   /** Paths loaded as some library's dependency. Guarded by {@link #LOADED}. */

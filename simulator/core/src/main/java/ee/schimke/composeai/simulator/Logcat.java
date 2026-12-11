@@ -65,6 +65,8 @@ final class Logcat {
             c.optInt("since", 0),
             c.has("generation") ? c.getInt("generation") : generation);
       case "clear":
+        // The error report keeps the app's errors logged so far; it reads ShadowLog as it goes.
+        AppErrors.beforeLogCleared();
         // ShadowLog.clear() is its reset: capture off and the time stamp gone, so both again.
         ShadowLog.clear();
         install();

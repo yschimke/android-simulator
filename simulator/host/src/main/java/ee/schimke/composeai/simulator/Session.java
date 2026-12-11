@@ -1267,6 +1267,8 @@ public final class Session {
         return logcat.command(c);
       case "findings":
         return findings.command(c);
+      case "errors":
+        return AppErrors.command(c);
       case "localization":
         return localization(c);
       case "privacy":

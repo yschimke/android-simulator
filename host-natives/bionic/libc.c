@@ -45,6 +45,7 @@
 #include <unistd.h>
 #include <wchar.h>
 
+#include "report.h"
 #include "sysconf_table.h"
 
 #define EXPORT(name) __asm__(#name) __attribute__((visibility("default"), used))
@@ -69,13 +70,42 @@ static void* host(const char* name) {
  * (RTLD_LOCAL alone, which is 0), where glibc refuses it as invalid. Wwise asks for libaaudio.so
  * that way, and on a refusal goes on with no audio output. Its other flags are glibc's.
  */
+/*
+ * ANDROID_SIMULATOR_TRACE=dlopen prints every dlopen through this libc, with the flags asked for
+ * and whether it got a handle: which optional libraries an engine probes for, and which it goes on
+ * without (docs/design/SIMULATOR_TRIAGE.md). The stand-in's own lookups of the host's libc.so.6
+ * show too.
+ */
+static void trace_dlopen(const char* name, int flags, void* handle) {
+  static int tracing = -1;
+  if (tracing < 0) {
+    const char* trace = getenv("ANDROID_SIMULATOR_TRACE");
+    tracing = trace != NULL && strstr(trace, "dlopen") != NULL;
+  }
+  if (!tracing) return;
+  char line[600];
+  int n = snprintf(line, sizeof line, "android-simulator: trace: dlopen(%s, 0x%x) = %s\n",
+                   name ? name : "NULL", flags, handle ? "loaded" : "failed");
+  if (n > 0) {
+    ssize_t ignored = write(2, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+    (void)ignored;
+  }
+}
+
 typedef void* (*dlopen_fn)(const char*, int);
 void* bionic_dlopen(const char* name, int flags) EXPORT(dlopen);
 void* bionic_dlopen(const char* name, int flags) {
   static dlopen_fn real;
   if (!real) real = (dlopen_fn)dlvsym(RTLD_DEFAULT, "dlopen", "GLIBC_2.34");
   if (!real) real = (dlopen_fn)dlvsym(RTLD_DEFAULT, "dlopen", "GLIBC_2.2.5");
+  int asked = flags;
   if (!(flags & (RTLD_LAZY | RTLD_NOW))) flags |= RTLD_NOW;
+  void* handle = real(name, flags);
+  trace_dlopen(name, asked, handle);
+  if (handle || (flags & RTLD_NOLOAD)) return handle;
+  /* Reported, then asked again: the report read dlerror, and the app's own dlerror reads it next. */
+  const char* error = dlerror();
+  report_error("simulator", "dlopen", "%s", error ? error : name ? name : "(null)");
   return real(name, flags);
 }
 
@@ -1007,6 +1037,7 @@ int bionic_getaddrinfo(const char* node, const char* service, const struct bioni
     h.ai_protocol = hints->ai_protocol;
   }
   int rc = HOST(fn, getaddrinfo)(node, service, hints ? &h : NULL, &glibc);
+  if (rc != 0 && node) report_error("network", "getaddrinfo", "%s: %s", node, gai_strerror(rc));
   swap_addrinfo(glibc);
   *res = (struct bionic_addrinfo*)glibc;
   return rc;

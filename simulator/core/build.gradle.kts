@@ -95,6 +95,8 @@ dependencies {
   testImplementation(libs.robolectricSandbox) { isTransitive = false }
   testImplementation(libs.robolectricAnnotations) { isTransitive = false }
   testImplementation(libs.robolectricShadowapi) { isTransitive = false }
+  // ShadowLog, which AppErrorsTest logs through as the app's android.util.Log does.
+  testImplementation(libs.robolectricShadowsFramework) { isTransitive = false }
   testImplementation(libs.guava.android)
   testImplementation(libs.json.org)
   testImplementation(libs.dex2jar.tools)

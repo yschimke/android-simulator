@@ -1441,6 +1441,27 @@ class Commands:
             args,
         )
 
+    def errors(
+        self,
+        *,
+        op: Any = None,
+        max: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`errors`: the run's error report: each distinct error once, with its `count`, as `errors`
+        (`source`, `area`, `message`, `count`). `source` is `simulator` (what the simulator refused
+        or failed to do for the app: a library that would not load, an API with nothing behind it),
+        `network` (a host the app could not resolve or reach) or `app` (its own error and fatal
+        logs, Java's and native code's, and its uncaught exceptions). Also `counts` per source,
+        `dropped` (past the cap), and `summary`, the lines the simulator prints at the end of the
+        run. `clear` starts the report again. See SIMULATOR_ERRORS.md
+          op: list / clear, default "list"
+        """
+        return self._send("errors", {"op": op, "max": max}, device, timeout, check, args)
+
     def files(
         self,
         *,

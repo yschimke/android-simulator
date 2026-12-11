@@ -621,6 +621,8 @@ public final class SimulatorSandbox {
         .doNotAcquirePackage("com.apple.")
         // One NetworkGate for the launcher, which installs it, and the sandbox, which drives it.
         .doNotAcquirePackage("ee.schimke.composeai.simulator.net.")
+        // The run's error report: the shadows report, the launcher prints it at exit.
+        .doNotAcquirePackage("ee.schimke.composeai.simulator.errors.")
         // NavigationHook runs in the sandbox class loader alongside OkHttpHook.
         .doNotAcquireClass("ee.schimke.composeai.simulator.inspect.NavigationHook")
         // One HotSwap: the agent and the sandbox class loader set it up outside, Session drives it.

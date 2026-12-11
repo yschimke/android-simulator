@@ -16,6 +16,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "report.h"
+
 #define EXPORT __attribute__((visibility("default")))
 
 typedef int32_t aaudio_result_t;
@@ -200,7 +202,11 @@ EXPORT void AAudioStreamBuilder_setErrorCallback(AAudioStreamBuilder* b, ErrorCa
 
 EXPORT aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder* b, AAudioStream** out) {
   if (!b || !out) return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
-  if (b->direction != AAUDIO_DIRECTION_OUTPUT) return AAUDIO_ERROR_UNAVAILABLE;
+  if (b->direction != AAUDIO_DIRECTION_OUTPUT) {
+    report_error("simulator", "audio",
+                 "AAudio has no input here: openStream answered AAUDIO_ERROR_UNAVAILABLE");
+    return AAUDIO_ERROR_UNAVAILABLE;
+  }
   AAudioStream* s = calloc(1, sizeof *s);
   if (!s) return AAUDIO_ERROR_NO_MEMORY;
   s->config = *b;

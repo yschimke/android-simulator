@@ -6,6 +6,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.os.Build;
+import ee.schimke.composeai.simulator.errors.ErrorReport;
 import ee.schimke.composeai.simulator.media.HostAudio;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
@@ -144,8 +145,16 @@ public class SimulatorShadowAudioManager extends ShadowAudioManager {
   protected String getProperty(String key) {
     if (AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE.equals(key)) return OUTPUT_SAMPLE_RATE;
     if (AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER.equals(key)) return OUTPUT_FRAMES_PER_BUFFER;
-    return Shadow.directlyOn(
-        realAudioManager, AudioManager.class, "getProperty", ClassParameter.from(String.class, key));
+    String value =
+        Shadow.directlyOn(
+            realAudioManager,
+            AudioManager.class,
+            "getProperty",
+            ClassParameter.from(String.class, key));
+    if (value == null) {
+      ErrorReport.simulator("AudioManager", "getProperty(" + key + ") has no value here");
+    }
+    return value;
   }
 
   private void onStreamChanged(int streamType, int prev, int now) {

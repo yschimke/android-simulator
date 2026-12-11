@@ -38,6 +38,7 @@
 #include <string.h>
 
 #include "nativewindow.h"
+#include "report.h"
 
 typedef void* EGLDisplay;
 typedef void* EGLContext;
@@ -136,7 +137,7 @@ static EGLDisplay javaDisplay(void** lib) {
   JNIEnv* env = android_simulator_env();
   jclass hostGl = android_simulator_class(env, "ee.schimke.composeai.simulator.gl.HostGl");
   if (hostGl == NULL) {
-    fprintf(stderr, "android-simulator: native OpenGL ES with no GPU: no HostGl to share\n");
+    report_error("simulator", "egl", "native OpenGL ES with no GPU: no HostGl to share");
     return NULL;
   }
   jmethodID display = (*env)->GetStaticMethodID(env, hostGl, "display", "()J");
@@ -149,7 +150,7 @@ static EGLDisplay javaDisplay(void** lib) {
       const char* chars = (*env)->GetStringUTFChars(env, path, NULL);
       /* The library LWJGL loaded, so this is the same EGL, with the same display. */
       *lib = chars ? dlopen(chars, RTLD_NOW | RTLD_LOCAL) : NULL;
-      if (*lib == NULL) fprintf(stderr, "android-simulator: %s: %s\n", chars, dlerror());
+      if (*lib == NULL) report_error("simulator", "egl", "%s: %s", chars, dlerror());
       if (chars) (*env)->ReleaseStringUTFChars(env, path, chars);
       if (*lib != NULL) found = (EGLDisplay)(intptr_t)handle;
     }
@@ -167,8 +168,8 @@ static void start(void) {
   void* lib = NULL;
   hostDisplay = javaDisplay(&lib);
   if (hostDisplay == NULL) {
-    fprintf(stderr, "android-simulator: native OpenGL ES with no GPU (%s)\n",
-            "the simulator's OpenGL ES has no host display");
+    report_error("simulator", "egl",
+                 "native OpenGL ES with no GPU: the simulator's OpenGL ES has no host display");
     return;
   }
   RESOLVE(lib, QueryString, "eglQueryString");
@@ -201,7 +202,7 @@ static void start(void) {
   RESOLVE(lib, WaitClient, "eglWaitClient");
   if (!host.QueryString || !host.ChooseConfig || !host.CreateContext || !host.MakeCurrent ||
       !host.GetProcAddress) {
-    fprintf(stderr, "android-simulator: native OpenGL ES with no GPU: the host's EGL is partial\n");
+    report_error("simulator", "egl", "native OpenGL ES with no GPU: the host's EGL is partial");
     hostDisplay = NULL;
     return;
   }
