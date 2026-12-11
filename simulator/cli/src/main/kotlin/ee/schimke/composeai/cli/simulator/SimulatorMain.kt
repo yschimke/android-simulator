@@ -12,6 +12,8 @@ import kotlin.system.exitProcess
  * (`:simulator-cli:installDist` / `:simulator-cli:distTar`).
  */
 fun main(args: Array<String>) {
+  // Before anything prints: the simulator's lines are UTF-8, and so must be what passes them on.
+  Utf8Stdio.install()
   // Before any AWT class loads: Java reads its UI scale once.
   ee.schimke.composeai.cli.simulator.desktop.HostUiScale.configure()
   val list = args.toList()

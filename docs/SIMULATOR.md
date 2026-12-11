@@ -2461,7 +2461,8 @@ below, a release build whose R8 renamed or inlined OkHttp, and a `RealCall` that
 OkHttp 5 has are left byte for byte, and `http` says why (`hook`: `hooked 5.4.0`, or `skipped:
 OkHttp 4.12.0 (the inspector needs 5)`). `--no-inspect-network` turns the rewrite off. Traffic
 that is not OkHttp's (`HttpURLConnection`, Ktor CIO, Cronet, a WebView) is not seen. `samples/network`
-is an app to try it on.
+is an app to try it on; [`samples/debug-tools`](../samples/debug-tools) adds Chucker and
+`HttpLoggingInterceptor` in front of it, both of which the inspector runs after.
 
 #### Network replay and fault injection
 
