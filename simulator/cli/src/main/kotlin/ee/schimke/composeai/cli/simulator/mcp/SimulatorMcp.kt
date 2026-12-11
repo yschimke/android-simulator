@@ -1893,7 +1893,8 @@ class SimulatorMcp(
           "args: argv) runs the matching command and returns {command, result}; structured forms: " +
           "settings {op: get|put|delete, namespace: system|secure|global, key, value?}; logcat " +
           "{op: dump|clear|follow|stop, filters? {tag: V…S}, default?, regex?, tail?} (follow " +
-          "streams log events); files {op: list|read|write|mkdir|delete|pull|push, path (relative " +
+          "streams log events); errors {op?: list|clear, max?} lists the run's simulator, " +
+          "network and app errors once each with a count; files {op: list|read|write|mkdir|delete|pull|push, path (relative " +
           "to the data dir, /data/data/<pkg>/…, /sdcard/…), to?, from?, text?, recursive?}; " +
           "content {op: query|insert|update|delete, uri, values?, selection?, args?}; network " +
           "{mode?: wifi|cellular|ethernet|vpn|captive|offline, wifi?, data?, airplane?, " +
@@ -2493,6 +2494,7 @@ class SimulatorMcp(
         "shell",
         "settings",
         "logcat",
+        "errors",
         "findings",
         "localization",
         "screenReader",
