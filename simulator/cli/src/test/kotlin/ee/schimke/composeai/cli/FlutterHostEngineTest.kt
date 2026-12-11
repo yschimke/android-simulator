@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli
 
+import ee.schimke.composeai.simulator.launch.FlutterEngines
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -140,6 +141,73 @@ class FlutterHostEngineTest {
       val engine = File(root, "engine").apply { mkdirs() }
       File(engine, "libflutter_engine.so").writeText("engine")
       assertEquals(FlutterHostEngine.Host(shim, engine), prepare(apk, engine.path, "linux-x86_64"))
+    } finally {
+      root.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun aRevisionAloneIsProvisionedWithIcuFromItsArtifacts() {
+    val root = Files.createTempDirectory("flutter-host").toFile()
+    try {
+      val fetched = mutableListOf<String>()
+      val fetcher = HostNativesProvision.Fetcher { url, dest ->
+        fetched += url
+        val (name, content) =
+          if (url.endsWith("/linux-x64-embedder.zip")) "libflutter_engine.so" to "engine"
+          else "icudtl.dat" to "icu from artifacts"
+        ZipOutputStream(dest.outputStream()).use { zip ->
+          zip.putNextEntry(ZipEntry(name))
+          zip.write(content.toByteArray())
+          zip.closeEntry()
+        }
+      }
+      val dir = File(root, "host-natives")
+
+      val engine = FlutterHostEngine.provision(listOf(revision), dir, fetcher, log = {})
+
+      assertEquals(File(dir, "flutter/$revision"), engine)
+      assertEquals("engine", File(engine, "libflutter_engine.so").readText())
+      assertEquals("icu from artifacts", File(engine, "icudtl.dat").readText())
+      val base = "https://storage.googleapis.com/flutter_infra_release/flutter/$revision/linux-x64"
+      assertEquals(listOf("$base/linux-x64-embedder.zip", "$base/artifacts.zip"), fetched)
+      // Already there: nothing fetched.
+      assertEquals(
+        engine,
+        FlutterHostEngine.provision(listOf(revision), dir, { _, _ -> error("fetched") }),
+      )
+      assertEquals(engine, FlutterEngines.completed(dir, listOf(other, revision)))
+    } finally {
+      root.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun anOfflineLaunchUsesTheProvisionedDirectory() {
+    val root = Files.createTempDirectory("flutter-host").toFile()
+    try {
+      val apk = apk(root)
+      val shim = File(root, "lib-flutter").apply { mkdirs() }
+      File(shim, "libflutter.so").writeText("shim")
+      val provisioned = File(root, "host-natives")
+      val engine = File(provisioned, "flutter/$revision").apply { mkdirs() }
+      for (name in listOf("libflutter_engine.so", "icudtl.dat", ".complete")) {
+        File(engine, name).writeText(name)
+      }
+
+      val host =
+        FlutterHostEngine.prepare(
+          apk,
+          File(root, "cache"),
+          { _, _ -> error("no network") },
+          noNetwork = true,
+          log = {},
+          env = { if (it == HostNativesProvision.HOST_NATIVES_DIR_ENV) provisioned.path else null },
+          bundled = { shim },
+          platform = "linux-x86_64",
+        )
+
+      assertEquals(FlutterHostEngine.Host(shim, engine), host)
     } finally {
       root.deleteRecursively()
     }
