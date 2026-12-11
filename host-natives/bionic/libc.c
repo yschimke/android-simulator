@@ -679,6 +679,27 @@ static void fault_trampoline(int s, siginfo_t* info, void* uc) {
 static pthread_mutex_t chain_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /*
+ * A child forked while another thread held chain_lock would inherit it locked, with no thread left
+ * to unlock it, and hang in its next fault-signal sigaction (say, resetting handlers before exec).
+ * So fork takes it first, with every signal blocked as any holder does, and both sides let it go.
+ */
+static __thread sigset_t fork_saved;
+static void fork_prepare(void) {
+  sigset_t all;
+  memset(&all, 0xff, sizeof all);
+  host_sigmask(SIG_SETMASK, &all, &fork_saved);
+  pthread_mutex_lock(&chain_lock);
+}
+static void fork_release(void) {
+  pthread_mutex_unlock(&chain_lock);
+  host_sigmask(SIG_SETMASK, &fork_saved, NULL);
+}
+__attribute__((constructor)) static void guard_chain_lock_across_fork(void) {
+  resolve_signal_hosts();
+  pthread_atfork(fork_prepare, fork_release, fork_release);
+}
+
+/*
  * (Re)installs the trampoline for s with the JVM's flags, except SA_RESTART, which follows the
  * app's registration while it has a handler: the kernel reads it from the installed action when a
  * signal (one sent, as a fault never interrupts a system call) cuts a blocking call short. Under

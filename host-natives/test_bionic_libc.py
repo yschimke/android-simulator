@@ -430,6 +430,68 @@ int main(int argc, char** argv) {
 }
 """
 
+# Forks while another thread keeps asking for a chained action (and so keeps taking the chain's
+# lock): each child must be able to ask too, rather than wait on a lock no thread of it holds.
+SIGNAL_CHAIN_FORK = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static int (*shim)(int, const struct bionic_sigaction*, struct bionic_sigaction*);
+static volatile int stop;
+static void runtime(int s, siginfo_t* i, void* uc) {}
+static void app(int s, siginfo_t* i, void* uc) {}
+static void* ask(void* unused) {
+  struct bionic_sigaction old;
+  while (!stop) shim(SIGSEGV, NULL, &old);
+  return NULL;
+}
+
+int main(int argc, char** argv) {
+  struct sigaction a;
+  memset(&a, 0, sizeof a);
+  a.sa_sigaction = runtime;
+  a.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &a, NULL);
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+  shim = dlsym(libc, "sigaction");
+  struct bionic_sigaction mine = {4 /* SA_SIGINFO */, (void*)app, 0, 0};
+  shim(SIGSEGV, &mine, NULL);
+  pthread_t t;
+  pthread_create(&t, NULL, ask, NULL);
+  int hung = 0;
+  for (int i = 0; i < 200; i++) {
+    pid_t child = fork();
+    if (child == 0) {
+      struct bionic_sigaction old;
+      shim(SIGSEGV, NULL, &old);
+      _exit(0);
+    }
+    int status, done = 0;
+    for (int waited = 0; waited < 200 && !done; waited++) {
+      if (waitpid(child, &status, WNOHANG) == child) done = 1;
+      else usleep(10 * 1000);
+    }
+    if (!done) {
+      hung++;
+      kill(child, SIGKILL);
+      waitpid(child, &status, 0);
+    }
+  }
+  stop = 1;
+  pthread_join(t, NULL);
+  printf("hung=%d\n", hung);
+  return 0;
+}
+"""
+
 # A signal handler that itself asks for a chained action (as sigaction may be called from one),
 # interrupting a thread that is asking too: it must not wait on a lock its own thread holds.
 SIGNAL_CHAIN_REENTRY = r"""
@@ -695,6 +757,17 @@ class BionicLibcTest(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("app-without=interrupted app-with=restarted", run.stdout)
+
+    def test_a_child_forked_mid_registration_can_still_register(self) -> None:
+        src = self.out / "forkchain.c"
+        src.write_text(SIGNAL_CHAIN_FORK)
+        exe = self.out / "forkchain"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl", "-lpthread"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True, timeout=300
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("hung=0", run.stdout)
 
     def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:
         src = self.out / "reentry.c"
