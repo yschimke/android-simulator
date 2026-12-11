@@ -351,7 +351,9 @@ public final class Navigator {
       if (entry.system || (handled & changes) == changes) {
         entry.controller.configurationChange(config, metrics);
       } else {
-        relaunch(entry);
+        // A configuration change, as on a device: what the activity retains goes across, and
+        // what listens for its stop sees isChangingConfigurations().
+        relaunch(entry, true);
       }
     }
   }
@@ -385,11 +387,6 @@ public final class Navigator {
       }
     }
     top.controller.configurationChange(config, metrics);
-  }
-
-  /** Destroys [entry]'s activity and creates it again in its place, from its saved state. */
-  private void relaunch(Entry entry) {
-    relaunch(entry, false);
   }
 
   /**
@@ -1594,7 +1591,8 @@ public final class Navigator {
       protocol.event("activity", describe(top, "recreated"));
       return describe(top, "recreated");
     }
-    relaunch(top);
+    // recreate() on a device is a configuration relaunch too.
+    relaunch(top, true);
     return describe(top(displayId), "recreated");
   }
 
