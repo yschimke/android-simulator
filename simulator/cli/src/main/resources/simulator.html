@@ -751,6 +751,12 @@
     if (!device || state.device === device) return;
     state.device = device;
     syncScreenCards();
+    // The drawer showed the previous device's panels: take them down now, not at the next poll, so
+    // no edit meant for one device reaches the other.
+    if (controls.key && controls.key !== controlsKey()) {
+      resetControls(controlsKey());
+      void pollControls();
+    }
   }
 
   /** A paired screen's one-word caption: `phone/1` is Phone. */
@@ -1726,6 +1732,8 @@
   async function setControl(panelId, key, value) {
     if (!state.running || snapshot || elsewhere) return;
     const ckey = controlsKey();
+    // A card still showing another device's (or simulator's) panel: its edit is not this one's.
+    if (controls.key !== ckey) return;
     try {
       const res = await callTool('simulator_command', simArgs({ cmd: 'controls', op: 'set', panel: panelId, key, value }));
       if (ckey !== controlsKey()) return;
