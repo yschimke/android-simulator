@@ -94,6 +94,14 @@ data class SimulatorServiceConfig(
    */
   val hostNativesDir: File? = null,
   /**
+   * `SIM_FONTS_DIR`: where Google Fonts are kept for apps ([GoogleFonts]): what Play services'
+   * fonts provider serves a Compose or View app, and what a Flutter app's `google_fonts` fetches. A
+   * font missing from it is fetched on demand, through [egressProxy] when one is set, whose
+   * `SIM_EGRESS_HOSTS` must then name `fonts.googleapis.com` and `fonts.gstatic.com`, and kept.
+   * Null: no app has Google Fonts, as offline.
+   */
+  val fontsDir: File? = null,
+  /**
    * `SIM_POOL`: simulator JVMs kept prepared before their app is known, by device id (`phone`,
    * `phone:2,watch:1`), or `none`; one phone and one watch by default. A session of one app on one
    * of those devices starts on one, in about half the time; each waiting JVM holds about 250 MB,
@@ -104,7 +112,7 @@ data class SimulatorServiceConfig(
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
       "sandboxed=$sandboxed, network=${allowHosts?.let { "proxy $it" } ?: "none"}, " +
-      "egress=${egressProxy ?: "none"}, " +
+      "egress=${egressProxy ?: "none"}, fonts=${fontsDir ?: "none"}, " +
       "signIn=${github != null}, guests=${guests ?: "off"}, buildsApp=${githubAppId != null})"
 
   companion object {
@@ -306,6 +314,11 @@ data class SimulatorServiceConfig(
         hostNativesDir =
           value("SIM_HOST_NATIVES_DIR")?.let {
             require(it.startsWith("/")) { "SIM_HOST_NATIVES_DIR is an absolute directory" }
+            File(it)
+          },
+        fontsDir =
+          value("SIM_FONTS_DIR")?.let {
+            require(it.startsWith("/")) { "SIM_FONTS_DIR is an absolute directory" }
             File(it)
           },
         egressProxy =

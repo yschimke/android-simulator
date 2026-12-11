@@ -142,6 +142,33 @@ nearest the directory holds), bound into its jail read-only; nothing is fetched 
 it, an app whose native code loads at startup exits with `cannot load Android native code`.
 `--apk <apk>` provisions only what an APK needs; `--all-versions` every build (hundreds of MB).
 
+## Google Fonts
+
+An app's downloadable fonts come from Google Fonts, which a jailed app cannot reach. With
+`SIM_FONTS_DIR` (an absolute directory), a runner keeps them there and fills it on demand:
+
+- **Play services' fonts provider** (`com.google.android.gms.fonts`, which a Compose `GoogleFont` or
+  a View `FontRequest` asks) answers from the cache. A font it lacks is asked for with a `font`
+  event, and the query waits up to five seconds for it.
+- **Flutter's `google_fonts`** fetches `fonts.gstatic.com/s/a/<sha256>.ttf` itself, which fails
+  with no network. The simulator reads the failure `google_fonts` logs, has the file fetched, and
+  puts it in the app's files directory, where `google_fonts` looks first: the next build of the
+  widget that asked finds it. The cache keeps the name `google_fonts` asked for it by beside it, so
+  a later launch of any Flutter app has every such font there before its Dart code runs.
+
+The runner's launcher answers each `font` event outside the jail: it fetches through
+`SIM_EGRESS_PROXY` when one is set (whose `SIM_EGRESS_HOSTS` must then name `fonts.googleapis.com`
+and `fonts.gstatic.com`), else on its own network, and writes the cache, which every jail reads
+read-only. A simulator never writes it. A `google_fonts` file is kept only if it matches the SHA-256
+its URL names; a provider font comes from the CSS API's TrueType URL on `fonts.gstatic.com` and is
+kept only if it is a font file of at most 16 MB. A font that cannot be had is marked missing for a
+day. Without `SIM_FONTS_DIR`, apps have no Google Fonts and fall back, as offline.
+
+| Before (no cache) / after | |
+|---|---|
+| Play services provider (the glimmer sample's Google Sans Flex) | ![](design/evidence/simulator-fonts/fonts-play-glimmer.png) |
+| Flutter `google_fonts` (Lobster), on the second launch | ![](design/evidence/simulator-fonts/fonts-flutter-google_fonts.png) |
+
 ## Watch Face Format faces
 
 A watch app whose APK is a Watch Face Format face (resource-only, declaring

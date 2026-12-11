@@ -10,6 +10,7 @@ import ee.schimke.composeai.simulator.launch.AppSimulatorNetwork
 import ee.schimke.composeai.simulator.launch.AppSimulatorPool
 import ee.schimke.composeai.simulator.launch.AppSimulatorSandbox
 import ee.schimke.composeai.simulator.launch.AppSimulatorSession
+import ee.schimke.composeai.simulator.launch.GoogleFonts
 import ee.schimke.composeai.simulator.launch.ProcessDeath
 import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
@@ -213,6 +214,11 @@ class LauncherSimulatorRuntime(
    * app's native code does not load.
    */
   private val hostNativesDir: File? = null,
+  /**
+   * `SIM_FONTS_DIR`: the Google Fonts cache ([AppSimulatorHost.fonts]), filled on demand through
+   * [egress] when it is set, else this runner's own network. Null: apps have no Google Fonts.
+   */
+  private val fontsDir: File? = null,
   /** Each simulator JVM's `-Xmx`; null lets the launcher choose (an eighth of the machine). */
   private val maxHeap: String? = null,
   /**
@@ -320,11 +326,19 @@ class LauncherSimulatorRuntime(
     return SimulatorRuntime.Availability.Ready
   }
 
+  /** One cache, and one way out to fill it, for every simulator this runner starts. */
+  private val fonts: GoogleFonts? by lazy {
+    fontsDir?.let { dir ->
+      GoogleFonts(dir, GoogleFonts.https(egress), log = { onLog("serve: $it") })
+    }
+  }
+
   override fun hostRoots(): List<String> =
     listOfNotNull(
       stateDir.absolutePath,
       appsDir.absolutePath,
       hostNativesDir?.absolutePath,
+      fontsDir?.absolutePath,
       home()?.absolutePath,
       androidSdk()?.absolutePath,
       javaHome.absolutePath,
@@ -516,6 +530,7 @@ class LauncherSimulatorRuntime(
         it.cacheKeepApks = cacheKeepApks
         it.cacheMaxBytes = cacheMaxBytes
         it.hostNativesDir = hostNativesDir?.takeIf(File::isDirectory)
+        it.fonts = fonts
       }
   }
 

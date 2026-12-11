@@ -170,7 +170,8 @@ public class AppSimulatorPool(
               environment.simulatorJars +
               environment.robolectricJars +
               // Host builds of native libraries, for any app: they are only known at the bind.
-              AppSimulatorLauncher.nativeRoots(host),
+              AppSimulatorLauncher.nativeRoots(host) +
+              AppSimulatorLauncher.fontReads(host),
         ) ?: command
       val process = host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
       val stderr = StderrTail(AppSimulatorLauncher.STDERR_LINES)

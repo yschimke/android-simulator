@@ -171,7 +171,8 @@ final class PlayServicesPackages {
    * the content resolver, so without them a request failed with {@code
    * FAIL_REASON_PROVIDER_NOT_FOUND} even where a test serves the fonts from a {@code
    * MockContentResolver} (AndroidX's {@code DownloadableTypefaceMockHelper}). The provider is
-   * {@link PlayServicesFontsProvider}, which knows no fonts: an app's own requests still fall back.
+   * {@link PlayServicesFontsProvider}, which serves the host's Google Fonts cache, if it keeps one:
+   * a font it can't have still falls back, as offline.
    */
   private static PackageInfo withFontsProvider(PackageInfo info) {
     ProviderInfo provider = new ProviderInfo();

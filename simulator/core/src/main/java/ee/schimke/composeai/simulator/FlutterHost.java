@@ -71,6 +71,9 @@ public final class FlutterHost {
   public static void extractAssets(AssetManager assets, String from, String to)
       throws IOException {
     copy(assets, from, new File(to));
+    // Before Dart runs: google_fonts finds the fonts the host keeps, and what it still fetches
+    // (and fails to, offline) is filled from the host for its next try.
+    GoogleFontsCache.flutterStarting();
   }
 
   private static void copy(AssetManager assets, String path, File target) throws IOException {

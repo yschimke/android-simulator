@@ -134,6 +134,7 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorHost {
 	public final fun getCacheDir ()Ljava/io/File;
 	public final fun getCacheKeepApks ()I
 	public final fun getCacheMaxBytes ()J
+	public final fun getFonts ()Lee/schimke/composeai/simulator/launch/GoogleFonts;
 	public final fun getHome ()Ljava/io/File;
 	public final fun getHostNativesDir ()Ljava/io/File;
 	public final fun getJava ()Ljava/io/File;
@@ -142,6 +143,7 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorHost {
 	public final fun getSandbox ()Lee/schimke/composeai/simulator/launch/AppSimulatorSandbox;
 	public final fun setCacheKeepApks (I)V
 	public final fun setCacheMaxBytes (J)V
+	public final fun setFonts (Lee/schimke/composeai/simulator/launch/GoogleFonts;)V
 	public final fun setHostNativesDir (Ljava/io/File;)V
 }
 
@@ -376,6 +378,27 @@ public final class ee/schimke/composeai/simulator/launch/FlutterEngines {
 	public final fun completed (Ljava/io/File;Ljava/util/List;)Ljava/io/File;
 	public final fun engineEntry (Ljava/util/zip/ZipFile;)Ljava/util/zip/ZipEntry;
 	public final fun revisions ([B)Ljava/util/List;
+}
+
+public final class ee/schimke/composeai/simulator/launch/GoogleFonts {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/GoogleFonts$Companion;
+	public static final field EVENT Ljava/lang/String;
+	public static final field PROPERTY Ljava/lang/String;
+	public fun <init> (Ljava/io/File;Lee/schimke/composeai/simulator/launch/GoogleFonts$Fetch;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/io/File;Lee/schimke/composeai/simulator/launch/GoogleFonts$Fetch;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDir ()Ljava/io/File;
+	public final fun onEvent (Lkotlinx/serialization/json/JsonObject;)Z
+}
+
+public final class ee/schimke/composeai/simulator/launch/GoogleFonts$Companion {
+	public final fun getHOSTS ()Ljava/util/Set;
+	public final fun https (Ljava/io/File;)Lee/schimke/composeai/simulator/launch/GoogleFonts$Fetch;
+	public static synthetic fun https$default (Lee/schimke/composeai/simulator/launch/GoogleFonts$Companion;Ljava/io/File;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/GoogleFonts$Fetch;
+	public final fun playName (Ljava/lang/String;IZ)Ljava/lang/String;
+}
+
+public abstract interface class ee/schimke/composeai/simulator/launch/GoogleFonts$Fetch {
+	public abstract fun get (Ljava/net/URI;)[B
 }
 
 public final class ee/schimke/composeai/simulator/launch/HostNatives {

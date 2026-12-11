@@ -120,6 +120,11 @@ revision's `linux-x64/artifacts.zip`, and `.complete`, written last). At launch,
 needs and fails at `System.loadLibrary("flutter")`, as before. The CLI's `launch` reads the same
 directory when `COMPOSE_PREVIEW_HOST_NATIVES_DIR` names it, before its cache.
 
+An app's `google_fonts` fetches have no network either; a service with `SIM_FONTS_DIR` fills them
+from its Google Fonts cache, read from the failure `google_fonts` logs and seeded into the app's
+files directory before a later launch's Dart code runs
+([SIMULATOR_SERVICE.md](../SIMULATOR_SERVICE.md#google-fonts)).
+
 The engine revision is the Flutter SDK's (`bin/internal/engine.version`): an app has to be built
 with a Flutter whose engine the service provisions. Wonderous (gskinnerTeam/flutter-wonderous-app,
 Flutter 3.50.3, a debug build) in a service, from its provisioned engine:

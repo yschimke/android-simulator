@@ -354,6 +354,13 @@ public class AppSimulatorHost(
    * [AppSimulatorLaunch.properties] names a `java.library.path`.
    */
   public var hostNativesDir: File? = null
+
+  /**
+   * Google Fonts for its simulators ([GoogleFonts]): each reads the cache, read-only, and this
+   * launcher fills it on demand, outside the jail. Null: Play services' fonts provider has no
+   * fonts, and a Flutter app's `google_fonts` falls back, as offline.
+   */
+  public var fonts: GoogleFonts? = null
 }
 
 /**
@@ -1119,7 +1126,9 @@ public object AppSimulatorLauncher {
                   // The app data it starts from.
                   listOfNotNull(restoreOf(device, apk)) +
                   // Host builds of its native libraries.
-                  natives.dirs,
+                  natives.dirs +
+                  // Google Fonts, filled by this launcher.
+                  fontReads(host),
               sockets = setOfNotNull(dataLayer?.socket, buses[device]?.socket),
               extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
             ) ?: command
@@ -1150,7 +1159,10 @@ public object AppSimulatorLauncher {
           hubs = hubs.toList(),
           sdcards = sdcards.toList(),
           held = held,
-          onEvent = onEvent,
+          // A simulator's request for a font is this launcher's to answer, not the host's.
+          onEvent = { device, event ->
+            if (host.fonts?.onEvent(event) != true) onEvent(device, event)
+          },
           closedFlag = closed,
           maxStarts = AppSimulatorLaunch.MAX_STARTS,
         )
@@ -1441,7 +1453,25 @@ public object AppSimulatorLauncher {
    * The host builds for [apk] at [sdk] from [host]'s provisioned directory; none without one. A
    * failure to read it costs the app its native code, never the launch.
    */
+  /**
+   * [libraryNatives], with the font cache's property when [AppSimulatorHost.fonts] is set. The
+   * cache itself is bound into a jail beside them ([fontReads]), never put on the library path.
+   */
   private fun hostNatives(host: AppSimulatorHost, apk: File, sdk: Int): HostNatives.Resolution {
+    val natives = libraryNatives(host, apk, sdk)
+    val fonts = host.fonts ?: return natives
+    return HostNatives.Resolution(
+      natives.dirs,
+      natives.properties + (GoogleFonts.PROPERTY to fonts.dir.absolutePath),
+      natives.served,
+    )
+  }
+
+  /** The font cache a jail reads, made now so there is something to bind. */
+  internal fun fontReads(host: AppSimulatorHost): List<File> =
+    listOfNotNull(host.fonts?.dir?.absoluteFile?.also(File::mkdirs))
+
+  private fun libraryNatives(host: AppSimulatorHost, apk: File, sdk: Int): HostNatives.Resolution {
     val dir = host.hostNativesDir?.absoluteFile ?: return HostNatives.Resolution.NONE
     // A library aliased under the APK's own load name goes beside the converted-APK cache, where
     // the CLI keeps its host natives (`<cache>/composeai/host-natives`).
