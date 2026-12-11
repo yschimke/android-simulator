@@ -110,6 +110,12 @@ event:
 and `{"cmd":"dataLayer"}` reports the node, its peers and their capabilities, every data item, and
 the listener counts.
 
+**The frames** between nodes are the contract `wear-datalayer/1`,
+[`docs/schema/wear-datalayer.schema.json`](../schema/wear-datalayer.schema.json)
+([`SIMULATOR_WIRE_CONTRACTS.md`](SIMULATOR_WIRE_CONTRACTS.md)): a peer that speaks it, in any language,
+can stand in for a simulator. `fixtures/test_wire.py` fails when the code sends or reads a frame type
+the schema does not list.
+
 ## Evidence: Home Assistant RemoteCompose
 
 `homeassistant-debug.apk` (`:app`) with `homeassistant-wear-debug.apk` (`:wear`), both

@@ -1,0 +1,22 @@
+{"note":"the phone's app joins","frame":{"type":"hello","from":"phone-sim","name":"Simulated Phone","package":"com.example.wearsample","capabilities":["sample_phone"],"reply":false,"internet":true,"bluetooth":true}}
+{"note":"the watch's app joins","frame":{"type":"hello","from":"watch-sim","name":"Simulated Watch","package":"com.example.wearsample","capabilities":["sample_watch"],"reply":false,"internet":false,"bluetooth":true}}
+{"note":"the phone answers the watch's hello","frame":{"type":"hello","from":"phone-sim","to":"watch-sim","name":"Simulated Phone","package":"com.example.wearsample","capabilities":["sample_phone"],"reply":true,"internet":true,"bluetooth":true}}
+{"note":"a device without the Wearable API, network only","frame":{"type":"hello","from":"tablet-sim","package":"com.example.other","beacon":true,"internet":true,"bluetooth":true,"reply":false}}
+{"note":"the phone syncs an item it already had to the new node","frame":{"type":"data","from":"phone-sim","to":"watch-sim","package":"com.example.wearsample","uri":"wear://phone-sim/settings","data":"AQI=","assets":{"icon":"2d51ecd5008012b527a8183a263a14d11c528bbf"},"assetBytes":{"2d51ecd5008012b527a8183a263a14d11c528bbf":"iVBORyBmYWtlIGljb24="}}}
+{"note":"a put with no payload","frame":{"type":"data","from":"phone-sim","package":"com.example.wearsample","uri":"wear://phone-sim/tile_tracking_enabled","data":null,"assets":{},"assetBytes":{}}}
+{"note":"a delete","frame":{"type":"data","from":"phone-sim","package":"com.example.wearsample","uri":"wear://phone-sim/settings","deleted":true}}
+{"note":"the watch adds a capability","frame":{"type":"capabilities","from":"watch-sim","package":"com.example.wearsample","capabilities":["sample_watch","horologist_watch"]}}
+{"note":"the phone loses the internet","frame":{"type":"network","from":"phone-sim","package":"com.example.wearsample","internet":false,"bluetooth":true}}
+{"note":"a message","frame":{"type":"message","from":"watch-sim","to":"phone-sim","package":"com.example.wearsample","path":"/wear/lease","data":"cGluZw=="}}
+{"note":"a request","frame":{"type":"message","from":"watch-sim","to":"phone-sim","package":"com.example.wearsample","path":"/WearGrpcService/GetStatus","data":"AA==","requestId":7}}
+{"note":"its answer","frame":{"type":"response","from":"phone-sim","to":"watch-sim","package":"com.example.wearsample","requestId":7,"data":"CAE="}}
+{"note":"a request nobody serves","frame":{"type":"response","from":"phone-sim","to":"watch-sim","package":"com.example.wearsample","requestId":8,"error":"no service in com.example.wearsample answers /nothing"}}
+{"note":"start an activity on the phone","frame":{"type":"activity","from":"watch-sim","to":"phone-sim","package":"com.example.wearsample","requestId":9,"intent":{"action":"android.intent.action.VIEW","data":"sample://open","categories":["android.intent.category.BROWSABLE"],"package":"com.example.wearsample","extras":{"count":"3"}}}}
+{"note":"it started","frame":{"type":"activityResult","from":"phone-sim","to":"watch-sim","package":"com.example.wearsample","requestId":9,"result":0,"state":"started"}}
+{"note":"sign in on the phone","frame":{"type":"oauth","from":"watch-sim","to":"phone-sim","package":"com.example.wearsample","requestId":10,"url":"https://auth.example.com/authorize?redirect_uri=https%3A%2F%2Fwear.googleapis.com%2F3p_auth%2Fcom.example.wearsample"}}
+{"note":"the browser's redirect","frame":{"type":"oauthResult","from":"phone-sim","to":"watch-sim","package":"com.example.wearsample","requestId":10,"responseUrl":"https://wear.googleapis.com/3p_auth/com.example.wearsample?code=abc","errorCode":0}}
+{"note":"open a channel","frame":{"type":"channelOpen","from":"phone-sim","to":"watch-sim","package":"com.example.wearsample","token":"phone-sim/1","path":"/probe/echo"}}
+{"note":"write to it","frame":{"type":"channelData","from":"phone-sim","to":"watch-sim","package":"com.example.wearsample","token":"phone-sim/1","data":"cGluZyBmcm9tIHBob25l"}}
+{"note":"close its output","frame":{"type":"channelEof","from":"phone-sim","to":"watch-sim","package":"com.example.wearsample","token":"phone-sim/1"}}
+{"note":"the watch closes it","frame":{"type":"channelClose","from":"watch-sim","to":"phone-sim","package":"com.example.wearsample","token":"phone-sim/1","errorCode":0}}
+{"note":"the hub: the watch's app left","frame":{"type":"bye","from":"watch-sim","package":"com.example.wearsample"}}
