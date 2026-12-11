@@ -119,4 +119,57 @@ class ApkConversionCacheTest {
     assertEquals("v2", entry.classesJar.readText())
     assertEquals("v1", File(entry.classesJar.parentFile, "previous-classes.jar").readText())
   }
+
+  /** A jar of [entries] (name to bytes) at [name], in its own directory. */
+  private fun jar(dir: String, name: String, vararg entries: Pair<String, String>): File =
+    File(File(root, dir).apply { mkdirs() }, name).also { file ->
+      java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+        for ((entry, bytes) in entries) {
+          zip.putNextEntry(java.util.zip.ZipEntry(entry))
+          zip.write(bytes.toByteArray())
+          zip.closeEntry()
+        }
+      }
+    }
+
+  @Test
+  fun `a release that renames the jars but keeps the converter keeps the stamp`() {
+    val platform = File(File(root, "android-36").apply { mkdirs() }, "android.jar")
+    platform.writeText("platform")
+    val converter = "${ApkConversionCache.CONVERTER_CLASSES}.class" to "converter"
+    fun stamp(version: String, rest: String, converterBytes: String = converter.second) =
+      ApkConversionCache.converterStamp(
+        listOf(
+          jar(
+            version,
+            "simulator-core-$version.jar",
+            converter.first to converterBytes,
+            "ee/schimke/composeai/simulator/Other.class" to rest,
+          ),
+          jar(version, "dex-tools-2.4.39.jar", "d2j.class" to "dex2jar"),
+        ),
+        platform,
+      )
+
+    val before = stamp("0.44.0", rest = "simulator 0.44")
+    // The rest of the simulator changed, and every jar's name with it: no conversion is stale.
+    assertEquals(before, stamp("0.45.0", rest = "simulator 0.45"))
+    // The converter changed: every conversion is.
+    assertTrue(before != stamp("0.46.0", rest = "simulator 0.46", converterBytes = "converter 2"))
+  }
+
+  @Test
+  fun `a jar's version is not part of its name in the stamp`() {
+    assertEquals("simulator-core.jar", ApkConversionCache.unversioned("simulator-core-0.45.0.jar"))
+    assertEquals("dex-tools.jar", ApkConversionCache.unversioned("dex-tools-2.4.39.jar"))
+    assertEquals(
+      "simulator-wear.jar",
+      ApkConversionCache.unversioned("simulator-wear-0.46.0-SNAPSHOT.jar"),
+    )
+    assertEquals("simulator-wear.jar", ApkConversionCache.unversioned("simulator-wear.jar"))
+    assertEquals(
+      "simulator-wear-complications.jar",
+      ApkConversionCache.unversioned("simulator-wear-complications.jar"),
+    )
+  }
 }

@@ -17,7 +17,7 @@ with it. It depends only on `:simulator-launch`, Ktor and its own GitHub sign-in
 its own GitHub App; it admits `SIM_GITHUB_ALLOWED_USERS`, active members of `SIM_GITHUB_ALLOWED_ORGS`,
 and, with `SIM_GITHUB_ACCESS=repository`, accounts with access to `SIM_GITHUB_REPOSITORY` (write on a public repository, any grant on
 a private one), and refuses to start with none of them, which would admit every GitHub account; an
-account it does not admit gets no session; a `__Host-` session cookie signed with its own secret; `checkSimulatorServiceBoundary` keeps the CLI and the preview server's modules
+account it does not admit gets no session; a `__Host-` session cookie signed with its own secret, good for a week and across restarts; `checkSimulatorServiceBoundary` keeps the CLI and the preview server's modules
 off its classpath), and runs every child JVM in `simulator-launch`'s
 `AppSimulatorSandbox`; it refuses to start where the jail cannot run (`SIM_SANDBOX=none` with
 `SIM_ALLOW_UNSANDBOXED=1` is the only way round it). Its settings are `SIM_*`
