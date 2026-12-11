@@ -6,8 +6,12 @@
 set -euo pipefail
 [ "$#" -gt 0 ] || { echo "usage: $0 <package>..." >&2; exit 2; }
 for attempt in 1 2 3; do
-  if sudo apt-get update -q -o Acquire::Retries=3 \
-      && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o Acquire::Retries=3 "$@"; then
+  # A third-party source the runner image carries (packages.microsoft.com, unsigned for a new
+  # Ubuntu) fails the whole update while the Ubuntu mirrors' lists still refresh: install anyway,
+  # and let a package that is really missing fail the install.
+  sudo apt-get update -q -o Acquire::Retries=3 \
+    || echo "::warning::apt-get update reported errors (attempt $attempt of 3); installing anyway"
+  if sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o Acquire::Retries=3 "$@"; then
     exit 0
   fi
   echo "::warning::apt-get could not install $* (attempt $attempt of 3)"
