@@ -363,6 +363,21 @@ public final class ee/schimke/composeai/simulator/launch/FileFacts {
 	public final fun remember (Ljava/io/File;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/String;
 }
 
+public final class ee/schimke/composeai/simulator/launch/FlutterEngines {
+	public static final field COMPLETE Ljava/lang/String;
+	public static final field DIRECTORY Ljava/lang/String;
+	public static final field ENGINE Ljava/lang/String;
+	public static final field ICU Ljava/lang/String;
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/FlutterEngines;
+	public static final field KERNEL Ljava/lang/String;
+	public static final field LIBRARY Ljava/lang/String;
+	public static final field PROPERTY Ljava/lang/String;
+	public static final field SHIM_SIDECAR Ljava/lang/String;
+	public final fun completed (Ljava/io/File;Ljava/util/List;)Ljava/io/File;
+	public final fun engineEntry (Ljava/util/zip/ZipFile;)Ljava/util/zip/ZipEntry;
+	public final fun revisions ([B)Ljava/util/List;
+}
+
 public final class ee/schimke/composeai/simulator/launch/HostNatives {
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/HostNatives;
 	public static final field INTEL_MAC_UNSUPPORTED Ljava/lang/String;

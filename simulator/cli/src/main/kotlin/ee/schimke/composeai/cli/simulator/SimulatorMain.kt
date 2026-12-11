@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator
 
+import ee.schimke.composeai.cli.FlutterHostEngine
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.mcp.SimulatorMcpCommand
 import ee.schimke.composeai.cli.simulator.remote.RemoteCommand
@@ -48,10 +49,10 @@ fun main(args: Array<String>) {
 
 /**
  * `host-natives [--apk <apk>]... [--dir <dir>] [--platform <token>] [--index <url|file> | --ref
- * <tag>] [--all-versions]`: provision host builds of native libraries ahead of an offline launch,
- * into the cache or, with `--dir`, a directory a host without network reads
- * ([HostNativesProvision.HOST_NATIVES_DIR_ENV], a simulator service's `SIM_HOST_NATIVES_DIR`).
- * Prints the directory filled.
+ * <tag>] [--all-versions] [--flutter-engine <revision>]...`: provision host builds of native
+ * libraries ahead of an offline launch, into the cache or, with `--dir`, a directory a host without
+ * network reads ([HostNativesProvision.HOST_NATIVES_DIR_ENV], a simulator service's
+ * `SIM_HOST_NATIVES_DIR`). Prints the directory filled.
  */
 private fun hostNatives(args: List<String>) {
   if ("--help" in args || "-h" in args) {
@@ -69,21 +70,40 @@ private fun hostNatives(args: List<String>) {
     System.err.println("host-natives: unknown platform $platform")
     exitProcess(2)
   }
+  val apks = args.flagValuesAll("--apk").map(::File)
   val root =
     HostNativesProvision.provisionAll(
-      apks = args.flagValuesAll("--apk").map(::File),
+      apks = apks,
       platform = platform,
       dir = args.flagValue("--dir")?.let(::File),
       indexLocation = index ?: ref?.let(HostNativesProvision::pinnedIndexUrl),
       allVersions = "--all-versions" in args,
     )
   if (root == null) exitProcess(1)
+  // Flutter's Linux engines, by revision: each Flutter APK's, and each one named.
+  val flutter =
+    apks.map(FlutterHostEngine::revisionsOf).filter { it.isNotEmpty() } +
+      args.flagValuesAll("--flutter-engine").map { listOf(it) }
+  if (flutter.isNotEmpty() && platform != "linux-x86_64") {
+    System.err.println("host-natives: Flutter's host engine is built for linux-x86_64 only")
+    exitProcess(1)
+  }
+  val fetcher = HostNativesProvision.defaultFetcher
+  val failed = flutter.count { revisions ->
+    if (revisions.size == 1 && !Regex("[0-9a-f]{40}").matches(revisions[0])) {
+      System.err.println("host-natives: --flutter-engine takes a 40-hex engine revision")
+      exitProcess(2)
+    }
+    FlutterHostEngine.provision(revisions, root, fetcher, FlutterHostEngine.storage()) == null
+  }
+  if (failed > 0) exitProcess(1)
   println(root.absolutePath)
 }
 
 private const val HOST_NATIVES_USAGE =
   """usage: android-simulator host-natives [--apk <apk>]... [--dir <dir>] [--platform <token>]
                                     [--index <url|file> | --ref <tag>] [--all-versions]
+                                    [--flutter-engine <revision>]...
 
 Provision host builds of the native libraries APKs carry, ahead of a launch without network.
 
@@ -96,5 +116,9 @@ Provision host builds of the native libraries APKs carry, ahead of a launch with
   --index <url|file> the index to read; default: COMPOSE_PREVIEW_HOST_NATIVES_INDEX, else main's
   --ref <tag>        the index as of an android-simulator release tag (v0.37.0), for a
                      reproducible provision
+  --flutter-engine <revision>
+                     Flutter's Linux embedder engine for this engine revision (repeatable), which
+                     a Flutter debug APK built on it runs on; a Flutter --apk provisions its own.
+                     linux-x86_64 only
 
 Every build's sha256 is checked against the index. Exits 1 when any build could not be provisioned."""

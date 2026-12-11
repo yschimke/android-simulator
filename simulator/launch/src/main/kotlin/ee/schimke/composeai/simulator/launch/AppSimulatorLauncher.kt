@@ -1446,13 +1446,23 @@ public object AppSimulatorLauncher {
     // A library aliased under the APK's own load name goes beside the converted-APK cache, where
     // the CLI keeps its host natives (`<cache>/composeai/host-natives`).
     val aliases = File(cacheRoot(host).parentFile, "host-natives")
-    return runCatching {
-        HostNatives.fromDirectory(dir, apk, sdk, aliasRoot = aliases) {
-          System.err.println("app-simulator: $it")
-        }
-      }
+    val log: (String) -> Unit = { System.err.println("app-simulator: $it") }
+    val libraries = runCatching {
+      HostNatives.fromDirectory(dir, apk, sdk, aliasRoot = aliases, log = log)
+    }
       .getOrDefault(HostNatives.Resolution.NONE)
+    // A Flutter debug APK's engine: the distribution's shim, over the provisioned Linux engine.
+    val flutter = runCatching {
+      FlutterEngines.resolve(apk, dir, host.home ?: distribution(), log)
+    }
+      .getOrDefault(HostNatives.Resolution.NONE)
+    return if (flutter.dirs.isEmpty()) libraries else flutter + libraries
   }
+
+  private operator fun HostNatives.Resolution.plus(
+    other: HostNatives.Resolution,
+  ): HostNatives.Resolution =
+    HostNatives.Resolution(dirs + other.dirs, properties + other.properties, served + other.served)
 
   /**
    * [natives]' directories ahead of this JVM's default `java.library.path`, so the system's

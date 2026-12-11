@@ -1,6 +1,6 @@
 # Flutter apps in the simulator
 
-**Status: in, Linux x86_64, debug APKs, 2026-12-10.** A Flutter 3.50.2 debug APK (the
+**Status: in, Linux x86_64, debug APKs, 2026-12-10; in a simulator service, 2026-12-11.** A Flutter 3.50.2 debug APK (the
 `flutter create` template plus a `MethodChannel`) runs in the simulator on Linux x86_64 with no
 flags:
 - the Dart code runs on Flutter's own engine, built for Linux, at the APK's engine revision;
@@ -81,6 +81,11 @@ lib-flutter/libflutter.so   host-natives/flutter/shim/flutter_shim.cc   (this re
   shim converts them to `FlutterPointerEvent`s. `tap` was checked; drags and scrolls take the same
   path. Key events and text input are platform messages (`flutter/keyevent`, `flutter/textinput`),
   as on Android, so they pass through unchanged.
+- **Display.** With each viewport change the shim reports one display (the whole surface, its
+  pixel ratio, 60 Hz) through `FlutterEngineNotifyDisplayUpdate`, then the view's metrics on it.
+  Android's engine always reports the screen; without it `PlatformDispatcher.displays` is empty
+  and `FlutterView.display` throws `Bad state: No element`, which apps that pick a refresh rate or
+  read the display's size (Wonderous) hit at startup.
 - **Viewport.** Size and pixel ratio pass through. The embedder API has no view padding or insets,
   so the shim lays the frame out inside the system bars' safe area and stretches the edges under
   them. `FLUTTER_HOST_EDGE_TO_EDGE=1` passes the full window instead.
@@ -95,12 +100,41 @@ lib-flutter/libflutter.so   host-natives/flutter/shim/flutter_shim.cc   (this re
   instruction bytes it expects; on any mismatch it logs and leaves it. `FLUTTER_HOST_LINUX=1`
   skips the patch.
 
+## In a simulator service
+
+A service ([`simulator/service`](../../simulator/service)) runs apps through the launch library
+(`AppSimulatorLauncher`), not the CLI's `launch`, and its jails have no network, so nothing is
+downloaded at launch. The engine is provisioned ahead of time into the directory the service
+already reads host builds from (`SIM_HOST_NATIVES_DIR`):
+
+```
+android-simulator host-natives --dir /opt/host-natives --platform linux-x86_64 \
+  --ref v<release> --flutter-engine <engine revision>      # or --apk <flutter-debug.apk>
+```
+
+That fills `<dir>/flutter/<revision>/` (`libflutter_engine.so`, `icudtl.dat` from the same
+revision's `linux-x64/artifacts.zip`, and `.complete`, written last). At launch,
+`FlutterEngines.resolve` puts the distribution's `lib-flutter/` first on a Flutter debug APK's
+`java.library.path` and names the engine for its revision in
+`-Dcomposeai.simulator.flutter.engine`; an APK whose revision is not provisioned logs which one it
+needs and fails at `System.loadLibrary("flutter")`, as before. The CLI's `launch` reads the same
+directory when `COMPOSE_PREVIEW_HOST_NATIVES_DIR` names it, before its cache.
+
+The engine revision is the Flutter SDK's (`bin/internal/engine.version`): an app has to be built
+with a Flutter whose engine the service provisions. Wonderous (gskinnerTeam/flutter-wonderous-app,
+Flutter 3.50.3, a debug build) in a service, from its provisioned engine:
+
+| The intro, in a service session | The home screen, after the intro (CLI) |
+| --- | --- |
+| ![Wonderous's intro in a simulator-service session](evidence/simulator-flutter/wonderous-service.png) | ![Wonderous's Great Wall page](evidence/simulator-flutter/wonderous-home.png) |
+
 ## Controls
 
 | | |
 | --- | --- |
 | `ANDROID_SIMULATOR_FLUTTER=off` | No host engine; the APK's `libflutter.so` is not loaded either, and `--blockers` reports the framework |
 | `ANDROID_SIMULATOR_FLUTTER=<dir>` | An engine directory (`libflutter_engine.so`, `icudtl.dat`) instead of the download |
+| `host-natives --dir <dir> --flutter-engine <rev>` | Provisions a revision's engine ahead of an offline launch; a Flutter `--apk` provisions its own |
 | `FLUTTER_STORAGE_BASE_URL` | Mirror for the engine download |
 | `host-natives/flutter/spike.sh <apk> <out>` | The same without the launcher: fetches the engine and builds the shim into `<out>/lib`, for `--jvm-opt -Djava.library.path=<out>/lib` |
 
@@ -121,6 +155,12 @@ lib-flutter/libflutter.so   host-natives/flutter/shim/flutter_shim.cc   (this re
   so pixel output is close to, not identical to, a device's.
 - **Native code in plugins.** A plugin's own `.so` goes the way of every other app library: a host
   build or the bionic route.
+- **`package:jni`** (`libdartjni.so`), which `path_provider_android` 2.3+ uses in place of a
+  Pigeon channel. Its library goes the bionic route and loads, but the JVM crashes (SIGSEGV at
+  a null address in `jni_GetMethodID`, called from `libdartjni.so`'s `init` under
+  `JniPlugin.setClassLoader`) while `GeneratedPluginRegistrant` registers plugins; why its lookup
+  comes back null is not yet known. An app that pins `path_provider_android: 2.2.23` (the last Pigeon release, as
+  a `dependency_overrides` entry) runs.
 
 ## React Native, from the same work
 

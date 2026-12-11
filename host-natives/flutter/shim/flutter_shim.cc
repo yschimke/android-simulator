@@ -174,6 +174,8 @@ struct Shell {
   int surface_height = 0;
   FlutterWindowMetricsEvent metrics{};
   bool has_metrics = false;
+  // The display the view is on: the whole surface, system bars included.
+  FlutterEngineDisplay display{};
   int pad_left = 0, pad_top = 0, pad_right = 0, pad_bottom = 0;
   std::vector<uint8_t> frame;
   bool first_frame_sent = false;
@@ -369,9 +371,16 @@ void WhenRunning(Shell* shell, std::function<void()> work) {
 void SendMetrics(Shell* shell) {
   if (!shell->has_metrics) return;
   FlutterWindowMetricsEvent metrics;
+  FlutterEngineDisplay display;
   {
     std::lock_guard<std::mutex> guard(shell->lock);
     metrics = shell->metrics;
+    display = shell->display;
+  }
+  // Before the view's metrics, which name it: without a display, PlatformDispatcher.displays is
+  // empty and FlutterView.display throws, where Android's engine always reports the screen.
+  if (g_engine.NotifyDisplayUpdate != nullptr) {
+    g_engine.NotifyDisplayUpdate(shell->engine, kFlutterEngineDisplaysUpdateTypeStartup, &display, 1);
   }
   g_engine.SendWindowMetricsEvent(shell->engine, &metrics);
 }
@@ -1001,6 +1010,16 @@ void JNICALL NativeSetViewportMetrics(JNIEnv*, jobject, jlong holder, jfloat dev
     metrics.physical_view_inset_bottom = beyond(inset_bottom, pad_bottom);
     metrics.physical_view_inset_left = beyond(inset_left, pad_left);
     metrics.view_id = 0;
+    metrics.display_id = 0;
+    FlutterEngineDisplay& display = shell->display;
+    display = {};
+    display.struct_size = sizeof(FlutterEngineDisplay);
+    display.display_id = 0;
+    display.single_display = true;
+    display.refresh_rate = 60.0;
+    display.width = static_cast<size_t>(width > 0 ? width : 1);
+    display.height = static_cast<size_t>(height > 0 ? height : 1);
+    display.device_pixel_ratio = device_pixel_ratio;
     shell->has_metrics = true;
   }
   WhenRunning(shell, [shell] { SendMetrics(shell); });

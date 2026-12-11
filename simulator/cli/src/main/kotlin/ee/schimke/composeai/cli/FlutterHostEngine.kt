@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli
 
+import ee.schimke.composeai.simulator.launch.FlutterEngines
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -26,33 +27,27 @@ object FlutterHostEngine {
   const val ENV = "ANDROID_SIMULATOR_FLUTTER"
 
   /** The distribution's shim, built by `:simulator-cli:stageFlutter`. */
-  const val SIDECAR = "lib-flutter"
+  const val SIDECAR = FlutterEngines.SHIM_SIDECAR
 
   /** The engine directory, which the shim reads. */
-  const val PROPERTY = "composeai.simulator.flutter.engine"
+  const val PROPERTY = FlutterEngines.PROPERTY
 
   /** Where Flutter's artifacts are, as the Flutter tool reads it (a mirror, for China). */
   const val STORAGE_ENV = "FLUTTER_STORAGE_BASE_URL"
 
   /** A debug build's Dart program, as a kernel the JIT runs; release builds carry `libapp.so`. */
-  const val KERNEL = "assets/flutter_assets/kernel_blob.bin"
+  const val KERNEL = FlutterEngines.KERNEL
   private const val STORAGE = "https://storage.googleapis.com"
 
-  const val LIBRARY = "libflutter.so"
-  private const val ENGINE = "libflutter_engine.so"
-  private const val ICU = "icudtl.dat"
+  const val LIBRARY = FlutterEngines.LIBRARY
+  private const val ENGINE = FlutterEngines.ENGINE
+  private const val ICU = FlutterEngines.ICU
 
   /** The shim and the engine directory a launch puts on its path and in [PROPERTY]. */
   data class Host(val shimDir: File, val engineDir: File)
 
   /** The APK's `libflutter.so` entry, x86_64's first: any ABI's names the same revision. */
-  internal fun engineEntry(zip: ZipFile): java.util.zip.ZipEntry? {
-    val all = zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith("/$LIBRARY") }
-    return all
-      .filter { it.name.startsWith("lib/") }
-      .sortedBy { !it.name.contains("x86_64") }
-      .firstOrNull()
-  }
+  internal fun engineEntry(zip: ZipFile): java.util.zip.ZipEntry? = FlutterEngines.engineEntry(zip)
 
   /** Whether [apk] is a Flutter app: it carries the Android engine. */
   fun isFlutter(apk: File): Boolean = runCatching {
@@ -65,22 +60,7 @@ object FlutterHostEngine {
    * 40-character lowercase hex string in it, in order. The engine embeds its own revision so; the
    * others (Dart's, Skia's) name nothing in Flutter's storage and are skipped there.
    */
-  fun revisions(library: ByteArray): List<String> {
-    val found = linkedSetOf<String>()
-    var run = 0
-    for (i in library.indices) {
-      val c = library[i].toInt().toChar()
-      if (c in '0'..'9' || c in 'a'..'f') {
-        run++
-        continue
-      }
-      if (run == 40 && library[i].toInt() == 0) {
-        found += String(library, i - 40, 40, Charsets.US_ASCII)
-      }
-      run = 0
-    }
-    return found.toList()
-  }
+  fun revisions(library: ByteArray): List<String> = FlutterEngines.revisions(library)
 
   /**
    * ICU's data from an Android `libflutter.so` (ELF64, little-endian): the bytes its dynamic
@@ -194,49 +174,79 @@ object FlutterHostEngine {
       log("flutter: this distribution has no host Flutter shim ($SIDECAR/$LIBRARY)")
       return null
     }
-    val storage = env(STORAGE_ENV)?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: STORAGE
+    val storage = storage(env)
     val candidates = revisions(library)
-    for (revision in candidates) {
-      val dir = File(cacheRoot, "flutter/$revision")
-      if (File(dir, ".complete").isFile) return Host(shimDir, dir)
-    }
+    // A directory filled ahead of time (`host-natives --dir`), then the cache.
+    val provisioned = HostNativesProvision.provisionedDir(env)
+    listOfNotNull(provisioned, cacheRoot)
+      .firstNotNullOfOrNull { FlutterEngines.completed(it, candidates) }
+      ?.let {
+        return Host(shimDir, it)
+      }
     if (noNetwork) {
       log("flutter: offline, and no host Flutter engine is cached for this APK's engine revision")
       return null
     }
+    val dir =
+      provision(candidates, cacheRoot, fetcher, storage, log) { icuData(library) } ?: return null
+    return Host(shimDir, dir)
+  }
+
+  /** [STORAGE_ENV], else Flutter's own storage. */
+  fun storage(env: (String) -> String? = System::getenv): String =
+    env(STORAGE_ENV)?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: STORAGE
+
+  /**
+   * Downloads the Linux embedder engine for the first of [candidates] Flutter publishes one for
+   * into `<root>/flutter/<revision>/` ([FlutterEngines]), unless it is there already, and returns
+   * that directory; null, logged, when none is published or the download fails. ICU's data comes
+   * from [icu] (an APK's own `libflutter.so`) when it gives some, else from the same revision's
+   * `linux-x64/artifacts.zip`.
+   */
+  fun provision(
+    candidates: List<String>,
+    root: File,
+    fetcher: HostNativesProvision.Fetcher,
+    storage: String = STORAGE,
+    log: (String) -> Unit = { System.err.println(it) },
+    icu: () -> ByteArray? = { null },
+  ): File? {
+    FlutterEngines.completed(root, candidates)?.let {
+      return it
+    }
+    val parent = File(root, FlutterEngines.DIRECTORY)
     for (revision in candidates) {
-      val dir = File(cacheRoot, "flutter/$revision")
-      val work = File(cacheRoot, "flutter/.tmp-${UUID.randomUUID()}")
+      val dir = File(parent, revision)
+      val work = File(parent, ".tmp-${UUID.randomUUID()}")
       work.mkdirs()
       try {
+        val base = "$storage/flutter_infra_release/flutter/$revision/linux-x64"
         val zip = File(work, "embedder.zip")
         try {
-          fetcher.fetchTo(
-            "$storage/flutter_infra_release/flutter/$revision/linux-x64/linux-x64-embedder.zip",
-            zip,
-          )
+          fetcher.fetchTo("$base/linux-x64-embedder.zip", zip)
         } catch (e: Exception) {
           continue
         }
-        ZipFile(zip).use { archive ->
-          val engine = archive.getEntry(ENGINE) ?: error("$ENGINE missing from the embedder zip")
-          archive.getInputStream(engine).use { input ->
-            Files.copy(input, File(work, ENGINE).toPath(), StandardCopyOption.REPLACE_EXISTING)
-          }
-        }
+        unzipEntry(zip, ENGINE, File(work, ENGINE))
         zip.delete()
-        val icu = icuData(library) ?: error("the APK's $LIBRARY has no ICU data")
-        File(work, ICU).writeBytes(icu)
-        File(work, ".complete").writeText(revision)
-        dir.parentFile.mkdirs()
+        val data = icu()
+        if (data != null) {
+          File(work, ICU).writeBytes(data)
+        } else {
+          val artifacts = File(work, "artifacts.zip")
+          fetcher.fetchTo("$base/artifacts.zip", artifacts)
+          unzipEntry(artifacts, ICU, File(work, ICU))
+          artifacts.delete()
+        }
+        File(work, FlutterEngines.COMPLETE).writeText(revision)
         try {
           Files.move(work.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE)
         } catch (e: java.nio.file.FileSystemException) {
           // Another launch provisioned it first.
-          if (!File(dir, ".complete").isFile) throw e
+          if (!File(dir, FlutterEngines.COMPLETE).isFile) throw e
         }
         log("flutter: host engine $revision provisioned")
-        return Host(shimDir, dir)
+        return dir
       } catch (e: Exception) {
         log("flutter: host engine $revision: ${e.message}")
         return null
@@ -249,6 +259,24 @@ object FlutterHostEngine {
         "(${candidates.joinToString().ifEmpty { "none found" }})",
     )
     return null
+  }
+
+  /** [apk]'s engine revisions when it is a Flutter app, else empty. */
+  fun revisionsOf(apk: File): List<String> = runCatching {
+    ZipFile(apk).use { zip ->
+      engineEntry(zip)?.let { e -> zip.getInputStream(e).use { revisions(it.readBytes()) } }
+    }
+  }
+    .getOrNull()
+    .orEmpty()
+
+  private fun unzipEntry(zip: File, name: String, dest: File) {
+    ZipFile(zip).use { archive ->
+      val entry = archive.getEntry(name) ?: error("$name missing from ${zip.name}")
+      archive.getInputStream(entry).use { input ->
+        Files.copy(input, dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+      }
+    }
   }
 
   private const val SHT_DYNSYM = 11
