@@ -5,7 +5,10 @@
 transcript ([`fixtures/wire/wear-datalayer.jsonl`](../../fixtures/wire/wear-datalayer.jsonl)) and a
 check ([`fixtures/test_wire.py`](../../fixtures/test_wire.py)) that the frame types and scopes it
 lists are exactly the ones `DataLayer`, `ChannelPipes`, `DataLayerAgent`, `NetworkBeacon` and the hub
-send and read. The rest is still proposal. This doc inventories every way one
+send and read. `sim-sysui/1`, the device's notifications between each app and the world, is drafted
+the same way ([`docs/schema/sim-sysui.schema.json`](../schema/sim-sysui.schema.json); design in
+[SIMULATOR_SYSUI_WORLD.md](SIMULATOR_SYSUI_WORLD.md)), ahead of any code that speaks it. The rest is
+still proposal. This doc inventories every way one
 simulator JVM talks to another — apps on one device, and devices across the Wearable Data Layer —
 says which parts already work as language-neutral contracts and which only work because both ends
 are Robolectric on a JVM, and proposes how to make them stable, versioned and checked, so that a

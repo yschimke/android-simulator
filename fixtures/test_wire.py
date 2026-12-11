@@ -133,5 +133,120 @@ class WearDataLayerTest(unittest.TestCase):
                 self.assertFalse(validator.is_valid(frame), why)
 
 
+CORE = ("core", "src", "main", "java", "ee", "schimke", "composeai", "simulator")
+
+
+class SimSysuiTest(unittest.TestCase):
+    """sim-sysui/1: the device's notifications, between each app and the world (SIMULATOR_SYSUI_WORLD.md)."""
+
+    def setUp(self):
+        self.schema = load("sim-sysui.schema.json")
+        self.ops = self.schema["$defs"]["ops"]
+        self.entries = transcript("sim-sysui.jsonl")
+
+    def test_each_op_is_listed_and_bound_to_its_direction(self):
+        listed = self.schema["$defs"]["request"]["properties"]["op"]["enum"]
+        self.assertEqual(set(listed), set(self.ops))
+        bound = {}
+        for rule in self.schema["$defs"]["request"]["allOf"]:
+            op = rule["if"]["properties"]["op"]["const"]
+            then = rule["then"]["properties"]
+            self.assertEqual(then["body"]["$ref"], "#/$defs/ops/%s/request" % op)
+            bound[op] = "to" if "to" in then else "from"
+            self.assertEqual(then[bound[op]], {"const": "android"}, op)
+        self.assertEqual(set(bound), set(self.ops))
+        for name, op in self.ops.items():
+            self.assertIn("description", op, name)
+            if bound[name] == "to":  # notificationList: any process may ask for the device's list
+                self.assertIn(op["x-from"], ("app", "any"), name)
+                self.assertEqual(op["x-to"], "world", name)
+            else:
+                self.assertEqual((op["x-from"], op["x-to"]), ("world", "app"), name)
+
+    def test_the_transcript_asks_and_answers_every_op(self):
+        asked = {e["op"] for e in self.entries if e["frame"]["type"] == "request"}
+        answered = {e["op"] for e in self.entries if e["frame"]["type"] == "reply"}
+        self.assertEqual(asked, set(self.ops))
+        self.assertEqual(answered, set(self.ops))
+        open_ids = {}
+        for e in self.entries:
+            frame = e["frame"]
+            if frame["type"] == "request":
+                self.assertEqual(frame["op"], e["op"])
+                open_ids[frame["id"]] = (frame["from"], frame["to"], e["op"])
+            else:
+                asker, asked_of, op = open_ids.pop(frame["id"])
+                self.assertEqual((frame["to"], frame["from"], op), (asker, asked_of, e["op"]), e["note"])
+        self.assertEqual(open_ids, {})
+
+    @unittest.skipIf(jsonschema is None, "needs jsonschema")
+    def test_it_is_a_json_schema_and_the_transcript_validates(self):
+        jsonschema.Draft202012Validator.check_schema(self.schema)
+        validator = jsonschema.Draft202012Validator(self.schema)
+        for entry in self.entries:
+            with self.subTest(entry["note"]):
+                validator.validate(entry["frame"])
+                if entry["frame"]["type"] == "reply":
+                    self.reply_validator(entry["op"]).validate(entry["frame"]["body"])
+
+    def reply_validator(self, op):
+        return jsonschema.Draft202012Validator(
+            {"$ref": "#/$defs/ops/%s/reply" % op, "$defs": self.schema["$defs"]})
+
+    @unittest.skipIf(jsonschema is None, "needs jsonschema")
+    def test_it_refuses_malformed_frames(self):
+        validator = jsonschema.Draft202012Validator(self.schema)
+        post = next(e["frame"] for e in self.entries if e["op"] == "notificationPost")
+        reply = next(e["frame"] for e in self.entries if e["op"] == "notificationReply")
+
+        def changed(frame, **body):
+            frame = json.loads(json.dumps(frame))
+            for k, v in body.items():
+                if v is None:
+                    frame["body"].pop(k, None)
+                else:
+                    frame["body"][k] = v
+            return frame
+
+        hidden = changed(post, shown=False)
+        drawn = changed(post)
+        drawn["body"]["views"]["collapsed"]["dropped"] = 3
+        backwards = json.loads(json.dumps(post))
+        backwards["from"], backwards["to"] = "android", post["from"]
+        numbered_0 = json.loads(json.dumps(post))
+        numbered_0["id"] = 0
+        bad = {
+            "a post from the world": backwards,
+            "a request numbered 0": numbered_0,
+            "a hidden notification without its reason": hidden,
+            "views that dropped ops": drawn,
+            "a post without its views": changed(post, views=None),
+            "a reply with both text and a choice": changed(reply, choice="Yes"),
+            "a reply with neither": changed(reply, text=None),
+            "an unknown op": dict(post, op="notificationExplode"),
+        }
+        for why, frame in bad.items():
+            with self.subTest(why):
+                self.assertFalse(validator.is_valid(frame), why)
+        with self.subTest("a dismiss reply that is both an answer and an error"):
+            self.assertFalse(self.reply_validator("notificationDismiss").is_valid(
+                {"dismissed": True, "busError": "x"}))
+
+    def test_a_post_carries_what_the_notification_command_describes(self):
+        code = source(*CORE, "NotificationStream.java")
+        item = code[code.index("JSONObject describe(Item item"):]
+        item = item[: item.index("\n  }\n")]
+        described = set(re.findall(r'json\.put\("(\w+)"', item)) - {"state"}
+        self.assertGreater(len(described), 15)
+        post = self.ops["notificationPost"]["request"]["properties"]
+        self.assertEqual(described - set(post), set())
+        action = code[code.index("JSONObject describe(Notification.Action"):]
+        action = action[: action.index("\n  }\n")]
+        remote = self.schema["$defs"]["remoteInput"]["properties"]
+        self.assertEqual(set(re.findall(r'\.put\("(\w+)"', action)) - {"title", "remoteInputs"},
+                         set(remote))
+        self.assertLessEqual({"title", "remoteInputs"}, set(self.schema["$defs"]["action"]["properties"]))
+
+
 if __name__ == "__main__":
     unittest.main()

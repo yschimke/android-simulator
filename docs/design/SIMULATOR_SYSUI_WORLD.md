@@ -84,14 +84,19 @@ The watch already works this way for faces: the app's face draws a frame and the
 Device-bus ops to and from the world (address `android`), in the envelope of `sim-device-bus/1`, with
 values in `android-values/1` where they carry Android objects. First the notification ops:
 
+The schema is [`docs/schema/sim-sysui.schema.json`](../schema/sim-sysui.schema.json), with a sample
+transcript of every op in [`fixtures/wire/sim-sysui.jsonl`](../../fixtures/wire/sim-sysui.jsonl).
+`fixtures/test_wire.py` checks both. It also checks that a post carries every field the `notification`
+command describes (`NotificationStream.describe`), so the two cannot drift apart.
+
 | Op | From → to | Body |
 |---|---|---|
-| `notificationPost` | app → world | `key` (`<user>|<package>|<id>|<tag>|<uid>`, as `StatusBarNotification.getKey()`), `package`, `channel` (id, importance, blocked), `shown` + `reason` (the app's simulator decides: channel blocked, `POST_NOTIFICATIONS` denied), `when`, `flags` (ongoing, auto-cancel, only-alert-once, group summary), `group`, `sortKey`, `category`, `visibility`, `smallIcon` (an image id), template fields for the status bar and accessibility (`title`, `text`), `actions` (title, token, remote inputs: key, label, choices), `contentIntent` / `deleteIntent` / `fullScreenIntent` tokens, `media` (for the shade's player), and `views`: `collapsed`, `expanded`, `headsUp`, each a `displaylist/1` frame at the width the world asks for (`widthPx`, `density`) |
-| `notificationRemove` | app → world | `key`, `reason` (app cancel, timeout) |
-| `notificationViews` | world → app | `key`, `widthPx`, `density`, `night`: draw again at this size (a rotation, a fold, the shade's width) |
-| `notificationReply` | world → app | `key`, `action`, `text` / `choice`: the app fills the `RemoteInput` and sends the action (`NotificationStream.reply` today) |
-| `notificationDismiss` | world → app | `key`: the app's `deleteIntent`, auto-group bookkeeping |
-| `notificationList` | anyone → world | the device's list, in shade order |
+| `notificationPost` | app → world | `package` and `key`; the key is the app-local one the `notification` command already uses (`NotificationStream.keyOf`: `<id>` or `<tag>:<id>`), and the pair names the notification on the device. Then the `notification` command's description of it, with richer types where the world needs them: `channel` is `{id, importance, name}` and not just an id (importance 0 is a blocked channel), and `contentIntent` / `deleteIntent` / each action's `intent` are `PendingIntent` references and not booleans. `shown` + `hiddenBecause` (decided by the app's simulator: channel blocked, `POST_NOTIFICATIONS` denied). Also `postTime`, `when`, `onlyAlertOnce`, `autoCancel`, `sortKey`, `visibility`, the `smallIcon` / `largeIcon` images, `fullScreenIntent`, `media` (for the shade's player), and `views`: `collapsed`, `expanded`, `headsUp`, each a self-contained `displaylist/1` frame at the width the world asked for (`widthPx`, `density`, `night`) |
+| `notificationRemove` | app → world | `package`, `key`, `reason` (`cancel`, `timeout`, `snooze`) |
+| `notificationViews` | world → app | `key`, `widthPx`, `density`, `night`: draw again at this size (a rotation, a fold, the shade's width); the reply carries `views` |
+| `notificationReply` | world → app | `key`, `action` (an index), exactly one of `text` / `choice`: the app fills the `RemoteInput` and sends the action (`NotificationStream.reply` today); the reply carries `sent` |
+| `notificationDismiss` | world → app | `key`: the app cancels it and sends its `deleteIntent`; an ongoing one is refused with a bus error |
+| `notificationList` | anyone → world | the device's list, in shade order, as summaries; `views: true` adds the views |
 
 **`PendingIntent`s have to outlive the process that made them.** Today's tokens
 (`PendingIntentTokens`) cannot: the creating JVM keeps the `PendingIntent` in a static map, and each
@@ -196,7 +201,7 @@ device.
 
 | Step | What | Size |
 |---|---|---|
-| 1 | `sim-sysui/1` notification ops as a schema (`docs/schema/`), with a transcript, as `wear-datalayer/1` | 1 day |
+| 1 | `sim-sysui/1` notification ops as a schema (`docs/schema/`), with a transcript, as `wear-datalayer/1`. **Done:** [`sim-sysui.schema.json`](../schema/sim-sysui.schema.json) | 1 day |
 | 2 | World `notifications` service; `NotificationStream` reports to it; `--world` only. Notifications of a process that leaves are dropped, as today | 2–3 days |
 | 3 | Shade, heads-up and bar icons of the app on screen draw the device list; other apps' views as `displaylist/1`; interactions routed to owners. Evidence: a two-app shade before and after; existing sysui shots unchanged | 3–4 days |
 | 3b | `android-values/1` intents, then durable `PendingIntent` records in the world (`pendingIntentRecord` / `Send` / `Run`), replacing `LIFE` tokens for notifications first; notifications then survive their app's process | 3–4 days |

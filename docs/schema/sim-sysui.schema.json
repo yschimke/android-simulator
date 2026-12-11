@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-sysui.schema.json",
+  "title": "sim-sysui/1",
+  "description": "The system UI's device-bus ops between a device's apps and its world (docs/design/SIMULATOR_SYSUI_WORLD.md): notifications first. Frames are the device bus's (DeviceBus: a big-endian int32 length, then one UTF-8 JSON object, relayed by the hub). A request names its `op`; its reply echoes the request's `id` and carries the op's reply body, or `{\"busError\": …}`. The world's address is `android`. $defs/ops/<op> gives each op's direction (x-from → x-to), its request body and its reply body. Unknown keys are ignored, so a later minor version may add them. Status: proposed; nothing sends these yet.",
+  "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/reply" }],
+  "$defs": {
+    "address": {
+      "description": "A node on the device bus: `android` (the world), an app's package, or one of its processes (`<package>:<process>`).",
+      "type": "string",
+      "minLength": 1
+    },
+    "request": {
+      "type": "object",
+      "required": ["type", "from", "to", "id", "op", "body"],
+      "properties": {
+        "type": { "const": "request" },
+        "from": { "$ref": "#/$defs/address" },
+        "to": { "$ref": "#/$defs/address" },
+        "pid": { "type": "integer" },
+        "pkg": { "type": "string" },
+        "id": { "description": "Chosen by the sender, unique among its open requests.", "type": "integer", "minimum": 1 },
+        "op": { "enum": ["notificationPost", "notificationRemove", "notificationViews", "notificationReply", "notificationDismiss", "notificationList"] },
+        "body": { "type": "object" }
+      },
+      "allOf": [
+        { "if": { "properties": { "op": { "const": "notificationPost" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationPost/request" } } } },
+        { "if": { "properties": { "op": { "const": "notificationRemove" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationRemove/request" } } } },
+        { "if": { "properties": { "op": { "const": "notificationViews" } } }, "then": { "properties": { "from": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationViews/request" } } } },
+        { "if": { "properties": { "op": { "const": "notificationReply" } } }, "then": { "properties": { "from": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationReply/request" } } } },
+        { "if": { "properties": { "op": { "const": "notificationDismiss" } } }, "then": { "properties": { "from": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationDismiss/request" } } } },
+        { "if": { "properties": { "op": { "const": "notificationList" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationList/request" } } } }
+      ]
+    },
+    "reply": {
+      "description": "The answer to a request: the same `id`, `to` the requester. Its body is the op's reply, or a bus error.",
+      "type": "object",
+      "required": ["type", "from", "to", "id", "body"],
+      "properties": {
+        "type": { "const": "reply" },
+        "from": { "$ref": "#/$defs/address" },
+        "to": { "$ref": "#/$defs/address" },
+        "id": { "type": "integer", "minimum": 1 },
+        "body": { "type": "object" }
+      }
+    },
+    "busError": {
+      "type": "object",
+      "required": ["busError"],
+      "properties": { "busError": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "key": {
+      "description": "A notification's key within its app, as the `notification` command names it (NotificationStream.keyOf): its id, or `<tag>:<id>`. With its `package` it names the notification on the device.",
+      "type": "string",
+      "minLength": 1
+    },
+    "package": { "type": "string", "minLength": 1 },
+    "pendingIntent": {
+      "description": "A PendingIntent the world holds for the notification. Today a PendingIntentTokens token, which names the creating JVM's life and dies with it; with durable records (the design's step 3b) a record id the world owns. null for none.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["owner", "life", "id"],
+          "properties": {
+            "owner": { "$ref": "#/$defs/address" },
+            "life": { "description": "The creator JVM's DeviceBus.LIFE.", "type": "string", "pattern": "^[0-9a-f]+$" },
+            "id": { "type": "integer", "minimum": 1 },
+            "mutable": { "type": "boolean", "default": false }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["record"],
+          "properties": {
+            "record": { "type": "integer", "minimum": 1 },
+            "mutable": { "type": "boolean", "default": false }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "image": {
+      "description": "A bitmap: its size and PNG bytes, base64, as displaylist/1's images are.",
+      "type": "object",
+      "required": ["width", "height", "png"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "png": { "type": "string", "contentEncoding": "base64" }
+      }
+    },
+    "displayList": {
+      "description": "A view drawn by its owning app as one self-contained displaylist/1 frame (DisplayLists): every image it uses is in its own `images`, and it has no `dropped`, since the world keeps only the latest.",
+      "type": "object",
+      "required": ["format", "width", "height", "ops"],
+      "properties": {
+        "format": { "const": "displaylist/1" },
+        "width": { "type": "integer", "minimum": 0 },
+        "height": { "type": "integer", "minimum": 0 },
+        "images": { "type": "object", "additionalProperties": { "$ref": "#/$defs/image" } },
+        "ops": { "type": "array", "items": { "type": "array", "minItems": 1, "prefixItems": [{ "type": "string" }] } },
+        "draws": { "type": "integer" },
+        "rasters": { "type": "integer" }
+      },
+      "not": { "required": ["dropped"] }
+    },
+    "views": {
+      "description": "A notification's views as SystemUI shows them, each drawn at `widthPx` and `density`: `collapsed` (createContentView), `expanded` (createBigContentView, absent when it has none) and `headsUp` (createHeadsUpContentView, absent when it does not interrupt).",
+      "type": "object",
+      "required": ["widthPx", "density", "collapsed"],
+      "properties": {
+        "widthPx": { "type": "integer", "minimum": 1 },
+        "density": { "type": "number", "exclusiveMinimum": 0 },
+        "night": { "type": "boolean", "default": false },
+        "collapsed": { "$ref": "#/$defs/displayList" },
+        "expanded": { "$ref": "#/$defs/displayList" },
+        "headsUp": { "$ref": "#/$defs/displayList" }
+      }
+    },
+    "remoteInput": {
+      "type": "object",
+      "required": ["key"],
+      "properties": {
+        "key": { "description": "RemoteInput.getResultKey().", "type": "string" },
+        "label": { "type": ["string", "null"] },
+        "choices": { "type": "array", "items": { "type": "string" } },
+        "freeForm": { "type": "boolean", "default": true }
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": ["title"],
+      "properties": {
+        "title": { "type": ["string", "null"] },
+        "remoteInputs": { "type": "array", "items": { "$ref": "#/$defs/remoteInput" } },
+        "intent": { "$ref": "#/$defs/pendingIntent" }
+      }
+    },
+    "summary": {
+      "description": "What the device's list says of one notification: notificationPost's fields without its views.",
+      "type": "object",
+      "required": ["package", "key"],
+      "properties": {
+        "package": { "$ref": "#/$defs/package" },
+        "key": { "$ref": "#/$defs/key" },
+        "title": { "type": ["string", "null"] },
+        "text": { "type": ["string", "null"] },
+        "shown": { "type": "boolean" },
+        "headsUp": { "type": "boolean" },
+        "postTime": { "type": "integer" }
+      }
+    },
+    "ops": {
+      "notificationPost": {
+        "description": "An app posted or updated a notification (NotificationStream's cycle, where it emits `posted` / `updated` events today). The app decides whether a device would show it: a blocked channel or a denied POST_NOTIFICATIONS still posts, with `shown` false and `hiddenBecause`, as the `notification` event does. Posting the same key again replaces it.",
+        "x-from": "app",
+        "x-to": "world",
+        "request": {
+          "type": "object",
+          "required": ["package", "key", "id", "channel", "shown", "postTime", "actions", "contentIntent", "deleteIntent", "headsUp", "views"],
+          "properties": {
+            "package": { "$ref": "#/$defs/package" },
+            "key": { "$ref": "#/$defs/key" },
+            "id": { "type": "integer" },
+            "tag": { "type": ["string", "null"] },
+            "channel": {
+              "description": "The channel's id, with what the system UI ranks and interrupts by (the `notification` command gives the id alone). Importance 0 (IMPORTANCE_NONE) is a blocked channel.",
+              "type": "object",
+              "required": ["id"],
+              "properties": {
+                "id": { "type": ["string", "null"] },
+                "importance": { "description": "NotificationManager.IMPORTANCE_*.", "type": "integer", "minimum": -1000, "maximum": 5 },
+                "name": { "type": ["string", "null"] }
+              }
+            },
+            "category": { "type": ["string", "null"] },
+            "group": { "type": ["string", "null"] },
+            "groupSummary": { "type": "boolean", "default": false },
+            "sortKey": { "type": ["string", "null"] },
+            "ongoing": { "type": "boolean", "default": false },
+            "onlyAlertOnce": { "type": "boolean", "default": false },
+            "autoCancel": { "type": "boolean", "default": false },
+            "visibility": { "enum": ["public", "private", "secret"], "default": "private" },
+            "postTime": { "description": "StatusBarNotification.getPostTime(): the wall clock, ms.", "type": "integer" },
+            "when": { "type": "integer" },
+            "title": { "type": ["string", "null"] },
+            "text": { "type": ["string", "null"] },
+            "bigText": { "type": ["string", "null"] },
+            "subText": { "type": ["string", "null"] },
+            "messages": {
+              "description": "MessagingStyle's messages, oldest first.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": { "sender": { "type": ["string", "null"] }, "text": { "type": ["string", "null"] } }
+              }
+            },
+            "picture": { "description": "Whether it has a BigPictureStyle picture.", "type": "boolean", "default": false },
+            "smallIcon": { "$ref": "#/$defs/image" },
+            "largeIcon": { "$ref": "#/$defs/image" },
+            "actions": { "type": "array", "items": { "$ref": "#/$defs/action" } },
+            "wearableActions": { "description": "Whether its WearableExtender has actions of its own.", "type": "boolean", "default": false },
+            "contentIntent": { "$ref": "#/$defs/pendingIntent" },
+            "deleteIntent": { "$ref": "#/$defs/pendingIntent" },
+            "fullScreenIntent": { "$ref": "#/$defs/pendingIntent" },
+            "headsUp": { "description": "Whether it interrupts: its channel's importance is HIGH or more (or, before channels, its priority).", "type": "boolean" },
+            "timeoutAfterMs": { "type": "integer", "minimum": 1 },
+            "shown": { "type": "boolean" },
+            "hiddenBecause": { "description": "Why a device would not show it, when `shown` is false.", "type": "string" },
+            "ongoingActivity": { "description": "OngoingActivities.describe: a Wear OngoingActivity's status, icon and touch intent.", "type": "object" },
+            "media": {
+              "description": "A MediaStyle notification: which actions the compact player shows.",
+              "type": "object",
+              "properties": { "compactActions": { "type": "array", "items": { "type": "integer", "minimum": 0 } } }
+            },
+            "views": { "$ref": "#/$defs/views" }
+          },
+          "allOf": [
+            { "if": { "properties": { "shown": { "const": false } } }, "then": { "required": ["hiddenBecause"] } }
+          ]
+        },
+        "reply": { "type": "object", "maxProperties": 0 }
+      },
+      "notificationRemove": {
+        "description": "An app's notification is gone: cancelled by the app, timed out (setTimeoutAfter), or snoozed. A process that leaves the bus removes all of its own (until PendingIntents are durable records).",
+        "x-from": "app",
+        "x-to": "world",
+        "request": {
+          "type": "object",
+          "required": ["package", "key", "reason"],
+          "properties": {
+            "package": { "$ref": "#/$defs/package" },
+            "key": { "$ref": "#/$defs/key" },
+            "reason": { "enum": ["cancel", "timeout", "snooze"] }
+          }
+        },
+        "reply": { "type": "object", "maxProperties": 0 }
+      },
+      "notificationViews": {
+        "description": "The world wants a notification's views again at another size or mode: the shade's width changed (rotation, a fold, another display), or night mode did. The owner inflates and draws them as it did for notificationPost.",
+        "x-from": "world",
+        "x-to": "app",
+        "request": {
+          "type": "object",
+          "required": ["key", "widthPx", "density"],
+          "properties": {
+            "key": { "$ref": "#/$defs/key" },
+            "widthPx": { "type": "integer", "minimum": 1 },
+            "density": { "type": "number", "exclusiveMinimum": 0 },
+            "night": { "type": "boolean", "default": false }
+          }
+        },
+        "reply": {
+          "oneOf": [
+            { "type": "object", "required": ["views"], "properties": { "views": { "$ref": "#/$defs/views" } }, "additionalProperties": false },
+            { "$ref": "#/$defs/busError" }
+          ]
+        }
+      },
+      "notificationReply": {
+        "description": "A person replied inline to an action's RemoteInput, in the shade of whichever app is on screen. The owner fills the RemoteInput results and sends the action's PendingIntent, as the `notification` command's `reply` op does (NotificationStream.reply). One of `text` or `choice`.",
+        "x-from": "world",
+        "x-to": "app",
+        "request": {
+          "type": "object",
+          "required": ["key", "action"],
+          "properties": {
+            "key": { "$ref": "#/$defs/key" },
+            "action": { "description": "The action's index in notificationPost's `actions`.", "type": "integer", "minimum": 0 },
+            "text": { "type": "string" },
+            "choice": { "type": "string" }
+          },
+          "oneOf": [{ "required": ["text"] }, { "required": ["choice"] }]
+        },
+        "reply": {
+          "oneOf": [
+            { "type": "object", "required": ["sent"], "properties": { "sent": { "type": "boolean" } }, "additionalProperties": false },
+            { "$ref": "#/$defs/busError" }
+          ]
+        }
+      },
+      "notificationDismiss": {
+        "description": "A person dismissed it (a swipe, Clear all). The owner cancels it and sends its deleteIntent, as the `notification` command's `dismiss` op does; the notificationRemove that follows names reason `cancel`. An ongoing notification is refused.",
+        "x-from": "world",
+        "x-to": "app",
+        "request": {
+          "type": "object",
+          "required": ["key"],
+          "properties": { "key": { "$ref": "#/$defs/key" } }
+        },
+        "reply": {
+          "oneOf": [
+            { "type": "object", "required": ["dismissed"], "properties": { "dismissed": { "type": "boolean" } }, "additionalProperties": false },
+            { "$ref": "#/$defs/busError" }
+          ]
+        }
+      },
+      "notificationList": {
+        "description": "The device's notifications in the shade's order: interrupting ones first, then newest first; a group's children, not its summary. `views` false (the default) leaves the views out.",
+        "x-from": "any",
+        "x-to": "world",
+        "request": {
+          "type": "object",
+          "properties": { "views": { "type": "boolean", "default": false } }
+        },
+        "reply": {
+          "type": "object",
+          "required": ["notifications"],
+          "properties": {
+            "notifications": { "type": "array", "items": { "$ref": "#/$defs/summary" } }
+          }
+        }
+      }
+    }
+  }
+}
