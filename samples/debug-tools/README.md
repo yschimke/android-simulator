@@ -24,6 +24,7 @@ $S cmd notifications           # Chucker's "Recording HTTP activity"
 $S cmd '{"cmd":"notification","key":"1138","op":"tap"}'   # opens Chucker's list
 $S cmd tap --text "POST /hello" && $S cmd tap --text REQUEST
 $S cmd http                    # the simulator's inspector saw the same exchanges
+$S cmd tap --text LEAK         # then tap LeakCanary's "retained objects" notification
 $S logs | grep -E 'OkHttp|StrictMode|LeakCanary'
 $S stop
 ```
@@ -36,7 +37,7 @@ $S stop
 | `HttpLoggingInterceptor` | Each request and response, headers and body, in logcat under `OkHttp`; `Authorization: ██`. |
 | Network inspector | Hooks OkHttp 5.5.1 beside both interceptors, which run first: `http` lists the same exchanges, with `Authorization` as `<redacted>`. |
 | StrictMode | Logs a real finding: `OkHttpClient`'s constructor builds an `SSLContext` on the main thread (`CustomViolation: newSSLContext`). |
-| LeakCanary | Installs and watches destroyed activities, fragments and view models, but never dumps the heap: `LeakCanary is currently disabled: test class org.junit.Test was found in classpath`. The simulator's JUnit is visible to the app, and Robolectric's `ShadowDebug` has no `dumpHprofData` to dump with, so no leak is reported. |
+| LeakCanary | Watches destroyed activities, fragments and view models. With fewer than 5 retained while the app is visible, its notification offers the dump (`2 retained objects, tap to dump heap`); tapping it dumps the heap (`Debug.dumpHprofData`), and about 15 s later the analysis in logcat and in its own screens reports `1 APPLICATION LEAKS` through `static LeakyActivity.leaked`. `.github/scripts/simulator_smoke.py --check leakcanary` runs this in CI ([docs](../../docs/SIMULATOR.md#heap-dumps-and-leakcanary)). |
 
 Python's `http.server` answers `POST` with 501; the first POST also fails once with `unexpected end
 of stream` on the reused HTTP/1.0 connection before OkHttp retries it. Both are the server's doing.

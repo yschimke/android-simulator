@@ -4,7 +4,7 @@ agent drives it. `--cli` is the standalone `android-simulator` binary (`:simulat
 or `compose-preview`, which runs it as `compose-preview android-simulator`.
 
     simulator_smoke.py --cli <android-simulator> --apk <apk> \\
-        --check surface-view|host-natives|rive|gl|native-gl|unity|launch \\
+        --check surface-view|host-natives|rive|gl|native-gl|unity|launch|leakcanary \\
         [--sdk 35] [--java <JDK 21 home>] [--out <dir>] [--expect <log text>]...
 
 Every run checks that the control channel's stdout carries only JSON (one object a line) and that
@@ -26,6 +26,10 @@ the app reaches `ready`. Then, per sample:
                  EGL, then a message to the main thread through its native ALooper, as
                  GameActivity sends them) and a screenshot shows its red triangle on green; a tap
                  turns the green blue.
+  leakcanary     samples/debug-tools leaks an activity, and LeakCanary finds it: it is enabled (no
+                 `org.junit.Test` visible to the app), its notification's dump heap action writes
+                 the heap with `Debug.dumpHprofData`, and its analysis reports the one application
+                 leak through `static LeakyActivity.leaked`.
   unity          samples/unity's Unity player (built by .github/workflows/unity-sample.yml) logs
                  `UnitySample: PASS 60 frames`, and a screenshot shows its red square on green; a
                  tap turns the green blue.
@@ -434,6 +438,38 @@ def check_launch(sim: Simulator, out: Path) -> str:
     )
 
 
+def check_leakcanary(sim: Simulator, out: Path) -> str:
+    wait_for_log(
+        sim,
+        "LeakCanary is running and ready to detect memory leaks",
+        "test class org.junit.Test was found in classpath",
+    )
+    sim.command("permissions", grant=["android.permission.POST_NOTIFICATIONS"])
+    sim.command("tap", text="LEAK")
+    # Below its threshold of 5 while the app is visible, LeakCanary asks before dumping: its
+    # notification's tap is the dump heap action.
+    deadline = time.monotonic() + DONE_TIMEOUT_S
+    retained = None
+    while retained is None:
+        if time.monotonic() > deadline:
+            raise SmokeFailure(f"no LeakCanary retained-objects notification within {DONE_TIMEOUT_S}s")
+        for n in sim.command("notifications").get("notifications", []):
+            if "retained object" in (n.get("title") or ""):
+                retained = n
+        time.sleep(1)
+    sim.command("notification", key=retained["key"], op="tap")
+    wait_for_log(sim, "HEAP ANALYSIS RESULT", "LeakCanary: Heap dump failed")
+    wait_for_log(sim, "METADATA", "HEAP ANALYSIS FAILED")
+    log = sim.log()
+    analysis = log[log.rindex("HEAP ANALYSIS RESULT") :]
+    for expected in ("1 APPLICATION LEAKS", "static LeakyActivity.leaked", "LeakyActivity instance"):
+        if expected not in analysis:
+            raise SmokeFailure(f"LeakCanary's analysis lacks {expected!r}:\n{analysis[:3000]}")
+    shot = out / "leakcanary.png"
+    sim.command("screenshot", path=str(shot))
+    return "LeakCanary found the leak:\n" + analysis[: analysis.index("0 LIBRARY LEAKS")] + f"screenshot: {shot}"
+
+
 CHECKS = {
     "surface-view": check_surface_view,
     "host-natives": check_host_natives,
@@ -442,6 +478,7 @@ CHECKS = {
     "native-gl": check_native_gl,
     "unity": check_unity,
     "launch": check_launch,
+    "leakcanary": check_leakcanary,
 }
 
 

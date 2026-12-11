@@ -247,6 +247,9 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
 
   @Override
   public Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+    if (testFramework(name) && !testFrameworkVisibleToApp() && askedByApk()) {
+      throw new ClassNotFoundException(name);
+    }
     Class<?> loaded = super.loadClass(name, resolve);
     if (recording && loaded.getClassLoader() == this) {
       synchronized (defined) {
@@ -254,6 +257,66 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       }
     }
     return loaded;
+  }
+
+  /**
+   * JUnit, which the simulator's class path carries (Robolectric's runtime, instrumentation runs)
+   * and a phone's does not. Apps and libraries take a findable {@code org.junit.Test} to mean "in a
+   * unit test": LeakCanary then never dumps the heap ("test class org.junit.Test was found in
+   * classpath"). So a lookup from the APK's own code finds none, unless the APK carries JUnit
+   * itself or this is an instrumentation run, whose test APK links against it. The simulator's own
+   * code still finds it.
+   */
+  static boolean testFramework(String name) {
+    return name.startsWith("org.junit.") || name.startsWith("junit.");
+  }
+
+  private volatile Boolean testFrameworkVisibleToApp;
+
+  private boolean testFrameworkVisibleToApp() {
+    Boolean visible = testFrameworkVisibleToApp;
+    if (visible == null) {
+      visible =
+          System.getProperty(InstrumentationRun.PROPERTY) != null
+              || apkHas("org/junit/Test.class")
+              || apkHas("junit/framework/TestCase.class");
+      testFrameworkVisibleToApp = visible;
+    }
+    return visible;
+  }
+
+  private static final StackWalker WALKER =
+      StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+  /** By name: the sandbox's copy of {@link AppClasses} is the one on the stack, not this loader's. */
+  private static final String APP_CLASSES = "ee.schimke.composeai.simulator.AppClasses";
+
+  /**
+   * Whether the code asking for a class is the APK's: the first frame that is not a class loader,
+   * the JDK's reflection ({@code Class.forName}) or {@link AppClasses} (which the APK's own {@code
+   * Class.forName} calls are rewritten to) is in a class this loader read from the APK. A symbolic
+   * reference the JVM resolves has the referring method on the stack the same way.
+   */
+  private boolean askedByApk() {
+    return WALKER.walk(
+        frames ->
+            frames
+                .map(StackWalker.StackFrame::getDeclaringClass)
+                .filter(type -> !ClassLoader.class.isAssignableFrom(type) && !jdkInternal(type))
+                .findFirst()
+                .map(
+                    type ->
+                        type.getClassLoader() == this
+                            && fromApk.contains(type.getName().replace('.', '/') + ".class"))
+                .orElse(false));
+  }
+
+  private static boolean jdkInternal(Class<?> type) {
+    String name = type.getName();
+    return name.startsWith("java.")
+        || name.startsWith("jdk.")
+        || name.startsWith("sun.")
+        || name.equals(APP_CLASSES);
   }
 
   /** Whether the APK has resource [name]. */

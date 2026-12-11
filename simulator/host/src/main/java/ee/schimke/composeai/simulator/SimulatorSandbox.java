@@ -200,6 +200,8 @@ public final class SimulatorSandbox {
                 SimulatorShadowJobScheduler.class,
                 // canUseFullScreenIntent from the app's settings (AppSettings).
                 SimulatorShadowNotificationManager.class,
+                // Debug.dumpHprofData writes the JVM's heap dump (LeakCanary's).
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowDebug.class,
                 // The volume list from the device's storage service (DeviceStorage).
                 SimulatorShadowStorageManager.class,
                 // No managed configuration reads as an empty bundle, not null.
