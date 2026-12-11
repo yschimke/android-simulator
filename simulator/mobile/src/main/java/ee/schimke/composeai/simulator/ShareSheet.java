@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -11,6 +12,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
@@ -21,6 +23,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.List;
 import java.util.Locale;
@@ -36,7 +39,8 @@ import java.util.Locale;
  * Copy copies, and Back or a tap on the dimmed app above dismisses the sheet; the {@code share}
  * command answers it the same way. Views carry {@code sim:id/share_*} ids for {@code find} and
  * {@code tap}: {@code share_sheet}, {@code share_preview}, {@code share_copy}, and {@code
- * share_target} for each app, its component as the description. Plain views only, as the rest of
+ * share_target} for each app, its component as the description, in {@code share_targets}, which
+ * scrolls when the apps outgrow the screen. Plain views only, as the rest of
  * the phone's system UI.
  */
 final class ShareSheet implements Handoffs.Sheet {
@@ -66,7 +70,46 @@ final class ShareSheet implements Handoffs.Sheet {
     if (FormFactor.current() != FormFactor.PHONE) return null;
     ShareSheet sheet = new ShareSheet(app, handoffs);
     handoffs.sheet(sheet);
+    app.registerActivityLifecycleCallbacks(sheet.new Foreground());
     return sheet;
+  }
+
+  /**
+   * The app's started activities. When the last one stops (HOME, the launcher, another app over
+   * it) the sheet is dismissed: it is a window of the system's, so nothing else would take it off
+   * the screen, and the chooser it stands for finishes when its task leaves the foreground.
+   */
+  private final class Foreground implements Application.ActivityLifecycleCallbacks {
+    private int started;
+
+    @Override
+    public void onActivityStarted(Activity activity) {
+      started++;
+    }
+
+    @Override
+    public void onActivityStopped(Activity activity) {
+      started = Math.max(0, started - 1);
+      // A rotation stops and recreates the activity; the chooser outlives that on a device.
+      if (started == 0 && share != null && !activity.isChangingConfigurations()) {
+        finish("dismissed", null);
+      }
+    }
+
+    @Override
+    public void onActivityCreated(Activity activity, Bundle savedInstanceState) {}
+
+    @Override
+    public void onActivityResumed(Activity activity) {}
+
+    @Override
+    public void onActivityPaused(Activity activity) {}
+
+    @Override
+    public void onActivitySaveInstanceState(Activity activity, Bundle outState) {}
+
+    @Override
+    public void onActivityDestroyed(Activity activity) {}
   }
 
   @Override
@@ -187,7 +230,23 @@ final class ShareSheet implements Handoffs.Sheet {
     copyParams.bottomMargin = dp(20);
     panel.addView(copy, copyParams);
 
-    panel.addView(grid(share.targets, onSurface, variant), PhoneSystemUi.wide());
+    // The apps scroll when there are more rows than fit: the grid gets at most this much of the
+    // screen, so the preview and Copy stay in view, as on a device in landscape.
+    int maxGrid = app.getResources().getDisplayMetrics().heightPixels * 2 / 5;
+    ScrollView apps =
+        new ScrollView(context) {
+          @Override
+          protected void onMeasure(int widthSpec, int heightSpec) {
+            super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(maxGrid, MeasureSpec.AT_MOST));
+          }
+        };
+    apps.setVerticalScrollBarEnabled(true);
+    PhoneSystemUi.simId(apps, "share_targets");
+    apps.addView(
+        grid(share.targets, onSurface, variant),
+        new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    panel.addView(apps, PhoneSystemUi.wide());
 
     FrameLayout.LayoutParams panelParams =
         new FrameLayout.LayoutParams(

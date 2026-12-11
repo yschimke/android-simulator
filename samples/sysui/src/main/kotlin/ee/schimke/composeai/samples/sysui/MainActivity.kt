@@ -50,7 +50,8 @@ class MainActivity : Activity() {
     shortcuts()
     ProgressWidget.publishPreview(this)
     if (intent.getBooleanExtra("heads_up", false)) headsUp()
-    if (intent.getBooleanExtra("share", false)) share()
+    // Once per start: a rotation recreates the activity while its share sheet stays up.
+    if (savedInstanceState == null && intent.getBooleanExtra("share", false)) share()
   }
 
   // Opened again (once POST_NOTIFICATIONS is granted, say), it posts them again.
