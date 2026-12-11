@@ -549,6 +549,43 @@ int main(int argc, char** argv) {
 }
 """
 
+# A fault signal sent (tgkill) while the thread runs the runtime's code (here the main program,
+# as the java launcher is) faulted nowhere: it goes to the app's handler, not the runtime's.
+SIGNAL_CHAIN_SENT = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+struct bionic_sigaction { int flags; void* handler; unsigned long mask; void* restorer; };
+static volatile int runtime_hits, app_hits;
+static void runtime(int s, siginfo_t* i, void* uc) { runtime_hits++; }
+static void app(int s, siginfo_t* i, void* uc) { app_hits++; }
+
+int main(int argc, char** argv) {
+  struct sigaction a;
+  memset(&a, 0, sizeof a);
+  a.sa_sigaction = runtime;
+  a.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &a, NULL);
+  void* libc = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+  int (*shim)(int, const struct bionic_sigaction*, struct bionic_sigaction*) = dlsym(libc, "sigaction");
+  struct bionic_sigaction mine = {4 /* SA_SIGINFO */, (void*)app, 0, 0};
+  shim(SIGSEGV, &mine, NULL);
+  long pid = getpid(), tid = syscall(SYS_gettid), ret;
+  /* The syscall instruction is in this program, so the signal interrupts it here. */
+  __asm__ volatile("syscall"
+                   : "=a"(ret)
+                   : "a"((long)SYS_tgkill), "D"(pid), "S"(tid), "d"((long)SIGSEGV)
+                   : "rcx", "r11", "memory");
+  printf("runtime=%d app=%d\n", runtime_hits, app_hits);
+  return 0;
+}
+"""
+
 # A signal handler that itself asks for a chained action (as sigaction may be called from one),
 # interrupting a thread that is asking too: it must not wait on a lock its own thread holds.
 SIGNAL_CHAIN_REENTRY = r"""
@@ -842,6 +879,17 @@ class BionicLibcTest(unittest.TestCase):
             self.fail("deadlocked: an atfork callback asking for a chained action")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("forks=100 failed=0", run.stdout)
+
+    def test_a_sent_fault_signal_reaches_the_app_wherever_it_lands(self) -> None:
+        src = self.out / "sent.c"
+        src.write_text(SIGNAL_CHAIN_SENT)
+        exe = self.out / "sent"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib" / "libc.so")], capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("runtime=0 app=1", run.stdout)
 
     def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:
         src = self.out / "reentry.c"

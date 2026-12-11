@@ -648,7 +648,12 @@ static void call_action(const struct sigaction* a, int s, siginfo_t* info, void*
 static void fault_trampoline(int s, siginfo_t* info, void* uc) {
   const void* pc = (const void*)((ucontext_t*)uc)->uc_mcontext.gregs[REG_RIP];
   struct sigaction* app = (struct sigaction*)app_action(s);
-  if (jvm_code(pc) || handler_is(app, SIG_DFL) || handler_is(app, SIG_IGN)) {
+  /*
+   * A signal something sent (kill, tgkill, sigqueue: si_code <= 0) faulted nowhere, wherever it
+   * interrupted the thread, so it is the app's, as ART's fault manager leaves it to the app too.
+   */
+  int sent = info && info->si_code <= 0;
+  if ((!sent && jvm_code(pc)) || handler_is(app, SIG_DFL) || handler_is(app, SIG_IGN)) {
     call_action(&jvm_action[s], s, info, uc);
     return;
   }
