@@ -78,6 +78,7 @@ struct AAudioStreamStruct {
   int64_t framesPlayed; /* frames the "device" has consumed */
   int64_t framesWritten; /* by write(), or by the callback */
   int64_t startNanos, startFrames; /* the clock frames are counted from since the last start */
+  int32_t xruns; /* times a blocking stream's device ran out of written frames */
 };
 
 static int64_t nowNanos(void) {
@@ -96,10 +97,22 @@ static int32_t frameBytes(const AAudioStream* s) {
   return s->config.channelCount * (s->config.format == AAUDIO_FORMAT_PCM_I16 ? 2 : 4);
 }
 
-/* Frames the device has played by `now`, since the stream last started. With the lock held. */
-static int64_t playedBy(const AAudioStream* s, int64_t now) {
+/*
+ * Frames the device has played by `now`, since the stream last started. With the lock held. The
+ * device cannot play what was never written: when it runs dry, that is an underrun, and its clock
+ * restarts from the last frame written, so the time it spent starved is not banked as room to write
+ * ahead into.
+ */
+static int64_t playedBy(AAudioStream* s, int64_t now) {
   if (s->state != AAUDIO_STREAM_STATE_STARTED) return s->framesPlayed;
-  return s->startFrames + (now - s->startNanos) * s->config.sampleRate / 1000000000LL;
+  int64_t played = s->startFrames + (now - s->startNanos) * s->config.sampleRate / 1000000000LL;
+  if (played > s->framesWritten) {
+    if (s->startFrames < s->framesWritten) s->xruns++; /* it had frames, and ran out */
+    s->startNanos = now;
+    s->startFrames = s->framesWritten;
+    played = s->framesWritten;
+  }
+  return played;
 }
 
 static void setState(AAudioStream* s, aaudio_stream_state_t state) {
@@ -197,7 +210,12 @@ EXPORT aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder* b, AA
   if (s->config.capacity < CAPACITY) s->config.capacity = CAPACITY;
   s->bufferSize = 2 * BURST;
   pthread_mutex_init(&s->lock, NULL);
-  pthread_cond_init(&s->changed, NULL);
+  /* Timed waits count on the monotonic clock, like the deadlines given to them. */
+  pthread_condattr_t attr;
+  pthread_condattr_init(&attr);
+  pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+  pthread_cond_init(&s->changed, &attr);
+  pthread_condattr_destroy(&attr);
   s->state = AAUDIO_STREAM_STATE_OPEN;
   *out = s;
   return AAUDIO_OK;
@@ -370,7 +388,13 @@ EXPORT int32_t AAudioStream_getBufferCapacityInFrames(AAudioStream* s) {
 EXPORT int32_t AAudioStream_getFramesPerDataCallback(AAudioStream* s) {
   return s && s->config.framesPerCallback > 0 ? s->config.framesPerCallback : 0;
 }
-EXPORT int32_t AAudioStream_getXRunCount(AAudioStream* s) { return 0 * !!s; }
+EXPORT int32_t AAudioStream_getXRunCount(AAudioStream* s) {
+  if (!s) return 0;
+  pthread_mutex_lock(&s->lock);
+  int32_t xruns = s->xruns;
+  pthread_mutex_unlock(&s->lock);
+  return xruns;
+}
 EXPORT int32_t AAudioStream_getSampleRate(AAudioStream* s) { return s ? s->config.sampleRate : 0; }
 EXPORT int32_t AAudioStream_getChannelCount(AAudioStream* s) { return s ? s->config.channelCount : 0; }
 EXPORT int32_t AAudioStream_getSamplesPerFrame(AAudioStream* s) { return s ? s->config.channelCount : 0; }
@@ -403,7 +427,6 @@ EXPORT int64_t AAudioStream_getFramesRead(AAudioStream* s) {
   if (!s) return 0;
   pthread_mutex_lock(&s->lock);
   int64_t played = s->config.data ? s->framesPlayed : playedBy(s, nowNanos());
-  if (played > s->framesWritten) played = s->framesWritten; /* an underrun plays nothing */
   pthread_mutex_unlock(&s->lock);
   return played;
 }

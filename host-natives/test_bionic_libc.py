@@ -683,6 +683,8 @@ int main(int argc, char** argv) {
   int32_t (*close)(S*) = dlsym(lib, "AAudioStream_close");
   int32_t (*write)(S*, const void*, int32_t, int64_t) = dlsym(lib, "AAudioStream_write");
   int32_t (*state)(S*) = dlsym(lib, "AAudioStream_getState");
+  int32_t (*xrunCount)(S*) = dlsym(lib, "AAudioStream_getXRunCount");
+  int32_t (*waitFor)(S*, int32_t, int32_t*, int64_t) = dlsym(lib, "AAudioStream_waitForStateChange");
 
   B* b;
   S* s;
@@ -709,11 +711,28 @@ int main(int argc, char** argv) {
   t0 = now();
   int32_t written = write(s, silence, 24000, 2000000000LL);
   double took = now() - t0;
-  close(s);
   int writeOk = written == 24000 && took > 0.4 && took < 0.7;
-  printf("callback=%s stopped=%s write=%s (%ld of %ld frames; write %.3f s)\n",
-         callbackOk ? "ok" : "off", stopped ? "yes" : "no", writeOk ? "ok" : "off", got, expected,
-         took);
+
+  /* Starved for a second, the device does not bank that time as room to write ahead into. */
+  usleep(1100 * 1000);
+  t0 = now();
+  written = write(s, silence, 24000, 2000000000LL);
+  double afterUnderrun = now() - t0;
+  int underrunOk = written == 24000 && afterUnderrun > 0.4 && afterUnderrun < 0.7;
+  int xruns = xrunCount(s) > 0;
+
+  /* A timed wait for a state the stream stays out of lasts its timeout. */
+  int32_t next;
+  t0 = now();
+  int32_t timedOut = waitFor(s, 4 /* STARTED */, &next, 200000000LL);
+  double waited = now() - t0;
+  int waitOk = timedOut == -885 /* AAUDIO_ERROR_TIMEOUT */ && waited > 0.15 && waited < 0.5;
+  close(s);
+  printf("callback=%s stopped=%s write=%s underrun=%s xrun=%s wait=%s "
+         "(%ld of %ld frames; write %.3f s; after underrun %.3f s; wait %.3f s)\n",
+         callbackOk ? "ok" : "off", stopped ? "yes" : "no", writeOk ? "ok" : "off",
+         underrunOk ? "ok" : "off", xruns ? "counted" : "missed", waitOk ? "ok" : "off", got,
+         expected, took, afterUnderrun, waited);
   return 0;
 }
 """
@@ -1060,7 +1079,9 @@ class BionicLibcTest(unittest.TestCase):
             timeout=60,
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("callback=ok stopped=yes write=ok", run.stdout)
+        self.assertIn(
+            "callback=ok stopped=yes write=ok underrun=ok xrun=counted wait=ok", run.stdout
+        )
 
     def test_a_handler_asking_for_a_chained_action_does_not_wait_on_its_own_thread(self) -> None:
         src = self.out / "reentry.c"
