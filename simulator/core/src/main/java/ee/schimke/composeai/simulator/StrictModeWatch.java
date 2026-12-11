@@ -190,11 +190,24 @@ public final class StrictModeWatch {
   static boolean simulatorsOwn(List<String> stack) {
     for (String frame : stack) {
       String at = frame.startsWith("java.base/") ? frame.substring("java.base/".length()) : frame;
-      if (at.startsWith("ee.schimke.composeai.") || at.startsWith("org.robolectric.")) return true;
+      if (at.startsWith("org.robolectric.")) return true;
+      for (String own : SIMULATOR_PACKAGES) if (at.startsWith(own)) return true;
       if (!platform(at)) return false;
     }
     return false;
   }
+
+  /**
+   * The simulator's runtime packages: not all of {@code ee.schimke.composeai.}, which apps (this
+   * repository's samples among them) use too.
+   */
+  private static final String[] SIMULATOR_PACKAGES = {
+    "ee.schimke.composeai.simulator.",
+    "ee.schimke.composeai.cli.",
+    "ee.schimke.composeai.leaks.",
+    "ee.schimke.composeai.renderrun.",
+    "ee.schimke.composeai.chromium.",
+  };
 
   private static boolean platform(String frame) {
     for (String prefix :

@@ -166,9 +166,13 @@ public final class LeakDetector {
     return worker;
   }
 
-  /** --detect-leaks: a watched object is due; analyse soon if any is newly retained. */
+  /**
+   * --detect-leaks: a watched object is due; analyse soon if any is retained and not yet analysed,
+   * whether this check marked it or a {@code leaks status} did first.
+   */
   private static void checkWhenDue() {
-    int retained = markRetained();
+    markRetained();
+    int retained = unanalysed();
     if (retained == 0) return;
     Log.d(TAG, retained + " retained object" + (retained == 1 ? "" : "s") + ", dumping the heap");
     synchronized (LeakDetector.class) {
@@ -178,6 +182,15 @@ public final class LeakDetector {
               .schedule(
                   () -> analyzeWhenDue(null, null), ANALYZE_AFTER_MS, TimeUnit.MILLISECONDS);
     }
+  }
+
+  /** Retained objects not yet in an analysis: an analysis removes the ones it dumped. */
+  static int unanalysed() {
+    int n = 0;
+    synchronized (watched) {
+      for (WatchedReference ref : watched) if (ref.retained && ref.get() != null) n++;
+    }
+    return n;
   }
 
   /** Collects garbage and marks the objects watched long enough and still there; newly marked. */

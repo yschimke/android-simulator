@@ -81,6 +81,12 @@ public class StrictModeWatchTest {
                 "android.app.ContextImpl.getCacheDir(ContextImpl.java:1)",
                 "okhttp3.Cache.<init>(Cache.kt:1)",
                 "ee.schimke.composeai.simulator.Session.handle(Session.java:1)")));
+    // Apps in the simulator's organisation namespace (this repository's samples) are still apps.
+    assertFalse(
+        StrictModeWatch.simulatorsOwn(
+            List.of(
+                "android.app.ContextImpl.getCacheDir(ContextImpl.java:1)",
+                "ee.schimke.composeai.samples.network.MainActivity.onCreate(MainActivity.kt:1)")));
     assertTrue(StrictModeWatch.reporting("android.os.strictmode.CustomViolation"));
     assertFalse(StrictModeWatch.reporting("android.app.ContextImpl"));
   }

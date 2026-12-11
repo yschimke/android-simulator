@@ -48,8 +48,10 @@ public class LeakDetectorTest {
         "Activity received Activity#onDestroy() callback",
         retained.optJSONObject(0).optString("description"));
     assertEquals(0, status.optInt("pending"));
-    // Marked once: the next check finds nothing new.
+    // Marked once: the next check finds nothing new, but the object still awaits analysis, so
+    // --detect-leaks' check analyses it even when a `leaks status` marked it first.
     assertEquals(0, LeakDetector.markRetained());
+    assertEquals(1, LeakDetector.unanalysed());
   }
 
   @Test
