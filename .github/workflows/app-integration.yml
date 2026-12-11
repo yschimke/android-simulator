@@ -95,9 +95,9 @@ jobs:
           # Also gates every PR in ci.yml's `react-native` job; here it reports nightly like the rest.
           - name: LNReader
             scenario: lnreader
-            apk: LNReader-v2.1.4-universal.apk
-            url: https://github.com/lnreader/lnreader/releases/download/v2.1.4/LNReader-v2.1.4-universal.apk
-            sha256: 0618c21dd7593aada0e046f2d71df0615f418cd94f15b3add95a1ea81fbf19e0
+            apk: LNReader-v2.1.5-universal.apk
+            url: https://github.com/lnreader/lnreader/releases/download/v2.1.5/LNReader-v2.1.5-universal.apk
+            sha256: 8b59f1b9bfb6ce64a64d7e98c3641a722aa07981d898a23ccff5dd1ee467c0b3
           - name: Joplin
             scenario: joplin
             apk: net.cozic.joplin_2097823.apk

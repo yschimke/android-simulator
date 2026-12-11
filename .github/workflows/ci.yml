@@ -255,8 +255,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      APK_URL: https://github.com/lnreader/lnreader/releases/download/v2.1.4/LNReader-v2.1.4-universal.apk
-      APK_SHA256: 0618c21dd7593aada0e046f2d71df0615f418cd94f15b3add95a1ea81fbf19e0
+      APK_URL: https://github.com/lnreader/lnreader/releases/download/v2.1.5/LNReader-v2.1.5-universal.apk
+      APK_SHA256: 8b59f1b9bfb6ce64a64d7e98c3641a722aa07981d898a23ccff5dd1ee467c0b3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

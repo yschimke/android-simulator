@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import com.facebook.react.soloader.OpenSourceMergedSoMapping;
 import com.facebook.soloader.ExternalSoMapping;
 import com.facebook.soloader.SoLoader;
 import java.util.ArrayList;
@@ -33,6 +34,11 @@ public class SoLoaderHostTest {
   @After
   public void noMapping() {
     SoLoader.o = null;
+    SoLoader.p = null;
+    synchronized (SoLoaderHost.LOADED) {
+      SoLoaderHost.LOADED.remove("reactnative");
+      SoLoaderHost.LOADED.remove("hermestooling");
+    }
   }
 
   @Test
@@ -138,6 +144,36 @@ public class SoLoaderHostTest {
     assertTrue(SoLoaderHost.loadLibrary("eager_featureflags", 0));
     assertEquals(List.of("eager_featureflags", "eager_common"), mapping.initialized);
     assertThrows(UnsatisfiedLinkError.class, () -> SoLoaderHost.loadLibrary("eager_jni", 0));
+  }
+
+  @Test
+  public void aMappingWhoseInterfaceR8RemovedStillMapsReactNativesNames() {
+    // LNReader 2.1.5: SoLoader's field is the mapping class itself, mapLibName inlined away, so
+    // react_featureflagsjni was asked for by its own name and failed to link.
+    OpenSourceMergedSoMapping mapping = new OpenSourceMergedSoMapping();
+    SoLoaderHost.Mapping collapsed = SoLoaderHost.collapsedMapping(mapping);
+    assertEquals("reactnative", collapsed.mapName.apply("react_featureflagsjni"));
+    assertEquals("reactnative", collapsed.mapName.apply("yoga"));
+    assertEquals("hermestooling", collapsed.mapName.apply("hermes_executor"));
+    assertEquals("reactnative", collapsed.mapName.apply("reactnative"));
+    assertEquals("hermestooling", collapsed.mapName.apply("hermestooling"));
+    assertEquals("fbjni", collapsed.mapName.apply("fbjni"));
+
+    synchronized (SoLoaderHost.LOADED) {
+      SoLoaderHost.LOADED.add("reactnative");
+    }
+    SoLoader.p = mapping;
+    assertTrue(SoLoaderHost.loadLibrary("react_featureflagsjni", 0));
+    // The name asked for first, then the rest merged into reactnative; none of hermestooling's.
+    assertEquals(
+        List.of("react_featureflagsjni", "reactnativejni", "yoga"), mapping.initialized);
+    assertFalse(SoLoaderHost.loadLibrary("yoga", 0));
+  }
+
+  @Test
+  public void aClassWithoutReactNativesNativesIsNotACollapsedMapping() {
+    assertEquals(null, SoLoaderHost.collapsedOnLoad(String.class));
+    assertEquals(null, SoLoaderHost.collapsedOnLoad(Mapping.class));
   }
 
   /**

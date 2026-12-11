@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Facebook's SoLoader ({@code com.facebook.soloader.SoLoader}) loading through the JVM.
@@ -36,7 +37,10 @@ import java.util.Set;
  * {@code t}, its mapping field {@code o}); and {@code ShadowSoLoader} shadows {@code loadLibrary}
  * by name, for conversions made before that rewrite. The mapping is likewise found by shape: the
  * static field whose type is an interface of exactly a {@code String -> String} method (its {@code
- * mapLibName}) and a {@code String -> void} one (its {@code invokeJniOnload}).
+ * mapLibName}) and a {@code String -> void} one (its {@code invokeJniOnload}). An app whose R8
+ * inlined {@code mapLibName} into SoLoader has no such interface left: its field's type is React
+ * Native's {@code OpenSourceMergedSoMapping} itself, with only the {@code String -> void} method
+ * and jni_lib_merge's natives ({@link #collapsedMapping}).
  */
 public final class SoLoaderHost {
 
@@ -70,10 +74,11 @@ public final class SoLoaderHost {
 
   /** What SoLoader's {@code loadLibrary(shortName, flags)} returns: whether this call loaded it. */
   public static boolean loadLibrary(String shortName, int flags) {
-    Object mapping = externalSoMapping();
-    Method map = mapping == null ? null : mappingMethod(mapping, String.class);
-    Method onLoad = mapping == null ? null : mappingMethod(mapping, void.class);
-    String mapped = map == null ? null : (String) call(map, mapping, shortName);
+    Mapping found = externalSoMapping();
+    Object mapping = found == null ? null : found.target;
+    Function<String, String> map = found == null ? null : found.mapName;
+    Method onLoad = found == null ? null : found.onLoad;
+    String mapped = map == null ? null : map.apply(shortName);
     if (mapped == null) mapped = shortName;
     boolean merged = onLoad != null && !mapped.equals(shortName);
     // Held across the load and the merged library's initializer, as SoLoader holds its own:
@@ -139,14 +144,14 @@ public final class SoLoaderHost {
    * WritableNativeMap.initHybrid()}.) The library's first load comes earlier, from the app's own
    * startup on the main thread, before either thread touches those classes.
    */
-  static List<String> mergedNames(Object mapping, Method map, String mapped) {
+  static List<String> mergedNames(Object mapping, Function<String, String> map, String mapped) {
     List<String> names = new ArrayList<>();
     for (Method m : mapping.getClass().getDeclaredMethods()) {
       String n = m.getName();
       if (!Modifier.isNative(m.getModifiers()) || m.getParameterCount() != 0) continue;
       if (!n.startsWith("lib") || !n.endsWith("_so") || n.length() <= 6) continue;
       String name = n.substring(3, n.length() - 3);
-      if (!name.equals(mapped) && mapped.equals(call(map, mapping, name))) names.add(name);
+      if (!name.equals(mapped) && mapped.equals(map.apply(name))) names.add(name);
     }
     java.util.Collections.sort(names);
     return names;
@@ -350,21 +355,101 @@ public final class SoLoaderHost {
     return needed;
   }
 
+  /** A mapping of logical library names to physical ones, and its per-name initializer. */
+  static final class Mapping {
+    final Object target;
+    final Function<String, String> mapName;
+    final Method onLoad;
+
+    Mapping(Object target, Function<String, String> mapName, Method onLoad) {
+      this.target = target;
+      this.mapName = mapName;
+      this.onLoad = onLoad;
+    }
+  }
+
   /** SoLoader's external mapping, read from the app's own class, or null. */
-  private static Object externalSoMapping() {
+  private static Mapping externalSoMapping() {
     try {
       Class<?> soLoader =
           Class.forName(SO_LOADER, false, Thread.currentThread().getContextClassLoader());
       for (Field field : soLoader.getDeclaredFields()) {
-        if (!Modifier.isStatic(field.getModifiers()) || !isMapping(field.getType())) continue;
+        if (!Modifier.isStatic(field.getModifiers())) continue;
+        Class<?> type = field.getType();
+        boolean collapsed = !isMapping(type) && collapsedOnLoad(type) != null;
+        if (!isMapping(type) && !collapsed) continue;
         field.setAccessible(true);
         Object value = field.get(null);
-        if (value != null) return value;
+        if (value == null) continue;
+        if (collapsed) return collapsedMapping(value);
+        Method map = mappingMethod(value, String.class);
+        return new Mapping(
+            value,
+            map == null ? null : name -> (String) call(map, value, name),
+            mappingMethod(value, void.class));
       }
       return null;
     } catch (ReflectiveOperationException | RuntimeException e) {
       return null;
     }
+  }
+
+  /** React Native's names that jni_lib_merge puts in {@code libhermestooling.so}. */
+  static final Set<String> HERMES_TOOLING =
+      Set.of("hermes_executor", "hermesinstancejni", "jsijniprofiler");
+
+  /**
+   * A React Native {@code OpenSourceMergedSoMapping} whose interface R8 removed: its {@code
+   * mapLibName} was inlined into SoLoader (LNReader 2.1.5's release build), so nothing is left to
+   * call for a name's physical library. React Native's own table is rebuilt from the class's
+   * jni_lib_merge natives instead, as that table reads: the Hermes names ({@link #HERMES_TOOLING})
+   * in {@code hermestooling}, every other merged name in {@code reactnative}, and anything else (the
+   * two physical libraries included) itself.
+   */
+  static Mapping collapsedMapping(Object value) {
+    Set<String> merged = new HashSet<>();
+    for (Method m : value.getClass().getDeclaredMethods()) {
+      String n = m.getName();
+      if (!Modifier.isNative(m.getModifiers()) || m.getParameterCount() != 0) continue;
+      if (n.startsWith("lib") && n.endsWith("_so") && n.length() > 6) {
+        merged.add(n.substring(3, n.length() - 3));
+      }
+    }
+    Function<String, String> map =
+        name -> {
+          if (!merged.contains(name) || name.equals("reactnative")) return name;
+          if (name.equals("hermestooling")) return name;
+          return HERMES_TOOLING.contains(name) ? "hermestooling" : "reactnative";
+        };
+    Method onLoad = collapsedOnLoad(value.getClass());
+    onLoad.setAccessible(true);
+    return new Mapping(value, map, onLoad);
+  }
+
+  /**
+   * The {@code invokeJniOnload} of a collapsed mapping ({@link #collapsedMapping}), or null when
+   * {@code type} is not one: a class with jni_lib_merge's natives for {@code reactnative} and one
+   * public {@code String -> void} instance method.
+   */
+  static Method collapsedOnLoad(Class<?> type) {
+    if (type.isInterface() || type.isPrimitive() || type.isArray()) return null;
+    boolean reactNative = false;
+    Method onLoad = null;
+    for (Method m : type.getDeclaredMethods()) {
+      int mods = m.getModifiers();
+      if (Modifier.isNative(mods)) {
+        if (m.getName().equals("libreactnative_so") && m.getParameterCount() == 0) {
+          reactNative = true;
+        }
+        continue;
+      }
+      if (m.isSynthetic() || Modifier.isStatic(mods) || !Modifier.isPublic(mods)) continue;
+      if (m.getReturnType() != void.class || m.getParameterCount() != 1) continue;
+      if (m.getParameterTypes()[0] != String.class) continue;
+      if (onLoad != null) return null;
+      onLoad = m;
+    }
+    return reactNative ? onLoad : null;
   }
 
   /** An {@code ExternalSoMapping}, by shape: an interface of exactly its two methods. */
