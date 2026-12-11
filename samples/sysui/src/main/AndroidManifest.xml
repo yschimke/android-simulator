@@ -23,6 +23,25 @@
       </intent-filter>
     </activity>
 
+    <!-- More of the app's own targets, so a share outgrows the share sheet's rows in landscape. -->
+    <activity-alias android:name=".AddShoppingActivity" android:targetActivity=".AddTasksActivity"
+        android:exported="true" android:label="Add to Shopping">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+      </intent-filter>
+    </activity-alias>
+
+    <activity-alias android:name=".AddNotesActivity" android:targetActivity=".AddTasksActivity"
+        android:exported="true" android:label="Add to Notes">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+      </intent-filter>
+    </activity-alias>
+
     <receiver android:name=".TodayWidget" android:exported="false" android:label="Today">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

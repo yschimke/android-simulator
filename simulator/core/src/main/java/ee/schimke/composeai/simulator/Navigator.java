@@ -351,7 +351,9 @@ public final class Navigator {
       if (entry.system || (handled & changes) == changes) {
         entry.controller.configurationChange(config, metrics);
       } else {
-        relaunch(entry);
+        // A configuration change, as on a device: what the activity retains goes across, and
+        // what listens for its stop sees isChangingConfigurations().
+        relaunch(entry, true);
       }
     }
   }
@@ -387,11 +389,6 @@ public final class Navigator {
     top.controller.configurationChange(config, metrics);
   }
 
-  /** Destroys [entry]'s activity and creates it again in its place, from its saved state. */
-  private void relaunch(Entry entry) {
-    relaunch(entry, false);
-  }
-
   /**
    * [entry] destroyed and created again from its state, through the app's {@code
    * AppComponentFactory}. With [keepNonConfiguration], as a configuration change on a device: the
@@ -402,14 +399,24 @@ public final class Navigator {
     if (entry.discarded != null) return;
     Bundle state = new Bundle();
     boolean wasStopped = entry.stopped;
+    Activity old = entry.activity();
+    boolean changing = false;
+    if (keepNonConfiguration) {
+      // Before onPause and onStop, as ActivityThread marks a relaunch: what listens for the stop
+      // (the share sheet, a lifecycle observer) sees isChangingConfigurations() and stays.
+      try {
+        ReflectionHelpers.setField(Activity.class, old, "mChangingConfigurations", true);
+        changing = true;
+      } catch (RuntimeException e) {
+        changing = false;
+      }
+    }
     if (!wasStopped) entry.controller.pause();
     entry.controller.saveInstanceState(state);
     if (!wasStopped) entry.controller.stop();
-    Activity old = entry.activity();
     Object retained = null;
-    if (keepNonConfiguration) {
+    if (changing) {
       try {
-        ReflectionHelpers.setField(Activity.class, old, "mChangingConfigurations", true);
         retained = ReflectionHelpers.callInstanceMethod(old, "retainNonConfigurationInstances");
       } catch (RuntimeException e) {
         retained = null;
@@ -1584,7 +1591,8 @@ public final class Navigator {
       protocol.event("activity", describe(top, "recreated"));
       return describe(top, "recreated");
     }
-    relaunch(top);
+    // recreate() on a device is a configuration relaunch too.
+    relaunch(top, true);
     return describe(top(displayId), "recreated");
   }
 

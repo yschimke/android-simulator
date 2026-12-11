@@ -164,6 +164,18 @@ def main() -> int:
         sim.command("rotate", value="portrait")
         sim.command("display", cutout="none")
 
+        # The share sheet turned, after every home state for the same reason: the apps outgrow
+        # the rows the sheet gives them, the grid scrolls, and the preview and Copy stay put.
+        sim.command("startActivity", intent={
+            "component": f"{PKG}/.MainActivity",
+            "extras": {"share": {"type": "boolean", "value": True}}})
+        sim.command("rotate", value="landscape")
+        shot("sysui-share-sheet-landscape", "System UI: the share sheet in landscape, its apps capped")
+        sim.command("swipe", x1=480, y1=480, x2=480, y2=200, durationMs=400)
+        shot("sysui-share-sheet-scrolled", "System UI: the share sheet in landscape, scrolled to its last apps")
+        sim.command("share", answer="dismiss")
+        sim.command("rotate", value="portrait")
+
         sim.command("startActivity", intent={
             "component": f"{PKG}/.MainActivity",
             "extras": {"heads_up": {"type": "boolean", "value": True}}})
