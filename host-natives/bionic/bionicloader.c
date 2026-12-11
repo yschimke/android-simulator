@@ -17,8 +17,12 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <jni.h>
+#include <pthread.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /*
  * The JVM TI functions this uses, by their place in jvmtiInterface_1 (jvmti.h), so the build needs
@@ -75,4 +79,113 @@ JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_SoLoaderHost_deepB
   void* handle = dlopen(p, RTLD_LAZY | RTLD_LOCAL | RTLD_DEEPBIND);
   (*env)->ReleaseStringUTFChars(env, path, p);
   return handle ? NULL : (*env)->NewStringUTF(env, dlerror());
+}
+
+/*
+ * The run's native error report (report.h): one entry per distinct source, area and message, with
+ * how often it happened. A simulator error is printed the first time; an app's was already logged
+ * by the app. SoLoaderHost's nativeErrors hands the entries to ErrorReport. Capped: past
+ * MAX_ERRORS distinct ones only `dropped` counts.
+ */
+#define MAX_ERRORS 512
+struct NativeError {
+  char* source;
+  char* area;
+  char* message;
+  long count;
+};
+static struct NativeError errors[MAX_ERRORS];
+static int errorCount;
+static long dropped;
+static pthread_mutex_t errorsLock = PTHREAD_MUTEX_INITIALIZER;
+
+/* [text] made safe as JNI's modified UTF-8 and as one tab-separated field: ASCII only. */
+static void printable(char* out, size_t size, const char* text) {
+  size_t i = 0;
+  for (; text[i] && i + 1 < size; i++) {
+    unsigned char c = (unsigned char)text[i];
+    out[i] = c >= 0x80 ? '?' : c < 0x20 ? ' ' : (char)c;
+  }
+  while (i > 0 && out[i - 1] == ' ') i--; /* a log's trailing newline */
+  out[i] = 0;
+}
+
+__attribute__((visibility("default"))) void android_simulator_report(const char* rawSource,
+                                                                      const char* rawArea,
+                                                                      const char* rawMessage) {
+  if (!rawSource || !rawArea || !rawMessage) return;
+  char source[32], area[128], message[1024];
+  printable(source, sizeof source, rawSource);
+  printable(area, sizeof area, rawArea);
+  printable(message, sizeof message, rawMessage);
+  int first = 0;
+  pthread_mutex_lock(&errorsLock);
+  int i = 0;
+  for (; i < errorCount; i++) {
+    if (strcmp(errors[i].message, message) == 0 && strcmp(errors[i].area, area) == 0 &&
+        strcmp(errors[i].source, source) == 0) {
+      errors[i].count++;
+      break;
+    }
+  }
+  if (i == errorCount) {
+    if (errorCount < MAX_ERRORS) {
+      errors[errorCount++] = (struct NativeError){strdup(source), strdup(area), strdup(message), 1};
+      first = 1;
+    } else {
+      dropped++;
+    }
+  }
+  pthread_mutex_unlock(&errorsLock);
+  if (first && strcmp(source, "app") != 0) {
+    char line[1200];
+    int n = snprintf(line, sizeof line, "android-simulator: %s: %s\n", area, message);
+    if (n > 0) {
+      ssize_t ignored = write(2, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+      (void)ignored;
+    }
+  }
+}
+
+/* Global, so report.h's lookup by name finds android_simulator_report from any library. */
+__attribute__((constructor)) static void shareReport(void) {
+  Dl_info self;
+  if (dladdr((void*)android_simulator_report, &self) && self.dli_fname) {
+    dlopen(self.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_GLOBAL);
+  }
+}
+
+/*
+ * The entries, one a line as "source\tarea\tcount\tmessage", then "dropped\t<n>" when the cap was
+ * reached; malloc'd, for the caller to free.
+ */
+__attribute__((visibility("default"))) char* android_simulator_errors(void) {
+  pthread_mutex_lock(&errorsLock);
+  size_t size = 64;
+  for (int i = 0; i < errorCount; i++) {
+    size += strlen(errors[i].source) + strlen(errors[i].area) + strlen(errors[i].message) + 32;
+  }
+  char* text = malloc(size);
+  size_t at = 0;
+  if (text) {
+    text[0] = 0;
+    for (int i = 0; i < errorCount; i++) {
+      at += snprintf(text + at, size - at, "%s\t%s\t%ld\t%s\n", errors[i].source, errors[i].area,
+                     errors[i].count, errors[i].message);
+    }
+    if (dropped) snprintf(text + at, size - at, "dropped\t%ld\n", dropped);
+  }
+  pthread_mutex_unlock(&errorsLock);
+  return text;
+}
+
+/* SoLoaderHost.nativeErrors: android_simulator_errors' text. */
+JNIEXPORT jstring JNICALL
+Java_ee_schimke_composeai_simulator_SoLoaderHost_nativeErrors(JNIEnv* env, jclass cls) {
+  (void)cls;
+  char* text = android_simulator_errors();
+  if (!text) return NULL;
+  jstring result = (*env)->NewStringUTF(env, text);
+  free(text);
+  return result;
 }

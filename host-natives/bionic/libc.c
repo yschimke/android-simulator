@@ -45,6 +45,7 @@
 #include <unistd.h>
 #include <wchar.h>
 
+#include "report.h"
 #include "sysconf_table.h"
 
 #define EXPORT(name) __asm__(#name) __attribute__((visibility("default"), used))
@@ -76,6 +77,11 @@ void* bionic_dlopen(const char* name, int flags) {
   if (!real) real = (dlopen_fn)dlvsym(RTLD_DEFAULT, "dlopen", "GLIBC_2.34");
   if (!real) real = (dlopen_fn)dlvsym(RTLD_DEFAULT, "dlopen", "GLIBC_2.2.5");
   if (!(flags & (RTLD_LAZY | RTLD_NOW))) flags |= RTLD_NOW;
+  void* handle = real(name, flags);
+  if (handle || (flags & RTLD_NOLOAD)) return handle;
+  /* Reported, then asked again: the report read dlerror, and the app's own dlerror reads it next. */
+  const char* error = dlerror();
+  report_error("simulator", "dlopen", "%s", error ? error : name ? name : "(null)");
   return real(name, flags);
 }
 
@@ -1007,6 +1013,7 @@ int bionic_getaddrinfo(const char* node, const char* service, const struct bioni
     h.ai_protocol = hints->ai_protocol;
   }
   int rc = HOST(fn, getaddrinfo)(node, service, hints ? &h : NULL, &glibc);
+  if (rc != 0 && node) report_error("network", "getaddrinfo", "%s: %s", node, gai_strerror(rc));
   swap_addrinfo(glibc);
   *res = (struct bionic_addrinfo*)glibc;
   return rc;

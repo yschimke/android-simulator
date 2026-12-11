@@ -7,8 +7,11 @@
  * The interface IDs are data a library imports by name: each is a distinct, constant 16-byte value
  * (none is compared with a device's own), so a library's reference to one resolves at load.
  */
+#define _GNU_SOURCE
 #include <stddef.h>
 #include <stdint.h>
+
+#include "report.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -101,6 +104,9 @@ EXPORT SLresult slCreateEngine(SLObjectItf* engine, SLuint32 numOptions,
   (void)interfaceRequired;
   if (engine == NULL) return SL_RESULT_PARAMETER_INVALID;
   *engine = NULL;
+  report_error("simulator", "audio",
+               "OpenSL ES has no output here: slCreateEngine answered "
+               "SL_RESULT_FEATURE_UNSUPPORTED (AAudio, libaaudio.so, plays)");
   return SL_RESULT_FEATURE_UNSUPPORTED;
 }
 

@@ -13,6 +13,8 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../../bionic/report.h"
+
 extern "C" {
 static const char kLevels[] = "??VDIWEFS";
 
@@ -29,7 +31,10 @@ __attribute__((constructor)) static void keep_stderr() {
 int __android_log_write(int prio, const char* tag, const char* text) {
   char level = prio >= 0 && prio <= 8 ? kLevels[prio] : '?';
   std::fflush(stderr);
-  return dprintf(log_fd, "%c/%s: %s\n", level, tag ? tag : "", text ? text : "");
+  int n = dprintf(log_fd, "%c/%s: %s\n", level, tag ? tag : "", text ? text : "");
+  // The app's own errors, for the run's error report (an error or fatal log, as logcat's *:E).
+  if (prio >= ANDROID_LOG_ERROR) report_error("app", tag ? tag : "", "%s", text ? text : "");
+  return n;
 }
 // One log here, whichever buffer (main, system, crash) it names.
 int __android_log_buf_write(int bufID, int prio, const char* tag, const char* text) {

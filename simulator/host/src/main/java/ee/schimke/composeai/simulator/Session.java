@@ -266,6 +266,7 @@ public final class Session {
     this.display = new DeviceDisplay(app, navigator);
     this.device = new Device(app, navigator, display);
     this.logcat = new Logcat(protocol);
+    AppErrors.install();
     this.findings =
         FindingWatch.create(
             app,
@@ -1267,6 +1268,8 @@ public final class Session {
         return logcat.command(c);
       case "findings":
         return findings.command(c);
+      case "errors":
+        return AppErrors.command(c);
       case "localization":
         return localization(c);
       case "privacy":

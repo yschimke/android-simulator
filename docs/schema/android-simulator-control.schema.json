@@ -845,6 +845,14 @@
           "op"
         ]
       },
+      "errors": {
+        "description": "the run's error report: each distinct error once, with its `count`, as `errors` (`source`, `area`, `message`, `count`). `source` is `simulator` (what the simulator refused or failed to do for the app: a library that would not load, an API with nothing behind it), `network` (a host the app could not resolve or reach) or `app` (its own error and fatal logs, Java's and native code's, and its uncaught exceptions). Also `counts` per source, `dropped` (past the cap), and `summary`, the lines the simulator prints at the end of the run. `clear` starts the report again. See [SIMULATOR_ERRORS.md](design/SIMULATOR_ERRORS.md)",
+        "x-arguments": "`op`? (`list` / `clear`), `max`?",
+        "properties": {
+          "op": { "enum": ["list", "clear"], "default": "list" },
+          "max": {}
+        }
+      },
       "files": {
         "description": "the app's storage; every answer carries `hostPath`",
         "x-arguments": "`op` (`list` / `read` / `write` / `mkdir` / `delete` / `pull` / `push`), `path`, `to`? / `from`?, `text`? / `base64`?, `recursive`?",

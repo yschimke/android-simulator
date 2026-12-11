@@ -892,7 +892,62 @@ int main(int argc, char** argv) {
 """
 
 
+# The run's error report from native code (report.h, bionicloader.c): libbionicloader.so, loaded
+# first and local as the JVM loads it, makes itself global; each stand-in's refusal and each app
+# error log is one entry with a count, a simulator error printed once; a dlopen probe
+# (RTLD_NOLOAD) and a warning are not errors; a failed dlopen leaves dlerror for the app.
+ERROR_REPORT = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int main(int argc, char** argv) {
+  const char* dir = argv[1];
+  char path[4096];
+  snprintf(path, sizeof path, "%s/libbionicloader.so", dir);
+  if (!dlopen(path, RTLD_NOW | RTLD_LOCAL)) { printf("loader: %s\n", dlerror()); return 1; }
+  int global = dlsym(RTLD_DEFAULT, "android_simulator_report") != NULL;
+
+  snprintf(path, sizeof path, "%s/libc.so", dir);
+  void* libc = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  void* (*shimDlopen)(const char*, int) = dlsym(libc, "dlopen");
+  int (*shimGetaddrinfo)(const char*, const char*, const void*, void**) = dlsym(libc, "getaddrinfo");
+  void* none = shimDlopen("libnope.so", 0);
+  const char* kept = dlerror();
+  int dlerrorKept = none == NULL && kept && strstr(kept, "libnope.so");
+  shimDlopen("libnope.so", 0);
+  shimDlopen("libnope.so", RTLD_NOW | RTLD_NOLOAD); /* a probe, not an error */
+  void* res = NULL;
+  shimGetaddrinfo("no-such-host.invalid", "443", NULL, &res);
+
+  snprintf(path, sizeof path, "%s/liblog.so", dir);
+  void* liblog = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (!liblog) { printf("liblog: %s\n", dlerror()); return 1; }
+  int (*logPrint)(int, const char*, const char*, ...) = dlsym(liblog, "__android_log_print");
+  logPrint(6, "Probe", "bad thing %d", 7);
+  logPrint(6, "Probe", "bad thing %d", 7);
+  logPrint(5, "Probe", "only a warning");
+
+  snprintf(path, sizeof path, "%s/libOpenSLES.so", dir);
+  void* sl = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  unsigned (*create)(void**, unsigned, const void*, unsigned, const void*, const void*) =
+      dlsym(sl, "slCreateEngine");
+  void* engine;
+  create(&engine, 0, NULL, 0, NULL, NULL);
+
+  char* (*errors)(void) = dlsym(RTLD_DEFAULT, "android_simulator_errors");
+  char* text = errors();
+  printf("global=%s dlerror=%s\n%s", global ? "yes" : "no", dlerrorKept ? "kept" : "lost", text);
+  free(text);
+  return 0;
+}
+"""
+
+
 @unittest.skipUnless(shutil.which("clang") and os.uname().sysname == "Linux", "needs clang on Linux")
+
 class BionicLibcTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -1087,6 +1142,30 @@ class BionicLibcTest(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("host=refused shim=opened crash=found", run.stdout)
+
+    def test_native_errors_are_counted_once_each_and_printed_once(self) -> None:
+        src = self.out / "errors.c"
+        src.write_text(ERROR_REPORT)
+        exe = self.out / "errors"
+        subprocess.run(["clang", "-O0", "-o", str(exe), str(src), "-ldl"], check=True)
+        run = subprocess.run(
+            [str(exe), str(self.out / "lib")], capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(
+            run.stdout.splitlines(),
+            [
+                "global=yes dlerror=kept",
+                "simulator\tdlopen\t2\tlibnope.so: cannot open shared object file: "
+                "No such file or directory",
+                "network\tgetaddrinfo\t1\tno-such-host.invalid: Name or service not known",
+                "app\tProbe\t2\tbad thing 7",
+                "simulator\taudio\t1\tOpenSL ES has no output here: slCreateEngine answered "
+                "SL_RESULT_FEATURE_UNSUPPORTED (AAudio, libaaudio.so, plays)",
+            ],
+        )
+        self.assertEqual(run.stderr.count("android-simulator: dlopen: libnope.so"), 1)
+        self.assertEqual(run.stderr.count("E/Probe: bad thing 7"), 2)
 
     def test_aaudio_streams_play_in_real_time(self) -> None:
         src = self.out / "aaudio.c"
