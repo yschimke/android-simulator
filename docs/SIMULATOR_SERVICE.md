@@ -44,7 +44,7 @@ Implementation, in `simulator/service/`: `SimulatorApps.kt` (registry), `Simulat
 (what a client may send), `SimulatorRuntime.kt` (the launcher and its jail), `SimulatorSessions.kt`
 (the pool: lifecycle, capacity, idle tiers, embed tokens), `ServeSimulatorRoutes.kt` (HTTP +
 socket), `ServeSimulatorPage.kt` (the pages' HTML), `src/main/resources/simulator-web/` (their
-script and style: `viewer.js`, `favourites.js`, `viewer.css`, served by `SimulatorWebAssets.kt`
+script and style: `viewer.js`, `favourites.js`, `filters.js`, `viewer.css`, served by `SimulatorWebAssets.kt`
 under their content's hash), `SimulatorServiceMain.kt` (the service).
 
 ## How the server reaches the simulator
@@ -492,6 +492,14 @@ directory), taken from a session's first minute. Visitors' sessions supply them,
 missing, of an older release, or over a week old, one at a time and only while no other session is
 open, and ends the session once shot. It gives way to any visitor waiting for room, and leaves an app
 whose session fails alone for six hours.
+
+**Quick filters on the index** narrow the apps by a text search (name, id, description, repository
+and packages), by app framework and by form factor; chips within a group are alternatives, and the
+search and groups must all match. The framework is read from each installed APK's file names, once
+per APK: Flutter's engine, React Native's or Hermes's library (or a JS bundle), Unity's, a Watch Face
+Format face with no code, Compose's runtime marker, else Views. It is also in each app summary
+(`frameworks`). A chip is offered only for a value some app has, and the filters are kept in the
+URL (`?q=`, `?framework=`, `?device=`), so a filtered view can be shared.
 
 ## Embedding in other pages
 

@@ -734,7 +734,11 @@ class ServeSimulatorRoutesTest {
       )
     }
     assertContains(page, "<p>A &amp; B</p>")
-    assertContains(page, """<li class="tile" data-app="demo">""", message = "the collapsed row")
+    assertContains(
+      page,
+      """<li class="tile" data-app="demo" data-search=""",
+      message = "the collapsed row",
+    )
     assertContains(page, """data-app="demo" aria-label="Favourite Demo &lt;app&gt;"""")
     assertContains(page, """fetch("/auth/github/logout?return=%2F"""")
     assertFalse(page.contains("Sign in with GitHub"))
@@ -789,7 +793,7 @@ class ServeSimulatorRoutesTest {
   @Test
   fun `the pages' script and style come from this origin, cached for good under their hash`() {
     start()
-    for (name in listOf("viewer.js", "favourites.js", "viewer.css")) {
+    for (name in listOf("viewer.js", "favourites.js", "filters.js", "viewer.css")) {
       val versioned = SimulatorWebAssets.url(name)
       response(versioned).use {
         assertEquals(200, it.code, name)

@@ -454,6 +454,23 @@ class SimulatorAppRegistry(
         blob(appId, meta.sha256).takeIf { it.isFile }
       }
 
+  private val frameworkBySha = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+  /**
+   * The app frameworks [app]'s current APKs are built with ([frameworkOf]), in device order without
+   * repeats: what the index's platform filter matches. Each APK is read once, by its SHA-256.
+   */
+  fun frameworks(app: SimulatorAppV1): List<String> =
+    app.apks
+      .mapNotNull { apk ->
+        frameworkBySha[apk.sha256]
+          ?: blob(app.appId, apk.sha256)
+            .takeIf { it.isFile }
+            ?.let(::frameworkOf)
+            ?.also { frameworkBySha[apk.sha256] = it }
+      }
+      .distinct()
+
   /** [appId]'s release [version], or null when it is not installed. */
   fun version(appId: String, version: String): SimulatorAppVersionV1? =
     if (!isAppId(appId) || !isVersion(version)) null
@@ -852,6 +869,37 @@ class SimulatorAppRegistry(
       .getOrNull()
 
     private const val WATCH_FACE_FORMAT_PROPERTY = "com.google.wear.watchface.format.version"
+
+    /** The frameworks [frameworkOf] names, in the order the index offers them. */
+    val FRAMEWORKS: List<String> =
+      listOf("compose", "views", "flutter", "react-native", "unity", "watch-face")
+
+    /**
+     * The UI framework an APK is built with, from its file names alone: `flutter` (it carries
+     * Flutter's engine), `react-native` (React Native's or Hermes's library, or a JS bundle),
+     * `unity`, `watch-face` (a Watch Face Format face, no code), `compose` (Compose's runtime
+     * version marker), else `views`. Null when it cannot be read as a zip.
+     */
+    internal fun frameworkOf(apk: File): String? = runCatching {
+      ZipFile(apk).use { zip ->
+        val names = zip.entries().asSequence().filter { !it.isDirectory }.map { it.name }.toList()
+        fun lib(name: String) = names.any { it.startsWith("lib/") && it.endsWith("/$name") }
+        when {
+          lib("libflutter.so") -> "flutter"
+          lib("libreactnativejni.so") ||
+            lib("libhermes.so") ||
+            "assets/index.android.bundle" in names -> "react-native"
+          lib("libunity.so") -> "unity"
+          names.none { it.startsWith("classes") && it.endsWith(".dex") } &&
+            "res/raw/watchface.xml" in names -> "watch-face"
+          names.any {
+            it.startsWith("META-INF/androidx.compose.runtime_runtime") && it.endsWith(".version")
+          } -> "compose"
+          else -> "views"
+        }
+      }
+    }
+      .getOrNull()
 
     /**
      * Whether the APK is a Watch Face Format face: its manifest names the format's version

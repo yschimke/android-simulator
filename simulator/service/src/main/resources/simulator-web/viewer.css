@@ -83,6 +83,13 @@ a.button{display:inline-block;text-decoration:none;border:1px solid var(--edge);
 a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 /* The index flows: each repository is a card as wide as its row of apps (up to the page), so repositories of one app share a line; an open one takes a whole line. */
 #sim-repos{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
+/* The index's quick filters: a search box, then a chip per framework and per form factor; what doesn't match is hidden, and so is a repository left empty. */
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 14px}
+.filters input[type=search]{flex:1 1 220px;max-width:360px;font:inherit;padding:6px 10px;border:1px solid var(--edge);border-radius:8px;background:var(--panel);color:var(--fg)}
+.filters .chips{display:flex;flex-wrap:wrap;gap:6px}
+.filters .chip{font-size:12px;padding:4px 10px;border-radius:999px;color:var(--muted)}
+.filters .chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+#sim-repos li.filtered,#sim-repos section.repo.filtered{display:none}
 .repo{flex:0 1 auto;min-width:0;max-width:100%;background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:8px 10px 4px}
 .repo.open{flex-basis:100%;background:none;border-color:transparent;padding:0}
 /* The heading never widens its card (width:0;min-width:100%): the row of apps sets the width, and a long name wraps. */

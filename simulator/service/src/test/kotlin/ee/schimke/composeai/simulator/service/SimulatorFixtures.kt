@@ -33,7 +33,16 @@ internal object SimulatorFixtures {
    */
   private fun entry(name: String) = ZipEntry(name).apply { time = 315_532_800_000L }
 
-  fun apk(pkg: String, watch: Boolean, dex: Boolean = true): ByteArray {
+  /**
+   * An APK with [extra] empty entries alongside, such as a `lib/x86_64/libflutter.so` that marks a
+   * Flutter app for [SimulatorAppRegistry.frameworkOf].
+   */
+  fun apk(
+    pkg: String,
+    watch: Boolean,
+    dex: Boolean = true,
+    extra: List<String> = emptyList(),
+  ): ByteArray {
     val out = ByteArrayOutputStream()
     ZipOutputStream(out).use { zip ->
       zip.putNextEntry(entry("AndroidManifest.xml"))
@@ -47,6 +56,10 @@ internal object SimulatorFixtures {
       if (dex) {
         zip.putNextEntry(entry("classes.dex"))
         zip.write("dex\n035\u0000".toByteArray())
+        zip.closeEntry()
+      }
+      for (name in extra) {
+        zip.putNextEntry(entry(name))
         zip.closeEntry()
       }
     }

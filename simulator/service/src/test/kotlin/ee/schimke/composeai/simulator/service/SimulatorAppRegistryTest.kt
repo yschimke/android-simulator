@@ -143,6 +143,40 @@ class SimulatorAppRegistryTest {
   }
 
   @Test
+  fun `an APK's framework is read from its file names`() {
+    fun apk(name: String, vararg entries: String): File {
+      val out = java.io.ByteArrayOutputStream()
+      java.util.zip.ZipOutputStream(out).use { zip ->
+        (listOf("AndroidManifest.xml") + entries).forEach {
+          zip.putNextEntry(java.util.zip.ZipEntry(it))
+          zip.write(byteArrayOf(0))
+          zip.closeEntry()
+        }
+      }
+      return File(dir.toFile(), name).apply { writeBytes(out.toByteArray()) }
+    }
+    fun of(vararg entries: String) =
+      SimulatorAppRegistry.frameworkOf(apk("${entries.size}-${entries.hashCode()}.apk", *entries))
+    assertEquals("flutter", of("classes.dex", "lib/x86_64/libflutter.so", "lib/x86_64/libapp.so"))
+    assertEquals("react-native", of("classes.dex", "lib/arm64-v8a/libreactnativejni.so"))
+    assertEquals("react-native", of("classes.dex", "assets/index.android.bundle"))
+    assertEquals("unity", of("classes.dex", "lib/arm64-v8a/libunity.so"))
+    assertEquals("watch-face", of("res/raw/watchface.xml"))
+    assertEquals(
+      "compose",
+      of("classes.dex", "META-INF/androidx.compose.runtime_runtime.version"),
+    )
+    assertEquals("views", of("classes.dex", "META-INF/androidx.appcompat_appcompat.version"))
+    assertNull(SimulatorAppRegistry.frameworkOf(File(dir.toFile(), "missing.apk")))
+
+    val installed =
+      assertIs<Result.Ok>(
+        registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk()),
+      )
+    assertEquals(listOf("views"), registry.frameworks(installed.app))
+  }
+
+  @Test
   fun `an APK whose manifest inflates past the cap is not an APK`() {
     // A highly compressed manifest would otherwise inflate into sim-web's heap.
     val manifest =
