@@ -1705,6 +1705,16 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `simulator html offers the control panels in a drawer hidden until the menu opens it`() {
+    val content =
+      mcp.readResource(SimulatorMcp.VIEWER_URI)!!.contents.single() as ResourceContents.Text
+    assertThat(content.text).contains("<details class=\"drawer\" id=\"controls\" hidden>")
+    assertThat(content.text).contains("label: 'Controls', checked: !controlsEl.hidden")
+    assertThat(content.text).contains("cmd: 'controls', op: 'list'")
+    assertThat(content.text).contains("cmd: 'controls', op: 'set', panel: panelId, key, value")
+  }
+
+  @Test
   fun `loopback simulator bridge serves active sessions and enforces token auth`() {
     val bridgeFile = File(tmp.root, "simulator-bridge.json")
     val bridged =
