@@ -59,8 +59,8 @@ not help the system UI, which needs no sandbox at all.
 **(c) The system UI as a device process in the world.** **Chosen.** One owner per device holds the
 system UI's state. Each app renders only what is its own and runs only its own intents. The system
 UI's chrome is drawn from data. This is how a device divides the work. The repository already has
-each piece: the world (`:simulator-world`, plain Kotlin, in the host JVM), cross-app `PendingIntent`
-tokens (`PendingIntentTokens`), frames as data (`displaylist/1`, `DisplayLists`; RemoteCompose
+most pieces: the world (`:simulator-world`, plain Kotlin, in the host JVM), cross-app `PendingIntent`
+tokens (`PendingIntentTokens`, which have to become durable, below), frames as data (`displaylist/1`, `DisplayLists`; RemoteCompose
 `.rc` streams), and a UI drawn as Remote Compose documents outside the sandbox (`:simulator-controls-rc`,
 played by rc-players' CMP player on the desktop and its TypeScript player on the service's pages).
 The watch already works this way for faces: the app's face draws a frame and the host composites it
@@ -72,7 +72,7 @@ The watch already works this way for faces: the app's face draws a frame and the
 |---|---|---|
 | The device's notifications: active list, ranking, groups, heads-up, snooze, timeouts | each app's `NotificationStream`, its own only | **world** (`notifications` service) |
 | A notification's views (`contentView`, `bigContentView`, heads-up, custom `RemoteViews`) | inflated in the app's sandbox | **the posting app**: it inflates and draws them (only it has the resources and classes) and sends the drawing as `displaylist/1` |
-| What a tap, an action, a reply or a dismissal does | in the app's sandbox | **the posting app**: the world sends `pendingSend` with the notification's token (exists), or asks the owner to reply or dismiss by key |
+| What a tap, an action, a reply or a dismissal does | in the app's sandbox | **the world** sends the notification's `PendingIntent` through a durable record it holds, which the creator runs (started if it has to be); replies and dismissals go to the owner by key |
 | Status bar state: clock, radios, battery, notification icons | each app's `NetworkSim`, battery and clock | **world**: device state services, read by every app's managers (as `ThermalService` is) |
 | Which app is on screen, the tasks, recents | `DeviceApps` broadcasts between apps | **world** (`activity` service: the `foreground` events become requests to it) |
 | Home grid, icons, labels, placed widgets, shortcuts | every app's `HomeScreen` | **world** holds the layout; icons are already sent by each app; a widget is drawn by its own app, as a notification is |
@@ -93,9 +93,28 @@ values in `android-values/1` where they carry Android objects. First the notific
 | `notificationDismiss` | world → app | `key`: the app's `deleteIntent`, auto-group bookkeeping |
 | `notificationList` | anyone → world | the device's list, in shade order |
 
-A tap or an action needs no new op. The world holds the `PendingIntent` token and sends `pendingSend`
-to its owner, which runs it with the owner's identity. If the app is not running, the hub starts it on
-demand, as it does for any request (`--apps`).
+**`PendingIntent`s have to outlive the process that made them.** Today's tokens
+(`PendingIntentTokens`) cannot: the creating JVM keeps the `PendingIntent` in a static map, and each
+token carries that JVM's random `DeviceBus.LIFE`. A restarted app answers a token from its earlier
+life with `canceled`, rightly so for a binder, but wrong for a `PendingIntent`. On a device,
+`system_server` owns a `PendingIntent` (`PendingIntentRecord`): its creator package, its kind
+(activity, broadcast, service, foreground service), its request code, intent, resolved type and
+flags. It survives the creator's death, and sending one starts the creator's process if it has to.
+The world does the same:
+
+| Op | From → to | Body |
+|---|---|---|
+| `pendingIntentRecord` | app → world | the record's fields above, the intent in `android-values/1`; answered with a durable `id`. Matching an existing record by `(package, kind, requestCode, Intent.filterEquals)` returns its id, which gives `FLAG_UPDATE_CURRENT` / `FLAG_CANCEL_CURRENT` / `FLAG_NO_CREATE` their device meaning across processes |
+| `pendingIntentCancel` | app → world | `id` |
+| `pendingIntentSend` | anyone → world | `id`, `code`, `fillIn` (an intent), `permission`; the world applies `fillIn` as `Intent.fillIn` does (honouring `FLAG_IMMUTABLE`), consumes a `FLAG_ONE_SHOT` record, and asks the creator to run it |
+| `pendingIntentRun` | world → creator | the record and the filled intent: the creator `startActivity` / `sendBroadcast` / `startService`s it as itself. The hub starts the creator first if it is not running (`--apps`), as for any request |
+
+A notification's content, delete and full-screen intents and its actions then carry record ids, not
+`LIFE` tokens, and a tap or an action is a `pendingIntentSend` to the world. This is not only for
+notifications: alarms, widgets' click intents, `PendingIntent`s handed to another app, and geofences
+all have the same lifetime on a device. It needs `android-values/1` for intents first
+(`SIMULATOR_WIRE_CONTRACTS.md`). Until it lands, the world drops a process's notifications on its
+`bye`, as today, and a notification outliving its app's process comes with the durable records.
 
 ## Phase 1: one device list, drawn where it is drawn today
 
@@ -115,8 +134,9 @@ only where their list comes from:
 Screenshots, `hierarchy` ids (`notification_card`, `notification_action`, …), touch dispatch and the
 `notifications` / `notification` / `statusBar` commands are unchanged. So are the system UI preview
 shots (`.github/sysui/sysui_shots.py`, `wear_shots.py`): a device of one app must render exactly as
-before, and they show it. What changes is a device of several apps: B's notification is in A's shade,
-and it outlives B's process.
+before, and they show it. What changes is a device of several apps: B's notification is in A's
+shade. Once `PendingIntent`s are durable records in the world (above), it also outlives B's process,
+and a tap starts B again.
 
 Phase 1 also moves the status bar's sources (battery, connectivity, the wall clock's minute) into
 world services. Then every app's managers and the bar agree, and `TIME_TICK` / `CONNECTIVITY_CHANGE`
@@ -177,8 +197,9 @@ device.
 | Step | What | Size |
 |---|---|---|
 | 1 | `sim-sysui/1` notification ops as a schema (`docs/schema/`), with a transcript, as `wear-datalayer/1` | 1 day |
-| 2 | World `notifications` service; `NotificationStream` reports to it; `--world` only | 2–3 days |
+| 2 | World `notifications` service; `NotificationStream` reports to it; `--world` only. Notifications of a process that leaves are dropped, as today | 2–3 days |
 | 3 | Shade, heads-up and bar icons of the app on screen draw the device list; other apps' views as `displaylist/1`; interactions routed to owners. Evidence: a two-app shade before and after; existing sysui shots unchanged | 3–4 days |
+| 3b | `android-values/1` intents, then durable `PendingIntent` records in the world (`pendingIntentRecord` / `Send` / `Run`), replacing `LIFE` tokens for notifications first; notifications then survive their app's process | 3–4 days |
 | 4 | Battery, connectivity and minute ticks as world services; the bar and every app read them | 2–3 days |
 | 5 | Phone → watch notification bridging between worlds | 2 days |
 | 6 | Phase 2 design spike: the status bar alone as an `.rc` document composited by the desktop host; screenshot, hierarchy and input merging for that one layer; measure a no-app boot | 1 week |
