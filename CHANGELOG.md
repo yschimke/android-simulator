@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.44.0](https://github.com/yschimke/android-simulator/compare/v0.43.0...v0.44.0) (2026-12-11)
+
+
+### Features
+
+* draw the share sheet on phones ([#515](https://github.com/yschimke/android-simulator/issues/515)) ([08c2b38](https://github.com/yschimke/android-simulator/commit/08c2b3840389258961e89c0922d19192221d0c78))
+
+
+### Bug Fixes
+
+* dismiss the share sheet when its app leaves, and scroll its apps ([#517](https://github.com/yschimke/android-simulator/issues/517)) ([6b8e629](https://github.com/yschimke/android-simulator/commit/6b8e629d4493639b724d208c0807de848ab79a10))
+* keep the CLI's stdout and stderr UTF-8 without a locale ([#518](https://github.com/yschimke/android-simulator/issues/518)) ([19ad59f](https://github.com/yschimke/android-simulator/commit/19ad59f8fb93b32a4b5642b1997a03e8a6375929))
+* **simulator:** bound ImageReader.acquireLatestImage's drain loop ([#514](https://github.com/yschimke/android-simulator/issues/514)) ([8a45244](https://github.com/yschimke/android-simulator/commit/8a4524401fe0ad8a89c2430e30dca5eb5438f3cd))
+* **simulator:** load React Native's merged libraries when R8 removed the mapping's interface ([#519](https://github.com/yschimke/android-simulator/issues/519)) ([ac5b4ca](https://github.com/yschimke/android-simulator/commit/ac5b4cad8c65839d806bbc922ba128ffa2992f83))
+
 ## [0.43.0](https://github.com/yschimke/android-simulator/compare/v0.42.0...v0.43.0) (2026-12-11)
 
 
