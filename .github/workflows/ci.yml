@@ -97,6 +97,15 @@ jobs:
             --apk samples/gl/build/outputs/apk/debug/gl-debug.apk \
             --check gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/gl-smoke
 
+      - name: Find samples/debug-tools' leak with LeakCanary in the simulator
+        run: |
+          set -euo pipefail
+          ./gradlew :samples:debug-tools:assembleDebug
+          python3 .github/scripts/simulator_smoke.py \
+            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
+            --apk samples/debug-tools/build/outputs/apk/debug/debug-tools-debug.apk \
+            --check leakcanary --sdk 36 --java "$JAVA_HOME_21_X64" --out build/leakcanary-smoke
+
       # A native renderer shaped like Unity's player: its x86_64 libraries on the bionic route, drawing
       # through ANativeWindow and EGL on the host's OpenGL ES (docs/design/SIMULATOR_UNITY.md).
       - name: Draw samples/native-gl's engine thread on the host's OpenGL ES in the simulator

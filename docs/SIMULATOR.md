@@ -2586,6 +2586,22 @@ the proxy, each HTTPS one starting with its `CONNECT`. The file is written on a 
 through a bounded queue, so a socket never waits on the disk or on Wireshark; what the queue could
 not take is counted as `dropped`.
 
+#### Heap dumps and LeakCanary
+
+`Debug.dumpHprofData(path)` writes a heap dump, as ART's does: the simulator JVM's own (HotSpot's
+`dumpHeap`, live objects only), which is the same HPROF format. So
+[LeakCanary](https://square.github.io/leakcanary/) runs as on a phone: it watches destroyed
+activities, fragments and view models, dumps the heap when it finds some retained (or when its
+notification is tapped), and Shark reports each leak's path from its GC root. The dump holds the
+whole JVM, so the framework's and Robolectric's objects sit beside the app's, but a path through the
+app's classes is the one a device has. Analysis takes seconds: about 15 s for
+[`samples/debug-tools`](../samples/debug-tools)' one leaked activity.
+
+The app does not see the simulator's JUnit. LeakCanary, like other libraries, reads a findable
+`org.junit.Test` as "running in a unit test" and turns itself off. A lookup from the APK's own code
+(`Class.forName`, or a class it links) finds `org.junit.*` and `junit.*` only when the APK bundles
+JUnit or the run is an [instrumentation run](#instrumentation-tests).
+
 #### Inspecting layout
 
 The window's Tools → Layout Inspector shows what `hierarchy` sees (views, and Compose semantics
