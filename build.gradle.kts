@@ -30,6 +30,26 @@ tasks.named("check") {
     .forEach { sub -> dependsOn("${sub.path}:check") }
 }
 
+// `./gradlew check` (every project's `check`, the samples' too) in two halves, for CI's jobs to run
+// side by side (ci.yml): the simulator's own modules, and the apps (the samples and system apps).
+fun isApp(path: String) = path.startsWith(":samples:") || path.startsWith(":system-apps:")
+
+tasks.register("checkSimulator") {
+  group = "verification"
+  description = "Runs check in every project but the samples and system apps."
+  subprojects
+    .filter { it.buildFile.exists() && !isApp(it.path) }
+    .forEach { sub -> dependsOn("${sub.path}:check") }
+}
+
+tasks.register("checkApps") {
+  group = "verification"
+  description = "Runs check in the samples and system apps."
+  subprojects
+    .filter { it.buildFile.exists() && isApp(it.path) }
+    .forEach { sub -> dependsOn("${sub.path}:check") }
+}
+
 subprojects {
   plugins.withId("com.ncorti.ktfmt.gradle") {
     ktfmtCheckAll.configure { dependsOn(tasks.named("ktfmtCheck")) }

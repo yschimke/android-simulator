@@ -93,6 +93,30 @@ public class SandboxProxy(
     this.upstream = upstream
   }
 
+  /**
+   * Hosts decided while the app runs ([HostApprovals]): a host off [allow] waits for a person's or
+   * an agent's answer instead of being refused, and an empty [allow] then lets nothing through
+   * unasked. Set only by the constructor that takes it, as [upstream] is.
+   */
+  public var approvals: HostApprovals? = null
+    private set
+
+  /** A proxy that asks [approvals] about each host off [allow]. */
+  public constructor(
+    socket: File,
+    allow: Set<String> = emptySet(),
+    hostPorts: Set<Int> = emptySet(),
+    onBlocked: (String) -> Unit = {},
+    proxies: ProxySelector? = ProxySelector.getDefault(),
+    blockPrivateNetworks: Boolean = false,
+    ports: Set<Int>? = null,
+    upstream: File? = null,
+    approvals: HostApprovals?,
+  ) : this(socket, allow, hostPorts, onBlocked, proxies, blockPrivateNetworks, ports) {
+    this.upstream = upstream
+    this.approvals = approvals
+  }
+
   /** Per host the app asked for: connections made, and refused. */
   public class HostStats {
     internal val connectionCount = AtomicLong()
@@ -174,7 +198,8 @@ public class SandboxProxy(
   }
 
   internal fun allows(host: String): Boolean {
-    if (allow.isEmpty()) return true
+    // Asking about each host, an empty list is none of them, not all.
+    if (allow.isEmpty()) return approvals == null
     val h = host.lowercase().trimEnd('.')
     return allow.any { a -> h == a || h.endsWith(".$a") }
   }
@@ -215,9 +240,12 @@ public class SandboxProxy(
           else "the host's port $port is not on the app's --allow-host-ports list"
         isLoopback(host) -> LOOPBACK_REFUSAL
         blockPrivateNetworks && isPrivateLiteral(host) -> PRIVATE_REFUSAL
-        !allows(host) -> "$host is not on the app's --allow-host list"
+        // The port first: a host the app cannot reach at this port is not worth asking about.
         ports != null && port !in ports -> "port $port is not one the app may reach"
-        else -> null
+        allows(host) -> null
+        approvals == null -> "$host is not on the app's --allow-host list"
+        // Asked last, since it may wait: only a host nothing else refuses.
+        else -> approvalRefusal(approvals!!, host, port)
       }
     if (refusal != null) {
       stats.refusedCount.incrementAndGet()
@@ -294,6 +322,18 @@ public class SandboxProxy(
       back.join()
     }
   }
+
+  /**
+   * Why [host], off [allow], is refused after asking [approvals] (which may wait for an answer), or
+   * null when it was granted.
+   */
+  private fun approvalRefusal(approvals: HostApprovals, host: String, port: Int): String? =
+    when {
+      approvals.await(host, port) -> null
+      approvals.decisions[host.lowercase().trimEnd('.')]?.state == HostApprovals.State.DENIED ->
+        "$host was refused for this session"
+      else -> "$host is waiting for approval (the `hosts` command grants it)"
+    }
 
   /** A connection to [host]:[port], through the host's own proxy when it has one. */
   private class Upstream(

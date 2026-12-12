@@ -14,8 +14,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    name: Build & Test
+  # `./gradlew check :simulator-cli:distTar` and the simulator's smoke runs, once one job of about
+  # 25 minutes, in jobs side by side: the simulator's tests, the apps' checks, the distribution,
+  # and each smoke run. `Build & Test`, the check the main branch requires, passes when they all do.
+  simulator-tests:
+    name: Simulator tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -23,47 +26,17 @@ jobs:
         with:
           persist-credentials: false
 
-      # The simulator's converter, which bundles the system apps into lib-apps/: Java 21. Gradle
-      # itself runs on 17, set up after it.
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        id: jdk21
+      # Java 21 for the simulator's converter, which the tests that launch a simulator run.
+      - uses: ./.github/actions/gradle-setup
+        id: setup
         with:
-          distribution: temurin
-          java-version: '21'
-
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 17.0.21+100000002
-
-      - name: Ensure Android SDK platform 36 and the NDK are installed
-        run: .github/scripts/android-sdk-install.sh --ndk "platforms;android-36"
-
-      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-      - name: Resolve Maven Central through its mirror
-        shell: bash
-        # A checkout of an older tag (release recovery) has no script: build as that tag did.
-        run: |
-          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
-            mkdir -p "$HOME/.gradle/init.d"
-            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
-          fi
-
-      # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
-      - uses: ./.github/actions/android-all-cache
-
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-        with:
-          cache-provider: basic
-
-      - name: Check Kotlin formatting
-        run: ./gradlew ktfmtCheckAll
+          java21: 'true'
 
       # The sandbox's tests run a hostile JVM under bubblewrap, and skip without it. Ubuntu's AppArmor
       # restricts unprivileged user namespaces; a profile lets bwrap alone make them. Not the
       # system-wide sysctl: Chromium's tests read it to decide whether its own sandbox can start.
-      # Mesa's EGL and OpenGL ES: SimulatorShadowGLSurfaceViewTest and samples/gl draw on llvmpipe
-      # (HostGl), and skip or draw nothing without them.
+      # Mesa's EGL and OpenGL ES: SimulatorShadowGLSurfaceViewTest draws on llvmpipe (HostGl), and
+      # skips without them.
       - name: Install bubblewrap for the sandbox's tests, and Mesa's EGL
         run: |
           .github/scripts/apt-install.sh bubblewrap libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
@@ -75,61 +48,127 @@ jobs:
           fi
           bwrap --ro-bind / / --unshare-all --die-with-parent true && echo "bubblewrap runs"
 
-      - name: Run unit tests and package distribution
+      - name: Run the simulator's tests
         env:
-          COMPOSE_PREVIEW_SIMULATOR_JAVA: ${{ steps.jdk21.outputs.path }}
-        run: ./gradlew check :simulator-cli:distTar -Pandroid-simulator.systemApps=true -Pandroid-simulator.bionic=true
+          COMPOSE_PREVIEW_SIMULATOR_JAVA: ${{ steps.setup.outputs.java21-path }}
+        run: ./gradlew :checkSimulator -Pandroid-simulator.systemApps=true -Pandroid-simulator.bionic=true
 
-      - name: Run the USB sample's androidTest suite in the simulator
-        run: |
-          set -euo pipefail
-          ./gradlew :simulator-cli:installDist :samples:usb:assembleDebug :samples:usb:assembleDebugAndroidTest
-          # The simulator runs on Java 21; the runner image has one beside the build's 17.
-          COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" \
-            simulator/cli/build/install/android-simulator/bin/android-simulator \
-            samples/usb/build/outputs/apk/debug/usb-debug.apk \
-            --instrument samples/usb/build/outputs/apk/androidTest/debug/usb-debug-androidTest.apk \
-            --sdk 36 --test-json build/usb-tests.json
+  apps:
+    name: Formatting and the apps' checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Draw samples/gl's GLSurfaceView on the host's OpenGL ES in the simulator
-        run: |
-          set -euo pipefail
-          ./gradlew :samples:gl:assembleDebug
-          python3 .github/scripts/simulator_smoke.py \
-            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
-            --apk samples/gl/build/outputs/apk/debug/gl-debug.apk \
-            --check gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/gl-smoke
+      - uses: ./.github/actions/gradle-setup
 
-      - name: Find samples/debug-tools' leak with LeakCanary in the simulator
-        run: |
-          set -euo pipefail
-          ./gradlew :samples:debug-tools:assembleDebug
-          python3 .github/scripts/simulator_smoke.py \
-            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
-            --apk samples/debug-tools/build/outputs/apk/debug/debug-tools-debug.apk \
-            --check leakcanary --sdk 36 --java "$JAVA_HOME_21_X64" --out build/leakcanary-smoke
+      - name: Check Kotlin formatting
+        run: ./gradlew ktfmtCheckAll
 
-      # The same app's release build, without LeakCanary or a logging interceptor: the simulator's
-      # own leak detector and network logcat stand in for them.
-      - name: Find samples/debug-tools' leak with the simulator's own leak detector
-        run: |
-          set -euo pipefail
-          ./gradlew :samples:debug-tools:assembleRelease
-          python3 .github/scripts/simulator_smoke.py \
-            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
-            --apk samples/debug-tools/build/outputs/apk/release/debug-tools-release-unsigned.apk \
-            --check debug-tools --sdk 36 --java "$JAVA_HOME_21_X64" --out build/debug-tools-smoke
+      - name: Check the samples and system apps
+        run: ./gradlew :checkApps
 
-      # A native renderer shaped like Unity's player: its x86_64 libraries on the bionic route, drawing
-      # through ANativeWindow and EGL on the host's OpenGL ES (docs/design/SIMULATOR_UNITY.md).
-      - name: Draw samples/native-gl's engine thread on the host's OpenGL ES in the simulator
-        run: |
-          set -euo pipefail
-          ./gradlew :simulator-cli:installDist -Pandroid-simulator.bionic=true :samples:native-gl:assembleDebug
-          python3 .github/scripts/simulator_smoke.py \
-            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
-            --apk samples/native-gl/build/outputs/apk/debug/native-gl-debug.apk \
-            --check native-gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/native-gl-smoke
+  # The distribution as a release builds it: the system apps' bundles (each app through R8, then
+  # converted on Java 21) and the bionic stand-ins.
+  distribution:
+    name: Distribution
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/gradle-setup
+        id: setup
+        with:
+          java21: 'true'
+
+      - name: Package the distribution
+        env:
+          COMPOSE_PREVIEW_SIMULATOR_JAVA: ${{ steps.setup.outputs.java21-path }}
+        run: ./gradlew :simulator-cli:distTar -Pandroid-simulator.systemApps=true -Pandroid-simulator.bionic=true
+
+  # Sample apps in the simulator, each in its own job. The simulator runs on Java 21; the runner
+  # image has one beside the build's 17 (`JAVA_HOME_21_X64`, the image's own variable, read in the
+  # shell: it is not in the workflow's env context).
+  smoke:
+    name: Simulator smoke (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The USB sample's androidTest suite.
+          - name: usb
+            build: :simulator-cli:installDist :samples:usb:assembleDebug :samples:usb:assembleDebugAndroidTest
+            run: |
+              COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" "$CLI" \
+                samples/usb/build/outputs/apk/debug/usb-debug.apk \
+                --instrument samples/usb/build/outputs/apk/androidTest/debug/usb-debug-androidTest.apk \
+                --sdk 36 --test-json build/usb-tests.json
+          # samples/gl's GLSurfaceView, and samples/native-gl's engine thread (a native renderer
+          # shaped like Unity's player: its x86_64 libraries on the bionic route, drawing through
+          # ANativeWindow and EGL, docs/design/SIMULATOR_UNITY.md), on the host's OpenGL ES.
+          - name: gl
+            build: :simulator-cli:installDist -Pandroid-simulator.bionic=true :samples:gl:assembleDebug :samples:native-gl:assembleDebug
+            run: |
+              python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
+                --apk samples/gl/build/outputs/apk/debug/gl-debug.apk \
+                --check gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/gl-smoke
+              python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
+                --apk samples/native-gl/build/outputs/apk/debug/native-gl-debug.apk \
+                --check native-gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/native-gl-smoke
+          # samples/debug-tools' leak, found by LeakCanary.
+          - name: leakcanary
+            build: :simulator-cli:installDist :samples:debug-tools:assembleDebug
+            run: |
+              python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
+                --apk samples/debug-tools/build/outputs/apk/debug/debug-tools-debug.apk \
+                --check leakcanary --sdk 36 --java "$JAVA_HOME_21_X64" --out build/leakcanary-smoke
+          # The same app's release build, without LeakCanary or a logging interceptor: the
+          # simulator's own leak detector and network logcat stand in for them.
+          - name: leak-detector
+            build: :simulator-cli:installDist :samples:debug-tools:assembleRelease
+            run: |
+              python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
+                --apk samples/debug-tools/build/outputs/apk/release/debug-tools-release-unsigned.apk \
+                --check debug-tools --sdk 36 --java "$JAVA_HOME_21_X64" --out build/debug-tools-smoke
+    env:
+      CLI: simulator/cli/build/install/android-simulator/bin/android-simulator
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/gradle-setup
+
+      # Mesa's EGL and OpenGL ES: the GL samples draw on llvmpipe (HostGl).
+      - name: Install Mesa's EGL
+        run: .github/scripts/apt-install.sh libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
+
+      - name: Build the simulator and the sample
+        env:
+          TASKS: ${{ matrix.build }}
+        # Word-split on purpose: one argument per task.
+        run: ./gradlew $TASKS
+
+      - name: Run the sample in the simulator
+        env:
+          RUN: ${{ matrix.run }}
+        run: bash -euo pipefail -c "$RUN"
+
+  python:
+    name: Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Test host-natives index tooling
         run: python3 -m unittest discover -s host-natives -p 'test_*.py'
@@ -147,6 +186,23 @@ jobs:
         run: |
           python3 -m pip install --user --break-system-packages jsonschema pyyaml
           python3 -m unittest discover -s fixtures -p 'test_*.py'
+
+  # The check the main branch's ruleset requires, by this name: green only when every job above is.
+  build:
+    name: Build & Test
+    if: always()
+    needs: [simulator-tests, apps, distribution, smoke, python]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the jobs' results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || { echo "::error::a job ended $result"; exit 1; }
+          done
 
   # The hosted service (`simulator-service`, sim.coo.ee) against real simulators: SimulatorE2ETest
   # boots a phone, a watch and a paired pair from this commit's distribution through the service's

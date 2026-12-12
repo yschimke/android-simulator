@@ -381,7 +381,11 @@ final class LockScreen implements SimulatorHooks.LockScreenHost {
     PhoneSystemUi.simId(clock, "lock_clock");
     content.addView(clock, PhoneSystemUi.wide());
     TextView date =
-        ui.text(DateFormat.format("EEEE, MMMM d", new Date()).toString(), 16, 0xFFC4C7C5);
+        ui.text(
+            DateFormat.format("EEEE, MMMM d", new Date(DeviceClock.currentTimeMillis()))
+                .toString(),
+            16,
+            0xFFC4C7C5);
     date.setGravity(Gravity.CENTER_HORIZONTAL);
     date.setPadding(0, 0, 0, ui.dp(24));
     content.addView(date, PhoneSystemUi.wide());
@@ -416,7 +420,9 @@ final class LockScreen implements SimulatorHooks.LockScreenHost {
   }
 
   private String clockText() {
-    return DateFormat.format(DateFormat.is24HourFormat(app) ? "HH:mm" : "h:mm", new Date())
+    return DateFormat.format(
+            DateFormat.is24HourFormat(app) ? "HH:mm" : "h:mm",
+            new Date(DeviceClock.currentTimeMillis()))
         .toString();
   }
 

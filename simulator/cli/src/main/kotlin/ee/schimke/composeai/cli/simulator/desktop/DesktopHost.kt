@@ -38,6 +38,13 @@ internal interface DesktopHost {
   /** Asks the person a yes/no [question]; true for yes. */
   fun confirm(title: String, question: String): Boolean
 
+  /**
+   * Asks the person to choose between [yes] and [no], [lines] the question (plain text, one label
+   * each: never markup, since an app's strings are in them); true for [yes].
+   */
+  fun choose(title: String, lines: List<String>, yes: String, no: String): Boolean =
+    confirm(title, lines.joinToString(" "))
+
   /** A short message for the window's status line. */
   fun notice(message: String)
 }
@@ -112,6 +119,31 @@ internal class AwtDesktopHost(
     JOptionPane.showConfirmDialog(owner(), question, title, JOptionPane.OK_CANCEL_OPTION) ==
       JOptionPane.OK_OPTION
   }
+
+  override fun choose(title: String, lines: List<String>, yes: String, no: String): Boolean =
+    onEdt {
+      // A JLabel renders `<html>` as markup (remote images included), and decides so when its text
+      // is set: each label is made empty, has that turned off, and only then gets its line.
+      val labels =
+        lines
+          .map { line ->
+            javax.swing.JLabel().apply {
+              putClientProperty("html.disable", true)
+              text = line
+            }
+          }
+          .toTypedArray()
+      JOptionPane.showOptionDialog(
+        owner(),
+        labels,
+        title,
+        JOptionPane.YES_NO_OPTION,
+        JOptionPane.QUESTION_MESSAGE,
+        null,
+        arrayOf(yes, no),
+        no,
+      ) == 0
+    }
 
   override fun notice(message: String) = onNotice(message)
 

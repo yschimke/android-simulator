@@ -927,6 +927,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `settings` | `op` (`get` / `put` / `delete`), `namespace` (`system` / `secure` / `global`), `key`, `value`? | `Settings.*`; a put the system acts on is applied (below) |
 | `network` | `mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `bluetooth` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `lanHosts`? (name → address), `dataSaver`? | the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state |
 | `networkSecurity` | `host`? (a name, or a list), `enforce`?, `userCertificates`? (PEM or DER files) | the app's [network security config](#network-security-config) (`source`, `base`, `domainConfigs`, `debugOverrides`), the cleartext requests it refused (`enforcement`) and the handshakes its trust anchors and pins refused (`trust`); with `host`, which configuration each host gets and whether it may use cleartext; with `userCertificates`, the device's user-installed CAs |
+| `hosts` | `allow`? (a host, or a list), `deny`? (a host, or a list), `forget`? (a host, or a list) | answered by the CLI, with `--desktop --host-approval`: the hosts the sandboxed app asked for off `--allow-host` this session (`state` `pending` / `granted` / `denied`, `by`, `port`, the proxy's `connections` and `refused`); `allow` lets one through for the session (its subdomains too) and answers the connections waiting on it, `deny` refuses it, `forget` asks again next time ([below](#as-a-desktop-app)) |
 | `wifi` | `op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`? | access points in range, the one associated with, and the app's peer-to-peer requests |
 | `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `rfcomm` / `rfcommClose` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `uuids`? / `rfcomm`?, `socket`?, `battery`? / `level`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each, classic audio devices (headphones) connecting over A2DP and HFP, and RFCOMM sockets to them ([below](#network-wi-fi-and-bluetooth)) |
 | `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
@@ -4406,6 +4407,30 @@ through the proxy to the host's loopback, but only on the ports `--allow-host-po
 app cannot see what listens on the host unless asked. The `desktop` command's `network` lists each
 host the app reached or was refused, with counts.
 
+`--host-approval` decides those hosts while the app runs, for this session only, instead of refusing
+every host off `--allow-host` (and with no `--allow-host`, instead of letting every host through:
+then none is open until someone says so). The first time the app connects to such a host, its
+connection waits up to 30 s for an answer, and other connections to the same host wait on the same
+question. `--host-approval ask` asks the person in a dialog ("… wants to connect to api.example.com /
+Allow it for this session?", Allow or Block, Block the default); an agent on `--control stdio` is told too and may answer first.
+`--host-approval agent` asks only the agent: it gets a `hostRequest` event (`host`, `port`, `mode`)
+and answers with the `hosts` command:
+
+```json
+{"event":"hostRequest","host":"api.example.com","port":443,"mode":"agent"}
+{"id":7,"cmd":"hosts","allow":"api.example.com"}
+{"id":8,"cmd":"hosts","deny":["ads.example.net"],"forget":"cdn.example.org"}
+```
+
+A grant covers the host's subdomains, as an `--allow-host` entry does, and lets the waiting
+connections through; a deny refuses at once from then on, and a host's own deny outranks a grant of
+its parent domain. An unanswered request is refused when its wait ends but stays `pending`, so a
+later grant lets the app's next try through; at most 32 hosts wait at once. `forget` asks again next
+time. The `hosts` answer, and `hostApproval` in the `desktop` command's, list each host with its
+`state` (`pending`, `granted`, `denied`), who decided it (`by`: `person` or `agent`), its `port`
+and the proxy's counts. Nothing is saved: the next launch asks again. A grant never reaches what the
+proxy refuses on other grounds: the host's loopback, and ports off its list.
+
 Robolectric unpacks about 160 MB of fonts, ICU data and hyphenation patterns into
 `java.io.tmpdir` on every start that finds them missing, and a sandbox's temporary directory is
 always new. So the first sandboxed launch boots the system image once, unsandboxed and with no app,
@@ -5405,7 +5430,8 @@ What the apps share:
   - A sticky broadcast is kept by every app, so a receiver another app registers later gets it.
   - A receiver permission is checked against the receiving app's permissions. Each app that gets
     one reports a `broadcast` event naming the sender (`from`). The system's own implicit
-    broadcasts (`TIME_TICK`, `CONNECTIVITY_CHANGE`) are each app's simulator's.
+    broadcasts (`TIME_TICK`, `CONNECTIVITY_CHANGE`) are each app's simulator's; with `--world` they
+    follow the device's one battery, networks and clock (below).
 - **Content providers.** Each app reaches the others' providers by authority, every call run by
   the owning app's provider in its own simulator with the caller as its `getCallingPackage()`:
   `query` (typed rows: integers, floats, strings, blobs, nulls), `insert`, `update`, `delete`,
@@ -5541,6 +5567,13 @@ app's notification is done by that app, which answers with a `notificationAct` e
 `key`. A notification's `PendingIntent`s are records the world holds, so it outlives the app's
 process, as on a device (but for a foreground service's): a tap or an action on it then starts the
 app (with `--apps`) and sends its intent; a reply or a custom view's control needs the app running.
+The device's battery, networks and wall clock are the world's too: a `battery`, `network` or
+`clock` command to any app (or its quick settings, or a setting it writes) changes every app's
+`BatteryManager`, `ConnectivityManager` and clock, each app sends the broadcasts a device would
+(`ACTION_BATTERY_CHANGED`, `CONNECTIVITY_ACTION`, `ACTION_TIME_CHANGED`), every status bar draws
+the same ones, and `TIME_TICK` comes on the same minute. An app's own HTTP replay and routes stay
+its own. Another app's `clock advance` moves this app's clock as a `set` does: its alarms due by
+then fire on its next cycle.
 See
 [`design/SIMULATOR_WORLD.md`](design/SIMULATOR_WORLD.md) and
 [`design/SIMULATOR_SYSUI_WORLD.md`](design/SIMULATOR_SYSUI_WORLD.md).

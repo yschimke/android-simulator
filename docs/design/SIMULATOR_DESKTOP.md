@@ -324,7 +324,10 @@ has no network.
 The app's network is the shell's proxy: an HTTP proxy (`CONNECT` and plain HTTP) on a Unix socket in
 the shared directory, which `:simulator-host`'s `ProxyRelay` serves inside the sandbox on a loopback
 port and makes the JVM's `http(s).proxyHost`. It goes out through the host's own proxy when the
-shell's JVM has one, can be limited to `--allow-host` hosts, and records each host.
+shell's JVM has one, can be limited to `--allow-host` hosts, and records each host. With
+`--host-approval ask` or `agent`, a host off that list waits for the person's (a dialog) or the
+agent's (a `hostRequest` event and the `hosts` command) answer, which lasts the session
+([SIMULATOR.md](../SIMULATOR.md#as-a-desktop-app)).
 
 `samples/desktop`'s "Probe the host" row tries what a hostile app would. On this container:
 

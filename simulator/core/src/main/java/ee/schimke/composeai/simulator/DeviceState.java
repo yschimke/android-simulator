@@ -115,7 +115,8 @@ final class DeviceState {
       mutated = true;
     }
     if (c.has("status")) {
-      batteryStatusOverride = parseStatus(c.get("status"));
+      // null: the status follows the charger and the level again.
+      batteryStatusOverride = c.isNull("status") ? -1 : parseStatus(c.get("status"));
       mutated = true;
     }
     if (c.has("present")) {
@@ -148,6 +149,38 @@ final class DeviceState {
       }
     }
     return describeBattery();
+  }
+
+  /**
+   * The battery as the device's world keeps it ({@code sim-sysui/1}'s {@code battery} part): what
+   * the {@code battery} command sets, each field, so another app's {@link #followBattery} makes its
+   * battery this one.
+   */
+  JSONObject batteryPart() {
+    return new Protocol.Json()
+        .put("level", batteryLevel)
+        .put("plugged", pluggedName(plugged))
+        .put("health", healthName(batteryHealth))
+        .put("status", batteryStatusOverride < 0 ? null : statusName(batteryStatusOverride))
+        .put("present", batteryPresent)
+        .put("powerSave", powerSave)
+        .object();
+  }
+
+  /**
+   * Makes this app's battery the device's [part] ({@link #batteryPart}), sending what the system
+   * would for each change (the sticky {@code ACTION_BATTERY_CHANGED}, power connected, low, power
+   * saving).
+   */
+  void followBattery(JSONObject part) {
+    try {
+      JSONObject fields = new JSONObject(part.toString());
+      // Absent: a part written before the field existed keeps this app's own.
+      if (!fields.has("status")) fields.put("status", JSONObject.NULL);
+      battery(fields);
+    } catch (JSONException e) {
+      throw new IllegalArgumentException("battery part: " + e.getMessage(), e);
+    }
   }
 
   private void applyBattery(boolean initial) {

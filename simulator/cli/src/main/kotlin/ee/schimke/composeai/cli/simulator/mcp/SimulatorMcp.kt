@@ -2033,7 +2033,10 @@ class SimulatorMcp(
           "(applies a device state document); backup {to, transport?} (the app's backup set, as " +
           "bmgr makes it); restore {from?, transport?} (the app on a new phone, from a backup " +
           "set); peer {op?: start|stop|status, name, command} (a process playing a device); " +
-          "desktop {size?} (a --desktop launch's window); quit (exits the simulator). Bundled " +
+          "desktop {size?} (a --desktop launch's window); hosts {allow?, deny?, forget?} " +
+          "(with --desktop --host-approval: grants or refuses, for the session, the hosts the " +
+          "sandboxed app asked for, each announced by a hostRequest event); quit (exits the " +
+          "simulator). Bundled " +
           "plugins, each with an action or op and the arguments docs/SIMULATOR.md lists: auth " +
           "(Google sign-in and accounts), blockstore, restoreCredential (Block Store and Restore " +
           "Credentials), gmsLocation (fused location), gmsHome (Matter and Thread), maps, billing, " +
@@ -2596,6 +2599,7 @@ class SimulatorMcp(
         "restore",
         "peer",
         "desktop",
+        "hosts",
         "quit",
         "whs",
         "auth",

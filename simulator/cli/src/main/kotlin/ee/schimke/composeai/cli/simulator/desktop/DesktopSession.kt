@@ -54,10 +54,20 @@ internal class DesktopSession(
   private val inbox: File? = null,
   /** How a file of the app's is copied out to the host ([DesktopBroker]'s `copyOut`). */
   private val copyOut: ((File, File) -> Unit)? = null,
-  /** The sandboxed app's network: the shell's proxy, started with the session. */
+  /**
+   * The sandboxed app's network: the shell's proxy, started with the session, asking [approvals]
+   * (null without `--host-approval`) about hosts off its list.
+   */
   private val proxy:
-    ((onBlocked: (String) -> Unit) -> ee.schimke.composeai.simulator.launch.sandbox.SandboxProxy)? =
+    ((
+      onBlocked: (String) -> Unit,
+      approvals: ee.schimke.composeai.simulator.launch.sandbox.HostApprovals?,
+    ) -> ee.schimke.composeai.simulator.launch.sandbox.SandboxProxy)? =
     null,
+  /**
+   * `--host-approval`: `ask` or `agent` ([DesktopHostApprovals]); null to refuse unlisted hosts.
+   */
+  hostApproval: String? = null,
   /** The app's launcher icon at a few sizes, for the window and the dock; none for Java's. */
   icons: List<java.awt.Image> = emptyList(),
   /** What the APK uses that the simulator cannot run or only simulates ([ApkBlockers]). */
@@ -156,9 +166,10 @@ internal class DesktopSession(
         },
     )
   }
+  private val desktopHost = AwtDesktopHost({ window.owner }, window::notice)
   private val broker =
     DesktopBroker(
-      AwtDesktopHost({ window.owner }, window::notice),
+      desktopHost,
       link,
       links = links,
       appName = { title },
@@ -166,9 +177,26 @@ internal class DesktopSession(
       copyOut = copyOut ?: DesktopBroker::copyAtomically,
     )
   private val staged = AtomicLong()
-  private val network = proxy?.invoke { host ->
-    window.notice("Blocked the app's connection to $host")
-  }
+  /** `--host-approval`'s decisions, when the app has a proxy to make them for. */
+  private val hostApprovals =
+    hostApproval
+      ?.takeIf { proxy != null }
+      ?.let { DesktopHostApprovals(it, desktopHost, { title }, agentOutput) }
+  private val network =
+    proxy?.invoke(
+      { host -> window.notice("Blocked the app's connection to $host") },
+      hostApprovals?.approvals,
+    )
+
+  /**
+   * The `hosts` control command ([DesktopHostApprovals.command]): the hosts decided this session,
+   * and `allow` / `deny` / `forget` to change them.
+   */
+  fun hosts(json: JsonObject): JsonObject =
+    hostApprovals?.command(json, network)
+      ?: throw IllegalStateException(
+        "hosts decides a sandboxed --desktop app's hosts; launch with --host-approval ask or agent",
+      )
 
   /** A picked host file, where the simulator can read it ([inbox]). */
   private fun stage(file: File): File {
@@ -482,6 +510,7 @@ internal class DesktopSession(
       complications?.let { put("complications", it.describe()) }
       style?.let { put("style", it.describe()) }
       for ((key, value) in window.describe()) put(key, describedJson(value))
+      hostApprovals?.let { put("hostApproval", it.describe(network)) }
       network?.let { proxy ->
         put(
           "network",
@@ -736,6 +765,7 @@ internal class DesktopSession(
           complications?.close()
           style?.close()
           network?.close()
+          hostApprovals?.close()
           saver.shutdownNow()
           glassesWindow?.close()
           window.close()

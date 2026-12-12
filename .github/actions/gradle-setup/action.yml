@@ -1,0 +1,56 @@
+name: Set up the Gradle build
+description: >
+  What every CI job that runs this repository's Gradle build needs before its first `./gradlew`:
+  Java 17 for Gradle (and Java 21 beside it, if asked), the Android SDK packages and the NDK, Maven
+  Central through its mirror, Robolectric's android-all cache and Gradle's own cache.
+inputs:
+  sdk-packages:
+    description: The Android SDK packages to install besides the NDK, space-separated.
+    required: false
+    default: platforms;android-36
+  java21:
+    description: >
+      Whether to set up Java 21 too (`java21-path`), for the simulator's converter: the system
+      apps' bundles and the tests that launch a simulator. Gradle itself runs on 17.
+    required: false
+    default: 'false'
+outputs:
+  java21-path:
+    description: Java 21's home, when `java21` is true.
+    value: ${{ steps.jdk21.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      if: inputs.java21 == 'true'
+      id: jdk21
+      with:
+        distribution: temurin
+        java-version: '21'
+
+    # Last, so it is JAVA_HOME.
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: 17.0.21+100000002
+
+    - name: Ensure the Android SDK packages and the NDK are installed
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.sdk-packages }}
+      # Word-split on purpose: one argument per package.
+      run: .github/scripts/android-sdk-install.sh --ndk $PACKAGES
+
+    # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+    - name: Resolve Maven Central through its mirror
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.gradle/init.d"
+        cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+
+    # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
+    - uses: ./.github/actions/android-all-cache
+
+    - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      with:
+        cache-provider: basic
