@@ -314,6 +314,12 @@ and reads bytes and main-thread time from the DevTools protocol:
 - **cmp**: `?render=cmp`; rc-players' Compose Multiplatform player (Wasm, Skiko), served by the
   service at `/rc-player/cmp/` and framed over the screen with `?stream=` pointing at the same
   `displayList.rcstream`. Input stays on the viewer (the frame takes no pointer events).
+  A `?render=cmp` page fetches the player's scripts, Wasm and fonts (`fonts/fonts.json`) at low
+  priority as soon as it loads, so they download while the app launches and the frame takes
+  them from the browser's cache. Jetchat on a local service, a cold cache throttled to 40 Mbit/s,
+  three runs: Start → first drawn screen 13.2–13.5 s before, 11.1–11.8 s after; frame made →
+  first drawn 7.0 s → 4.4–4.6 s, the rest being the player's own Wasm start and first document.
+  Compiling the Wasm on the page as well saved nothing measurable, so it only fetches.
 
 Two apps, five runs each, medians: the Data Layer sample's phone app (`demo`, a counter and a
 button) and the desktop sample (`desktop`, a status label, a 100-row list and an always-spinning
