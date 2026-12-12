@@ -88,27 +88,27 @@ class DeviceStateServiceTest {
   fun aSetOfNoPartOrAnUnknownOneIsRefused() {
     assertEquals(
       "a set names a part: battery, network, clock",
-      chat.request(World.SYSTEM, DeviceStateService.SET, EMPTY).error(),
+      chat.failure(World.SYSTEM, DeviceStateService.SET, EMPTY).message,
     )
     assertEquals(
       "no device state part volume",
       chat
-        .request(
+        .failure(
           World.SYSTEM,
           DeviceStateService.SET,
           buildJsonObject { put("volume", buildJsonObject { put("level", 3) }) },
         )
-        .error(),
+        .message,
     )
     assertEquals(
       "clock is an object",
       chat
-        .request(
+        .failure(
           World.SYSTEM,
           DeviceStateService.SET,
           buildJsonObject { put(DeviceStateService.CLOCK, 3) },
         )
-        .error(),
+        .message,
     )
     // Nothing of a refused set is kept.
     assertEquals(version(0), chat.request(World.SYSTEM, DeviceStateService.GET, EMPTY))
@@ -124,7 +124,5 @@ class DeviceStateServiceTest {
     val EMPTY = JsonObject(emptyMap())
 
     fun version(n: Int): JsonObject = buildJsonObject { put(DeviceStateService.VERSION, n) }
-
-    fun JsonObject.error(): String? = (this["busError"] as? JsonPrimitive)?.content
   }
 }

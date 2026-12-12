@@ -1071,7 +1071,10 @@ public final class DataLayer {
           frame("response")
               .put("to", from)
               .put("requestId", requestId)
-              .put("error", "no service in " + app.getPackageName() + " answers " + path));
+              .put(
+                  "error",
+                  BusError.noOp("no service in " + app.getPackageName() + " answers " + path)
+                      .toJson()));
       return;
     }
     answer.addOnCompleteListener(
@@ -1083,7 +1086,7 @@ public final class DataLayer {
             response.put("data", encode(bytes));
             event("response", "out", from, path, bytes, null);
           } else {
-            response.put("error", String.valueOf(task.getException()));
+            response.put("error", BusError.of(task.getException()).toJson());
           }
           send(response);
         });
@@ -1092,10 +1095,12 @@ public final class DataLayer {
   private void onResponse(JSONObject frame) {
     TaskCompletionSource<byte[]> response = pending.remove(frame.optInt("requestId"));
     if (response == null) return;
-    String error = DataLayerFrames.text(frame.opt("error"));
+    JSONObject error = frame.optJSONObject("error");
     if (error != null) {
       // The hub's reader thread: the app's task completes on its main looper, as Play services'.
-      tasks.fail(response, new ApiException(new Status(INTERNAL_ERROR, error)));
+      tasks.fail(
+          response,
+          new ApiException(new Status(INTERNAL_ERROR, BusError.fromJson(error).getMessage())));
       event("response", "in", frame.optString("from"), null, null, null);
       return;
     }

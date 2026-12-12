@@ -100,7 +100,8 @@ public class NotificationBridge(
     }
 
   override fun act(node: String, body: JsonObject): JsonObject {
-    if (!received.containsKey(node)) return World.busError("$node bridges no notifications here")
+    if (!received.containsKey(node))
+      throw BusError.illegalState("$node bridges no notifications here")
     val id = ids.incrementAndGet()
     val answer = CompletableFuture<JsonObject>()
     waiting[id] = answer
@@ -113,23 +114,23 @@ public class NotificationBridge(
     return try {
       answer.get(ACT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
     } catch (e: TimeoutException) {
-      World.busError("$node did not answer $ACT")
+      throw BusError.timedOut("$node did not answer $ACT")
     } catch (e: ExecutionException) {
-      World.busError("$node did not answer $ACT: ${e.cause?.message}")
+      throw BusError.of(e)
     } finally {
       waiting.remove(id)
     }
   }
 
   override fun onRequest(op: String, body: JsonObject, call: WorldCall): JsonObject {
-    if (op != CONFIG) return World.busError("no op $op")
-    val pkg = body.string("package") ?: return World.busError("a config names its package")
+    if (op != CONFIG) throw BusError.noOp("no op $op")
+    val pkg = body.string("package") ?: throw BusError.badRequest("a config names its package")
     if (call.pkg != null && call.pkg != pkg) {
-      return World.busError("${call.pkg} cannot configure $pkg's bridging")
+      throw BusError.denied("${call.pkg} cannot configure $pkg's bridging")
     }
     val enabled =
       (body["enabled"] as? JsonPrimitive)?.booleanOrNull
-        ?: return World.busError("a config says whether bridging is enabled")
+        ?: throw BusError.badRequest("a config says whether bridging is enabled")
     val tags =
       (body["excludedTags"] as? JsonArray).orEmpty().mapNotNull {
         (it as? JsonPrimitive)?.contentOrNull
@@ -175,7 +176,7 @@ public class NotificationBridge(
     } catch (e: IOException) {
       if (output != null) log("bridge: $e")
     } finally {
-      for (answer in waiting.values) answer.completeExceptionally(IOException("hub closed"))
+      for (answer in waiting.values) answer.completeExceptionally(BusError.gone("hub closed"))
     }
   }
 
@@ -189,7 +190,7 @@ public class NotificationBridge(
       HELLO -> if (sends) sendList(from)
       BYE ->
         if (received.remove(from) != null) {
-          for (answer in waiting.values) answer.completeExceptionally(IOException("$from left"))
+          for (answer in waiting.values) answer.completeExceptionally(BusError.gone("$from left"))
           notifications.bridgedChanged()
         }
       NOTIFICATIONS ->
@@ -207,22 +208,24 @@ public class NotificationBridge(
         val body = frame["body"] as? JsonObject ?: return
         // Off the link's thread: the owner's answer can take a while, and frames keep coming.
         acts.execute {
-          val answer = runCatching {
-            notifications.act(body)
-          }
-            .getOrElse { World.busError("$node: ${it.message ?: it}") }
+          val answer = runCatching { notifications.act(body) }
           send(
             frame(ACT_RESULT, from) {
               put("requestId", id)
-              put("body", answer)
+              answer.fold(
+                { put("body", it) },
+                { put("error", BusError.of(it).toJson()) },
+              )
             },
           )
         }
       }
       ACT_RESULT -> {
         val id = (frame["requestId"] as? JsonPrimitive)?.longOrNull ?: return
-        val body = frame["body"] as? JsonObject ?: return
-        waiting[id]?.complete(body)
+        val answer = waiting[id] ?: return
+        val error = frame["error"] as? JsonObject
+        if (error != null) answer.completeExceptionally(BusError.fromJson(error))
+        else answer.complete(frame["body"] as? JsonObject ?: JsonObject(emptyMap()))
       }
     }
   }

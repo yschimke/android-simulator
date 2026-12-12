@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Application;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import kotlin.Unit;
+import org.json.JSONObject;
 import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.Test;
@@ -103,6 +105,28 @@ public class WorldServicesTest {
     assertTrue(binder instanceof BinderParcels.Peer);
     assertNull(binder.queryLocalInterface(ThermalService.DESCRIPTOR));
     assertTrue(WorldServices.serves("thermalservice"));
+  }
+
+  @Test
+  public void aRequestTheWorldCannotDoFailsWithItsErrorCode() throws Exception {
+    BusError noOp = failure(DeviceBus.request(World.SYSTEM, "teleport", new JSONObject()));
+    assertEquals(BusError.UNKNOWN_TRANSACTION, noOp.code);
+
+    JSONObject act =
+        new JSONObject().put("package", "com.example.nobody").put("key", "5").put("act", "tap");
+    BusError refused = failure(DeviceBus.request(World.SYSTEM, "notificationAct", act));
+    assertEquals(BusError.EX_ILLEGAL_STATE, refused.code);
+    assertEquals("no notification 5 of com.example.nobody", refused.getMessage());
+  }
+
+  private static BusError failure(java.util.concurrent.Future<JSONObject> request)
+      throws Exception {
+    try {
+      fail("answered " + request.get(10, java.util.concurrent.TimeUnit.SECONDS));
+      throw new AssertionError();
+    } catch (java.util.concurrent.ExecutionException e) {
+      return (BusError) e.getCause();
+    }
   }
 
   @Test

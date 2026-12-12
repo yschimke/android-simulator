@@ -68,8 +68,6 @@ public final class WorldServices {
     DeviceBus.awaitRunning(SYSTEM);
     JSONObject answer =
         DeviceBus.request(SYSTEM, SERVICES, new JSONObject()).get(TIMEOUT_S, TimeUnit.SECONDS);
-    String error = Protocol.string(answer, "busError");
-    if (error != null) throw new IllegalStateException(error);
     JSONArray services = answer.getJSONArray("services");
     List<String> names = new ArrayList<>();
     for (int i = 0; i < services.length(); i++) {

@@ -198,7 +198,7 @@ final class NotificationStream {
   /**
    * Hears, on the main thread, each act on another app's notification once its owner answered: the
    * {@code notificationAct} event, {@code package}, {@code key} and {@code act} with the owner's
-   * answer ({@code started}) or a {@code busError}.
+   * answer ({@code started}) or the {@code error} it failed with.
    */
   void onActed(java.util.function.Consumer<JSONObject> listener) {
     acted.add(listener);
@@ -844,7 +844,9 @@ final class NotificationStream {
               try {
                 event = new JSONObject(named);
                 JSONObject result =
-                    failure != null ? DeviceBus.error(String.valueOf(failure)) : answer;
+                    failure != null
+                        ? new Protocol.Json().put("error", BusError.of(failure).toJson()).object()
+                        : answer;
                 for (java.util.Iterator<String> k = result.keys(); k.hasNext(); ) {
                   String name = k.next();
                   event.put(name, result.get(name));

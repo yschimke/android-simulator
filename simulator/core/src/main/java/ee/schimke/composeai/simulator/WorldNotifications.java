@@ -113,14 +113,16 @@ final class WorldNotifications {
   /**
    * Does what a person did in another app's shade to one of this app's notifications, as the
    * {@code notification} command does: a tap, action or reply answers with what sending its
-   * intent {@code started}; a dismissal with nothing, or a bus error when the notification stays.
+   * intent {@code started}; a dismissal with nothing. One that cannot be done throws the {@link
+   * BusError} the reply carries: a dismissal of one that stays, for one.
    */
   private JSONObject owner(String from, JSONObject body) throws JSONException {
     if (!WorldServices.SYSTEM.equals(from)) {
-      return DeviceBus.error(from + " cannot act on " + app.getPackageName() + "'s notifications");
+      throw BusError.denied(
+          from + " cannot act on " + app.getPackageName() + "'s notifications");
     }
     if (!app.getPackageName().equals(body.getString("package"))) {
-      return DeviceBus.error("no notification of " + body.getString("package") + " here");
+      throw BusError.illegalState("no notification of " + body.getString("package") + " here");
     }
     NotificationStream.Item item = stream.own(body.getString("key"));
     switch (body.getString("act")) {
@@ -138,19 +140,19 @@ final class WorldNotifications {
       case "click":
         {
           NotificationStream.ViewRenderer renderer = stream.renderer();
-          if (renderer == null) return DeviceBus.error(item.key + " has no controls drawn");
+          if (renderer == null) throw BusError.illegalState(item.key + " has no controls drawn");
           return started(renderer.click(item, body.getString("view"), body.getInt("click")));
         }
       case "dismiss":
         {
           JSONObject result = stream.dismiss(item, body.optBoolean("clearAll"));
           if (!result.optBoolean("dismissed")) {
-            return DeviceBus.error(item.key + " is " + result.optString("reason", "ongoing"));
+            throw BusError.illegalState(item.key + " is " + result.optString("reason", "ongoing"));
           }
           return new JSONObject();
         }
       default:
-        return DeviceBus.error("no act " + body.getString("act"));
+        throw BusError.badRequest("no act " + body.getString("act"));
     }
   }
 
@@ -274,9 +276,9 @@ final class WorldNotifications {
                 ignored -> DeviceBus.request(WorldServices.SYSTEM, op, body, /* early= */ true))
             .whenComplete(
                 (answer, failure) -> {
-                  String error =
-                      failure != null ? failure.toString() : Protocol.string(answer, "busError");
-                  if (error != null) System.err.println("world: " + op + ": " + error);
+                  if (failure != null) {
+                    System.err.println("world: " + op + ": " + BusError.of(failure));
+                  }
                 });
   }
 

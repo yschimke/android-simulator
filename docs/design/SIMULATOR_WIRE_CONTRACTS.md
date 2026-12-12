@@ -83,7 +83,7 @@ below).
 |---|---|---|
 | `hello` | `from` (address), `pid`, `pkg`, `early`? | Address is `<package>` or `<package>:<process>`. |
 | `request` | `from`, `pid`, `pkg`, `to`, `id` (sender-scoped long), `op`, `body`, `early`? | Runs on the receiver's main looper, or a binder thread for ops registered with `onBinderThread`. |
-| `reply` | `from`, `to`, `id`, `body` | An error is a **body** `{"busError": "<text>"}`, not an envelope field. |
+| `reply` | `from`, `to`, `id`, `body` or `error` | `error` is sim-transport/1's `{"code", "message", "class"?}`: what the handler threw, `UNKNOWN_TRANSACTION` for no such op, `DEAD_OBJECT` when no one is left to answer. The requester's future fails with it (`BusError`). |
 | `broadcast` | `from`, `event`, `body` | To every node; receiver runs it on its main looper. |
 | `bye` | `from`, `package`? | Written by the hub. Fails every request waiting on `from`; `onGone` listeners (binder death). |
 
@@ -167,9 +167,9 @@ Ordered by how much they block another implementation.
    flag day.
 5. **The two `hello`s disagree with each other and with the hub.** The device bus says `pkg`, the
    Data Layer and hub say `package`; `from` is an app address on one bus and a node id on the other;
-   the hub reads only `package`, so its `bye` on the device bus never carries one. Errors are a
-   `busError` body on one bus and an `error` field on the other. Ids are a sender-scoped `long` on
-   one and an `int requestId` on the other.
+   the hub reads only `package`, so its `bye` on the device bus never carries one. Ids are a
+   sender-scoped `long` on one and an `int requestId` on the other. (Errors were a `busError` body
+   on one bus and an `error` string on the other; both now carry sim-transport/1's `error`.)
 6. **Out-of-band shared filesystem.** `/sdcard` is a host directory every app's JVM mounts
    (`DevicePeers.SDCARD_PROPERTY`); a `ParcelFileDescriptor` crosses as a host path, mode and
    position (`SimulatorShadowParcelFileDescriptor`, magic `PfDp`); `createPipe()` is a host FIFO with
@@ -179,7 +179,7 @@ Ordered by how much they block another implementation.
 7. **Bootstrap through `-D` system properties.** Bus address, node id, peers, process name, pid,
    world on/off, sdcard, request timeout… 300+ `composeai.simulator.*` keys, read wherever they are
    needed. A non-JVM host needs a launch manifest (one JSON document, or env vars) instead.
-8. **Java-isms in bodies.** Errors are `String.valueOf(exception)`; components are
+8. **Java-isms in bodies.** Errors were `String.valueOf(exception)` (now an `error` code); components are
    `ComponentName.flattenToString()` (fine, but unspecified); service-bind answers depend on
    Robolectric's `ServiceConnection` behaviour (`nullBinding`).
 9. **Broadcast-to-all relay.** Every frame reaches every node, each filters by `to`/`package`. A
@@ -230,7 +230,9 @@ Concretely:
      plus `{"stream": <channel token>}` for peers that do not share it, using the Data Layer's
      channel frames.
    - Errors: `{"error": {"code": <EX_* or status>, "class"?, "message"}}` in the envelope on both
-     buses, replacing `busError` and `String.valueOf(e)`.
+     buses, replacing `busError` and `String.valueOf(e)`. **Done**: sim-transport/1's
+     `$defs/error`, `BusError` in `:simulator-core` and `:simulator-world`; a device bus `reply`,
+     a Data Layer `response` and a bridged `notificationActResult` carry it.
 4. **Write down the semantics** next to each op in the schema (`x-thread: main|binder`,
    `x-order: per-binder-oneway`, `x-timeout-ms`, `x-on-gone`) so a port knows what it must
    reproduce, not just what to parse.
@@ -307,7 +309,7 @@ simulator. The contracts let their *callers* be anything; they do not make the p
 | Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode. `sim-transport/1` and `wear-datalayer/1` **done**; the device bus envelope and the debug mode are left | 1–2 days |
 | `hello.speaks` negotiation; app-to-app `binderTransact` over `binder-wire/1` when both speak it (World path generalised); jser kept as fallback | 2–3 days |
 | `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras). Intents and bundles **done**, for `PendingIntent` records (`SIMULATOR_SYSUI_WORLD.md`) | 3–4 days |
-| Unified error envelope; hub routes by `to`. Routing **done** (`sim-transport/1`, above) | 1 day |
+| Unified error envelope; hub routes by `to`. Both **done** (`sim-transport/1`, above) | 1 day |
 | Per-op body schemas with semantic annotations | 2–3 days |
 | Python conformance peer + recorded fixtures in CI | 2–3 days |
 | Launch manifest; stream fallback for file descriptors | 2–4 days |

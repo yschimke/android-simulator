@@ -313,7 +313,7 @@
         }
       },
       "response": {
-        "description": "The answer to a request `message`: its bytes, or an error (no service answers the path, or the app's task failed).",
+        "description": "The answer to a request `message`: its bytes, or the `error` it failed with (sim-transport/1's): UNKNOWN_TRANSACTION when no service answers the path, else what the app's task failed with. The requester's task fails with an ApiException carrying its message.",
         "x-scope": "app",
         "allOf": [
           {
@@ -335,7 +335,7 @@
             "$ref": "#/$defs/base64"
           },
           "error": {
-            "type": "string"
+            "$ref": "https://github.com/yschimke/android-simulator/docs/schema/sim-transport.schema.json#/$defs/error"
           }
         },
         "not": {
@@ -676,7 +676,7 @@
         }
       },
       "notificationActResult": {
-        "description": "The bridging node's answer to a notificationAct: what its world's notificationAct replied (an empty object, or `error`).",
+        "description": "The bridging node's answer to a notificationAct: what its world's notificationAct replied: its `body`, or the `error` it failed with, unchanged.",
         "x-scope": "world",
         "x-sent-by": [
           "NotificationBridge"
@@ -689,8 +689,19 @@
         "required": [
           "package",
           "to",
-          "requestId",
-          "body"
+          "requestId"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "body"
+            ]
+          },
+          {
+            "required": [
+              "error"
+            ]
+          }
         ],
         "properties": {
           "type": {
@@ -704,6 +715,9 @@
           },
           "body": {
             "type": "object"
+          },
+          "error": {
+            "$ref": "https://github.com/yschimke/android-simulator/docs/schema/sim-transport.schema.json#/$defs/error"
           }
         }
       }

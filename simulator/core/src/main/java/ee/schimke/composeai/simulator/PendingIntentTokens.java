@@ -376,7 +376,7 @@ public final class PendingIntentTokens {
         // The app that made it is gone: as a device's, its PendingIntent is dead.
         throw new PendingIntent.CanceledException(e);
       }
-      if (answer.optBoolean("canceled") || answer.has("busError")) {
+      if (answer.optBoolean("canceled")) {
         throw new PendingIntent.CanceledException(owner + " cancelled " + pending);
       }
       return true;

@@ -47,14 +47,14 @@ public class DeviceStateService : WorldOps {
           JsonObject(LinkedHashMap(parts) + (VERSION to JsonPrimitive(version)))
         }
       SET -> set(body, call)
-      else -> World.busError("no op $op")
+      else -> throw BusError.noOp("no op $op")
     }
 
   private fun set(body: JsonObject, call: WorldCall): JsonObject {
-    if (body.isEmpty()) return World.busError("a set names a part: ${PARTS.joinToString()}")
+    if (body.isEmpty()) throw BusError.badRequest("a set names a part: ${PARTS.joinToString()}")
     for ((name, value) in body) {
-      if (name !in PARTS) return World.busError("no device state part $name")
-      if (value !is JsonObject) return World.busError("$name is an object")
+      if (name !in PARTS) throw BusError.badRequest("no device state part $name")
+      if (value !is JsonObject) throw BusError.badRequest("$name is an object")
     }
     // Under the lock, so the broadcasts go out in the order the parts were taken.
     synchronized(lock) {

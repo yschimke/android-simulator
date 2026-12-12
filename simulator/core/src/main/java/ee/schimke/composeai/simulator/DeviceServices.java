@@ -380,14 +380,14 @@ public final class DeviceServices {
   private static JSONObject ask(String owner, String op, JSONObject body) {
     DeviceBus.awaitRunning(owner);
     try {
-      JSONObject answer = DeviceBus.request(owner, op, body).get(TIMEOUT_S, TimeUnit.SECONDS);
-      String error = Protocol.string(answer, "busError");
-      if (error != null) throw new IllegalStateException(error);
-      return answer;
+      return DeviceBus.request(owner, op, body).get(TIMEOUT_S, TimeUnit.SECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return null;
-    } catch (ExecutionException | TimeoutException e) {
+    } catch (ExecutionException e) {
+      // What the owner answered with, or that it left.
+      throw new IllegalStateException(BusError.of(e).getMessage(), e.getCause());
+    } catch (TimeoutException e) {
       throw new IllegalStateException(owner + " did not answer " + op + ": " + e, e);
     }
   }
@@ -471,7 +471,8 @@ public final class DeviceServices {
           served.put(key, new Served(connection, intent));
           if (!app.bindService(intent, connection, body.optInt("flags"))) {
             served.remove(key);
-            reply.send(DeviceBus.error("no service of " + app.getPackageName() + " for " + intent));
+            reply.fail(
+                BusError.illegalState("no service of " + app.getPackageName() + " for " + intent));
           }
         });
     DeviceBus.on(
@@ -495,7 +496,7 @@ public final class DeviceServices {
           Served binding = served.get(from + "/" + body.getLong("id"));
           IBinder binder = binding == null ? null : binding.binder;
           if (binder == null) {
-            reply.send(DeviceBus.error("the service is not bound"));
+            reply.fail(BusError.illegalState("the service is not bound"));
             return;
           }
           // The caller's identity, as the binder gives it: Binder.getCallingUid() is its uid. A

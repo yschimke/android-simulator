@@ -72,7 +72,7 @@ class NotificationServiceTest {
     transcript()
       .map { it.getValue("frame").jsonObject }
       .filter { it["type"]?.jsonPrimitive?.content == "reply" }
-      .flatMap { (it.getValue("body").jsonObject["notifications"]?.jsonArray).orEmpty() }
+      .flatMap { (it["body"]?.jsonObject?.get("notifications")?.jsonArray).orEmpty() }
       .map { it.jsonObject }
       .filter { it.containsKey("node") }
 
@@ -118,7 +118,14 @@ class NotificationServiceTest {
             val node = node(from!!, onTheWatch)
             val op = frame.getValue("op").jsonPrimitive.content
             val body = frame.getValue("body").jsonObject
-            waiting[id!!] = CompletableFuture.supplyAsync { node.request(World.SYSTEM, op, body) }
+            waiting[id!!] = CompletableFuture.supplyAsync {
+              // An answer as the transcript writes it: its body, or its error.
+              runCatching { node.request(World.SYSTEM, op, body) }
+                .fold(
+                  { buildJsonObject { put("body", it) } },
+                  { buildJsonObject { put("error", (it as BusError).toJson()) } },
+                )
+            }
           } else {
             val asked = node(to!!).nextRequest(frame.getValue("op").jsonPrimitive.content)
             assertEquals(frame.getValue("body"), asked.getValue("body"), note)
@@ -127,10 +134,17 @@ class NotificationServiceTest {
         "reply" ->
           if (from == World.SYSTEM) {
             val answer = waiting.remove(id)!!.get(5, TimeUnit.SECONDS)
-            assertEquals(frame.getValue("body"), answer, note)
+            assertEquals(
+              JsonObject(frame.filterKeys { it == "body" || it == "error" }),
+              answer,
+              note,
+            )
             replayed++
           } else {
-            node(from!!).reply(forwarded.remove(id)!!, frame.getValue("body").jsonObject)
+            val asked = forwarded.remove(id)!!
+            val error = frame["error"]?.jsonObject
+            if (error != null) node(from!!).replyError(asked, error)
+            else node(from!!).reply(asked, frame.getValue("body").jsonObject)
           }
         "bye" -> {
           // The process leaves; once the world has heard, its app is on the bus again, as the hub
@@ -166,10 +180,11 @@ class NotificationServiceTest {
   fun anAppCannotPostOrRemoveAnothersNotifications() {
     node(BUILDS).request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1"))
     val chat = node(CHAT)
-    val post = chat.request(World.SYSTEM, NotificationService.POST, post(BUILDS, "2"))
-    assertEquals("$CHAT cannot post or remove $BUILDS's notifications", post.error())
+    val post = chat.failure(World.SYSTEM, NotificationService.POST, post(BUILDS, "2"))
+    assertEquals("$CHAT cannot post or remove $BUILDS's notifications", post.message)
+    assertEquals(BusError.EX_SECURITY, post.code)
     val remove =
-      chat.request(
+      chat.failure(
         World.SYSTEM,
         NotificationService.REMOVE,
         buildJsonObject {
@@ -178,7 +193,7 @@ class NotificationServiceTest {
           put("reason", "cancel")
         },
       )
-    assertTrue(remove.error()!!.startsWith("$CHAT cannot"))
+    assertTrue(remove.message!!.startsWith("$CHAT cannot"))
     assertEquals(listOf("$BUILDS|1"), listed())
   }
 
@@ -186,7 +201,7 @@ class NotificationServiceTest {
   fun aPostWithoutWhatTheShadeNeedsIsRefused() {
     val answer =
       node(BUILDS)
-        .request(
+        .failure(
           World.SYSTEM,
           NotificationService.POST,
           buildJsonObject {
@@ -194,7 +209,8 @@ class NotificationServiceTest {
             put("key", "1")
           },
         )
-    assertEquals("a post says whether it is shown", answer.error())
+    assertEquals("a post says whether it is shown", answer.message)
+    assertEquals(BusError.EX_ILLEGAL_ARGUMENT, answer.code)
     assertEquals(emptyList(), listed())
   }
 
@@ -271,7 +287,7 @@ class NotificationServiceTest {
     chat.request(World.SYSTEM, NotificationService.POST, post(CHAT, "1"))
     fun act(key: String, act: String) =
       chat
-        .request(
+        .failure(
           World.SYSTEM,
           NotificationService.ACT,
           buildJsonObject {
@@ -280,7 +296,7 @@ class NotificationServiceTest {
             put("act", act)
           },
         )
-        .error()
+        .message
     assertEquals("no notification 9 of $BUILDS", act("9", "tap"))
     assertEquals("no act poke", act("9", "poke"))
   }
@@ -291,7 +307,7 @@ class NotificationServiceTest {
     val chat = node(CHAT)
     builds.request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1"))
     val answer = CompletableFuture.supplyAsync {
-      chat.request(
+      chat.failure(
         World.SYSTEM,
         NotificationService.ACT,
         buildJsonObject {
@@ -303,7 +319,9 @@ class NotificationServiceTest {
     }
     builds.nextRequest(NotificationService.ACT)
     builds.close()
-    assertEquals("$BUILDS: $BUILDS is gone", answer.get(5, TimeUnit.SECONDS).error())
+    val error = answer.get(5, TimeUnit.SECONDS)
+    assertEquals("$BUILDS is gone", error.message)
+    assertEquals(BusError.DEAD_OBJECT, error.code)
   }
 
   private fun listed(): List<String> = notifications.notifications().map { "${it.pkg}|${it.key}" }
@@ -346,8 +364,6 @@ class NotificationServiceTest {
       put("postTime", postTime)
       put("views", VIEWS)
     }
-
-    fun JsonObject.error(): String? = this["busError"]?.jsonPrimitive?.content
 
     fun JsonObject.only(): JsonObject = getValue("notifications").jsonArray.single().jsonObject
 
