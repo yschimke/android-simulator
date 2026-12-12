@@ -374,6 +374,14 @@ jobs:
       - name: Build the simulator with the bionic stand-ins
         run: ./gradlew :simulator-cli:installDist -Pandroid-simulator.bionic=true
 
+      # A failed step dumps the simulator's threads into the report (threads-<step>.txt), native
+      # frames too: gdb, and leave for it to attach to the simulator, which is not its child (Ubuntu's
+      # Yama allows only that by default). Where Hermes hangs, the native frames say where.
+      - name: Let gdb read a stuck simulator's native threads
+        run: |
+          command -v gdb >/dev/null || .github/scripts/apt-install.sh gdb
+          sudo sysctl -w kernel.yama.ptrace_scope=0
+
       - name: Download LNReader
         run: |
           set -euo pipefail
