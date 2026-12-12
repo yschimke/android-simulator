@@ -443,17 +443,9 @@ public final class DeviceProviders {
     DeviceBus.on(
         OP,
         (from, body, reply) -> {
-          try {
-            reply.send(answer(app, from, body));
-          } catch (SecurityException e) {
-            reply.send(new Protocol.Json().put("security", e.getMessage()).object());
-          } catch (IllegalArgumentException e) {
-            reply.send(new Protocol.Json().put("illegalArgument", e.getMessage()).object());
-          } catch (FileNotFoundException e) {
-            reply.send(new Protocol.Json().put("fileNotFound", e.getMessage()).object());
-          } catch (Exception e) {
-            reply.send(DeviceBus.error(String.valueOf(e)));
-          }
+          // A provider's SecurityException, IllegalArgumentException or FileNotFoundException is
+          // the error, its code or class saying which, and the caller throws it again.
+          reply.send(answer(app, from, body));
         });
   }
 
@@ -718,14 +710,17 @@ public final class DeviceProviders {
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         throw new IllegalStateException(e);
-      } catch (ExecutionException | TimeoutException e) {
+      } catch (ExecutionException e) {
+        // What the provider threw, thrown here as a device's ContentResolver does.
+        BusError error = BusError.of(e);
+        if (error.code == BusError.EX_SECURITY) throw new SecurityException(error.getMessage());
+        if (error.code == BusError.EX_ILLEGAL_ARGUMENT) {
+          throw new IllegalArgumentException(error.getMessage());
+        }
+        throw new IllegalStateException(error.getMessage(), error);
+      } catch (TimeoutException e) {
         throw new IllegalStateException(owner + " did not answer " + method + " " + uri, e);
       }
-      if (answer.has("security")) throw new SecurityException(answer.optString("security"));
-      if (answer.has("illegalArgument")) {
-        throw new IllegalArgumentException(answer.optString("illegalArgument"));
-      }
-      if (answer.has("busError")) throw new IllegalStateException(answer.optString("busError"));
       return answer;
     }
 
@@ -816,7 +811,6 @@ public final class DeviceProviders {
       } catch (IllegalStateException e) {
         throw new FileNotFoundException(e.getMessage());
       }
-      if (answer.has("fileNotFound")) throw new FileNotFoundException(answer.optString("fileNotFound"));
       String text = Protocol.string(answer, "bytes");
       byte[] bytes = Base64.getDecoder().decode(text);
       try {

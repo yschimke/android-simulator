@@ -399,7 +399,7 @@ public final class DeviceBroadcasts {
                 .put("data", in.data)
                 .put("extras", in.extras == null ? null : Parcels.encode(in.extras))
                 .object());
-    if (answer == null || answer.has("busError")) return in;
+    if (answer == null) return in;
     return new Result(
         answer.optInt("code", in.code),
         Protocol.string(answer, "data"),

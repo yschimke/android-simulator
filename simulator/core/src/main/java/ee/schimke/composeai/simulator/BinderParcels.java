@@ -80,7 +80,7 @@ final class BinderParcels {
                   ? exported.get(body.getLong("binder"))
                   : null;
           if (binder == null) {
-            reply.send(DeviceBus.error("no binder " + body.getLong("binder")));
+            reply.fail(BusError.gone("no binder " + body.getLong("binder")));
             return;
           }
           reply.send(run(binder, from, body));
@@ -399,11 +399,11 @@ final class BinderParcels {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new DeadObjectException(e.toString());
-    } catch (ExecutionException | TimeoutException e) {
+    } catch (ExecutionException e) {
+      throw new DeadObjectException(BusError.of(e).getMessage());
+    } catch (TimeoutException e) {
       throw new DeadObjectException(owner + " did not answer: " + e);
     }
-    String error = Protocol.string(body, "busError");
-    if (error != null) throw new DeadObjectException(error);
     String bytes = Protocol.string(body, "reply");
     if (reply != null && bytes != null) {
       unmarshall(reply, Base64.getDecoder().decode(bytes));

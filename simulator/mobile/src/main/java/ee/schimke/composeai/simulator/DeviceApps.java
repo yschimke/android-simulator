@@ -680,7 +680,7 @@ final class DeviceApps {
         (from, body, reply) -> {
           android.graphics.Bitmap bitmap = screen.get();
           if (bitmap == null) {
-            reply.send(DeviceBus.error("nothing on screen to capture"));
+            reply.fail(BusError.illegalState("nothing on screen to capture"));
             return;
           }
           java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
@@ -704,14 +704,14 @@ final class DeviceApps {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException(e);
-    } catch (ExecutionException | TimeoutException e) {
+    } catch (ExecutionException e) {
+      throw new IllegalStateException(
+          partner + " did not draw its half of the screen: " + BusError.of(e).getMessage(), e);
+    } catch (TimeoutException e) {
       throw new IllegalStateException(partner + " did not draw its half of the screen", e);
     }
     String png = Protocol.string(answer, "png");
-    if (png == null) {
-      throw new IllegalStateException(
-          partner + " did not draw its half of the screen: " + answer.optString("busError"));
-    }
+    if (png == null) throw new IllegalStateException(partner + " drew no half of the screen");
     byte[] bytes = java.util.Base64.getDecoder().decode(png);
     android.graphics.Bitmap other =
         android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);

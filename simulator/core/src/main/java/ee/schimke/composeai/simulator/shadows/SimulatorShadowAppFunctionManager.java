@@ -86,11 +86,9 @@ public class SimulatorShadowAppFunctionManager extends ShadowAppFunctionManager 
               (reply, error) -> {
                 if (error != null) {
                   deliver.accept(
-                      AppFunctions.failure(AppFunctionException.ERROR_SYSTEM_ERROR, error.toString()));
-                } else if (reply != null && reply.has("busError")) {
-                  deliver.accept(
                       AppFunctions.failure(
-                          AppFunctionException.ERROR_SYSTEM_ERROR, reply.optString("busError")));
+                          AppFunctionException.ERROR_SYSTEM_ERROR,
+                          ee.schimke.composeai.simulator.BusError.of(error).getMessage()));
                 } else {
                   deliver.accept(reply);
                 }

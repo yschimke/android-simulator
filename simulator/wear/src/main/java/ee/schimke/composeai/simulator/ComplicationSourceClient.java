@@ -168,21 +168,22 @@ final class ComplicationSourceClient {
     this.remoteOwner = owner;
     this.remoteId = nextRemoteId.getAndIncrement();
     activeRemotes.put(remoteId, this);
-    JSONObject reply =
-        askBus(
-            owner,
-            BUS_ACTIVATE,
-            new Protocol.Json()
-                .put("id", remoteId)
-                .put("component", component.flattenToString())
-                .put("instanceId", instanceId)
-                .put("type", type)
-                .put("timeMillis", WatchState.currentTimeMillis())
-                .put("timeZone", java.util.TimeZone.getDefault().getID())
-                .object());
-    if (reply != null && reply.has("busError")) {
+    try {
+      askBus(
+          owner,
+          BUS_ACTIVATE,
+          new Protocol.Json()
+              .put("id", remoteId)
+              .put("component", component.flattenToString())
+              .put("instanceId", instanceId)
+              .put("type", type)
+              .put("timeMillis", WatchState.currentTimeMillis())
+              .put("timeZone", java.util.TimeZone.getDefault().getID())
+              .object());
+    } catch (RuntimeException e) {
+      // The owner refused (no navigator yet, no binder): this client is never released.
       activeRemotes.remove(remoteId);
-      throw new IllegalStateException(Protocol.string(reply, "busError"));
+      throw e;
     }
     updateRemote();
   }
@@ -317,13 +318,13 @@ final class ComplicationSourceClient {
           Navigator nav = Navigator.current();
           syncPeerTimezone(Protocol.string(body, "timeZone"), app, nav);
           if (nav == null || comp == null) {
-            reply.send(DeviceBus.error("navigator not ready on " + app.getPackageName()));
+            reply.fail(BusError.illegalState("navigator not ready on " + app.getPackageName()));
             return;
           }
           Intent serviceIntent = new Intent(UPDATE_ACTION).setComponent(comp);
           IBinder binder = nav.bindForHost(serviceIntent);
           if (binder == null) {
-            reply.send(DeviceBus.error(comp + " returned no binder"));
+            reply.fail(BusError.illegalState(comp + " returned no binder"));
             return;
           }
           RemoteServed served =
@@ -369,7 +370,7 @@ final class ComplicationSourceClient {
         (from, body, reply) -> {
           RemoteServed served = servedOnPeer.get(from + "/" + body.getLong("id"));
           if (served == null || served.provider == null) {
-            reply.send(DeviceBus.error("complication not active"));
+            reply.fail(BusError.illegalState("complication not active"));
             return;
           }
           if (body.has("timeMillis")) {

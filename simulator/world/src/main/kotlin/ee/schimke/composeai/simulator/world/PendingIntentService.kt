@@ -82,23 +82,23 @@ public class PendingIntentService : WorldOps {
       CANCEL -> cancel(body, call)
       SEND ->
         send(
-          body.long("id") ?: return World.busError("a send names its record"),
+          body.long("id") ?: throw BusError.badRequest("a send names its record"),
           body.int("code") ?: 0,
           body["fillIn"] as? JsonObject,
           body.string("permission"),
         )
-      else -> World.busError("no op $op")
+      else -> throw BusError.noOp("no op $op")
     }
 
   private fun record(body: JsonObject, call: WorldCall): JsonObject {
-    val pkg = body.string("package") ?: return World.busError("a record names its package")
+    val pkg = body.string("package") ?: throw BusError.badRequest("a record names its package")
     val kind = body.string("kind")
-    if (kind !in KINDS) return World.busError("no kind $kind")
+    if (kind !in KINDS) throw BusError.badRequest("no kind $kind")
     val intents =
       (body["intents"] as? JsonArray)?.takeIf { it.isNotEmpty() && it.all { i -> i is JsonObject } }
-        ?: return World.busError("a record carries its intents")
+        ?: throw BusError.badRequest("a record carries its intents")
     if (call.pkg != null && call.pkg != pkg) {
-      return World.busError("${call.pkg} cannot record $pkg's PendingIntents")
+      throw BusError.denied("${call.pkg} cannot record $pkg's PendingIntents")
     }
     val requestCode = body.int("requestCode") ?: 0
     val flags = body.int("flags") ?: 0
@@ -113,11 +113,11 @@ public class PendingIntentService : WorldOps {
   }
 
   private fun cancel(body: JsonObject, call: WorldCall): JsonObject {
-    val id = body.long("id") ?: return World.busError("a cancel names its record")
+    val id = body.long("id") ?: throw BusError.badRequest("a cancel names its record")
     synchronized(lock) {
       val record = records[id] ?: return EMPTY
       if (call.pkg != null && call.pkg != record.pkg) {
-        return World.busError("${call.pkg} cannot cancel ${record.pkg}'s PendingIntents")
+        throw BusError.denied("${call.pkg} cannot cancel ${record.pkg}'s PendingIntents")
       }
       records.remove(id)
     }
@@ -137,7 +137,7 @@ public class PendingIntentService : WorldOps {
         if (record.flags and FLAG_ONE_SHOT != 0) records.remove(id)
         record
       }
-    val world = world ?: return World.busError("not on the bus")
+    val world = world ?: throw BusError.gone("not on the bus")
     val to = record.from ?: record.pkg
     val body = buildJsonObject {
       put("record", record.toJson())
@@ -148,9 +148,9 @@ public class PendingIntentService : WorldOps {
     return try {
       world.request(to, RUN, body).get(RUN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
     } catch (e: ExecutionException) {
-      World.busError("$to: ${e.cause?.message ?: e}")
+      throw BusError.of(e)
     } catch (e: TimeoutException) {
-      World.busError("$to did not run PendingIntent $id")
+      throw BusError.timedOut("$to did not run PendingIntent $id")
     }
   }
 

@@ -201,19 +201,28 @@ class DataLayerHubTest {
     DataLayerHub().start().use { hub ->
       val world = Socket(InetAddress.getLoopbackAddress(), hub.port)
       val worldOut = DataOutputStream(world.getOutputStream())
+      val watcher = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val watcherIn = DataInputStream(watcher.getInputStream())
       send(worldOut, """{"type":"hello","from":"android"}""")
-      while (hub.connected < 1) Thread.sleep(10)
+      send(DataOutputStream(watcher.getOutputStream()), """{"type":"hello","from":"com.w"}""")
+      while (hub.connected < 2) Thread.sleep(10)
       // The app asked, then left before the answer.
       send(worldOut, """{"type":"reply","from":"android","to":"com.a","id":1,"body":{}}""")
+      // The world's frames are handled in order: once the watcher hears the one after, the hub has
+      // dealt with the reply, before the app comes back.
+      val handled = """{"type":"broadcast","from":"android","event":"handled","body":{}}"""
+      send(worldOut, handled)
+      assertEquals(handled, readPastHellos(watcherIn))
       val again = Socket(InetAddress.getLoopbackAddress(), hub.port)
       val againIn = DataInputStream(again.getInputStream())
       send(DataOutputStream(again.getOutputStream()), """{"type":"hello","from":"com.a"}""")
-      while (hub.connected < 2) Thread.sleep(10)
+      while (hub.connected < 3) Thread.sleep(10)
       val marker = """{"type":"broadcast","from":"android","event":"marker","body":{}}"""
       Thread.sleep(100)
       send(worldOut, marker)
       assertEquals(marker, readPastHellos(againIn))
       world.close()
+      watcher.close()
       again.close()
     }
   }

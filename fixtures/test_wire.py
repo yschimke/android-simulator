@@ -28,6 +28,17 @@ def load(name):
         return json.load(f)
 
 
+def schema_validator(schema):
+    """A validator for [schema] that resolves its references to the other schemas here."""
+    from referencing import Registry, Resource
+
+    registry = Registry()
+    for name in ("android-values.schema.json", "sim-transport.schema.json"):
+        other = load(name)
+        registry = registry.with_resource(other["$id"], Resource.from_contents(other))
+    return jsonschema.Draft202012Validator(schema, registry=registry)
+
+
 def transcript(name):
     with open(os.path.join(HERE, "wire", name), encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
@@ -107,21 +118,22 @@ class WearDataLayerTest(unittest.TestCase):
     @unittest.skipIf(jsonschema is None, "needs jsonschema")
     def test_it_is_a_json_schema_and_the_transcript_validates(self):
         jsonschema.Draft202012Validator.check_schema(self.schema)
-        validator = jsonschema.Draft202012Validator(self.schema)
+        validator = schema_validator(self.schema)
         for entry in transcript("wear-datalayer.jsonl"):
             with self.subTest(entry["note"]):
                 validator.validate(entry["frame"])
 
     @unittest.skipIf(jsonschema is None, "needs jsonschema")
     def test_it_refuses_malformed_frames(self):
-        validator = jsonschema.Draft202012Validator(self.schema)
+        validator = schema_validator(self.schema)
         bad = {
             "no type": {"from": "phone-sim"},
             "an unknown type": {"type": "teleport", "from": "phone-sim"},
             "no sender": {"type": "network", "internet": True},
             "a message to nobody": {"type": "message", "from": "w", "path": "/p"},
             "a response with data and an error": {
-                "type": "response", "from": "p", "to": "w", "requestId": 1, "data": "", "error": "x",
+                "type": "response", "from": "p", "to": "w", "requestId": 1, "data": "",
+                "error": {"code": -5, "message": "x"},
             },
             "a data item outside wear://": {"type": "data", "from": "p", "uri": "/settings"},
             "an asset digest that is not SHA-1": {
@@ -151,6 +163,17 @@ class WearDataLayerTest(unittest.TestCase):
             "a world's act answer without its request": {
                 "type": "notificationActResult", "from": "p", "to": "w", "package": "android",
                 "body": {},
+            },
+            "a world's act answer that is both an answer and an error": {
+                "type": "notificationActResult", "from": "p", "to": "w", "package": "android",
+                "requestId": 1, "body": {}, "error": {"code": -5, "message": "x"},
+            },
+            "a response whose error is a string": {
+                "type": "response", "from": "p", "to": "w", "requestId": 1, "error": "x",
+            },
+            "a response error of no code": {
+                "type": "response", "from": "p", "to": "w", "requestId": 1,
+                "error": {"message": "x"},
             },
         }
         for why, frame in bad.items():
@@ -330,12 +353,7 @@ class SimSysuiTest(unittest.TestCase):
         self.assertEqual(open_ids, {})
 
     def validator(self, schema):
-        """A validator for [schema] that resolves its references to android-values/1."""
-        from referencing import Registry, Resource
-
-        values = load("android-values.schema.json")
-        registry = Registry().with_resource(values["$id"], Resource.from_contents(values))
-        return jsonschema.Draft202012Validator(schema, registry=registry)
+        return schema_validator(schema)
 
     @unittest.skipIf(jsonschema is None, "needs jsonschema")
     def test_it_is_a_json_schema_and_the_transcript_validates(self):
@@ -344,7 +362,7 @@ class SimSysuiTest(unittest.TestCase):
         for entry in self.entries:
             with self.subTest(entry["note"]):
                 validator.validate(entry["frame"])
-                if entry["frame"]["type"] == "reply":
+                if entry["frame"]["type"] == "reply" and "body" in entry["frame"]:
                     self.reply_validator(entry["op"]).validate(entry["frame"]["body"])
 
     def reply_validator(self, op):
@@ -356,6 +374,8 @@ class SimSysuiTest(unittest.TestCase):
         validator = self.validator(self.schema)
         post = next(e["frame"] for e in self.entries if e["op"] == "notificationPost")
         act = next(e["frame"] for e in self.entries if e["op"] == "notificationAct")
+        refused = next(e["frame"] for e in self.entries
+                       if e["frame"]["type"] == "reply" and "error" in e["frame"])
         event = next(e["frame"] for e in self.entries if e["frame"]["type"] == "broadcast")
         record = next(e["frame"] for e in self.entries if e["op"] == "pendingIntentRecord")
         run = next(e["frame"] for e in self.entries if e["op"] == "pendingIntentRun")
@@ -435,6 +455,13 @@ class SimSysuiTest(unittest.TestCase):
             "an act on a bridged notification of no node": changed(act, node=""),
             "a device state change without its version":
                 dict(state_changed, body={k: v for k, v in state_changed["body"].items() if k != "version"}),
+            "a reply that is both an answer and an error":
+                dict(refused, body={"started": "activity"}),
+            "a reply of neither an answer nor an error":
+                {k: v for k, v in refused.items() if k != "error"},
+            "an error as the text it was": dict(refused, error="99 is ongoing"),
+            "an error of no code": dict(refused, error={"message": "99 is ongoing"}),
+            "an error of a code no binder has": dict(refused, error={"code": 7, "message": "x"}),
         }
         for why, frame in bad.items():
             with self.subTest(why):
@@ -442,8 +469,6 @@ class SimSysuiTest(unittest.TestCase):
         answers = self.reply_validator("notificationAct")
         for why, body in {
             "an act answer that started what is not a kind": {"started": "rocket"},
-            "an act answer that is both an answer and an error":
-                {"started": "activity", "busError": "x"},
         }.items():
             with self.subTest(why):
                 self.assertFalse(answers.is_valid(body), why)

@@ -77,10 +77,9 @@ final class WorldDeviceState {
             (answer, failure) ->
                 main.post(
                     () -> {
-                      String error =
-                          failure != null ? failure.toString() : Protocol.string(answer, "busError");
-                      if (error != null) {
-                        System.err.println("world: device state not followed: " + error);
+                      if (failure != null) {
+                        System.err.println(
+                            "world: device state not followed: " + BusError.of(failure));
                       } else {
                         state.follow(answer);
                       }
@@ -110,9 +109,9 @@ final class WorldDeviceState {
     DeviceBus.request(WorldServices.SYSTEM, SET, changed)
         .whenComplete(
             (answer, failure) -> {
-              String error =
-                  failure != null ? failure.toString() : Protocol.string(answer, "busError");
-              if (error != null) System.err.println("world: device state not set: " + error);
+              if (failure != null) {
+                System.err.println("world: device state not set: " + BusError.of(failure));
+              }
             });
   }
 

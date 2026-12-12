@@ -192,8 +192,11 @@ final class DataLayerAgent {
     switch (kind) {
       case "request":
         frame = frame("response", from).put("requestId", requestId);
-        if (c.has("error")) frame.put("error", c.getString("error"));
-        else frame.put("data", DataLayer.encode(payload(c)));
+        if (c.has("error")) {
+          frame.put("error", BusError.illegalState(c.getString("error")).toJson());
+        } else {
+          frame.put("data", DataLayer.encode(payload(c)));
+        }
         break;
       case "activity":
         frame =

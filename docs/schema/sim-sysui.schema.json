@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-sysui.schema.json",
   "title": "sim-sysui/1",
-  "description": "The system UI's device-bus ops between a device's apps and its world (docs/design/SIMULATOR_SYSUI_WORLD.md): notifications first. Frames are the device bus's (DeviceBus: a big-endian int32 length, then one UTF-8 JSON object, relayed by the hub). A request names its `op`; its reply echoes the request's `id` and carries the op's reply body, or `{\"busError\": …}`. The world's address is `android`; it tells every app of a change with a `broadcast` frame. $defs/ops/<op> gives each op's direction (x-from → x-to), its request body and its reply body. Each app posts its own notifications, drawn by itself; any app's shade lists the device's and acts on another app's through the world. A notification's PendingIntents are records the world holds (`pendingIntentRecord`), so it outlives the process that posted it; intents are `android-values/1` (android-values.schema.json). The device's battery, networks and wall clock are the world's too (`deviceState`, `deviceStateSet`, `deviceStateChanged`): every app shows and broadcasts the same ones. Unknown keys are ignored, so a later minor version may add them.",
+  "description": "The system UI's device-bus ops between a device's apps and its world (docs/design/SIMULATOR_SYSUI_WORLD.md): notifications first. Frames are the device bus's (DeviceBus: a big-endian int32 length, then one UTF-8 JSON object, relayed by the hub). A request names its `op`; its reply echoes the request's `id` and carries the op's reply `body`, or the `error` it failed with (sim-transport/1's). The world's address is `android`; it tells every app of a change with a `broadcast` frame. $defs/ops/<op> gives each op's direction (x-from → x-to), its request body and its reply body. Each app posts its own notifications, drawn by itself; any app's shade lists the device's and acts on another app's through the world. A notification's PendingIntents are records the world holds (`pendingIntentRecord`), so it outlives the process that posted it; intents are `android-values/1` (android-values.schema.json). The device's battery, networks and wall clock are the world's too (`deviceState`, `deviceStateSet`, `deviceStateChanged`): every app shows and broadcasts the same ones. Unknown keys are ignored, so a later minor version may add them.",
   "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/reply" }, { "$ref": "#/$defs/broadcast" }, { "$ref": "#/$defs/bye" }],
   "$defs": {
     "address": {
@@ -40,22 +40,18 @@
       ]
     },
     "reply": {
-      "description": "The answer to a request: the same `id`, `to` the requester. Its body is the op's reply, or a bus error.",
+      "description": "The answer to a request: the same `id`, `to` the requester. Its `body` is the op's reply, or its `error` why the request failed: a handler's exception, no such op (UNKNOWN_TRANSACTION), or no one left to answer (DEAD_OBJECT).",
       "type": "object",
-      "required": ["type", "from", "to", "id", "body"],
+      "required": ["type", "from", "to", "id"],
       "properties": {
         "type": { "const": "reply" },
         "from": { "$ref": "#/$defs/address" },
         "to": { "$ref": "#/$defs/address" },
         "id": { "type": "integer", "minimum": 1 },
-        "body": { "type": "object" }
-      }
-    },
-    "busError": {
-      "type": "object",
-      "required": ["busError"],
-      "properties": { "busError": { "type": "string" } },
-      "additionalProperties": false
+        "body": { "type": "object" },
+        "error": { "$ref": "https://github.com/yschimke/android-simulator/docs/schema/sim-transport.schema.json#/$defs/error" }
+      },
+      "oneOf": [{ "required": ["body"] }, { "required": ["error"] }]
     },
     "key": {
       "description": "A notification's key within its app, as the `notification` command names it (NotificationStream.keyOf): its id, or `<tag>:<id>`. With its `package` it names the notification on the device.",
@@ -339,19 +335,14 @@
           ]
         },
         "reply": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "started": {
-                  "description": "What sending the notification's PendingIntent did (tap, action, reply, click): PendingIntents.send's kind. A shade closes when an activity started, as on a device. Absent for a dismissal.",
-                  "enum": ["activity", "broadcast", "service", "creator"]
-                }
-              },
-              "additionalProperties": false
-            },
-            { "$ref": "#/$defs/busError" }
-          ]
+          "type": "object",
+          "properties": {
+            "started": {
+              "description": "What sending the notification's PendingIntent did (tap, action, reply, click): PendingIntents.send's kind. A shade closes when an activity started, as on a device. Absent for a dismissal.",
+              "enum": ["activity", "broadcast", "service", "creator"]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "pendingIntentRecord": {
@@ -359,12 +350,7 @@
         "x-from": "app",
         "x-to": "world",
         "request": { "$ref": "#/$defs/record" },
-        "reply": {
-          "oneOf": [
-            { "type": "object", "required": ["id"], "properties": { "id": { "$ref": "#/$defs/recordId" } }, "additionalProperties": false },
-            { "$ref": "#/$defs/busError" }
-          ]
-        }
+        "reply": { "type": "object", "required": ["id"], "properties": { "id": { "$ref": "#/$defs/recordId" } }, "additionalProperties": false }
       },
       "pendingIntentCancel": {
         "description": "The app cancelled a PendingIntent it recorded: the record goes, for every holder, as PendingIntent.cancel does on a device. Cancelling what the world does not have is not an error. An app cancels its own records only.",
@@ -376,7 +362,7 @@
           "properties": { "id": { "$ref": "#/$defs/recordId" } },
           "additionalProperties": false
         },
-        "reply": { "oneOf": [{ "type": "object", "maxProperties": 0 }, { "$ref": "#/$defs/busError" }] }
+        "reply": { "type": "object", "maxProperties": 0 }
       },
       "pendingIntentSend": {
         "description": "Anyone sends a record, as PendingIntent.send: with a result `code`, a `fillIn` intent and a receiver `permission`. The world consumes a FLAG_ONE_SHOT record and asks its creator to run it (pendingIntentRun), and answers with the creator's reply; with `canceled` when it holds no such record.",
@@ -415,18 +401,13 @@
           "additionalProperties": false
         },
         "reply": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "started": { "description": "What it started: PendingIntents.send's kind.", "enum": ["activity", "broadcast", "service"] },
-                "canceled": { "description": "No such record, or the creator cancelled it: the sender's send throws CanceledException.", "const": true }
-              },
-              "additionalProperties": false,
-              "not": { "required": ["started", "canceled"] }
-            },
-            { "$ref": "#/$defs/busError" }
-          ]
+          "type": "object",
+          "properties": {
+            "started": { "description": "What it started: PendingIntents.send's kind.", "enum": ["activity", "broadcast", "service"] },
+            "canceled": { "description": "No such record, or the creator cancelled it: the sender's send throws CanceledException.", "const": true }
+          },
+          "additionalProperties": false,
+          "not": { "required": ["started", "canceled"] }
         }
       },
       "deviceState": {
@@ -451,12 +432,7 @@
         "x-from": "app",
         "x-to": "world",
         "request": { "allOf": [{ "$ref": "#/$defs/deviceState" }], "minProperties": 1 },
-        "reply": {
-          "oneOf": [
-            { "type": "object", "maxProperties": 0 },
-            { "$ref": "#/$defs/busError" }
-          ]
-        }
+        "reply": { "type": "object", "maxProperties": 0 }
       },
       "bridgingConfig": {
         "description": "A watch app's BridgingManager.setConfig: whether the paired phone's notifications of its package are shown on this watch, and the bridge tags (notificationPost's `bridgeTag`) excluded. An app configures its own package only. The world keeps the last for each package; with none it shows them all.",
@@ -472,12 +448,7 @@
           },
           "additionalProperties": false
         },
-        "reply": {
-          "oneOf": [
-            { "type": "object", "maxProperties": 0 },
-            { "$ref": "#/$defs/busError" }
-          ]
-        }
+        "reply": { "type": "object", "maxProperties": 0 }
       }
     },
     "battery": {

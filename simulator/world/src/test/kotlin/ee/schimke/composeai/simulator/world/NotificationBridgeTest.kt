@@ -149,7 +149,7 @@ class NotificationBridgeTest {
     val other =
       Node(watchBus.port, "com.example.other").use {
         await { watchBus.connected == 3 }
-        it.request(
+        it.failure(
           World.SYSTEM,
           NotificationBridge.CONFIG,
           buildJsonObject {
@@ -160,7 +160,7 @@ class NotificationBridgeTest {
       }
     assertEquals(
       "com.example.other cannot configure $CHAT's bridging",
-      other["busError"]?.jsonPrimitive?.content,
+      other.message,
     )
   }
 

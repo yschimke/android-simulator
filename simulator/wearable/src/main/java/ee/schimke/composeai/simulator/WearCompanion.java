@@ -153,9 +153,9 @@ final class WearCompanion {
     DeviceBus.request(WorldServices.SYSTEM, BRIDGING_CONFIG, body)
         .whenComplete(
             (answer, failure) -> {
-              String error =
-                  failure != null ? failure.toString() : Protocol.string(answer, "busError");
-              if (error != null) System.err.println("bridging: not configured: " + error);
+              if (failure != null) {
+                System.err.println("bridging: not configured: " + BusError.of(failure));
+              }
             });
   }
 

@@ -142,7 +142,7 @@ class WorldTest {
   fun aBinderFromAnEarlierLifeIsDead() {
     val stale = world.ref(thermal).copy(life = "0")
     val answer =
-      app.request(
+      app.failure(
         World.SYSTEM,
         World.TRANSACT,
         buildJsonObject {
@@ -152,7 +152,8 @@ class WorldTest {
           put("items", ParcelItems.toJson(emptyList()))
         },
       )
-    assertEquals("no binder ${stale.id}", answer.getValue("busError").jsonPrimitive.content)
+    assertEquals("no binder ${stale.id}", answer.message)
+    assertEquals(BusError.DEAD_OBJECT, answer.code)
   }
 
   @Test

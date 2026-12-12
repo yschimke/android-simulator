@@ -81,8 +81,6 @@ public final class PendingIntentRecords {
     return DeviceBus.request(WorldServices.SYSTEM, RECORD, body, /* early= */ true)
         .thenApply(
             answer -> {
-              String error = Protocol.string(answer, "busError");
-              if (error != null) throw new IllegalStateException(error);
               long id = answer.optLong("id");
               ids.put(pending, id);
               byId.put(id, pending);
@@ -112,7 +110,7 @@ public final class PendingIntentRecords {
   private static void run(String from, JSONObject body, DeviceBus.Reply reply)
       throws JSONException {
     if (!WorldServices.SYSTEM.equals(from)) {
-      reply.send(DeviceBus.error(from + " cannot run " + app.getPackageName() + "'s intents"));
+      reply.fail(BusError.denied(from + " cannot run " + app.getPackageName() + "'s intents"));
       return;
     }
     JSONObject record = body.getJSONObject("record");

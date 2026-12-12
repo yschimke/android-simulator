@@ -102,8 +102,18 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
         it.getValue("id").jsonPrimitive.long == id &&
         it["to"]?.jsonPrimitive?.content == address
     }
+    (reply["error"] as? JsonObject)?.let { throw BusError.fromJson(it) }
     return reply.getValue("body").jsonObject
   }
+
+  /** The error [op] to [to] fails with: it must fail. */
+  fun failure(to: String, op: String, body: JsonObject): BusError =
+    try {
+      request(to, op, body)
+      fail("$op to $to did not fail")
+    } catch (e: BusError) {
+      e
+    }
 
   fun transact(target: BinderRef, code: Int, data: List<ParcelItem>): ParcelReader {
     val body =
@@ -154,6 +164,19 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
         put("to", request.getValue("from").jsonPrimitive.content)
         put("id", request.getValue("id").jsonPrimitive.long)
         put("body", body)
+      },
+    )
+  }
+
+  /** Answers [request], one [nextRequest] returned, with [error]: it failed. */
+  fun replyError(request: JsonObject, error: JsonObject) {
+    send(
+      buildJsonObject {
+        put("type", "reply")
+        put("from", address)
+        put("to", request.getValue("from").jsonPrimitive.content)
+        put("id", request.getValue("id").jsonPrimitive.long)
+        put("error", error)
       },
     )
   }

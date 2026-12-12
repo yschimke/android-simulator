@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-transport.schema.json",
   "title": "sim-transport/1",
-  "description": "The transport under every bus between simulator hosts (docs/design/SIMULATOR_WIRE_CONTRACTS.md): a hub (DataLayerHub) each host connects to over a loopback TCP port or a Unix socket, one hub per device bus (sim-device-bus, sim-sysui/1) and one for a pair's Data Layer (wear-datalayer/1). A frame is a big-endian int32 length, then that many bytes of one UTF-8 JSON object; the limits are x-limits. A connection names itself with a `hello` (its `from` is its node) within x-limits.helloDeadlineMs, or the hub closes it. The hub routes: a frame with a string `to` goes to every connection that said hello as that node (a Data Layer node has one per app), a frame without one to every other connection. A frame for a node no connection has said hello as is held for it, up to x-limits.maxHeldBytes in all, and sent to the first connection that does, after its hello reaches the others; what a node does not join for within the hello deadline is dropped, except a `request` to an app the device starts on demand (`--apps`), held while it starts. Frames for a node that has just joined queue behind what was held for it until that is all sent. A `reply` is never held: its node joined to ask, so one not joined has left, and the reply goes nowhere. When a connection that said hello closes, what it sent that is still held is dropped, as frames in flight, and the hub writes a `bye` to the others. The hub reads `type`, `from`, `to` and a hello's `package`, and nothing else: every other field is the bus's. fixtures/wire/sim-transport.jsonl is a session as the hub routes it.",
+  "description": "The transport under every bus between simulator hosts (docs/design/SIMULATOR_WIRE_CONTRACTS.md): a hub (DataLayerHub) each host connects to over a loopback TCP port or a Unix socket, one hub per device bus (sim-device-bus, sim-sysui/1) and one for a pair's Data Layer (wear-datalayer/1). A frame is a big-endian int32 length, then that many bytes of one UTF-8 JSON object; the limits are x-limits. A connection names itself with a `hello` (its `from` is its node) within x-limits.helloDeadlineMs, or the hub closes it. The hub routes: a frame with a string `to` goes to every connection that said hello as that node (a Data Layer node has one per app), a frame without one to every other connection. A frame for a node no connection has said hello as is held for it, up to x-limits.maxHeldBytes in all, and sent to the first connection that does, after its hello reaches the others; what a node does not join for within the hello deadline is dropped, except a `request` to an app the device starts on demand (`--apps`), held while it starts. Frames for a node that has just joined queue behind what was held for it until that is all sent. A `reply` is never held: its node joined to ask, so one not joined has left, and the reply goes nowhere. When a connection that said hello closes, what it sent that is still held is dropped, as frames in flight, and the hub writes a `bye` to the others. The hub reads `type`, `from`, `to` and a hello's `package`, and nothing else: every other field is the bus's. Every bus answers a failed request with the same `error` object ($defs/error) in place of its answer. fixtures/wire/sim-transport.jsonl is a session as the hub routes it.",
   "x-limits": {
     "maxFrameBytes": 67108864,
     "helloDeadlineMs": 30000,
@@ -11,6 +11,30 @@
   },
   "oneOf": [{ "$ref": "#/$defs/frames/hello" }, { "$ref": "#/$defs/frames/bye" }, { "$ref": "#/$defs/frames/routed" }],
   "$defs": {
+    "error": {
+      "description": "Why a request failed, in place of its answer, on every bus: a device bus `reply`, a Data Layer `response`, a bridged `notificationActResult`. `code` is a Binder exception code (Parcel.EX_*: what a device's binder call throws) or a binder status (an errno-shaped `status_t`), so a caller throws what a device's caller would. `class` names the exception of an UNKNOWN_ERROR the codes do not cover; `message` is for people. An error a node passes on (the world forwarding an act's answer from the app that owns it) passes unchanged.",
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "integer",
+          "oneOf": [
+            { "const": -1, "title": "EX_SECURITY", "description": "Not the caller's to do: SecurityException." },
+            { "const": -3, "title": "EX_ILLEGAL_ARGUMENT", "description": "A malformed or unknown request body: IllegalArgumentException." },
+            { "const": -4, "title": "EX_NULL_POINTER", "description": "NullPointerException." },
+            { "const": -5, "title": "EX_ILLEGAL_STATE", "description": "Not now, or nothing to do it to: IllegalStateException." },
+            { "const": -7, "title": "EX_UNSUPPORTED_OPERATION", "description": "UnsupportedOperationException." },
+            { "const": -32, "title": "DEAD_OBJECT", "description": "Who was to answer is gone: it left, there is no bus, or a binder it held went with it." },
+            { "const": -74, "title": "UNKNOWN_TRANSACTION", "description": "No such op where it was sent." },
+            { "const": -110, "title": "TIMED_OUT", "description": "No answer in time." },
+            { "const": -2147483648, "title": "UNKNOWN_ERROR", "description": "Anything else: `class` names the exception." }
+          ]
+        },
+        "message": { "type": "string" },
+        "class": { "description": "The exception's class, for UNKNOWN_ERROR (java.io.FileNotFoundException).", "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
     "node": {
       "description": "A connection's name on its hub: a device bus address (`android`, a package, `<package>:<process>`) or a Data Layer node (`phone-sim`). Several connections may share one.",
       "type": "string",

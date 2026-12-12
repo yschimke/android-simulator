@@ -132,13 +132,14 @@ public class NotificationService(
       REMOVE -> remove(body, call)
       LIST -> list()
       ACT -> act(body)
-      else -> World.busError("no op $op")
+      else -> throw BusError.noOp("no op $op")
     }
 
   private fun post(body: JsonObject, call: WorldCall): JsonObject {
-    val pkg = body.string("package") ?: return World.busError("a post names its package")
-    val key = body.string("key") ?: return World.busError("a post names its key")
-    if (body["shown"] !is JsonPrimitive) return World.busError("a post says whether it is shown")
+    val pkg = body.string("package") ?: throw BusError.badRequest("a post names its package")
+    val key = body.string("key") ?: throw BusError.badRequest("a post names its key")
+    if (body["shown"] !is JsonPrimitive)
+      throw BusError.badRequest("a post says whether it is shown")
     refuseOthers(pkg, call)?.let {
       return it
     }
@@ -151,8 +152,8 @@ public class NotificationService(
   }
 
   private fun remove(body: JsonObject, call: WorldCall): JsonObject {
-    val pkg = body.string("package") ?: return World.busError("a removal names its package")
-    val key = body.string("key") ?: return World.busError("a removal names its key")
+    val pkg = body.string("package") ?: throw BusError.badRequest("a removal names its package")
+    val key = body.string("key") ?: throw BusError.badRequest("a removal names its key")
     refuseOthers(pkg, call)?.let {
       return it
     }
@@ -168,7 +169,7 @@ public class NotificationService(
    */
   private fun refuseOthers(pkg: String, call: WorldCall): JsonObject? =
     if (call.pkg != null && call.pkg != pkg) {
-      World.busError("${call.pkg} cannot post or remove $pkg's notifications")
+      throw BusError.denied("${call.pkg} cannot post or remove $pkg's notifications")
     } else {
       null
     }
@@ -194,26 +195,27 @@ public class NotificationService(
    * and its answer returned. Once that process has left, the world acts on it ([orphaned]).
    */
   internal fun act(body: JsonObject): JsonObject {
-    val pkg = body.string("package") ?: return World.busError("an act names its package")
-    val key = body.string("key") ?: return World.busError("an act names its key")
+    val pkg = body.string("package") ?: throw BusError.badRequest("an act names its package")
+    val key = body.string("key") ?: throw BusError.badRequest("an act names its key")
     val act = body.string("act")
-    if (act !in ACTS) return World.busError("no act $act")
+    if (act !in ACTS) throw BusError.badRequest("no act $act")
     // Another device's notification, bridged here: that device does it.
     body.string("node")?.let { node ->
-      val bridged = bridged ?: return World.busError("no device $node bridges notifications here")
+      val bridged =
+        bridged ?: throw BusError.illegalState("no device $node bridges notifications here")
       return bridged.act(node, JsonObject(body - "node"))
     }
     val item =
       synchronized(lock) { posted[pkg to key] }
-        ?: return World.busError("no notification $key of $pkg")
+        ?: throw BusError.illegalState("no notification $key of $pkg")
     val owner = item.from ?: return orphaned(item, act!!, body)
-    val world = world ?: return World.busError("not on the bus")
+    val world = world ?: throw BusError.gone("not on the bus")
     return try {
       world.request(owner, ACT, body).get(OWNER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
     } catch (e: ExecutionException) {
-      World.busError("$owner: ${e.cause?.message ?: e}")
+      throw BusError.of(e)
     } catch (e: TimeoutException) {
-      World.busError("$owner did not answer $ACT")
+      throw BusError.timedOut("$owner did not answer $ACT")
     }
   }
 
@@ -229,7 +231,7 @@ public class NotificationService(
     return when (act) {
       "tap" -> {
         val answer = sendRecord(post["contentIntent"], item) ?: return EMPTY
-        if (item.body.flag("autoCancel") && !World.isError(answer)) drop(item)
+        if (item.body.flag("autoCancel")) drop(item)
         answer
       }
       "action" -> {
@@ -238,16 +240,17 @@ public class NotificationService(
         val list = if (body.flag("wearable")) "wearableActions" else "actions"
         val action =
           (post[list] as? JsonArray)?.getOrNull(index) as? JsonObject
-            ?: return World.busError("${item.key} has no action $index")
-        sendRecord(action["intent"], item) ?: World.busError("action $index has no intent")
+            ?: throw BusError.badRequest("${item.key} has no action $index")
+        sendRecord(action["intent"], item)
+          ?: throw BusError.illegalState("action $index has no intent")
       }
       "dismiss" -> {
-        if (post.flag("ongoing")) return World.busError("${item.key} is ongoing")
+        if (post.flag("ongoing")) throw BusError.illegalState("${item.key} is ongoing")
         drop(item)
         sendRecord(post["deleteIntent"], item)
         EMPTY
       }
-      else -> World.busError("${item.pkg} is not running to take a $act of ${item.key}")
+      else -> throw BusError.gone("${item.pkg} is not running to take a $act of ${item.key}")
     }
   }
 
@@ -256,7 +259,7 @@ public class NotificationService(
     val id = ((ref as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull ?: return null
     val answer = pendingIntents.send(id, 0, null, null)
     if ((answer["canceled"] as? JsonPrimitive)?.booleanOrNull == true) {
-      return World.busError("${item.pkg} cancelled ${item.key}'s PendingIntent")
+      throw BusError.illegalState("${item.pkg} cancelled ${item.key}'s PendingIntent")
     }
     return answer
   }

@@ -79,8 +79,8 @@ public interface WorldOps {
   public val ops: Set<String>
 
   /**
-   * Answers [op] from [call]'s sender: the reply's body, or `{"busError": …}`. A call that throws
-   * answers with a bus error naming the exception.
+   * Answers [op] from [call]'s sender with the reply's body. One that throws answers with an
+   * `error` ([BusError.of]): a [BusError] it throws as it is.
    */
   public fun onRequest(op: String, body: JsonObject, call: WorldCall): JsonObject
 
@@ -230,14 +230,14 @@ constructor(
     val answer = request(target.owner, TRANSACT, body)
     if (flags and FLAG_ONEWAY != 0) return CompletableFuture.completedFuture(emptyList())
     return answer.thenApply { reply ->
-      (reply["busError"] as? JsonPrimitive)?.contentOrNull?.let { throw IllegalStateException(it) }
       reply["items"]?.jsonArray?.let(ParcelItems::fromJson) ?: emptyList()
     }
   }
 
   /**
    * Sends [op] to [to], an app on the bus: the future completes with the reply's body, or fails
-   * when [to] leaves before answering.
+   * with a [BusError]: the reply's `error`, or [BusError.DEAD_OBJECT] when [to] leaves before
+   * answering.
    */
   public fun request(to: String, op: String, body: JsonObject): CompletableFuture<JsonObject> {
     val id = nextId.getAndIncrement()
@@ -287,7 +287,7 @@ constructor(
       if (output != null) log("world: bus: $e")
     } finally {
       for (pending in waiting.values) pending.future.completeExceptionally(
-        IOException("bus closed"),
+        BusError.gone("bus closed"),
       )
       waiting.clear()
     }
@@ -300,7 +300,7 @@ constructor(
         val gone = field("from") ?: return
         for ((id, pending) in waiting) {
           if (pending.to == gone && waiting.remove(id) != null) {
-            pending.future.completeExceptionally(IllegalStateException("$gone is gone"))
+            pending.future.completeExceptionally(BusError.gone("$gone is gone"))
           }
         }
         val before = running[gone]?.toTypedArray() ?: emptyArray()
@@ -318,7 +318,13 @@ constructor(
       "reply" -> {
         if (field("to") != address) return
         val id = (frame["id"] as? JsonPrimitive)?.longOrNull ?: return
-        waiting.remove(id)?.future?.complete(frame["body"]?.jsonObject ?: JsonObject(emptyMap()))
+        val pending = waiting.remove(id) ?: return
+        val error = frame["error"] as? JsonObject
+        if (error != null) {
+          pending.future.completeExceptionally(BusError.fromJson(error))
+        } else {
+          pending.future.complete(frame["body"]?.jsonObject ?: JsonObject(emptyMap()))
+        }
       }
       "request" -> {
         if (field("to") != address) return
@@ -334,19 +340,17 @@ constructor(
         inFlight += done
         val task = Runnable {
           try {
-            val answer =
-              try {
-                answer(from, pkg, op, body)
-              } catch (e: Exception) {
-                busError("${e.javaClass.simpleName}: ${e.message}")
-              }
+            val answer = runCatching { answer(from, pkg, op, body) }
             send(
               buildJsonObject {
                 put("type", "reply")
                 put("from", address)
                 put("to", from)
                 put("id", id)
-                put("body", answer)
+                answer.fold(
+                  { put("body", it) },
+                  { put("error", BusError.of(it).toJson()) },
+                )
               },
             )
           } finally {
@@ -399,14 +403,14 @@ constructor(
       TRANSACT -> transacted(from, body)
       else ->
         parts[op]?.onRequest(op, body, WorldCall(this, from, pkg))
-          ?: busError("$address has no op $op")
+          ?: throw BusError.noOp("$address has no op $op")
     }
 
   private fun transacted(from: String, body: JsonObject): JsonObject {
     val id = body.getValue("binder").jsonPrimitive.long
     val service =
       services[id].takeIf { (body["life"] as? JsonPrimitive)?.contentOrNull == life }
-        ?: return busError("no binder $id")
+        ?: throw BusError.gone("no binder $id")
     val code = body.getValue("code").jsonPrimitive.int
     val data = ParcelReader(ParcelItems.fromJson(body["items"]?.jsonArray ?: buildJsonArray {}))
     val reply = ParcelWriter()
@@ -468,12 +472,6 @@ constructor(
 
     /** The ops the world answers itself. */
     private val RESERVED = setOf(PING, SERVICES, TRANSACT)
-
-    /** A reply body that says the request failed: `{"busError": message}`. */
-    public fun busError(message: String): JsonObject = buildJsonObject { put("busError", message) }
-
-    /** Whether [body] is a bus error ([busError]). */
-    public fun isError(body: JsonObject): Boolean = body.containsKey("busError")
   }
 }
 

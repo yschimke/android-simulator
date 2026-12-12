@@ -36,13 +36,19 @@ public final class DeviceBus {
   /** The other apps' APKs, {@link java.io.File#pathSeparator}-separated. */
   static final String PEERS_PROPERTY = "composeai.simulator.device.peers";
 
-  /** A request's handler: [reply] takes the answer, on any thread, once. */
+  /**
+   * A request's handler: [reply] takes the answer, on any thread, once. One that throws answers
+   * with the error {@link BusError#of} makes of it.
+   */
   interface Op {
     void handle(String from, JSONObject body, Reply reply) throws Exception;
   }
 
+  /** A request's answer: its body, or the {@link BusError} it failed with. */
   interface Reply {
     void send(JSONObject body);
+
+    void fail(BusError error);
   }
 
   /** A broadcast's handler, on the main thread. */
@@ -367,8 +373,9 @@ public final class DeviceBus {
   }
 
   /**
-   * Sends [op] to the app [to]; the future completes with the reply's body, or fails when that
-   * app is not on the bus or leaves before answering.
+   * Sends [op] to the app [to]; the future completes with the reply's body, or fails with a
+   * {@link BusError}: the reply's {@code error}, or {@link BusError#DEAD_OBJECT} when that app is
+   * not on the bus or leaves before answering.
    */
   public static CompletableFuture<JSONObject> request(String to, String op, JSONObject body) {
     return request(to, op, body, false);
@@ -382,7 +389,7 @@ public final class DeviceBus {
       String to, String op, JSONObject body, boolean early) {
     Waiting pending = new Waiting(to);
     if (!enabled() || (link == null && !early)) {
-      pending.future.completeExceptionally(new IllegalStateException("no device bus"));
+      pending.future.completeExceptionally(BusError.gone("no device bus"));
       return pending.future;
     }
     long id = nextId.getAndIncrement();
@@ -457,7 +464,7 @@ public final class DeviceBus {
       // binding bound again, which starts it again), and that request must stand.
       for (Map.Entry<Long, Waiting> e : waiting.entrySet()) {
         if (e.getValue().to.equals(gone) && waiting.remove(e.getKey()) != null) {
-          e.getValue().future.completeExceptionally(new IllegalStateException(gone + " is gone"));
+          e.getValue().future.completeExceptionally(BusError.gone(gone + " is gone"));
         }
       }
       for (java.util.function.Consumer<String> listener : goneListeners) {
@@ -507,7 +514,14 @@ public final class DeviceBus {
     long id = frame.optLong("id");
     if (type.equals("reply")) {
       Waiting pending = waiting.remove(id);
-      if (pending != null) pending.future.complete(frame.optJSONObject("body"));
+      if (pending == null) return;
+      JSONObject error = frame.optJSONObject("error");
+      if (error != null) {
+        pending.future.completeExceptionally(BusError.fromJson(error));
+      } else {
+        JSONObject answer = frame.optJSONObject("body");
+        pending.future.complete(answer == null ? new JSONObject() : answer);
+      }
       return;
     }
     if (!type.equals("request")) return;
@@ -517,18 +531,20 @@ public final class DeviceBus {
     String op = frame.optString("op");
     JSONObject body = frame.optJSONObject("body");
     Reply reply =
-        answer ->
-            send(
-                new Protocol.Json()
-                    .put("type", "reply")
-                    .put("from", self)
-                    .put("to", from)
-                    .put("id", id)
-                    .put("body", answer)
-                    .object());
+        new Reply() {
+          @Override
+          public void send(JSONObject answer) {
+            DeviceBus.send(replyTo(from, id).put("body", answer).object());
+          }
+
+          @Override
+          public void fail(BusError error) {
+            DeviceBus.send(replyTo(from, id).put("error", error.toJson()).object());
+          }
+        };
     Op handler = ops.get(op);
     if (handler == null) {
-      reply.send(error(self + " does not handle " + op));
+      reply.fail(BusError.noOp(self + " does not handle " + op));
       return;
     }
     Runnable run =
@@ -536,7 +552,7 @@ public final class DeviceBus {
           try {
             handler.handle(from, body == null ? new JSONObject() : body, reply);
           } catch (Exception e) {
-            reply.send(error(String.valueOf(e)));
+            reply.fail(BusError.of(e));
           }
         };
     java.util.function.BiFunction<String, JSONObject, Object> order = onBinderThread.get(op);
@@ -559,14 +575,14 @@ public final class DeviceBus {
     }
   }
 
-  static JSONObject error(String message) {
-    return new Protocol.Json().put("busError", message).object();
+  private static Protocol.Json replyTo(String to, long id) {
+    return new Protocol.Json().put("type", "reply").put("from", self).put("to", to).put("id", id);
   }
 
   private static void failAll(String why) {
     for (Long id : waiting.keySet()) {
       Waiting pending = waiting.remove(id);
-      if (pending != null) pending.future.completeExceptionally(new IllegalStateException(why));
+      if (pending != null) pending.future.completeExceptionally(BusError.gone(why));
     }
     link = null;
   }

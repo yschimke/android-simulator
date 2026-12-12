@@ -63,12 +63,13 @@ class PendingIntentServiceTest {
   @Test
   fun anAppRecordsAndCancelsItsOwnOnly() {
     val other =
-      app.request(
+      app.failure(
         World.SYSTEM,
         PendingIntentService.RECORD,
         body("com.example.other", intent("OPEN", extra = 1)),
       )
-    assertEquals("$APP cannot record com.example.other's PendingIntents", other.error())
+    assertEquals("$APP cannot record com.example.other's PendingIntents", other.message)
+    assertEquals(BusError.EX_SECURITY, other.code)
     val id = record(intent("OPEN", extra = 1))
     app.request(World.SYSTEM, PendingIntentService.CANCEL, buildJsonObject { put("id", id) })
     assertNull(records.record(id))
@@ -164,7 +165,5 @@ class PendingIntentServiceTest {
       put("flags", flags)
       put("intents", buildJsonArray { add(intent) })
     }
-
-    fun JsonObject.error(): String? = (this["busError"] as? JsonPrimitive)?.content
   }
 }
