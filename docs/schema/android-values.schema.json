@@ -63,6 +63,15 @@
         },
         "selector": {
           "$ref": "#/$defs/intent"
+        },
+        "sourceBounds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Intent.getSourceBounds(): left, top, right, bottom."
         }
       },
       "additionalProperties": false
@@ -99,6 +108,9 @@
             "il",
             "u",
             "bundle",
+            "p[]",
+            "pl",
+            "sparse",
             "intent",
             "binder",
             "parcelable",
@@ -366,6 +378,61 @@
               true,
               {
                 "$ref": "#/$defs/parcelable"
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "enum": [
+                  "p[]",
+                  "pl"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/value",
+                  "description": "A parcelable element: tagged u, intent, bundle, binder, parcelable, parcel or null."
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "sparse"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "$ref": "#/$defs/value",
+                      "description": "A parcelable element: tagged u, intent, bundle, binder, parcelable, parcel or null."
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2
+                }
               }
             ]
           }
