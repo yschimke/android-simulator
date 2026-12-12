@@ -344,6 +344,80 @@ public final class NetworkSim {
     return state();
   }
 
+  /**
+   * The device's networks as its world keeps them ({@code sim-sysui/1}'s {@code network} part):
+   * the radios and the networks in range, their conditions and the home network's names; not this
+   * app's own traffic tools (replay, routes). Another app's {@link #follow} makes its networks
+   * these.
+   */
+  JSONObject devicePart() {
+    JSONObject names = new JSONObject();
+    try {
+      for (Map.Entry<String, String> e : lanHosts.entrySet()) {
+        names.put(e.getKey(), e.getValue() == null ? JSONObject.NULL : e.getValue());
+      }
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    return new Protocol.Json()
+        .put("mode", model.mode.id())
+        .put("airplane", model.airplane)
+        .put("wifi", model.wifiRadio)
+        .put("associated", model.wifiConnected)
+        .put("data", model.data)
+        .put("metered", model.metered)
+        .put("cellular", cellular)
+        .put("downKbps", downKbps)
+        .put("upKbps", upKbps)
+        .put("latencyMs", latencyMs)
+        .put("kbps", kbps)
+        .put("block", new JSONArray(blocked))
+        .put("lanHosts", names)
+        .put("dataSaver", dataSaver)
+        .object();
+  }
+
+  /**
+   * Makes this app's networks the device's [part] ({@link #devicePart}), telling the app's
+   * callbacks and receivers what changed as the {@code network} command does.
+   */
+  void follow(JSONObject part) {
+    try {
+      boolean airplaneBefore = model.airplane;
+      Mode mode = Mode.of(part.getString("mode"));
+      if (mode != model.mode) model.mode(mode);
+      if (part.getBoolean("airplane") != model.airplane) setAirplane(part.getBoolean("airplane"));
+      // The radios last: airplane mode and a mode switch move them, the part says where they are.
+      model.wifiRadio = part.getBoolean("wifi");
+      model.wifiConnected = part.getBoolean("associated");
+      model.data = part.getBoolean("data");
+      model.metered = part.isNull("metered") ? null : part.getBoolean("metered");
+      cellular = generation(part.getString("cellular"));
+      downKbps = part.getInt("downKbps");
+      upKbps = part.getInt("upKbps");
+      latencyMs = part.getLong("latencyMs");
+      kbps = part.getLong("kbps");
+      JSONArray hosts = part.getJSONArray("block");
+      List<String> list = new ArrayList<>();
+      for (int i = 0; i < hosts.length(); i++) list.add(hosts.getString(i));
+      blocked = list;
+      Map<String, String> names = new LinkedHashMap<>();
+      JSONObject lan = part.getJSONObject("lanHosts");
+      java.util.Iterator<String> keys = lan.keys();
+      while (keys.hasNext()) {
+        String name = keys.next();
+        names.put(name, lan.isNull(name) ? null : lan.getString(name));
+      }
+      lanHosts = names;
+      setDataSaver(part.getBoolean("dataSaver"));
+      writeSettings();
+      apply(true);
+      if (model.airplane != airplaneBefore) airplaneBroadcast();
+    } catch (JSONException e) {
+      throw new IllegalArgumentException("network part: " + e.getMessage(), e);
+    }
+  }
+
   /** What the system does when a setting it acts on is put; null when it is not one of them. */
   String setting(String key, String value) {
     boolean on = !value.equals("0");

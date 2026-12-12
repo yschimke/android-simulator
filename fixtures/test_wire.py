@@ -188,7 +188,7 @@ class SimSysuiTest(unittest.TestCase):
         open_ids = {}
         for e in self.entries:
             frame = e["frame"]
-            if frame["type"] == "broadcast":  # the world's notificationsChanged: no answer
+            if frame["type"] == "broadcast":  # the world's notificationsChanged, deviceStateChanged
                 self.assertEqual((frame["from"], frame["event"]), ("android", e["op"]), e["note"])
                 continue
             if frame["type"] == "bye":  # the hub's: a process left
@@ -233,6 +233,11 @@ class SimSysuiTest(unittest.TestCase):
         record = next(e["frame"] for e in self.entries if e["op"] == "pendingIntentRecord")
         run = next(e["frame"] for e in self.entries if e["op"] == "pendingIntentRun")
         send = next(e["frame"] for e in self.entries if e["op"] == "pendingIntentSend")
+        state_set = next(e["frame"] for e in self.entries
+                         if e["op"] == "deviceStateSet" and "clock" in e["frame"]["body"])
+        state_changed = next(e["frame"] for e in self.entries if e["op"] == "deviceStateChanged")
+        battery = state_changed["body"]["battery"]
+        clock = state_changed["body"]["clock"]
 
         def changed(frame, **body):
             frame = json.loads(json.dumps(frame))
@@ -283,6 +288,17 @@ class SimSysuiTest(unittest.TestCase):
             "a send with no record": dict(send, body={"code": 1}),
             "a broadcast from an app": dict(event, **{"from": post["from"]}),
             "a broadcast of an unknown event": dict(event, event="notificationsExploded"),
+            "a notificationsChanged with a body": dict(event, body={"package": post["from"]}),
+            "a set of no part": dict(state_set, body={}),
+            "a set of a part the world does not keep": dict(state_set, body={"volume": {"music": 3}}),
+            "a battery past full": dict(state_set, body={"battery": dict(battery, level=101)}),
+            "a battery missing a field": dict(state_set, body={"battery": {"level": 50}}),
+            "a set clock without the host's time it was read at":
+                dict(state_set, body={"clock": dict(clock, wallMillis=1900000000000)}),
+            "a set to an app": dict(state_set, to=post["from"]),
+            "a device state change from nobody":
+                dict(state_changed, body={k: v for k, v in state_changed["body"].items() if k != "by"}),
+            "a device state change of nothing": dict(state_changed, body={"by": post["from"]}),
         }
         for why, frame in bad.items():
             with self.subTest(why):
@@ -301,7 +317,21 @@ class SimSysuiTest(unittest.TestCase):
             "a run that started a foreground service, not a service": {"started": "foregroundService"},
         }.items():
             with self.subTest(why):
-                self.assertFalse(answers.is_valid(body), why)
+                self.assertFalse(runs.is_valid(body), why)
+
+    def test_each_device_state_part_is_what_the_code_writes(self):
+        parts = {
+            "battery": (("DeviceState.java",), "JSONObject batteryPart()"),
+            "network": (("NetworkSim.java",), "JSONObject devicePart()"),
+            "clock": (("DeviceClock.java",), "JSONObject part()"),
+        }
+        for name, (path, start) in parts.items():
+            with self.subTest(name):
+                code = source(*CORE, *path)
+                body = code[code.index(start):]
+                body = body[: body.index("\n  }\n")]
+                written = set(re.findall(r'\.put\("(\w+)"', body))
+                self.assertEqual(written, set(self.schema["$defs"][name]["properties"]), name)
 
     def test_a_post_carries_what_the_notification_command_describes(self):
         code = source(*CORE, "NotificationStream.java")

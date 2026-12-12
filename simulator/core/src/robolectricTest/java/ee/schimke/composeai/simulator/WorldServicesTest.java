@@ -11,6 +11,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import ee.schimke.composeai.simulator.launch.DataLayerHub;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowPowerManager;
+import ee.schimke.composeai.simulator.world.DeviceStateService;
 import ee.schimke.composeai.simulator.world.NotificationService;
 import ee.schimke.composeai.simulator.world.PendingIntentService;
 import ee.schimke.composeai.simulator.world.ThermalService;
@@ -48,6 +49,8 @@ public class WorldServicesTest {
 
   private static NotificationService notifications;
 
+  private static DeviceStateService deviceState;
+
   private static World world;
 
   private Application app;
@@ -60,12 +63,13 @@ public class WorldServicesTest {
       thermal = new ThermalService();
       pendingIntents = new PendingIntentService();
       notifications = new NotificationService(pendingIntents);
+      deviceState = new DeviceStateService();
       world =
           new World(
                   List.of(thermal),
                   World.SYSTEM,
                   line -> Unit.INSTANCE,
-                  List.of(pendingIntents, notifications))
+                  List.of(pendingIntents, notifications, deviceState))
               .connect(String.valueOf(hub.getPort()));
       System.setProperty(DeviceBus.BUS_PROPERTY, String.valueOf(hub.getPort()));
       System.setProperty(WorldServices.PROPERTY, "true");
@@ -194,6 +198,99 @@ public class WorldServicesTest {
 
     own.removeThermalStatusListener(listener);
     assertTrue(thermal.getStatusListeners().isEmpty());
+  }
+
+  @Test
+  public void theBatteryNetworksAndClockAreTheDevicesForEveryApp() throws Exception {
+    DeviceState battery = new DeviceState(app, new Navigator(app, Protocol.create()));
+    NetworkSim.connect(app);
+    DeviceClock clock = new DeviceClock(app);
+    try {
+      WorldDeviceState state = WorldDeviceState.join(battery, clock);
+      // Joining a world with none of them, this app's are the device's.
+      await(
+          () -> {
+            state.cycle();
+            return deviceState.part("battery") != null
+                && deviceState.part("network") != null
+                && deviceState.part("clock") != null;
+          });
+
+      // This app's change is the device's.
+      battery.command(
+          "battery", new org.json.JSONObject().put("level", 15).put("plugged", "none"));
+      await(
+          () -> {
+            state.cycle();
+            return "15".equals(String.valueOf(deviceState.part("battery").get("level")));
+          });
+
+      List<String> heard = new CopyOnWriteArrayList<>();
+      android.content.BroadcastReceiver receiver =
+          new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context context, android.content.Intent intent) {
+              heard.add(intent.getAction());
+            }
+          };
+      android.content.IntentFilter filter = new android.content.IntentFilter();
+      filter.addAction(android.content.Intent.ACTION_POWER_CONNECTED);
+      filter.addAction(android.content.Intent.ACTION_TIME_CHANGED);
+      filter.addAction(android.net.ConnectivityManager.CONNECTIVITY_ACTION);
+      app.registerReceiver(receiver, filter);
+
+      try (Peer peer = new Peer(hub.getPort(), "com.example.peer")) {
+        // Another app plugs the charger in: this app's battery is plugged in, and it hears so.
+        org.json.JSONObject plugged =
+            new org.json.JSONObject(battery.batteryPart().toString())
+                .put("level", 42)
+                .put("plugged", "usb");
+        peer.request(
+            WorldServices.SYSTEM,
+            WorldDeviceState.SET,
+            new org.json.JSONObject().put("battery", plugged));
+        android.os.BatteryManager manager = app.getSystemService(android.os.BatteryManager.class);
+        await(
+            () ->
+                manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) == 42);
+        assertTrue(manager.isCharging());
+        assertEquals(plugged.toString(), battery.batteryPart().toString());
+
+        // It switches the device to mobile data: this app's default network is cellular.
+        org.json.JSONObject cellular =
+            new org.json.JSONObject(NetworkSim.get().devicePart().toString())
+                .put("mode", "cellular");
+        peer.request(
+            WorldServices.SYSTEM,
+            WorldDeviceState.SET,
+            new org.json.JSONObject().put("network", cellular));
+        await(() -> "cellular".equals(NetworkSim.get().state().optString("default")));
+
+        // It sets the clock: this app's clock reads it, frozen, and hears the time changed.
+        long noon = 1_900_000_000_000L;
+        org.json.JSONObject set =
+            new org.json.JSONObject(clock.part().toString())
+                .put("wallMillis", noon)
+                .put("at", System.currentTimeMillis())
+                .put("frozen", true);
+        peer.request(
+            WorldServices.SYSTEM, WorldDeviceState.SET, new org.json.JSONObject().put("clock", set));
+        await(() -> clock.nowMillis() == noon);
+        await(() -> heard.contains(android.content.Intent.ACTION_TIME_CHANGED));
+        assertTrue(heard.contains(android.content.Intent.ACTION_POWER_CONNECTED));
+        assertTrue(heard.contains(android.net.ConnectivityManager.CONNECTIVITY_ACTION));
+
+        // What this app followed, it does not send back as its own change.
+        String before = String.valueOf(deviceState.part("clock"));
+        state.cycle();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(before, String.valueOf(deviceState.part("clock")));
+      } finally {
+        app.unregisterReceiver(receiver);
+      }
+    } finally {
+      DeviceClock.resetCurrent();
+    }
   }
 
   @Test

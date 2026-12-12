@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-sysui.schema.json",
   "title": "sim-sysui/1",
-  "description": "The system UI's device-bus ops between a device's apps and its world (docs/design/SIMULATOR_SYSUI_WORLD.md): notifications first. Frames are the device bus's (DeviceBus: a big-endian int32 length, then one UTF-8 JSON object, relayed by the hub). A request names its `op`; its reply echoes the request's `id` and carries the op's reply body, or `{\"busError\": …}`. The world's address is `android`; it tells every app of a change with a `broadcast` frame. $defs/ops/<op> gives each op's direction (x-from → x-to), its request body and its reply body. Each app posts its own notifications, drawn by itself; any app's shade lists the device's and acts on another app's through the world. A notification's PendingIntents are records the world holds (`pendingIntentRecord`), so it outlives the process that posted it; intents are `android-values/1` (android-values.schema.json). Unknown keys are ignored, so a later minor version may add them.",
+  "description": "The system UI's device-bus ops between a device's apps and its world (docs/design/SIMULATOR_SYSUI_WORLD.md): notifications first. Frames are the device bus's (DeviceBus: a big-endian int32 length, then one UTF-8 JSON object, relayed by the hub). A request names its `op`; its reply echoes the request's `id` and carries the op's reply body, or `{\"busError\": …}`. The world's address is `android`; it tells every app of a change with a `broadcast` frame. $defs/ops/<op> gives each op's direction (x-from → x-to), its request body and its reply body. Each app posts its own notifications, drawn by itself; any app's shade lists the device's and acts on another app's through the world. A notification's PendingIntents are records the world holds (`pendingIntentRecord`), so it outlives the process that posted it; intents are `android-values/1` (android-values.schema.json). The device's battery, networks and wall clock are the world's too (`deviceState`, `deviceStateSet`, `deviceStateChanged`): every app shows and broadcasts the same ones. Unknown keys are ignored, so a later minor version may add them.",
   "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/reply" }, { "$ref": "#/$defs/broadcast" }, { "$ref": "#/$defs/bye" }],
   "$defs": {
     "address": {
@@ -21,7 +21,7 @@
         "pkg": { "type": "string" },
         "id": { "description": "Chosen by the sender, unique among its open requests.", "type": "integer", "minimum": 1 },
         "op": {
-          "enum": ["notificationPost", "notificationRemove", "notificationList", "notificationAct", "pendingIntentRecord", "pendingIntentCancel", "pendingIntentSend", "pendingIntentRun"]
+          "enum": ["notificationPost", "notificationRemove", "notificationList", "notificationAct", "pendingIntentRecord", "pendingIntentCancel", "pendingIntentSend", "pendingIntentRun", "deviceState", "deviceStateSet"]
         },
         "body": { "type": "object" }
       },
@@ -33,7 +33,9 @@
         { "if": { "properties": { "op": { "const": "pendingIntentRecord" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentRecord/request" } } } },
         { "if": { "properties": { "op": { "const": "pendingIntentCancel" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentCancel/request" } } } },
         { "if": { "properties": { "op": { "const": "pendingIntentSend" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentSend/request" } } } },
-        { "if": { "properties": { "op": { "const": "pendingIntentRun" } } }, "then": { "properties": { "from": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentRun/request" } } } }
+        { "if": { "properties": { "op": { "const": "pendingIntentRun" } } }, "then": { "properties": { "from": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentRun/request" } } } },
+        { "if": { "properties": { "op": { "const": "deviceState" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/deviceState/request" } } } },
+        { "if": { "properties": { "op": { "const": "deviceStateSet" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/deviceStateSet/request" } } } }
       ]
     },
     "reply": {
@@ -418,18 +420,119 @@
             { "$ref": "#/$defs/busError" }
           ]
         }
+      },
+      "deviceState": {
+        "description": "The device's battery, networks and clock: each part an app has set. An app joining the device makes its own state the parts there are, and sets the others from its own.",
+        "x-from": "app",
+        "x-to": "world",
+        "request": { "type": "object", "maxProperties": 0 },
+        "reply": { "$ref": "#/$defs/deviceState" }
+      },
+      "deviceStateSet": {
+        "description": "Parts of the device's state an app changed (a `battery`, `network` or `clock` command to it, its quick settings, a setting it wrote), each whole. The world keeps each, replacing what it had, and broadcasts them (`deviceStateChanged`). Any app may set the device's state, as a device's Settings app does.",
+        "x-from": "app",
+        "x-to": "world",
+        "request": { "allOf": [{ "$ref": "#/$defs/deviceState" }], "minProperties": 1 },
+        "reply": {
+          "oneOf": [
+            { "type": "object", "maxProperties": 0 },
+            { "$ref": "#/$defs/busError" }
+          ]
+        }
       }
     },
+    "battery": {
+      "description": "The device's battery, as the `battery` command sets it (DeviceState.batteryPart). Each app's simulator makes its BatteryManager, its sticky ACTION_BATTERY_CHANGED and its status bar this, and sends ACTION_POWER_CONNECTED / _DISCONNECTED, ACTION_BATTERY_LOW / _OKAY and ACTION_POWER_SAVE_MODE_CHANGED as they change.",
+      "type": "object",
+      "required": ["level", "plugged", "health", "status", "present", "powerSave"],
+      "properties": {
+        "level": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "plugged": { "enum": ["ac", "usb", "wireless", "none"] },
+        "health": { "enum": ["good", "overheat", "dead", "overvoltage", "failure", "unknown"] },
+        "status": { "description": "A status the `battery` command forced; null when it follows the charger and the level (charging, full, discharging).", "enum": ["charging", "discharging", "not-charging", "full", "unknown", null] },
+        "present": { "type": "boolean" },
+        "powerSave": { "type": "boolean" }
+      }
+    },
+    "network": {
+      "description": "The device's radios and networks, as the `network` command sets them (NetworkSim.devicePart): not an app's own traffic tools (HTTP replay, routes). Each app's simulator makes its ConnectivityManager, TelephonyManager, WifiManager and status bar this, telling its NetworkCallbacks and sending CONNECTIVITY_ACTION, AIRPLANE_MODE and ACTION_RESTRICT_BACKGROUND_CHANGED as they change.",
+      "type": "object",
+      "required": ["mode", "airplane", "wifi", "associated", "data", "metered", "cellular", "downKbps", "upKbps", "latencyMs", "kbps", "block", "lanHosts", "dataSaver"],
+      "properties": {
+        "mode": { "description": "What the device is connected through when its radios let it.", "enum": ["offline", "wifi", "cellular", "ethernet", "vpn", "captive", "bluetooth"] },
+        "airplane": { "type": "boolean" },
+        "wifi": { "description": "The Wi-Fi radio.", "type": "boolean" },
+        "associated": { "description": "Whether the Wi-Fi radio is associated with an access point.", "type": "boolean" },
+        "data": { "description": "Mobile data, the person's switch.", "type": "boolean" },
+        "metered": { "description": "Overrides each network's own metering; null leaves it (cellular metered, the rest not).", "type": ["boolean", "null"] },
+        "cellular": { "enum": ["5g", "lte", "3g", "2g"] },
+        "downKbps": { "description": "The capabilities' bandwidth estimates; 0 for the transport's own.", "type": "integer", "minimum": 0 },
+        "upKbps": { "type": "integer", "minimum": 0 },
+        "latencyMs": { "description": "Added to each of the apps' real connections.", "type": "integer", "minimum": 0 },
+        "kbps": { "description": "The apps' real traffic's rate; 0 for unlimited.", "type": "integer", "minimum": 0 },
+        "block": { "description": "Hosts no app reaches.", "type": "array", "items": { "type": "string" } },
+        "lanHosts": { "description": "The home network's own names: a name or `*.suffix` to its address, or null.", "type": "object", "additionalProperties": { "type": ["string", "null"] } },
+        "dataSaver": { "type": "boolean" }
+      }
+    },
+    "clock": {
+      "description": "The device's wall clock (DeviceClock.part). Each app's simulator keeps its own clock on its own uptime, which another JVM does not share; the host's wall clock it does. So a set clock is `wallMillis` at the host's `at`, running at `rate` from there unless `frozen`. Each app sends ACTION_TIMEZONE_CHANGED and ACTION_TIME_CHANGED as they change, and TIME_TICK as its clock enters a new minute: the device's minute.",
+      "type": "object",
+      "required": ["wallMillis", "rate", "frozen", "timeZone", "is24Hour", "autoTime"],
+      "properties": {
+        "wallMillis": { "description": "The wall clock at `at`, in epoch milliseconds; null for the host's own time.", "type": ["integer", "null"] },
+        "at": { "description": "The host's epoch milliseconds when `wallMillis` was read.", "type": "integer" },
+        "rate": { "type": "number", "minimum": 0 },
+        "frozen": { "type": "boolean" },
+        "timeZone": { "description": "An IANA time zone id.", "type": "string", "minLength": 1 },
+        "is24Hour": { "description": "The hour format the `clock` command forced; null for the locale's and the TIME_12_24 setting's.", "type": ["boolean", "null"] },
+        "autoTime": { "type": "boolean" }
+      },
+      "if": { "properties": { "wallMillis": { "type": "integer" } } },
+      "then": { "required": ["at"] }
+    },
+    "deviceState": {
+      "description": "Each part of the device's state an app has set.",
+      "type": "object",
+      "properties": {
+        "battery": { "$ref": "#/$defs/battery" },
+        "network": { "$ref": "#/$defs/network" },
+        "clock": { "$ref": "#/$defs/clock" }
+      },
+      "additionalProperties": false
+    },
     "broadcast": {
-      "description": "The world tells every app of a change to the device's notifications (`notificationsChanged`): a post, a removal, or a process that left (whose notifications stay, no longer naming it). Each shade then lists them again. No answer.",
+      "description": "The world tells every app of a change. `notificationsChanged`: to the device's notifications (a post, a removal, or a process that left, whose notifications stay, no longer naming it); each shade then lists them again. `deviceStateChanged`: the parts of the device's state an app set, and `by` whom, in the order the world took them; every app, the one that set them too, makes its own state these, so the last one the world took is every app's. No answer.",
       "type": "object",
       "required": ["type", "from", "event", "body"],
       "properties": {
         "type": { "const": "broadcast" },
         "from": { "const": "android" },
-        "event": { "enum": ["notificationsChanged"] },
-        "body": { "type": "object", "maxProperties": 0 }
-      }
+        "event": { "enum": ["notificationsChanged", "deviceStateChanged"] },
+        "body": { "type": "object" }
+      },
+      "allOf": [
+        { "if": { "properties": { "event": { "const": "notificationsChanged" } } }, "then": { "properties": { "body": { "maxProperties": 0 } } } },
+        {
+          "if": { "properties": { "event": { "const": "deviceStateChanged" } } },
+          "then": {
+            "properties": {
+              "body": {
+                "type": "object",
+                "required": ["by"],
+                "minProperties": 2,
+                "properties": {
+                  "battery": { "$ref": "#/$defs/battery" },
+                  "network": { "$ref": "#/$defs/network" },
+                  "clock": { "$ref": "#/$defs/clock" },
+                  "by": { "$ref": "#/$defs/address" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

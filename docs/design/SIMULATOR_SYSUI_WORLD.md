@@ -84,7 +84,8 @@ The watch already works this way for faces: the app's face draws a frame and the
 ## The contract: `sim-sysui/1`
 
 Device-bus ops to and from the world (address `android`), in the envelope of `sim-device-bus/1`, with
-values in `android-values/1` where they carry Android objects. First the notification ops:
+values in `android-values/1` where they carry Android objects. First the notification ops (the
+device's battery, networks and clock follow the `PendingIntent` records, below):
 
 The schema is [`docs/schema/sim-sysui.schema.json`](../schema/sim-sysui.schema.json), with a sample
 transcript of every op in [`fixtures/wire/sim-sysui.jsonl`](../../fixtures/wire/sim-sysui.jsonl).
@@ -135,6 +136,30 @@ delete intent's. A reply and a custom control's click need the app's own notific
 process of it does not have: refused until the world can fill in `RemoteInput` results itself. Either
 way, when what a tap or an action started is an activity of the other app, the shade's app hands
 that app the screen (`DeviceApps.show`), as a device brings the started activity forward.
+
+The device's state is the world's the same way (`DeviceStateService`):
+
+| Op | From → to | Body |
+|---|---|---|
+| `deviceState` | anyone → world | no fields: each part of the device's state an app has set, `battery`, `network` and `clock`. An app joining the device makes its own state the parts there are, and sets the others from its own |
+| `deviceStateSet` | app → world | parts an app changed, each whole: `battery` (`level`, `plugged`, `health`, a forced `status`, `present`, `powerSave`), `network` (the radios, `mode`, `associated`, `metered`, `cellular`, the bandwidth estimates, the apps' traffic's `latencyMs` / `kbps` / `block`, `lanHosts`, `dataSaver`; not an app's own HTTP replay) and `clock` (below) |
+
+After each set the world broadcasts `deviceStateChanged`: the parts, and `by` whom, in the order it
+took them. Every app, the one that set them too, makes its own state these, so two apps changing the
+battery at once both end with the one the world took last. A part is what the `battery`, `network`
+and `clock` commands set, and the app's simulator still keeps it where it did (`DeviceState`,
+`NetworkSim`, `DeviceClock`): Robolectric's shadows answer the app's managers, which no binder
+reaches, so the world decides what they say rather than answering them itself. Whatever changes a
+part in an app (a command, its quick settings, a setting it wrote, its launch state) is sent on that
+app's next cycle (`WorldDeviceState`).
+
+Each app's simulator keeps its own clock on its own uptime, which another JVM does not share; the
+host's wall clock it does. So a set clock crosses as `wallMillis` at the host's `at`, running at
+`rate` from there unless `frozen`, with its `timeZone`, `is24Hour` and `autoTime`; `wallMillis` null
+is the host's own time. An app follows a jump of more than a second with `ACTION_TIME_CHANGED`.
+Each app then sends `TIME_TICK` as its clock enters a new minute, which is the device's minute. One
+app's `clock advance` steps its own alarms and jobs through the time; another app's clock jumps
+there as a `set` does, and its alarms due by then fire on its next cycle.
 
 Still to come: `PendingIntent`s handed from app to app (`PendingIntentTokens`), alarms, widgets'
 click intents and geofences, which have the same lifetime on a device; a new process's
@@ -225,7 +250,7 @@ device.
 | 2 | World `notifications` service; `NotificationStream` reports to it; `--world` only. Notifications of a process that leaves are dropped, as today. **Done:** `NotificationService` (`:simulator-world`) answers `notificationPost` / `Remove` / `List` and refuses an app acting for another package; `WorldNotifications` posts each change from `NotificationStream`'s cycle, in order, with intents as `PendingIntentTokens` references and no views yet. `NotificationServiceTest` replays the transcript's app → world requests against it | 2–3 days |
 | 3 | Shade, heads-up and bar icons of the app on screen draw the device list; other apps' views as `displaylist/1`; interactions routed to owners. Evidence: a two-app shade before and after; existing sysui shots unchanged. **Done:** each app's `NotificationStream` lists the device's notifications (`notificationList`) on the world's `notificationsChanged` and shows the other apps' beside its own, as stand-in notifications built from their posts (`ForeignNotifications`). `PhoneSystemUi` draws each of its own app's cards for the world (collapsed, expanded, heads-up, with the buttons' `hits`) and posts them again when the display changes. It replays another app's cards in its shade and heads-up card, with a target over each button; without a drawing (a watch, a peer with no renderer) it inflates the stand-in. A tap, action, reply or dismissal of another app's notification, Clear all included, goes to its owner as `notificationAct`, and so does a tap on a custom view's own control (`click`), and the owner's answer comes back as a `notificationAct` event. The `notifications` and `notification` commands cover the whole device: another app's by `package` and `key`. The recorder balances its saves and restores however the drawing code nests them, so replay stays strict | 3–4 days |
 | 3b | `android-values/1` intents, then durable `PendingIntent` records in the world (`pendingIntentRecord` / `Send` / `Run`), replacing `LIFE` tokens for notifications first; notifications then survive their app's process. **Done** for notifications (above): the transcript ends with B's process leaving, its player staying, and a tap in A's shade starting B again. Two processes of an app posting one key now behave as a device's one list: the later post replaces the earlier, and the earlier process's shade shows the later one | 3–4 days |
-| 4 | Battery, connectivity and minute ticks as world services; the bar and every app read them | 2–3 days |
+| 4 | Battery, connectivity and minute ticks as world services; the bar and every app read them. **Done:** `DeviceStateService` (`:simulator-world`) keeps the device's `battery`, `network` and `clock` (`deviceState` / `deviceStateSet` / `deviceStateChanged`, above); each app's `WorldDeviceState` sends a part it changed and follows the others'. Evidence: a `battery` and a `clock` command to one app, and a `network` command to the other, show in both apps' managers and status bars, whose clock now reads the device's clock rather than the host's | 2–3 days |
 | 5 | Phone → watch notification bridging between worlds | 2 days |
 | 6 | Phase 2 design spike: the status bar alone as an `.rc` document composited by the desktop host; screenshot, hierarchy and input merging for that one layer; measure a no-app boot | 1 week |
 | 7 | `--world` on by default once the sysui shots and the paired evidence runs match | — |

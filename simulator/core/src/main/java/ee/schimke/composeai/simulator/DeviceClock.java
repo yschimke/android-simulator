@@ -220,6 +220,102 @@ public final class DeviceClock {
     return setting == null || !"12".equals(setting);
   }
 
+  /**
+   * What makes this clock read what it does: a value that changes only when a command, an advance
+   * or {@link #follow} changes the clock, not as it ticks. Equal definitions read equal times.
+   */
+  String definition() {
+    return baseWallMillis
+        + "@"
+        + baseUptimeMillis
+        + " x"
+        + rate
+        + (frozen ? " frozen " : " ")
+        + timeZone().getID()
+        + " "
+        + is24HourOverride
+        + " "
+        + autoTime;
+  }
+
+  /**
+   * The wall clock as the device's world keeps it ({@code sim-sysui/1}'s {@code clock} part).
+   * Each app's simulator keeps its own clock on its own uptime, which another JVM does not share;
+   * the host's wall clock it does. So a set clock is {@code wallMillis} at the host's {@code at},
+   * running at {@code rate} from there unless {@code frozen}; {@code wallMillis} null is the host's
+   * own time.
+   */
+  JSONObject part() {
+    Protocol.Json part = new Protocol.Json();
+    if (baseWallMillis == null) {
+      part.put("wallMillis", null);
+    } else {
+      part.put("wallMillis", nowMillis()).put("at", System.currentTimeMillis());
+    }
+    return part.put("rate", rate)
+        .put("frozen", frozen)
+        .put("timeZone", timeZone().getID())
+        .put("is24Hour", is24HourOverride)
+        .put("autoTime", autoTime)
+        .object();
+  }
+
+  /**
+   * Makes this clock the device's [part] ({@link #part}). A time zone or hour format that changes
+   * is broadcast as the {@code clock} command broadcasts it; so is a jump of the wall clock (by more
+   * than a second from where this clock was), as {@code ACTION_TIME_CHANGED}. Another app's
+   * {@code clock advance} moves this clock without running this app's alarms through the time
+   * between: they are due, and fire, on its next cycle.
+   */
+  void follow(JSONObject part) {
+    try {
+      long before = nowMillis();
+      String zoneBefore = timeZone().getID();
+      Boolean hourBefore = is24HourOverride;
+      if (part.isNull("wallMillis")) {
+        baseWallMillis = null;
+        frozen = false;
+        rate = 1.0;
+      } else {
+        rate = part.getDouble("rate");
+        frozen = part.getBoolean("frozen");
+        long wall = part.getLong("wallMillis");
+        if (!frozen) wall += Math.round((System.currentTimeMillis() - part.getLong("at")) * rate);
+        baseWallMillis = wall;
+        baseUptimeMillis = safeUptimeMillis();
+      }
+      String zone = part.getString("timeZone");
+      if (!zone.equals(zoneBefore)) {
+        TimeZone changed = parseTimezone(zone);
+        TimeZone.setDefault(changed);
+        try {
+          SimulatorHooks.notifyTimezoneChanged();
+        } catch (LinkageError ignored) {
+          // Plain JVM unit tests without android.jar.
+        }
+        if (navigator != null || app != null) {
+          DeviceState.broadcastTimezoneChanged(changed, app, navigator);
+        }
+      }
+      is24HourOverride = part.isNull("is24Hour") ? null : part.getBoolean("is24Hour");
+      if (part.getBoolean("autoTime") != autoTime) setAutoTimeSetting(part.getBoolean("autoTime"));
+      if (navigator != null || app != null) {
+        if (!java.util.Objects.equals(hourBefore, is24HourOverride) && is24HourOverride != null) {
+          broadcast(
+              new Intent(Intent.ACTION_TIME_CHANGED)
+                  .putExtra(
+                      "android.intent.extra.TIME_PREF_24_HOUR_FORMAT",
+                      is24HourOverride.booleanValue() ? 1 : 0));
+        } else if (Math.abs(nowMillis() - before) > 1_000L) {
+          broadcast(new Intent(Intent.ACTION_TIME_CHANGED));
+        }
+      }
+      notifyChanged();
+    } catch (JSONException e) {
+      throw new IllegalArgumentException("clock part: " + e.getMessage(), e);
+    }
+  }
+
   /** Handles the {@code clock} control-channel command on every form factor. */
   public JSONObject command(JSONObject c) throws JSONException {
     if (c.optBoolean("reset", false)) {

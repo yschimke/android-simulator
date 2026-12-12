@@ -660,7 +660,10 @@ final class PhoneSystemUi {
   }
 
   String clock() {
-    return DateFormat.format(DateFormat.is24HourFormat(app) ? "HH:mm" : "h:mm", new Date())
+    // The device's clock, not the host's: `clock set`, and with a world every app's.
+    return DateFormat.format(
+            DateFormat.is24HourFormat(app) ? "HH:mm" : "h:mm",
+            new Date(DeviceClock.currentTimeMillis()))
         .toString();
   }
 
@@ -1002,7 +1005,10 @@ final class PhoneSystemUi {
     simId(shadeClock, "shade_clock");
     header.addView(shadeClock);
     TextView date =
-        text(DateFormat.format("EEE, MMM d", new Date()).toString(), 14, secondaryText());
+        text(
+            DateFormat.format("EEE, MMM d", new Date(DeviceClock.currentTimeMillis())).toString(),
+            14,
+            secondaryText());
     date.setPadding(dp(12), 0, 0, dp(6));
     header.addView(date);
     return header;

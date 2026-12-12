@@ -5403,7 +5403,8 @@ What the apps share:
   - A sticky broadcast is kept by every app, so a receiver another app registers later gets it.
   - A receiver permission is checked against the receiving app's permissions. Each app that gets
     one reports a `broadcast` event naming the sender (`from`). The system's own implicit
-    broadcasts (`TIME_TICK`, `CONNECTIVITY_CHANGE`) are each app's simulator's.
+    broadcasts (`TIME_TICK`, `CONNECTIVITY_CHANGE`) are each app's simulator's; with `--world` they
+    follow the device's one battery, networks and clock (below).
 - **Content providers.** Each app reaches the others' providers by authority, every call run by
   the owning app's provider in its own simulator with the caller as its `getCallingPackage()`:
   `query` (typed rows: integers, floats, strings, blobs, nulls), `insert`, `update`, `delete`,
@@ -5539,6 +5540,13 @@ app's notification is done by that app, which answers with a `notificationAct` e
 `key`. A notification's `PendingIntent`s are records the world holds, so it outlives the app's
 process, as on a device (but for a foreground service's): a tap or an action on it then starts the
 app (with `--apps`) and sends its intent; a reply or a custom view's control needs the app running.
+The device's battery, networks and wall clock are the world's too: a `battery`, `network` or
+`clock` command to any app (or its quick settings, or a setting it writes) changes every app's
+`BatteryManager`, `ConnectivityManager` and clock, each app sends the broadcasts a device would
+(`ACTION_BATTERY_CHANGED`, `CONNECTIVITY_ACTION`, `ACTION_TIME_CHANGED`), every status bar draws
+the same ones, and `TIME_TICK` comes on the same minute. An app's own HTTP replay and routes stay
+its own. Another app's `clock advance` moves this app's clock as a `set` does: its alarms due by
+then fire on its next cycle.
 See
 [`design/SIMULATOR_WORLD.md`](design/SIMULATOR_WORLD.md) and
 [`design/SIMULATOR_SYSUI_WORLD.md`](design/SIMULATOR_SYSUI_WORLD.md).
