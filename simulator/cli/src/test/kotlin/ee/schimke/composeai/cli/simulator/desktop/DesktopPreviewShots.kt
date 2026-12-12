@@ -103,6 +103,35 @@ class DesktopPreviewShots {
     )
     controls.close()
 
+    // `--host-approval ask`: the person's question, the first time the app connects to a host.
+    val approvals =
+      DesktopHostApprovals("ask", AwtDesktopHost({ phone.frame }, phone::notice), { "Demo" }, null)
+    val asking =
+      java.util.concurrent.CompletableFuture.supplyAsync {
+        approvals.approvals.await("api.example.com", 443)
+      }
+    val question = awaitWindow { it is JDialog && it.title == "Network" && it.isShowing } as JDialog
+    awaitPainted { question.contentPane.componentCount > 0 }
+    paintSwing(question, File(out, "desktop-host-approval$suffix.png"))
+    shots +=
+      Shot(
+        "desktop-host-approval$suffix",
+        "Desktop: --host-approval ask, the app's first connection to a host$at",
+      )
+    // Answered (as the agent may), then the dialog closed: the answer stands.
+    approvals.approvals.grant("api.example.com", by = "person")
+    SwingUtilities.invokeAndWait { question.dispose() }
+    check(asking.get(10, java.util.concurrent.TimeUnit.SECONDS))
+    approvals.close()
+    // `--host-approval agent`: the status line while the agent decides.
+    phone.notice("Waiting for the agent to allow api.example.com")
+    Thread.sleep(500)
+    shot(
+      "desktop-host-approval-agent",
+      "Desktop: --host-approval agent, waiting for the agent's answer",
+      phone.frame,
+    )
+
     // The 3D view, where Filament can start here (EGL and filament-jni); skipped, with a note,
     // where it cannot.
     val started = java.util.concurrent.CompletableFuture<Boolean>()
@@ -319,6 +348,36 @@ class DesktopPreviewShots {
   }
 
   /** [window]'s contents, without the host's decorations, as a PNG. */
+  /**
+   * A plain Swing window (a dialog with no Compose in it), painted from its own components at the
+   * scale it was laid out at, then enlarged: printed at twice its scale, a label's text no longer
+   * fits the width its 1x metrics gave it.
+   */
+  private fun paintSwing(window: JDialog, file: File) {
+    val image = onEdtShot {
+      val pane = window.rootPane
+      val actual = BufferedImage(pane.width, pane.height, BufferedImage.TYPE_INT_RGB)
+      actual.createGraphics().also { pane.printAll(it) }.dispose()
+      BufferedImage(pane.width * SCALE, pane.height * SCALE, BufferedImage.TYPE_INT_RGB).also {
+        val g = it.createGraphics()
+        g.setRenderingHint(
+          RenderingHints.KEY_INTERPOLATION,
+          RenderingHints.VALUE_INTERPOLATION_BICUBIC,
+        )
+        g.drawImage(actual, 0, 0, it.width, it.height, null)
+        g.dispose()
+      }
+    }
+    ImageIO.write(image, "png", file)
+  }
+
+  private fun <T> onEdtShot(block: () -> T): T {
+    var result: T? = null
+    SwingUtilities.invokeAndWait { result = block() }
+    @Suppress("UNCHECKED_CAST")
+    return result as T
+  }
+
   private fun paint(window: Window, file: File) {
     ImageIO.write(captureComposeWindow(window, SCALE), "png", file)
   }

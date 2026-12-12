@@ -720,6 +720,21 @@
           }
         }
       },
+      "hosts": {
+        "description": "answered by the CLI, with `--desktop --host-approval`: the hosts the sandboxed app asked for off `--allow-host` this session (`state` `pending` / `granted` / `denied`, `by`, `port`, the proxy's `connections` and `refused`); `allow` lets one through for the session (its subdomains too) and answers the connections waiting on it, `deny` refuses it, `forget` asks again next time ([below](#as-a-desktop-app))",
+        "x-arguments": "`allow`? (a host, or a list), `deny`? (a host, or a list), `forget`? (a host, or a list)",
+        "properties": {
+          "allow": {
+            "description": "a host, or a list"
+          },
+          "deny": {
+            "description": "a host, or a list"
+          },
+          "forget": {
+            "description": "a host, or a list"
+          }
+        }
+      },
       "wifi": {
         "description": "access points in range, the one associated with, and the app's peer-to-peer requests",
         "x-arguments": "`op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`?",

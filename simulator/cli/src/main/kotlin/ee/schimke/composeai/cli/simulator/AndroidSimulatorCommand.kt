@@ -10,6 +10,7 @@ import ee.schimke.composeai.cli.simulator.desktop.DeskClockComplications
 import ee.schimke.composeai.cli.simulator.desktop.DeskClockStyle
 import ee.schimke.composeai.cli.simulator.desktop.DeskClockWindow
 import ee.schimke.composeai.cli.simulator.desktop.DesktopCommand
+import ee.schimke.composeai.cli.simulator.desktop.DesktopHostApprovals
 import ee.schimke.composeai.cli.simulator.desktop.DesktopInput
 import ee.schimke.composeai.cli.simulator.desktop.DesktopLaunch
 import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
@@ -513,6 +514,29 @@ class AndroidSimulatorCommand(
       fail(
         "--allow-host lists the hosts a sandboxed app's proxy lets through; it needs the sandbox and --sandbox-network proxy",
       )
+    }
+    // `--host-approval ask|agent`: a host off --allow-host waits for the person's or the agent's
+    // answer (DesktopHostApprovals) instead of being refused; with no --allow-host, none is open
+    // unasked.
+    val hostApproval = args.flagValue("--host-approval")
+    if (hostApproval != null) {
+      if (hostApproval !in DesktopHostApprovals.MODES) {
+        fail(
+          "--host-approval is ${DesktopHostApprovals.MODES.joinToString(" or ")}, not $hostApproval",
+        )
+      }
+      if (!sandboxed || sandboxNetwork != "proxy") {
+        fail(
+          "--host-approval decides the hosts a sandboxed app's proxy lets through; it needs the " +
+            "sandbox and --sandbox-network proxy",
+        )
+      }
+      if (hostApproval == DesktopHostApprovals.AGENT && agentControl == null) {
+        fail("--host-approval agent asks the agent on the control channel; add --control stdio")
+      }
+      if (hostApproval == DesktopHostApprovals.ASK && GraphicsEnvironment.isHeadless()) {
+        fail("--host-approval ask asks in a dialog, and there is no display; use agent")
+      }
     }
     /** [command] in the sandbox, reading what it names and writing only [write]. */
     fun sandboxed(
@@ -1844,6 +1868,9 @@ class AndroidSimulatorCommand(
               "desktop" ->
                 desktopSession?.command(json)
                   ?: throw IllegalStateException("desktop answers in a --desktop launch")
+              "hosts" ->
+                desktopSession?.hosts(json)
+                  ?: throw IllegalStateException("hosts answers in a sandboxed --desktop launch")
               "reload" -> {
                 val targetLive =
                   when {
@@ -2468,10 +2495,18 @@ class AndroidSimulatorCommand(
               },
           proxy =
             sandboxProperties[PROXY_SOCKET_PROPERTY]?.let { socket ->
-              { onBlocked ->
-                SandboxProxy(File(socket), allowHosts, allowHostPorts, onBlocked).start()
+              { onBlocked, approvals ->
+                SandboxProxy(
+                    File(socket),
+                    allowHosts,
+                    allowHostPorts,
+                    onBlocked,
+                    approvals = approvals,
+                  )
+                  .start()
               }
             },
+          hostApproval = hostApproval,
           windowFactory = windowFactory,
           deskClockStyle =
             face?.let {
@@ -4252,6 +4287,12 @@ class AndroidSimulatorCommand(
         --allow-host <host>   With the proxy, a host the app may reach (repeatable; a domain
                               takes its subdomains); without any, every host. Never this
                               machine's own loopback.
+        --host-approval <mode>
+                              With the proxy, a host off --allow-host waits for an answer
+                              instead of being refused (with no --allow-host, every host
+                              does): ask (a dialog for the person; an agent is told too) or
+                              agent (a hostRequest event, answered with the hosts command).
+                              Answers last the session; a grant covers subdomains.
         --allow-host-ports <ports>
                               With the proxy, ports of this machine's own loopback the app
                               may reach as 10.0.2.2 (a local backend, the Firebase
