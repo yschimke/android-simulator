@@ -194,4 +194,21 @@ class SimulatorRemoteDisplayTest {
     assertEquals(written.toList(), shown!!.version!!.bytes.toList())
     display.locked { sender.close() }
   }
+
+  /** A new frame of the device wakes each stream watching its display, until that one stops. */
+  @Test
+  fun aChangedScreenWakesItsStreams() {
+    val display = SimulatorRemoteDisplay("/i/")
+    var first = 0
+    var second = 0
+    val a = display.watch { first++ }
+    val b = display.watch { second++ }
+    display.changed()
+    a.close()
+    display.changed()
+    b.close()
+    display.changed()
+    assertEquals(1, first)
+    assertEquals(2, second)
+  }
 }

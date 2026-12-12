@@ -370,6 +370,14 @@ While the list scrolls the device itself draws about 3 frames a second, so every
 CMP player shows all of them. (An earlier run let the list reach its end after a few drags, so most
 of its "scroll" was the spinner alone.)
 
+The CMP player's low animation rate above came from its stream, not its drawing: the TypeScript
+player's page nudges its stream with each frame, and the CMP player, in its own frame, cannot, so
+its stream published only when its own poll found a change. The session now wakes every stream of
+a device as it caches a new frame of it. Two runs on one container afterwards: animation 22.7
+frames/s on the CMP player (6.9 before, same container) against 34.3 on the TypeScript one. A
+larger in-flight window (4 unacknowledged versions rather than 2) changed nothing: the player acks
+each version about 20 ms after it arrives.
+
 A quiet screen costs nothing in any mode (0 frames, 0 bytes, ~3 ms/s of main thread).
 
 **Memory and fidelity** (JS heap after the run; pixels differing by more than 24 levels from the
