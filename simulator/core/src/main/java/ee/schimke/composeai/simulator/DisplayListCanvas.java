@@ -1077,6 +1077,15 @@ public final class DisplayListCanvas extends Canvas {
   }
 
   /**
+   * {@code node} drawn by the hardware renderer ({@link SoftwareRenderNodes}), as a raster under
+   * the current clip and matrix: a node carries what ops cannot, such as a {@code RenderEffect}'s
+   * blur.
+   */
+  void rasterRenderNode(android.graphics.RenderNode node) {
+    raster(c -> SoftwareRenderNodes.draw(c, node));
+  }
+
+  /**
    * [pixels] as a raster op; with [mode] {@code erase}, the pixels are a mask whose alpha erases
    * what is beneath them.
    */

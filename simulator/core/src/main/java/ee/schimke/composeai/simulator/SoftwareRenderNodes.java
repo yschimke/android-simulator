@@ -10,7 +10,9 @@ import android.graphics.RenderNode;
 import android.media.Image;
 import android.media.ImageReader;
 import android.view.Surface;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -30,6 +32,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * through a hardware canvas over an {@link ImageReader} surface (the same readback {@link
  * SimulatorShadowSurfaceView} uses), with the software canvas's current matrix, and the pixels are
  * drawn back at identity. The software canvas's clip is not applied to the node.
+ *
+ * <p>A display list ({@link DisplayListCanvas}) records a node it is given as a raster: its
+ * pixels, under the recording's clip. Compose draws a layer onto a software canvas without its
+ * node, and so without its {@code RenderEffect} (Haze's blur, a {@code Modifier.blur}): {@link
+ * #layerHardware} sends a layer that has one to its node instead, when the canvas records a display
+ * list, so the display list shows the effect as the device's own pictures do.
  */
 public final class SoftwareRenderNodes {
   private static final AtomicLong DRAW_COUNT = new AtomicLong();
@@ -55,6 +63,10 @@ public final class SoftwareRenderNodes {
       return;
     }
     SOFTWARE_FALLBACK_COUNT.incrementAndGet();
+    if (canvas instanceof DisplayListCanvas recording) {
+      if (node.hasDisplayList()) recording.rasterRenderNode(node);
+      return;
+    }
     int width = canvas.getWidth();
     int height = canvas.getHeight();
     if (width <= 0 || height <= 0 || !node.hasDisplayList()) return;
@@ -65,6 +77,42 @@ public final class SoftwareRenderNodes {
     canvas.drawBitmap(pixels, 0f, 0f, null);
     canvas.restore();
     pixels.recycle();
+  }
+
+  /**
+   * Replacement for the {@code isHardwareAccelerated()} checks of Compose's {@code
+   * GraphicsLayer.draw} ({@link ApkClassConverter}): true on a hardware canvas, as before, and also
+   * on a {@link DisplayListCanvas} for a {@code layer} with a {@code RenderEffect}. That layer then
+   * draws its render node, which {@link #draw} records as pixels with the effect applied, where the
+   * software path would have drawn its content without it.
+   */
+  public static boolean layerHardware(Canvas canvas, Object layer) {
+    if (canvas.isHardwareAccelerated()) return true;
+    return canvas instanceof DisplayListCanvas && hasRenderEffect(layer);
+  }
+
+  private static final ClassValue<Optional<Method>> RENDER_EFFECT =
+      new ClassValue<>() {
+        @Override
+        protected Optional<Method> computeValue(Class<?> type) {
+          try {
+            return Optional.of(type.getMethod("getRenderEffect"));
+          } catch (NoSuchMethodException e) {
+            return Optional.empty();
+          }
+        }
+      };
+
+  /** Whether Compose's {@code layer} has a {@code RenderEffect}; false for anything else. */
+  static boolean hasRenderEffect(Object layer) {
+    if (layer == null) return false;
+    Optional<Method> getter = RENDER_EFFECT.get(layer.getClass());
+    if (getter.isEmpty()) return false;
+    try {
+      return getter.get().invoke(layer) != null;
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return false;
+    }
   }
 
   /** {@code node} drawn with {@code matrix} into a {@code width}x{@code height} ARGB bitmap. */

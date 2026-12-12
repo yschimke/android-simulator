@@ -2416,6 +2416,27 @@ public final class ApkClassConverter {
         && "(Landroid/graphics/RenderNode;)V".equals(descriptor);
   }
 
+  /**
+   * A {@code Canvas.isHardwareAccelerated()} call in Compose's {@code GraphicsLayer.draw}, which
+   * on a software canvas draws the layer's content without its {@code RenderEffect}. Rewritten to
+   * {@link SoftwareRenderNodes#layerHardware}, given the layer, so a display list records a layer
+   * with an effect through its render node. Only where R8 kept Compose's names (a debug build).
+   */
+  static boolean isComposeLayerHardwareCheck(
+      String className,
+      String methodName,
+      int opcode,
+      String owner,
+      String method,
+      String descriptor) {
+    return opcode == Opcodes.INVOKEVIRTUAL
+        && "androidx/compose/ui/graphics/layer/GraphicsLayer".equals(className)
+        && methodName.startsWith("draw$ui_graphics")
+        && "android/graphics/Canvas".equals(owner)
+        && "isHardwareAccelerated".equals(method)
+        && "()Z".equals(descriptor);
+  }
+
   private static final String SO_LOADER_HOST = "ee/schimke/composeai/simulator/SoLoaderHost";
 
   /**
@@ -2798,6 +2819,17 @@ public final class ApkClassConverter {
               @Override
               public void visitMethodInsn(
                   int opcode, String owner, String method, String descriptor, boolean itf) {
+                if (isComposeLayerHardwareCheck(
+                    className, name, opcode, owner, method, descriptor)) {
+                  super.visitVarInsn(Opcodes.ALOAD, 0);
+                  super.visitMethodInsn(
+                      Opcodes.INVOKESTATIC,
+                      SOFTWARE_RENDER_NODES,
+                      "layerHardware",
+                      "(Landroid/graphics/Canvas;Ljava/lang/Object;)Z",
+                      false);
+                  return;
+                }
                 if (isSoftwareUnsafeDrawRenderNode(opcode, owner, method, descriptor)) {
                   super.visitMethodInsn(
                       Opcodes.INVOKESTATIC,
