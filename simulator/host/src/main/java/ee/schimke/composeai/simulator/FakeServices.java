@@ -472,7 +472,7 @@ final class FakeServices {
   }
 
   /** Copies both ways until either side closes. */
-  private static void pipe(Socket client, InputStream clientIn, Socket far) throws IOException {
+  static void pipe(Socket client, InputStream clientIn, Socket far) throws IOException {
     try (far) {
       InputStream farIn = far.getInputStream();
       OutputStream farOut = far.getOutputStream();
@@ -496,6 +496,13 @@ final class FakeServices {
       up.start();
       try {
         farIn.transferTo(client.getOutputStream());
+      } catch (IOException ignored) {
+        // Closed.
+      }
+      // The far side is done: tell the client now. A response that ends with its connection
+      // waits on this, and the client's half may stay open until it sees it.
+      try {
+        client.shutdownOutput();
       } catch (IOException ignored) {
         // Closed.
       }
