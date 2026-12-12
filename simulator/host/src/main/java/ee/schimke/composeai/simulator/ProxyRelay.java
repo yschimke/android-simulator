@@ -138,6 +138,12 @@ final class ProxyRelay {
       try {
         InputStream fromClient = local.getInputStream();
         String head = requestLine(fromClient);
+        // --fake-services: a host it answers is answered here, on the one port the sandbox lets
+        // the app reach, rather than at the shell.
+        if (FakeServices.answersHost(targetHost(head))) {
+          FakeServices.serveRelayed(local, head);
+          return;
+        }
         // A tunnel to a home name ends when the device leaves its home network, as the gate cuts
         // its own sockets: it sees only this relay's loopback.
         boolean home =

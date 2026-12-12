@@ -52,8 +52,12 @@ import javax.net.ssl.SSLSocket;
  * would have: through the proxy the JVM had ({@code --http-proxy}, the sandbox's), else the one the
  * environment names, else straight out. Each distinct request answered is logged once.
  *
+ * <p>Under a sandbox whose network is the shell's proxy, {@link ProxyRelay}'s port is the only one
+ * the app may reach (Seatbelt allows that one alone): there the relay serves these answers itself
+ * ({@link #serveRelayed}), native code is pointed at it, and no port of this proxy's own is opened.
+ *
  * <p>Off the network (airplane mode, no internet) a request is refused here too, as the service
- * would be unreachable.
+ * would be unreachable, and a connection kept alive from before answers no more.
  */
 final class FakeServices {
 
@@ -103,8 +107,27 @@ final class FakeServices {
     return out;
   }
 
-  private static Map<String, Answer> answers;
-  private static SSLContext tls;
+  private static volatile Map<String, Answer> answers;
+  private static volatile SSLContext tls;
+
+  /** Whether {@link #prepare} readied an answer for [host]. */
+  static boolean answersHost(String host) {
+    Map<String, Answer> table = answers;
+    return host != null && table != null && tls != null
+        && table.containsKey(host.toLowerCase(Locale.ROOT));
+  }
+
+  /**
+   * A request {@code ProxyRelay} read the first line of, [requestLine], for a host {@link
+   * #answers(String)} says is answered here: under a sandbox, the relay's port is the only one the
+   * app may reach, so the answers are served behind it rather than on a port of their own.
+   */
+  static void serveRelayed(Socket client, String requestLine) throws IOException {
+    InputStream in = client.getInputStream();
+    Head head = Head.read(in, requestLine.getBytes(StandardCharsets.ISO_8859_1));
+    if (head == null) return;
+    dispatch(client, in, client.getOutputStream(), head, answers, tls, null);
+  }
 
   /**
    * Mints the run's CA and the certificate for the set's hosts, and adds the CA to {@link
@@ -144,6 +167,16 @@ final class FakeServices {
    */
   static String start() {
     if (answers == null) return null;
+    String relay = System.getProperty(ProxyRelay.PROPERTY, "");
+    if (!relay.isEmpty() && !System.getProperty("https.proxyPort", "").isEmpty()) {
+      // A sandbox's relay is the JVM's proxy already, on the only port its profile may allow:
+      // it serves the answers itself (serveRelayed), and native code goes to it too.
+      System.setProperty(
+          NATIVE_PROXY_PROPERTY, "http://127.0.0.1:" + System.getProperty("https.proxyPort"));
+      return "fake services for "
+          + String.join(", ", answers.keySet())
+          + ", behind the sandbox's proxy relay";
+    }
     Upstream upstream = Upstream.current();
     ServerSocket server;
     try {
@@ -233,39 +266,52 @@ final class FakeServices {
       OutputStream out = client.getOutputStream();
       Head head = Head.read(in);
       if (head == null) return;
-      if (!online()) {
-        out.write(status(502, "Network is unreachable").getBytes(StandardCharsets.ISO_8859_1));
-        return;
-      }
-      if (head.method.equals("CONNECT")) {
-        String target = head.target;
-        String host = hostOf(target);
-        Answer answer = table.get(host);
-        if (answer != null) {
-          out.write(
-              "HTTP/1.1 200 Connection established\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
-          out.flush();
-          // Head.read took the CONNECT's bytes alone: the TLS handshake is still unread.
-          SSLSocket tlsSocket =
-              (SSLSocket) context.getSocketFactory().createSocket(client, null, true);
-          tlsSocket.setUseClientMode(false);
-          tlsSocket.startHandshake();
-          serve(tlsSocket.getInputStream(), tlsSocket.getOutputStream(), "https", answer, null);
-        } else {
-          tunnel(client, in, out, head, target, upstream);
-        }
-        return;
-      }
-      URI uri = URI.create(head.target);
-      String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-      Answer answer = table.get(host);
-      if (answer != null) {
-        serve(in, out, "http", answer, head);
-      } else {
-        forward(client, in, out, head, uri, upstream);
-      }
+      dispatch(client, in, out, head, table, context, upstream);
     } catch (IOException e) {
       // The client went away, or the far side did: as a proxy, nothing to report.
+    }
+  }
+
+  /** Answers [head] if its host is in [table], else passes it on to [upstream]. */
+  private static void dispatch(
+      Socket client,
+      InputStream in,
+      OutputStream out,
+      Head head,
+      Map<String, Answer> table,
+      SSLContext context,
+      Upstream upstream)
+      throws IOException {
+    if (!online()) {
+      out.write(status(502, "Network is unreachable").getBytes(StandardCharsets.ISO_8859_1));
+      return;
+    }
+    if (head.method.equals("CONNECT")) {
+      String target = head.target;
+      String host = hostOf(target);
+      Answer answer = table.get(host);
+      if (answer != null) {
+        out.write(
+            "HTTP/1.1 200 Connection established\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+        out.flush();
+        // Head.read took the CONNECT's bytes alone: the TLS handshake is still unread.
+        SSLSocket tlsSocket =
+            (SSLSocket) context.getSocketFactory().createSocket(client, null, true);
+        tlsSocket.setUseClientMode(false);
+        tlsSocket.startHandshake();
+        serve(tlsSocket.getInputStream(), tlsSocket.getOutputStream(), "https", answer, null);
+      } else {
+        tunnel(client, in, out, head, target, upstream);
+      }
+      return;
+    }
+    URI uri = URI.create(head.target);
+    String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+    Answer answer = table.get(host);
+    if (answer != null) {
+      serve(in, out, "http", answer, head);
+    } else {
+      forward(client, in, out, head, uri, upstream);
     }
   }
 
@@ -289,6 +335,8 @@ final class FakeServices {
     while (true) {
       if (head == null) head = Head.read(in);
       if (head == null) return;
+      // A connection kept alive from before the device went offline answers no more.
+      if (!online()) return;
       if ("100-continue".equalsIgnoreCase(head.header("expect"))) {
         out.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
         out.flush();
@@ -451,10 +499,19 @@ final class FakeServices {
 
     /** Reads up to the blank line; null at a clean end of stream. */
     static Head read(InputStream in) throws IOException {
+      return read(in, new byte[0]);
+    }
+
+    /** As {@link #read(InputStream)}, [prefix] being bytes of the head already read. */
+    static Head read(InputStream in, byte[] prefix) throws IOException {
       // A byte at a time, so nothing past the head is taken from the socket: after a CONNECT,
       // what follows is the client's TLS handshake.
       ByteArrayOutputStream bytes = new ByteArrayOutputStream();
       int last4 = 0;
+      for (byte b : prefix) {
+        bytes.write(b);
+        last4 = (last4 << 8) | (b & 0xFF);
+      }
       while (last4 != 0x0d0a0d0a) {
         int b = in.read();
         if (b < 0) {

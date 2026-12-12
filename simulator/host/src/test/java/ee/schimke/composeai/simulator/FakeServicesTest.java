@@ -81,6 +81,20 @@ public class FakeServicesTest {
   }
 
   @Test
+  public void aHeadTheRelayStartedReadingIsReadToItsEnd() throws Exception {
+    // ProxyRelay has read the request line; the rest of the head follows on the socket.
+    FakeServices.Head head =
+        FakeServices.Head.read(
+            new ByteArrayInputStream("Host: x\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1)),
+            "CONNECT cdp.cloud.unity3d.com:443 HTTP/1.1\r\n".getBytes(StandardCharsets.ISO_8859_1));
+    assertEquals("CONNECT", head.method);
+    assertEquals("cdp.cloud.unity3d.com:443", head.target);
+    assertEquals("x", head.header("host"));
+    // Nothing prepared: the relay passes every host on.
+    assertEquals(false, FakeServices.answersHost("cdp.cloud.unity3d.com"));
+  }
+
+  @Test
   public void aPlainRequestGoesToTheHostInOriginForm() throws Exception {
     FakeServices.Head head =
         FakeServices.Head.read(
