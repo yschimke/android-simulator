@@ -39,7 +39,7 @@ internal class SimulatorRemoteDisplay(private val prefix: String) {
   /** Every image this display's documents may name, by the URL they name it with. */
   fun imagesByUrl(): Map<String, ByteArray> = images.all().mapKeys { (sha, _) -> "$prefix$sha.png" }
 
-  private val writer = DisplayListRc(images::image)
+  private val writer = DisplayListRc(images::image, images::font)
   private var primed = false
   /** The last frame's `stream` and `seq`; null when it had none. */
   private var last: Pair<Long, Long>? = null

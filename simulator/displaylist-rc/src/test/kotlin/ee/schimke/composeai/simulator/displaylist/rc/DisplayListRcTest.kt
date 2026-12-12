@@ -65,6 +65,39 @@ class DisplayListRcTest {
     assertTrue(String(document, Charsets.ISO_8859_1).contains(url))
   }
 
+  /** Text in an app's own font embeds the file it names once, however much text names it. */
+  @Test
+  fun anAppsFontIsEmbeddedOnce() {
+    val font = ByteArray(256) { (it * 13 + 5).toByte() }
+    val encoded = Base64.getEncoder().encodeToString(font)
+    val images = DisplayListImages("/i/")
+    val f =
+      frame(
+        """{"format":"displaylist/1","width":100,"height":80,"fonts":{"k1":"$encoded"},
+        "ops":[["text","One",5,20,{"c":-16777216,"size":12,"family":"sans-serif","font":"k1"}],
+        ["text","Two",5,40,{"c":-16777216,"size":12,"family":"sans-serif","font":"k1","weight":700}],
+        ["text","Plain",5,60,{"c":-16777216,"size":12,"family":"sans-serif"}]]}""",
+      )
+    images.take(f)
+    assertNotNull(images.font("k1"))
+    val document =
+      String(DisplayListRc(images::image, images::font).document(f), Charsets.ISO_8859_1)
+    val file = String(font, Charsets.ISO_8859_1)
+    val first = document.indexOf(file)
+    assertTrue(first >= 0)
+    assertEquals(-1, document.indexOf(file, first + 1))
+    // A later frame names the font alone: it is still embedded.
+    val next =
+      frame(
+        """{"format":"displaylist/1","width":100,"height":80,
+      "ops":[["text","Again",5,20,{"c":-16777216,"size":12,"font":"k1"}]]}""",
+      )
+    images.take(next)
+    val again =
+      String(DisplayListRc(images::image, images::font).document(next), Charsets.ISO_8859_1)
+    assertTrue(again.contains(file))
+  }
+
   @Test
   fun aWholeFrameCarriesItsImages() {
     val png = ByteArray(64) { (it * 7).toByte() }
@@ -82,7 +115,7 @@ class DisplayListRcTest {
 
   @Test
   fun aSingularMatrixDrawsNothingAndIsLeft() {
-    val rc = DisplayListRc { null }
+    val rc = DisplayListRc({ null })
     fun document(ops: String) =
       rc.document(frame("""{"format":"displaylist/1","width":50,"height":50,"ops":[$ops]}"""))
     val rect = """["rect",0,0,10,10,{"c":-16777216}]"""
@@ -93,7 +126,7 @@ class DisplayListRcTest {
 
   @Test
   fun textScaledToNothingDrawsNothing() {
-    val rc = DisplayListRc { null }
+    val rc = DisplayListRc({ null })
     fun document(ops: String) =
       rc.document(frame("""{"format":"displaylist/1","width":50,"height":50,"ops":[$ops]}"""))
     val rect = """["rect",0,0,10,10,{"c":-16777216}]"""
@@ -103,7 +136,7 @@ class DisplayListRcTest {
 
   @Test
   fun letterSpacedTextPlacesEachClusterAtItsAdvance() {
-    val rc = DisplayListRc { null }
+    val rc = DisplayListRc({ null })
     fun document(ops: String) =
       rc.document(frame("""{"format":"displaylist/1","width":80,"height":50,"ops":[$ops]}"""))
     val paint = """"c":-16777216,"size":20,"letterSpacing":0.1"""
