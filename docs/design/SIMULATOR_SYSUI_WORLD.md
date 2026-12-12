@@ -228,10 +228,16 @@ What it costs, and must be designed before it starts:
 
 - **Notifications.** The same registry feeds `WearSystemUi`'s stream and cards.
 - **Bridging.** A paired watch on a device shows the phone's notifications. With the phone's
-  notifications in its world, bridging becomes a Data Layer frame between the two worlds: a node-scope
-  `notification` frame, a minor version of `wear-datalayer/1`. The phone's world sends it, honouring
-  `BridgingManager`'s config, which the simulator already captures. Today the paired phone's
-  bridged notifications are not shown on the watch (`SIMULATOR.md` → what does not work).
+  notifications in its world, bridging is Data Layer frames between the two worlds, a minor version
+  of `wear-datalayer/1`: frames of scope `world`, with the package `android`, which no app takes.
+  Each world's `NotificationBridge` joins the pair's hub with a `hello` of that package (so the hub
+  says `bye` when it goes). The phone's world sends `notifications`, every one it shows that is
+  neither `localOnly` nor ongoing, after each change and to each world that joins; the watch's world
+  lists them after its own, each with the `node` that bridged it, less what its watch apps'
+  `bridgingConfig` (their `BridgingManager.setConfig`) excludes. An act on one names that `node`: the
+  watch's world sends it as `notificationAct` to the phone's, which does it as an act from its own
+  shade and answers with `notificationActResult`. So a dismissal on the watch cancels the phone app's
+  notification, and its removal from the phone's list takes it off the watch.
 - **Watch face, complications, tiles.** `WatchFaceHost`, `ComplicationSourceClient` and `TileHost`
   already split "who binds and hosts" from "who renders" over bus ops (`complicationActivate`,
   `complicationData`, `complicationTap`, …). Hosting moves to the world, and those ops stay as they
@@ -254,7 +260,7 @@ device.
 | 3 | Shade, heads-up and bar icons of the app on screen draw the device list; other apps' views as `displaylist/1`; interactions routed to owners. Evidence: a two-app shade before and after; existing sysui shots unchanged. **Done:** each app's `NotificationStream` lists the device's notifications (`notificationList`) on the world's `notificationsChanged` and shows the other apps' beside its own, as stand-in notifications built from their posts (`ForeignNotifications`). `PhoneSystemUi` draws each of its own app's cards for the world (collapsed, expanded, heads-up, with the buttons' `hits`) and posts them again when the display changes. It replays another app's cards in its shade and heads-up card, with a target over each button; without a drawing (a watch, a peer with no renderer) it inflates the stand-in. A tap, action, reply or dismissal of another app's notification, Clear all included, goes to its owner as `notificationAct`, and so does a tap on a custom view's own control (`click`), and the owner's answer comes back as a `notificationAct` event. The `notifications` and `notification` commands cover the whole device: another app's by `package` and `key`. The recorder balances its saves and restores however the drawing code nests them, so replay stays strict | 3–4 days |
 | 3b | `android-values/1` intents, then durable `PendingIntent` records in the world (`pendingIntentRecord` / `Send` / `Run`), replacing `LIFE` tokens for notifications first; notifications then survive their app's process. **Done** for notifications (above): the transcript ends with B's process leaving, its player staying, and a tap in A's shade starting B again. Two processes of an app posting one key now behave as a device's one list: the later post replaces the earlier, and the earlier process's shade shows the later one | 3–4 days |
 | 4 | Battery, connectivity and minute ticks as world services; the bar and every app read them. **Done:** `DeviceStateService` (`:simulator-world`) keeps the device's `battery`, `network` and `clock` (`deviceState` / `deviceStateSet` / `deviceStateChanged`, above); each app's `WorldDeviceState` sends a part it changed and follows the others'. Evidence: a `battery` and a `clock` command to one app, and a `network` command to the other, show in both apps' managers and status bars, whose clock now reads the device's clock rather than the host's | 2–3 days |
-| 5 | Phone → watch notification bridging between worlds | 2 days |
+| 5 | Phone → watch notification bridging between worlds. **Done:** `NotificationBridge` (`:simulator-world`, above), one per world with `--pair`; posts carry `localOnly` and `bridgeTag`; `notificationList` and `notificationAct` carry a bridged notification's `node`; `bridgingConfig` from `WearCompanion`'s `BridgingManager`. Evidence: the phone sample's notifications on the paired watch sample's shade, and a dismissal there cancelling the phone's | 2 days |
 | 6 | Phase 2 design spike: the status bar alone as an `.rc` document composited by the desktop host; screenshot, hierarchy and input merging for that one layer; measure a no-app boot | 1 week |
 | 7 | `--world` on by default once the sysui shots and the paired evidence runs match | — |
 

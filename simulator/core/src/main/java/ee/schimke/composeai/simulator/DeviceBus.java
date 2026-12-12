@@ -83,6 +83,8 @@ public final class DeviceBus {
       // Under the lock, so the reader thread's next frame waits for these, in order.
       synchronized (early) {
         earlyJoin = false;
+        // It serves now: the others hear it, as a hub that routes by `to` shows them nothing else.
+        link.send(hello().toString());
         java.util.List<String> heard = new java.util.ArrayList<>(early);
         early.clear();
         for (String text : heard) receive(text);
@@ -113,13 +115,7 @@ public final class DeviceBus {
     // Answered as soon as this app is on the bus: an app that waits for another to be running
     // (one the CLI starts on demand, --apps) asks it this first.
     ops.putIfAbsent(PING, (from, body, reply) -> reply.send(new JSONObject()));
-    JSONObject hello =
-        new Protocol.Json()
-            .put("type", "hello")
-            .put("from", packageName)
-            .put("pid", PID)
-            .put("pkg", ownPackage)
-            .object();
+    JSONObject hello = hello();
     markEarly(hello);
     connected.send(hello.toString());
     // Then what this app sent before it joined, from it, and only then anything else.
@@ -138,6 +134,16 @@ public final class DeviceBus {
       link = connected;
       joining = false;
     }
+  }
+
+  /** This app's {@code hello}: its address, process id and package. */
+  private static JSONObject hello() {
+    return new Protocol.Json()
+        .put("type", "hello")
+        .put("from", self)
+        .put("pid", PID)
+        .put("pkg", ownPackage)
+        .object();
   }
 
   /**

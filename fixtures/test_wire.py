@@ -54,7 +54,7 @@ class WearDataLayerTest(unittest.TestCase):
         listed = {entry["$ref"].rsplit("/", 1)[1] for entry in self.schema["oneOf"]}
         self.assertEqual(listed, set(self.frames))
         for name, frame in self.frames.items():
-            self.assertIn(frame.get("x-scope"), ("node", "app"), name)
+            self.assertIn(frame.get("x-scope"), ("node", "app", "world"), name)
             self.assertIn("description", frame, name)
 
     def test_the_scopes_are_the_ones_the_code_delivers_to_every_app(self):
@@ -65,6 +65,9 @@ class WearDataLayerTest(unittest.TestCase):
         body = code[code.index("static boolean forApp"):]
         body = body[: body.index("default:")]
         node_wide = set(re.findall(r'case "(\w+)":', body))
+        # A world's frames reach no app, whatever their type.
+        self.assertIn('WORLD_PACKAGE = "android"', code)
+        self.assertIn("if (framePackage.equals(WORLD_PACKAGE)) return false;", body)
         declared = {n for n, f in self.frames.items() if f["x-scope"] == "node"}
         self.assertEqual(node_wide, declared)
 
@@ -76,7 +79,8 @@ class WearDataLayerTest(unittest.TestCase):
         # Channel frames go to ChannelPipes before the switch.
         pipes = source(*WEARABLE, "ChannelPipes.java")
         read |= set(re.findall(r'case "(channel\w+)":', pipes))
-        self.assertEqual(read, set(self.types()), "the schema and DataLayer.receive disagree")
+        apps = {n for n, f in self.frames.items() if f["x-scope"] != "world"}
+        self.assertEqual(read, apps, "the schema and DataLayer.receive disagree")
 
     def test_it_lists_every_type_the_code_sends(self):
         sent = set()
@@ -88,6 +92,11 @@ class WearDataLayerTest(unittest.TestCase):
         hub = source("launch", "src", "main", "kotlin", "ee", "schimke", "composeai", "simulator",
                      "launch", "DataLayerHub.kt")
         sent |= set(re.findall(r'"type":"(\w+)"', hub.replace('\\"', '"')))
+        # The worlds' bridging: its frame types are the companion's constants.
+        bridge = source("world", "src", "main", "kotlin", "ee", "schimke", "composeai", "simulator",
+                        "world", "NotificationBridge.kt")
+        constants = dict(re.findall(r'const val (\w+): String = "(\w+)"', bridge))
+        sent |= {constants[name] for name in re.findall(r'frame\((\w+),', bridge)}
         self.assertLessEqual(sent, set(self.types()), "a frame the code sends is not in the schema")
         self.assertEqual(sent, set(self.types()), "a frame in the schema is never sent")
 
@@ -127,10 +136,128 @@ class WearDataLayerTest(unittest.TestCase):
             "a request numbered 0": {
                 "type": "message", "from": "w", "to": "p", "path": "/p", "requestId": 0,
             },
+            # The worlds' frames: always package android, an act always to its node.
+            "a world's list from an app": {
+                "type": "notifications", "from": "p", "package": "com.a", "notifications": [],
+            },
+            "a world's act for every node": {
+                "type": "notificationAct", "from": "w", "package": "android", "requestId": 1,
+                "body": {"package": "com.a", "key": "1", "act": "tap"},
+            },
+            "a world's act still naming its node": {
+                "type": "notificationAct", "from": "w", "to": "p", "package": "android",
+                "requestId": 1, "body": {"package": "com.a", "key": "1", "act": "tap", "node": "p"},
+            },
+            "a world's act answer without its request": {
+                "type": "notificationActResult", "from": "p", "to": "w", "package": "android",
+                "body": {},
+            },
         }
         for why, frame in bad.items():
             with self.subTest(why):
                 self.assertFalse(validator.is_valid(frame), why)
+
+
+HUB = ("launch", "src", "main", "kotlin", "ee", "schimke", "composeai", "simulator", "launch",
+       "DataLayerHub.kt")
+
+
+class SimTransportTest(unittest.TestCase):
+    """sim-transport/1: the hub's framing, limits and routing."""
+
+    def setUp(self):
+        self.schema = load("sim-transport.schema.json")
+        self.entries = transcript("sim-transport.jsonl")
+
+    def test_the_limits_are_the_codes(self):
+        hub = source(*HUB)
+        limits = self.schema["x-limits"]
+
+        def const(name):
+            expr = re.search(r"const val %s: \w+ = ([^\n]+)" % name, hub).group(1)
+            return eval(expr.replace("L", "").replace("shl", "<<"))
+
+        self.assertEqual(limits["maxFrameBytes"], const("MAX_FRAME"))
+        self.assertEqual(limits["helloDeadlineMs"], const("HELLO_DEADLINE_MILLIS"))
+        self.assertEqual(limits["maxConnections"], const("DEFAULT_MAX_CONNECTIONS"))
+        self.assertEqual(limits["maxHeldBytes"], const("MAX_HELD_BYTES"))
+        link = source(*CORE, "DataLayerLink.java")
+        frame = re.search(r"static final int MAX_FRAME = ([^;]+);", link).group(1)
+        self.assertEqual(limits["maxFrameBytes"], eval(frame))
+
+    def test_the_transcript_is_routed_as_the_schema_says(self):
+        # A model of the hub, as the schema describes it; DataLayerHubTest replays the same
+        # transcript against the hub itself.
+        hubs = {}
+        for e in self.entries:
+            with self.subTest(e["note"]):
+                hub = hubs.setdefault(e.get("hub", "bus"), {"conns": [], "node": {}, "pkg": {}, "held": {}})
+                conns, node, held = hub["conns"], hub["node"], hub["held"]
+                if "open" in e:
+                    conns.append(e["open"])
+                    continue
+                frame = e["frame"]
+                if "close" in e:
+                    gone = e["close"]
+                    conns.remove(gone)
+                    bye = {"type": "bye", "from": node[gone]}
+                    if hub["pkg"].get(gone):
+                        bye["package"] = hub["pkg"][gone]
+                    self.assertEqual(frame, bye)
+                    expected = list(conns)
+                elif "released" in e:
+                    to = e["released"]
+                    self.assertEqual(frame, held[node[to]].pop(0))
+                    expected = [to]
+                else:
+                    sender = e["from"]
+                    if frame["type"] == "hello" and sender not in node:
+                        node[sender] = frame["from"]
+                        hub["pkg"][sender] = frame.get("package")
+                    to = frame.get("to")
+                    joined = {node[c] for c in conns if c in node}
+                    if to is not None and to not in joined and frame["type"] == "reply":
+                        expected = []  # it left: dropped, never held
+                    elif to is not None and to not in node.values():
+                        held.setdefault(to, []).append(frame)
+                        expected = []
+                    elif to is not None:
+                        expected = [c for c in conns if node.get(c) == to]
+                    else:
+                        expected = [c for c in conns if c != sender]
+                self.assertEqual(sorted(e["delivered"]), sorted(expected))
+        for hub in hubs.values():
+            self.assertEqual({k: v for k, v in hub["held"].items() if v}, {}, "held at the end")
+
+    @unittest.skipIf(jsonschema is None, "needs jsonschema")
+    def test_it_is_a_json_schema_and_the_transcript_validates(self):
+        jsonschema.Draft202012Validator.check_schema(self.schema)
+        validator = jsonschema.Draft202012Validator(self.schema)
+        for entry in self.entries:
+            if "frame" in entry:
+                with self.subTest(entry["note"]):
+                    validator.validate(entry["frame"])
+
+    @unittest.skipIf(jsonschema is None, "needs jsonschema")
+    def test_it_refuses_malformed_frames(self):
+        validator = jsonschema.Draft202012Validator(self.schema)
+        for why, frame in {
+            "no type": {"from": "a"},
+            "no sender": {"type": "request", "to": "a"},
+            "a hello from nobody": {"type": "hello", "from": ""},
+            "a bye with a body": {"type": "bye", "from": "a", "body": {}},
+            "a to that is not a node": {"type": "message", "from": "a", "to": 3},
+        }.items():
+            with self.subTest(why):
+                self.assertFalse(validator.is_valid(frame), why)
+
+    @unittest.skipIf(jsonschema is None, "needs jsonschema")
+    def test_every_buss_frames_ride_it(self):
+        validator = jsonschema.Draft202012Validator(self.schema)
+        for name in ("wear-datalayer.jsonl", "sim-sysui.jsonl"):
+            for entry in transcript(name):
+                with self.subTest(name + ": " + entry["note"]):
+                    validator.validate(entry["frame"])
 
 
 CORE = ("core", "src", "main", "java", "ee", "schimke", "composeai", "simulator")
@@ -248,6 +375,8 @@ class SimSysuiTest(unittest.TestCase):
                     frame["body"][k] = v
             return frame
 
+        config = next(e["frame"] for e in self.entries
+                      if e["op"] == "bridgingConfig" and e["frame"]["type"] == "request")
         hidden = changed(post, shown=False)
         drawn = changed(post)
         drawn["body"]["views"]["collapsed"]["dropped"] = 3
@@ -300,6 +429,10 @@ class SimSysuiTest(unittest.TestCase):
                 dict(state_changed, body={k: v for k, v in state_changed["body"].items() if k != "by"}),
             "a device state change of nothing":
                 dict(state_changed, body={"by": post["from"], "version": 1}),
+            "a bridging config that does not say whether": changed(config, enabled=None),
+            "a bridging config of something else": changed(config, alarms=True),
+            "a bridging config to an app": dict(config, to=post["from"]),
+            "an act on a bridged notification of no node": changed(act, node=""),
             "a device state change without its version":
                 dict(state_changed, body={k: v for k, v in state_changed["body"].items() if k != "version"}),
         }

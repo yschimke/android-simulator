@@ -21,7 +21,7 @@
         "pkg": { "type": "string" },
         "id": { "description": "Chosen by the sender, unique among its open requests.", "type": "integer", "minimum": 1 },
         "op": {
-          "enum": ["notificationPost", "notificationRemove", "notificationList", "notificationAct", "pendingIntentRecord", "pendingIntentCancel", "pendingIntentSend", "pendingIntentRun", "deviceState", "deviceStateSet"]
+          "enum": ["notificationPost", "notificationRemove", "notificationList", "notificationAct", "pendingIntentRecord", "pendingIntentCancel", "pendingIntentSend", "pendingIntentRun", "deviceState", "deviceStateSet", "bridgingConfig"]
         },
         "body": { "type": "object" }
       },
@@ -35,7 +35,8 @@
         { "if": { "properties": { "op": { "const": "pendingIntentSend" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentSend/request" } } } },
         { "if": { "properties": { "op": { "const": "pendingIntentRun" } } }, "then": { "properties": { "from": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentRun/request" } } } },
         { "if": { "properties": { "op": { "const": "deviceState" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/deviceState/request" } } } },
-        { "if": { "properties": { "op": { "const": "deviceStateSet" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/deviceStateSet/request" } } } }
+        { "if": { "properties": { "op": { "const": "deviceStateSet" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/deviceStateSet/request" } } } },
+        { "if": { "properties": { "op": { "const": "bridgingConfig" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/bridgingConfig/request" } } } }
       ]
     },
     "reply": {
@@ -207,6 +208,8 @@
             "groupSummary": { "type": "boolean", "default": false },
             "sortKey": { "type": ["string", "null"] },
             "ongoing": { "type": "boolean", "default": false },
+            "localOnly": { "description": "Notification.FLAG_LOCAL_ONLY (setLocalOnly): a paired phone's world does not bridge it to the watch.", "type": "boolean", "default": false },
+            "bridgeTag": { "description": "WearableExtender.getBridgeTag(): a watch app's bridgingConfig can exclude the paired phone's notifications of a tag.", "type": ["string", "null"] },
             "onlyAlertOnce": { "type": "boolean", "default": false },
             "autoCancel": { "type": "boolean", "default": false },
             "visibility": { "enum": ["public", "private", "secret"], "default": "private" },
@@ -228,7 +231,7 @@
             "smallIcon": { "$ref": "#/$defs/image" },
             "largeIcon": { "description": "The large icon, drawn 128dp square: a player's art, a sender's avatar.", "$ref": "#/$defs/image" },
             "actions": { "type": "array", "items": { "$ref": "#/$defs/action" } },
-            "wearableActions": { "description": "Whether its WearableExtender has actions of its own.", "type": "boolean", "default": false },
+            "wearableActions": { "description": "Its WearableExtender's actions, which a watch shows in place of `actions`; absent when it has none, and on a watch, where they are `actions`.", "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/action" } },
             "contentIntent": { "$ref": "#/$defs/pendingIntent" },
             "deleteIntent": { "$ref": "#/$defs/pendingIntent" },
             "fullScreenIntent": { "$ref": "#/$defs/pendingIntent" },
@@ -271,7 +274,7 @@
         "reply": { "type": "object", "maxProperties": 0 }
       },
       "notificationList": {
-        "description": "The device's notifications in the shade's order: interrupting ones first, then newest first; a group's children, not its summary. Each is its whole notificationPost body, hidden ones (`shown` false) included. A shade draws the others' from these and its own app's itself.",
+        "description": "The device's notifications in the shade's order: interrupting ones first, then newest first; a group's children, not its summary. Each is its whole notificationPost body, hidden ones (`shown` false) included. A shade draws the others' from these and its own app's itself. On a watch paired with `--world`, the paired phone's bridged notifications (wear-datalayer/1's world frames) follow, each with `node`, less those its watch apps' bridgingConfig excludes.",
         "x-from": "any",
         "x-to": "world",
         "request": {
@@ -285,14 +288,17 @@
             "notifications": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/ops/notificationPost/request"
+                "allOf": [{ "$ref": "#/$defs/ops/notificationPost/request" }],
+                "properties": {
+                  "node": { "description": "The paired device's Data Layer node (`phone-sim`) whose world bridged it: a notification of that device, not of an app here. Absent for this device's own.", "type": "string", "minLength": 1 }
+                }
               }
             }
           }
         }
       },
       "notificationAct": {
-        "description": "A person acted on a notification in the shade or heads-up card of whichever app is on screen: a tap (`tap`), an action pressed (`action`), an inline reply (`reply`, with `text` or a suggested `choice`), a dismissal (`dismiss`; `clearAll` from Clear all, which leaves an ongoing one), or a tap on one of the custom view's own controls (`click`: the `notification_click` hit `click` of the card `view` the shade replayed). An app sends it to the world for another app's notification; the world sends the same body on to the process that posted it, which acts on it as the `notification` command does, and returns that process's reply. Once that process has left, the world acts on it itself: a tap sends the content intent's record (and removes an auto-cancel notification), an action its intent's, and a dismissal removes it and sends its delete intent's; a reply or a click, which need the poster's own notification, is a bus error. Sending a record starts the app when it is installed but not running (`--apps`). The world answers a notification it does not have with a bus error.",
+        "description": "A person acted on a notification in the shade or heads-up card of whichever app is on screen: a tap (`tap`), an action pressed (`action`), an inline reply (`reply`, with `text` or a suggested `choice`), a dismissal (`dismiss`; `clearAll` from Clear all, which leaves an ongoing one), or a tap on one of the custom view's own controls (`click`: the `notification_click` hit `click` of the card `view` the shade replayed). An app sends it to the world for another app's notification; the world sends the same body on to the process that posted it, which acts on it as the `notification` command does, and returns that process's reply. Once that process has left, the world acts on it itself: a tap sends the content intent's record (and removes an auto-cancel notification), an action its intent's, and a dismissal removes it and sends its delete intent's; a reply or a click, which need the poster's own notification, is a bus error. Sending a record starts the app when it is installed but not running (`--apps`). The world answers a notification it does not have with a bus error. An act on a bridged notification names its `node`: the world sends it, without `node`, to that node's world (wear-datalayer/1's notificationAct), which does it as an act from its own shade, and returns that world's answer.",
         "x-from": "app",
         "x-to": "world",
         "x-forwarded-to": "app",
@@ -303,12 +309,14 @@
             "package": { "$ref": "#/$defs/package" },
             "key": { "$ref": "#/$defs/key" },
             "act": { "enum": ["tap", "action", "reply", "dismiss", "click"] },
-            "action": { "description": "The action's index in notificationPost's `actions`.", "type": "integer", "minimum": 0 },
+            "action": { "description": "The action's index in notificationPost's `actions`, or its `wearableActions` with `wearable`.", "type": "integer", "minimum": 0 },
+            "wearable": { "description": "Whether `action` is into the post's `wearableActions`: a paired watch's act on a notification it showed with them.", "type": "boolean", "default": false },
             "text": { "type": "string" },
             "choice": { "type": "string" },
             "clearAll": { "type": "boolean", "default": false },
             "view": { "description": "The card a `click` was on: one of the post's `views`.", "enum": ["collapsed", "expanded", "headsUp"] },
-            "click": { "description": "The `notification_click` hit's index in that card's `hits`.", "type": "integer", "minimum": 0 }
+            "click": { "description": "The `notification_click` hit's index in that card's `hits`.", "type": "integer", "minimum": 0 },
+            "node": { "description": "The node that bridged the notification: its notificationList entry's `node`.", "type": "string", "minLength": 1 }
           },
           "additionalProperties": false,
           "allOf": [
@@ -443,6 +451,27 @@
         "x-from": "app",
         "x-to": "world",
         "request": { "allOf": [{ "$ref": "#/$defs/deviceState" }], "minProperties": 1 },
+        "reply": {
+          "oneOf": [
+            { "type": "object", "maxProperties": 0 },
+            { "$ref": "#/$defs/busError" }
+          ]
+        }
+      },
+      "bridgingConfig": {
+        "description": "A watch app's BridgingManager.setConfig: whether the paired phone's notifications of its package are shown on this watch, and the bridge tags (notificationPost's `bridgeTag`) excluded. An app configures its own package only. The world keeps the last for each package; with none it shows them all.",
+        "x-from": "app",
+        "x-to": "world",
+        "request": {
+          "type": "object",
+          "required": ["package", "enabled"],
+          "properties": {
+            "package": { "$ref": "#/$defs/package" },
+            "enabled": { "type": "boolean" },
+            "excludedTags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "default": [] }
+          },
+          "additionalProperties": false
+        },
         "reply": {
           "oneOf": [
             { "type": "object", "maxProperties": 0 },

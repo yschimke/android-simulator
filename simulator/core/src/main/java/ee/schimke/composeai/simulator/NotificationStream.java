@@ -66,7 +66,7 @@ final class NotificationStream {
     Item(Foreign foreign, Notification standIn) {
       this.tag = null;
       this.id = foreign.post.optInt("id");
-      this.key = foreign.pkg + "/" + foreign.key;
+      this.key = foreign.name();
       this.notification = standIn;
       this.postTime = foreign.post.optLong("postTime");
       this.foreign = foreign;
@@ -77,16 +77,41 @@ final class NotificationStream {
   static final class Foreign {
     final String pkg;
     final String key;
+
+    /** The paired device that bridged it here (a phone's, on its watch), or null for this one's. */
+    final String node;
+
     final JSONObject post;
 
     Foreign(JSONObject post) {
       this.pkg = post.optString("package");
       this.key = post.optString("key");
+      this.node = Protocol.string(post, "node");
       this.post = post;
+    }
+
+    /** {@code <package>/<key>}; a bridged one's, {@code <node>/<package>/<key>}. */
+    String name() {
+      return (node == null ? "" : node + "/") + pkg + "/" + key;
+    }
+
+    /** What names it to the world: its {@code package}, {@code key} and any {@code node}. */
+    Protocol.Json named() {
+      Protocol.Json json = new Protocol.Json().put("package", pkg).put("key", key);
+      return node == null ? json : json.put("node", node);
     }
 
     boolean headsUp() {
       return post.optBoolean("headsUp");
+    }
+
+    /**
+     * Whether this watch shows its {@code wearableActions} in place of its {@code actions}: a
+     * phone's post, bridged here, whose {@code WearableExtender} has actions of its own.
+     */
+    boolean wearable() {
+      JSONArray wearable = post.optJSONArray("wearableActions");
+      return FormFactor.current() == FormFactor.WEAR && wearable != null && wearable.length() > 0;
     }
 
     /** One of its views ({@code collapsed}, {@code expanded}, {@code headsUp}), or null. */
@@ -271,7 +296,9 @@ final class NotificationStream {
     for (int i = 0; i < posts.length(); i++) {
       JSONObject post = posts.optJSONObject(i);
       if (post == null) continue;
-      boolean own = app.getPackageName().equals(post.optString("package"));
+      // A notification another device bridged here is never this process's, whatever its package.
+      boolean own =
+          !post.has("node") && app.getPackageName().equals(post.optString("package"));
       // What this process posted is in the stream already. Another process of this app (an
       // android:process service) is another JVM with its own notifications: those come from
       // the world, as another app's do, and its owner acts on them. One that posted a key this
@@ -282,7 +309,7 @@ final class NotificationStream {
       }
       if (!post.optBoolean("shown") || post.optBoolean("groupSummary")) continue;
       Foreign f = new Foreign(post);
-      String key = f.pkg + "/" + f.key;
+      String key = f.name();
       Item before = foreign.get(key);
       if (before != null && before.foreign.post.toString().equals(post.toString())) {
         next.put(key, before);
@@ -387,7 +414,13 @@ final class NotificationStream {
   Item item(JSONObject c) throws JSONException {
     String key = keyArgument(c);
     String pkg = c.optString("package", app.getPackageName());
-    Item other = foreign.get(pkg + "/" + key);
+    String node = Protocol.string(c, "node");
+    Item other = foreign.get((node == null ? "" : node + "/") + pkg + "/" + key);
+    if (node != null && other == null) {
+      throw new IllegalArgumentException("no notification " + key + " of " + pkg + " from " + node);
+    }
+    // A node names the device that bridged it, never this one.
+    if (node != null) return other;
     // This process's own, else one another process of this app posted.
     if (pkg.equals(app.getPackageName()) && (other == null || active.containsKey(key))) {
       return own(key);
@@ -518,9 +551,14 @@ final class NotificationStream {
   }
 
   static boolean wearableActions(Notification notification) {
+    return !wearable(notification).isEmpty();
+  }
+
+  /** [notification]'s {@code WearableExtender} actions, which a watch shows in place of its own. */
+  static List<Notification.Action> wearable(Notification notification) {
     @SuppressWarnings("deprecation")
     List<Notification.Action> wearable = new Notification.WearableExtender(notification).getActions();
-    return wearable != null && !wearable.isEmpty();
+    return wearable == null ? new ArrayList<>() : wearable;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -628,7 +666,16 @@ final class NotificationStream {
    * the first action that takes input.
    */
   JSONObject action(Item item, int index, String reply) {
-    List<Notification.Action> actions = actions(item.notification);
+    return action(item, index, reply, false);
+  }
+
+  /**
+   * As {@link #action(Item, int, String)}; with [wearable], [index] is into the notification's
+   * {@code WearableExtender} actions, as a paired watch showed them.
+   */
+  JSONObject action(Item item, int index, String reply, boolean wearable) {
+    List<Notification.Action> actions =
+        wearable ? wearable(item.notification) : actions(item.notification);
     if (index < 0 && reply != null) {
       for (int i = 0; i < actions.size(); i++) {
         RemoteInput[] inputs = actions.get(i).getRemoteInputs();
@@ -647,6 +694,7 @@ final class NotificationStream {
     }
     if (item.foreign != null) {
       Protocol.Json extra = new Protocol.Json().put("action", index);
+      if (item.foreign.wearable()) extra.put("wearable", true);
       if (reply != null) extra.put("text", reply);
       return act(item, reply == null ? "action" : "reply", extra.object());
     }
@@ -770,8 +818,7 @@ final class NotificationStream {
     JSONArray sent = new JSONArray();
     for (Item item : new ArrayList<>(foreign.values())) {
       if (!dismiss(item, true).has("act")) continue;
-      sent.put(new Protocol.Json().put("package", item.foreign.pkg).put("key", item.foreign.key)
-          .object());
+      sent.put(item.foreign.named().object());
     }
     Protocol.Json json = new Protocol.Json().put("cleared", cleared);
     if (sent.length() > 0) json.put("sent", sent);
@@ -788,12 +835,7 @@ final class NotificationStream {
     if (world == null) throw new IllegalStateException(item.key + " is not this app's");
     // The event is built from this, not from what returns: a caller may change that.
     String named =
-        new Protocol.Json()
-            .put("package", item.foreign.pkg)
-            .put("key", item.foreign.key)
-            .put("act", act)
-            .object()
-            .toString();
+        item.foreign.named().put("act", act).object().toString();
     world
         .act(item, act, extra)
         .whenComplete(
@@ -870,7 +912,18 @@ final class NotificationStream {
     JSONArray actions = new JSONArray();
     for (Notification.Action action : actions(n)) actions.put(describe(action));
     json.put("actions", actions);
-    json.put("wearableActions", wearableActions(n));
+    // A watch shows these in place of the actions; on a watch, they are the actions already.
+    if (FormFactor.current() != FormFactor.WEAR && wearableActions(n)) {
+      JSONArray wearable = new JSONArray();
+      for (Notification.Action action : wearable(n)) wearable.put(describe(action));
+      json.put("wearableActions", wearable);
+    }
+    // Whether a paired watch shows it (its world bridges it), and the tag a watch app's
+    // BridgingManager excludes it by.
+    json.put("localOnly", (n.flags & Notification.FLAG_LOCAL_ONLY) != 0);
+    json.put(
+        "bridgeTag",
+        Build.VERSION.SDK_INT >= 26 ? new Notification.WearableExtender(n).getBridgeTag() : null);
     json.put("contentIntent", n.contentIntent != null);
     json.put("deleteIntent", n.deleteIntent != null);
     json.put("headsUp", headsUp(item));

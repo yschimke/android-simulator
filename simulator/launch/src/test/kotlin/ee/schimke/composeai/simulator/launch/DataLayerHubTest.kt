@@ -12,6 +12,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class DataLayerHubTest {
 
@@ -26,6 +30,15 @@ class DataLayerHubTest {
     val bytes = ByteArray(input.readInt())
     input.readFully(bytes)
     return bytes.decodeToString()
+  }
+
+  /** The next frame [input] reads that is not a `hello`: the others' joins race what is tested. */
+  private fun readPastHellos(input: DataInputStream): String {
+    while (true) read(input)
+      .takeIf { "\"type\":\"hello\"" !in it }
+      ?.let {
+        return it
+      }
   }
 
   @Test
@@ -89,17 +102,265 @@ class DataLayerHubTest {
   }
 
   @Test
-  fun `a request to an app the device cannot start goes out as before`() {
+  fun `a request starts its app even when other frames already wait for it`() {
+    val started = java.util.concurrent.CopyOnWriteArrayList<String>()
+    DataLayerHub(
+        startOnDemand = { pkg ->
+          started += pkg
+          true
+        },
+      )
+      .start()
+      .use { hub ->
+        hub.helloDeadlineMillis = 500
+        val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
+        val aOut = DataOutputStream(a.getOutputStream())
+        send(aOut, """{"type":"hello","from":"com.a"}""")
+        // A frame that is not a request is held, and starts nothing.
+        val message = """{"type":"message","from":"com.a","to":"com.b","path":"/ping"}"""
+        send(aOut, message)
+        val request = """{"type":"request","from":"com.a","to":"com.b","id":1,"op":"ping"}"""
+        send(aOut, request)
+        val until = System.nanoTime() + 5_000_000_000L
+        while (started.isEmpty() && System.nanoTime() < until) Thread.sleep(10)
+        assertEquals(listOf("com.b"), started.toList())
+        // Started, it has as long as it takes: what waits is not dropped at the deadline.
+        Thread.sleep(1_000)
+        val b = Socket(InetAddress.getLoopbackAddress(), hub.port)
+        val bIn = DataInputStream(b.getInputStream())
+        send(DataOutputStream(b.getOutputStream()), """{"type":"hello","from":"com.b"}""")
+        assertEquals(message, read(bIn))
+        assertEquals(request, read(bIn))
+        a.close()
+        b.close()
+      }
+  }
+
+  @Test
+  fun `what an app sent that is still held goes nowhere once it leaves`() {
+    DataLayerHub().start().use { hub ->
+      val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val aOut = DataOutputStream(a.getOutputStream())
+      send(aOut, """{"type":"hello","from":"com.a"}""")
+      while (hub.connected < 1) Thread.sleep(10)
+      // The world has connected, but its hello is not read yet.
+      val world = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val worldIn = DataInputStream(world.getInputStream())
+      while (hub.connected < 2) Thread.sleep(10)
+      send(aOut, """{"type":"request","from":"com.a","to":"android","id":1,"op":"post"}""")
+      a.close()
+      // Its bye comes first; the request it sent before is not delivered after it.
+      assertEquals("""{"type":"bye","from":"com.a"}""", readPastHellos(worldIn))
+      send(DataOutputStream(world.getOutputStream()), """{"type":"hello","from":"android"}""")
+      val c = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val cOut = DataOutputStream(c.getOutputStream())
+      send(cOut, """{"type":"hello","from":"com.c"}""")
+      val marker = """{"type":"broadcast","from":"com.c","event":"marker","body":{}}"""
+      send(cOut, marker)
+      assertEquals(marker, readPastHellos(worldIn))
+      world.close()
+      c.close()
+    }
+  }
+
+  @Test
+  fun `frames for a node that just joined go after what was held for it`() {
+    // Slow on the world's hello: its node is known, and what was held for it not yet sent.
+    val onFrame: (kotlinx.serialization.json.JsonObject) -> Unit = { frame ->
+      if (
+        frame["type"]?.jsonPrimitive?.content == "hello" &&
+          frame["from"]?.jsonPrimitive?.content == "android"
+      ) {
+        Thread.sleep(500)
+      }
+    }
+    DataLayerHub(onFrame = onFrame).start().use { hub ->
+      val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val aOut = DataOutputStream(a.getOutputStream())
+      send(aOut, """{"type":"hello","from":"com.a"}""")
+      while (hub.connected < 1) Thread.sleep(10)
+      val world = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val worldIn = DataInputStream(world.getInputStream())
+      while (hub.connected < 2) Thread.sleep(10)
+      val first = """{"type":"request","from":"com.a","to":"android","id":1,"op":"serviceStart"}"""
+      send(aOut, first)
+      Thread.sleep(100) // held: the world's hello is not read yet
+      send(DataOutputStream(world.getOutputStream()), """{"type":"hello","from":"android"}""")
+      Thread.sleep(200)
+      val second = """{"type":"request","from":"com.a","to":"android","id":2,"op":"serviceStop"}"""
+      send(aOut, second)
+      assertEquals(first, readPastHellos(worldIn))
+      assertEquals(second, readPastHellos(worldIn))
+      a.close()
+      world.close()
+    }
+  }
+
+  @Test
+  fun `a reply to a node that left is not held for the next to join as it`() {
+    DataLayerHub().start().use { hub ->
+      val world = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val worldOut = DataOutputStream(world.getOutputStream())
+      send(worldOut, """{"type":"hello","from":"android"}""")
+      while (hub.connected < 1) Thread.sleep(10)
+      // The app asked, then left before the answer.
+      send(worldOut, """{"type":"reply","from":"android","to":"com.a","id":1,"body":{}}""")
+      val again = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val againIn = DataInputStream(again.getInputStream())
+      send(DataOutputStream(again.getOutputStream()), """{"type":"hello","from":"com.a"}""")
+      while (hub.connected < 2) Thread.sleep(10)
+      val marker = """{"type":"broadcast","from":"android","event":"marker","body":{}}"""
+      Thread.sleep(100)
+      send(worldOut, marker)
+      assertEquals(marker, readPastHellos(againIn))
+      world.close()
+      again.close()
+    }
+  }
+
+  @Test
+  fun `a request to an app the device cannot start goes nowhere`() {
     DataLayerHub(startOnDemand = { false }).start().use { hub ->
       val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val aOut = DataOutputStream(a.getOutputStream())
       val c = Socket(InetAddress.getLoopbackAddress(), hub.port)
       val cIn = DataInputStream(c.getInputStream())
+      send(aOut, """{"type":"hello","from":"com.a"}""")
+      send(DataOutputStream(c.getOutputStream()), """{"type":"hello","from":"com.c"}""")
       while (hub.connected < 2) Thread.sleep(10)
-      val request = """{"type":"request","from":"com.a","to":"com.x","id":1,"op":"ping"}"""
-      send(DataOutputStream(a.getOutputStream()), request)
-      assertEquals(request, read(cIn))
+      read(cIn) // a's hello
+      send(aOut, """{"type":"request","from":"com.a","to":"com.x","id":1,"op":"ping"}""")
+      // Frames from one connection are handled in order: the next c hears is the one after.
+      val marker = """{"type":"broadcast","from":"com.a","event":"marker","body":{}}"""
+      send(aOut, marker)
+      assertEquals(marker, read(cIn))
       a.close()
       c.close()
+    }
+  }
+
+  @Test
+  fun `routes the sim-transport transcript as it says`() {
+    // fixtures/wire/sim-transport.jsonl: each frame sent from a connection reaches exactly the
+    // connections it names, in order; fixtures/test_wire.py checks it against the schema's rules.
+    var dir: java.io.File? = java.io.File("").absoluteFile
+    while (dir != null && !java.io.File(dir, "fixtures/wire").isDirectory) dir = dir.parentFile
+    val lines = java.io.File(checkNotNull(dir), "fixtures/wire/sim-transport.jsonl").readLines()
+    val hubs = LinkedHashMap<String, DataLayerHub>()
+    val sockets = LinkedHashMap<String, Socket>()
+    try {
+      for (line in lines.filter { it.isNotBlank() }) {
+        val entry = Json.parseToJsonElement(line).jsonObject
+        val note = entry.getValue("note").jsonPrimitive.content
+        val hub =
+          hubs.getOrPut(entry["hub"]?.jsonPrimitive?.content ?: "bus") { DataLayerHub().start() }
+        entry["open"]?.let {
+          val socket = Socket(InetAddress.getLoopbackAddress(), hub.port)
+          socket.soTimeout = 5_000
+          sockets[it.jsonPrimitive.content] = socket
+          val count = sockets.count { (name, _) -> name in connectionsOf(lines, entry["hub"]) }
+          while (hub.connected < count) Thread.sleep(10)
+          return@let
+        }
+          ?: run {
+            val frame = entry.getValue("frame").jsonObject
+            entry["from"]?.let {
+              send(
+                DataOutputStream(sockets.getValue(it.jsonPrimitive.content).getOutputStream()),
+                frame.toString(),
+              )
+            }
+            entry["close"]?.let { sockets.remove(it.jsonPrimitive.content)!!.close() }
+            for (to in entry.getValue("delivered").jsonArray.map { it.jsonPrimitive.content }) {
+              val heard = read(DataInputStream(sockets.getValue(to).getInputStream()))
+              assertEquals(frame, Json.parseToJsonElement(heard).jsonObject, "$note: at $to")
+            }
+          }
+      }
+      // Nothing reached a connection that the transcript does not name.
+      Thread.sleep(200)
+      for ((name, socket) in sockets) assertEquals(0, socket.getInputStream().available(), name)
+    } finally {
+      sockets.values.forEach(Socket::close)
+      hubs.values.forEach(DataLayerHub::close)
+    }
+  }
+
+  /** The connections the transcript [lines] opens on [hub] (null for the device bus's). */
+  private fun connectionsOf(
+    lines: List<String>,
+    hub: kotlinx.serialization.json.JsonElement?,
+  ): Set<String> =
+    lines
+      .filter { it.isNotBlank() }
+      .map { Json.parseToJsonElement(it).jsonObject }
+      .filter { it["hub"] == hub && it["open"] != null }
+      .map { it.getValue("open").jsonPrimitive.content }
+      .toSet()
+
+  @Test
+  fun `a frame for a node not joined yet waits for its hello, up to the deadline`() {
+    DataLayerHub().start().use { hub ->
+      hub.helloDeadlineMillis = 500
+      val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val aOut = DataOutputStream(a.getOutputStream())
+      send(aOut, """{"type":"hello","from":"com.a"}""")
+      val early = """{"type":"request","from":"com.a","to":"android","id":1,"op":"ping"}"""
+      send(aOut, early)
+      send(aOut, """{"type":"request","from":"com.a","to":"com.late","id":2,"op":"ping"}""")
+      // The world joins in time, and is sent what came for it first.
+      val world = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val worldIn = DataInputStream(world.getInputStream())
+      send(DataOutputStream(world.getOutputStream()), """{"type":"hello","from":"android"}""")
+      assertEquals(early, readPastHellos(worldIn))
+      // One that joins past the deadline is sent nothing held for it.
+      Thread.sleep(1_000)
+      val late = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val lateIn = DataInputStream(late.getInputStream())
+      send(DataOutputStream(late.getOutputStream()), """{"type":"hello","from":"com.late"}""")
+      val marker = """{"type":"broadcast","from":"com.a","event":"marker","body":{}}"""
+      while (hub.connected < 3) Thread.sleep(10)
+      Thread.sleep(100)
+      send(aOut, marker)
+      assertEquals(marker, readPastHellos(lateIn))
+      listOf(a, world, late).forEach(Socket::close)
+    }
+  }
+
+  @Test
+  fun `a frame with a to reaches that node's connections alone`() {
+    DataLayerHub().start().use { hub ->
+      fun join(node: String, pkg: String): Pair<DataOutputStream, DataInputStream> {
+        val socket = Socket(InetAddress.getLoopbackAddress(), hub.port)
+        val out = DataOutputStream(socket.getOutputStream())
+        send(out, """{"type":"hello","from":"$node","package":"$pkg"}""")
+        return out to DataInputStream(socket.getInputStream())
+      }
+      val (phoneOut, phoneIn) = join("phone-sim", "com.a")
+      while (hub.connected < 1) Thread.sleep(10)
+      // A node of two apps, and another node.
+      val (_, watchA) = join("watch-sim", "com.a")
+      val (_, watchB) = join("watch-sim", "com.b")
+      val (_, tablet) = join("tablet-sim", "com.a")
+      while (hub.connected < 4) Thread.sleep(10)
+      Thread.sleep(100)
+      val message = """{"type":"message","from":"phone-sim","to":"watch-sim","package":"com.a"}"""
+      send(phoneOut, message)
+      val everyone = """{"type":"capabilities","from":"phone-sim","package":"com.a"}"""
+      send(phoneOut, everyone)
+      fun next(input: DataInputStream): String {
+        // Past the hellos of the nodes that joined after this one.
+        while (true) read(input)
+          .takeIf { "\"hello\"" !in it }
+          ?.let {
+            return it
+          }
+      }
+      assertEquals(message, readPastHellos(watchA))
+      assertEquals(message, readPastHellos(watchB))
+      assertEquals(everyone, readPastHellos(watchA))
+      assertEquals(everyone, readPastHellos(tablet))
+      phoneIn.close()
     }
   }
 

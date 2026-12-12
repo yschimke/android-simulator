@@ -49,24 +49,31 @@ Five layers, from the bytes up:
 
 ## L0: the transport
 
-What a peer must do, all of it currently true but written only in `DataLayerHub.kt` /
-`DataLayerLink.java`:
+Published as `sim-transport/1` ([`sim-transport.schema.json`](../schema/sim-transport.schema.json)),
+with a routing transcript (`fixtures/wire/sim-transport.jsonl`) that `fixtures/test_wire.py` checks
+against the schema's rules and `DataLayerHubTest` replays against the hub. What a peer must do:
 
 - Connect to the address it is given: a decimal loopback port, or an absolute Unix-socket path
   (sandboxed simulators).
 - Exchange frames: `int32 BE length` + that many bytes of one UTF-8 JSON object. Max
   `64 * 1024 * 1024`. A length outside `[0, MAX]` closes the connection.
 - Say `hello` within 30 s (`HELLO_DEADLINE_MILLIS`) or be dropped; at most 64 connections.
-- The hub relays every frame **to every other connection** and writes exactly one frame itself:
-  `{"type":"bye","from":<node>,"package"?:<pkg>}` when a connection that said `hello` closes, or on
-  `abandon(pkg)`.
-- With on-demand start (`--apps`), a `request` whose `to` is not connected is held (≤ 4 MiB in all)
-  until a `hello` from that `to` arrives, then delivered after the hello is relayed.
+- The hub **routes by `to`**: a frame with one goes to the connections that said `hello` as that node
+  (a Data Layer node has one per app), a frame without one to every other connection. It writes
+  exactly one frame itself: `{"type":"bye","from":<node>,"package"?:<pkg>}` when a connection that
+  said `hello` closes, or on `abandon(pkg)`.
+- A frame for a node no connection has said `hello` as is held (≤ 4 MiB in all) and delivered after
+  that node's `hello` is relayed; what is not claimed within the hello deadline is dropped. With
+  on-demand start (`--apps`), a `request` to an app not running starts it, and waits however long
+  that takes. Until what was held is all sent, frames for the node that joined queue behind it. A
+  `reply` is never held: its node joined to ask, so one not joined has left (a process that joins
+  as it next starts its ids again). What a connection sent that is still held when it closes is
+  dropped before its `bye` goes out, so no node hears from it after hearing it left.
 
-This layer is already a good contract. Gaps: it is unversioned, it fans every frame out to every node
-(each node filters, so N apps cost N² frame parses and every app sees every other's traffic), and the
-hub's own parsing depends on L1 field names (`hello.from`, `hello.package`, `request.to`) that the two
-L1 protocols spell differently (below).
+Since every node sees only what is for it, a device-bus app that joined early says `hello` again as
+it starts serving, so the others know it runs. Left: the hub's parsing still depends on L1 field
+names that the two L1 protocols spell differently (`hello.package` here, `pkg` on the device bus,
+below).
 
 ## L1a: the device bus (apps on one device)
 
@@ -191,7 +198,7 @@ independently:
 
 | Contract | Covers | First version from |
 |---|---|---|
-| `sim-transport/1` | L0: framing, limits, hello deadline, hub routing, `bye`, held requests | `DataLayerHub` as is, plus routing by `to` |
+| `sim-transport/1` | L0: framing, limits, hello deadline, hub routing, `bye`, held requests | **Published**: `DataLayerHub`, routing by `to` |
 | `sim-device-bus/1` | L1a envelope and each op's request/reply body | `DeviceBus` + the op catalogue above |
 | `wear-datalayer/1` | L1b frames | **Published**: `DataLayer`'s frames as they are, gaps (string extras, no channel flow control) noted in the schema |
 | `android-values/1` | L2: how `Intent`, `Bundle`, `ContentValues`, `Cursor`, binder refs, file descriptors cross | `binder-wire/1` + `DataMapJson`'s typed values + `DeviceProviders.rows` |
@@ -268,9 +275,11 @@ Ranked by what they save:
    them. Data items of tens of KB (Home Assistant's dashboards) reach every Wearable-using app on both
    devices. `wear-datalayer/1` now writes down `to` and `x-scope`, so the hub can deliver an app-scope
    frame only to connections of that node and package. That is one parse in the hub instead of N−1
-   parses in simulators. One caveat on the device bus first: `DeviceBus` learns which apps are running
-   by *overhearing* their traffic. Routing needs presence to come from `hello`/`bye` alone, so it must
-   be its own change, with a benchmark of a device of several apps (`--apps`) before and after.
+   parses in simulators. **Done by node** (`sim-transport/1`): a frame with a `to` reaches that node's
+   connections alone. `DeviceBus` used to learn which apps run by overhearing their traffic; presence
+   now comes from `hello` (said again by an app that joined early, as it starts serving) and `bye`.
+   Left: on the Data Layer, an app-scope frame still reaches every app of its node, which drops the
+   others' (routing by `package` too).
 4. **Bulk bytes without base64 and two hops.** A world call is about 130 µs, mostly the JSON frame
    and its two loopback hops through the hub (`SIMULATOR_WORLD.md`). Channel data, assets and parcels
    pay 33 % base64 inflation plus string copies at both ends and in the hub. A `sim-transport/2`,
@@ -295,10 +304,10 @@ simulator. The contracts let their *callers* be anything; they do not make the p
 
 | Step | Size |
 |---|---|
-| Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode | 1–2 days |
+| Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode. `sim-transport/1` and `wear-datalayer/1` **done**; the device bus envelope and the debug mode are left | 1–2 days |
 | `hello.speaks` negotiation; app-to-app `binderTransact` over `binder-wire/1` when both speak it (World path generalised); jser kept as fallback | 2–3 days |
 | `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras). Intents and bundles **done**, for `PendingIntent` records (`SIMULATOR_SYSUI_WORLD.md`) | 3–4 days |
-| Unified error envelope; hub routes by `to` | 1 day |
+| Unified error envelope; hub routes by `to`. Routing **done** (`sim-transport/1`, above) | 1 day |
 | Per-op body schemas with semantic annotations | 2–3 days |
 | Python conformance peer + recorded fixtures in CI | 2–3 days |
 | Launch manifest; stream fallback for file descriptors | 2–4 days |

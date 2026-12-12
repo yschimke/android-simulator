@@ -25,16 +25,19 @@ public class ShadowSessionManager {
 
   @Implementation
   protected @ClassName(SESSION) Object getCurrentSession() {
+    GmsCast.checkMainThread();
     return GmsCast.getOrCreate().getCurrentSession();
   }
 
   @Implementation
   protected @ClassName(CAST_SESSION) Object getCurrentCastSession() {
+    GmsCast.checkMainThread();
     return GmsCast.getOrCreate().getCurrentCastSession();
   }
 
   @Implementation
   protected void endCurrentSession(boolean stopCasting) {
+    GmsCast.checkMainThread();
     ClassLoader loader =
         realManager != null
             ? realManager.getClass().getClassLoader()
@@ -44,6 +47,7 @@ public class ShadowSessionManager {
 
   @Implementation
   protected void startSession(Intent intent) {
+    GmsCast.checkMainThread();
     ClassLoader loader =
         realManager != null
             ? realManager.getClass().getClassLoader()
@@ -55,24 +59,28 @@ public class ShadowSessionManager {
 
   @Implementation
   protected void addSessionManagerListener(@ClassName(SESSION_MANAGER_LISTENER) Object listener) {
+    GmsCast.checkMainThread();
     GmsCast.getOrCreate().addSessionManagerListener(listener, null);
   }
 
   @Implementation
   protected void addSessionManagerListener(
       @ClassName(SESSION_MANAGER_LISTENER) Object listener, Class<?> sessionClass) {
+    GmsCast.checkMainThread();
     GmsCast.getOrCreate().addSessionManagerListener(listener, sessionClass);
   }
 
   @Implementation
   protected void removeSessionManagerListener(
       @ClassName(SESSION_MANAGER_LISTENER) Object listener) {
+    GmsCast.checkMainThread();
     GmsCast.getOrCreate().removeSessionManagerListener(listener, null);
   }
 
   @Implementation
   protected void removeSessionManagerListener(
       @ClassName(SESSION_MANAGER_LISTENER) Object listener, Class<?> sessionClass) {
+    GmsCast.checkMainThread();
     GmsCast.getOrCreate().removeSessionManagerListener(listener, sessionClass);
   }
 }
