@@ -113,6 +113,25 @@ list and refuses private and local addresses by what each name resolves to, so a
 its jail reaches no more than that list either. TLS passes through untouched. A runner without
 `SIM_EGRESS_PROXY` leaves `allowHosts` without effect, and says so in its log.
 
+**Hosts asked about as it runs.** `config.hostApproval` (with a `network` other than `offline`,
+and not with `httpProxy`) lets the app ask for hosts off `allowHosts`, or for any public host when
+the list is empty. The first time it reaches one, its connection waits up to 30 seconds and the
+session's operators (the app's owner in the viewer, or an agent with the admin token) are sent a
+`hostRequest` event; the viewer shows them an Allow / Block prompt, and an agent answers with the
+`hosts` command (`allow`, `deny`, `forget`), as `android-simulator --desktop --host-approval`
+does. Viewers and embeds are not asked and cannot answer. An answer lasts the session; a session
+woken from sleep asks again.
+
+The host's egress proxy still decides what leaves the machine. With `SIM_EGRESS_GRANTS`, an
+absolute directory set for both sim-web and `simulator-service egress`, sim-web writes each host an
+operator allows there (one file per session, `rw-r-----`) before the session hears the answer, and
+deletes it when the session ends; the egress proxy lets those hosts through besides
+`SIM_EGRESS_HOSTS`. The runner never writes there, so an app that escapes its jail cannot allow a
+host for itself. The egress proxy cannot tell sessions apart: a host allowed in one live session
+is let through for every runner behind it until that session ends, though each session's own jail
+still asks. Without `SIM_EGRESS_GRANTS`, an allowed host reaches no further than
+`SIM_EGRESS_HOSTS`.
+
 **A made-up backend.** `config.httpProxy` (`host:port`, with a `network` other than `offline`, and
 not with `allowHosts`) sends all of the app's HTTP and HTTPS traffic to a proxy the operator runs, a
 MockServer programmed over its own API, and `config.proxyCaPem` (PEM certificates only, at most 16

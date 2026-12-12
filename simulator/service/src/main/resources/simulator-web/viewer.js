@@ -1020,7 +1020,7 @@
         // control panels: reloading them queues a command per panel ahead of the next frame.
         const same = lane && laneKey(lane) === laneKey(m);
         lane = m; buildDevices(m); onLanePlan(m);
-        if (!same) { initDisplay(m); loadControls(m); logcatLane(m); sideLane(m); }
+        if (!same) { initDisplay(m); loadControls(m); logcatLane(m); sideLane(m); hostsLane(m); }
         statusBar();
         countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break; }
       case 'audio': {
@@ -1053,6 +1053,7 @@
         if (e.event === 'controls') { showPanel(m.device, e.panel); break; }
         if (e.event === 'camera') cameraEvent(m.device, e);
         if (e.event === 'microphone') micEvent(m.device, e);
+        if (e.event === 'hostRequest') hostRequest(e);
         log('[' + m.device + '] ' + (e.event || '?') + ' ' + JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'event'))));
         toParent('event', { device: m.device, event: e });
         break;
@@ -1065,6 +1066,50 @@
       case 'error': log('error: ' + (m.message || '')); break;
       case 'ended': if (session) forgetLaunch(session.sessionId); ended(m); break;
     }
+  }
+
+  // An app whose config asks about hosts (`hostApproval`): the first time it reaches a host off its
+  // list, only the operator's page hears (`hostRequest`), and its answer lets the session, and the
+  // host's egress proxy, through or not. The app's connection waits a little for it; one asked
+  // again later is asked here again.
+  const hostAsks = [];
+  function hostsUi() {
+    const box = $('sim-hosts');
+    if (!box) return;
+    const host = hostAsks[0];
+    box.hidden = !host;
+    $('sim-hosts-text').textContent = host
+      ? 'The app wants to reach ' + host + (hostAsks.length > 1 ? ' (and ' + (hostAsks.length - 1) + ' more)' : '') + '.'
+      : '';
+  }
+  function hostRequest(e) {
+    if (!e.host || hostAsks.includes(e.host)) return;
+    hostAsks.push(e.host);
+    hostsUi();
+  }
+  // A page opened, or reloaded, while hosts wait for an answer: the session tells it which, as the
+  // app's own retries never ask again. Only where this tier may answer, and quietly for an app that
+  // does not ask about hosts.
+  function hostsLane(m) {
+    if (!$('sim-hosts') || (m.commands || []).indexOf('hosts') < 0) return;
+    command('hosts').then((r) => {
+      const hosts = (r && r.ok && r.result && r.result.hosts) || {};
+      Object.keys(hosts).forEach((host) => { if (hosts[host].state === 'pending') hostRequest({ host }); });
+    });
+  }
+  // A session's hosts are its own: none carried to the next session this page starts.
+  function hostsReset() { hostAsks.length = 0; hostsUi(); }
+  function answerHost(allow) {
+    const host = hostAsks.shift();
+    hostsUi();
+    if (!host) return;
+    command('hosts', allow ? { allow: host } : { deny: host }).then((r) => {
+      if (r && r.ok === false) log('hosts: ' + (r.error || 'not answered'));
+    });
+  }
+  if ($('sim-hosts')) {
+    $('sim-hosts-allow').onclick = () => answerHost(true);
+    $('sim-hosts-block').onclick = () => answerHost(false);
   }
 
   // The person's own camera, for an app that films: when the app starts streaming from a camera
@@ -2160,7 +2205,7 @@
     if (!session) return;
     const reason = m.reason || (m.stage === 'live' ? '' : 'The session ended.');
     session = null; clearInterval(timer); $('sim-remaining').textContent = '';
-    controlsReset(true); logcatReset(); cameraReset(); micReset();
+    controlsReset(true); logcatReset(); cameraReset(); micReset(); hostsReset();
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     if (fsOn) exitFull();

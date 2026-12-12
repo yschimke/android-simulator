@@ -29,6 +29,25 @@ class SimulatorControlPolicyTest {
   ) = SimulatorControlPolicy.check(obj(text), devices, tier)
 
   @Test
+  fun `only the operator answers which hosts an app may reach`() {
+    assertIs<Decision.Refused>(check("""{"cmd":"hosts","allow":"example.com"}"""))
+    val d =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"hosts","allow":["example.com"],"deny":"ads.test","path":"/x"}""",
+          tier = Tier.OPERATOR,
+        ),
+      )
+    assertEquals(
+      obj("""{"cmd":"hosts","allow":["example.com"],"deny":"ads.test"}"""),
+      d.command,
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"hosts","allow":"a b"}""", tier = Tier.OPERATOR),
+    )
+  }
+
+  @Test
   fun `input commands pass with only their own arguments`() {
     val d =
       assertIs<Decision.Allowed>(

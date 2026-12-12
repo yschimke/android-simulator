@@ -103,6 +103,7 @@ class RemoteSimulatorRuntime(
           put("network", launch.network)
           put("launcher", launch.launcher)
           put("allowHosts", buildJsonArray { launch.allowHosts.sorted().forEach { add(it) } })
+          if (launch.hostApproval) put("hostApproval", true)
           launch.memoryMb?.let { put("memoryMb", it) }
           launch.httpProxy?.let { put("httpProxy", it) }
           launch.proxyCaPem?.let { put("proxyCaPem", it) }

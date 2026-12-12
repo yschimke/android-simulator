@@ -667,6 +667,65 @@ class WebPreviewShots {
     )
     microphone.close()
 
+    // An app that asks about hosts: its first connection to one off its list asks the operator,
+    // whose answer goes to the session as `hosts`.
+    val hostAsk = browser.newContext(contextOptions())
+    page = hostAsk.newPage()
+    watch(page)
+    page.navigate("$base/simulator/demo?mode=phone")
+    await(".device.pending.phone button.go")
+    page.click(".device.pending.phone button.go")
+    await(".device.live.phone")
+    for (host in listOf("api.example.com", "ads.example.net")) {
+      runtime.processes
+        .last()
+        .emit(
+          SimulatorDevice.PHONE,
+          buildJsonObject {
+            put("event", SimulatorHostApprovals.EVENT)
+            put("host", host)
+            put("port", 443)
+          },
+        )
+    }
+    await("#sim-hosts-allow")
+    shot("viewer-host-ask", "Viewer: the app reached a host off its list; the operator is asked")
+    page.click("#sim-hosts-allow")
+    fun hostCommands() =
+      runtime.commands.filter {
+        (it.command["cmd"] as? JsonPrimitive)?.content == SimulatorHostApprovals.COMMAND
+      }
+    val answeredBy = System.currentTimeMillis() + 5_000
+    while (
+      hostCommands().none { "allow" in it.command } && System.currentTimeMillis() < answeredBy
+    ) {
+      Thread.sleep(50)
+    }
+    assertEquals(
+      JsonPrimitive("api.example.com"),
+      hostCommands().firstOrNull { "allow" in it.command }?.command?.get("allow"),
+      "the operator's answer did not reach the session",
+    )
+    page.click("#sim-hosts-block")
+    page.waitForSelector(
+      "#sim-hosts",
+      Page.WaitForSelectorOptions().setState(WaitForSelectorState.HIDDEN).setTimeout(5_000.0),
+    )
+    // Reloaded while a host still waits: the page asks the session, and asks the operator again.
+    runtime.answers[SimulatorHostApprovals.COMMAND] =
+      Json.parseToJsonElement(
+        """{"waitMs":30000,"hosts":{"cdn.example.org":{"state":"pending","port":443},
+             "api.example.com":{"state":"granted","by":"operator"}}}""",
+      )
+    page.reload()
+    page.waitForFunction(
+      "() => (document.getElementById('sim-hosts-text') || {}).textContent.includes('cdn.example.org')",
+      null,
+      Page.WaitForFunctionOptions().setTimeout(15_000.0),
+    )
+    runtime.answers.remove(SimulatorHostApprovals.COMMAND)
+    hostAsk.close()
+
     // The version menu of an app with published builds: a pull request's, and a branch's lasting
     // builds, each in two variants. Late, as the app's repository puts its builds on the index.
     builds.putProject(

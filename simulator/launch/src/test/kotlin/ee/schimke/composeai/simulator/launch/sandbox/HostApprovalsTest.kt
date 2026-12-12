@@ -95,6 +95,19 @@ class HostApprovalsTest {
   }
 
   @Test
+  fun `an answer applies only while the host is pending`() {
+    val approvals = HostApprovals(waitMs = 1)
+    assertFalse(approvals.answer("new.example.com", true, "person"), "never asked")
+    approvals.await("a.example.com", 443)
+    approvals.deny("a.example.com")
+    assertFalse(approvals.answer("a.example.com", true, "person"), "the agent's deny stands")
+    assertFalse(approvals.granted("a.example.com"))
+    approvals.await("b.example.com", 443)
+    assertTrue(approvals.answer("b.example.com", true, "person"))
+    assertEquals("person", approvals.decisions.getValue("b.example.com").by)
+  }
+
+  @Test
   fun `only host names are granted`() {
     val approvals = HostApprovals()
     for (bad in listOf("", "*.example.com", "example.com/path", "http://example.com", "a b")) {

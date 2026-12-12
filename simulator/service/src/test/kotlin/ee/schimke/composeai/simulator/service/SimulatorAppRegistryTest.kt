@@ -238,6 +238,18 @@ class SimulatorAppRegistryTest {
   }
 
   @Test
+  fun `an app that asks about hosts needs a network and no proxy of its own`() {
+    fun config(network: String = "wifi", proxy: String? = null) =
+      registry.putConfig(
+        "demo",
+        SimulatorAppConfig(network = network, httpProxy = proxy, hostApproval = true),
+      )
+    assertIs<Result.Ok>(config())
+    assertIs<Result.Invalid>(config(network = "offline"), "offline: no network")
+    assertIs<Result.Invalid>(config(proxy = "mockserver:1080"), "one way out")
+  }
+
+  @Test
   fun `an app's hosts are names, a few of them, and need a network`() {
     fun config(vararg hosts: String, network: String = "wifi") =
       registry.putConfig("demo", SimulatorAppConfig(network = network, allowHosts = hosts.toList()))
