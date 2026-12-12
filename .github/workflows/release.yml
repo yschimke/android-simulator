@@ -331,35 +331,12 @@ jobs:
           manifest-file: .release-please-manifest.json
           skip-github-release: true
 
-      - name: Close a release PR for a version main has already released
+      # Closes a release PR for a version main already holds, and passes the failure above when
+      # main moved on during it. Shared with the other release-please repositories.
+      - uses: yschimke/renovate-config/.github/actions/release-please-guard@main # zizmor: ignore[unpinned-uses]
         if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          OUTCOME: ${{ steps.release-pr.outcome }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          released="$(gh api "repos/{owner}/{repo}/contents/.release-please-manifest.json?ref=main" \
-            --jq .content | base64 -d | jq -r '.["."]')"
-          gh api "repos/{owner}/{repo}/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:release-please--branches--main" \
-            --jq '.[] | [.number, .title] | @tsv' |
-            while IFS=$'\t' read -r number title; do
-              if [ "${title}" = "chore(main): release ${released}" ]; then
-                echo "::warning::#${number} would release ${released} again; closing it"
-                gh api --method PATCH "repos/{owner}/{repo}/pulls/${number}" -f state=closed >/dev/null
-                gh api --method POST "repos/{owner}/{repo}/issues/${number}/comments" \
-                  -f body="Closed: main has already released ${released}. The next push's run opens the next release PR." >/dev/null
-              fi
-            done
-          if [ "${OUTCOME}" = "failure" ]; then
-            head="$(gh api "repos/{owner}/{repo}/commits/main" --jq .sha)"
-            if [ "${head}" = "${SHA}" ]; then
-              echo "::error::release-please failed with main still at ${SHA}"
-              exit 1
-            fi
-            echo "::notice::release-please lost a race with ${head} on main; that push's run updates the release PR"
-          fi
+        with:
+          outcome: ${{ steps.release-pr.outcome }}
 
       - name: Run the release PR's checks
         if: ${{ steps.release-pr.outcome == 'success' && steps.release-pr.outputs.pr != '' }}
