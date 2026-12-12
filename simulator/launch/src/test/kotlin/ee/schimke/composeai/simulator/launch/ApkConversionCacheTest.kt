@@ -125,7 +125,8 @@ class ApkConversionCacheTest {
     File(File(root, dir).apply { mkdirs() }, name).also { file ->
       java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
         for ((entry, bytes) in entries) {
-          zip.putNextEntry(java.util.zip.ZipEntry(entry))
+          // A fixed time: a jar hashed whole must not differ by when the test wrote it.
+          zip.putNextEntry(java.util.zip.ZipEntry(entry).apply { time = FIXED_ZIP_TIME })
           zip.write(bytes.toByteArray())
           zip.closeEntry()
         }
@@ -241,7 +242,8 @@ class ApkConversionCacheTest {
     File(File(root, dir).apply { mkdirs() }, name).also { file ->
       java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
         for ((entry, bytes) in entries) {
-          zip.putNextEntry(java.util.zip.ZipEntry(entry))
+          // A fixed time: a jar hashed whole must not differ by when the test wrote it.
+          zip.putNextEntry(java.util.zip.ZipEntry(entry).apply { time = FIXED_ZIP_TIME })
           zip.write(bytes)
           zip.closeEntry()
         }
@@ -269,3 +271,6 @@ class ShapeTwo : Runnable {
 
   override fun run() {}
 }
+
+/** 2000-01-01T00:00:00Z, for every entry of the stamp tests' jars. */
+private const val FIXED_ZIP_TIME = 946_684_800_000L
