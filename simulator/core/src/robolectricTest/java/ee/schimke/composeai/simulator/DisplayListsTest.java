@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
@@ -12,6 +13,7 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Display;
 import android.view.View;
@@ -45,6 +47,33 @@ public class DisplayListsTest {
 
   private static final int WIDTH = 360;
   private static final int HEIGHT = 520;
+
+  @Test
+  public void letterSpacedTextInTheSystemFaceCarriesItsAdvances() throws Exception {
+    Paint paint = new Paint();
+    paint.setTextSize(20);
+    paint.setLetterSpacing(0.1f);
+    JSONObject system = spacedText(paint);
+    float[] widths = new float[3];
+    paint.getTextWidths("Abc", widths);
+    JSONArray advances = system.getJSONArray("advances");
+    assertEquals(3, advances.length());
+    assertEquals(widths[1], (float) advances.getDouble(1), 0.01f);
+
+    // A face the frontend would not draw (here bold serif, which family() names sans-serif):
+    // its advances would not fit the frontend's glyphs, so none.
+    paint.setTypeface(Typeface.create(Typeface.SERIF, 700, false));
+    assertFalse(spacedText(paint).has("advances"));
+  }
+
+  private static JSONObject spacedText(Paint paint) throws Exception {
+    DisplayListCanvas recorder = new DisplayListCanvas(100, 50, new DisplayLists.Images());
+    recorder.drawText("Abc", 10, 30, paint);
+    JSONArray ops = recorder.ops();
+    JSONArray text = ops.getJSONArray(ops.length() - 1);
+    assertEquals("text", text.getString(0));
+    return text.getJSONObject(4);
+  }
 
   @Test
   public void aReplayedFrameIsTheViewDrawnDirectly() throws Exception {

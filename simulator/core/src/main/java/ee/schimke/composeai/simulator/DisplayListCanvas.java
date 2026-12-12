@@ -14,6 +14,7 @@ import android.graphics.RecordingCanvas;
 import android.graphics.RectF;
 import android.graphics.Region;
 import android.graphics.RenderNode;
+import android.graphics.Typeface;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.function.Consumer;
@@ -870,11 +871,14 @@ public final class DisplayListCanvas extends Canvas {
 
   /**
    * Letter-spaced text's {@code advances}: each UTF-16 char's advance, the spacing included (0 for
-   * the rest of a cluster), so a frontend without letter spacing can place its clusters.
+   * the rest of a cluster), so a frontend without letter spacing can place its clusters. Only for
+   * text in the system face its {@code family} names: a frontend draws an app's own font in that
+   * face, whose glyphs would not fit another font's advances.
    */
   private static void advances(String text, Paint paint, JSONObject p) {
     float[] widths = new float[text.length()];
     paint.getTextWidths(text, widths);
+    if (!Arrays.equals(widths, systemWidths(text, paint, p.optString("family")))) return;
     JSONArray advances = new JSONArray();
     for (float width : widths) advances.put(DisplayLists.number(width));
     try {
@@ -882,6 +886,23 @@ public final class DisplayListCanvas extends Canvas {
     } catch (org.json.JSONException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  /** [text]'s widths in the system face of [family], at [paint]'s weight and style. */
+  private static float[] systemWidths(String text, Paint paint, String family) {
+    Typeface face = paint.getTypeface();
+    Typeface base =
+        switch (family) {
+          case "serif" -> Typeface.SERIF;
+          case "monospace" -> Typeface.MONOSPACE;
+          default -> Typeface.SANS_SERIF;
+        };
+    Paint system = new Paint(paint);
+    system.setTypeface(
+        face == null ? base : Typeface.create(base, face.getWeight(), face.isItalic()));
+    float[] widths = new float[text.length()];
+    system.getTextWidths(text, widths);
+    return widths;
   }
 
   // Images
