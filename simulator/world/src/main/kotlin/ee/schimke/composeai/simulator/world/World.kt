@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -194,14 +195,7 @@ constructor(
   internal fun attach(input: InputStream, out: OutputStream, closeable: Closeable): World {
     channel = closeable
     output = DataOutputStream(BufferedOutputStream(out))
-    send(
-      buildJsonObject {
-        put("type", "hello")
-        put("from", address)
-        put("package", address)
-        put("pid", PID)
-      },
-    )
+    send(hello(to = null))
     Thread({ read(DataInputStream(BufferedInputStream(input))) }, "world-bus").apply {
       isDaemon = true
       start()
@@ -293,11 +287,30 @@ constructor(
     }
   }
 
+  /** The world's hello: to every node as it joins, or [to] one that just joined. */
+  private fun hello(to: String?): JsonObject = buildJsonObject {
+    put("type", "hello")
+    put("from", address)
+    put("package", address)
+    put("pid", PID)
+    put("speaks", buildJsonArray { add(PROTOCOL) })
+    if (to != null) put("to", to)
+  }
+
+  /** The nodes this world has answered the hello of, until they leave. */
+  private val greeted: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
   private fun receive(frame: JsonObject) {
     fun field(name: String) = (frame[name] as? JsonPrimitive)?.contentOrNull
     when (field("type")) {
+      // A node that just joined hears the world's hello back: what the world speaks.
+      "hello" -> {
+        val from = field("from") ?: return
+        if (frame["to"] == null && from != address && greeted.add(from)) send(hello(to = from))
+      }
       "bye" -> {
         val gone = field("from") ?: return
+        greeted -= gone
         for ((id, pending) in waiting) {
           if (pending.to == gone && waiting.remove(id) != null) {
             pending.future.completeExceptionally(BusError.gone("$gone is gone"))
