@@ -494,11 +494,13 @@ final class AndroidValues {
     if (v instanceof Intent) return tagged.put("intent").put(intent((Intent) v));
     if (v instanceof IBinder) return tagged.put("binder").put(BinderParcels.ref((IBinder) v));
     if (v instanceof Parcelable) {
+      JSONObject described = null;
       try {
-        return tagged.put("parcelable").put(parcelable((Parcelable) v));
+        described = parcelable((Parcelable) v);
       } catch (IllegalArgumentException noBinderWireForm) {
         // A file descriptor in it: marshalled below.
       }
+      if (described != null) return tagged.put("parcelable").put(described);
     }
     // Anything else: the one-entry bundle that holds it, marshalled.
     Bundle one = new Bundle();
