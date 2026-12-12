@@ -1,0 +1,101 @@
+package ee.schimke.composeai.cli.simulator
+
+import ee.schimke.composeai.simulator.sysui.StatusBarDocument
+import ee.schimke.composeai.simulator.sysui.StatusBarRenderer
+import ee.schimke.composeai.simulator.sysui.StatusBarValues
+import ee.schimke.composeai.simulator.world.DeviceStateService
+import java.io.File
+import java.util.Base64
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.Surface
+
+/**
+ * A phone's status bar drawn by the host (`--host-status-bar`, `SIMULATOR_SYSUI_WORLD.md` phase 2):
+ * [StatusBarDocument] with the values of the device's [world], composited over the screenshot the
+ * app's simulator took. Its own `PhoneSystemUi` keeps the bar's window, so the app's inset, the
+ * shade's swipe and the bar's node in `hierarchy` are as before; it paints only the app's status
+ * bar colour there.
+ *
+ * A spike: a plain `screenshot` of the default display (to a `path`, or inline) is composited;
+ * others (`vision`, other displays, `jpeg`, the streaming frames) pass through without the bar.
+ */
+internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
+  private var renderer: StatusBarRenderer? = null
+
+  /** [command], a `screenshot`, answered with the bar on it; null to pass it to the app as is. */
+  @Synchronized
+  fun screenshot(supervisor: SimulatorSupervisor, command: JsonObject): JsonObject? {
+    if (command.keys.any { it !in PLAIN }) return null
+    // No `statusBar` (a watch, a TV): nothing to draw.
+    val status =
+      supervisor.ask(buildJsonObject { put("cmd", "statusBar") }, TIMEOUT_MS).getOrNull()
+        ?: return null
+    val bar = status["statusBar"]?.jsonObject
+    val shot = supervisor.ask(command, TIMEOUT_MS).getOrThrow()
+    // The bar is covered while the shade or the lock screen is up: they draw their own row.
+    val covered = status.flag("shade") || (status["lockScreen"] as? JsonObject).flag("showing")
+    if (bar == null || !bar.flag("visible") || covered) return shot
+    val path = (shot["path"] as? JsonPrimitive)?.content
+    val encoded =
+      if (path != null) File(path).readBytes()
+      else Base64.getDecoder().decode((shot["png"] as JsonPrimitive).content)
+    val composited = composite(encoded, bar)
+    return if (path != null) {
+      File(path).writeBytes(composited)
+      shot
+    } else {
+      JsonObject(shot + ("png" to JsonPrimitive(Base64.getEncoder().encodeToString(composited))))
+    }
+  }
+
+  private fun composite(png: ByteArray, bar: JsonObject): ByteArray {
+    Image.makeFromEncoded(png).use { frame ->
+      val heightPx = (bar["heightPx"] as? JsonPrimitive)?.intOrNull ?: return png
+      val density = heightPx / StatusBarDocument.HEIGHT_DP.toFloat()
+      val renderer =
+        renderer?.takeIf { it.width == frame.width && it.density == density }
+          ?: StatusBarRenderer(frame.width, density).also {
+            renderer?.close()
+            renderer = it
+          }
+      val values =
+        StatusBarValues.of(
+          world.deviceState.part(DeviceStateService.BATTERY),
+          world.deviceState.part(DeviceStateService.NETWORK),
+          world.deviceState.part(DeviceStateService.CLOCK),
+          notifications = world.notifications.notifications().count { it.shown },
+          dark = bar.flag("darkIcons"),
+        )
+      val drawnBar = renderer.render(values)
+      val surface = Surface.makeRasterN32Premul(frame.width, frame.height)
+      surface.use {
+        it.canvas.drawImage(frame, 0f, 0f)
+        drawnBar.use { drawn -> it.canvas.drawImage(drawn, 0f, 0f) }
+        return it.makeImageSnapshot().use { image ->
+          image.encodeToData(EncodedImageFormat.PNG)!!.bytes
+        }
+      }
+    }
+  }
+
+  override fun close() {
+    renderer?.close()
+  }
+
+  private companion object {
+    /** The keys of a screenshot this composites: any other asks for what it does not draw. */
+    val PLAIN = setOf("cmd", "id", "path")
+    const val TIMEOUT_MS = 60_000L
+
+    fun JsonObject?.flag(name: String): Boolean =
+      (this?.get(name) as? JsonPrimitive)?.booleanOrNull ?: false
+  }
+}

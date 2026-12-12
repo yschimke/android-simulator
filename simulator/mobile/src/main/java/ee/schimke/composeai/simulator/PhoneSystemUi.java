@@ -183,6 +183,15 @@ final class PhoneSystemUi {
     return new PhoneSystemUi(app, navigator, protocol, stream, keys, typer);
   }
 
+  /**
+   * The system property that has the host draw the bar (`--host-status-bar`): the window stays, for
+   * the app's inset, the shade's swipe and the bar's accessibility node, but paints only the app's
+   * status bar colour; the host composites the bar's icons over it, from the device's world.
+   */
+  static final String HOST_BAR_PROPERTY = "composeai.simulator.hostStatusBar";
+
+  private final boolean hostBar = Boolean.getBoolean(HOST_BAR_PROPERTY);
+
   /** Adds the status bar window: before the first cycle, so the app is laid out below it. */
   void start() {
     height = statusBarHeight();
@@ -432,6 +441,7 @@ final class PhoneSystemUi {
     Protocol.Json status =
         new Protocol.Json()
             .put("visible", bar != null && bar.getVisibility() == View.VISIBLE)
+            .put("drawnBy", hostBar ? "host" : "app")
             .put("heightPx", height)
             .put("time", bar == null ? null : bar.time)
             .put("notifications", icons)
@@ -702,6 +712,7 @@ final class PhoneSystemUi {
         return;
       }
       if (Color.alpha(background) != 0) canvas.drawColor(background);
+      if (hostBar && this == bar) return;
       int fg = darkIcons ? 0xFF1F1F1F : Color.WHITE;
       float h = getHeight();
       float pad = dp(16);

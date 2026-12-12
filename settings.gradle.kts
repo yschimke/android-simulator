@@ -205,6 +205,10 @@ include(":simulator-controls-rc")
 
 project(":simulator-controls-rc").projectDir = file("simulator/controls-rc")
 
+include(":simulator-sysui-rc")
+
+project(":simulator-sysui-rc").projectDir = file("simulator/sysui-rc")
+
 include(":simulator-scenario")
 
 project(":simulator-scenario").projectDir = file("simulator/scenario")

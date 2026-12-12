@@ -107,6 +107,7 @@ dependencies {
   // The Compose Multiplatform desktop shell (device window, controls, logcat, desk clock, glasses,
   // remote viewer) and Skia for Linux and macOS (Windows desktop support is deferred).
   implementation(project(":simulator-controls-player"))
+  implementation(project(":simulator-sysui-rc"))
   implementation(libs.jetbrains.compose.desktop)
   implementation(libs.jetbrains.compose.material3)
   runtimeOnly(libs.skiko.runtime.linux.x64)
