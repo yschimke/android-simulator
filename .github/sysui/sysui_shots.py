@@ -27,6 +27,8 @@ from simulator_smoke import Simulator  # noqa: E402
 
 PKG = "ee.schimke.composeai.samples.sysui"
 SETTLE_S = 1.5
+# A heads-up card shows for five seconds of the simulator's uptime (PhoneSystemUi.HEADS_UP_MS).
+HEADS_UP_TIMEOUT_S = 15
 
 
 def faketime_env(at: str) -> dict[str, str]:
@@ -83,17 +85,30 @@ def main() -> int:
         shots.append({"id": state_id, "title": title})
         print(f"shot {state_id}", flush=True)
 
+    def heads_up_gone() -> None:
+        """Waits for the heads-up card to time out. Whether it is still up when a shot is taken
+        would otherwise depend on how long the steps before it took on that machine."""
+        deadline = time.monotonic() + HEADS_UP_TIMEOUT_S
+        while sim.command("statusBar").get("headsUp") is not None:
+            if time.monotonic() > deadline:
+                raise SystemExit(f"the heads-up card was still up after {HEADS_UP_TIMEOUT_S}s")
+            time.sleep(0.25)
+
     try:
         sim.wait_for(lambda o: o.get("event") == "ready", 300, "ready")
         # As a person allowing the app's notifications: then it posts them, opened again.
         sim.command("permissions", package=PKG, grant=["android.permission.POST_NOTIFICATIONS"])
         sim.command("startActivity", intent={"component": f"{PKG}/.MainActivity"})
+        # Its notifications in the bar, once the heads-up card of the first has gone.
+        heads_up_gone()
         shot("sysui-app", "System UI: an app, its notifications in the status bar")
 
         # The app shares its list: the share sheet over it, then the app's own target picked.
         sim.command("startActivity", intent={
             "component": f"{PKG}/.MainActivity",
             "extras": {"share": {"type": "boolean", "value": True}}})
+        # The share sheet alone: the heads-up card of the notifications just posted has gone.
+        heads_up_gone()
         shot("sysui-share-sheet", "System UI: the share sheet")
         sim.command("share", answer="Add to Tasks")
         shot("sysui-share-picked", "System UI: the app's own share target, picked")
