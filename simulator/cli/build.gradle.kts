@@ -400,11 +400,17 @@ val includeSystemApps =
   providers.gradleProperty("android-simulator.systemApps").map { it.toBoolean() }.getOrElse(false)
 
 // The stand-ins an APK's own x86_64 libraries load against on a Linux x86_64 host
-// (host-natives/bionic/build.sh, docs/design/SIMULATOR_BIONIC.md), as `lib-bionic/`, with
-// `-Pandroid-simulator.bionic=true`, as the release and CI builds pass it: it needs clang, and they
-// are Linux x86_64 binaries, built against the build host's glibc.
+// (host-natives/bionic/build.sh, docs/design/SIMULATOR_BIONIC.md), as `lib-bionic/`: it needs
+// clang, and they are Linux x86_64 binaries, built against the build host's glibc. On by default
+// where they can be built and run (Linux x86_64 with clang on the PATH), so a local build runs
+// React Native and Flutter apps as the release does; `-Pandroid-simulator.bionic=true|false` says
+// so either way, as the release and CI builds pass it.
+val bionicHost =
+  System.getProperty("os.name") == "Linux" &&
+    System.getProperty("os.arch") in setOf("amd64", "x86_64") &&
+    (System.getenv("PATH") ?: "").split(File.pathSeparator).any { File(it, "clang").canExecute() }
 val includeBionic =
-  providers.gradleProperty("android-simulator.bionic").map { it.toBoolean() }.getOrElse(false)
+  providers.gradleProperty("android-simulator.bionic").map { it.toBoolean() }.getOrElse(bionicHost)
 
 val stageBionic =
   tasks.register<Exec>("stageBionic") {

@@ -149,9 +149,10 @@ no host build matches the release, and Element X starts to its onboarding screen
 
 The route does nothing on another host, for an APK without x86_64 libraries, or with `-Djava.library.path` given.
 
-The distribution builds the stand-ins with `-Pandroid-simulator.bionic=true`
-(`:simulator-cli:stageBionic`, which runs `build.sh` and needs clang). The release and CI builds
-pass it. They are built against the build host's glibc, so a host with an older glibc may not
+The distribution builds the stand-ins (`:simulator-cli:stageBionic`, which runs `build.sh` and
+needs clang), with the Flutter shim, on a Linux x86_64 host with clang on the PATH, and with
+`-Pandroid-simulator.bionic=true` on any host; `=false` leaves them out. The release and CI builds
+pass `true`. They are built against the build host's glibc, so a host with an older glibc may not
 load them.
 
 ## Beyond React Native
