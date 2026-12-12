@@ -112,6 +112,11 @@ public class AppSettingsTest {
     assertEquals(
         android.content.pm.PackageManager.PERMISSION_DENIED,
         app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS));
+    assertFalse(notifications.areNotificationsEnabled());
+
+    // So granting it again turns notifications back on.
+    shadowApp.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    assertTrue(notifications.areNotificationsEnabled());
   }
 
   @Test

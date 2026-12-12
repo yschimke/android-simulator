@@ -191,13 +191,15 @@ public final class AppSettings {
    */
   public boolean set(Setting setting, boolean on) {
     if (read(setting) == on) return false;
-    apply(app, setting, on);
-    // From Android 13 the app's notifications switch is its POST_NOTIFICATIONS grant.
-    if (setting == Setting.NOTIFICATIONS
-        && Build.VERSION.SDK_INT >= 33
-        && Permissions.targetSdk(app) >= 33) {
-      grants.accept(android.Manifest.permission.POST_NOTIFICATIONS, on);
-    }
+    // From Android 13 the app's notifications switch is its POST_NOTIFICATIONS grant: turning it
+    // off only denies the grant, so granting it again (a permissions command or the app's own
+    // request) turns notifications back on, as on a device.
+    boolean grant =
+        setting == Setting.NOTIFICATIONS
+            && Build.VERSION.SDK_INT >= 33
+            && Permissions.targetSdk(app) >= 33;
+    if (on || !grant) apply(app, setting, on);
+    if (grant) grants.accept(android.Manifest.permission.POST_NOTIFICATIONS, on);
     setOp(app, setting, on);
     // The app's other processes hold the new value before any of them hears the change.
     share();
