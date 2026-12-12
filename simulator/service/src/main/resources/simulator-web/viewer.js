@@ -2734,7 +2734,7 @@
       }
       const td = el('td', 'v'); const input = el('input'); input.type = 'text'; input.value = prefText(type, e.value); input.setAttribute('aria-label', key);
       // A long past 2^53 lost its last digits when this page parsed it: shown, never saved back.
-      if (typeof e.value === 'number' && Number.isInteger(e.value) && !Number.isSafeInteger(e.value)) {
+      if ((type === 'long' || type === 'int') && typeof e.value === 'number' && !Number.isSafeInteger(e.value)) {
         input.readOnly = true; input.title = 'Too large to edit here without changing it';
       }
       input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !input.readOnly) save(key, type, input); if (ev.key === 'Escape') input.value = prefText(type, e.value); });
