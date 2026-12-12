@@ -54,7 +54,19 @@ class DisplayListImages(private val prefix: String, private val orphans: Int = 6
         )
     }
     pendingDrops = frame["dropped"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
+    frame["fonts"]?.jsonObject?.forEach { (digest, value) ->
+      fonts.getOrPut(digest) { Base64.getDecoder().decode(value.jsonPrimitive.content) }
+    }
   }
+
+  /**
+   * The app's own fonts its frames sent (`fonts`), by the digest their text names them with. Kept
+   * through a [restart]: a digest names the same file for good.
+   */
+  private val fonts = HashMap<String, ByteArray>()
+
+  /** The font file a frame's text names [digest], or null when no frame sent it. */
+  @Synchronized fun font(digest: String): ByteArray? = fonts[digest]
 
   /**
    * Forgets every id, before a frame that starts its display's images anew (`reset`): their images
@@ -110,7 +122,11 @@ class DisplayListImages(private val prefix: String, private val orphans: Int = 6
             Base64.getDecoder().decode(image.getValue("png").jsonPrimitive.content),
           )
         }
-      return DisplayListRc { images[it] }.document(frame)
+      val fonts =
+        frame["fonts"]?.jsonObject.orEmpty().mapValues { (_, value) ->
+          Base64.getDecoder().decode(value.jsonPrimitive.content)
+        }
+      return DisplayListRc({ images[it] }, { fonts[it] }).document(frame)
     }
 
     fun sha256(bytes: ByteArray): String =
