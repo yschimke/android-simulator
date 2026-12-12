@@ -1,12 +1,16 @@
 name: Unity Sample
 
-# Builds samples/unity, a minimal Unity player, as an APK with x86_64 libraries, and runs it in the
-# simulator on the bionic route (docs/design/SIMULATOR_UNITY.md). Run it by hand only (Actions →
-# Unity Sample → Run workflow): a Unity build takes a licence and most of an hour, so it is not on
-# pull requests or a schedule.
+# Runs samples/unity, a minimal Unity player with x86_64 libraries, in the simulator on the bionic
+# route (docs/design/SIMULATOR_UNITY.md). Run it by hand only (Actions → Unity Sample → Run
+# workflow); it is not on pull requests or a schedule.
 #
-# The build needs a Unity licence, in repository secrets (game-ci's activation,
-# https://game.ci/docs/github/activation):
+# By default (`source: release`) it takes the sample APK already built from samples/unity and
+# attached to a GitHub release (SAMPLE_APK_URL below, checked against SAMPLE_APK_SHA256), so it
+# needs no Unity licence. After samples/unity or its Unity version changes, build it again locally
+# (docs/design/SIMULATOR_UNITY.md), attach it to a new release and update both values.
+#
+# `source: build` builds it here instead, which takes most of an hour and a Unity licence in
+# repository secrets (game-ci's activation, https://game.ci/docs/github/activation):
 #   - UNITY_LICENSE: the contents of a Personal licence's `.ulf` file, with UNITY_EMAIL and
 #     UNITY_PASSWORD; or
 #   - UNITY_SERIAL: a Plus or Pro serial, with UNITY_EMAIL and UNITY_PASSWORD.
@@ -23,12 +27,17 @@ name: Unity Sample
 on:
   workflow_dispatch:
     inputs:
+      source:
+        description: Our sample's APK from its GitHub release, or built here (needs a Unity licence)
+        type: choice
+        options: [release, build]
+        default: release
       unity-version:
-        description: The Unity editor (a unityci/editor image with Android, image version 3)
+        description: With source build, the Unity editor (a unityci/editor image with Android, image version 3)
         type: string
         default: 6000.0.58f2
       entry:
-        description: The player's Java entry point
+        description: With source build, the player's Java entry point
         type: choice
         options: [GameActivity, Activity]
         default: GameActivity
@@ -48,6 +57,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # samples/unity built locally with SimulatorBuild.Build (GameActivity) by Unity 6000.0.85f2, at
+  # 3cd6eaa3; arm64-v8a and x86_64.
+  SAMPLE_APK_URL: https://github.com/yschimke/android-simulator/releases/download/unity-sample-6000.0.85f2/unity-sample.apk
+  SAMPLE_APK_SHA256: eb10e309a72ed3500fc724509f3be060832eba1d0a677fa6b2f6a59e025bcb0f
+
 concurrency:
   group: unity-sample-${{ github.ref }}
   cancel-in-progress: true
@@ -61,6 +76,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Download the sample's released APK
+        if: (inputs.source == 'release' && inputs.apk-urls == '' && inputs.apkpure-packages == '')
+        run: |
+          set -euo pipefail
+          mkdir -p build/unity/downloaded
+          curl -fsSL --proto '=https' --retry 3 -o build/unity/downloaded/sample.apk "$SAMPLE_APK_URL"
+          echo "$SAMPLE_APK_SHA256  build/unity/downloaded/sample.apk" | sha256sum -c -
+          echo "$SAMPLE_APK_URL" > build/unity/downloaded/sample.url
 
       - name: Download the APKs
         if: inputs.apk-urls != ''
@@ -98,7 +122,7 @@ jobs:
           ls -l build/unity/downloaded
 
       - name: Check for a Unity licence
-        if: (inputs.apk-urls == '' && inputs.apkpure-packages == '')
+        if: (inputs.source == 'build' && inputs.apk-urls == '' && inputs.apkpure-packages == '')
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
@@ -113,21 +137,21 @@ jobs:
       # The editor image with Android's SDK and NDK is large; the runner's own Android SDK, .NET and
       # Haskell are not needed in this job.
       - name: Free disk space
-        if: (inputs.apk-urls == '' && inputs.apkpure-packages == '')
+        if: (inputs.source == 'build' && inputs.apk-urls == '' && inputs.apkpure-packages == '')
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
             /opt/hostedtoolcache/CodeQL
           df -h /
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: (inputs.apk-urls == '' && inputs.apkpure-packages == '')
+        if: (inputs.source == 'build' && inputs.apk-urls == '' && inputs.apkpure-packages == '')
         with:
           path: samples/unity/Library
           key: unity-sample-library-${{ inputs.unity-version }}-${{ hashFiles('samples/unity/Assets/**', 'samples/unity/Packages/**') }}
           restore-keys: unity-sample-library-${{ inputs.unity-version }}-
 
       - uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4.8.2
-        if: (inputs.apk-urls == '' && inputs.apkpure-packages == '')
+        if: (inputs.source == 'build' && inputs.apk-urls == '' && inputs.apkpure-packages == '')
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
