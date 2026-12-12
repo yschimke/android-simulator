@@ -1,8 +1,8 @@
 name: Release
 
-# release-please cuts a DRAFT release; the distribution lanes attach the tarball and the desktop
-# installers; only then is the release published, and the Arch package built from it. A failed
-# build never leaves a tag whose distribution asset does not exist.
+# release-please cuts a DRAFT release; the distribution lanes attach the tarball, the desktop
+# installers and the sim guest image; only then is the release published, and the Arch package
+# built from it. A failed build never leaves a tag whose distribution asset does not exist.
 
 on:
   push:
@@ -180,6 +180,89 @@ jobs:
           (cd "$(dirname "$archive")" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
           gh release upload "${TAG}" --clobber "$archive" "$archive.sha256"
 
+  publish-sim-guest:
+    # The sim guest's base image (simulator/service/guest/build-image.sh) from this release's
+    # simulator-service and android-simulator archives: Debian, the JDK, the simulator, android-all,
+    # the host natives. yschimke/preview-coo-ee's deploy/sim pins it beside simulator-service and adds
+    # only its own settings, so sim.coo.ee builds nothing heavy at deploy time. Attached as
+    # sim-guest-<version>.qcow2 in parts of at most 1900 MiB (a release asset may not reach 2 GiB),
+    # .part00, .part01, ..., with sim-guest-<version>.qcow2.sha256 for the whole image.
+    needs: [release-please, publish-distributions]
+    if: ${{ needs.release-please.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release-please.outputs.publish_tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.publish_tag }}
+          persist-credentials: false
+
+      - name: Derive version from tag
+        run: echo "SIMULATOR_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      # simulator-service names the android-all jars, and android-simulator provisions the host
+      # natives: both run on the build host.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # virt-customize boots a small appliance with the runner's kernel, which Ubuntu keeps
+      # unreadable to anyone but root, and uses KVM when it can.
+      - name: Install libguestfs
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libguestfs-tools qemu-utils
+          sudo chmod 0644 /boot/vmlinuz-*
+          [ -e /dev/kvm ] && sudo chmod 0666 /dev/kvm || echo "::notice::no KVM; the build runs emulated"
+
+      - name: Fetch this release's archives
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/in"
+          for name in "simulator-service-${SIMULATOR_VERSION}.tar.gz" "android-simulator-${SIMULATOR_VERSION}.tar.gz"; do
+            gh release download "${TAG}" --dir "$RUNNER_TEMP/in" --pattern "$name" --pattern "$name.sha256"
+            (cd "$RUNNER_TEMP/in" && sha256sum -c "$name.sha256")
+          done
+
+      # A tag from before simulator/service/guest (release recovery) has no image to build.
+      - name: Build the image
+        id: build
+        run: |
+          set -euo pipefail
+          if [ ! -f simulator/service/guest/build-image.sh ]; then
+            echo "::notice::${TAG} has no simulator/service/guest; no sim guest image"
+            echo "built=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/out"
+          sudo --preserve-env=JAVA_HOME env "PATH=$JAVA_HOME/bin:$PATH" LIBGUESTFS_BACKEND=direct \
+            simulator/service/guest/build-image.sh "${SIMULATOR_VERSION}" \
+            "$RUNNER_TEMP/in/simulator-service-${SIMULATOR_VERSION}.tar.gz" \
+            "$RUNNER_TEMP/in/android-simulator-${SIMULATOR_VERSION}.tar.gz" \
+            "$RUNNER_TEMP/out/sim-guest-${SIMULATOR_VERSION}.qcow2"
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the image
+        if: steps.build.outputs.built == 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          image="sim-guest-${SIMULATOR_VERSION}.qcow2"
+          sudo chown "$(id -u):$(id -g)" "$image"
+          sha256sum "$image" > "$image.sha256"
+          split --bytes=1900M --numeric-suffixes=0 --suffix-length=2 "$image" "$image.part"
+          rm "$image"
+          ls -l
+          gh release upload "${TAG}" --clobber "$image".part* "$image.sha256"
+
   publish-maven:
     # `ee.schimke.composeai:simulator-launch` (AppSimulatorLauncher and what it shares with the CLI)
     # and `ee.schimke.composeai:simulator-plugin-api` (the public SimulatorPlugin SPI for apps).
@@ -252,10 +335,11 @@ jobs:
       upload: true
 
   finish-release:
-    needs: [release-please, publish-distributions, publish-maven, publish-installers]
+    needs: [release-please, publish-distributions, publish-sim-guest, publish-maven, publish-installers]
     if: >-
       ${{ !cancelled()
       && needs.publish-distributions.result == 'success'
+      && needs.publish-sim-guest.result == 'success'
       && needs.publish-maven.result == 'success'
       && needs.publish-installers.result == 'success' }}
     runs-on: ubuntu-latest
@@ -269,10 +353,10 @@ jobs:
         run: gh release edit "${{ needs.release-please.outputs.publish_tag }}" --draft=false --latest
 
       # Tells yschimke/preview-coo-ee's track-simulator-service.yml that this release's
-      # simulator-service is out, so its pin pull request opens now rather than on its next hourly
-      # run. Needs PREVIEW_COO_EE_DISPATCH_TOKEN (a fine-grained token on that repository alone, with
-      # Contents: read and write, which repository dispatches require); without it, the schedule
-      # still finds the release.
+      # simulator-service is out, so its pin pull request opens now rather than on its next
+      # scheduled run. Needs PREVIEW_COO_EE_DISPATCH_TOKEN (a fine-grained token on that repository
+      # alone, with Contents: read and write, which repository dispatches require); without it, the
+      # schedule still finds the release.
       - name: Tell preview-coo-ee the simulator service is released
         env:
           DISPATCH_TOKEN: ${{ secrets.PREVIEW_COO_EE_DISPATCH_TOKEN }}
@@ -280,7 +364,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$DISPATCH_TOKEN" ]; then
-            echo "::notice::PREVIEW_COO_EE_DISPATCH_TOKEN is not set; preview-coo-ee's hourly run will pin ${TAG}"
+            echo "::notice::PREVIEW_COO_EE_DISPATCH_TOKEN is not set; preview-coo-ee's scheduled run will pin ${TAG}"
             exit 0
           fi
           GH_TOKEN="$DISPATCH_TOKEN" gh api repos/yschimke/preview-coo-ee/dispatches \
