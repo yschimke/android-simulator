@@ -198,9 +198,8 @@ constructor(
       buildJsonObject {
         put("type", "hello")
         put("from", address)
-        put("pkg", address)
-        put("pid", ProcessHandle.current().pid())
-        put("protocol", PROTOCOL)
+        put("package", address)
+        put("pid", PID)
       },
     )
     Thread({ read(DataInputStream(BufferedInputStream(input))) }, "world-bus").apply {
@@ -247,7 +246,8 @@ constructor(
       buildJsonObject {
         put("type", "request")
         put("from", address)
-        put("pkg", address)
+        put("pid", PID)
+        put("package", address)
         put("to", to)
         put("id", id)
         put("op", op)
@@ -331,7 +331,7 @@ constructor(
         val from = field("from") ?: return
         val id = (frame["id"] as? JsonPrimitive)?.longOrNull ?: return
         val op = field("op") ?: return
-        val pkg = field("pkg")
+        val pkg = field("package")
         val body = frame["body"]?.jsonObject ?: JsonObject(emptyMap())
         // Off the reader, as a device's binder threads run calls: a service may call back into the
         // app that called it, and that answer comes in on this reader.
@@ -464,6 +464,9 @@ constructor(
 
     /** The bus op a node answers to say it is running. */
     public const val PING: String = "ping"
+
+    /** This JVM's process id: the world's `Binder.getCallingPid` in the apps it calls. */
+    private val PID: Long = ProcessHandle.current().pid()
 
     public const val FIRST_CALL_TRANSACTION: Int = 1
     public const val FLAG_ONEWAY: Int = 1

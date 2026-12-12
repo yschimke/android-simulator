@@ -1,0 +1,2826 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-device-bus.schema.json",
+  "title": "sim-device-bus/1",
+  "description": "The device bus between a device's app processes and its world (DeviceBus, World), over sim-transport/1: one node per process, addressed `<package>` (its default process), `<package>:<process>`, or `android` (the world). A request asks one node for an `op` and its reply answers it; a broadcast tells every other node of an `event`; the hub's `bye` says a node left. $defs/ops/<op> gives each op's direction (x-from → x-to), the thread it runs on (x-thread: main, or binder for one that may block on another call), its ordering (x-order), the caller's timeout (x-timeout-ms), its request body and its reply body (false: it never answers), with the errors it fails with (x-errors, by sim-transport/1 error code); $defs/events/<event> each broadcast's body. The world's own ops (notifications, PendingIntent records, device state, bridging) are sim-sysui/1's. Bodies are JSON; a value marked jser is base64 of Robolectric's Parcel.marshall, readable only by a Robolectric JVM, until android-values/1 replaces it. A request makes its sender visible to the receiver (PackageVisibility), as an interaction does on a device. Unknown keys in a frame are refused; a later minor version adds them here first.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/frames/hello"
+    },
+    {
+      "$ref": "#/$defs/frames/request"
+    },
+    {
+      "$ref": "#/$defs/frames/reply"
+    },
+    {
+      "$ref": "#/$defs/frames/broadcast"
+    },
+    {
+      "$ref": "#/$defs/frames/bye"
+    }
+  ],
+  "$defs": {
+    "address": {
+      "type": "string",
+      "description": "A node: `<package>`, `<package>:<process>`, or `android`.",
+      "minLength": 1
+    },
+    "package": {
+      "type": "string",
+      "description": "The node's app.",
+      "minLength": 1
+    },
+    "early": {
+      "description": "Sent before the node serves (it joined from its Application.onCreate): the others do not take it for running, and ping it first.",
+      "const": true
+    },
+    "life": {
+      "type": "string",
+      "description": "The run of the JVM that exported it: random hex. A token of an earlier life is a dead object even when its address runs again.",
+      "minLength": 1
+    },
+    "binder": {
+      "type": "object",
+      "description": "A binder a node exported.",
+      "required": [
+        "owner",
+        "life",
+        "id"
+      ],
+      "properties": {
+        "owner": {
+          "$ref": "#/$defs/address"
+        },
+        "life": {
+          "$ref": "#/$defs/life"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "binderTokenString": {
+      "type": "string",
+      "description": "A binder token as a jser parcel carries one: U+0001 `composeai-binder` U+0001 owner U+0001 life U+0001 id.",
+      "pattern": "^\u0001composeai-binder\u0001[^\u0001]+\u0001[0-9a-f]+\u0001[0-9]+$"
+    },
+    "jser": {
+      "type": "string",
+      "description": "base64 of a Robolectric Parcel.marshall (x-encoding jser): binders in it are binderTokenStrings, PendingIntents their tokens.",
+      "contentEncoding": "base64"
+    },
+    "base64": {
+      "type": "string",
+      "contentEncoding": "base64"
+    },
+    "parcelItems": {
+      "type": "array",
+      "description": "A parcel as binder-wire/1 items.",
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "prefixItems": [
+          {
+            "enum": [
+              "i",
+              "l",
+              "f",
+              "d",
+              "s",
+              "b",
+              "o",
+              "z"
+            ]
+          }
+        ]
+      }
+    },
+    "cell": {
+      "type": "array",
+      "description": "A cursor cell: `[\"i\", long]`, `[\"f\", double]`, `[\"s\", string]`, `[\"b\", base64]`, `[\"n\"]` for null.",
+      "oneOf": [
+        {
+          "prefixItems": [
+            {
+              "const": "i"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        {
+          "prefixItems": [
+            {
+              "const": "f"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        {
+          "prefixItems": [
+            {
+              "const": "s"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        {
+          "prefixItems": [
+            {
+              "const": "b"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        {
+          "prefixItems": [
+            {
+              "const": "n"
+            }
+          ],
+          "minItems": 1,
+          "maxItems": 1
+        }
+      ]
+    },
+    "frames": {
+      "hello": {
+        "type": "object",
+        "description": "A node joins: its address, process and app. The hub names the app in the node's `bye`. A node that joined early (`early`) says hello again as it starts serving.",
+        "required": [
+          "type",
+          "from",
+          "pid",
+          "package"
+        ],
+        "properties": {
+          "type": {
+            "const": "hello"
+          },
+          "from": {
+            "$ref": "#/$defs/address"
+          },
+          "pid": {
+            "type": "integer",
+            "description": "Its process id: Binder.getCallingPid of its calls."
+          },
+          "package": {
+            "$ref": "#/$defs/package"
+          },
+          "early": {
+            "$ref": "#/$defs/early"
+          }
+        },
+        "additionalProperties": false
+      },
+      "request": {
+        "type": "object",
+        "description": "Asks the node `to` for `op`. Runs on its main looper, or a binder thread for ops marked x-thread binder. Its reply carries the same `id`.",
+        "required": [
+          "type",
+          "from",
+          "to",
+          "pid",
+          "package",
+          "id",
+          "op",
+          "body"
+        ],
+        "properties": {
+          "type": {
+            "const": "request"
+          },
+          "from": {
+            "$ref": "#/$defs/address"
+          },
+          "to": {
+            "$ref": "#/$defs/address"
+          },
+          "pid": {
+            "type": "integer"
+          },
+          "package": {
+            "$ref": "#/$defs/package"
+          },
+          "id": {
+            "type": "integer",
+            "description": "Chosen by the sender, unique among its open requests.",
+            "minimum": 1
+          },
+          "op": {
+            "type": "string",
+            "minLength": 1
+          },
+          "body": {
+            "type": "object"
+          },
+          "early": {
+            "$ref": "#/$defs/early"
+          }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "ping"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/ping/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "binderTransact"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/binderTransact/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "worldServices"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/worldServices/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "serviceStart"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/serviceStart/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "serviceStop"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/serviceStop/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "serviceBind"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/serviceBind/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "serviceUnbind"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/serviceUnbind/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "serviceTransact"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/serviceTransact/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "grantClaim"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/grantClaim/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "provider"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/provider/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "orderedTargets"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/orderedTargets/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "orderedDeliver"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/orderedDeliver/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "pendingSend"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/pendingSend/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "pendingCancel"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/pendingCancel/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "processExit"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/processExit/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "appFunction.execute"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/appFunction.execute/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "activityResult"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/activityResult/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "screenshot"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/screenshot/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "complicationActivate"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/complicationActivate/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "complicationUpdate"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/complicationUpdate/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "complicationReevaluate"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/complicationReevaluate/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "complicationTap"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/complicationTap/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "complicationDeactivate"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/complicationDeactivate/request"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "complicationData"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/ops/complicationData/request"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "description": "The answer to a request: its `body`, or the `error` it failed with (sim-transport/1's): what the handler threw, UNKNOWN_TRANSACTION for an op the node does not answer, DEAD_OBJECT when it left before answering. The requester matches it to its request by `id`; validate its body against the op's reply.",
+        "required": [
+          "type",
+          "from",
+          "to",
+          "id"
+        ],
+        "properties": {
+          "type": {
+            "const": "reply"
+          },
+          "from": {
+            "$ref": "#/$defs/address"
+          },
+          "to": {
+            "$ref": "#/$defs/address"
+          },
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "body": {
+            "type": "object"
+          },
+          "error": {
+            "$ref": "https://github.com/yschimke/android-simulator/docs/schema/sim-transport.schema.json#/$defs/error"
+          }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "body"
+            ]
+          },
+          {
+            "required": [
+              "error"
+            ]
+          }
+        ]
+      },
+      "broadcast": {
+        "type": "object",
+        "description": "Tells every other node of `event`; each runs its listener on its main looper. No answer.",
+        "required": [
+          "type",
+          "from",
+          "event",
+          "body"
+        ],
+        "properties": {
+          "type": {
+            "const": "broadcast"
+          },
+          "from": {
+            "$ref": "#/$defs/address"
+          },
+          "event": {
+            "type": "string",
+            "minLength": 1
+          },
+          "body": {
+            "type": "object"
+          },
+          "early": {
+            "$ref": "#/$defs/early"
+          }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "intent"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/intent/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "notifyChange"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/notifyChange/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "clipboard"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/clipboard/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "clipboardSync"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/clipboardSync/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "setting"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/setting/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "settingsSync"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/settingsSync/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "processPermissions"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/processPermissions/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "processAppSettings"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/processAppSettings/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "label"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/label/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "foreground"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/foreground/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "complicationRequestUpdate"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/complicationRequestUpdate/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "watchfacePalette"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/watchfacePalette/body"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event": {
+                  "const": "watchfacePaletteSync"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "$ref": "#/$defs/events/watchfacePaletteSync/body"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "bye": {
+        "type": "object",
+        "description": "Written by the hub when a node leaves: requests to it fail with DEAD_OBJECT, its binders and PendingIntents are dead objects, and linkToDeath recipients hear it.",
+        "required": [
+          "type",
+          "from"
+        ],
+        "properties": {
+          "type": {
+            "const": "bye"
+          },
+          "from": {
+            "$ref": "#/$defs/address"
+          },
+          "package": {
+            "$ref": "#/$defs/package"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "ops": {
+      "ping": {
+        "description": "Answered as soon as the node serves: an app that waits for another to run (`awaitRunning`, up to 180 s; one the CLI starts on demand, `--apps`) asks this first. An app that joined early answers once it serves.",
+        "x-from": "any",
+        "x-to": "any",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "maxProperties": 0
+        },
+        "reply": {
+          "type": "object",
+          "maxProperties": 0
+        }
+      },
+      "binderTransact": {
+        "description": "A call into a binder another node exported: the owner runs IBinder.transact as the caller (Binder.getCallingUid/Pid are the caller's). Oneway calls (flags & FLAG_ONEWAY) are not waited for, and run in order per binder, with serviceTransact's oneway calls on the same binder. The caller waits 10 s for any other; a failure there, or the owner's `bye`, is a DeadObjectException.",
+        "x-from": "any",
+        "x-to": "the binder's owner, a package, a process address or `android`",
+        "x-thread": "binder",
+        "x-order": "per binder, oneway calls only",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "binder",
+            "life",
+            "code"
+          ],
+          "properties": {
+            "binder": {
+              "type": "integer",
+              "description": "The exported binder's id.",
+              "minimum": 1
+            },
+            "life": {
+              "$ref": "#/$defs/life"
+            },
+            "code": {
+              "type": "integer",
+              "description": "The transaction code."
+            },
+            "flags": {
+              "type": "integer",
+              "description": "IBinder flags; 1 is FLAG_ONEWAY.",
+              "default": 0
+            },
+            "data": {
+              "$ref": "#/$defs/jser",
+              "description": "The data parcel, between apps."
+            },
+            "items": {
+              "$ref": "#/$defs/parcelItems",
+              "description": "The data parcel as binder-wire/1, to or from `android`."
+            }
+          },
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "data"
+              ]
+            },
+            {
+              "required": [
+                "items"
+              ]
+            }
+          ]
+        },
+        "reply": {
+          "type": "object",
+          "properties": {
+            "handled": {
+              "type": "boolean",
+              "description": "What transact returned; true when absent."
+            },
+            "reply": {
+              "$ref": "#/$defs/jser",
+              "description": "The reply parcel, to a `data` call."
+            },
+            "items": {
+              "$ref": "#/$defs/parcelItems",
+              "description": "The reply parcel, to an `items` call."
+            }
+          },
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "reply",
+              "items"
+            ]
+          }
+        },
+        "x-errors": {
+          "-32": "no such binder, or one of an earlier life"
+        }
+      },
+      "worldServices": {
+        "description": "The system services the world serves: each app installs them into its ServiceManager, so the framework's managers call the world through binderTransact.",
+        "x-from": "app",
+        "x-to": "android",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "maxProperties": 0
+        },
+        "reply": {
+          "type": "object",
+          "required": [
+            "protocol",
+            "services"
+          ],
+          "properties": {
+            "protocol": {
+              "const": "binder-wire/1"
+            },
+            "services": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "descriptor",
+                  "binder"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Its ServiceManager name."
+                  },
+                  "descriptor": {
+                    "type": "string",
+                    "description": "Its interface descriptor."
+                  },
+                  "binder": {
+                    "$ref": "#/$defs/binder"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "serviceStart": {
+        "description": "Context.startService / startForegroundService of a service another app, or another process of the caller's, owns: the owner starts it. The caller checks `exported` and `android:permission` first.",
+        "x-from": "app",
+        "x-to": "the service's process",
+        "x-thread": "main",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "intent",
+            "foreground"
+          ],
+          "properties": {
+            "intent": {
+              "$ref": "#/$defs/jser",
+              "description": "The Intent."
+            },
+            "foreground": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "required": [
+            "component"
+          ],
+          "properties": {
+            "component": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "The started service, flattened."
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "serviceStop": {
+        "description": "Context.stopService of another process's service.",
+        "x-from": "app",
+        "x-to": "the service's process",
+        "x-thread": "main",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "intent"
+          ],
+          "properties": {
+            "intent": {
+              "$ref": "#/$defs/jser",
+              "description": "The Intent."
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "required": [
+            "stopped"
+          ],
+          "properties": {
+            "stopped": {
+              "type": "boolean",
+              "description": "It was running, or stopService returned true."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "serviceBind": {
+        "description": "Context.bindService of another process's service: the owner binds it for the caller's binding `id`, and answers once its ServiceConnection hears, which may be late or never; the caller does not time out. The owner unbinds a caller's bindings when it leaves; when the owner leaves, the caller's connection is disconnected and a BIND_AUTO_CREATE binding binds again with a new id.",
+        "x-from": "app",
+        "x-to": "the service's process",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "required": [
+            "id",
+            "intent"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "description": "The caller's binding, unique among its own.",
+              "minimum": 1
+            },
+            "intent": {
+              "$ref": "#/$defs/jser",
+              "description": "The Intent."
+            },
+            "flags": {
+              "type": "integer",
+              "description": "bindService flags.",
+              "default": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "required": [
+            "component",
+            "nullBinding"
+          ],
+          "properties": {
+            "component": {
+              "type": "string",
+              "description": "The bound service, flattened."
+            },
+            "nullBinding": {
+              "type": "boolean",
+              "description": "onNullBinding: the service returned no binder."
+            },
+            "token": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/binderTokenString"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "x-errors": {
+          "-5": "no such service"
+        }
+      },
+      "serviceUnbind": {
+        "description": "Context.unbindService of a binding: idempotent.",
+        "x-from": "app",
+        "x-to": "the binding's owner",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "maxProperties": 0
+        }
+      },
+      "serviceTransact": {
+        "description": "A call into a bound service's binder through its binding: as binderTransact, ordered with that binder's other oneway calls.",
+        "x-from": "app",
+        "x-to": "the binding's owner",
+        "x-thread": "binder",
+        "x-order": "per binder, oneway calls only",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "id",
+            "code",
+            "data"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "description": "The binding.",
+              "minimum": 1
+            },
+            "code": {
+              "type": "integer"
+            },
+            "flags": {
+              "type": "integer",
+              "default": 0
+            },
+            "data": {
+              "$ref": "#/$defs/jser",
+              "description": "The data parcel."
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "properties": {
+            "handled": {
+              "type": "boolean"
+            },
+            "reply": {
+              "$ref": "#/$defs/jser",
+              "description": "The reply parcel."
+            }
+          },
+          "additionalProperties": false
+        },
+        "x-errors": {
+          "-5": "the service is not bound"
+        }
+      },
+      "grantClaim": {
+        "description": "A receiver of another app's implicit broadcast claims the URI grants it offered (FLAG_GRANT_*), as a device grants them on delivery: the sender grants each it offered, with the flags both name.",
+        "x-from": "app",
+        "x-to": "the broadcast's sender",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "required": [
+            "uris",
+            "flags"
+          ],
+          "properties": {
+            "uris": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "flags": {
+              "type": "integer",
+              "description": "The intent's flags."
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "maxProperties": 0
+        }
+      },
+      "provider": {
+        "description": "A ContentResolver call into another process's provider: the owner runs it as the caller (getCallingPackage too), checking exported, permissions (the caller says which it holds) and URI grants; another process of the same app skips the checks. The caller throws the error again: EX_SECURITY as SecurityException, EX_ILLEGAL_ARGUMENT as IllegalArgumentException, a java.io.FileNotFoundException from openFile as itself.",
+        "x-from": "app",
+        "x-to": "the provider's process",
+        "x-thread": "main",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "method",
+            "uri",
+            "holdsRead",
+            "holdsWrite"
+          ],
+          "properties": {
+            "method": {
+              "enum": [
+                "query",
+                "insert",
+                "update",
+                "delete",
+                "getType",
+                "call",
+                "openFile"
+              ]
+            },
+            "uri": {
+              "type": "string",
+              "minLength": 1
+            },
+            "holdsRead": {
+              "type": "boolean",
+              "description": "The caller holds the provider's read permission, or it has none."
+            },
+            "holdsWrite": {
+              "type": "boolean"
+            },
+            "projection": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "selection": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "selectionArgs": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "sortOrder": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "values": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "ContentValues."
+                }
+              ]
+            },
+            "callMethod": {
+              "type": "string"
+            },
+            "arg": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "extras": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "A Bundle."
+                }
+              ]
+            },
+            "write": {
+              "const": true
+            },
+            "mode": {
+              "enum": [
+                "w",
+                "wt",
+                "wa"
+              ]
+            },
+            "bytes": {
+              "$ref": "#/$defs/base64"
+            }
+          },
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "method": {
+                    "const": "call"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "callMethod"
+                ]
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "write"
+                ]
+              },
+              "then": {
+                "required": [
+                  "mode",
+                  "bytes"
+                ],
+                "properties": {
+                  "method": {
+                    "const": "openFile"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "reply": {
+          "type": "object",
+          "properties": {
+            "cursor": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "columns",
+                    "rows"
+                  ],
+                  "properties": {
+                    "columns": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/$defs/cell"
+                        }
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "uri": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "count": {
+              "type": "integer"
+            },
+            "type": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "extras": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "A Bundle."
+                }
+              ]
+            },
+            "bytes": {
+              "$ref": "#/$defs/base64"
+            },
+            "written": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false,
+          "maxProperties": 1
+        },
+        "x-errors": {
+          "-1": "the caller may not",
+          "-3": "no such provider or method",
+          "-2147483648": "java.io.FileNotFoundException, and anything else the provider threw"
+        }
+      },
+      "orderedTargets": {
+        "description": "Context.sendOrderedBroadcast asks each running process which of its receivers match, and their priorities; the sender then delivers to each in turn (orderedDeliver). A process that fails or does not answer in 10 s is skipped.",
+        "x-from": "app",
+        "x-to": "each running process",
+        "x-thread": "main",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "intent",
+            "named",
+            "permission"
+          ],
+          "properties": {
+            "intent": {
+              "$ref": "#/$defs/jser",
+              "description": "The Intent."
+            },
+            "named": {
+              "type": "boolean",
+              "description": "The broadcast names a package or component, so manifest receivers hear it."
+            },
+            "permission": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "The receivers' required permission."
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "required": [
+            "priorities"
+          ],
+          "properties": {
+            "priorities": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "description": "The matching receivers' priorities, highest first; clamped to [-999, 999] from API 36."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "orderedDeliver": {
+        "description": "One step of an ordered broadcast: the receiver at `index` of the process's matches hears it with the result so far, and answers the result it leaves, and whether it aborted. The sender blocks its main looper on each step for up to 10 s, and a failed step leaves the result as it was.",
+        "x-from": "app",
+        "x-to": "the receiving process",
+        "x-thread": "main",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "intent",
+            "named",
+            "index",
+            "code",
+            "data",
+            "extras"
+          ],
+          "properties": {
+            "intent": {
+              "$ref": "#/$defs/jser",
+              "description": "The Intent."
+            },
+            "named": {
+              "type": "boolean"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "code": {
+              "type": "integer",
+              "description": "The result code so far."
+            },
+            "data": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "extras": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "The result extras, a Bundle."
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "required": [
+            "code",
+            "data",
+            "extras",
+            "abort"
+          ],
+          "properties": {
+            "code": {
+              "type": "integer"
+            },
+            "data": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "extras": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "A Bundle."
+                }
+              ]
+            },
+            "abort": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "pendingSend": {
+        "description": "PendingIntent.send of one another process made: the owner sends its own PendingIntent, filled in, unless it was cancelled, or is FLAG_ONE_SHOT and was sent (checked and consumed atomically); then it answers `canceled`, and the sender throws CanceledException, as it does on a failure or after 10 s.",
+        "x-from": "any",
+        "x-to": "the PendingIntent's process",
+        "x-thread": "binder",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "id",
+            "life"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "life": {
+              "$ref": "#/$defs/life"
+            },
+            "code": {
+              "type": "integer",
+              "default": 0
+            },
+            "fillIn": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "The fill-in Intent."
+                }
+              ]
+            },
+            "permission": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "The receivers' required permission, for a broadcast."
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "properties": {
+            "canceled": {
+              "const": true
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "pendingCancel": {
+        "description": "PendingIntent.cancel by another process of the same app: idempotent. Only the app's own processes send it.",
+        "x-from": "app",
+        "x-to": "another process of the same app",
+        "x-thread": "binder",
+        "request": {
+          "type": "object",
+          "required": [
+            "id",
+            "life"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "life": {
+              "$ref": "#/$defs/life"
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "maxProperties": 0
+        }
+      },
+      "processExit": {
+        "description": "Process.killProcess of another of the app's processes: it halts at once and never answers; its `bye` follows.",
+        "x-from": "app",
+        "x-to": "another process of the same app",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "maxProperties": 0
+        },
+        "reply": false
+      },
+      "appFunction.execute": {
+        "description": "AppFunctionManager.executeAppFunction into another app's AppFunctionService, by a caller holding EXECUTE_APP_FUNCTIONS. The answer is the function's: its `result`, or the AppFunctionException it failed with (`error`, an AppFunctionException code, not the bus's). The caller does not time out.",
+        "x-from": "app",
+        "x-to": "the target package",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "required": [
+            "function"
+          ],
+          "properties": {
+            "function": {
+              "type": "string",
+              "description": "The function's id.",
+              "minLength": 1
+            },
+            "params": {
+              "type": "object",
+              "description": "The parameters: typed by the function's metadata when it has any, else as inferred."
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "result"
+              ],
+              "properties": {
+                "result": {
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "error"
+              ],
+              "properties": {
+                "error": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "AppFunctionException's error code."
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "activityResult": {
+        "description": "An activity another app started for a result finished: its result goes back to the app that asked, which comes forward if the finishing one was on screen.",
+        "x-from": "app",
+        "x-to": "the app that asked (the hand-over's `from`)",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "required": [
+            "id",
+            "onScreen"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "description": "The hand-over's `result`."
+            },
+            "resultCode": {
+              "type": "integer",
+              "default": 0
+            },
+            "data": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "The result Intent."
+                }
+              ]
+            },
+            "onScreen": {
+              "type": "boolean"
+            },
+            "window": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "description": "Where the app's window is on the screen.",
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "properties": {
+                    "x": {
+                      "type": "integer"
+                    },
+                    "y": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "maxProperties": 0
+        }
+      },
+      "screenshot": {
+        "description": "The other half of a split screen, as a PNG, for a capture of the whole screen.",
+        "x-from": "app",
+        "x-to": "the split partner",
+        "x-thread": "main",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "maxProperties": 0
+        },
+        "reply": {
+          "type": "object",
+          "required": [
+            "png"
+          ],
+          "properties": {
+            "png": {
+              "$ref": "#/$defs/base64"
+            }
+          },
+          "additionalProperties": false
+        },
+        "x-errors": {
+          "-5": "nothing on screen"
+        }
+      },
+      "complicationActivate": {
+        "description": "A watch face's slot uses another app's complication data source: the source app binds it and activates the complication for the host's `id`, in the host's time zone (changing its own, as a device's single zone). The host then asks complicationUpdate; data comes back as complicationData. A refusal leaves the slot empty.",
+        "x-from": "watch face app",
+        "x-to": "the source's process",
+        "x-thread": "main",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "id",
+            "component",
+            "instanceId",
+            "type",
+            "timeZone"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "description": "The host's complication.",
+              "minimum": 1
+            },
+            "component": {
+              "type": "string",
+              "description": "The source service, flattened."
+            },
+            "instanceId": {
+              "type": "integer",
+              "description": "The slot."
+            },
+            "type": {
+              "type": "integer",
+              "description": "The wire complication type."
+            },
+            "timeMillis": {
+              "type": "integer",
+              "description": "The host's clock."
+            },
+            "timeZone": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "maxProperties": 0
+        },
+        "x-errors": {
+          "-5": "the source app cannot bind it yet, or it returned no binder"
+        }
+      },
+      "complicationUpdate": {
+        "description": "The source's onComplicationUpdate, at the host's clock: its data comes back as complicationData.",
+        "x-from": "watch face app",
+        "x-to": "the source's process",
+        "x-thread": "main",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "id",
+            "timeMillis",
+            "timeZone"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "timeMillis": {
+              "type": "integer"
+            },
+            "timeZone": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "maxProperties": 0
+        },
+        "x-errors": {
+          "-5": "not active"
+        }
+      },
+      "complicationReevaluate": {
+        "description": "What the active data shows at the host's clock (a timeline entry, a dynamic value): its summary, or nothing when there is no data yet.",
+        "x-from": "watch face app",
+        "x-to": "the source's process",
+        "x-thread": "main",
+        "x-timeout-ms": 10000,
+        "request": {
+          "type": "object",
+          "required": [
+            "id",
+            "timeMillis",
+            "timeZone"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "timeMillis": {
+              "type": "integer"
+            },
+            "timeZone": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "properties": {
+            "summary": {
+              "type": "object",
+              "description": "What the source's data shows, for a host whose class loader has no wire complication classes.",
+              "required": [
+                "slot"
+              ],
+              "properties": {
+                "slot": {
+                  "type": "integer"
+                },
+                "type": {
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "number"
+                },
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "hasMonochromaticImage": {
+                  "type": "boolean"
+                },
+                "hasSmallImage": {
+                  "type": "boolean"
+                },
+                "hasTapAction": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "complicationTap": {
+        "description": "A tap on the complication: the source app sends the tap action of the entry active at `timeMillis`.",
+        "x-from": "watch face app",
+        "x-to": "the source's process",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "required": [
+            "id",
+            "timeMillis"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "timeMillis": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "required": [
+            "tapped"
+          ],
+          "properties": {
+            "tapped": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "complicationDeactivate": {
+        "description": "The slot no longer shows it: the source is deactivated and unbound. Idempotent.",
+        "x-from": "watch face app",
+        "x-to": "the source's process",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "maxProperties": 0
+        }
+      },
+      "complicationData": {
+        "description": "The source's data for the host's complication `id`: the wire ComplicationData, and its summary for a host that cannot read it.",
+        "x-from": "the source's process",
+        "x-to": "watch face app",
+        "x-thread": "main",
+        "request": {
+          "type": "object",
+          "required": [
+            "id",
+            "data",
+            "summary"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "data": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "android.support.wearable.complications.ComplicationData."
+                }
+              ]
+            },
+            "summary": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "description": "What the source's data shows, for a host whose class loader has no wire complication classes.",
+                  "required": [
+                    "slot"
+                  ],
+                  "properties": {
+                    "slot": {
+                      "type": "integer"
+                    },
+                    "type": {
+                      "type": "integer"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "number"
+                    },
+                    "min": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    },
+                    "hasMonochromaticImage": {
+                      "type": "boolean"
+                    },
+                    "hasSmallImage": {
+                      "type": "boolean"
+                    },
+                    "hasTapAction": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "type": "object",
+          "maxProperties": 0
+        }
+      }
+    },
+    "events": {
+      "intent": {
+        "description": "Context.sendBroadcast and its kin: every app hears it and delivers it to its matching receivers that hold `permission`, a named one only in the app `to` names, and passes it on to its other processes (`origin` marks one passed on). A sticky one is kept for later registrations. A receiver of another app's implicit broadcast claims its URI grants (grantClaim).",
+        "body": {
+          "type": "object",
+          "required": [
+            "intent"
+          ],
+          "properties": {
+            "to": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/address"
+                }
+              ]
+            },
+            "intent": {
+              "$ref": "#/$defs/jser",
+              "description": "The Intent."
+            },
+            "permission": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "origin": {
+              "$ref": "#/$defs/address"
+            },
+            "sticky": {
+              "const": true
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "notifyChange": {
+        "description": "ContentResolver.notifyChange of URIs of the sender's providers: every app notifies its observers.",
+        "body": {
+          "type": "object",
+          "required": [
+            "uris",
+            "flags"
+          ],
+          "properties": {
+            "uris": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "flags": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "clipboard": {
+        "description": "The primary clip changed (`clip` null when cleared): every app takes it unless it has a later one; the device has one clipboard.",
+        "body": {
+          "type": "object",
+          "required": [
+            "clip",
+            "time"
+          ],
+          "properties": {
+            "clip": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "The ClipData."
+                }
+              ]
+            },
+            "time": {
+              "type": "integer",
+              "description": "On the device's shared clock."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "clipboardSync": {
+        "description": "A joining app asks for the clip (`ask`, with its own if any); every app that has one answers with it.",
+        "body": {
+          "type": "object",
+          "required": [
+            "time",
+            "ask"
+          ],
+          "properties": {
+            "clip": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "The ClipData."
+                }
+              ]
+            },
+            "time": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ask": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "setting": {
+        "description": "A Settings.System / Secure / Global value changed: every app writes it, unless it has a later one, and notifies its observers.",
+        "body": {
+          "type": "object",
+          "required": [
+            "table",
+            "name",
+            "value",
+            "time"
+          ],
+          "properties": {
+            "table": {
+              "enum": [
+                "system",
+                "secure",
+                "global"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "value": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "As a string, numbers too."
+                }
+              ]
+            },
+            "time": {
+              "type": "integer",
+              "description": "When it was written, on the device's shared clock."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "settingsSync": {
+        "description": "A joining app asks for the settings changed (`ask`, with its own); every app answers with its changes.",
+        "body": {
+          "type": "object",
+          "required": [
+            "changes",
+            "ask"
+          ],
+          "properties": {
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "table",
+                  "name",
+                  "value",
+                  "time"
+                ],
+                "properties": {
+                  "table": {
+                    "enum": [
+                      "system",
+                      "secure",
+                      "global"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "value": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "string",
+                        "description": "As a string, numbers too."
+                      }
+                    ]
+                  },
+                  "time": {
+                    "type": "integer",
+                    "description": "When it was written, on the device's shared clock."
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "ask": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "processPermissions": {
+        "description": "An app's default process tells its other processes its runtime permissions.",
+        "x-to": "the app's other processes",
+        "body": {
+          "type": "object",
+          "required": [
+            "grants"
+          ],
+          "properties": {
+            "grants": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "processAppSettings": {
+        "description": "An app's default process tells its other processes its app settings: special access and notification channels.",
+        "x-to": "the app's other processes",
+        "body": {
+          "type": "object",
+          "required": [
+            "settings"
+          ],
+          "properties": {
+            "settings": {
+              "type": "object",
+              "properties": {
+                "unrestrictedBattery": {
+                  "type": "boolean"
+                },
+                "exactAlarms": {
+                  "type": "boolean"
+                },
+                "overlay": {
+                  "type": "boolean"
+                },
+                "writeSettings": {
+                  "type": "boolean"
+                },
+                "installUnknownApps": {
+                  "type": "boolean"
+                },
+                "allFilesAccess": {
+                  "type": "boolean"
+                },
+                "fullScreenIntent": {
+                  "type": "boolean"
+                },
+                "notifications": {
+                  "type": "boolean"
+                },
+                "channels": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "enum": [
+                      "none",
+                      "min",
+                      "low",
+                      "default",
+                      "high"
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "label": {
+        "description": "An app's launcher entry, as it joins and when it changes: every launcher shows it.",
+        "body": {
+          "type": "object",
+          "required": [
+            "label"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "icons": {
+              "type": "object",
+              "description": "Each launcher activity's icon, a 192 px PNG.",
+              "additionalProperties": {
+                "$ref": "#/$defs/base64"
+              }
+            },
+            "texts": {
+              "type": "object",
+              "description": "Its label's resource text, by decimal resource id.",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "foreground": {
+        "description": "An app comes to the front: the one `to` names comes forward (starting `intent`, for a result when `result` is set, or as the second half of a `split`), its split partner stays, and every other app on screen goes to the back. A hand-over to an app not running pings it first.",
+        "body": {
+          "type": "object",
+          "required": [
+            "to"
+          ],
+          "properties": {
+            "to": {
+              "type": "string",
+              "minLength": 1
+            },
+            "intent": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/jser",
+                  "description": "The Intent it starts."
+                }
+              ]
+            },
+            "result": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "description": "The hand-over's id when it was started for a result: activityResult answers it."
+                }
+              ]
+            },
+            "caller": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "The asking activity, flattened."
+                }
+              ]
+            },
+            "window": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "description": "Where the app's window is on the screen.",
+                  "required": [
+                    "x",
+                    "y"
+                  ],
+                  "properties": {
+                    "x": {
+                      "type": "integer"
+                    },
+                    "y": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "split": {
+              "type": "object",
+              "required": [
+                "side",
+                "sideBySide",
+                "partner",
+                "widthDp",
+                "heightDp"
+              ],
+              "properties": {
+                "side": {
+                  "const": "second"
+                },
+                "sideBySide": {
+                  "type": "boolean"
+                },
+                "partner": {
+                  "type": "string"
+                },
+                "widthDp": {
+                  "type": "integer"
+                },
+                "heightDp": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "complicationRequestUpdate": {
+        "description": "A source asked for an update (ComplicationDataSourceUpdateRequester): each watch face showing it asks complicationUpdate.",
+        "body": {
+          "type": "object",
+          "required": [
+            "component",
+            "ids"
+          ],
+          "properties": {
+            "component": {
+              "type": "string",
+              "description": "The source, flattened."
+            },
+            "ids": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "watchfacePalette": {
+        "description": "The watch face's dynamic colour palette changed, or was cleared: every app takes it unless it has a later one.",
+        "body": {
+          "type": "object",
+          "required": [
+            "active",
+            "time"
+          ],
+          "properties": {
+            "active": {
+              "type": "boolean",
+              "description": "A palette is in force; false clears it."
+            },
+            "time": {
+              "type": "integer",
+              "description": "When it was set: the sender's clock, never going back.",
+              "minimum": 0
+            },
+            "primaryArgb": {
+              "type": "integer",
+              "description": "ARGB, opaque: a negative int."
+            },
+            "secondaryArgb": {
+              "type": "integer"
+            },
+            "tertiaryArgb": {
+              "type": "integer"
+            },
+            "source": {
+              "type": "string",
+              "description": "`bitmap`, or `configuration:<config id>:<option id>`."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "watchfacePaletteSync": {
+        "description": "A joining app asks for the palette (`ask`, with its own); every app that has one answers with it.",
+        "body": {
+          "type": "object",
+          "required": [
+            "time",
+            "ask"
+          ],
+          "properties": {
+            "active": {
+              "type": "boolean",
+              "description": "A palette is in force; false clears it."
+            },
+            "time": {
+              "type": "integer",
+              "description": "When it was set: the sender's clock, never going back.",
+              "minimum": 0
+            },
+            "primaryArgb": {
+              "type": "integer",
+              "description": "ARGB, opaque: a negative int."
+            },
+            "secondaryArgb": {
+              "type": "integer"
+            },
+            "tertiaryArgb": {
+              "type": "integer"
+            },
+            "source": {
+              "type": "string",
+              "description": "`bitmap`, or `configuration:<config id>:<option id>`."
+            },
+            "ask": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}
