@@ -115,14 +115,76 @@ public final class SoftwareRenderNodes {
     }
   }
 
+  /** The nodes given a backdrop render effect ({@link #setBackdropRenderEffect}). */
+  private static final java.util.Map<RenderNode, Boolean> BACKDROPS =
+      java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+  private static volatile boolean anyBackdrop;
+
+  private static final Optional<Method> SET_BACKDROP = backdropSetter();
+
+  private static Optional<Method> backdropSetter() {
+    try {
+      return Optional.of(
+          RenderNode.class.getMethod(
+              "setBackdropRenderEffect", android.graphics.RenderEffect.class));
+    } catch (NoSuchMethodException e) {
+      return Optional.empty();
+    }
+  }
+
+  /**
+   * Replacement for {@code RenderNode.setBackdropRenderEffect} (API 37) in converted APK code
+   * ({@link ApkClassConverter}): sets it, and notes the node, as the platform offers no getter. A
+   * display list draws such a node over what it has recorded so far, the backdrop its effect reads
+   * ({@link DisplayListCanvas#rasterRenderNode}).
+   */
+  public static boolean setBackdropRenderEffect(
+      RenderNode node, android.graphics.RenderEffect effect) {
+    if (effect == null) {
+      BACKDROPS.remove(node);
+    } else {
+      BACKDROPS.put(node, Boolean.TRUE);
+      anyBackdrop = true;
+    }
+    if (SET_BACKDROP.isEmpty()) return false;
+    try {
+      return (Boolean) SET_BACKDROP.get().invoke(node, effect);
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      if (e.getCause() instanceof RuntimeException runtime) throw runtime;
+      throw new IllegalStateException(e.getCause());
+    } catch (IllegalAccessException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Whether [node] has a backdrop render effect. */
+  static boolean hasBackdrop(RenderNode node) {
+    return anyBackdrop && BACKDROPS.containsKey(node);
+  }
+
+  /** Whether any node has been given a backdrop render effect: a display list then keeps its images. */
+  static boolean anyBackdrop() {
+    return anyBackdrop;
+  }
+
   /** {@code node} drawn with {@code matrix} into a {@code width}x{@code height} ARGB bitmap. */
   static Bitmap render(RenderNode node, Matrix matrix, int width, int height) {
+    return render(node, matrix, width, height, null);
+  }
+
+  /**
+   * {@code node} drawn with {@code matrix} over {@code backdrop} (device space, or null for none)
+   * into a {@code width}x{@code height} ARGB bitmap: what a backdrop render effect reads is there.
+   */
+  static Bitmap render(RenderNode node, Matrix matrix, int width, int height, Bitmap backdrop) {
     ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 1);
     Surface surface = reader.getSurface();
     try {
       Canvas hardware = surface.lockHardwareCanvas();
       try {
         hardware.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
+        if (backdrop != null) hardware.drawBitmap(backdrop, 0f, 0f, null);
         hardware.concat(matrix);
         hardware.drawRenderNode(node);
       } finally {

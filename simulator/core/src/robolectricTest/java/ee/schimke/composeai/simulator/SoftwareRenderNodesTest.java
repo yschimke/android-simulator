@@ -162,6 +162,55 @@ public class SoftwareRenderNodesTest {
     assertEquals(0, replayed.getPixel(10, 50));
   }
 
+  @Test
+  public void aBackdropNodeIsDrawnOverWhatTheDisplayListDrewBehindIt() throws Exception {
+    DisplayLists.Images images = new DisplayLists.Images();
+    DisplayListCanvas recorder = new DisplayListCanvas(100, 100, images);
+    Paint red = new Paint();
+    red.setColor(Color.RED);
+    Paint blue = new Paint();
+    blue.setColor(Color.BLUE);
+    recorder.drawRect(0, 0, 50, 100, red);
+    recorder.drawRect(50, 0, 100, 100, blue);
+
+    // A frosted panel: a translucent white tint over what is behind it. Its blur (API 37) is not
+    // on this SDK; the panel is still drawn over the frame so far, in its bounds alone.
+    RenderNode panel = new RenderNode("panel");
+    panel.setPosition(0, 0, 60, 40);
+    SoftwareRenderNodes.setBackdropRenderEffect(
+        panel, RenderEffect.createBlurEffect(12f, 12f, Shader.TileMode.CLAMP));
+    RecordingCanvas tint = panel.beginRecording(60, 40);
+    tint.drawColor(0x80FFFFFF);
+    panel.endRecording();
+    recorder.save();
+    recorder.translate(20, 30);
+    SoftwareRenderNodes.draw(recorder, panel);
+    recorder.restore();
+
+    JSONArray ops = recorder.ops();
+    JSONArray raster = null;
+    for (int i = 0; i < ops.length(); i++) {
+      if ("raster".equals(ops.getJSONArray(i).getString(0))) raster = ops.getJSONArray(i);
+    }
+    assertEquals("[\"raster\",20,30,60,40", raster.toString().substring(0, 21));
+    JSONObject frame =
+        new JSONObject()
+            .put("format", DisplayLists.FORMAT)
+            .put("width", 100)
+            .put("height", 100)
+            .put("images", images.drain())
+            .put("ops", ops);
+    Bitmap replayed = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
+    // The tint over each half, as the halves were behind it; outside the panel, untouched.
+    int pink = replayed.getPixel(30, 50);
+    assertTrue("pink: " + Integer.toHexString(pink), Color.red(pink) > 240 && Color.green(pink) > 100);
+    int sky = replayed.getPixel(70, 50);
+    assertTrue("sky: " + Integer.toHexString(sky), Color.blue(sky) > 240 && Color.red(sky) > 100);
+    assertEquals(Color.RED, replayed.getPixel(10, 50));
+    assertEquals(Color.BLUE, replayed.getPixel(90, 50));
+  }
+
   /** Stands in for Compose's {@code GraphicsLayer}: only its {@code getRenderEffect()} is read. */
   public static final class Layer {
     private final Object effect;

@@ -2417,6 +2417,19 @@ public final class ApkClassConverter {
   }
 
   /**
+   * A {@code RenderNode.setBackdropRenderEffect} call (API 37), which the platform offers no getter
+   * for. Rewritten to {@link SoftwareRenderNodes#setBackdropRenderEffect}, which notes the node, so
+   * a display list draws it over what is behind it, as its effect reads.
+   */
+  static boolean isSetBackdropRenderEffect(
+      int opcode, String owner, String method, String descriptor) {
+    return opcode == Opcodes.INVOKEVIRTUAL
+        && "android/graphics/RenderNode".equals(owner)
+        && "setBackdropRenderEffect".equals(method)
+        && "(Landroid/graphics/RenderEffect;)Z".equals(descriptor);
+  }
+
+  /**
    * A {@code Canvas.isHardwareAccelerated()} call in Compose's {@code GraphicsLayer.draw}, which
    * on a software canvas draws the layer's content without its {@code RenderEffect}. Rewritten to
    * {@link SoftwareRenderNodes#layerHardware}, given the layer, so a display list records a layer
@@ -2851,6 +2864,15 @@ public final class ApkClassConverter {
                       SOFTWARE_RENDER_NODES,
                       "layerHardware",
                       "(Landroid/graphics/Canvas;Ljava/lang/Object;)Z",
+                      false);
+                  return;
+                }
+                if (isSetBackdropRenderEffect(opcode, owner, method, descriptor)) {
+                  super.visitMethodInsn(
+                      Opcodes.INVOKESTATIC,
+                      SOFTWARE_RENDER_NODES,
+                      "setBackdropRenderEffect",
+                      "(Landroid/graphics/RenderNode;Landroid/graphics/RenderEffect;)Z",
                       false);
                   return;
                 }
