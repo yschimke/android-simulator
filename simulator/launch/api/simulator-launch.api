@@ -8,6 +8,7 @@ public final class ee/schimke/composeai/simulator/launch/AndroidNames {
 public final class ee/schimke/composeai/simulator/launch/ApkConversionCache {
 	public static final field CLASSES_JAR Ljava/lang/String;
 	public static final field CONVERTER_CLASSES Ljava/lang/String;
+	public static final field CONVERTER_VERSION Ljava/lang/String;
 	public static final field Companion Lee/schimke/composeai/simulator/launch/ApkConversionCache$Companion;
 	public static final field DEFAULT_KEEP_APKS I
 	public static final field DEFAULT_MAX_BYTES J
