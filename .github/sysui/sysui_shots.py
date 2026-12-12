@@ -99,6 +99,8 @@ def main() -> int:
         # As a person allowing the app's notifications: then it posts them, opened again.
         sim.command("permissions", package=PKG, grant=["android.permission.POST_NOTIFICATIONS"])
         sim.command("startActivity", intent={"component": f"{PKG}/.MainActivity"})
+        # Its notifications in the bar, once the heads-up card of the first has gone.
+        heads_up_gone()
         shot("sysui-app", "System UI: an app, its notifications in the status bar")
 
         # The app shares its list: the share sheet over it, then the app's own target picked.
