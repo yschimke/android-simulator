@@ -168,6 +168,11 @@ object SimulatorControlPolicy {
     val devices: Set<SimulatorDevice>? = null,
     /** Arguments only the operator may add, such as a size that changes what a session costs. */
     val operatorArgs: Map<String, Arg> = emptyMap(),
+    /**
+     * Arguments sent to the simulator under another name: for one the envelope's own keys (`type`,
+     * `id`, `device`) would otherwise take.
+     */
+    val renames: Map<String, String> = emptyMap(),
   )
 
   /** A display density: a bucket (`hdpi`), `<n>dpi`, or a number of dpi. */
@@ -366,6 +371,42 @@ object SimulatorControlPolicy {
   private val CONTROL_PANEL = Arg.Matching(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}"), 40)
   private val CONTROL_KEY_PATTERN = Regex("[A-Za-z][A-Za-z0-9_]{0,39}")
   private val CONTROL_KEY = Arg.Matching(CONTROL_KEY_PATTERN, 40)
+
+  /**
+   * A store's name as the app's own storage commands take it (`prefs`, `datastore`, `db`): a file
+   * name in its `shared_prefs/`, `files/datastore/` or `databases/` directory, or an in-memory
+   * database's `:memory:` / `:memory:N`. Never a path: no `/`, and no leading dot, so it cannot
+   * leave the directory it names a file in.
+   */
+  private val STORE_NAME =
+    Arg.Matching(Regex(":memory:[0-9]{0,4}|[A-Za-z0-9_$@][A-Za-z0-9_.:@$+ -]{0,199}"), 200)
+
+  /** A stored value to write: a number, a flag, text, or a string set. */
+  private val STORE_VALUE =
+    Arg.Either(
+      listOf(
+        Arg.Whole(Long.MIN_VALUE, Long.MAX_VALUE),
+        Arg.Num(-1e300, 1e300),
+        Arg.Flag,
+        Arg.Text(100_000),
+        Arg.Many(Arg.Text(10_000), 1_000),
+      ),
+    )
+
+  /**
+   * SQL for the `db` command, on the app's own database. Not a statement that reaches another file
+   * (`ATTACH`, `VACUUM INTO`) or loads code (`load_extension`): the database is named by
+   * [STORE_NAME], and SQL may not widen that.
+   */
+  private object Sql : Arg {
+    private val FILE_STATEMENTS =
+      Regex("\\b(attach|detach|vacuum|load_extension)\\b", RegexOption.IGNORE_CASE)
+
+    override fun check(value: JsonElement): JsonElement? {
+      val text = Arg.Text(20_000).check(value) ?: return null
+      return if (FILE_STATEMENTS.containsMatchIn((text as JsonPrimitive).content)) null else text
+    }
+  }
 
   private val SPECS: Map<String, Spec> =
     mapOf(
@@ -752,6 +793,60 @@ object SimulatorControlPolicy {
       "timezone" to Spec(Tier.OPERATOR, mapOf("value" to Arg.Text(64))),
       "qualifiers" to Spec(Tier.OPERATOR, mapOf("value" to Arg.Text(64))),
       "clipboard" to Spec(Tier.OPERATOR, mapOf("text" to Arg.Text(10_000), "clear" to Arg.Flag)),
+      // The app's own storage: its SharedPreferences, DataStore files and SQLite databases, read
+      // and edited where the app reads them. Never a path, a host file or a class to load.
+      "prefs" to
+        Spec(
+          Tier.OPERATOR,
+          mapOf(
+            "op" to Arg.Text(6, setOf("list", "get", "set", "remove", "clear")),
+            "store" to
+              Arg.Text(
+                24,
+                setOf(
+                  "sharedprefs",
+                  "sharedpreferences",
+                  "datastore",
+                  "preferencesdatastore",
+                  "proto",
+                  "protodatastore",
+                ),
+              ),
+            "name" to STORE_NAME,
+            "key" to Arg.Text(1_000),
+            "field" to Arg.Text(1_000),
+            // The value's type, `type` to the simulator: a command's `type` is its envelope's.
+            "valueType" to
+              Arg.Text(
+                9,
+                setOf("string", "boolean", "bool", "int", "long", "float", "double", "stringset"),
+              ),
+            "value" to STORE_VALUE,
+          ),
+          renames = mapOf("valueType" to "type"),
+        ),
+      "datastore" to Spec(Tier.OPERATOR, mapOf("name" to STORE_NAME)),
+      "db" to
+        Spec(
+          Tier.OPERATOR,
+          mapOf(
+            "name" to STORE_NAME,
+            "sql" to Sql,
+            "args" to
+              Arg.Many(
+                Arg.Either(
+                  listOf(
+                    Arg.Whole(Long.MIN_VALUE, Long.MAX_VALUE),
+                    Arg.Num(-1e300, 1e300),
+                    Arg.Text(100_000),
+                  ),
+                ),
+                100,
+              ),
+            "limit" to Arg.Whole(1, 1_000),
+            "write" to Arg.Flag,
+          ),
+        ),
     )
 
   /** The largest camera frame a viewer sends: a JPEG of a few hundred kilobytes at most. */
@@ -799,7 +894,7 @@ object SimulatorControlPolicy {
         spec.args[key] ?: spec.operatorArgs[key]?.takeIf { tier == Tier.OPERATOR } ?: continue
       if (value is JsonNull) continue
       val normalised = if (cmd == "key" && key == "key") normaliseKeys(value) else value
-      out[key] =
+      out[spec.renames[key] ?: key] =
         arg.check(normalised) ?: return Decision.Refused("\"$cmd\": bad value for \"$key\"")
     }
     return Decision.Allowed(cmd, device, JsonObject(out))

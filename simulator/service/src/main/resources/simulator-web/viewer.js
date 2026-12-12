@@ -2529,7 +2529,7 @@
   let sideTab = 'controls';
   // Closed until the person opens it (the Tools button, Alt+B or a command); then it is remembered.
   let sideClosed = (() => { try { return localStorage.getItem(SIDE_KEY) !== '0'; } catch (_) { return true; } })();
-  const TABS = ['controls', 'logcat', 'inspect', 'app', 'events'];
+  const TABS = ['controls', 'logcat', 'inspect', 'app', 'storage', 'events'];
   const tabButton = (name) => $('sim-tab-' + name);
   const visibleTabs = () => TABS.filter((t) => tabButton(t) && !tabButton(t).hidden);
   let reopen = null;
@@ -2539,7 +2539,7 @@
     $('sim-workspace').classList.toggle('with-side', on);
     if (!reopen) {
       // Opened from the status bar, out of the way: the panel is for when it is wanted.
-      reopen = $('sim-status-tools'); reopen.title = 'Show the tools panel: controls, Logcat, Inspect, App';
+      reopen = $('sim-status-tools'); reopen.title = 'Show the tools panel: controls, Logcat, Inspect, App, Storage';
       reopen.querySelector('kbd').textContent = keyLabel('Alt+KeyB');
       reopen.onclick = () => setSideClosed(false);
     }
@@ -2563,6 +2563,7 @@
     }
     if (name === 'logcat' && !$('sim-side').hidden) logcatStart(); else logcatStop();
     if (name === 'controls') requestAnimationFrame(() => panels.forEach(fit));
+    if (name === 'storage' && !storage.stores.length && !storage.busy) storageRefresh();
     if (name !== 'inspect') { inspectPicking(false); highlight(null); } else highlight(inspect.sel, true);
   }
   function openTab(name) { if ($('sim-side').hidden) setSideClosed(false); selectTab(name); }
@@ -2593,7 +2594,8 @@
     $('sim-inspect-theme-mode').hidden = !c.has('theme');
     if (inspect.mode !== 'views' && !c.has(INSPECT_COMMANDS[inspect.mode])) inspectMode('views');
     tabButton('app').hidden = !APP_COMMANDS.some((x) => c.has(x));
-    fillDevices($('sim-inspect-device'), m); fillDevices($('sim-app-device'), m);
+    tabButton('storage').hidden = !c.has('prefs') && !c.has('db');
+    fillDevices($('sim-inspect-device'), m); fillDevices($('sim-app-device'), m); fillDevices($('sim-storage-device'), m);
     inspect.device = $('sim-inspect-device').value;
     renderAppTools(m);
     selectTab(sideTab);
@@ -2601,7 +2603,8 @@
   }
   function sideReset() {
     inspectReset();
-    ['controls', 'inspect', 'app'].forEach((t) => { tabButton(t).hidden = true; });
+    ['controls', 'inspect', 'app', 'storage'].forEach((t) => { tabButton(t).hidden = true; });
+    storageReset();
     $('sim-app').innerHTML = '';
     showSide(false);
   }
@@ -2613,6 +2616,175 @@
     if (inUse && sideTab !== 'controls') { if (!c) { c = el('span', 'count'); b.appendChild(c); } c.textContent = String(inUse); c.title = inUse + ' in use'; }
     else if (c) c.remove();
   }
+
+  // ---- Storage: the app's SharedPreferences, DataStore files and SQLite databases --------------
+  // At the operator tier (`prefs`, `datastore`, `db`). Refresh lists the stores; a preferences
+  // store shows each key, its type and value, each value edited in place (Enter saves, as the type
+  // it had) or removed; a Proto DataStore shows its decoded message; a database its tables, and a
+  // query's rows. Stores are named, never given as paths: the service refuses a path.
+  const storage = { stores: [], busy: false };
+  const storageDevice = () => $('sim-storage-device').value || focused;
+  function storageStatus(text, error) { const s = $('sim-storage-status'); s.textContent = text || ''; s.classList.toggle('err', !!error); }
+  function storageReset() { storage.stores = []; $('sim-storage-store').innerHTML = ''; $('sim-storage').innerHTML = '<p class="muted empty">The app\'s SharedPreferences, DataStore files and SQLite databases. Refresh to read them.</p>'; storageStatus(''); }
+  async function storageCommand(cmd, args) {
+    const r = await command(cmd, args, storageDevice());
+    if (!r || !r.ok) { storageStatus((r && r.error) || 'no answer', true); return null; }
+    return r.result || {};
+  }
+  async function storageRefresh() {
+    if (storage.busy || !session) return;
+    storage.busy = true; storageStatus('Reading…');
+    try {
+      const c = new Set((lane && lane.commands) || []);
+      const stores = [];
+      if (c.has('prefs')) {
+        const p = await storageCommand('prefs', { op: 'list' });
+        if (p) {
+          (p.sharedPreferences || []).forEach((n) => stores.push({ kind: 'prefs', name: n, group: 'SharedPreferences' }));
+          (p.dataStores || []).forEach((n) => stores.push({ kind: 'datastore', name: n, group: 'Preferences DataStore' }));
+          (p.protoDataStores || []).forEach((n) => stores.push({ kind: 'proto', name: n, group: 'Proto DataStore' }));
+        }
+      }
+      if (c.has('db')) {
+        const d = await storageCommand('db', {});
+        // A database outside `databases/` is named by its host path, which the service hides and
+        // the `db` command will not take: it is not listed.
+        if (d) (d.databases || []).filter((db) => /^(:memory:[0-9]*|[^/.…][^/…]*)$/.test(db.name || '')).forEach((db) => stores.push({ kind: 'db', name: db.name, group: 'Databases', info: db }));
+      }
+      storage.stores = stores;
+      const sel = $('sim-storage-store'); const was = sel.value; sel.innerHTML = '';
+      const groups = new Map();
+      stores.forEach((st, i) => {
+        let g = groups.get(st.group);
+        if (!g) { g = el('optgroup'); g.label = st.group; groups.set(st.group, g); sel.appendChild(g); }
+        const o = el('option', null, st.name + (st.info && st.info.open ? ' (open)' : '')); o.value = st.kind + ':' + st.name; g.appendChild(o);
+      });
+      if (was && stores.some((st) => st.kind + ':' + st.name === was)) sel.value = was;
+      if (!stores.length) { $('sim-storage').innerHTML = '<p class="muted empty">The app has no preferences, DataStore files or databases yet.</p>'; storageStatus(''); return; }
+      storageStatus(stores.length + (stores.length === 1 ? ' store' : ' stores'));
+      await storageShow();
+    } finally { storage.busy = false; }
+  }
+  function storageSelected() {
+    const v = $('sim-storage-store').value; if (!v) return null;
+    return storage.stores.find((st) => st.kind + ':' + st.name === v) || null;
+  }
+  async function storageShow() {
+    const st = storageSelected(); const root = $('sim-storage');
+    if (!st) return;
+    if (st.kind === 'db') { storageDatabase(st, root); return; }
+    if (st.kind === 'proto') {
+      const r = await storageCommand('prefs', { op: 'get', store: 'proto', name: st.name });
+      if (!r) return;
+      root.innerHTML = '';
+      root.appendChild(el('pre', null, JSON.stringify(r.proto != null ? r.proto : {}, null, 2)));
+      return;
+    }
+    const store = st.kind === 'datastore' ? 'datastore' : 'sharedprefs';
+    const r = await storageCommand('prefs', { op: 'get', store, name: st.name });
+    if (!r) return;
+    storagePrefs(st, store, r.entries || {}, root);
+  }
+  // A value as text to edit, and back as the type the key had.
+  const PREF_TYPES = ['string', 'boolean', 'int', 'long', 'float', 'double', 'stringset'];
+  function prefText(type, value) { return type === 'stringset' ? JSON.stringify(value || []) : value == null ? '' : String(value); }
+  function prefValue(type, text) {
+    switch (type) {
+      case 'boolean': if (text === 'true' || text === 'false') return text === 'true'; return undefined;
+      case 'int': case 'long': return /^-?[0-9]+$/.test(text.trim()) ? Number(text.trim()) : undefined;
+      case 'float': case 'double': { const n = Number(text.trim()); return text.trim() && isFinite(n) ? n : undefined; }
+      case 'stringset': try { const a = JSON.parse(text); return Array.isArray(a) && a.every((x) => typeof x === 'string') ? a : undefined; } catch (_) { return undefined; }
+      default: return text;
+    }
+  }
+  function storagePrefs(st, store, entries, root) {
+    root.innerHTML = '';
+    const keys = Object.keys(entries).sort();
+    const grid = el('div', 'grid'); const table = el('table', 'kv'); grid.appendChild(table);
+    const cols = el('colgroup'); ['k', 't', 'v', 'x'].forEach((c) => cols.appendChild(el('col', c))); table.appendChild(cols);
+    const head = el('tr'); ['Key', 'Type', 'Value', ''].forEach((h) => head.appendChild(el('th', null, h))); table.appendChild(head);
+    const save = async (key, type, input) => {
+      const value = prefValue(type, input.value);
+      if (value === undefined) { storageStatus('Not a ' + type + ': ' + input.value, true); return; }
+      const r = await storageCommand('prefs', { op: 'set', store, name: st.name, key, valueType: type, value });
+      if (r) { storageStatus('Saved ' + key); nudge(); storageShow(); }
+    };
+    keys.forEach((key) => {
+      const e = entries[key] || {}; const type = e.type || 'string';
+      const tr = el('tr');
+      const kc = el('td', 'k', key); kc.title = key; tr.appendChild(kc); tr.appendChild(el('td', 't', type));
+      const td = el('td', 'v'); const input = el('input'); input.type = 'text'; input.value = prefText(type, e.value); input.setAttribute('aria-label', key);
+      input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') save(key, type, input); if (ev.key === 'Escape') input.value = prefText(type, e.value); });
+      td.appendChild(input); tr.appendChild(td);
+      const x = el('button', 'x', '✕'); x.type = 'button'; x.title = 'Remove ' + key; x.setAttribute('aria-label', 'Remove ' + key);
+      x.onclick = async () => { const r = await storageCommand('prefs', { op: 'remove', store, name: st.name, key }); if (r) { storageStatus('Removed ' + key); nudge(); storageShow(); } };
+      const tx = el('td'); tx.appendChild(x); tr.appendChild(tx);
+      table.appendChild(tr);
+    });
+    // A new key.
+    const add = el('tr');
+    const k = el('input'); k.type = 'text'; k.placeholder = 'new key'; k.setAttribute('aria-label', 'New key');
+    const t = el('select'); t.setAttribute('aria-label', 'Type'); PREF_TYPES.forEach((x) => { const o = el('option', null, x); o.value = x; t.appendChild(o); });
+    const v = el('input'); v.type = 'text'; v.placeholder = 'value'; v.setAttribute('aria-label', 'New value');
+    const ok = el('button', 'x', '+'); ok.type = 'button'; ok.title = 'Add the key'; ok.setAttribute('aria-label', 'Add the key');
+    ok.onclick = () => { if (k.value.trim()) save(k.value.trim(), t.value, v); };
+    v.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ok.onclick(); });
+    [k, t, v, ok].forEach((n) => { const td = el('td', n === v ? 'v' : null); td.appendChild(n); add.appendChild(td); });
+    table.appendChild(add);
+    root.appendChild(grid);
+    if (!keys.length) root.appendChild(el('p', 'muted', 'Empty.'));
+  }
+  function storageDatabase(st, root) {
+    root.innerHTML = '';
+    const info = st.info || {};
+    const tables = (info.tables || []).filter((t) => !t.internal);
+    const bar = el('div', 'row2');
+    const tsel = el('select'); tsel.setAttribute('aria-label', 'Table');
+    tables.forEach((t) => { const o = el('option', null, t.name + (t.type === 'view' ? ' (view)' : '')); o.value = t.name; tsel.appendChild(o); });
+    bar.appendChild(tsel);
+    const write = el('label', 'check'); const wbox = el('input'); wbox.type = 'checkbox'; write.appendChild(wbox); write.appendChild(document.createTextNode(' Allow changes')); write.title = 'Run statements that change the database (INSERT, UPDATE, DELETE, …)';
+    const runBtn = el('button', 'primary', 'Run'); runBtn.type = 'button';
+    bar.appendChild(runBtn); bar.appendChild(write);
+    const meta = el('span', 'muted', [info.room ? 'Room' : null, info.version != null ? 'version ' + info.version : null, info.open ? 'open in the app' : null].filter(Boolean).join(' · '));
+    bar.appendChild(meta);
+    const sql = el('textarea'); sql.setAttribute('aria-label', 'SQL'); sql.spellcheck = false;
+    const quote = (n) => '"' + String(n).replace(/"/g, '""') + '"';
+    const pick = () => { if (tsel.value) sql.value = 'SELECT * FROM ' + quote(tsel.value) + ' LIMIT 100'; };
+    const grid = el('div', 'grid');
+    const run = async () => {
+      const text = sql.value.trim(); if (!text) return;
+      const r = await storageCommand('db', { name: st.name, sql: text, limit: 500, write: wbox.checked });
+      if (!r) return;
+      grid.innerHTML = '';
+      if (Array.isArray(r.columns)) {
+        const table = el('table'); const head = el('tr');
+        r.columns.forEach((c) => head.appendChild(el('th', null, c))); table.appendChild(head);
+        (r.rows || []).forEach((row) => {
+          const tr = el('tr');
+          row.forEach((v) => {
+            const td = el('td', v === null ? 'null' : null, v === null ? 'NULL' : typeof v === 'object' ? (v.base64 != null ? 'BLOB (' + Math.floor(v.base64.length * 3 / 4) + ' bytes)' : JSON.stringify(v)) : String(v));
+            td.title = td.textContent; tr.appendChild(td);
+          });
+          table.appendChild(tr);
+        });
+        grid.appendChild(table);
+        storageStatus((r.count || 0) + (r.count === 1 ? ' row' : ' rows') + (r.truncated ? ' (first 500)' : ''));
+      } else {
+        storageStatus(r.changes != null ? r.changes + ' changed' : 'Done');
+        nudge();
+      }
+    };
+    runBtn.onclick = run;
+    sql.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); run(); } });
+    tsel.addEventListener('change', () => { pick(); run(); });
+    root.appendChild(bar); root.appendChild(sql); root.appendChild(grid);
+    if (info.error) root.appendChild(el('p', 'err', info.error));
+    if (!tables.length) { root.appendChild(el('p', 'muted', 'No tables.')); return; }
+    pick(); run();
+  }
+  $('sim-storage-refresh').addEventListener('click', storageRefresh);
+  $('sim-storage-store').addEventListener('change', storageShow);
+  $('sim-storage-device').addEventListener('change', () => { storageReset(); storageRefresh(); });
 
   // ---- Inspect: the view hierarchy, its nodes drawn on the screen -------------------------------
   // Views: the windows' views and Compose semantics (`hierarchy`). Compose: the composables

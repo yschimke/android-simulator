@@ -87,7 +87,9 @@ Robolectric is not a sandbox: the app's code runs in an ordinary JVM on this hos
    kept argument is a host path. Viewers (a page, an embed) get input and reading what is on screen;
    the operator tier (the admin token, an agent testing the app) adds app and device state:
    permissions, network, `startActivity`, notifications, logcat dumps, the Data Layer, battery,
-   location, and Bluetooth devices (peripherals with a GATT server, headphones, RFCOMM). Results and events pass through `redact`, which drops path-valued keys and any string
+   location, Bluetooth devices (peripherals with a GATT server, headphones, RFCOMM), and the app's own
+   storage (`prefs`, `datastore` and `db`: its SharedPreferences, DataStore files and SQLite
+   databases, by name, never by path; no SQL that attaches another file or loads an extension). Results and events pass through `redact`, which drops path-valued keys and any string
    naming a host directory; viewers see only listed events and fields.
 3. **A session is a capability.** Its 32-byte secret, returned only to its starter, is required by
    its socket and every per-session route, whatever else the route checks.

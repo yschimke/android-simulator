@@ -564,4 +564,80 @@ class SimulatorControlPolicyTest {
       check("""{"cmd":"location","place":"London"}""", tier = Tier.VIEWER),
     )
   }
+
+  @Test
+  fun `the app's storage is the operator's, by store name`() {
+    assertIs<Decision.Refused>(check("""{"cmd":"prefs","op":"list"}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"db"}"""))
+    val set =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"prefs","op":"set","store":"sharedprefs","name":"com.example_preferences",""" +
+            """"key":"onboarded","valueType":"boolean","value":true,"protoClass":"evil.Class"}""",
+          tier = Tier.OPERATOR,
+        ),
+      )
+    assertEquals(
+      obj(
+        """{"cmd":"prefs","op":"set","store":"sharedprefs","name":"com.example_preferences",""" +
+          """"key":"onboarded","type":"boolean","value":true}""",
+      ),
+      set.command,
+    )
+    val stringSet =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"prefs","op":"set","name":"tags","key":"t","valueType":"stringset","value":["a","b"]}""",
+          tier = Tier.OPERATOR,
+        ),
+      )
+    assertEquals(Json.parseToJsonElement("""["a","b"]"""), stringSet.command["value"])
+    for (name in listOf("../../etc/passwd", "/data/x.db", ".hidden", "a/b", "")) {
+      assertIs<Decision.Refused>(
+        check("""{"cmd":"prefs","op":"get","name":"$name"}""", tier = Tier.OPERATOR),
+        name,
+      )
+      assertIs<Decision.Refused>(
+        check("""{"cmd":"db","name":"$name","sql":"SELECT 1"}""", tier = Tier.OPERATOR),
+        name,
+      )
+    }
+    assertIs<Decision.Allowed>(
+      check("""{"cmd":"db","name":":memory:1","sql":"SELECT 1"}""", tier = Tier.OPERATOR),
+    )
+    val query =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"db","name":"app.db","sql":"SELECT * FROM t WHERE id = ?","args":[3],""" +
+            """"limit":50,"format":"sqlite3","dot":"schema"}""",
+          tier = Tier.OPERATOR,
+        ),
+      )
+    assertEquals(
+      obj(
+        """{"cmd":"db","name":"app.db","sql":"SELECT * FROM t WHERE id = ?","args":[3],"limit":50}""",
+      ),
+      query.command,
+    )
+  }
+
+  @Test
+  fun `storage SQL cannot reach another file or load code`() {
+    for (sql in
+      listOf(
+        "ATTACH DATABASE '/etc/x' AS x",
+        "attach '/tmp/a' as a",
+        "DETACH x",
+        "VACUUM INTO '/tmp/copy.db'",
+        "SELECT load_extension('/tmp/x.so')",
+      )) {
+      assertIs<Decision.Refused>(
+        check(
+          """{"cmd":"db","name":"app.db","sql":"$sql","write":true}""",
+          tier = Tier.OPERATOR,
+        ),
+        sql,
+      )
+    }
+  }
 }
