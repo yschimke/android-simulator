@@ -446,7 +446,7 @@
 
 
   // The app's releases, newest first (the first is what runs when none is asked for), then its pull
-  // request builds the visitor may run, each of which opens its own page. On a build's page
+  // request and branch builds the visitor may run, each of which opens its own page. On a build's page
   // (`cfg.appId` is `build:<id>`) that build is chosen, and a release opens the app's page.
   const thisBuild = cfg.appId.startsWith('build:') ? cfg.appId.slice(6) : null;
   let versionMenu = { versions: [], builds: [], appId: null };
@@ -457,9 +457,12 @@
     versions.forEach((v, i) => option(sel, v, i ? v : v + ' (latest)'));
     // An app of uploaded APKs has no releases: what it runs is its current upload.
     if (!versions.length && versionMenu.builds.length) option(sel, '', 'Current upload');
-    if (versionMenu.builds.length) {
-      const group = document.createElement('optgroup'); group.label = 'Pull requests';
-      versionMenu.builds.forEach((b) => option(group, 'build:' + b.buildId, (b.pr ? 'PR #' + b.pr : b.branch ? b.branch : 'Build') + (b.variant ? ' · ' + b.variant : '') + (b.sha ? ' (' + b.sha + ')' : '')));
+    // Pull request builds, then a branch's lasting builds, each under its own heading.
+    for (const [label, of] of [['Pull requests', (b) => !b.branch], ['Branches', (b) => !!b.branch]]) {
+      const builds = versionMenu.builds.filter(of);
+      if (!builds.length) continue;
+      const group = document.createElement('optgroup'); group.label = label;
+      builds.forEach((b) => option(group, 'build:' + b.buildId, (b.pr ? 'PR #' + b.pr : b.branch ? b.branch : 'Build') + (b.variant ? ' · ' + b.variant : '') + (b.sha ? ' (' + b.sha + ')' : '')));
       sel.appendChild(group);
     }
     const values = Array.from(sel.options).map((o) => o.value);
