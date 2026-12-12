@@ -104,12 +104,12 @@
   }
 
   /**
-   * Adds [family]'s faces, as the host's Google Fonts cache lists them, to the page's fonts under
-   * {@link googleFamily}: each face at its own weight and style, so the browser picks the one the
+   * Adds [family]'s faces, as the host's Google Fonts cache lists them, that are not in [loaded]
+   * (each `<weight>[i]`, added to it) to the page's fonts under {@link googleFamily}: each face at its own weight and style, so the browser picks the one the
    * app drew in. A family the host has no faces for leaves its text in the default face. The files
    * are kept by the browser's cache.
    */
-  async function loadGoogleFamily(family) {
+  async function loadGoogleFamily(family, loaded) {
     const fonts = typeof document !== 'undefined' ? document.fonts : globalThis.fonts;
     if (!fonts || typeof FontFace === 'undefined' || typeof fetch === 'undefined') return;
     const base = '/fonts/google/' + encodeURIComponent(family.toLowerCase()) + '/';
@@ -119,6 +119,9 @@
       const manifest = await response.json();
       const faces = ((manifest.families || [])[0] || {}).fonts || [];
       await Promise.all(faces.map(async (face) => {
+        const key = (face.weight || 400) + (face.style === 'italic' ? 'i' : '');
+        if (loaded.has(key)) return;
+        loaded.add(key);
         const font = new FontFace(googleFamily(family).slice(1, -1),
           `url(${base}${encodeURIComponent(face.file)})`,
           { weight: String(face.weight || 400), style: face.style === 'italic' ? 'italic' : 'normal' });
@@ -157,11 +160,25 @@
         if (this.fonts.has(digest)) continue;
         this.fonts.set(digest, loadFont(digest, data));
       }
+      // A family's faces as the host listed them, fetched again when text needs a face the last
+      // listing lacked (the app downloaded its bold after its regular), once per face.
+      const loads = [];
       for (const op of frame.ops || []) {
-        const family = op[0] === 'text' && op[4] && op[4].google;
-        if (family && !this.google.has(family)) this.google.set(family, loadGoogleFamily(family));
+        const paint = op[0] === 'text' && op[4];
+        if (!paint || !paint.google) continue;
+        const want = (paint.weight || 400) + (paint.italic ? 'i' : '');
+        let family = this.google.get(paint.google);
+        if (!family) {
+          family = { faces: new Set(), asked: new Set(), loading: null };
+          this.google.set(paint.google, family);
+        }
+        if (family.faces.has(want) || family.asked.has(want)) continue;
+        family.asked.add(want);
+        family.loading = (family.loading || Promise.resolve())
+          .then(() => loadGoogleFamily(paint.google, family.faces));
+        loads.push(family.loading);
       }
-      await Promise.all(work.concat([...this.fonts.values()], [...this.google.values()]));
+      await Promise.all(work.concat([...this.fonts.values()], loads));
     }
 
     forget(id) {
