@@ -56,6 +56,21 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
       }
   }
 
+  /** Sends [op] to the world and does not wait for its answer. */
+  fun sendRequest(op: String, body: JsonObject = JsonObject(emptyMap())) {
+    send(
+      buildJsonObject {
+        put("type", "request")
+        put("from", address)
+        put("pkg", address)
+        put("to", World.SYSTEM)
+        put("id", nextId++)
+        put("op", op)
+        put("body", body)
+      },
+    )
+  }
+
   fun request(to: String, op: String, body: JsonObject): JsonObject {
     val id = nextId++
     send(

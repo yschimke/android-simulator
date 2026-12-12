@@ -185,6 +185,50 @@ class WorldTest {
     }
   }
 
+  @Test
+  fun aSendersLeavingWaitsForTheRequestsItSentBefore() {
+    // The world runs requests on threads of its own but reads `bye` on its reader: an app that
+    // posts and exits at once must not be forgotten before its post lands.
+    val entered = java.util.concurrent.CountDownLatch(1)
+    val release = java.util.concurrent.CountDownLatch(1)
+    val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+    val slow =
+      object : WorldOps {
+        override val ops = setOf("slow")
+
+        override fun onRequest(op: String, body: JsonObject, call: WorldCall): JsonObject {
+          entered.countDown()
+          release.await(5, TimeUnit.SECONDS)
+          events += "request from ${call.from}"
+          return JsonObject(emptyMap())
+        }
+
+        override fun onGone(address: String) {
+          events += "gone $address"
+        }
+      }
+    val hub = DataLayerHub().start()
+    val world = World(emptyList(), parts = listOf(slow)).connect(hub.port.toString())
+    val leaving = Node(hub.port, "com.example.leaving")
+    try {
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+      while (hub.connected < 2 && System.nanoTime() < deadline) Thread.sleep(10)
+      leaving.sendRequest("slow")
+      assertTrue(entered.await(5, TimeUnit.SECONDS))
+      leaving.close()
+      Thread.sleep(200) // the hub's bye reaches the world while the request still runs
+      assertEquals(emptyList(), events.toList())
+      release.countDown()
+      val done = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+      while (events.size < 2 && System.nanoTime() < done) Thread.sleep(10)
+      assertEquals(listOf("request from com.example.leaving", "gone com.example.leaving"), events)
+    } finally {
+      release.countDown()
+      world.close()
+      hub.close()
+    }
+  }
+
   private fun awaitConnected(count: Int) {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
     while (hub.connected < count && System.nanoTime() < deadline) Thread.sleep(10)

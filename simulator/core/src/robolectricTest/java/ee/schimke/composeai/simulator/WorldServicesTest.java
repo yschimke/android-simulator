@@ -250,6 +250,22 @@ public class WorldServicesTest {
         new org.json.JSONObject(notifications.notifications().get(0).getBody().toString())
             .getString("hiddenBecause"));
     shadowOf(manager).setNotificationsEnabled(true);
+    stream.cycle();
+    await(() -> notifications.notifications().get(0).getShown());
+
+    // So does revoking POST_NOTIFICATIONS, which no channel or app setting shows, from an app that
+    // targets 33 or later (it does not decide for one targeting less).
+    int targetSdk = app.getApplicationInfo().targetSdkVersion;
+    app.getApplicationInfo().targetSdkVersion = 34;
+    shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    stream.cycle();
+    await(() -> !notifications.notifications().get(0).getShown());
+    assertEquals(
+        "POST_NOTIFICATIONS denied",
+        new org.json.JSONObject(notifications.notifications().get(0).getBody().toString())
+            .getString("hiddenBecause"));
+    shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    app.getApplicationInfo().targetSdkVersion = targetSdk;
 
     manager.cancel("chat", 42);
     stream.cycle();

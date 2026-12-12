@@ -146,6 +146,12 @@ constructor(
     for (part in parts) part.onAttach(this)
   }
 
+  /**
+   * The requests each sender has in flight on [calls]: a sender's `bye` is handled once they are
+   * done, so what it sent just before leaving cannot land after its parts forgot it.
+   */
+  private val running = ConcurrentHashMap<String, MutableSet<CompletableFuture<Unit>>>()
+
   private val nextId = AtomicLong(1)
   private val waiting = ConcurrentHashMap<Long, Pending>()
 
@@ -274,13 +280,8 @@ constructor(
             pending.future.completeExceptionally(IllegalStateException("$gone is gone"))
           }
         }
-        for (service in services.values) {
-          runCatching { service.onGone(gone) }.onFailure { log("world: ${service.name}: $it") }
-        }
-        for (part in parts.values.distinct()) {
-          runCatching { part.onGone(gone) }
-            .onFailure { log("world: ${part.javaClass.simpleName}: $it") }
-        }
+        val before = running[gone]?.toTypedArray() ?: emptyArray()
+        CompletableFuture.allOf(*before).whenComplete { _, _ -> forget(gone) }
       }
       "reply" -> {
         if (field("to") != address) return
@@ -296,24 +297,43 @@ constructor(
         val body = frame["body"]?.jsonObject ?: JsonObject(emptyMap())
         // Off the reader, as a device's binder threads run calls: a service may call back into the
         // app that called it, and that answer comes in on this reader.
+        val done = CompletableFuture<Unit>()
+        val inFlight = running.computeIfAbsent(from) { ConcurrentHashMap.newKeySet() }
+        inFlight += done
         calls.execute {
-          val answer =
-            try {
-              answer(from, pkg, op, body)
-            } catch (e: Exception) {
-              busError("${e.javaClass.simpleName}: ${e.message}")
-            }
-          send(
-            buildJsonObject {
-              put("type", "reply")
-              put("from", address)
-              put("to", from)
-              put("id", id)
-              put("body", answer)
-            },
-          )
+          try {
+            val answer =
+              try {
+                answer(from, pkg, op, body)
+              } catch (e: Exception) {
+                busError("${e.javaClass.simpleName}: ${e.message}")
+              }
+            send(
+              buildJsonObject {
+                put("type", "reply")
+                put("from", address)
+                put("to", from)
+                put("id", id)
+                put("body", answer)
+              },
+            )
+          } finally {
+            inFlight -= done
+            done.complete(Unit)
+          }
         }
       }
+    }
+  }
+
+  /** [gone] left the bus: each service and part drops what it registered. */
+  private fun forget(gone: String) {
+    for (service in services.values) {
+      runCatching { service.onGone(gone) }.onFailure { log("world: ${service.name}: $it") }
+    }
+    for (part in parts.values.distinct()) {
+      runCatching { part.onGone(gone) }
+        .onFailure { log("world: ${part.javaClass.simpleName}: $it") }
     }
   }
 

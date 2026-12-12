@@ -174,10 +174,19 @@ final class NotificationStream {
   /** What decides which notifications are shown, as of the last cycle ({@link #visibility}). */
   private String lastVisibility;
 
-  /** Whether the app's notifications are on, and each channel's importance, as one string. */
+  /**
+   * Whether the app's notifications are on, whether it holds {@code POST_NOTIFICATIONS} where that
+   * decides ({@link #whyHidden}), and each channel's importance, as one string.
+   */
   private String visibility() {
     NotificationManager manager = manager();
     StringBuilder out = new StringBuilder().append(manager.areNotificationsEnabled());
+    if (Build.VERSION.SDK_INT >= 33) {
+      out.append('|')
+          .append(
+              app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                  == PackageManager.PERMISSION_GRANTED);
+    }
     if (Build.VERSION.SDK_INT >= 26) {
       for (NotificationChannel channel : manager.getNotificationChannels()) {
         out.append('|').append(channel.getId()).append('=').append(channel.getImportance());
