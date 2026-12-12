@@ -766,6 +766,15 @@ class SimulatorBuildsTest {
   }
 
   @Test
+  fun `publishers may be write, for a personal account's repository`() {
+    assertEquals(null, projectConfig.copy(publishers = "write").problem())
+    assertTrue(projectConfig.copy(publishers = "read").problem() != null)
+    assertTrue(RepoPermission.WRITE.meets("write"))
+    assertTrue(!RepoPermission.WRITE.meets("maintain"))
+    assertTrue(!RepoPermission.READ.meets("write"))
+  }
+
+  @Test
   fun `branch builds keep a stable link, replace each other per variant, and end on delete`(
     @TempDir dir: File,
   ) = testApplication {

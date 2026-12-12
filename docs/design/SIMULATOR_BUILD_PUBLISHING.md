@@ -131,7 +131,7 @@ PUT /admin/sim/projects/{owner}/{repo}
   "ownerId": 987654,
   "publishWorkflow": ".github/workflows/sim-publish.yml",
   "publishEnvironment": "sim-publish",
-  "publishers": "maintain",         // minimum repository role: "maintain" (default) or "admin"
+  "publishers": "maintain",         // minimum repository role: "maintain" (default), "admin" or "write"
   "viewers": "write",               // default visibility ceiling; see "Who may run or see a build"
   "maxLiveBuilds": 10,
   "maxBuildBytes": 536870912,
@@ -567,7 +567,9 @@ the token-holding job, and a typed user code for `sim-publish` grants).
 1. **Server upgrades:** drop live builds, or carry the source APK so the host can reconvert (see
    [The artifact](#the-artifact-simbuild)).
 2. **The `publishers` default:** `maintain` (recommended), or `admin` only for repositories where
-   maintain is handed out widely.
+   maintain is handed out widely. A repository owned by a personal account has no maintain role:
+   its collaborators hold write, so such a project sets `write` (and its caller passes
+   `publishers: write` to the reusable workflow) to let them publish.
 3. **Fork PRs:** the split makes them safe to publish on a maintainer's request. Should they be on
    by default once the jail has proven itself, or opt-in per project?
 4. **Network for builds:** real apps want a backend. Is a per-project `allowHosts` list enough, or
