@@ -1213,8 +1213,13 @@ final class PhoneSystemUi {
       JSONObject result = stream.dismiss(item, true);
       if (result.optBoolean("dismissed")) cleared.put(item.key);
       // Another app's: sent to its owner, which cancels it.
-      if (result.has("act")) result.remove("act");
-      if (item.foreign != null && result.has("package")) sent.put(result);
+      if (item.foreign != null && result.has("act")) {
+        sent.put(
+            new Protocol.Json()
+                .put("package", item.foreign.pkg)
+                .put("key", item.foreign.key)
+                .object());
+      }
     }
     Protocol.Json json = new Protocol.Json().put("cleared", cleared);
     if (sent.length() > 0) json.put("sent", sent);
@@ -1502,7 +1507,15 @@ final class PhoneSystemUi {
       JSONObject hit = hits.optJSONObject(i);
       JSONArray b = hit == null ? null : hit.optJSONArray("bounds");
       if (b == null || b.length() != 4) continue;
-      View target = new View(context);
+      String label = null;
+      if ("notification_action".equals(hit.optString("id"))) {
+        List<Notification.Action> actions = NotificationStream.actions(item.notification);
+        int index = hit.optInt("action");
+        if (index >= 0 && index < actions.size() && actions.get(index).title != null) {
+          label = actions.get(index).title.toString();
+        }
+      }
+      View target = new ReplayedTarget(context, label);
       target.setTag(new int[] {b.optInt(0), b.optInt(1), b.optInt(2), b.optInt(3)});
       if ("notification_action".equals(hit.optString("id"))) {
         int index = hit.optInt("action");
@@ -1523,6 +1536,27 @@ final class PhoneSystemUi {
       holder.addView(target);
     }
     return holder;
+  }
+
+  /**
+   * A target over a button of a replayed frame. The button's label is only drawn, so the target
+   * carries it as its text, for {@code hierarchy} and the {@code text} / {@code textContains}
+   * selectors, as a button this app inflates would.
+   */
+  private static final class ReplayedTarget extends View {
+    private final String label;
+
+    ReplayedTarget(Context context, String label) {
+      super(context);
+      this.label = label;
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(
+        android.view.accessibility.AccessibilityNodeInfo info) {
+      super.onInitializeAccessibilityNodeInfo(info);
+      if (label != null) info.setText(label);
+    }
   }
 
   /**

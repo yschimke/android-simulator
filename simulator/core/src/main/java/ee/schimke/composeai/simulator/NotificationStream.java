@@ -732,19 +732,21 @@ final class NotificationStream {
    */
   private JSONObject act(Item item, String act, JSONObject extra) {
     if (world == null) throw new IllegalStateException(item.key + " is not this app's");
-    JSONObject named =
+    // The event is built from this, not from what returns: a caller may change that.
+    String named =
         new Protocol.Json()
             .put("package", item.foreign.pkg)
             .put("key", item.foreign.key)
             .put("act", act)
-            .object();
+            .object()
+            .toString();
     world
         .act(item, act, extra)
         .whenComplete(
             (answer, failure) -> {
               JSONObject event;
               try {
-                event = new JSONObject(named.toString());
+                event = new JSONObject(named);
                 JSONObject result =
                     failure != null ? DeviceBus.error(String.valueOf(failure)) : answer;
                 for (java.util.Iterator<String> k = result.keys(); k.hasNext(); ) {
@@ -763,7 +765,11 @@ final class NotificationStream {
                         }
                       });
             });
-    return named;
+    try {
+      return new JSONObject(named);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /**
