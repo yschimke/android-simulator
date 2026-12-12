@@ -14,7 +14,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** A JVM to debug: calls [tick] every 20 ms until killed. */
@@ -156,8 +155,9 @@ class JdwpTest {
         assertContentEquals(Jdwp.HANDSHAKE, answer)
         val hello = Jdwp.Ddm.chunk("HELO", ByteBuffer.allocate(4).putInt(1).array())
         ddm.getOutputStream().write(Jdwp.Packet.command(7, 0xc7, 0x01, hello).bytes)
-        val reply = assertNotNull(Jdwp.Packet.read(input))
-        assertTrue(reply.isReply)
+        // A JVM still starting when the debugger connects sends it its VMStart event (a command,
+        // not a reply) through the proxy, before or after the HELO's answer.
+        val reply = generateSequence { Jdwp.Packet.read(input) }.first { it.isReply }
         assertEquals(7, reply.id)
         assertEquals("HELO", Jdwp.Ddm.chunks(reply.data).single().first)
       }

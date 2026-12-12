@@ -471,7 +471,16 @@ final class WebViewTab implements AutoCloseable {
 
   /** {@code javaScriptEnabled}: off stops the page's scripts, not {@link #evaluate}'s. */
   void scriptsEnabled(boolean enabled) {
-    cdp.send(session, "Emulation.setScriptExecutionDisabled", json("value", !enabled));
+    // Answered before returning: a load the app queues next must not start, in the browser,
+    // ahead of the switch (the page's scripts would run, or not, against the app's setting).
+    try {
+      cdp.send(session, "Emulation.setScriptExecutionDisabled", json("value", !enabled))
+          .get(5, java.util.concurrent.TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+      System.err.println("webview: javaScriptEnabled=" + enabled + " not applied: " + e);
+    }
   }
 
   /** The page's background where it draws none ({@code setBackgroundColor}), as ARGB. */
