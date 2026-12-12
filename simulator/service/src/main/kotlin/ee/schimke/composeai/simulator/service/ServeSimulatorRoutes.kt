@@ -8,6 +8,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveStream
+import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondFile
 import io.ktor.server.response.respondText
@@ -1781,8 +1782,7 @@ internal fun Route.installSimulatorRoutes(
       call.respondText("not found", status = HttpStatusCode.NotFound)
       return@get
     }
-    call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
-    call.respondBytes(rcPlayer, ContentType.Application.JavaScript)
+    respondAsset(call, "bundle.js", rcPlayer, ContentType.Application.JavaScript)
   }
 
   // rc-players' RC stream receiver (`?render=rc`), a Wasm module and its loaders: it applies the
@@ -1800,11 +1800,10 @@ internal fun Route.installSimulatorRoutes(
     val bytes =
       rcStreamFiles[name]
         ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound)
-    call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
     val type =
       if (name.endsWith(".wasm")) ContentType("application", "wasm")
       else ContentType.Application.JavaScript
-    call.respondBytes(bytes, type)
+    respondAsset(call, "edit-stream/$name", bytes, type)
   }
 
   // rc-players' Compose Multiplatform player built for the browser (`?render=cmp`), when the build
@@ -1825,6 +1824,13 @@ internal fun Route.installSimulatorRoutes(
     if (name !in rcCmpFiles) {
       return@get call.respondText("not found", status = HttpStatusCode.NotFound)
     }
+    // A revalidation of a file already hashed needs no read from the jar.
+    val known = assetTags["cmp/$name"]
+    if (known != null && ifNoneMatchHits(call.request.headers[HttpHeaders.IfNoneMatch], known)) {
+      call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
+      call.response.headers.append(HttpHeaders.ETag, known)
+      return@get call.respond(HttpStatusCode.NotModified)
+    }
     val bytes =
       withContext(Dispatchers.IO) {
         ServeSimulator::class.java.getResourceAsStream("/rc-player/cmp/$name")?.use {
@@ -1837,10 +1843,10 @@ internal fun Route.installSimulatorRoutes(
       // secret the framing page holds. Framed by the viewer, and by the embed page in turn, so any
       // ancestor may frame it (this policy's frame-ancestors overrides the edge's X-Frame-Options).
       call.response.headers.append("Content-Security-Policy", rcCmpPolicy)
+      call.respondBytes(bytes, rcCmpContentType(name))
     } else {
-      call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
+      respondAsset(call, "cmp/$name", bytes, rcCmpContentType(name))
     }
-    call.respondBytes(bytes, rcCmpContentType(name))
   }
 
   // The apps this visitor could start, linked to their pages; signed out, a way to sign in.
@@ -1983,6 +1989,46 @@ internal val rcCmpPolicy: String =
       "frame-ancestors *",
     )
     .joinToString("; ")
+
+// Strong validators for the players' files, by name: they come from the service's jar, so they
+// change only with a new service, and hashing each once is enough.
+private val assetTags = ConcurrentHashMap<String, String>()
+
+internal fun assetTag(bytes: ByteArray): String =
+  "\"" +
+    java.security.MessageDigest.getInstance("SHA-256").digest(bytes).take(16).joinToString("") {
+      "%02x".format(it)
+    } +
+    "\""
+
+/**
+ * True when an `If-None-Match` header names [tag], compared weakly: an edge that compresses the
+ * response (zstd, gzip) may hand the browser a weakened `W/` copy of it.
+ */
+internal fun ifNoneMatchHits(header: String?, tag: String): Boolean =
+  header != null &&
+    header.split(',').any { it.trim().removePrefix("W/").let { t -> t == tag || t == "*" } }
+
+/**
+ * A player file, cached for an hour and then revalidated: the ETag turns a later visit's request
+ * for the 20-odd MB of Wasm and fonts into a 304, so the browser keeps its copy (and, for the Wasm,
+ * the code it compiled from it) across the hour's expiry.
+ */
+private suspend fun respondAsset(
+  call: ApplicationCall,
+  key: String,
+  bytes: ByteArray,
+  type: ContentType,
+) {
+  val tag = assetTags.getOrPut(key) { assetTag(bytes) }
+  call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
+  call.response.headers.append(HttpHeaders.ETag, tag)
+  if (ifNoneMatchHits(call.request.headers[HttpHeaders.IfNoneMatch], tag)) {
+    call.respond(HttpStatusCode.NotModified)
+    return
+  }
+  call.respondBytes(bytes, type)
+}
 
 internal fun rcCmpContentType(name: String): ContentType =
   when (name.substringAfterLast('.')) {
