@@ -229,6 +229,63 @@ class WorldTest {
     }
   }
 
+  @Test
+  fun aProcessThatJoinsAgainIsNotForgottenWithItsPredecessor() {
+    // A restarted process can join at its old address while the world still finishes the old one's
+    // requests: what the new one registers must outlive the old one's cleanup.
+    val release = java.util.concurrent.CountDownLatch(1)
+    val entered = java.util.concurrent.CountDownLatch(1)
+    val registered = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+    val part =
+      object : WorldOps {
+        override val ops = setOf("slow", "register")
+
+        override fun onRequest(op: String, body: JsonObject, call: WorldCall): JsonObject {
+          if (op == "slow") {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+          } else {
+            registered += call.from
+          }
+          events += op
+          return JsonObject(emptyMap())
+        }
+
+        override fun onGone(address: String) {
+          registered -= address
+          events += "gone"
+        }
+      }
+    val hub = DataLayerHub().start()
+    val world = World(emptyList(), parts = listOf(part)).connect(hub.port.toString())
+    val old = Node(hub.port, "com.example.restarted")
+    var again: Node? = null
+    try {
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+      while (hub.connected < 2 && System.nanoTime() < deadline) Thread.sleep(10)
+      old.sendRequest("slow")
+      assertTrue(entered.await(5, TimeUnit.SECONDS))
+      old.close()
+      while (hub.connected > 1 && System.nanoTime() < deadline) Thread.sleep(10)
+      again = Node(hub.port, "com.example.restarted")
+      while (hub.connected < 2 && System.nanoTime() < deadline) Thread.sleep(10)
+      again.sendRequest("register")
+      Thread.sleep(200) // the new process's request waits for its predecessor to be forgotten
+      assertEquals(emptyList(), events.toList())
+      release.countDown()
+      val done = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+      while (events.size < 3 && System.nanoTime() < done) Thread.sleep(10)
+      assertEquals(listOf("slow", "gone", "register"), events)
+      assertEquals(setOf("com.example.restarted"), registered.toSet())
+    } finally {
+      release.countDown()
+      again?.close()
+      world.close()
+      hub.close()
+    }
+  }
+
   private fun awaitConnected(count: Int) {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
     while (hub.connected < count && System.nanoTime() < deadline) Thread.sleep(10)

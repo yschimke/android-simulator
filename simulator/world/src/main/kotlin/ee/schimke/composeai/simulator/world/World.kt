@@ -152,6 +152,13 @@ constructor(
    */
   private val running = ConcurrentHashMap<String, MutableSet<CompletableFuture<Unit>>>()
 
+  /**
+   * Each address whose leaving is still being handled (its earlier requests are finishing): a
+   * process that joins again at that address has its requests run after its predecessor is
+   * forgotten, so that cleanup cannot drop what the new one registers.
+   */
+  private val leaving = ConcurrentHashMap<String, CompletableFuture<Void>>()
+
   private val nextId = AtomicLong(1)
   private val waiting = ConcurrentHashMap<Long, Pending>()
 
@@ -281,7 +288,16 @@ constructor(
           }
         }
         val before = running[gone]?.toTypedArray() ?: emptyArray()
-        CompletableFuture.allOf(*before).whenComplete { _, _ -> forget(gone) }
+        val cleanup = CompletableFuture<Void>()
+        leaving.merge(gone, cleanup) { earlier, next -> CompletableFuture.allOf(earlier, next) }
+        CompletableFuture.allOf(*before).whenComplete { _, _ ->
+          try {
+            forget(gone)
+          } finally {
+            cleanup.complete(null)
+            leaving.computeIfPresent(gone) { _, gate -> gate.takeUnless { it.isDone } }
+          }
+        }
       }
       "reply" -> {
         if (field("to") != address) return
@@ -300,7 +316,7 @@ constructor(
         val done = CompletableFuture<Unit>()
         val inFlight = running.computeIfAbsent(from) { ConcurrentHashMap.newKeySet() }
         inFlight += done
-        calls.execute {
+        val task = Runnable {
           try {
             val answer =
               try {
@@ -321,6 +337,12 @@ constructor(
             inFlight -= done
             done.complete(Unit)
           }
+        }
+        val gate = leaving[from]
+        if (gate == null) {
+          calls.execute(task)
+        } else {
+          gate.whenComplete { _, _ -> runCatching { calls.execute(task) } }
         }
       }
     }
