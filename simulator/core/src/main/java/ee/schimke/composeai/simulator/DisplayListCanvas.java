@@ -16,7 +16,10 @@ import android.graphics.Region;
 import android.graphics.RenderNode;
 import android.graphics.Typeface;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -863,6 +866,17 @@ public final class DisplayListCanvas extends Canvas {
       raster(pixels);
       return;
     }
+    if (appFace(paint, p.optString("family"))) {
+      // A frontend draws text in the system face its family names: an app's own font (Jetsnack's
+      // Karla) is recorded as its glyphs' outlines instead, which every frontend fills as drawn.
+      Path outline = new Path();
+      paint.getTextPath(text, 0, text.length(), x, y, outline);
+      JSONObject svg = DisplayLists.path(outline);
+      if (svg != null) {
+        shape(paint, q -> op("path", svg, q), pixels);
+        return;
+      }
+    }
     if (paint.getLetterSpacing() != 0f) advances(text, paint, p);
     draw(
         () -> {
@@ -906,6 +920,31 @@ public final class DisplayListCanvas extends Canvas {
     } catch (org.json.JSONException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  /** Whether each typeface seen is an app's own (true) rather than the system face it names. */
+  private static final Map<Typeface, Boolean> APP_FACES =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
+  private static final String FACE_SAMPLE = "Hamburgefonstiv 0123456789";
+
+  /**
+   * Whether [paint]'s typeface is not the system face of [family]: an app's own font, whose
+   * widths differ from that face's for the same text at the same size, weight and style.
+   */
+  private static boolean appFace(Paint paint, String family) {
+    Typeface face = paint.getTypeface();
+    if (face == null) return false;
+    return APP_FACES.computeIfAbsent(
+        face,
+        f -> {
+          Paint sample = new Paint();
+          sample.setTypeface(f);
+          sample.setTextSize(100f);
+          float[] widths = new float[FACE_SAMPLE.length()];
+          sample.getTextWidths(FACE_SAMPLE, widths);
+          return !Arrays.equals(widths, systemWidths(FACE_SAMPLE, sample, family));
+        });
   }
 
   /** [text]'s widths in the system face of [family], at [paint]'s weight and style. */
