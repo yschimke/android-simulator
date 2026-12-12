@@ -236,7 +236,7 @@ class WebPreviewShots {
 
     page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "foldable")
     shot("viewer-start-foldable", "Viewer: the phone switched to a foldable before it starts")
-    page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "phone")
+    page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "phone-large")
 
     runtime.bootEvents = false
     page.click(".device.pending.phone button.go")
