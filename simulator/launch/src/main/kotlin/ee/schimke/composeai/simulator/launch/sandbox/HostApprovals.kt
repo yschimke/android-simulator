@@ -125,17 +125,27 @@ public class HostApprovals(
     /** How many hosts may wait for a decision at once. */
     public const val MAX_PENDING: Int = 32
 
-    /** What [grant] and [deny] take: a lower-case DNS name or an address, no wildcards. */
+    /** The names [grant] and [deny] take (they take IPv6 literals too): no wildcards. */
     public val HOST: Regex =
       Regex("[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
 
     private fun normalize(host: String): String {
-      val h = host.trim().lowercase().trimEnd('.')
-      require(h.length in 1..253 && HOST.matches(h)) {
+      val h = host.trim().lowercase().trimEnd('.').removePrefix("[").removeSuffix("]")
+      require(h.length in 1..253 && (HOST.matches(h) || isIpv6Literal(h))) {
         "a host is a name like api.example.com, not '$host'"
       }
       return h
     }
+
+    /**
+     * Whether [host] is an IPv6 address, as the proxy passes one (without its brackets): parsed as
+     * a literal only, so no name is looked up.
+     */
+    private fun isIpv6Literal(host: String): Boolean =
+      ':' in host &&
+        host.all { it.isDigit() || it in 'a'..'f' || it == ':' || it == '.' } &&
+        runCatching { java.net.InetAddress.getByName(host) is java.net.Inet6Address }
+          .getOrDefault(false)
 
     /** Whether a grant of [granted] covers [host]: the same name, or a subdomain of it. */
     internal fun covers(granted: String, host: String): Boolean =

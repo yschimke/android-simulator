@@ -84,6 +84,17 @@ class HostApprovalsTest {
   }
 
   @Test
+  fun `an IPv6 literal the proxy asked about can be answered`() {
+    val approvals = HostApprovals(waitMs = 1)
+    assertFalse(approvals.await("2001:4860:4860::8888", 443))
+    approvals.grant("[2001:4860:4860::8888]")
+    assertTrue(approvals.await("2001:4860:4860::8888", 443))
+    approvals.deny("2606:4700::1111")
+    assertFalse(approvals.await("2606:4700::1111", 443))
+    assertFailsWith<IllegalArgumentException> { approvals.grant("2001:db8::zz") }
+  }
+
+  @Test
   fun `only host names are granted`() {
     val approvals = HostApprovals()
     for (bad in listOf("", "*.example.com", "example.com/path", "http://example.com", "a b")) {

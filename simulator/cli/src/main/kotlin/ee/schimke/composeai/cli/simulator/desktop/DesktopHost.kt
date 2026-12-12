@@ -122,11 +122,16 @@ internal class AwtDesktopHost(
 
   override fun choose(title: String, lines: List<String>, yes: String, no: String): Boolean =
     onEdt {
-      // A JLabel renders `<html>` as markup (remote images included): each line is set as text
-      // with that turned off.
+      // A JLabel renders `<html>` as markup (remote images included), and decides so when its text
+      // is set: each label is made empty, has that turned off, and only then gets its line.
       val labels =
         lines
-          .map { javax.swing.JLabel(it).apply { putClientProperty("html.disable", true) } }
+          .map { line ->
+            javax.swing.JLabel().apply {
+              putClientProperty("html.disable", true)
+              text = line
+            }
+          }
           .toTypedArray()
       JOptionPane.showOptionDialog(
         owner(),
