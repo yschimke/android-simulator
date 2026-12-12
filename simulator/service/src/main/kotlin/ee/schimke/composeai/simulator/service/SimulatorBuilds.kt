@@ -466,6 +466,7 @@ class SimulatorBuildRegistry(
     }
     // A build that replaces one of the same PR or branch and variant does not add to the count:
     // the one it replaces ends within the hour, so a long-lived branch always gets its new push.
+    // Nor do builds another line has already replaced, which are only finishing their hour.
     val probe =
       SimulatorBuildRecord(
         buildId = "",
@@ -479,7 +480,8 @@ class SimulatorBuildRegistry(
         expiresAtEpochMillis = 0,
         archiveSha256 = "",
       )
-    val liveForProject = listLiveBuilds(project.project).filterNot { probe.sameLine(it) }
+    val liveForProject =
+      withoutReplaced(listLiveBuilds(project.project)).filterNot { probe.sameLine(it) }
     if (liveForProject.size >= config.maxLiveBuilds) {
       return CreateResult.Invalid(
         429,
@@ -603,6 +605,24 @@ class SimulatorBuildRegistry(
       .filter { !it.expired && it.expiresAtEpochMillis > now }
       .filter { projectFilter == null || it.project.equals(projectFilter, ignoreCase = true) }
       .sortedByDescending { it.createdAtEpochMillis }
+  }
+
+  /**
+   * [live] (newest first) without the builds a newer one of their PR or branch and variant has
+   * replaced: beyond the newest [MAX_BUILDS_PER_PR] of a PR, or the newest of a branch.
+   */
+  private fun withoutReplaced(live: List<SimulatorBuildRecord>): List<SimulatorBuildRecord> {
+    val kept = mutableListOf<SimulatorBuildRecord>()
+    for (build in live) {
+      val keep =
+        when {
+          build.branch != null -> MAX_BUILDS_PER_BRANCH
+          build.pr != null -> MAX_BUILDS_PER_PR
+          else -> Int.MAX_VALUE
+        }
+      if (kept.count { it.sameLine(build) } < keep) kept += build
+    }
+    return kept
   }
 
   /**

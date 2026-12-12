@@ -942,10 +942,22 @@ class SimulatorBuildsTest {
       "/b/${id(sdui2.bodyAsText())}?start=confetti%3A%2F%2Fs",
       toSdui.headers[HttpHeaders.Location],
     )
-    // The debug build was not touched by the variant's push.
+    // At maxLiveBuilds (2) with sduiDebug's replaced build finishing its hour, a push of debug
+    // still replaces debug's: a replaced build of another variant does not count.
+    val debug2 = publish(null)
+    assertEquals(HttpStatusCode.Created, debug2.status, debug2.bodyAsText())
+    // The first debug build has its hour left; the stable link moved to the new one.
+    assertEquals(now + 60 * 60_000L, builds.getBuild(id(debug.bodyAsText()))!!.expiresAtEpochMillis)
     assertEquals(
-      now - 60_000L + 30L * 24 * 60 * 60_000L,
-      builds.getBuild(id(debug.bodyAsText()))!!.expiresAtEpochMillis,
+      "/b/${id(debug2.bodyAsText())}",
+      noRedirects
+        .get("/p/yschimke/confetti/main") { header("X-Test-User", "reviewer") }
+        .headers[HttpHeaders.Location],
+    )
+    // The sduiDebug build was not touched by debug's push.
+    assertEquals(
+      now + 30L * 24 * 60 * 60_000L,
+      builds.getBuild(id(sdui2.bodyAsText()))!!.expiresAtEpochMillis,
     )
 
     // Listing filters by branch and variant.
@@ -966,7 +978,7 @@ class SimulatorBuildsTest {
         setBody(payload)
       }
     assertEquals(HttpStatusCode.OK, hook.status)
-    assertEquals("""{"updated":2}""", hook.bodyAsText(), "the replaced build already ends sooner")
+    assertEquals("""{"updated":2}""", hook.bodyAsText(), "the replaced builds already end sooner")
     now += 61 * 60_000L
     assertEquals(emptyList(), builds.listLiveBuilds("yschimke/confetti"))
 
