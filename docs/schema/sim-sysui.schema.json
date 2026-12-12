@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-sysui.schema.json",
   "title": "sim-sysui/1",
-  "description": "The system UI's device-bus ops between a device's apps and its world (docs/design/SIMULATOR_SYSUI_WORLD.md): notifications first. Frames are the device bus's (DeviceBus: a big-endian int32 length, then one UTF-8 JSON object, relayed by the hub). A request names its `op`; its reply echoes the request's `id` and carries the op's reply `body`, or the `error` it failed with (sim-transport/1's). The world's address is `android`; it tells every app of a change with a `broadcast` frame. $defs/ops/<op> gives each op's direction (x-from → x-to), its request body and its reply body. Each app posts its own notifications, drawn by itself; any app's shade lists the device's and acts on another app's through the world. A notification's PendingIntents are records the world holds (`pendingIntentRecord`), so it outlives the process that posted it; intents are `android-values/1` (android-values.schema.json). The device's battery, networks and wall clock are the world's too (`deviceState`, `deviceStateSet`, `deviceStateChanged`): every app shows and broadcasts the same ones. Unknown keys are ignored, so a later minor version may add them.",
+  "description": "The system UI's device-bus ops between a device's apps and its world (docs/design/SIMULATOR_SYSUI_WORLD.md): notifications first. Frames are sim-device-bus/1's, which these ops and events extend. A request names its `op`; its reply echoes the request's `id` and carries the op's reply `body`, or the `error` it failed with (sim-transport/1's). The world's address is `android`; it tells every app of a change with a `broadcast` frame. $defs/ops/<op> gives each op's direction (x-from → x-to), its request body and its reply body. Each app posts its own notifications, drawn by itself; any app's shade lists the device's and acts on another app's through the world. A notification's PendingIntents are records the world holds (`pendingIntentRecord`), so it outlives the process that posted it; intents are `android-values/1` (android-values.schema.json). The device's battery, networks and wall clock are the world's too (`deviceState`, `deviceStateSet`, `deviceStateChanged`): every app shows and broadcasts the same ones. Unknown keys are ignored, so a later minor version may add them.",
   "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/reply" }, { "$ref": "#/$defs/broadcast" }, { "$ref": "#/$defs/bye" }],
   "$defs": {
     "address": {
@@ -18,7 +18,7 @@
         "from": { "$ref": "#/$defs/address" },
         "to": { "$ref": "#/$defs/address" },
         "pid": { "type": "integer" },
-        "pkg": { "type": "string" },
+        "package": { "description": "The sender's app.", "type": "string", "minLength": 1 },
         "id": { "description": "Chosen by the sender, unique among its open requests.", "type": "integer", "minimum": 1 },
         "op": {
           "enum": ["notificationPost", "notificationRemove", "notificationList", "notificationAct", "pendingIntentRecord", "pendingIntentCancel", "pendingIntentSend", "pendingIntentRun", "deviceState", "deviceStateSet", "bridgingConfig"]
@@ -26,6 +26,7 @@
         "body": { "type": "object" }
       },
       "allOf": [
+        { "$ref": "https://github.com/yschimke/android-simulator/docs/schema/sim-device-bus.schema.json#/$defs/frames/request" },
         { "if": { "properties": { "op": { "const": "notificationPost" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationPost/request" } } } },
         { "if": { "properties": { "op": { "const": "notificationRemove" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationRemove/request" } } } },
         { "if": { "properties": { "op": { "const": "notificationList" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationList/request" } } } },
@@ -51,7 +52,8 @@
         "body": { "type": "object" },
         "error": { "$ref": "https://github.com/yschimke/android-simulator/docs/schema/sim-transport.schema.json#/$defs/error" }
       },
-      "oneOf": [{ "required": ["body"] }, { "required": ["error"] }]
+      "oneOf": [{ "required": ["body"] }, { "required": ["error"] }],
+      "allOf": [{ "$ref": "https://github.com/yschimke/android-simulator/docs/schema/sim-device-bus.schema.json#/$defs/frames/reply" }]
     },
     "key": {
       "description": "A notification's key within its app, as the `notification` command names it (NotificationStream.keyOf): its id, or `<tag>:<id>`. With its `package` it names the notification on the device.",
@@ -99,8 +101,10 @@
       "required": ["type", "from"],
       "properties": {
         "type": { "const": "bye" },
-        "from": { "$ref": "#/$defs/address" }
-      }
+        "from": { "$ref": "#/$defs/address" },
+        "package": { "$ref": "#/$defs/package" }
+      },
+      "allOf": [{ "$ref": "https://github.com/yschimke/android-simulator/docs/schema/sim-device-bus.schema.json#/$defs/frames/bye" }]
     },
     "image": {
       "description": "A bitmap: its size and PNG bytes, base64, as displaylist/1's images are.",
@@ -528,6 +532,8 @@
         "body": { "type": "object" }
       },
       "allOf": [
+        { "$ref": "https://github.com/yschimke/android-simulator/docs/schema/sim-device-bus.schema.json#/$defs/frames/broadcast" },
+        
         { "if": { "properties": { "event": { "const": "notificationsChanged" } } }, "then": { "properties": { "body": { "maxProperties": 0 } } } },
         {
           "if": { "properties": { "event": { "const": "deviceStateChanged" } } },

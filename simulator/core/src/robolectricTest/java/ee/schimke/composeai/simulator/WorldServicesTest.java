@@ -877,7 +877,7 @@ public class WorldServicesTest {
           new Protocol.Json()
               .put("type", "hello")
               .put("from", address)
-              .put("pkg", pkg)
+              .put("package", pkg)
               .object());
       Thread reader =
           new Thread(
@@ -908,7 +908,7 @@ public class WorldServicesTest {
           new Protocol.Json()
               .put("type", "request")
               .put("from", address)
-              .put("pkg", pkg)
+              .put("package", pkg)
               .put("to", to)
               .put("id", id)
               .put("op", op)

@@ -7,6 +7,7 @@ refused, and the frame types it lists are exactly the ones the simulator's code 
 The schema checks need jsonschema, and are skipped without it; the check against the code is not.
 """
 
+import glob
 import json
 import os
 import re
@@ -33,7 +34,8 @@ def schema_validator(schema):
     from referencing import Registry, Resource
 
     registry = Registry()
-    for name in ("android-values.schema.json", "sim-transport.schema.json"):
+    for name in ("android-values.schema.json", "sim-transport.schema.json",
+                 "sim-device-bus.schema.json"):
         other = load(name)
         registry = registry.with_resource(other["$id"], Resource.from_contents(other))
     return jsonschema.Draft202012Validator(schema, registry=registry)
@@ -286,6 +288,160 @@ class SimTransportTest(unittest.TestCase):
 CORE = ("core", "src", "main", "java", "ee", "schimke", "composeai", "simulator")
 
 
+DEVICE_BUS = "https://github.com/yschimke/android-simulator/docs/schema/sim-device-bus.schema.json"
+HANDLER = re.compile(r'DeviceBus\.(on|onBinderThread|onBroadcast)\(\s*([\w."]+)')
+CONSTANT = re.compile(r'static final String (\w+)\s*=\s*"([^"]*)"')
+
+
+def handled():
+    """Each op and event an app's simulator handles: (requests, broadcasts), from the code."""
+    files = glob.glob(os.path.join(SIM, "*", "src", "main", "java", "**", "*.java"), recursive=True)
+    constants = {}
+    for f in files:
+        with open(f, encoding="utf-8") as text:
+            for name, value in CONSTANT.findall(text.read()):
+                constants[(os.path.basename(f)[:-5], name)] = value
+    ops, events = set(), set()
+    for f in files:
+        with open(f, encoding="utf-8") as text:
+            code = text.read()
+        owner = os.path.basename(f)[:-5]
+        for kind, arg in HANDLER.findall(code):
+            if arg.startswith('"'):
+                name = arg.strip('"')
+            else:
+                key = tuple(arg.split(".")) if "." in arg else (owner, arg)
+                name = constants[key]
+            (events if kind == "onBroadcast" else ops).add(name)
+    return ops, events
+
+
+class SimDeviceBusTest(unittest.TestCase):
+    """sim-device-bus/1: the device bus between a device's processes and its world."""
+
+    def setUp(self):
+        self.schema = load("sim-device-bus.schema.json")
+        self.ops = self.schema["$defs"]["ops"]
+        self.events = self.schema["$defs"]["events"]
+        self.entries = transcript("sim-device-bus.jsonl")
+        self.sysui = load("sim-sysui.schema.json")
+
+    def test_the_catalogue_is_what_the_code_handles(self):
+        ops, events = handled()
+        sysui_ops = set(self.sysui["$defs"]["ops"])
+        sysui_events = set(self.sysui["$defs"]["broadcast"]["properties"]["event"]["enum"])
+        # ping every node answers (DeviceBus registers it as it joins), worldServices the world.
+        self.assertEqual(ops - sysui_ops, set(self.ops) - {"ping", "worldServices"})
+        self.assertEqual(events - sysui_events, set(self.events))
+        self.assertFalse(set(self.ops) & sysui_ops)
+        world = source("world", "src", "main", "kotlin", "ee", "schimke", "composeai", "simulator",
+                       "world", "World.kt")
+        for op in ("ping", "worldServices", "binderTransact"):
+            self.assertIn('"%s"' % op, world, op)
+
+    def test_each_op_and_event_binds_its_body(self):
+        rules = self.schema["$defs"]["frames"]["request"]["allOf"]
+        self.assertEqual({r["if"]["properties"]["op"]["const"] for r in rules}, set(self.ops))
+        rules = self.schema["$defs"]["frames"]["broadcast"]["allOf"]
+        self.assertEqual({r["if"]["properties"]["event"]["const"] for r in rules}, set(self.events))
+        for name, op in self.ops.items():
+            for key in ("description", "x-from", "x-to", "request", "reply"):
+                self.assertIn(key, op, name)
+            self.assertIn(op["x-thread"], ("main", "binder"), name)
+
+    def test_the_transcript_asks_and_answers_every_op(self):
+        asked = {e["op"] for e in self.entries if e["frame"]["type"] == "request"}
+        heard = {e["op"] for e in self.entries if e["frame"]["type"] == "broadcast"}
+        # An op outside the catalogue is there only to be refused: UNKNOWN_TRANSACTION.
+        unknown = {e["frame"]["error"]["code"] for e in self.entries
+                   if e["op"] not in self.ops and e["frame"]["type"] == "reply"}
+        self.assertEqual(unknown, {-74})
+        self.assertEqual(asked & set(self.ops), set(self.ops))
+        self.assertEqual(heard, set(self.events))
+        open_ids = {}
+        joined = set()
+        for e in self.entries:
+            frame = e["frame"]
+            if frame["type"] == "hello":
+                joined.add(frame["from"])
+            elif frame["type"] == "bye":
+                # What waited on the node that left fails with DEAD_OBJECT: processExit's, here.
+                for key, (asker, asked_of, op) in list(open_ids.items()):
+                    if asked_of == frame["from"]:
+                        self.assertIs(self.ops[op]["reply"], False, op)
+                        del open_ids[key]
+            elif frame["type"] == "request":
+                self.assertIn(frame["from"], joined, e["note"])
+                open_ids[(frame["from"], frame["id"])] = (frame["from"], frame["to"], frame["op"])
+            elif frame["type"] == "reply":
+                asker, asked_of, op = open_ids.pop((frame["to"], frame["id"]))
+                self.assertEqual((frame["from"], op), (asked_of, e["op"]), e["note"])
+        self.assertEqual(open_ids, {})
+
+    @unittest.skipIf(jsonschema is None, "needs jsonschema")
+    def test_it_is_a_json_schema_and_the_transcript_validates(self):
+        jsonschema.Draft202012Validator.check_schema(self.schema)
+        validator = schema_validator(self.schema)
+        for entry in self.entries:
+            with self.subTest(entry["note"]):
+                validator.validate(entry["frame"])
+                if entry["frame"]["type"] == "reply" and "body" in entry["frame"]:
+                    self.reply_validator(entry["op"]).validate(entry["frame"]["body"])
+
+    def reply_validator(self, op):
+        return schema_validator(
+            {"$id": self.schema["$id"], "$ref": "#/$defs/ops/%s/reply" % op, "$defs": self.schema["$defs"]})
+
+    @unittest.skipIf(jsonschema is None, "needs jsonschema")
+    def test_it_refuses_malformed_frames(self):
+        validator = schema_validator(self.schema)
+
+        def first(op):
+            return next(e["frame"] for e in self.entries if e["frame"].get("op") == op
+                        or e["frame"].get("event") == op)
+
+        def changed(frame, **body):
+            return dict(frame, body={k: v for k, v in dict(frame["body"], **body).items() if v is not None})
+
+        hello = next(e["frame"] for e in self.entries if e["frame"]["type"] == "hello")
+        query = first("provider")
+        transact = first("binderTransact")
+        split = next(e["frame"] for e in self.entries if "split" in e["frame"].get("body", {}))
+        bad = {
+            "a hello naming its app pkg": {k: v for k, v in dict(hello, pkg=hello["package"]).items()
+                                           if k != "package"},
+            "a hello of no process": {k: v for k, v in hello.items() if k != "pid"},
+            "a request of no package": {k: v for k, v in query.items() if k != "package"},
+            "a request numbered 0": dict(query, id=0),
+            "a request with a key the bus does not know": dict(query, priority=1),
+            "a provider call of no method": changed(query, method=None),
+            "a provider call of a method it has not": changed(query, method="truncate"),
+            "a provider write of no bytes": changed(query, method="openFile", write=True, mode="w"),
+            "a binder call with a parcel twice": changed(transact, data="AAAA"),
+            "a binder call with no parcel": changed(transact, items=None),
+            "a split with no partner": dict(split, body=dict(split["body"], split={
+                k: v for k, v in split["body"]["split"].items() if k != "partner"})),
+            "a clip of no time": changed(first("clipboard"), time=None),
+            "a setting of a table there is not": changed(first("setting"), table="private"),
+            "a reply both answered and failed":
+                {"type": "reply", "from": "a", "to": "b", "id": 1, "body": {}, "error": {"code": -5, "message": "x"}},
+            "a bye written by an app": dict(hello, type="bye"),
+        }
+        for why, frame in bad.items():
+            with self.subTest(why):
+                self.assertFalse(validator.is_valid(frame), why)
+        for op, why, body in [
+            ("pendingSend", "a send that was not cancelled after all", {"canceled": False}),
+            ("provider", "a provider answer of two results", {"count": 1, "uri": "content://a/1"}),
+            ("binderTransact", "a binder answer in both forms", {"reply": "AAAA", "items": []}),
+            ("orderedDeliver", "an ordered step that does not say whether it aborted",
+             {"code": 0, "data": None, "extras": None}),
+            ("processExit", "an answer to an exit", {}),
+        ]:
+            with self.subTest(why):
+                self.assertFalse(self.reply_validator(op).is_valid(body), why)
+
+
 class SimSysuiTest(unittest.TestCase):
     """sim-sysui/1: the device's notifications, between each app and the world (SIMULATOR_SYSUI_WORLD.md)."""
 
@@ -298,7 +454,9 @@ class SimSysuiTest(unittest.TestCase):
         listed = self.schema["$defs"]["request"]["properties"]["op"]["enum"]
         self.assertEqual(set(listed), set(self.ops))
         bound = {}
-        for rule in self.schema["$defs"]["request"]["allOf"]:
+        envelope, *rules = self.schema["$defs"]["request"]["allOf"]
+        self.assertEqual(envelope["$ref"], DEVICE_BUS + "#/$defs/frames/request")
+        for rule in rules:
             op = rule["if"]["properties"]["op"]["const"]
             then = rule["then"]["properties"]
             self.assertEqual(then["body"]["$ref"], "#/$defs/ops/%s/request" % op)
