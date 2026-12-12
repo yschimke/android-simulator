@@ -670,6 +670,9 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
     }
     @Override
     public void callApplicationOnCreate(Application app) {
+      // The simulated monotonic clock level with the host's, before the app's providers and
+      // onCreate: its native code reads the host's, and on a device both are one (MonotonicClock).
+      MonotonicClock.alignWithHost();
       // A manifest parsed from an APK leaves the process name unset, where a device defaults it
       // to the package. WorkManager compares the two to decide it runs in the app's main process,
       // and otherwise schedules nothing in-process (Robolectric's JobScheduler never runs a job).

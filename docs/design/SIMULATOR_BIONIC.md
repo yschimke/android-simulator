@@ -83,6 +83,11 @@ once its imports resolve. In LNReader's 30 libraries:
        not exited. For the same reason `BionicLibraries` empties each library's `.fini_array`,
        which glibc's linker also runs at exit: ZigZag's `libnms.so` lists a function that takes a
        `JavaVM*` there, and the VM thread jumped into its data calling it.
+   - Java's monotonic clock (`System.nanoTime()`, `SystemClock.uptimeMillis()`) starts level with
+     the host's `CLOCK_MONOTONIC`, which native code reads directly (`MonotonicClock`). On a device
+     they are one clock, and engines mix them: Robolectric's starts at 100 ms, and Unity's player,
+     comparing a frame time from Java with its own reads, counted every frame as 0.00001 s of
+     unscaled time, so Alto's Odyssey's splash fades never finished.
    - **`liblog.so`, `libandroid.so`, `libjnigraphics.so`** reuse the React Native host builds'
      shims. `libandroid.so` adds a real `ANativeWindow` over the Java `Surface` it is made from
      (`nativewindow.c`), and the APIs a native main loop uses (`platform.c`): `ALooper` (epoll,
