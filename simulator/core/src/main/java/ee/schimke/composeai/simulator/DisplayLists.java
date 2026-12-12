@@ -17,7 +17,9 @@ import android.os.Build;
 import android.view.Display;
 import android.view.View;
 import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -387,7 +389,52 @@ public final class DisplayLists {
     if (typeface == null) return "sans-serif";
     if (typeface.equals(Typeface.MONOSPACE)) return "monospace";
     if (typeface.equals(Typeface.SERIF)) return "serif";
-    return "sans-serif";
+    String family = systemFamily(typeface);
+    return family != null ? family : "sans-serif";
+  }
+
+  /** Each typeface's system family, as {@link #systemFamily} found it; "" for an app's own. */
+  private static final Map<Typeface, String> SYSTEM_FAMILIES =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
+  private static final String FACE_SAMPLE = "Hamburgefonstiv 0123456789";
+
+  private static final String[] SYSTEM_FAMILY_NAMES = {"sans-serif", "serif", "monospace"};
+
+  /**
+   * The system family whose face [typeface] is, at its weight and style: {@code sans-serif},
+   * {@code serif} or {@code monospace}, the one whose widths for a sample text are its own; null
+   * for any other face, such as an app's own font, which a frontend has no face for.
+   */
+  static String systemFamily(Typeface typeface) {
+    if (typeface == null) return "sans-serif";
+    String found =
+        SYSTEM_FAMILIES.computeIfAbsent(
+            typeface,
+            face -> {
+              float[] own = sampleWidths(face);
+              int weight =
+                  Build.VERSION.SDK_INT >= 28 ? face.getWeight() : face.isBold() ? 700 : 400;
+              for (String name : SYSTEM_FAMILY_NAMES) {
+                Typeface base = Typeface.create(name, Typeface.NORMAL);
+                Typeface system =
+                    Build.VERSION.SDK_INT >= 28
+                        ? Typeface.create(base, weight, face.isItalic())
+                        : Typeface.create(base, face.getStyle());
+                if (Arrays.equals(own, sampleWidths(system))) return name;
+              }
+              return "";
+            });
+    return found.isEmpty() ? null : found;
+  }
+
+  private static float[] sampleWidths(Typeface typeface) {
+    Paint paint = new Paint();
+    paint.setTypeface(typeface);
+    paint.setTextSize(100f);
+    float[] widths = new float[FACE_SAMPLE.length()];
+    paint.getTextWidths(FACE_SAMPLE, widths);
+    return widths;
   }
 
   /**
