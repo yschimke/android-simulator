@@ -54,10 +54,21 @@ object SimulatorControlPolicy {
     }
 
     data class Whole(val min: Long, val max: Long) : Arg {
+      companion object {
+        /** 2^53: every whole number up to it is a double exactly. */
+        const val MAX_EXACT = 9_007_199_254_740_992.0
+      }
+
       override fun check(value: JsonElement): JsonElement? {
         val p = (value as? JsonPrimitive)?.takeIf { !it.isString } ?: return null
+        // A whole number written as a double (`5.0`) counts, but only one a double holds exactly:
+        // `1e20` would saturate to Long.MAX_VALUE, so it is not one (a Num may take it unchanged).
         val l =
-          p.longOrNull ?: p.doubleOrNull?.takeIf { it == Math.floor(it) }?.toLong() ?: return null
+          p.longOrNull
+            ?: p.doubleOrNull
+              ?.takeIf { it == Math.floor(it) && Math.abs(it) <= MAX_EXACT }
+              ?.toLong()
+            ?: return null
         return if (l in min..max) JsonPrimitive(l) else null
       }
     }

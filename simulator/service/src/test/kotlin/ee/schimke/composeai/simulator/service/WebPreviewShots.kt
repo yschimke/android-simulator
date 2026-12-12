@@ -939,7 +939,7 @@ class WebPreviewShots {
          "theme":{"type":"string","value":"system"},
          "last_sync_millis":{"type":"long","value":1765526400000},
          "reminder_hour":{"type":"int","value":9},
-         "lists":{"type":"stringset","value":["Home","Work"]}}}
+         "lists":{"type":"stringSet","value":["Home","Work"]}}}
       """
 
     /** `prefs` for a React Native app: its MMKV stores listed, and one read. */
