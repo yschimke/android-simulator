@@ -137,6 +137,33 @@ class DataLayerHubTest {
   }
 
   @Test
+  fun `what an app sent that is still held goes nowhere once it leaves`() {
+    DataLayerHub().start().use { hub ->
+      val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val aOut = DataOutputStream(a.getOutputStream())
+      send(aOut, """{"type":"hello","from":"com.a"}""")
+      while (hub.connected < 1) Thread.sleep(10)
+      // The world has connected, but its hello is not read yet.
+      val world = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val worldIn = DataInputStream(world.getInputStream())
+      while (hub.connected < 2) Thread.sleep(10)
+      send(aOut, """{"type":"request","from":"com.a","to":"android","id":1,"op":"post"}""")
+      a.close()
+      // Its bye comes first; the request it sent before is not delivered after it.
+      assertEquals("""{"type":"bye","from":"com.a"}""", readPastHellos(worldIn))
+      send(DataOutputStream(world.getOutputStream()), """{"type":"hello","from":"android"}""")
+      val c = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val cOut = DataOutputStream(c.getOutputStream())
+      send(cOut, """{"type":"hello","from":"com.c"}""")
+      val marker = """{"type":"broadcast","from":"com.c","event":"marker","body":{}}"""
+      send(cOut, marker)
+      assertEquals(marker, readPastHellos(worldIn))
+      world.close()
+      c.close()
+    }
+  }
+
+  @Test
   fun `a request to an app the device cannot start goes nowhere`() {
     DataLayerHub(startOnDemand = { false }).start().use { hub ->
       val a = Socket(InetAddress.getLoopbackAddress(), hub.port)

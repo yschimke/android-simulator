@@ -236,7 +236,7 @@ public class DataLayerHub(
           }
           if (log !== NO_LOG) log(summary(bytes))
           parsed?.let { frame -> onFrame?.let { runCatching { it(frame) } } }
-          if (hold(type, to, bytes)) continue
+          if (hold(from, type, to, bytes)) continue
           route(from, to, bytes)
           // What was held for the app that just joined, after its hello reached the others.
           joined?.let { node -> release(node)?.forEach(from::send) }
@@ -249,6 +249,15 @@ public class DataLayerHub(
     } finally {
       connections -= from
       from.close()
+      // What it sent that is still held goes nowhere, as frames in flight when it left: delivered
+      // later, they would reach their node after its bye, which forgets what they would act on.
+      synchronized(held) {
+        for (waiting in held.values) {
+          waiting.frames.removeAll { (sender, bytes) ->
+            (sender === from).also { if (it) heldBytes -= bytes.size }
+          }
+        }
+      }
       from.node?.let { node ->
         val pkg = from.pkg?.let { ""","package":${Json.encodeToString(it)}""" }.orEmpty()
         val bye = """{"type":"bye","from":${Json.encodeToString(node)}$pkg}""".toByteArray()
@@ -281,7 +290,7 @@ public class DataLayerHub(
    * [startOnDemand] starts its app, which joins when it has started, however long that takes. False
    * when the frame is to be routed now.
    */
-  private fun hold(type: String?, to: String?, bytes: ByteArray): Boolean {
+  private fun hold(from: Connection, type: String?, to: String?, bytes: ByteArray): Boolean {
     if (to == null) return false
     val waiting: Held
     val fresh: Boolean
@@ -298,7 +307,7 @@ public class DataLayerHub(
       val existing = held[to]
       fresh = existing == null
       waiting = existing ?: Held().also { held[to] = it }
-      waiting.frames += bytes
+      waiting.frames += from to bytes
       // The first request starts the app, whatever else already waits for it.
       if (type == "request" && !waiting.starting && startOnDemand != null) {
         waiting.starting = true
@@ -325,9 +334,12 @@ public class DataLayerHub(
     return true
   }
 
-  /** Frames held for one node; [starting] once [startOnDemand] is starting its app. */
+  /**
+   * Frames held for one node, with the connection each came from; [starting] once [startOnDemand]
+   * is starting its app.
+   */
   private class Held {
-    val frames = mutableListOf<ByteArray>()
+    val frames = mutableListOf<Pair<Connection, ByteArray>>()
     var starting = false
   }
 
@@ -345,7 +357,11 @@ public class DataLayerHub(
   /** Takes what was held for [pkg], no longer counted against [MAX_HELD_BYTES]. */
   private fun release(pkg: String): List<ByteArray>? =
     synchronized(held) {
-      held.remove(pkg)?.frames?.also { list -> heldBytes -= list.sumOf { it.size.toLong() } }
+      held
+        .remove(pkg)
+        ?.frames
+        ?.map { it.second }
+        ?.also { list -> heldBytes -= list.sumOf { it.size.toLong() } }
     }
 
   override fun close() {
