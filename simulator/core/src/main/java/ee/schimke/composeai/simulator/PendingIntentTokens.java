@@ -225,6 +225,20 @@ public final class PendingIntentTokens {
     return DeviceBus.address() + "\u0001" + LIFE + "\u0001" + mutable + id;
   }
 
+  /**
+   * [pending] as {@code sim-sysui/1} names a PendingIntent: its token's parts, {@code {owner, life,
+   * id, mutable}}, which the world sends back to its owner as the token itself.
+   */
+  static JSONObject reference(PendingIntent pending) {
+    Token token = Token.parse(tokenOf(pending));
+    return new Protocol.Json()
+        .put("owner", token.owner)
+        .put("life", token.life)
+        .put("id", token.id)
+        .put("mutable", token.mutable)
+        .object();
+  }
+
   /** The PendingIntent [token] names: this app's own, or a stand-in for another's. */
   public static PendingIntent read(String token) {
     Token parsed = Token.parse(token);

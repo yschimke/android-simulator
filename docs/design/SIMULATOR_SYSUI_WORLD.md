@@ -1,6 +1,8 @@
 # The system UI as a device process, not a copy in every app
 
-**Status:** design. Nothing here is built. It proposes moving the phone's and the watch's system UI
+**Status:** design, steps 1 and 2 built. `sim-sysui/1` is a schema, and with `--world` every app
+posts its notifications to the world's `NotificationService`, which keeps the device's list; no
+shade reads it yet (step 3). The rest proposes moving the phone's and the watch's system UI
 (status bar, notification shade, heads-up, home screen, watch face host, tiles carousel) out of each
 app's simulator into the device's world (`SIMULATOR_WORLD.md`). That is one owner per device, in the
 host JVM that already runs, speaking the bus contracts in `SIMULATOR_WIRE_CONTRACTS.md`.
@@ -202,7 +204,7 @@ device.
 | Step | What | Size |
 |---|---|---|
 | 1 | `sim-sysui/1` notification ops as a schema (`docs/schema/`), with a transcript, as `wear-datalayer/1`. **Done:** [`sim-sysui.schema.json`](../schema/sim-sysui.schema.json) | 1 day |
-| 2 | World `notifications` service; `NotificationStream` reports to it; `--world` only. Notifications of a process that leaves are dropped, as today | 2–3 days |
+| 2 | World `notifications` service; `NotificationStream` reports to it; `--world` only. Notifications of a process that leaves are dropped, as today. **Done:** `NotificationService` (`:simulator-world`) answers `notificationPost` / `Remove` / `List` and refuses an app acting for another package; `WorldNotifications` posts each change from `NotificationStream`'s cycle, in order, with intents as `PendingIntentTokens` references and no views yet. `NotificationServiceTest` replays the transcript's app → world requests against it | 2–3 days |
 | 3 | Shade, heads-up and bar icons of the app on screen draw the device list; other apps' views as `displaylist/1`; interactions routed to owners. Evidence: a two-app shade before and after; existing sysui shots unchanged | 3–4 days |
 | 3b | `android-values/1` intents, then durable `PendingIntent` records in the world (`pendingIntentRecord` / `Send` / `Run`), replacing `LIFE` tokens for notifications first; notifications then survive their app's process | 3–4 days |
 | 4 | Battery, connectivity and minute ticks as world services; the bar and every app read them | 2–3 days |

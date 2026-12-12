@@ -68,6 +68,12 @@ final class NotificationStream {
 
   private final List<Runnable> listeners = new ArrayList<>();
 
+  /** The device's world, told of each change; null without {@code --world}. */
+  private final WorldNotifications world;
+
+  /** Keys this stream cancelled because their timeout passed, until a cycle sees them gone. */
+  private final java.util.Set<String> timedOut = new java.util.HashSet<>();
+
   private static final class Snoozed {
     final Item item;
     final long until;
@@ -83,6 +89,7 @@ final class NotificationStream {
     this.navigator = navigator;
     this.protocol = protocol;
     this.ongoing = new OngoingActivities(app, this);
+    this.world = WorldNotifications.enabled() ? new WorldNotifications(app, this) : null;
   }
 
   /** Called on the main thread after each change to the stream, for the system UI to redraw. */
@@ -117,9 +124,11 @@ final class NotificationStream {
       Item before = active.get(item.key);
       if (before == null) {
         protocol.event("notification", describe(item, "posted"));
+        if (world != null) world.posted(item);
         changed = true;
       } else if (before.notification != item.notification) {
         protocol.event("notification", describe(item, "updated"));
+        if (world != null) world.posted(item);
         changed = true;
       }
     }
@@ -128,6 +137,7 @@ final class NotificationStream {
         protocol.event(
             "notification",
             new Protocol.Json().put("state", "removed").put("key", item.key).object());
+        if (world != null) world.removed(item.key, removalReason(item.key));
         changed = true;
       }
     }
@@ -136,6 +146,7 @@ final class NotificationStream {
     for (Item item : new ArrayList<>(active.values())) {
       long timeout = Build.VERSION.SDK_INT >= 26 ? item.notification.getTimeoutAfter() : 0;
       if (timeout > 0 && item.postTime + timeout <= wall) {
+        timedOut.add(item.key);
         manager().cancel(item.tag, item.id);
       }
     }
@@ -146,7 +157,34 @@ final class NotificationStream {
       changed |= lastVisibility != null;
       lastVisibility = shown;
     }
+    if (world != null) {
+      // Each notification's `shown` may have changed: the world hears them all again. The
+      // permission counts here too (whyHidden reads it), though the system UI does not redraw for
+      // it: a notification a grant reveals is not a new one to interrupt with.
+      String forWorld = shown + "|" + postNotificationsGranted();
+      if (lastWorldVisibility != null && !forWorld.equals(lastWorldVisibility)) {
+        for (Item item : active.values()) world.posted(item);
+      }
+      lastWorldVisibility = forWorld;
+    }
     if (changed) for (Runnable listener : listeners) listener.run();
+  }
+
+  /** Why [key] went, as the world is told: a timeout or snooze this stream applied, else a cancel. */
+  private String removalReason(String key) {
+    if (timedOut.remove(key)) return WorldNotifications.TIMEOUT;
+    if (snoozed.containsKey(key)) return WorldNotifications.SNOOZE;
+    return WorldNotifications.CANCEL;
+  }
+
+  /** As {@link #lastVisibility}, with the {@code POST_NOTIFICATIONS} grant: what the world heard. */
+  private String lastWorldVisibility;
+
+  /** Whether the app holds {@code POST_NOTIFICATIONS}, on an API level that has it. */
+  private boolean postNotificationsGranted() {
+    return Build.VERSION.SDK_INT < 33
+        || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            == PackageManager.PERMISSION_GRANTED;
   }
 
   /** What decides which notifications are shown, as of the last cycle ({@link #visibility}). */

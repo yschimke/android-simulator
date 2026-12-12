@@ -2,8 +2,10 @@
 
 **Status:** first slice. `:simulator-world` serves `thermalservice` (`IThermalService`) from a
 process of its own; an app's `PowerManager` reads the device's thermal status and headroom from it
-and hears its changes. `android-simulator --world` launches one per device (below); without the
-flag nothing changes.
+and hears its changes. It also keeps the device's notifications (`NotificationService`), which
+each app posts to over the bus ops of `sim-sysui/1` rather than a binder interface
+([`SIMULATOR_SYSUI_WORLD.md`](SIMULATOR_SYSUI_WORLD.md)). `android-simulator --world` launches one
+per device (below); without the flag nothing changes.
 
 ## Why
 

@@ -69,8 +69,37 @@ public interface WorldService {
   public fun onGone(address: String) {}
 }
 
+/**
+ * Part of the world that answers bus ops of its own rather than binder calls: the system UI's
+ * contract (`sim-sysui/1`, `docs/schema/sim-sysui.schema.json`), whose ops carry JSON a non-Android
+ * peer can speak, where a [WorldService] carries an AIDL interface's parcels.
+ */
+public interface WorldOps {
+  /** The bus ops it answers. */
+  public val ops: Set<String>
+
+  /**
+   * Answers [op] from [call]'s sender: the reply's body, or `{"busError": …}`. A call that throws
+   * answers with a bus error naming the exception.
+   */
+  public fun onRequest(op: String, body: JsonObject, call: WorldCall): JsonObject
+
+  /** [world] serves these ops from now on. */
+  public fun onAttach(world: World) {}
+
+  /** [address], an app or one of its processes, left the device: drop what it gave. */
+  public fun onGone(address: String) {}
+}
+
 /** Who made a call into a [WorldService], and the world it came through. */
-public class WorldCall(public val world: World, public val from: String)
+public class WorldCall
+@JvmOverloads
+constructor(
+  public val world: World,
+  public val from: String,
+  /** The package the request's envelope says [from] runs as (`pkg`), when it says. */
+  public val pkg: String? = null,
+)
 
 /**
  * The device's world: the node on the device bus (`DataLayerHub`) that serves system services to
@@ -83,11 +112,15 @@ public class WorldCall(public val world: World, public val from: String)
  * Frames are the bus's own: a big-endian length, then one JSON object (`hello`, `request`, `reply`,
  * and the hub's `bye`).
  */
-public class World(
+public class World
+@JvmOverloads
+constructor(
   services: List<WorldService>,
   /** Its address on the bus: `android`, the package `system_server` runs as. */
   public val address: String = SYSTEM,
   private val log: (String) -> Unit = {},
+  /** The parts that answer ops of their own ([WorldOps]): the notification registry. */
+  parts: List<WorldOps> = emptyList(),
 ) : Closeable {
 
   /** This run of the world: a [BinderRef] from an earlier one names a dead object. */
@@ -100,9 +133,31 @@ public class World(
     Thread(runnable, "world-binder").apply { isDaemon = true }
   }
 
+  private val parts: Map<String, WorldOps> = buildMap {
+    for (part in parts) {
+      for (op in part.ops) {
+        require(op !in RESERVED && put(op, part) == null) { "two answers for $op" }
+      }
+    }
+  }
+
   init {
     for (service in services) service.onAttach(this)
+    for (part in parts) part.onAttach(this)
   }
+
+  /**
+   * The requests each sender has in flight on [calls]: a sender's `bye` is handled once they are
+   * done, so what it sent just before leaving cannot land after its parts forgot it.
+   */
+  private val running = ConcurrentHashMap<String, MutableSet<CompletableFuture<Unit>>>()
+
+  /**
+   * Each address whose leaving is still being handled (its earlier requests are finishing): a
+   * process that joins again at that address has its requests run after its predecessor is
+   * forgotten, so that cleanup cannot drop what the new one registers.
+   */
+  private val leaving = ConcurrentHashMap<String, CompletableFuture<Void>>()
 
   private val nextId = AtomicLong(1)
   private val waiting = ConcurrentHashMap<Long, Pending>()
@@ -232,8 +287,16 @@ public class World(
             pending.future.completeExceptionally(IllegalStateException("$gone is gone"))
           }
         }
-        for (service in services.values) {
-          runCatching { service.onGone(gone) }.onFailure { log("world: ${service.name}: $it") }
+        val before = running[gone]?.toTypedArray() ?: emptyArray()
+        val cleanup = CompletableFuture<Void>()
+        leaving.merge(gone, cleanup) { earlier, next -> CompletableFuture.allOf(earlier, next) }
+        CompletableFuture.allOf(*before).whenComplete { _, _ ->
+          try {
+            forget(gone)
+          } finally {
+            cleanup.complete(null)
+            leaving.computeIfPresent(gone) { _, gate -> gate.takeUnless { it.isDone } }
+          }
         }
       }
       "reply" -> {
@@ -246,31 +309,57 @@ public class World(
         val from = field("from") ?: return
         val id = (frame["id"] as? JsonPrimitive)?.longOrNull ?: return
         val op = field("op") ?: return
+        val pkg = field("pkg")
         val body = frame["body"]?.jsonObject ?: JsonObject(emptyMap())
         // Off the reader, as a device's binder threads run calls: a service may call back into the
         // app that called it, and that answer comes in on this reader.
-        calls.execute {
-          val answer =
-            try {
-              answer(from, op, body)
-            } catch (e: Exception) {
-              busError("${e.javaClass.simpleName}: ${e.message}")
-            }
-          send(
-            buildJsonObject {
-              put("type", "reply")
-              put("from", address)
-              put("to", from)
-              put("id", id)
-              put("body", answer)
-            },
-          )
+        val done = CompletableFuture<Unit>()
+        val inFlight = running.computeIfAbsent(from) { ConcurrentHashMap.newKeySet() }
+        inFlight += done
+        val task = Runnable {
+          try {
+            val answer =
+              try {
+                answer(from, pkg, op, body)
+              } catch (e: Exception) {
+                busError("${e.javaClass.simpleName}: ${e.message}")
+              }
+            send(
+              buildJsonObject {
+                put("type", "reply")
+                put("from", address)
+                put("to", from)
+                put("id", id)
+                put("body", answer)
+              },
+            )
+          } finally {
+            inFlight -= done
+            done.complete(Unit)
+          }
+        }
+        val gate = leaving[from]
+        if (gate == null) {
+          calls.execute(task)
+        } else {
+          gate.whenComplete { _, _ -> runCatching { calls.execute(task) } }
         }
       }
     }
   }
 
-  private fun answer(from: String, op: String, body: JsonObject): JsonObject =
+  /** [gone] left the bus: each service and part drops what it registered. */
+  private fun forget(gone: String) {
+    for (service in services.values) {
+      runCatching { service.onGone(gone) }.onFailure { log("world: ${service.name}: $it") }
+    }
+    for (part in parts.values.distinct()) {
+      runCatching { part.onGone(gone) }
+        .onFailure { log("world: ${part.javaClass.simpleName}: $it") }
+    }
+  }
+
+  private fun answer(from: String, pkg: String?, op: String, body: JsonObject): JsonObject =
     when (op) {
       PING -> JsonObject(emptyMap())
       SERVICES ->
@@ -292,7 +381,9 @@ public class World(
           )
         }
       TRANSACT -> transacted(from, body)
-      else -> busError("$address has no op $op")
+      else ->
+        parts[op]?.onRequest(op, body, WorldCall(this, from, pkg))
+          ?: busError("$address has no op $op")
     }
 
   private fun transacted(from: String, body: JsonObject): JsonObject {
@@ -359,7 +450,11 @@ public class World(
 
     private const val MAX_FRAME = 16 shl 20
 
-    private fun busError(message: String): JsonObject = buildJsonObject { put("busError", message) }
+    /** The ops the world answers itself. */
+    private val RESERVED = setOf(PING, SERVICES, TRANSACT)
+
+    /** A reply body that says the request failed: `{"busError": message}`. */
+    public fun busError(message: String): JsonObject = buildJsonObject { put("busError", message) }
   }
 }
 
