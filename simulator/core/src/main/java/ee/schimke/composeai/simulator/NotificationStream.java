@@ -267,16 +267,20 @@ final class NotificationStream {
    */
   void foreign(JSONArray posts) {
     Map<String, Item> next = new LinkedHashMap<>();
+    java.util.Set<String> nextReplaced = new java.util.HashSet<>();
     for (int i = 0; i < posts.length(); i++) {
       JSONObject post = posts.optJSONObject(i);
-      if (post == null || !post.optBoolean("shown") || post.optBoolean("groupSummary")) continue;
+      if (post == null) continue;
+      boolean own = app.getPackageName().equals(post.optString("package"));
       // What this process posted is in the stream already. Another process of this app (an
       // android:process service) is another JVM with its own notifications: those come from
-      // the world, as another app's do, and its owner acts on them.
-      if (app.getPackageName().equals(post.optString("package"))
-          && active.containsKey(post.optString("key"))) {
-        continue;
+      // the world, as another app's do, and its owner acts on them. One that posted a key this
+      // process had posted too replaced it, as on a device, where the app has one list.
+      if (own && active.containsKey(post.optString("key"))) {
+        if (DeviceBus.address().equals(post.optString("process"))) continue;
+        nextReplaced.add(post.optString("key"));
       }
+      if (!post.optBoolean("shown") || post.optBoolean("groupSummary")) continue;
       Foreign f = new Foreign(post);
       String key = f.pkg + "/" + f.key;
       Item before = foreign.get(key);
@@ -290,7 +294,9 @@ final class NotificationStream {
         System.err.println("world: " + key + " not shown: " + e);
       }
     }
-    boolean changed = !next.keySet().equals(foreign.keySet());
+    boolean changed =
+        !next.keySet().equals(foreign.keySet()) || !nextReplaced.equals(replaced);
+    replaced = nextReplaced;
     if (!changed) {
       for (Map.Entry<String, Item> e : next.entrySet()) {
         changed |= foreign.get(e.getKey()) != e.getValue();
@@ -299,6 +305,12 @@ final class NotificationStream {
     foreign = next;
     if (changed) for (Runnable listener : listeners) listener.run();
   }
+
+  /**
+   * This process's keys that another process of the app posted since, as the world lists them: the
+   * shade shows that one instead, as a device shows the app's latest post of a key.
+   */
+  private java.util.Set<String> replaced = java.util.Collections.emptySet();
 
   /** Why [key] went, as the world is told: a timeout or snooze this stream applied, else a cancel. */
   private String removalReason(String key) {
@@ -352,7 +364,9 @@ final class NotificationStream {
    */
   List<Item> shown() {
     List<Item> shown = new ArrayList<>();
-    for (Item item : active.values()) if (whyHidden(item) == null) shown.add(0, item);
+    for (Item item : active.values()) {
+      if (whyHidden(item) == null && !replaced.contains(item.key)) shown.add(0, item);
+    }
     if (!foreign.isEmpty()) {
       shown.addAll(foreign.values());
       shown.sort(java.util.Comparator.comparingLong((Item item) -> item.postTime).reversed());

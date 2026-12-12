@@ -5536,7 +5536,10 @@ app that posted it (its own cards, replayed), keyed `<package>/<key>` in `hierar
 (`notification_card`, `notification_action`, `notification_click` for a custom view's own controls, and its text). A tap, action, reply, swipe or Clear all on another
 app's notification is done by that app, which answers with a `notificationAct` event. The
 `notifications` command lists every app's, and `notification` names another app's by `package` and
-`key`. See
+`key`. A notification's `PendingIntent`s are records the world holds, so it outlives the app's
+process, as on a device (but for a foreground service's): a tap or an action on it then starts the
+app (with `--apps`) and sends its intent; a reply or a custom view's control needs the app running.
+See
 [`design/SIMULATOR_WORLD.md`](design/SIMULATOR_WORLD.md) and
 [`design/SIMULATOR_SYSUI_WORLD.md`](design/SIMULATOR_SYSUI_WORLD.md).
 
@@ -5556,8 +5559,8 @@ app when:
 The device's bus holds a call into an app that is not running until that app has started, up to
 three minutes (a first start converts its classes), then delivers it. The app that opens another
 stays on screen until the other can take it (an `appStarting` event, then the usual `foreground`
-events). An app that exits is started again the next time it is needed; only the apps started
-with the launch end the session.
+events). An app that exits is started again the next time it is needed, a tap on a notification it left
+in the shade (`--world`) among them; only the apps started with the launch end the session.
 
 ```
 android-simulator --apps ~/apks --home fr.neamar.kiss --control stdio

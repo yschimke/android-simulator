@@ -206,7 +206,11 @@ Concretely:
    `{"type":"hello","proto":"sim-device-bus/1"|"wear-datalayer/1","from","package","process"?,"pid"?,"speaks":["binder-wire/1","android-values/1","parcel-jser/robolectric-4.x"]}`.
    Keep reading `pkg` for one release. A sender picks the best encoding both sides list; the jser form
    becomes a named, optional, deprecated encoding instead of the default.
-3. **`android-values/1`.** A typed JSON value per Android type, reusing what exists:
+3. **`android-values/1`.** A typed JSON value per Android type, reusing what exists. Intents and
+   bundles are published ([`android-values.schema.json`](../schema/android-values.schema.json),
+   `AndroidValues` in `:simulator-core`), first for the world's `PendingIntent` records; a value
+   outside the tag set is `parcel`, its one-entry bundle marshalled, until `parcelable` as items
+   lands:
    - Parcel: `binder-wire/1` items, unchanged.
    - `Bundle`/extras: `{key: [tag, value]}` with the DataMap tag set (`i`,`l`,`f`,`d`,`z`,`s`,`b`,
      arrays, nested bundle, `parcelable` → `{class, items}` written by its `writeToParcel` as
@@ -293,7 +297,7 @@ simulator. The contracts let their *callers* be anything; they do not make the p
 |---|---|
 | Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode | 1–2 days |
 | `hello.speaks` negotiation; app-to-app `binderTransact` over `binder-wire/1` when both speak it (World path generalised); jser kept as fallback | 2–3 days |
-| `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras) | 3–4 days |
+| `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras). Intents and bundles **done**, for `PendingIntent` records (`SIMULATOR_SYSUI_WORLD.md`) | 3–4 days |
 | Unified error envelope; hub routes by `to` | 1 day |
 | Per-op body schemas with semantic annotations | 2–3 days |
 | Python conformance peer + recorded fixtures in CI | 2–3 days |

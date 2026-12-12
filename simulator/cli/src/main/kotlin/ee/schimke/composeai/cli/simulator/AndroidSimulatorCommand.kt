@@ -47,6 +47,7 @@ import ee.schimke.composeai.simulator.scenario.INPUT_MODE_TOUCH
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import ee.schimke.composeai.simulator.scenario.StoreLayout
 import ee.schimke.composeai.simulator.world.NotificationService
+import ee.schimke.composeai.simulator.world.PendingIntentService
 import ee.schimke.composeai.simulator.world.ThermalService
 import ee.schimke.composeai.simulator.world.World
 import java.awt.GraphicsEnvironment
@@ -2714,10 +2715,11 @@ class AndroidSimulatorCommand(
         }
     // On the bus before any app joins: an app asks it for its services as it starts.
     val worlds = buses.map { (device, bus) ->
+      val pendingIntents = PendingIntentService()
       World(
           listOf(ThermalService()),
           log = { System.err.println("compose-preview android-simulator: [$device world] $it") },
-          parts = listOf(NotificationService()),
+          parts = listOf(pendingIntents, NotificationService(pendingIntents)),
         )
         .connect(bus.port.toString())
     }

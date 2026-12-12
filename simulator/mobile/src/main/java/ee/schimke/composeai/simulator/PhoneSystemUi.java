@@ -1939,10 +1939,21 @@ final class PhoneSystemUi {
   private JSONObject collapseFor(JSONObject result) {
     JSONObject sent = result.optJSONObject("sent");
     // Another app's notification: its owner says what the tap or action started.
-    if ("activity".equals((sent == null ? result : sent).optString("kind"))
-        || "activity".equals(result.optString("started"))) {
+    boolean foreign = "activity".equals(result.optString("started"));
+    if ("activity".equals((sent == null ? result : sent).optString("kind")) || foreign) {
       closeShade();
       hideHeadsUp();
+    }
+    // The activity another app started is on top: that app takes the screen, as on a device. It
+    // is running by now, started again for the tap if its process had left.
+    String owner = result.optString("package", "");
+    DeviceApps apps = DeviceApps.current();
+    if (foreign && !owner.isEmpty() && !owner.equals(context.getPackageName()) && apps != null) {
+      try {
+        apps.show(owner, null);
+      } catch (JSONException | RuntimeException e) {
+        System.err.println("system UI: " + owner + " cannot come on screen: " + e);
+      }
     }
     return result;
   }

@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -24,6 +25,7 @@ import kotlinx.serialization.json.put
  */
 class NotificationServiceTest {
   private lateinit var hub: DataLayerHub
+  private lateinit var pendingIntents: PendingIntentService
   private lateinit var notifications: NotificationService
   private lateinit var world: World
   private val nodes = LinkedHashMap<String, Node>()
@@ -31,8 +33,10 @@ class NotificationServiceTest {
   @BeforeTest
   fun setUp() {
     hub = DataLayerHub().start()
-    notifications = NotificationService()
-    world = World(emptyList(), parts = listOf(notifications)).connect(hub.port.toString())
+    pendingIntents = PendingIntentService()
+    notifications = NotificationService(pendingIntents)
+    world =
+      World(emptyList(), parts = listOf(pendingIntents, notifications)).connect(hub.port.toString())
     awaitConnected(1)
   }
 
@@ -81,6 +85,14 @@ class NotificationServiceTest {
           } else {
             node(from!!).reply(forwarded.remove(id)!!, frame.getValue("body").jsonObject)
           }
+        "bye" -> {
+          // The process leaves; once the world has heard, its app is on the bus again, as the hub
+          // starts an app installed but not running when the world asks it something.
+          nodes.remove(from!!)!!.close()
+          await { hub.connected == nodes.size + 1 }
+          await { notifications.notifications().none { it.from == from } }
+          node(from)
+        }
       }
     }
     assertTrue(replayed >= 12, "replayed $replayed")
@@ -145,19 +157,25 @@ class NotificationServiceTest {
   }
 
   @Test
-  fun aProcessThatLeavesTakesItsNotifications() {
-    node(BUILDS).request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1"))
-    node(CHAT).request(World.SYSTEM, NotificationService.POST, post(CHAT, "1"))
+  fun aProcessThatLeavesLeavesItsNotificationsButAForegroundServices() {
+    node(BUILDS).request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1", postTime = 10))
+    val chat = node(CHAT)
+    chat.request(World.SYSTEM, NotificationService.POST, post(CHAT, "1", postTime = 20))
+    val service =
+      JsonObject(post(CHAT, "2", postTime = 30) + ("foregroundService" to JsonPrimitive(true)))
+    chat.request(World.SYSTEM, NotificationService.POST, service)
     val changes = java.util.concurrent.atomic.AtomicInteger()
     notifications.onChange { changes.incrementAndGet() }
     nodes.remove(CHAT)!!.close()
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
     // The listeners hear the change after the list has it.
-    while ((listed().size > 1 || changes.get() == 0) && System.nanoTime() < deadline) {
-      Thread.sleep(10)
-    }
-    assertEquals(listOf("$BUILDS|1"), listed())
+    await { changes.get() > 0 }
+    assertEquals(listOf("$CHAT|1", "$BUILDS|1"), listed())
+    assertEquals(null, notifications.notifications().first().from)
     assertEquals(1, changes.get())
+    // The list no longer names its process.
+    val list = node(BUILDS).request(World.SYSTEM, NotificationService.LIST, JsonObject(emptyMap()))
+    val first = list.getValue("notifications").jsonArray.first().jsonObject
+    assertEquals(null, first["process"])
   }
 
   @Test
@@ -167,8 +185,13 @@ class NotificationServiceTest {
     builds.request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1", postTime = 10))
     chat.request(World.SYSTEM, NotificationService.POST, post(CHAT, "2", postTime = 20))
     val list = chat.request(World.SYSTEM, NotificationService.LIST, JsonObject(emptyMap()))
+    fun listedBy(post: JsonObject, process: String) =
+      JsonObject(post + ("process" to JsonPrimitive(process)))
     assertEquals(
-      listOf(post(CHAT, "2", postTime = 20), post(BUILDS, "1", postTime = 10)),
+      listOf(
+        listedBy(post(CHAT, "2", postTime = 20), CHAT),
+        listedBy(post(BUILDS, "1", postTime = 10), BUILDS),
+      ),
       list.getValue("notifications").jsonArray.toList(),
     )
   }
@@ -234,6 +257,12 @@ class NotificationServiceTest {
   }
 
   private fun listed(): List<String> = notifications.notifications().map { "${it.pkg}|${it.key}" }
+
+  private fun await(done: () -> Boolean) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    while (!done() && System.nanoTime() < deadline) Thread.sleep(10)
+    assertTrue(done(), "timed out")
+  }
 
   private fun awaitConnected(count: Int) {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)

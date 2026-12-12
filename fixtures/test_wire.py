@@ -160,11 +160,14 @@ class SimSysuiTest(unittest.TestCase):
         self.assertEqual(set(bound), set(self.ops))
         for name, op in self.ops.items():
             self.assertIn("description", op, name)
-            self.assertEqual(op["x-to"], "world", name)
             if bound[name] == "both":
+                self.assertEqual(op["x-to"], "world", name)
                 self.assertEqual((op["x-from"], op["x-forwarded-to"]), ("app", "app"), name)
+            elif bound[name] == "from":
+                # pendingIntentRun: the world asks a record's creator.
+                self.assertEqual((op["x-from"], op["x-to"]), ("world", "app"), name)
             else:
-                self.assertEqual(bound[name], "to", name)
+                self.assertEqual(op["x-to"], "world", name)
                 self.assertIn(op["x-from"], ("app", "any"), name)
 
     def test_an_act_reaches_its_owner_unchanged(self):
@@ -188,8 +191,8 @@ class SimSysuiTest(unittest.TestCase):
             if frame["type"] == "broadcast":  # the world's notificationsChanged: no answer
                 self.assertEqual((frame["from"], frame["event"]), ("android", e["op"]), e["note"])
                 continue
-            if frame["type"] == "broadcast":  # the world's notificationsChanged: no answer
-                self.assertEqual((frame["from"], frame["event"]), ("android", e["op"]), e["note"])
+            if frame["type"] == "bye":  # the hub's: a process left
+                self.assertEqual(e["op"], "bye", e["note"])
                 continue
             if frame["type"] == "request":
                 self.assertEqual(frame["op"], e["op"])
@@ -199,10 +202,18 @@ class SimSysuiTest(unittest.TestCase):
                 self.assertEqual((frame["to"], frame["from"], op), (asker, asked_of, e["op"]), e["note"])
         self.assertEqual(open_ids, {})
 
+    def validator(self, schema):
+        """A validator for [schema] that resolves its references to android-values/1."""
+        from referencing import Registry, Resource
+
+        values = load("android-values.schema.json")
+        registry = Registry().with_resource(values["$id"], Resource.from_contents(values))
+        return jsonschema.Draft202012Validator(schema, registry=registry)
+
     @unittest.skipIf(jsonschema is None, "needs jsonschema")
     def test_it_is_a_json_schema_and_the_transcript_validates(self):
         jsonschema.Draft202012Validator.check_schema(self.schema)
-        validator = jsonschema.Draft202012Validator(self.schema)
+        validator = self.validator(self.schema)
         for entry in self.entries:
             with self.subTest(entry["note"]):
                 validator.validate(entry["frame"])
@@ -210,15 +221,18 @@ class SimSysuiTest(unittest.TestCase):
                     self.reply_validator(entry["op"]).validate(entry["frame"]["body"])
 
     def reply_validator(self, op):
-        return jsonschema.Draft202012Validator(
-            {"$ref": "#/$defs/ops/%s/reply" % op, "$defs": self.schema["$defs"]})
+        return self.validator(
+            {"$id": self.schema["$id"], "$ref": "#/$defs/ops/%s/reply" % op, "$defs": self.schema["$defs"]})
 
     @unittest.skipIf(jsonschema is None, "needs jsonschema")
     def test_it_refuses_malformed_frames(self):
-        validator = jsonschema.Draft202012Validator(self.schema)
+        validator = self.validator(self.schema)
         post = next(e["frame"] for e in self.entries if e["op"] == "notificationPost")
         act = next(e["frame"] for e in self.entries if e["op"] == "notificationAct")
         event = next(e["frame"] for e in self.entries if e["frame"]["type"] == "broadcast")
+        record = next(e["frame"] for e in self.entries if e["op"] == "pendingIntentRecord")
+        run = next(e["frame"] for e in self.entries if e["op"] == "pendingIntentRun")
+        send = next(e["frame"] for e in self.entries if e["op"] == "pendingIntentSend")
 
         def changed(frame, **body):
             frame = json.loads(json.dumps(frame))
@@ -256,6 +270,17 @@ class SimSysuiTest(unittest.TestCase):
             "a click without its card": changed(act, act="click", click=0),
             "a click on a card it has not": changed(act, act="click", view="peek", click=0),
             "a tap with a click's target": changed(act, view="expanded", click=0),
+            "a post naming a token, not a record":
+                changed(post, contentIntent={"owner": post["from"], "life": "9a0b", "id": 1}),
+            "a record of no kind": dict(record, body=dict(record["body"], kind="alarm")),
+            "a record without its intents": dict(record, body=dict(record["body"], intents=[])),
+            "a record whose intent has an untagged extra":
+                dict(record, body=dict(record["body"], intents=[{"extras": {"build": 1042}}])),
+            "a record whose extra's value is not its tag's":
+                dict(record, body=dict(record["body"], intents=[{"extras": {"build": ["i", "x"]}}])),
+            "a record from the world": dict(record, **{"from": "android", "to": record["from"]}),
+            "a run asked by an app": dict(run, **{"from": record["from"], "to": "android"}),
+            "a send with no record": dict(send, body={"code": 1}),
             "a broadcast from an app": dict(event, **{"from": post["from"]}),
             "a broadcast of an unknown event": dict(event, event="notificationsExploded"),
         }
@@ -267,6 +292,13 @@ class SimSysuiTest(unittest.TestCase):
             "an act answer that started what is not a kind": {"started": "rocket"},
             "an act answer that is both an answer and an error":
                 {"started": "activity", "busError": "x"},
+        }.items():
+            with self.subTest(why):
+                self.assertFalse(answers.is_valid(body), why)
+        runs = self.reply_validator("pendingIntentRun")
+        for why, body in {
+            "a run that both started and was cancelled": {"started": "activity", "canceled": True},
+            "a run that started a foreground service, not a service": {"started": "foregroundService"},
         }.items():
             with self.subTest(why):
                 self.assertFalse(answers.is_valid(body), why)

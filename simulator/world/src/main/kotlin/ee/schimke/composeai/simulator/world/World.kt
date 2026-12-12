@@ -471,6 +471,9 @@ constructor(
 
     /** A reply body that says the request failed: `{"busError": message}`. */
     public fun busError(message: String): JsonObject = buildJsonObject { put("busError", message) }
+
+    /** Whether [body] is a bus error ([busError]). */
+    public fun isError(body: JsonObject): Boolean = body.containsKey("busError")
   }
 }
 

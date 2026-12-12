@@ -12,6 +12,7 @@ import android.os.PowerManager;
 import ee.schimke.composeai.simulator.launch.DataLayerHub;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowPowerManager;
 import ee.schimke.composeai.simulator.world.NotificationService;
+import ee.schimke.composeai.simulator.world.PendingIntentService;
 import ee.schimke.composeai.simulator.world.ThermalService;
 import ee.schimke.composeai.simulator.world.World;
 import java.util.List;
@@ -43,6 +44,8 @@ public class WorldServicesTest {
 
   private static ThermalService thermal;
 
+  private static PendingIntentService pendingIntents;
+
   private static NotificationService notifications;
 
   private static World world;
@@ -55,15 +58,21 @@ public class WorldServicesTest {
     if (hub == null) {
       hub = new DataLayerHub(line -> Unit.INSTANCE).start();
       thermal = new ThermalService();
-      notifications = new NotificationService();
+      pendingIntents = new PendingIntentService();
+      notifications = new NotificationService(pendingIntents);
       world =
-          new World(List.of(thermal), World.SYSTEM, line -> Unit.INSTANCE, List.of(notifications))
+          new World(
+                  List.of(thermal),
+                  World.SYSTEM,
+                  line -> Unit.INSTANCE,
+                  List.of(pendingIntents, notifications))
               .connect(String.valueOf(hub.getPort()));
       System.setProperty(DeviceBus.BUS_PROPERTY, String.valueOf(hub.getPort()));
       System.setProperty(WorldServices.PROPERTY, "true");
       DeviceBus.start(app.getPackageName());
     }
     BinderParcels.serve(app);
+    PendingIntentRecords.serve(app);
     thermal.setStatus(ThermalService.STATUS_NONE);
     thermal.setHeadroom(Float.NaN);
     // Robolectric resets ServiceManager between tests; a simulator installs once, at its start.
@@ -227,22 +236,21 @@ public class WorldServicesTest {
     assertEquals("Ada", body.getString("title"));
     assertEquals(4, body.getJSONObject("channel").getInt("importance"));
     assertTrue(body.getBoolean("autoCancel"));
+    // Its intents are records the world holds, recorded before the post: the action's is the
+    // content intent's, as it is the same PendingIntent.
     org.json.JSONObject intent = body.getJSONObject("contentIntent");
-    assertEquals(app.getPackageName(), intent.getString("owner"));
-    assertEquals(DeviceBus.LIFE, intent.getString("life"));
     assertEquals(
         intent.toString(),
         body.getJSONArray("actions").getJSONObject(0).getJSONObject("intent").toString());
+    assertTrue(!intent.optBoolean("mutable"));
     assertTrue(body.isNull("deleteIntent"));
-    // The world sends the reference back as the token: it names this app's own PendingIntent.
-    assertTrue(
-        PendingIntentTokens.read(
-                intent.getString("owner")
-                    + "\u0001"
-                    + intent.getString("life")
-                    + "\u0001"
-                    + intent.getLong("id"))
-            == open);
+    assertTrue(!body.getBoolean("foregroundService"));
+    PendingIntentService.Record record = pendingIntents.record(intent.getLong("id"));
+    assertEquals(app.getPackageName(), record.getPkg());
+    assertEquals("activity", record.getKind());
+    assertEquals(
+        "open",
+        new org.json.JSONObject(record.getIntents().get(0).toString()).getString("action"));
 
     // Turning the app's notifications off hides it: the world hears it again, not shown.
     shadowOf(manager).setNotificationsEnabled(false);
@@ -399,8 +407,22 @@ public class WorldServicesTest {
               notifications.notifications().stream()
                   .noneMatch(n -> n.getPkg().equals(app.getPackageName())));
     }
-    // The peer left: its notification leaves this app's shade.
+    // The peer left: its notification stays, as on a device, no longer naming its process.
+    await(() -> notifications.notifications().stream().allMatch(n -> n.getFrom() == null));
+    assertTrue(stream.active("com.example.peer/7"));
+    // The world is the class's: the next test starts from an empty list.
+    removeAs("com.example.peer", "com.example.peer", "7");
     await(() -> !stream.active("com.example.peer/7"));
+  }
+
+  /** Removes [pkg]'s notification [key] as one of its processes, [address], would. */
+  private static void removeAs(String address, String pkg, String key) throws Exception {
+    try (Peer peer = new Peer(hub.getPort(), address, pkg)) {
+      peer.request(
+          World.SYSTEM,
+          "notificationRemove",
+          new Protocol.Json().put("package", pkg).put("key", key).put("reason", "cancel").object());
+    }
   }
 
   @Test
@@ -476,12 +498,108 @@ public class WorldServicesTest {
           stream.item(
                   new Protocol.Json().put("package", app.getPackageName()).put("key", "1").object())
               .foreign);
+
+      // The remote process posts the key this one posted: on a device the app has one list, so
+      // the shade shows the remote one in its place, once.
+      post.put("key", "1").put("id", 1).put("ongoing", false).put("title", "Replaced");
+      assertEquals("{}", remote.request(World.SYSTEM, "notificationPost", post).toString());
+      await(() -> stream.active(app.getPackageName() + "/1"));
+      assertTrue(
+          stream.shown().stream()
+              .noneMatch(i -> i.foreign == null && i.key.equals("1")));
+      // This process posts it again: its own again.
+      manager.notify(
+          1,
+          new android.app.Notification.Builder(app, "chat")
+              .setSmallIcon(android.R.drawable.ic_dialog_info)
+              .setContentTitle("Mine again")
+              .build());
+      stream.cycle();
+      await(() -> !stream.active(app.getPackageName() + "/1"));
+      assertTrue(
+          stream.shown().stream().anyMatch(i -> i.foreign == null && i.key.equals("1")));
     }
-    // The process left: its notification goes; this process's own is cancelled. The world is the
-    // class's, so the next test starts from an empty list.
+    // The process left: its notifications stay, as on a device. The world is the class's, so the
+    // next test starts from an empty list.
+    await(() -> stream.active(app.getPackageName() + "/9"));
+    removeAs(app.getPackageName() + ":remote", app.getPackageName(), "9");
+    removeAs(app.getPackageName() + ":remote", app.getPackageName(), "10");
     manager.cancel(1);
     stream.cycle();
     await(() -> notifications.notifications().isEmpty());
+  }
+
+  @Test
+  public void aNotificationOutlivesItsProcessAndATapStartsItsAppAgain() throws Exception {
+    shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    android.app.NotificationManager manager =
+        app.getSystemService(android.app.NotificationManager.class);
+    manager.createNotificationChannel(
+        new android.app.NotificationChannel(
+            "chat", "Chat", android.app.NotificationManager.IMPORTANCE_HIGH));
+    List<android.content.Intent> received = new CopyOnWriteArrayList<>();
+    app.registerReceiver(
+        new android.content.BroadcastReceiver() {
+          @Override
+          public void onReceive(android.content.Context context, android.content.Intent intent) {
+            received.add(intent);
+          }
+        },
+        new android.content.IntentFilter("com.example.OPEN"),
+        android.content.Context.RECEIVER_NOT_EXPORTED);
+    android.app.PendingIntent open =
+        android.app.PendingIntent.getBroadcast(
+            app,
+            3,
+            new android.content.Intent("com.example.OPEN")
+                .setPackage(app.getPackageName())
+                .putExtra("thread", "ada"),
+            android.app.PendingIntent.FLAG_IMMUTABLE);
+    NotificationStream stream =
+        new NotificationStream(app, new Navigator(app, Protocol.create()), Protocol.create());
+    stream.cycle();
+    manager.notify(
+        5,
+        new android.app.Notification.Builder(app, "chat")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Ada")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build());
+    stream.cycle();
+    await(() -> notifications.notifications().size() == 1);
+
+    // This process leaves the device, as the hub tells the world, and the app starts again: a
+    // new process, which holds none of the old one's PendingIntents.
+    String self = DeviceBus.address();
+    notifications.onGone(self);
+    pendingIntents.onGone(self);
+    PendingIntentRecords.forget();
+    assertNull(notifications.notifications().get(0).getFrom());
+
+    try (Peer peer = new Peer(hub.getPort(), "com.example.peer")) {
+      // A tap in another app's shade: the world sends the record to the app, which makes its
+      // PendingIntent again from it and sends it as itself.
+      java.util.concurrent.CompletableFuture<org.json.JSONObject> tapped =
+          java.util.concurrent.CompletableFuture.supplyAsync(
+              () ->
+                  peer.request(
+                      World.SYSTEM,
+                      "notificationAct",
+                      new Protocol.Json()
+                          .put("package", app.getPackageName())
+                          .put("key", "5")
+                          .put("act", "tap")
+                          .object()));
+      await(tapped::isDone);
+      assertEquals("{\"started\":\"broadcast\"}", tapped.get().toString());
+      await(() -> !received.isEmpty());
+      assertEquals("ada", received.get(0).getStringExtra("thread"));
+      // It auto-cancels: the world removed it.
+      await(() -> notifications.notifications().isEmpty());
+    }
+    manager.cancel(5);
+    stream.cycle();
   }
 
   @Test
@@ -568,6 +686,8 @@ public class WorldServicesTest {
       await(() -> !answers.isEmpty());
       assertEquals("broadcast", answers.get(0).getString("started"));
     }
+    // The peer's stays once it left, as on a device: removed for the next test.
+    removeAs("com.example.peer", "com.example.peer", "8");
     manager.cancel(5);
     stream.cycle();
     await(() -> notifications.notifications().isEmpty());

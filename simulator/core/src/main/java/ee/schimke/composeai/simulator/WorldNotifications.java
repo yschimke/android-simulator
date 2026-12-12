@@ -18,8 +18,9 @@ import org.json.JSONObject;
  *
  * <p>{@link NotificationStream}'s cycle tells it what was posted, updated or removed, as it emits
  * the {@code notification} events. A post is the event's description of the notification, with
- * what a system UI in another process needs as well: the channel's importance, and the intents as
- * {@link PendingIntentTokens} references the world can send, and the notification's views as
+ * what a system UI in another process needs as well: the channel's importance, the intents as
+ * records the world holds ({@link PendingIntentRecords}), recorded before the post, so the
+ * notification and its intents outlive this process, and the notification's views as
  * this app's system UI draws them ({@link NotificationStream#drawViews}), for a shade in another
  * app's process to replay.
  *
@@ -181,13 +182,71 @@ final class WorldNotifications {
 
   void posted(NotificationStream.Item item) {
     JSONObject body;
+    List<Recorded> intents = new java.util.ArrayList<>();
     try {
-      body = post(item);
+      body = post(item, intents);
     } catch (JSONException | RuntimeException e) {
       System.err.println("world: notification " + item.key + " not posted: " + e);
       return;
     }
-    send(POST, body);
+    send(POST, body, intents);
+  }
+
+  /**
+   * One of a post's {@code PendingIntent}s, described where the app holds it: recorded with the
+   * world before the post goes, and the post's [field] of [holder] then names the record.
+   */
+  private static final class Recorded {
+    final JSONObject holder;
+    final String field;
+    final PendingIntent pending;
+    final JSONObject description;
+
+    final boolean mutable;
+
+    Recorded(JSONObject holder, String field, PendingIntent pending) {
+      this.holder = holder;
+      this.field = field;
+      this.pending = pending;
+      this.description = PendingIntentRecords.describe(pending);
+      this.mutable =
+          !((org.robolectric.shadows.ShadowPendingIntent)
+                  org.robolectric.shadow.api.Shadow.extract(pending))
+              .isImmutable();
+    }
+  }
+
+  /**
+   * Records each of [intents] with the world, in order, and names its record in the post: {@code
+   * {id, mutable}}. One the world refuses is left null, as no intent.
+   */
+  private static CompletableFuture<?> record(List<Recorded> intents) {
+    CompletableFuture<?> done = CompletableFuture.completedFuture(null);
+    for (Recorded intent : intents) {
+      done =
+          done.thenCompose(
+              ignored ->
+                  PendingIntentRecords.record(intent.pending, intent.description)
+                      .handle(
+                          (id, failure) -> {
+                            if (failure != null) {
+                              System.err.println("world: PendingIntent not recorded: " + failure);
+                              return null;
+                            }
+                            try {
+                              intent.holder.put(
+                                  intent.field,
+                                  new Protocol.Json()
+                                      .put("id", id)
+                                      .put("mutable", intent.mutable)
+                                      .object());
+                            } catch (JSONException e) {
+                              throw new IllegalStateException(e);
+                            }
+                            return null;
+                          }));
+    }
+    return done;
   }
 
   void removed(String key, String reason) {
@@ -200,9 +259,14 @@ final class WorldNotifications {
             .object());
   }
 
-  private synchronized void send(String op, JSONObject body) {
+  private void send(String op, JSONObject body) {
+    send(op, body, List.of());
+  }
+
+  private synchronized void send(String op, JSONObject body, List<Recorded> intents) {
     last =
         last.handle((answer, failure) -> null)
+            .thenCompose(ignored -> record(intents))
             .thenCompose(
                 ignored -> DeviceBus.request(WorldServices.SYSTEM, op, body, /* early= */ true))
             .whenComplete(
@@ -213,8 +277,12 @@ final class WorldNotifications {
                 });
   }
 
-  /** [item] as a {@code notificationPost} body. */
-  JSONObject post(NotificationStream.Item item) throws JSONException {
+  /**
+   * [item] as a {@code notificationPost} body, its intents null until [intents], which this adds
+   * them to, are recorded.
+   */
+  private JSONObject post(NotificationStream.Item item, List<Recorded> intents)
+      throws JSONException {
     Notification n = item.notification;
     JSONObject body = stream.describe(item, null);
     body.put("package", app.getPackageName());
@@ -225,13 +293,16 @@ final class WorldNotifications {
     body.put("onlyAlertOnce", (n.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0);
     body.put("autoCancel", (n.flags & Notification.FLAG_AUTO_CANCEL) != 0);
     body.put("visibility", visibility(n.visibility));
-    body.put("contentIntent", reference(n.contentIntent));
-    body.put("deleteIntent", reference(n.deleteIntent));
-    if (n.fullScreenIntent != null) body.put("fullScreenIntent", reference(n.fullScreenIntent));
+    body.put("foregroundService", (n.flags & Notification.FLAG_FOREGROUND_SERVICE) != 0);
+    reference(body, "contentIntent", n.contentIntent, intents);
+    reference(body, "deleteIntent", n.deleteIntent, intents);
+    if (n.fullScreenIntent != null) {
+      reference(body, "fullScreenIntent", n.fullScreenIntent, intents);
+    }
     JSONArray actions = body.getJSONArray("actions");
     List<Notification.Action> declared = NotificationStream.actions(n);
     for (int i = 0; i < actions.length() && i < declared.size(); i++) {
-      actions.getJSONObject(i).put("intent", reference(declared.get(i).actionIntent));
+      reference(actions.getJSONObject(i), "intent", declared.get(i).actionIntent, intents);
     }
     JSONObject small = icon(n.getSmallIcon(), 24);
     if (small != null) body.put("smallIcon", small);
@@ -304,7 +375,16 @@ final class WorldNotifications {
     }
   }
 
-  private static Object reference(PendingIntent pending) {
-    return pending == null ? JSONObject.NULL : PendingIntentTokens.reference(pending);
+  /**
+   * [holder]'s [field] names [pending]'s record once it is recorded: null until then, and for none.
+   * Another app's {@code PendingIntent} (a stand-in this app holds) is not this app's to record.
+   */
+  private static void reference(
+      JSONObject holder, String field, PendingIntent pending, List<Recorded> intents)
+      throws JSONException {
+    holder.put(field, JSONObject.NULL);
+    if (pending != null && !PendingIntentTokens.owns(pending)) {
+      intents.add(new Recorded(holder, field, pending));
+    }
   }
 }

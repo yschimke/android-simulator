@@ -4,12 +4,15 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
@@ -26,16 +29,21 @@ import kotlinx.serialization.json.put
  * the `notification` command names it). The app decides whether a device shows it (`shown`); the
  * world keeps it either way, as `NotificationManagerService` keeps a blocked channel's posts.
  *
- * Until `PendingIntent`s are records the world owns, a notification's intents die with the process
- * that made them, so a process that leaves the bus takes its notifications with it ([onGone]).
+ * A notification's intents are [PendingIntentService] records, so it outlives the process that
+ * posted it, as on a device ([onGone]): a person's act on it then goes to the world, which sends
+ * its records itself (starting the app). A foreground service's notification goes with its process,
+ * as the service does.
  */
-public class NotificationService : WorldOps {
+public class NotificationService(
+  /** The device's `PendingIntent` records, which a notification's intents name. */
+  private val pendingIntents: PendingIntentService,
+) : WorldOps {
 
   /** One posted notification: the post's body, and the process that posted it. */
   public class Posted
   internal constructor(
-    /** The app or process that posted it, by bus address. */
-    public val from: String,
+    /** The app or process that posted it, by bus address: null once it left the device. */
+    public val from: String?,
     /** The post as `notificationPost` carried it. */
     public val body: JsonObject,
     /** The order it was first posted in: a tie-break for the shade's order. */
@@ -59,6 +67,10 @@ public class NotificationService : WorldOps {
     /** A group's summary, which the shade does not list (it lists the group's children). */
     public val groupSummary: Boolean
       get() = body.flag("groupSummary")
+
+    /** The post as [LIST] gives it: with the process that posted it, while it lives. */
+    internal fun listed(): JsonObject =
+      if (from == null) body else JsonObject(body + ("process" to JsonPrimitive(from)))
   }
 
   override val ops: Set<String> = setOf(POST, REMOVE, LIST, ACT)
@@ -143,23 +155,23 @@ public class NotificationService : WorldOps {
    * Each notification's whole post, in the shade's order: what a shade draws another app's from.
    */
   private fun list(): JsonObject = buildJsonObject {
-    put("notifications", buildJsonArray { for (item in notifications()) add(item.body) })
+    put("notifications", buildJsonArray { for (item in notifications()) add(item.listed()) })
   }
 
   /**
    * A person's tap, action, reply or dismissal of a notification, in the shade of whichever app is
-   * on screen: sent as it is to the process that posted it, which acts on it, and its answer
-   * returned. Its `PendingIntent`s live there until they are records the world holds (the design's
-   * step 3b), so only it can send them.
+   * on screen: sent as it is to the process that posted it, which acts on it as its own shade does,
+   * and its answer returned. Once that process has left, the world acts on it ([orphaned]).
    */
   private fun act(body: JsonObject): JsonObject {
     val pkg = body.string("package") ?: return World.busError("an act names its package")
     val key = body.string("key") ?: return World.busError("an act names its key")
     val act = body.string("act")
     if (act !in ACTS) return World.busError("no act $act")
-    val owner =
-      synchronized(lock) { posted[pkg to key] }?.from
+    val item =
+      synchronized(lock) { posted[pkg to key] }
         ?: return World.busError("no notification $key of $pkg")
+    val owner = item.from ?: return orphaned(item, act!!, body)
     val world = world ?: return World.busError("not on the bus")
     return try {
       world.request(owner, ACT, body).get(OWNER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -170,9 +182,68 @@ public class NotificationService : WorldOps {
     }
   }
 
-  override fun onGone(address: String) {
-    val removed = synchronized(lock) { posted.values.removeIf { it.from == address } }
+  /**
+   * A person's [act] on [item], whose process has left: the world sends its records as `SystemUI`
+   * sends a notification's intents, which starts the app if it has to. A tap sends the content
+   * intent (and removes an auto-cancel one), an action its intent; a dismissal removes it and sends
+   * its delete intent. A reply and a control's click need the app's own notification, which a new
+   * process of it does not have: refused.
+   */
+  private fun orphaned(item: Posted, act: String, body: JsonObject): JsonObject {
+    val post = item.body
+    return when (act) {
+      "tap" -> {
+        val answer = sendRecord(post["contentIntent"], item) ?: return EMPTY
+        if (item.body.flag("autoCancel") && !World.isError(answer)) drop(item)
+        answer
+      }
+      "action" -> {
+        val index = (body["action"] as? JsonPrimitive)?.intOrNull ?: -1
+        val action =
+          (post["actions"] as? JsonArray)?.getOrNull(index) as? JsonObject
+            ?: return World.busError("${item.key} has no action $index")
+        sendRecord(action["intent"], item) ?: World.busError("action $index has no intent")
+      }
+      "dismiss" -> {
+        if (post.flag("ongoing")) return World.busError("${item.key} is ongoing")
+        drop(item)
+        sendRecord(post["deleteIntent"], item)
+        EMPTY
+      }
+      else -> World.busError("${item.pkg} is not running to take a $act of ${item.key}")
+    }
+  }
+
+  /** Sends the record [ref] names, for [item]: what it started, or null for no intent. */
+  private fun sendRecord(ref: JsonElement?, item: Posted): JsonObject? {
+    val id = ((ref as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull ?: return null
+    val answer = pendingIntents.send(id, 0, null, null)
+    if ((answer["canceled"] as? JsonPrimitive)?.booleanOrNull == true) {
+      return World.busError("${item.pkg} cancelled ${item.key}'s PendingIntent")
+    }
+    return answer
+  }
+
+  private fun drop(item: Posted) {
+    val removed = synchronized(lock) { posted.remove(item.pkg to item.key, item) }
     if (removed) changed()
+  }
+
+  /**
+   * [address] left the device: its notifications stay, as a device's outlive their process, but for
+   * a foreground service's, which goes with the service.
+   */
+  override fun onGone(address: String) {
+    var changed = false
+    synchronized(lock) {
+      for ((name, item) in posted.entries.toList()) {
+        if (item.from != address) continue
+        changed = true
+        if (item.body.flag("foregroundService")) posted.remove(name)
+        else posted[name] = Posted(null, item.body, item.seq)
+      }
+    }
+    if (changed) changed()
   }
 
   private fun changed() {
