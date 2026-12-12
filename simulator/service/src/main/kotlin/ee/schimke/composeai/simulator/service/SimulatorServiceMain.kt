@@ -47,7 +47,8 @@ fun main(args: Array<String>) {
     println(name)
     return
   }
-  // The host's egress proxy for a runner with no network: SIM_EGRESS_LISTEN, SIM_EGRESS_HOSTS.
+  // The host's egress proxy for a runner with no network: SIM_EGRESS_LISTEN, SIM_EGRESS_HOSTS,
+  // and SIM_EGRESS_GRANTS for the hosts operators allowed in sessions.
   if (args.firstOrNull() == "egress") {
     val config =
       try {
@@ -248,6 +249,8 @@ private constructor(
             ),
           // Every launch's phases, kept for analysis and to learn each app's progress from.
           timings = SimulatorLaunchTimings(config.stateDir.resolve("sim-launches.jsonl")),
+          // No session outlives this process, so neither does a host one allowed.
+          egressGrants = config.egressGrants?.let { SimulatorEgressGrants(it).apply { clear() } },
         )
       val githubApp: SimulatorGithubClient? =
         if (config.githubAppId != null && config.githubAppPrivateKeyPem != null) {

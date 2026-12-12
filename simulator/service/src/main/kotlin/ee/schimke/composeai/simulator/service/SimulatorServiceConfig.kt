@@ -41,6 +41,12 @@ data class SimulatorServiceConfig(
    */
   val egressProxy: File? = null,
   /**
+   * `SIM_EGRESS_GRANTS`: a directory the host's egress proxy also reads, where sim-web writes each
+   * host an operator allows in a session of an app with `hostApproval` ([SimulatorEgressGrants]).
+   * Null: such a host reaches no further than the egress proxy's own `SIM_EGRESS_HOSTS`.
+   */
+  val egressGrants: File? = null,
+  /**
    * `SIM_DWF_RUNTIME_APK`: Google's `DeclarativeWatchFaceRuntime.apk`, the operator's own copy
    * (from a Wear OS emulator; it is never downloaded or uploaded). A watch app that is a Watch Face
    * Format face then runs on it, as `android-simulator --dwf-runtime`. Null runs a face as it is.
@@ -112,7 +118,7 @@ data class SimulatorServiceConfig(
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
       "sandboxed=$sandboxed, network=${allowHosts?.let { "proxy $it" } ?: "none"}, " +
-      "egress=${egressProxy ?: "none"}, fonts=${fontsDir ?: "none"}, " +
+      "egress=${egressProxy ?: "none"}, egressGrants=${egressGrants ?: "none"}, fonts=${fontsDir ?: "none"}, " +
       "signIn=${github != null}, guests=${guests ?: "off"}, buildsApp=${githubAppId != null})"
 
   companion object {
@@ -324,6 +330,11 @@ data class SimulatorServiceConfig(
         egressProxy =
           value("SIM_EGRESS_PROXY")?.let {
             require(it.startsWith("/")) { "SIM_EGRESS_PROXY is an absolute socket path" }
+            File(it)
+          },
+        egressGrants =
+          value("SIM_EGRESS_GRANTS")?.let {
+            require(it.startsWith("/")) { "SIM_EGRESS_GRANTS is an absolute directory" }
             File(it)
           },
         dwfRuntimeApk =

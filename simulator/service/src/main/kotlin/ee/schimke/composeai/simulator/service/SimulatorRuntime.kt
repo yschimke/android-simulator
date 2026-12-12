@@ -13,6 +13,7 @@ import ee.schimke.composeai.simulator.launch.AppSimulatorSession
 import ee.schimke.composeai.simulator.launch.GoogleFonts
 import ee.schimke.composeai.simulator.launch.ProcessDeath
 import ee.schimke.composeai.simulator.launch.SimulatorJvm
+import ee.schimke.composeai.simulator.launch.sandbox.HostApprovals
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import java.io.File
 import kotlinx.serialization.json.JsonElement
@@ -34,6 +35,11 @@ data class SimulatorLaunch(
    * runner's egress proxy. Empty leaves it on the runner's own network.
    */
   val allowHosts: Set<String> = emptySet(),
+  /**
+   * The registered app's `hostApproval`: hosts off [allowHosts] wait for an operator's answer
+   * (`hosts`) instead of being refused.
+   */
+  val hostApproval: Boolean = false,
   /**
    * The registered app's `memoryMb` ([SimulatorAppConfig.memoryMb]): what each of its simulator
    * JVMs may use, MB. Null leaves the runner's default heap and the pool's measured charge.
@@ -352,7 +358,19 @@ class LauncherSimulatorRuntime(
   ): SimulatorProcess {
     val homeDir = checkNotNull(home()) { "android-simulator not found" }
     stateDir.mkdirs()
-    val host = host(homeDir, launchSandbox(launch))
+    // The session's hosts decided while it runs (`hostApproval`), shared by its devices' jails: a
+    // request is told as an event of the first device's, and `hosts` answers it.
+    val asked = launch.apks.keys.first()
+    val approvals =
+      if (!launch.hostApproval || sandbox == null || egress == null) null
+      else
+        HostApprovals(
+          onRequest = { request ->
+            onLog("serve: simulator ${launch.sessionId}: asks for ${request.host}:${request.port}")
+            runCatching { onEvent(asked, SimulatorHostApprovals.requestEvent(request)) }
+          },
+        )
+    val host = host(homeDir, launchSandbox(launch, approvals))
     val apks = launch.apks.mapKeys { (device, _) -> device.launcherDevice() }
     // Refused before anything is converted or unpacked, so a refusal leaves nothing behind.
     val proxy = proxyProperties(launch)
@@ -419,7 +437,7 @@ class LauncherSimulatorRuntime(
         cleanUp()
         throw e
       }
-    return LauncherProcess(session, restoreDir.takeIf { restored.isNotEmpty() })
+    return LauncherProcess(session, restoreDir.takeIf { restored.isNotEmpty() }, approvals)
   }
 
   /**
@@ -486,9 +504,12 @@ class LauncherSimulatorRuntime(
    * The jail for [launch]: the runner's own, or, for an app with `allowHosts` on a runner with an
    * [egress] proxy, the same jail whose proxy reaches exactly those hosts, through it.
    */
-  internal fun launchSandbox(launch: SimulatorLaunch): AppSimulatorSandbox? {
+  internal fun launchSandbox(
+    launch: SimulatorLaunch,
+    approvals: HostApprovals? = null,
+  ): AppSimulatorSandbox? {
     val base = sandbox ?: return null
-    if (launch.allowHosts.isEmpty()) return base
+    if (launch.allowHosts.isEmpty() && approvals == null) return base
     val upstream =
       egress
         ?: run {
@@ -504,7 +525,10 @@ class LauncherSimulatorRuntime(
       AppSimulatorNetwork.Proxy(
         allowHosts = launch.allowHosts,
         onRefused = { onLog("serve: simulator ${launch.sessionId}: refused $it") },
+        // Asking, an empty list means every public host may be asked for, none reached unasked.
+        anyHost = approvals != null && launch.allowHosts.isEmpty(),
         upstream = upstream,
+        approvals = approvals,
       ),
       base.read,
       base.environment,
@@ -563,6 +587,8 @@ class LauncherSimulatorRuntime(
     private val session: AppSimulatorSession,
     /** Handed-over app data the session started from, deleted with it. */
     private val restoreDir: File? = null,
+    /** The session's hosts (`hostApproval`); null when its app does not ask. */
+    private val approvals: HostApprovals? = null,
   ) : SimulatorProcess {
     override val alive: Boolean
       get() = session.alive
@@ -573,7 +599,16 @@ class LauncherSimulatorRuntime(
       timeoutMillis: Long,
     ): JsonElement? =
       try {
-        session.command(device.launcherDevice(), command, timeoutMillis)
+        // The jail's proxy answers this one, not the app.
+        if ((command["cmd"] as? JsonPrimitive)?.content == SimulatorHostApprovals.COMMAND) {
+          SimulatorHostApprovals.command(
+            approvals
+              ?: throw SimulatorCommandException(
+                "this session's app does not ask about hosts (its config's hostApproval is off)",
+              ),
+            command,
+          )
+        } else session.command(device.launcherDevice(), command, timeoutMillis)
       } catch (e: IllegalStateException) {
         throw SimulatorCommandException(e.message ?: "$e")
       } catch (e: IllegalArgumentException) {

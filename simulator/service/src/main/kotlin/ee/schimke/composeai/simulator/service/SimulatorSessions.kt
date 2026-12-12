@@ -112,6 +112,11 @@ class SimulatorSessions(
   private val onLog: (String) -> Unit = { System.err.println(it) },
   /** Every launch's phases: logged for analysis, and learned from for the next one's progress. */
   val timings: SimulatorLaunchTimings = SimulatorLaunchTimings(onLog = onLog),
+  /**
+   * Where hosts an operator allowed with `hosts` are written for the host's egress proxy to let
+   * through too (`SIM_EGRESS_GRANTS`); null when there is no such proxy, or it reads none.
+   */
+  private val egressGrants: SimulatorEgressGrants? = null,
 ) : AutoCloseable {
 
   /** What this host lends the simulator. */
@@ -610,6 +615,7 @@ class SimulatorSessions(
                 network = app.config.network,
                 launcher = app.config.launcher,
                 allowHosts = app.config.allowHosts.toSet(),
+                hostApproval = app.config.hostApproval,
                 memoryMb = app.config.memoryMb,
                 httpProxy = app.config.httpProxy,
                 proxyCaPem = app.config.proxyCaPem,
@@ -1301,6 +1307,7 @@ class SimulatorSessions(
     finishLaunch(session, "failed", code)
     onLog("serve: simulator session ${session.id} failed: $code $reason")
     runCatching { session.process?.close() }
+    egressGrants?.let { runCatching { it.end(session.id) } }
     pump()
   }
 
@@ -1562,9 +1569,34 @@ class SimulatorSessions(
       )
         JsonObject(decision.command + ("display" to JsonPrimitive(shownDisplay)))
       else decision.command
+    // An allowed host is written for the egress proxy before the jail lets the app at it, and taken
+    // back if the session never heard the answer; a denied or forgotten one is taken back after.
+    val hostAnswer = decision.cmd == SimulatorHostApprovals.COMMAND && egressGrants != null
+    val allowing =
+      try {
+        if (hostAnswer)
+          SimulatorHostApprovals.hosts(decision.command, "allow").also {
+            if (it.isNotEmpty()) egressGrants!!.allow(session.id, it)
+          }
+        else emptyList()
+      } catch (e: Exception) {
+        session.inFlight.decrementAndGet()
+        if (e is SimulatorCommandException) throw e
+        throw SimulatorCommandException(e.message ?: "$e")
+      }
     val result =
       try {
-        process.command(decision.device, sent, timeout)
+        process.command(decision.device, sent, timeout).also {
+          if (hostAnswer) {
+            val taken =
+              SimulatorHostApprovals.hosts(decision.command, "deny") +
+                SimulatorHostApprovals.hosts(decision.command, "forget")
+            if (taken.isNotEmpty()) egressGrants!!.revoke(session.id, taken)
+          }
+        }
+      } catch (e: Throwable) {
+        if (allowing.isNotEmpty()) runCatching { egressGrants!!.revoke(session.id, allowing) }
+        throw e
       } finally {
         session.inFlight.decrementAndGet()
         session.lastActivityMillis = clock()
@@ -1942,6 +1974,7 @@ class SimulatorSessions(
     session.stageAtMillis = clock()
     finishLaunch(session, "closed")
     runCatching { session.process?.close() }
+    egressGrants?.let { runCatching { it.end(session.id) } }
     session.recordings.values.forEach { runCatching { it.delete() } }
     session.recordings.clear()
     session.listeners.clear()

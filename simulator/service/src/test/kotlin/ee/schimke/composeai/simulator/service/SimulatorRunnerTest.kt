@@ -65,6 +65,7 @@ class SimulatorRunnerTest {
       network = "wifi",
       launcher = false,
       allowHosts = setOf("sessionize.com", "confetti-app.dev"),
+      hostApproval = true,
     )
 
   @Test
@@ -82,6 +83,7 @@ class SimulatorRunnerTest {
     // The runner ran it, from its own copy of the APK, verified by content.
     val started = fake.launches.single()
     assertEquals(setOf("confetti-app.dev", "sessionize.com"), started.allowHosts, "over the wire")
+    assertTrue(started.hostApproval, "over the wire")
     assertEquals(
       apk.readBytes().toList(),
       started.apks.getValue(SimulatorDevice.PHONE).readBytes().toList(),

@@ -138,6 +138,31 @@ class AppSimulatorPoolTest {
   }
 
   @Test
+  fun `a jail's proxy asks the network's approvals about a host off its list`() {
+    val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+    val approvals =
+      ee.schimke.composeai.simulator.launch.sandbox.HostApprovals(
+        onRequest = { asked += it.host },
+        waitMs = 1,
+      )
+    val sandbox = AppSimulatorSandbox(Bubblewrap(), tmp.newFolder("work"))
+    sandbox.pooledSimulator().use { jail ->
+      val network =
+        jail.bindNetwork(AppSimulatorNetwork.Proxy(anyHost = true, approvals = approvals))
+      val socket = File(assertNotNull(network[SimulatorJvm.PROPERTY_PROXY_SOCKET]))
+      java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX).use { channel ->
+        channel.connect(java.net.UnixDomainSocketAddress.of(socket.toPath()))
+        val output = java.nio.channels.Channels.newOutputStream(channel)
+        output.write("CONNECT api.example.test:443 HTTP/1.1\r\n\r\n".toByteArray())
+        val reply = java.nio.channels.Channels.newInputStream(channel).bufferedReader().readLine()
+        // Asked, unanswered: refused, not let through as anyHost alone would.
+        assertTrue(reply.startsWith("HTTP/1.1 403"), reply)
+      }
+      assertEquals(listOf("api.example.test"), asked.toList())
+    }
+  }
+
+  @Test
   fun `a jailed JVM reads what is linked into its slot after it started, and cannot write it`() {
     assumeTrue("needs bubblewrap", Bubblewrap.probe() == null)
     val source = tmp.newFolder("app").resolve("Slot.java")

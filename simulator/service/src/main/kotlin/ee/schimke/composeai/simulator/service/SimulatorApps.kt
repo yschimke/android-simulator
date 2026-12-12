@@ -102,6 +102,14 @@ data class SimulatorAppConfig(
    */
   val allowHosts: List<String> = emptyList(),
   /**
+   * Whether a host off [allowHosts] waits for an operator's answer in a session instead of being
+   * refused: the app's jail asks (a `hostRequest` event, to operators only), and an operator's
+   * `hosts` command, or the viewer's Allow and Block, decides it for that session. An allowed host
+   * also gets past the runner's egress list (`SIM_EGRESS_GRANTS`), for that session only. Off by
+   * default. Needs a [network] other than `offline`, and not [httpProxy].
+   */
+  val hostApproval: Boolean = false,
+  /**
    * Where the app's APKs come from, instead of an upload: a GitHub repository's releases
    * ([SimulatorReleaseSource]). Null (the default) runs only what the operator uploads.
    */
@@ -157,12 +165,16 @@ data class SimulatorAppConfig(
     if (allowHosts.isNotEmpty() && network == "offline") {
       return "allowHosts needs a network other than offline: the app would think it has none"
     }
+    if (hostApproval && network == "offline") {
+      return "hostApproval needs a network other than offline: the app would think it has none"
+    }
     httpProxy?.let { proxy ->
       val port = proxy.substringAfterLast(':', "").toIntOrNull()
       if (!HTTP_PROXY.matches(proxy) || port == null || port !in 1..65535) {
         return "httpProxy must be host:port"
       }
       if (allowHosts.isNotEmpty()) return "httpProxy and allowHosts are two ways out; pick one"
+      if (hostApproval) return "httpProxy and hostApproval are two ways out; pick one"
       if (network == "offline") return "httpProxy needs a network other than offline"
     }
     proxyCaPem?.let { pem ->

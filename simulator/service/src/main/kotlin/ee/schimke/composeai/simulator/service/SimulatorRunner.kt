@@ -262,6 +262,7 @@ class SimulatorRunner(
                     }
                     ?.toSet()
                     .orEmpty(),
+                hostApproval = frame["hostApproval"]?.jsonPrimitive?.contentOrNull == "true",
                 httpProxy =
                   frame["httpProxy"]?.jsonPrimitive?.contentOrNull?.also {
                     require(SimulatorAppConfig.HTTP_PROXY.matches(it)) { "httpProxy: $it" }

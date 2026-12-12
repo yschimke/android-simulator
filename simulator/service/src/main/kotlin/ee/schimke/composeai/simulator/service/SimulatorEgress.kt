@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.service
 
 import ee.schimke.composeai.simulator.launch.AppSimulatorNetwork
+import ee.schimke.composeai.simulator.launch.sandbox.HostApprovals
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxProxy
 import java.io.File
 import java.nio.file.Files
@@ -22,6 +23,11 @@ data class SimulatorEgressConfig(
   val socket: File,
   /** `SIM_EGRESS_HOSTS`: the hosts any app may reach through it, comma-separated. */
   val allowHosts: Set<String>,
+  /**
+   * `SIM_EGRESS_GRANTS`: hosts operators allowed in live sessions, written by the service
+   * ([SimulatorEgressGrants]), let through besides [allowHosts]. Null for none.
+   */
+  val grants: SimulatorEgressGrants? = null,
 ) {
   companion object {
     fun fromEnv(env: Map<String, String> = System.getenv()): SimulatorEgressConfig {
@@ -44,7 +50,7 @@ data class SimulatorEgressConfig(
             it.substringAfterLast('.').none(Char::isLetter)
         }
         ?.let { throw IllegalArgumentException("SIM_EGRESS_HOSTS entry '$it' is not a host name") }
-      return SimulatorEgressConfig(File(socket), hosts)
+      return SimulatorEgressConfig(File(socket), hosts, SimulatorEgressGrants.fromEnv(env))
     }
   }
 }
@@ -57,6 +63,7 @@ fun serveEgress(
   config: SimulatorEgressConfig,
   onLog: (String) -> Unit = System.err::println,
 ): SandboxProxy {
+  val sync = config.grants?.let { EgressGrantsSync(it, onLog) }
   val proxy =
     SandboxProxy(
         config.socket,
@@ -65,15 +72,64 @@ fun serveEgress(
         proxies = null,
         blockPrivateNetworks = true,
         ports = AppSimulatorNetwork.Proxy.WEB_PORTS,
+        approvals = sync?.approvals,
       )
       .start()
+  sync?.start()
   Files.setPosixFilePermissions(
     config.socket.toPath(),
     PosixFilePermissions.fromString("rw-rw----"),
   )
   onLog(
     "simulator-service egress: serving ${config.socket} for ${config.allowHosts.sorted()} at " +
-      "ports ${AppSimulatorNetwork.Proxy.WEB_PORTS.sorted()}",
+      "ports ${AppSimulatorNetwork.Proxy.WEB_PORTS.sorted()}" +
+      (config.grants?.let { ", and the hosts sessions allowed in ${it.dir}" } ?: ""),
   )
   return proxy
+}
+
+/**
+ * The egress proxy's view of [grants]: an approvals ledger the proxy asks about each host off its
+ * list, kept equal to what the service wrote. Read every [periodMillis], and at once when a new
+ * host is asked about; a host no session allowed is refused at the next read instead of waiting out
+ * the whole [waitMillis].
+ */
+internal class EgressGrantsSync(
+  private val grants: SimulatorEgressGrants,
+  private val onLog: (String) -> Unit = {},
+  waitMillis: Long = 2_000,
+  private val periodMillis: Long = 250,
+) : AutoCloseable {
+  val approvals = HostApprovals(onRequest = { sync() }, waitMs = waitMillis)
+  private var synced: Set<String> = emptySet()
+  private val timer =
+    java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+      Thread(r, "egress-grants").apply { isDaemon = true }
+    }
+
+  fun start(): EgressGrantsSync {
+    timer.scheduleWithFixedDelay(
+      { runCatching { sync() }.onFailure { onLog("simulator-service egress: grants: $it") } },
+      0,
+      periodMillis,
+      java.util.concurrent.TimeUnit.MILLISECONDS,
+    )
+    return this
+  }
+
+  @Synchronized
+  fun sync() {
+    val now = grants.all()
+    for (host in now - synced) approvals.grant(host, by = "service")
+    for (host in synced - now) approvals.forget(host)
+    synced = now
+    // Asked about, allowed by no session: refused now, not when the wait ends.
+    for ((host, decision) in approvals.decisions) {
+      if (decision.state == HostApprovals.State.PENDING) approvals.forget(host)
+    }
+  }
+
+  override fun close() {
+    timer.shutdownNow()
+  }
 }
