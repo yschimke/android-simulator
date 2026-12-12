@@ -474,6 +474,17 @@ class WebPreviewShots {
     page.selectOption("#sim-storage-store", "db:todo.db")
     await("#sim-storage td:has-text(\"Call the bank\")")
     shot("viewer-storage-db", "Viewer: Storage, a Room database's table and its rows")
+    // A React Native app: its MMKV stores too, read-only, as only such an app is offered them.
+    runtime.answers["prefs"] = Json.parseToJsonElement(PREFS_REACT_NATIVE)
+    page.click("#sim-storage-refresh")
+    // An option is never visible, only there.
+    page.waitForSelector(
+      "#sim-storage-store option[value=\"mmkv:mmkv.default\"]",
+      Page.WaitForSelectorOptions().setState(WaitForSelectorState.ATTACHED).setTimeout(15_000.0),
+    )
+    page.selectOption("#sim-storage-store", "mmkv:mmkv.default")
+    await("#sim-storage td:has-text(\"Ada Lovelace\")")
+    shot("viewer-storage-mmkv", "Viewer: Storage, a React Native app's MMKV store, read-only")
     runtime.answers.remove("prefs")
     runtime.answers.remove("db")
 
@@ -1012,7 +1023,20 @@ class WebPreviewShots {
          "theme":{"type":"string","value":"system"},
          "last_sync_millis":{"type":"long","value":1765526400000},
          "reminder_hour":{"type":"int","value":9},
-         "lists":{"type":"stringset","value":["Home","Work"]}}}
+         "lists":{"type":"stringSet","value":["Home","Work"]}}}
+      """
+
+    /** `prefs` for a React Native app: its MMKV stores listed, and one read. */
+    const val PREFS_REACT_NATIVE =
+      """
+      {"framework":"react-native","sharedPreferences":["com.example.todo_preferences"],
+       "dataStores":[],"protoDataStores":[],"mmkv":["mmkv.default"],
+       "name":"mmkv.default","store":"mmkv","readOnly":true,
+       "entries":{
+         "user.name":{"type":"string","value":"Ada Lovelace"},
+         "onboarded":{"type":"boolean","value":true},
+         "volume":{"type":"double","value":0.75},
+         "launches":{"type":"int","value":300}}}
       """
 
     /** `db`, as both its list and a query's answer: one Room database and a table's rows. */

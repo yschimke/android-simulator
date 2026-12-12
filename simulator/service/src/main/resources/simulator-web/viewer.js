@@ -2625,7 +2625,8 @@
   // store shows each key, its type and value, each value edited in place (Enter saves, as the type
   // it had) or removed; a Proto DataStore shows its decoded message; a database its tables, and a
   // query's rows. Stores are named, never given as paths: the service refuses a path.
-  const storage = { stores: [], busy: false };
+  const storage = { stores: [], busy: false, framework: null };
+  const FRAMEWORKS = { 'react-native': 'React Native', flutter: 'Flutter' };
   const storageDevice = () => $('sim-storage-device').value || focused;
   function storageStatus(text, error) { const s = $('sim-storage-status'); s.textContent = text || ''; s.classList.toggle('err', !!error); }
   function storageReset() { storage.stores = []; $('sim-storage-store').innerHTML = ''; $('sim-storage').innerHTML = '<p class="muted empty">The app\'s SharedPreferences, DataStore files and SQLite databases. Refresh to read them.</p>'; storageStatus(''); }
@@ -2646,6 +2647,9 @@
           (p.sharedPreferences || []).forEach((n) => stores.push({ kind: 'prefs', name: n, group: 'SharedPreferences' }));
           (p.dataStores || []).forEach((n) => stores.push({ kind: 'datastore', name: n, group: 'Preferences DataStore' }));
           (p.protoDataStores || []).forEach((n) => stores.push({ kind: 'proto', name: n, group: 'Proto DataStore' }));
+          // A framework's own stores: the simulator lists them only for an app built with it.
+          (p.mmkv || []).forEach((n) => stores.push({ kind: 'mmkv', name: n, group: 'MMKV (React Native)' }));
+          storage.framework = p.framework || null;
         }
       }
       if (c.has('db')) {
@@ -2664,7 +2668,7 @@
       });
       if (was && stores.some((st) => st.kind + ':' + st.name === was)) sel.value = was;
       if (!stores.length) { $('sim-storage').innerHTML = '<p class="muted empty">The app has no preferences, DataStore files or databases yet.</p>'; storageStatus(''); return; }
-      storageStatus(stores.length + (stores.length === 1 ? ' store' : ' stores'));
+      storageStatus(stores.length + (stores.length === 1 ? ' store' : ' stores') + (FRAMEWORKS[storage.framework] ? ' · ' + FRAMEWORKS[storage.framework] : ''));
       await storageShow();
     } finally { storage.busy = false; }
   }
@@ -2683,6 +2687,13 @@
       root.appendChild(el('pre', null, JSON.stringify(r.proto != null ? r.proto : {}, null, 2)));
       return;
     }
+    if (st.kind === 'mmkv') {
+      const r = await storageCommand('prefs', { op: 'get', store: 'mmkv', name: st.name });
+      if (!r) return;
+      storagePrefs(st, 'mmkv', r.entries || {}, root, true);
+      if (r.unreadable) root.appendChild(el('p', 'err', r.unreadable));
+      return;
+    }
     const store = st.kind === 'datastore' ? 'datastore' : 'sharedprefs';
     const r = await storageCommand('prefs', { op: 'get', store, name: st.name });
     if (!r) return;
@@ -2694,15 +2705,18 @@
   function prefValue(type, text) {
     switch (type) {
       case 'boolean': if (text === 'true' || text === 'false') return text === 'true'; return undefined;
-      case 'int': case 'long': return /^-?[0-9]+$/.test(text.trim()) ? Number(text.trim()) : undefined;
+      // Past 2^53 a JavaScript number is not the integer typed: refused rather than rounded.
+      case 'int': case 'long': { const t = text.trim(); return /^-?[0-9]+$/.test(t) && Number.isSafeInteger(Number(t)) ? Number(t) : undefined; }
       case 'float': case 'double': { const n = Number(text.trim()); return text.trim() && isFinite(n) ? n : undefined; }
       case 'stringset': try { const a = JSON.parse(text); return Array.isArray(a) && a.every((x) => typeof x === 'string') ? a : undefined; } catch (_) { return undefined; }
       default: return text;
     }
   }
-  function storagePrefs(st, store, entries, root) {
+  // A read-only store (MMKV, which the app's native code has mapped) shows its values as text.
+  function storagePrefs(st, store, entries, root, readOnly) {
     root.innerHTML = '';
     const keys = Object.keys(entries).sort();
+    storageStatus(keys.length + (keys.length === 1 ? ' key' : ' keys') + (FRAMEWORKS[storage.framework] ? ' · ' + FRAMEWORKS[storage.framework] : ''));
     const grid = el('div', 'grid'); const table = el('table', 'kv'); grid.appendChild(table);
     const cols = el('colgroup'); ['k', 't', 'v', 'x'].forEach((c) => cols.appendChild(el('col', c))); table.appendChild(cols);
     const head = el('tr'); ['Key', 'Type', 'Value', ''].forEach((h) => head.appendChild(el('th', null, h))); table.appendChild(head);
@@ -2710,20 +2724,34 @@
       const value = prefValue(type, input.value);
       if (value === undefined) { storageStatus('Not a ' + type + ': ' + input.value, true); return; }
       const r = await storageCommand('prefs', { op: 'set', store, name: st.name, key, valueType: type, value });
-      if (r) { storageStatus('Saved ' + key); nudge(); storageShow(); }
+      if (r) { nudge(); await storageShow(); storageStatus('Saved ' + key); }
     };
     keys.forEach((key) => {
-      const e = entries[key] || {}; const type = e.type || 'string';
+      // The simulator names a string set `stringSet`; the policy and this page take `stringset`.
+      const e = entries[key] || {}; const type = String(e.type || 'string').toLowerCase();
       const tr = el('tr');
       const kc = el('td', 'k', key); kc.title = key; tr.appendChild(kc); tr.appendChild(el('td', 't', type));
+      if (readOnly) {
+        const v = el('td', 'v', prefText(type, e.value)); v.title = v.textContent; tr.appendChild(v); tr.appendChild(el('td'));
+        table.appendChild(tr); return;
+      }
       const td = el('td', 'v'); const input = el('input'); input.type = 'text'; input.value = prefText(type, e.value); input.setAttribute('aria-label', key);
-      input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') save(key, type, input); if (ev.key === 'Escape') input.value = prefText(type, e.value); });
+      // A long past 2^53 lost its last digits when this page parsed it: shown, never saved back.
+      if ((type === 'long' || type === 'int') && typeof e.value === 'number' && !Number.isSafeInteger(e.value)) {
+        input.readOnly = true; input.title = 'Too large to edit here without changing it';
+      }
+      input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !input.readOnly) save(key, type, input); if (ev.key === 'Escape') input.value = prefText(type, e.value); });
       td.appendChild(input); tr.appendChild(td);
       const x = el('button', 'x', '✕'); x.type = 'button'; x.title = 'Remove ' + key; x.setAttribute('aria-label', 'Remove ' + key);
-      x.onclick = async () => { const r = await storageCommand('prefs', { op: 'remove', store, name: st.name, key }); if (r) { storageStatus('Removed ' + key); nudge(); storageShow(); } };
+      x.onclick = async () => { const r = await storageCommand('prefs', { op: 'remove', store, name: st.name, key }); if (r) { nudge(); await storageShow(); storageStatus('Removed ' + key); } };
       const tx = el('td'); tx.appendChild(x); tr.appendChild(tx);
       table.appendChild(tr);
     });
+    if (readOnly) {
+      root.appendChild(grid);
+      root.appendChild(el('p', 'muted', keys.length ? 'Read-only: the app\'s native code has this store mapped. MMKV keeps no types, so each is shown as what it most likely is.' : 'Empty.'));
+      return;
+    }
     // A new key.
     const add = el('tr');
     const k = el('input'); k.type = 'text'; k.placeholder = 'new key'; k.setAttribute('aria-label', 'New key');

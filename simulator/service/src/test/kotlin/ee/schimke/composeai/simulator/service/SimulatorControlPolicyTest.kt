@@ -10,6 +10,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -584,6 +585,12 @@ class SimulatorControlPolicyTest {
       ),
       set.command,
     )
+    assertIs<Decision.Allowed>(
+      check(
+        """{"cmd":"prefs","op":"get","store":"mmkv","name":"mmkv.default"}""",
+        tier = Tier.OPERATOR,
+      ),
+    )
     val stringSet =
       assertIs<Decision.Allowed>(
         check(
@@ -619,6 +626,26 @@ class SimulatorControlPolicyTest {
       ),
       query.command,
     )
+  }
+
+  @Test
+  fun `a stored value too large for a long is kept as the number it is`() {
+    val big =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"prefs","op":"set","name":"p","key":"k","valueType":"double","value":1e20}""",
+          tier = Tier.OPERATOR,
+        ),
+      )
+    assertEquals(1e20, (big.command["value"] as JsonPrimitive).content.toDouble())
+    val whole =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"prefs","op":"set","name":"p","key":"k","valueType":"long","value":5.0}""",
+          tier = Tier.OPERATOR,
+        ),
+      )
+    assertEquals("5", (whole.command["value"] as JsonPrimitive).content)
   }
 
   @Test

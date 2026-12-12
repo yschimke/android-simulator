@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator.inspect;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import ee.schimke.composeai.simulator.AppFrameworks;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -34,6 +35,11 @@ import org.json.JSONObject;
  * edits immediately. Decodes and edits Preferences DataStore {@code PreferencesProto} and arbitrary
  * Proto DataStore wire messages directly with zero external dependencies, with optional reflective
  * {@code parseFrom(byte[])} pretty-printing when {@code protoClass} is provided.
+ *
+ * <p>A cross-platform framework's own stores are offered only for an app built with it ({@link
+ * AppFrameworks}): a React Native app's MMKV stores ({@code files/mmkv/}, {@link MmkvFiles}) are
+ * listed as {@code mmkv} and read with {@code store: "mmkv"}, read-only. {@code list} names the
+ * framework it found.
  */
 public final class PrefsInspector {
 
@@ -52,24 +58,28 @@ public final class PrefsInspector {
           case SHARED_PREFS -> getPrefs(context, c);
           case PREFERENCES_DATASTORE -> getDataStore(context, c);
           case PROTO_DATASTORE -> getProtoDataStore(context, c);
+          case MMKV -> getMmkv(context, c);
         };
       case "set":
         return switch (store) {
           case SHARED_PREFS -> setPref(context, c);
           case PREFERENCES_DATASTORE -> setDataStore(context, c);
           case PROTO_DATASTORE -> setProtoDataStore(context, c);
+          case MMKV -> throw readOnlyMmkv();
         };
       case "remove":
         return switch (store) {
           case SHARED_PREFS -> removePref(context, c);
           case PREFERENCES_DATASTORE -> removeDataStore(context, c);
           case PROTO_DATASTORE -> removeProtoDataStore(context, c);
+          case MMKV -> throw readOnlyMmkv();
         };
       case "clear":
         return switch (store) {
           case SHARED_PREFS -> clearPrefs(context, c);
           case PREFERENCES_DATASTORE -> clearDataStore(context, c);
           case PROTO_DATASTORE -> clearProtoDataStore(context, c);
+          case MMKV -> throw readOnlyMmkv();
         };
       default:
         throw new IllegalArgumentException(
@@ -101,10 +111,13 @@ public final class PrefsInspector {
     SHARED_PREFS,
     PREFERENCES_DATASTORE,
     PROTO_DATASTORE,
+    /** React Native's MMKV stores, read-only; only for a React Native app. */
+    MMKV,
   }
 
   private static StoreKind resolveStore(Context context, JSONObject c) {
     String explicit = c.optString("store", "").trim().toLowerCase(Locale.ROOT);
+    if ("mmkv".equals(explicit)) return StoreKind.MMKV;
     if ("proto".equals(explicit) || "protodatastore".equals(explicit)) {
       return StoreKind.PROTO_DATASTORE;
     }
@@ -151,7 +164,30 @@ public final class PrefsInspector {
     out.put("dataStores", ds);
     out.put("protoDataStores", proto);
     if (detected.length() > 0) out.put("detectedSchemas", detected);
+    String framework = AppFrameworks.of(context);
+    if (framework != null) out.put("framework", framework);
+    // A framework's own stores, only for an app built with it.
+    if (AppFrameworks.REACT_NATIVE.equals(framework)) {
+      JSONArray mmkv = new JSONArray();
+      for (String name : MmkvFiles.names(MmkvFiles.dir(context.getFilesDir()))) mmkv.put(name);
+      out.put("mmkv", mmkv);
+    }
     return out;
+  }
+
+  // ---- MMKV (React Native) ----
+
+  private static JSONObject getMmkv(Context context, JSONObject c)
+      throws IOException, JSONException {
+    if (!AppFrameworks.is(context, AppFrameworks.REACT_NATIVE)) {
+      throw new IllegalArgumentException("prefs: MMKV stores are offered for React Native apps");
+    }
+    return MmkvFiles.read(MmkvFiles.dir(context.getFilesDir()), c.optString("name", "").trim());
+  }
+
+  private static IllegalArgumentException readOnlyMmkv() {
+    return new IllegalArgumentException(
+        "prefs: MMKV stores are read-only here (MMKV's native code has the file mapped)");
   }
 
   // ---- SharedPreferences ----
