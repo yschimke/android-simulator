@@ -15,8 +15,8 @@ the first one that names the cause.
 ./gradlew :simulator-cli:installDist -Pandroid-simulator.bionic=true
 ```
 
-- **Bionic stand-ins:** an APK whose code is native needs them, through
-  `-Pandroid-simulator.bionic=true`.
+- **Bionic stand-ins:** an APK whose code is native needs them. A Linux x86_64 host with clang
+  builds them by default; `-Pandroid-simulator.bionic=true` says so on any host.
 - **Cache:** the CLI compiles the stand-ins (`host-natives/bionic`) on first use. It keeps them in
   `~/.cache/composeai/host-natives/bionic/<key>`, keyed by their sources, so an edit there gets a
   fresh build.
