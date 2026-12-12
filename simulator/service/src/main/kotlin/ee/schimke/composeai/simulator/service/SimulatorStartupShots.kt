@@ -36,7 +36,16 @@ class SimulatorStartupShots(
   private val clock: () -> Long = System::currentTimeMillis,
   private val onLog: (String) -> Unit = System.err::println,
 ) : AutoCloseable {
-  @Serializable data class Meta(val version: String? = null, val takenAtEpochMillis: Long)
+  /**
+   * [profile] is the display the shot shows. A shot kept before it was recorded has none, and
+   * showed what was then its device's default: for a phone the small phone ([LEGACY_DEFAULTS]).
+   */
+  @Serializable
+  data class Meta(
+    val version: String? = null,
+    val takenAtEpochMillis: Long,
+    val profile: String? = null,
+  )
 
   private val metas = ConcurrentHashMap<String, Meta>()
   private val pending = ConcurrentHashMap.newKeySet<String>()
@@ -59,7 +68,9 @@ class SimulatorStartupShots(
     // One on its way to disk is as good as kept: a pass does not boot the app again for it.
     if (key(appId, name) in pending) return false
     val meta = meta(appId, name) ?: return true
-    return meta.version != version || clock() - meta.takenAtEpochMillis > refreshMillis
+    return !shows(meta, device, profile) ||
+      meta.version != version ||
+      clock() - meta.takenAtEpochMillis > refreshMillis
   }
 
   /**
@@ -97,14 +108,18 @@ class SimulatorStartupShots(
    */
   fun taken(appId: String): Map<String, Long> =
     SimulatorDevice.entries
-      .mapNotNull { d -> meta(appId, d.id)?.let { d.id to it.takenAtEpochMillis } }
+      .mapNotNull { d ->
+        meta(appId, d.id)
+          ?.takeIf { shows(it, d, SimulatorDeviceProfile.default(d)) }
+          ?.let { d.id to it.takenAtEpochMillis }
+      }
       .toMap()
 
   /** When each of [appId]'s shots was taken, by [name], every display's; empty when none. */
   fun shots(appId: String): Map<String, Long> =
     SimulatorDeviceProfile.ALL.mapNotNull { p ->
         val name = name(p.device, p) ?: return@mapNotNull null
-        meta(appId, name)?.let { name to it.takenAtEpochMillis }
+        meta(appId, name)?.takeIf { shows(it, p.device, p) }?.let { name to it.takenAtEpochMillis }
       }
       .toMap()
 
@@ -116,6 +131,8 @@ class SimulatorStartupShots(
   ): ByteArray? {
     if (!SimulatorAppRegistry.isAppId(appId)) return null
     val name = name(device, profile) ?: return null
+    // A shot of another display kept under this name (the default's, before it changed) is none.
+    if (meta(appId, name)?.let { shows(it, device, profile) } == false) return null
     val file = File(File(root, appId), "$name.png")
     return if (file.isFile) runCatching { file.readBytes() }.getOrNull() else null
   }
@@ -131,7 +148,7 @@ class SimulatorStartupShots(
     val image = ImageIO.read(bytes.inputStream()) ?: error("not an image (${frame.codec})")
     val png = encode(scale(image))
     val dir = File(root, appId).apply { mkdirs() }
-    val meta = Meta(version, clock())
+    val meta = Meta(version, clock(), profile.id)
     write(File(dir, "$name.png"), png)
     write(File(dir, "$name.json"), META_JSON.encodeToString(Meta.serializer(), meta).toByteArray())
     metas[key(appId, name)] = meta
@@ -185,11 +202,22 @@ class SimulatorStartupShots(
 
   private fun key(appId: String, name: String) = "$appId/$name"
 
+  /** Whether [meta]'s shot is of [profile]: one kept before profiles were recorded may not be. */
+  private fun shows(meta: Meta, device: SimulatorDevice, profile: SimulatorDeviceProfile): Boolean =
+    (meta.profile ?: LEGACY_DEFAULTS[device] ?: SimulatorDeviceProfile.default(device).id) ==
+      profile.id
+
   override fun close() {
     executor.shutdownNow()
   }
 
   companion object {
+    /**
+     * Each device's default display when shots did not record theirs, where it has changed since:
+     * the phone's was the small phone, now `phone-small`.
+     */
+    private val LEGACY_DEFAULTS = mapOf(SimulatorDevice.PHONE to "phone-small")
+
     /**
      * The file name [device]'s shot on [profile] is kept under: the device's id for its default
      * display (as before there was one per display), else the profile's id. Null for a profile that
