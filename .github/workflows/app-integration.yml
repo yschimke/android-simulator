@@ -142,6 +142,11 @@ jobs:
       - name: Unpack the distribution
         run: tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/android-simulator.tar"
 
+      # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
+      - uses: ./.github/actions/android-all-cache
+        with:
+          key: app-integration
+
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/apk

@@ -38,8 +38,8 @@ data class SimulatorHostEnvironment(
    * point Robolectric at it, or an empty map to let Robolectric fetch on its own.
    */
   val provisionAndroidAll: (robolectricJars: List<File>, sdk: Int) -> Map<String, String> =
-    { _, _ ->
-      emptyMap()
+    { jars, sdk ->
+      AndroidAllProvision.provision(jars, sdk, download = !defaultIsOffline())
     },
   /** Prepares host Skiko natives for `lib-rcjvm` DWF extraction, or null if unavailable. */
   val prepareSkikoNative: (rcJvmJars: List<File>) -> File? = { defaultPrepareSkikoNative() },

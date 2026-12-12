@@ -107,9 +107,11 @@ Linux, the `android-simulator` pacman repository has `android-simulator-bin`; se
 [`docs/desktop-linux.md`](docs/desktop-linux.md), which also covers the `.deb` and fractional
 scaling (`ANDROID_SIMULATOR_UI_SCALE`).
 
-The first launch at each API level downloads Robolectric's `android-all` jar for it (about 200 MB):
-from Maven Central, falling back to Google's mirror of it. `ANDROID_SIMULATOR_MAVEN_REPO=google`
-uses the mirror only, `central` Maven Central only, or give any Maven repository's URL.
+The first launch at each API level downloads Robolectric's `android-all` jar for it (about 200 MB)
+into `~/.cache/composeai/robolectric-deps`: from Google's mirror of Maven Central, then Maven
+Central, retrying a 429 Too Many Requests after a back-off, and checked against its SHA-512.
+`ANDROID_SIMULATOR_MAVEN_REPO=google` uses the mirror only, `central` Maven Central only, or give
+any Maven repository's URL.
 
 The installers are unsigned and not notarised, and nothing updates itself: on macOS, open the app
 once from the Finder's context menu (Open) to get past Gatekeeper; uninstall through the OS's own
