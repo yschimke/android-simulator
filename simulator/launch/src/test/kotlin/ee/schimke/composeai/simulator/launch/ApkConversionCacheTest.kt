@@ -125,7 +125,8 @@ class ApkConversionCacheTest {
     File(File(root, dir).apply { mkdirs() }, name).also { file ->
       java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
         for ((entry, bytes) in entries) {
-          zip.putNextEntry(java.util.zip.ZipEntry(entry))
+          // A fixed time: a jar hashed whole must not differ by when the test wrote it.
+          zip.putNextEntry(java.util.zip.ZipEntry(entry).apply { time = FIXED_ZIP_TIME })
           zip.write(bytes.toByteArray())
           zip.closeEntry()
         }
@@ -172,4 +173,104 @@ class ApkConversionCacheTest {
       ApkConversionCache.unversioned("simulator-wear-complications.jar"),
     )
   }
+
+  @Test
+  fun `with a version file the stamp follows the version, not the converter's bytes`() {
+    val platform = File(File(root, "android-36").apply { mkdirs() }, "android.jar")
+    platform.writeText("platform")
+    val stub = "com/google/android/wearable/A.class"
+    var n = 0
+    fun stamp(
+      version: String,
+      converterBytes: String,
+      wearClasses: List<Pair<String, ByteArray>> = listOf(stub to classBytes<ShapeOne>()),
+    ): String {
+      val dir = "v${n++}"
+      return ApkConversionCache.converterStamp(
+        listOf(
+          jar(
+            dir,
+            "simulator-core-0.$n.0.jar",
+            "${ApkConversionCache.CONVERTER_CLASSES}.class" to converterBytes,
+            ApkConversionCache.CONVERTER_VERSION to "# comment\nversion=$version\nsource=abc\n",
+          ),
+          binaryJar(dir, "simulator-wear-0.$n.0.jar", wearClasses),
+        ),
+        platform,
+      )
+    }
+
+    val before = stamp("1", "converter")
+    // A refactor that keeps the output: the version stays, and so does every cache entry.
+    assertEquals(before, stamp("1", "converter, refactored"))
+    // A shared-library stub's code changed, not its shape: nothing the converter reads did.
+    assertEquals(before, stamp("1", "converter", listOf(stub to classBytes<ShapeOneOtherCode>())))
+    // Its methods or supertypes changed: frames and method resolution read them.
+    assertTrue(before != stamp("1", "converter", listOf(stub to classBytes<ShapeTwo>())))
+    // A bumped version reconverts.
+    assertTrue(before != stamp("2", "converter"))
+    // A new shared-library class: the converter now drops it from an APK.
+    assertTrue(
+      before !=
+        stamp(
+          "1",
+          "converter",
+          listOf(
+            stub to classBytes<ShapeOne>(),
+            "com/google/wear/B.class" to classBytes<ShapeOne>(),
+          ),
+        ),
+    )
+  }
+
+  @Test
+  fun `a class's shape is its supertypes and instance methods`() {
+    val one = ApkConversionCache.classShape(classBytes<ShapeOne>())!!
+    assertEquals(one, ApkConversionCache.classShape(classBytes<ShapeOneOtherCode>()))
+    assertTrue("super=java/lang/Object" in one, one)
+    assertTrue("value()I" in one, one)
+    val two = ApkConversionCache.classShape(classBytes<ShapeTwo>())!!
+    assertTrue("interfaces=java/lang/Runnable" in two, two)
+    assertTrue("run()V" in two, two)
+    assertEquals(null, ApkConversionCache.classShape("not a class".toByteArray()))
+  }
+
+  private inline fun <reified T> classBytes(): ByteArray =
+    T::class.java.getResourceAsStream("${T::class.java.simpleName}.class")!!.use { it.readBytes() }
+
+  private fun binaryJar(dir: String, name: String, entries: List<Pair<String, ByteArray>>): File =
+    File(File(root, dir).apply { mkdirs() }, name).also { file ->
+      java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+        for ((entry, bytes) in entries) {
+          // A fixed time: a jar hashed whole must not differ by when the test wrote it.
+          zip.putNextEntry(java.util.zip.ZipEntry(entry).apply { time = FIXED_ZIP_TIME })
+          zip.write(bytes)
+          zip.closeEntry()
+        }
+      }
+    }
+
+  @Test
+  fun `a version file's version is its version line`() {
+    assertEquals("3", ApkConversionCache.versionOf("# about\nversion=3\nsource=abc\n"))
+    assertEquals("3", ApkConversionCache.versionOf("  version = 3 \n"))
+  }
 }
+
+/** Shared-library stand-ins for the stamp tests: the same shape, other code, another shape. */
+class ShapeOne {
+  fun value(): Int = 1
+}
+
+class ShapeOneOtherCode {
+  fun value(): Int = 2
+}
+
+class ShapeTwo : Runnable {
+  fun value(): Int = 1
+
+  override fun run() {}
+}
+
+/** 2000-01-01T00:00:00Z, for every entry of the stamp tests' jars. */
+private const val FIXED_ZIP_TIME = 946_684_800_000L

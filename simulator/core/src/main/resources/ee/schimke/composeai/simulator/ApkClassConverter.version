@@ -1,0 +1,9 @@
+# What every cached conversion is keyed by (ApkConversionCache's converter stamp), in place of the
+# converter's bytes, so a release that does not change conversion keeps every cache entry.
+#
+# version: bump it when a change to ApkClassConverter changes what it writes. Every APK is then
+#   converted again, once, on its next launch (and by sim.coo.ee's prewarm).
+# source: the SHA-256 of ApkClassConverter.java. ApkClassConverterVersionTest fails when it is
+#   stale: bump version if the change alters the output, else only update source.
+version=1
+source=2e8bb2750282e2df33424d9cc5e52b481f759cbd5c4578ed5f4af303e5207324

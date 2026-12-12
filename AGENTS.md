@@ -21,6 +21,11 @@ from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools).
 - The command table in `docs/SIMULATOR.md` and `clients/python/android_simulator/commands.py` are
   generated from `docs/schema/android-simulator-control.schema.json`: edit the schema, then run
   `python3 scripts/control_protocol.py`. The Python client's tests fail on a stale copy.
+- A change to `ApkClassConverter` updates
+  `simulator/core/src/main/resources/ee/schimke/composeai/simulator/ApkClassConverter.version`:
+  bump `version` only when it changes what the converter writes (every cached conversion, on every
+  machine and on sim.coo.ee, is redone once), and always set `source` (`ApkClassConverterVersionTest`
+  fails on a stale one).
 - Immediately before every push, fetch `origin main` and confirm the branch or PR has not merged.
 - Open or update a PR automatically after a completed coding change. Merge only when explicitly
   requested.
