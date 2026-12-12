@@ -68,8 +68,8 @@ public class DataLayerHub(
   /** [HELLO_DEADLINE_MILLIS], shorter in tests. */
   internal var helloDeadlineMillis: Long = HELLO_DEADLINE_MILLIS
 
-  /** Requests held for apps being started, by package, and their bytes in all. */
-  private val held = HashMap<String, MutableList<ByteArray>>()
+  /** Frames held for nodes not joined yet, by node, and their bytes in all. */
+  private val held = HashMap<String, Held>()
   private var heldBytes = 0L
 
   /** The loopback listener, once [start] opened it; none for a hub that is [listenOn]'s only. */
@@ -283,7 +283,9 @@ public class DataLayerHub(
    */
   private fun hold(type: String?, to: String?, bytes: ByteArray): Boolean {
     if (to == null) return false
-    val waiting: MutableList<ByteArray>
+    val waiting: Held
+    val fresh: Boolean
+    var start: ((String) -> Boolean)? = null
     synchronized(held) {
       if (connections.any { it.node == to }) return false
       // Held for a node the sender may itself keep from ever joining: bounded, and over that the
@@ -293,29 +295,40 @@ public class DataLayerHub(
         return true
       }
       heldBytes += bytes.size
-      held[to]?.let {
-        it += bytes
-        return true
+      val existing = held[to]
+      fresh = existing == null
+      waiting = existing ?: Held().also { held[to] = it }
+      waiting.frames += bytes
+      // The first request starts the app, whatever else already waits for it.
+      if (type == "request" && !waiting.starting && startOnDemand != null) {
+        waiting.starting = true
+        start = startOnDemand
       }
-      waiting = mutableListOf(bytes)
-      held[to] = waiting
     }
-    val start = startOnDemand.takeIf { type == "request" }
-    if (start != null && runCatching { start(to) }.getOrDefault(false)) return true
+    start?.let { if (runCatching { it(to) }.getOrDefault(false)) return true }
+    if (start != null) synchronized(held) { waiting.starting = false }
     // Not an app this device starts: it has until the hello deadline to join.
-    DEADLINES.schedule(
-      {
-        val dropped =
-          synchronized(held) {
-            if (held[to] !== waiting) return@schedule
-            release(to)
-          }
-        if (dropped != null && log !== NO_LOG) log("dropped ${dropped.size} frame(s) to $to")
-      },
-      helloDeadlineMillis,
-      java.util.concurrent.TimeUnit.MILLISECONDS,
-    )
+    if (fresh || start != null) {
+      DEADLINES.schedule(
+        {
+          val dropped =
+            synchronized(held) {
+              if (held[to] !== waiting || waiting.starting) return@schedule
+              release(to)
+            }
+          if (dropped != null && log !== NO_LOG) log("dropped ${dropped.size} frame(s) to $to")
+        },
+        helloDeadlineMillis,
+        java.util.concurrent.TimeUnit.MILLISECONDS,
+      )
+    }
     return true
+  }
+
+  /** Frames held for one node; [starting] once [startOnDemand] is starting its app. */
+  private class Held {
+    val frames = mutableListOf<ByteArray>()
+    var starting = false
   }
 
   /**
@@ -332,7 +345,7 @@ public class DataLayerHub(
   /** Takes what was held for [pkg], no longer counted against [MAX_HELD_BYTES]. */
   private fun release(pkg: String): List<ByteArray>? =
     synchronized(held) {
-      held.remove(pkg)?.also { list -> heldBytes -= list.sumOf { it.size.toLong() } }
+      held.remove(pkg)?.frames?.also { list -> heldBytes -= list.sumOf { it.size.toLong() } }
     }
 
   override fun close() {
@@ -354,7 +367,7 @@ public class DataLayerHub(
     /** How long a connection has to say `hello`. */
     public const val HELLO_DEADLINE_MILLIS: Long = 30_000
 
-    /** The most bytes of requests held, in all, for apps being started. */
+    /** The most bytes of frames held, in all, for nodes not joined yet. */
     public const val MAX_HELD_BYTES: Long = 4L * 1024 * 1024
 
     private const val READ_CHUNK = 64 * 1024

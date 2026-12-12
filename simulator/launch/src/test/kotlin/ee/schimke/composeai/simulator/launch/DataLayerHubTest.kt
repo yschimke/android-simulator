@@ -102,6 +102,41 @@ class DataLayerHubTest {
   }
 
   @Test
+  fun `a request starts its app even when other frames already wait for it`() {
+    val started = java.util.concurrent.CopyOnWriteArrayList<String>()
+    DataLayerHub(
+        startOnDemand = { pkg ->
+          started += pkg
+          true
+        },
+      )
+      .start()
+      .use { hub ->
+        hub.helloDeadlineMillis = 500
+        val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
+        val aOut = DataOutputStream(a.getOutputStream())
+        send(aOut, """{"type":"hello","from":"com.a"}""")
+        // A reply to an app that has left is held, and starts nothing.
+        val reply = """{"type":"reply","from":"com.a","to":"com.b","id":7,"body":{}}"""
+        send(aOut, reply)
+        val request = """{"type":"request","from":"com.a","to":"com.b","id":1,"op":"ping"}"""
+        send(aOut, request)
+        val until = System.nanoTime() + 5_000_000_000L
+        while (started.isEmpty() && System.nanoTime() < until) Thread.sleep(10)
+        assertEquals(listOf("com.b"), started.toList())
+        // Started, it has as long as it takes: what waits is not dropped at the deadline.
+        Thread.sleep(1_000)
+        val b = Socket(InetAddress.getLoopbackAddress(), hub.port)
+        val bIn = DataInputStream(b.getInputStream())
+        send(DataOutputStream(b.getOutputStream()), """{"type":"hello","from":"com.b"}""")
+        assertEquals(reply, read(bIn))
+        assertEquals(request, read(bIn))
+        a.close()
+        b.close()
+      }
+  }
+
+  @Test
   fun `a request to an app the device cannot start goes nowhere`() {
     DataLayerHub(startOnDemand = { false }).start().use { hub ->
       val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
