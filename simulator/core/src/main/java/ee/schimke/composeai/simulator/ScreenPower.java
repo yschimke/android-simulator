@@ -220,6 +220,8 @@ final class ScreenPower {
     PowerManager power = app.getSystemService(PowerManager.class);
     return new Protocol.Json()
         .put("state", policy.state().id())
+        // What a screenshot of the default display shows: black when true (Session).
+        .put("dark", dark())
         .put("interactive", power.isInteractive())
         .put("displayState", displayState(defaultDisplay().getState()))
         .put("alwaysOn", policy.alwaysOn())

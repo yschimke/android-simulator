@@ -142,6 +142,16 @@ class AndroidSimulatorCommand(
     )
   }
 
+  /** `--host-status-bar`: the host draws each phone's status bar ([HostStatusBar]). */
+  private val hostStatusBar = "--host-status-bar" in args
+
+  /** Each app's host-drawn bar, by its supervisor's name ("" for a lone app's). */
+  private val hostBars = java.util.concurrent.ConcurrentHashMap<String, HostStatusBar>()
+
+  /** The properties that have an app's simulator leave its bar's icons to the host. */
+  private val hostBarProperties: Map<String, String>
+    get() = if (hostStatusBar) mapOf("composeai.simulator.hostStatusBar" to "true") else emptyMap()
+
   fun run() {
     if ("--pool-stop" in args) {
       System.err.println(
@@ -1874,6 +1884,7 @@ class AndroidSimulatorCommand(
           control = control != null,
           extraCommand = { supervisor, cmd, json ->
             when (cmd) {
+              "screenshot" -> hostBars[device ?: ""]?.screenshot(supervisor, json)
               "update" -> update(supervisor, json)
               // Null without --browser host: the simulator's own, if it has one.
               "browser" -> browserBroker?.command(json)
@@ -2326,9 +2337,13 @@ class AndroidSimulatorCommand(
       loneWorld?.let {
         val hub = busSocketOf(primaryDevice)?.path ?: it.bus.port.toString()
         options.copy(
-          properties = options.properties + LaunchManifest.Bus(hub, world = true).properties(),
+          properties =
+            options.properties +
+              LaunchManifest.Bus(hub, world = true).properties() +
+              hostBarProperties,
         )
       } ?: options
+    if (hostStatusBar) loneWorld?.let { hostBars[""] = HostStatusBar(it) }
 
     // --android-test: the app's classes compiled since the base ahead of its converted jar, and its
     // relinked resources when they changed, as a `reload` restarts with them.
@@ -2789,8 +2804,13 @@ class AndroidSimulatorCommand(
         .onEach { (device, bus) -> busSocketOf(device)?.let(bus::listenOn) }
     // On the bus before any app joins: an app asks it for its services as it starts.
     val worlds =
-      if (!withWorld) emptyList()
-      else buses.map { (device, bus) -> DeviceWorld.start(device, bus, dataLayer) }
+      if (!withWorld) emptyMap()
+      else buses.mapValues { (device, bus) -> DeviceWorld.start(device, bus, dataLayer) }
+    if (hostStatusBar) {
+      topology.indices.forEach { i ->
+        worlds[topology[i].device]?.let { hostBars[names[i]] = HostStatusBar(it) }
+      }
+    }
     // Each device of several apps has one /sdcard, which all of them see.
     val sdcards =
       buses.keys.associateWith {
@@ -2853,6 +2873,7 @@ class AndroidSimulatorCommand(
                     world = withWorld,
                   )
                   .properties() +
+                (if (withWorld) hostBarProperties else emptyMap()) +
                 // What the device's lazy apps told when they last ran: their labels and icons.
                 (if (appDir != null && topology.any { it.device == app.device && it.lazy })
                   mapOf(DEVICE_INDEX_PROPERTY to appDir.indexFile.path)
@@ -2911,7 +2932,8 @@ class AndroidSimulatorCommand(
     session = paired
     val exit = paired.run()
     dataLayer?.close()
-    worlds.forEach { it.close() }
+    hostBars.values.forEach { it.close() }
+    worlds.values.forEach { it.close() }
     buses.values.forEach { it.close() }
     sdcards.values.forEach { it.deleteRecursively() }
     processData.values.forEach { it.deleteRecursively() }
@@ -4606,6 +4628,11 @@ class AndroidSimulatorCommand(
                               lists every app's), pending intents, battery, network and
                               clock, and bridges a pair's notifications to the watch.
                               Without it each app keeps its own, as it did alone.
+        --host-status-bar     Experimental: the host draws a phone's status bar, a
+                              Remote Compose document over the device's world, and
+                              composites it into screenshots; the app's simulator keeps
+                              the bar's window (its inset, swipe and node) but not its
+                              icons. Needs the world.
         --one-process         Run all of an app's components in its one simulator, whatever
                               android:process they declare. By default each other process
                               (":remote") is a simulator of its own, started when something

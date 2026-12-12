@@ -3826,7 +3826,7 @@ actions are offered, not its `WearableExtender` ones. Commands:
 | `notifications` | `op`? (`open` / `close` / `clear`) | opens or closes the shade, or clears every dismissible notification the shade shows (not those it hides); without `op`, the list ([Wear system UI](#wear-system-ui)) |
 | `notification` | `key`, `op`: `expand` / `collapse`, or the Wear ops | expands or collapses one in the shade |
 | `quickSettings` | `wifi`?, `data`?, `airplane`? | switches those radios, opens the shade with quick settings expanded (the brightness slider over the tiles, no notifications), and returns the battery, radios and default network |
-| `statusBar` | | `surface`, and the bar: `visible`, `heightPx`, `time`, `notifications` (keys, in the bar's order), `wifi`, `cellular`, `airplane`, `battery`, `charging`, `darkIcons`, `background`; `shade`, `headsUp` |
+| `statusBar` | | `surface`, and the bar: `visible`, `drawnBy` (`app`, or `host` under `--host-status-bar`), `heightPx`, `density`, `fontScale`, `contentPx` (`[start, end]`, clear of a cutout), `cutoutsPx` (the cutout rects in the bar), `time`, `is24Hour` (the clock format the app resolved), `notifications` (keys, in the bar's order), `wifi`, `cellular`, `airplane`, `battery`, `charging`, `darkIcons`, `background`; `shade`, `headsUp` |
 
 `info`'s `surface` is `notificationShade` while the shade is open, and a `surface` event follows it
 opening and closing; a `headsUp` event names the key a card shows. The views carry ids for `find`
@@ -4284,7 +4284,7 @@ waking.
 
 | Command | Arguments | Does |
 | --- | --- | --- |
-| `screen` | `state`? (`on` / `ambient` / `off`), `timeoutMs`?, `alwaysOn`?, `burnIn`?, `lowBit`? | without arguments, the state: `interactive`, `displayState`, the settings, whether the app is in ambient or was stopped by the sleep, and each registered ambient activity (`api`, `ready`, `ambient`). `timeoutMs` sleeps the screen after that long without input (0, the default, never); `alwaysOn:false` makes a sleep go off; `burnIn` / `lowBit` are the details the next `onEnterAmbient` reports |
+| `screen` | `state`? (`on` / `ambient` / `off`), `timeoutMs`?, `alwaysOn`?, `burnIn`?, `lowBit`? | without arguments, the state: `dark` (the default display shows nothing: a screenshot is black), `interactive`, `displayState`, the settings, whether the app is in ambient or was stopped by the sleep, and each registered ambient activity (`api`, `ready`, `ambient`). `timeoutMs` sleeps the screen after that long without input (0, the default, never); `alwaysOn:false` makes a sleep go off; `burnIn` / `lowBit` are the details the next `onEnterAmbient` reports |
 | `ambient` | `value`?, `op`? (`update`), `burnIn`?, `lowBit`? | Wear only: enters ambient (`true`) or wakes (`false`); toggles without `value`. `op:update` sends `onUpdateAmbient` now rather than at the next minute |
 | `tilt` / `wake` | | the wrist-tilt gesture: `tilt` reports a `TYPE_WRIST_TILT_GESTURE` event to its listeners (`wristTiltListeners` counts them), then both wake the screen |
 | `palm` / `sleep` | | a palm over the screen: ambient on an always-on watch, off otherwise |

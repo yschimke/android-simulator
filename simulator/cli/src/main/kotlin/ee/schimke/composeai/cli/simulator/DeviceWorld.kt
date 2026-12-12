@@ -19,6 +19,10 @@ private constructor(
   val bus: DataLayerHub,
   private val world: World,
   private val bridge: NotificationBridge?,
+  /** The device's battery, networks and clock, as its apps set them. */
+  val deviceState: DeviceStateService,
+  /** The device's notifications, every app's. */
+  val notifications: NotificationService,
 ) : AutoCloseable {
 
   override fun close() {
@@ -45,15 +49,16 @@ private constructor(
           log,
         )
       }
+      val deviceState = DeviceStateService()
       val world =
         World(
             listOf(ThermalService()),
             log = log,
-            parts = listOfNotNull(pendingIntents, notifications, DeviceStateService(), bridge),
+            parts = listOfNotNull(pendingIntents, notifications, deviceState, bridge),
           )
           .connect(bus.port.toString())
       bridge?.connect(dataLayer!!.port)
-      return DeviceWorld(bus, world, bridge)
+      return DeviceWorld(bus, world, bridge, deviceState, notifications)
     }
   }
 }

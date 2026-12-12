@@ -1,9 +1,9 @@
 # The system UI as a device process, not a copy in every app
 
-**Status:** steps 1–5 and 7 built; step 6, phase 2's spike, is next. Every device has its world
-(`--no-world` runs none): its apps post their notifications to the world's `NotificationService`,
-every shade on the device lists them all, and the battery, networks and clock are the device's,
-not each app's. The rest proposes moving the phone's and the watch's system UI
+**Status:** steps 1–7 built; step 6 was phase 2's spike (`--host-status-bar`, experimental), and
+its findings are below. Every device has its world (`--no-world` runs none): its apps post their
+notifications to the world's `NotificationService`, every shade on the device lists them all, and
+the battery, networks and clock are the device's, not each app's. The rest proposes moving the phone's and the watch's system UI
 (status bar, notification shade, heads-up, home screen, watch face host, tiles carousel) out of each
 app's simulator into the device's world (`SIMULATOR_WORLD.md`). That is one owner per device, in the
 host JVM that already runs, speaking the bus contracts in `SIMULATOR_WIRE_CONTRACTS.md`.
@@ -225,6 +225,55 @@ What it costs, and must be designed before it starts:
 - **Insets.** The app still needs the status bar's height and visibility (Robolectric's inset is
   switched on today). The world reports them, and each app's window manager applies them.
 
+### Step 6: what the spike found
+
+`--host-status-bar` (experimental) has the host draw a phone's status bar: `StatusBarDocument`
+(`:simulator-sysui-rc`) is one `.rc` document with named values (`bar.time`, `bar.battery`,
+`bar.charging`, `bar.wifi`, `bar.cellular`, `bar.airplane`, `bar.notifications`, `bar.dark`).
+`StatusBarValues` sets them from the world's battery level, `clock` part and notification list.
+The clock format, charging and the radios are taken from the app's `statusBar` answer: `is24Hour` (a
+forced format, else its locale's), `charging` as the app's `BatteryManager` has it, and `wifi`,
+`cellular` and `airplane` as its network model resolved them (captive portals, Wi-Fi back on in
+airplane mode). Mirroring those models on the host would drift from them. `HostStatusBar` (`:simulator-cli`) plays the document headless
+(`StatusBarRenderer`, rc-players' CMP player in an `ImageComposeScene`) and composites it over the
+app's `screenshot`. The app's `PhoneSystemUi` keeps the bar's window but paints only the app's status
+bar colour there (`composeai.simulator.hostStatusBar`, `statusBar` → `drawnBy`).
+
+![The bar drawn by the app and by the host, for the same device state](evidence/host-status-bar/app-and-host.png)
+
+What it showed:
+
+- **Keep the sandbox's window as a proxy, and paint from the host.** Insets, input and `hierarchy`
+  needed no merging for this layer. The window still gives the app its inset, takes the swipe that
+  opens the shade, and is the `sim:id/status_bar` node with its content description. Only pixels move.
+  The rest of phase 2 can start the same way: the host draws, and the sandbox keeps an empty window
+  of the right size for its inset, input and node until the layer's input and semantics move too.
+- **Cost, measured on a cloud Linux container.** The first bar in a fresh JVM takes 0.75–0.92 s
+  (Skia's natives, Compose, writing the document) and adds about 90 MB RSS. Each later bar takes 2.7 ms.
+  An app's simulator JVM is about 420 MB at `ready`. A device with no app would pay the host's 90 MB
+  instead of a sandbox's 420 MB.
+- **The player eases value changes.** A still bar needs about 300 ms of scene time after its values
+  change, which is 20 frames of a headless scene (`StatusBarRenderer.FRAMES`), not one. A document
+  for screenshots wants a no-animation mode, or values set without a transition.
+- **The per-shot cost is the round trip, not the drawing.** A composited screenshot took about 300 ms
+  against the app's 21 ms. About 250 ms of that was asking the app for `statusBar` (dark icons,
+  covered by the shade or the lock screen, height). Drawing and compositing took about 20 ms. The app
+  should push those few facts to the world when they change, so the host never asks on the shot's path.
+- **libfaketime and a host renderer do not mix.** The shot scripts preload libfaketime into the whole
+  CLI, with the wall clock stopped. The host's renderer then took 20–40 s a bar. Once the host draws,
+  the scripts should stop the device's clock with the world's `clock` part (the bar reads it already)
+  instead of preloading libfaketime into the host.
+- **Notification icons need images in the document.** The bar marks notifications with dots. The
+  app's bar draws each post's small icon, which the world already has as PNG (`smallIcon`). The
+  document needs named images, or a host-side image per slot.
+- **Only `screenshot` is composited.** Streamed frames (the desktop window, the browser host,
+  `screenrecord`, `jpeg`, `vision`) still come from the sandbox alone, so they show the app's colour
+  with no icons. Each frontend should play the document over the frame itself, as the desktop window
+  plays the Controls panel. That is the next step, not a host-side composite of every frame.
+
+The spike supports going on with phase 2. The memory saved is real, drawing is cheap, and leaving a
+proxy window in the sandbox removes the hardest merging work for one layer at a time.
+
 ## The watch
 
 - **Notifications.** The same registry feeds `WearSystemUi`'s stream and cards.
@@ -262,7 +311,7 @@ device.
 | 3b | `android-values/1` intents, then durable `PendingIntent` records in the world (`pendingIntentRecord` / `Send` / `Run`), replacing `LIFE` tokens for notifications first; notifications then survive their app's process. **Done** for notifications (above): the transcript ends with B's process leaving, its player staying, and a tap in A's shade starting B again. Two processes of an app posting one key now behave as a device's one list: the later post replaces the earlier, and the earlier process's shade shows the later one | 3–4 days |
 | 4 | Battery, connectivity and minute ticks as world services; the bar and every app read them. **Done:** `DeviceStateService` (`:simulator-world`) keeps the device's `battery`, `network` and `clock` (`deviceState` / `deviceStateSet` / `deviceStateChanged`, above); each app's `WorldDeviceState` sends a part it changed and follows the others'. Evidence: a `battery` and a `clock` command to one app, and a `network` command to the other, show in both apps' managers and status bars, whose clock now reads the device's clock rather than the host's | 2–3 days |
 | 5 | Phone → watch notification bridging between worlds. **Done:** `NotificationBridge` (`:simulator-world`, above), one per world with `--pair`; posts carry `localOnly` and `bridgeTag`; `notificationList` and `notificationAct` carry a bridged notification's `node`; `bridgingConfig` from `WearCompanion`'s `BridgingManager`. Evidence: the phone sample's notifications on the paired watch sample's shade, and a dismissal there cancelling the phone's | 2 days |
-| 6 | Phase 2 design spike: the status bar alone as an `.rc` document composited by the desktop host; screenshot, hierarchy and input merging for that one layer; measure a no-app boot | 1 week |
+| 6 | Phase 2 design spike: the status bar alone as an `.rc` document composited by the desktop host; screenshot, hierarchy and input merging for that one layer; measure a no-app boot. **Done** as `--host-status-bar` (experimental); findings in "Step 6: what the spike found" above | 1 week |
 | 7 | `--world` on by default once the sysui shots and the paired evidence runs match. **Done:** a lone app gets a bus and a world of its own; a launch of several apps gets one per device; `--no-world` replaces `--world`, and an instrumented run has none. The sysui and wear shots match the `--world`-less ones (a few icons differ by anti-aliasing), and the paired run bridges the phone's notifications to the watch as `--world` did. Turning it on found one cost: each post drew its cards for other shades on the main thread, 0.6–2 s a notification, so the heads-up card was gone before the shot. A post now carries its drawing only when another app or another process of the app is on the device | — |
 
 Steps 1–5 fix the bugs in "The problem" and need no new rendering path. Step 6 is where the memory is
