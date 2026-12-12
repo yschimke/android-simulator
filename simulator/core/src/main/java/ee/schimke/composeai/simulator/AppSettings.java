@@ -117,6 +117,23 @@ public final class AppSettings {
     this.app = app;
     this.protocol = protocol;
     this.broadcaster = broadcaster;
+    this.grants =
+        (name, on) -> {
+          org.robolectric.shadows.ShadowApplication shadowApp = Shadow.extract(app);
+          if (on) shadowApp.grantPermissions(name);
+          else shadowApp.denyPermissions(name);
+        };
+  }
+
+  /** Grants or revokes a runtime permission a setting stands for: Robolectric's alone by default. */
+  private java.util.function.BiConsumer<String, Boolean> grants;
+
+  /**
+   * Routes the runtime permissions a setting stands for (the notifications switch is {@code
+   * POST_NOTIFICATIONS}) through [permissions], so its model keeps them.
+   */
+  public void grantsThrough(Permissions permissions) {
+    this.grants = permissions::setGranted;
   }
 
   /**
@@ -174,6 +191,12 @@ public final class AppSettings {
   public boolean set(Setting setting, boolean on) {
     if (read(setting) == on) return false;
     apply(app, setting, on);
+    // From Android 13 the app's notifications switch is its POST_NOTIFICATIONS grant.
+    if (setting == Setting.NOTIFICATIONS
+        && Build.VERSION.SDK_INT >= 33
+        && Permissions.targetSdk(app) >= 33) {
+      grants.accept(android.Manifest.permission.POST_NOTIFICATIONS, on);
+    }
     setOp(app, setting, on);
     // The app's other processes hold the new value before any of them hears the change.
     share();
@@ -309,15 +332,6 @@ public final class AppSettings {
           ShadowNotificationManager shadow =
               Shadow.extract(app.getSystemService(NotificationManager.class));
           shadow.setNotificationsEnabled(on);
-          // From Android 13 the app's notifications switch is its POST_NOTIFICATIONS grant.
-          if (Build.VERSION.SDK_INT >= 33 && Permissions.targetSdk(app) >= 33) {
-            org.robolectric.shadows.ShadowApplication shadowApp = Shadow.extract(app);
-            if (on) {
-              shadowApp.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
-            } else {
-              shadowApp.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
-            }
-          }
           break;
         }
       default:

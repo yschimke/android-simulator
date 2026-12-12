@@ -403,6 +403,7 @@ public final class Session {
           }
         });
     this.appSettings = new AppSettings(app, protocol, navigator::broadcast);
+    appSettings.grantsThrough(navigator.permissions);
     // After the radios' dialogs: the system's pickers, then intents that leave the app.
     this.pickers = new SystemPickers(app, protocol, navigator, files);
     // An activity of another of the device's apps (--app): that app comes on screen and starts it.

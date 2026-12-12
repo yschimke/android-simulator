@@ -115,6 +115,25 @@ public class AppSettingsTest {
   }
 
   @Test
+  public void theNotificationsSwitchKeepsThePermissionModelInStep() throws Exception {
+    Permissions.apkTargetSdk = 35;
+    Permissions permissions =
+        new Permissions(app, Protocol.create(), (activity, code, names, results) -> {});
+    settings.grantsThrough(permissions);
+    String post = android.Manifest.permission.POST_NOTIFICATIONS;
+    permissions.command(new JSONObject().put("deny", post));
+
+    settings.set(AppSettings.Setting.NOTIFICATIONS, true);
+    // A later permissions command syncs the model back onto the grants: the switch must stick.
+    permissions.command(new JSONObject().put("policy", "ask"));
+    assertEquals(android.content.pm.PackageManager.PERMISSION_GRANTED, app.checkSelfPermission(post));
+
+    settings.set(AppSettings.Setting.NOTIFICATIONS, false);
+    permissions.command(new JSONObject().put("policy", "grant"));
+    assertEquals(android.content.pm.PackageManager.PERMISSION_DENIED, app.checkSelfPermission(post));
+  }
+
+  @Test
   public void anExactAlarmGrantIsBroadcastAndItsRevocationIsNot() {
     settings.set(AppSettings.Setting.EXACT_ALARMS, false);
     broadcasts.clear();

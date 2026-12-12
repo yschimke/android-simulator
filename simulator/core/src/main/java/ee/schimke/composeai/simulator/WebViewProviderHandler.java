@@ -800,7 +800,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
         + ", post = globalThis."
         + WebViewTab.BRIDGE_BINDING
         + ";\n"
-        + "  const message = (m, args) => JSON.stringify({o: name, m, a: Array.from(args), t: document.title});\n"
+        + "  const message = (m, args) => JSON.stringify({o: name, m, a: Array.from(args), t: window === window.top ? document.title : ''});\n"
         + "  const object = {};\n"
         + "  for (const m of "
         + new JSONArray(voids)

@@ -296,7 +296,8 @@ final class WebViewTab implements AutoCloseable {
   static final String TITLE_BINDING = "__simulatorTitle";
 
   /**
-   * Reports {@code document.title} whenever it changes, not only at a load: a device's WebView
+   * Reports the main frame's {@code document.title} whenever it changes (not an iframe's, which
+   * {@code getTitle()} never reports), not only at a load: a device's WebView
    * updates {@code getTitle()} and calls {@code onReceivedTitle} as soon as the page sets it, which
    * a Turbo visit (history.pushState, then a new title) relies on.
    */
@@ -305,7 +306,7 @@ final class WebViewTab implements AutoCloseable {
           + "  const post = globalThis."
           + TITLE_BINDING
           + ";\n"
-          + "  if (typeof post !== 'function') return;\n"
+          + "  if (typeof post !== 'function' || window !== window.top) return;\n"
           + "  let last = null;\n"
           + "  const check = () => {\n"
           + "    const now = document.title;\n"
