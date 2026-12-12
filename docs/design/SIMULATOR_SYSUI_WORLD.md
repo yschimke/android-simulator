@@ -1,8 +1,9 @@
 # The system UI as a device process, not a copy in every app
 
-**Status:** design, steps 1 and 2 built. `sim-sysui/1` is a schema, and with `--world` every app
-posts its notifications to the world's `NotificationService`, which keeps the device's list; no
-shade reads it yet (step 3). The rest proposes moving the phone's and the watch's system UI
+**Status:** steps 1–5 and 7 built; step 6, phase 2's spike, is next. Every device has its world
+(`--no-world` runs none): its apps post their notifications to the world's `NotificationService`,
+every shade on the device lists them all, and the battery, networks and clock are the device's,
+not each app's. The rest proposes moving the phone's and the watch's system UI
 (status bar, notification shade, heads-up, home screen, watch face host, tiles carousel) out of each
 app's simulator into the device's world (`SIMULATOR_WORLD.md`). That is one owner per device, in the
 host JVM that already runs, speaking the bus contracts in `SIMULATOR_WIRE_CONTRACTS.md`.
@@ -262,7 +263,7 @@ device.
 | 4 | Battery, connectivity and minute ticks as world services; the bar and every app read them. **Done:** `DeviceStateService` (`:simulator-world`) keeps the device's `battery`, `network` and `clock` (`deviceState` / `deviceStateSet` / `deviceStateChanged`, above); each app's `WorldDeviceState` sends a part it changed and follows the others'. Evidence: a `battery` and a `clock` command to one app, and a `network` command to the other, show in both apps' managers and status bars, whose clock now reads the device's clock rather than the host's | 2–3 days |
 | 5 | Phone → watch notification bridging between worlds. **Done:** `NotificationBridge` (`:simulator-world`, above), one per world with `--pair`; posts carry `localOnly` and `bridgeTag`; `notificationList` and `notificationAct` carry a bridged notification's `node`; `bridgingConfig` from `WearCompanion`'s `BridgingManager`. Evidence: the phone sample's notifications on the paired watch sample's shade, and a dismissal there cancelling the phone's | 2 days |
 | 6 | Phase 2 design spike: the status bar alone as an `.rc` document composited by the desktop host; screenshot, hierarchy and input merging for that one layer; measure a no-app boot | 1 week |
-| 7 | `--world` on by default once the sysui shots and the paired evidence runs match | — |
+| 7 | `--world` on by default once the sysui shots and the paired evidence runs match. **Done:** a lone app gets a bus and a world of its own; a launch of several apps gets one per device; `--no-world` replaces `--world`, and an instrumented run has none. The sysui and wear shots match the `--world`-less ones (a few icons differ by anti-aliasing), and the paired run bridges the phone's notifications to the watch as `--world` did. Turning it on found one cost: each post drew its cards for other shades on the main thread, 0.6–2 s a notification, so the heads-up card was gone before the shot. A post now carries its drawing only when another app or another process of the app is on the device | — |
 
 Steps 1–5 fix the bugs in "The problem" and need no new rendering path. Step 6 is where the memory is
 saved, and it decides whether the rest of phase 2 is worth doing.

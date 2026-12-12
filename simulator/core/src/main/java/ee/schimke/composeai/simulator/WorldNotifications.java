@@ -318,7 +318,9 @@ final class WorldNotifications {
     if (small != null) body.put("smallIcon", small);
     JSONObject large = icon(n.getLargeIcon(), 128);
     if (large != null) body.put("largeIcon", large);
-    NotificationStream.ViewRenderer renderer = stream.renderer();
+    // Its card is drawn for another shade on the device, and only then: drawing it costs as much as
+    // the post itself, on the main thread, and a lone app's shade is its own.
+    NotificationStream.ViewRenderer renderer = othersShow() ? stream.renderer() : null;
     if (renderer != null) {
       try {
         JSONObject views = renderer.views(item);
@@ -339,6 +341,16 @@ final class WorldNotifications {
       }
     }
     return body;
+  }
+
+  /**
+   * Whether another shade can show this app's notifications: another app on the device, or another
+   * process of this app, each a simulator with a shade of its own. A paired watch's bridge does not
+   * draw a phone's views.
+   */
+  private static boolean othersShow() {
+    String peers = System.getProperty(DeviceBus.PEERS_PROPERTY);
+    return (peers != null && !peers.isEmpty()) || AppProcesses.multi();
   }
 
   private JSONObject channel(Notification n) {

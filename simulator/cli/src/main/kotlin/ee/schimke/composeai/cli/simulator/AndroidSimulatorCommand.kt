@@ -2306,8 +2306,7 @@ class AndroidSimulatorCommand(
     }
 
     // A lone app's device has its world too (`--no-world` drops it), on a bus of its own: the app
-    // is
-    // its only node. An instrumented run keeps its device to itself.
+    // is its only node. An instrumented run keeps its device to itself.
     val loneWorld =
       if ("--no-world" in args || instrumentApk != null) null
       else DeviceWorld.start(primaryDevice, DataLayerHub().start(), dataLayer = null)

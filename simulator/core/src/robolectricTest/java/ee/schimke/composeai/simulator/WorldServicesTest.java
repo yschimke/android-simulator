@@ -76,6 +76,8 @@ public class WorldServicesTest {
               .connect(String.valueOf(hub.getPort()));
       System.setProperty(DeviceBus.BUS_PROPERTY, String.valueOf(hub.getPort()));
       System.setProperty(WorldServices.PROPERTY, "true");
+      // Another app on the device, whose shade draws this app's notifications.
+      System.setProperty(DeviceBus.PEERS_PROPERTY, "peer.apk");
       DeviceBus.start(app.getPackageName());
     }
     BinderParcels.serve(app);
@@ -86,11 +88,21 @@ public class WorldServicesTest {
     assertEquals(List.of("thermalservice"), WorldServices.install());
   }
 
+  /** This app's one post in [notifications], as the world keeps it. */
+  private static String ownPost(NotificationService notifications) {
+    return notifications.notifications().stream()
+        .filter(n -> n.getPkg().equals(RuntimeEnvironment.getApplication().getPackageName()))
+        .findFirst()
+        .map(n -> n.getBody().toString())
+        .orElse("");
+  }
+
   /** The bus's properties are the JVM's: later test classes run with no bus, as they expect. */
   @AfterClass
   public static void leaveTheBus() {
     System.clearProperty(DeviceBus.BUS_PROPERTY);
     System.clearProperty(WorldServices.PROPERTY);
+    System.clearProperty(DeviceBus.PEERS_PROPERTY);
     if (hub != null) hub.close();
     hub = null;
   }
@@ -548,6 +560,21 @@ public class WorldServicesTest {
                   .toString());
       assertEquals(1000, own.getJSONObject("views").getInt("widthPx"));
       assertTrue(own.getJSONObject("smallIcon").getString("png").length() > 0);
+      // Alone on its device, the app's cards are drawn by its own shade only: not for the world.
+      System.clearProperty(DeviceBus.PEERS_PROPERTY);
+      try {
+        manager.notify(
+            3,
+            new android.app.Notification.Builder(app, "chat")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Ada Lovelace")
+                .build());
+        stream.cycle();
+        await(() -> ownPost(notifications).contains("Ada Lovelace"));
+        assertFalse(new org.json.JSONObject(ownPost(notifications)).has("views"));
+      } finally {
+        System.setProperty(DeviceBus.PEERS_PROPERTY, "peer.apk");
+      }
       java.util.concurrent.CompletableFuture<org.json.JSONObject> dismissed =
           java.util.concurrent.CompletableFuture.supplyAsync(
               () ->
