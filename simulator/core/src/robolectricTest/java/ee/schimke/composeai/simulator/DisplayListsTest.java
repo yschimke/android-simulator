@@ -60,10 +60,29 @@ public class DisplayListsTest {
     assertEquals(3, advances.length());
     assertEquals(widths[1], (float) advances.getDouble(1), 0.01f);
 
-    // A face the frontend would not draw (here bold serif, which family() names sans-serif):
-    // its advances would not fit the frontend's glyphs, so none.
+    // Bold serif is the system serif face at 700, so named and spaced as that face.
     paint.setTypeface(Typeface.create(Typeface.SERIF, 700, false));
-    assertFalse(spacedText(paint).has("advances"));
+    JSONObject serif = spacedText(paint);
+    assertEquals("serif", serif.getString("family"));
+    assertTrue(serif.has("advances"));
+  }
+
+  @Test
+  public void anAppsOwnFaceIsRecordedAsItsGlyphsOutlines() throws Exception {
+    Typeface own = Typeface.create("cursive", Typeface.NORMAL);
+    org.junit.Assume.assumeTrue(
+        "no face other than the system ones here", DisplayLists.systemFamily(own) == null);
+    DisplayListCanvas recorder = new DisplayListCanvas(200, 50, new DisplayLists.Images());
+    Paint paint = new Paint();
+    paint.setTextSize(20);
+    recorder.drawText("Plain", 10, 30, paint);
+    paint.setTypeface(own);
+    recorder.drawText("Own", 10, 30, paint);
+    JSONArray ops = recorder.ops();
+    assertEquals("text", ops.getJSONArray(ops.length() - 2).getString(0));
+    assertEquals("path", ops.getJSONArray(ops.length() - 1).getString(0));
+    assertEquals("sans-serif", DisplayLists.systemFamily(Typeface.DEFAULT));
+    assertEquals("monospace", DisplayLists.systemFamily(Typeface.MONOSPACE));
   }
 
   @Test

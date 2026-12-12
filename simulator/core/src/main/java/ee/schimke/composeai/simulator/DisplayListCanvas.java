@@ -863,6 +863,17 @@ public final class DisplayListCanvas extends Canvas {
       raster(pixels);
       return;
     }
+    if (paint.getTypeface() != null && DisplayLists.systemFamily(paint.getTypeface()) == null) {
+      // A frontend draws text in the system face its family names: an app's own font (Jetsnack's
+      // Karla) is recorded as its glyphs' outlines instead, which every frontend fills as drawn.
+      Path outline = new Path();
+      paint.getTextPath(text, 0, text.length(), x, y, outline);
+      JSONObject svg = DisplayLists.path(outline);
+      if (svg != null) {
+        shape(paint, q -> op("path", svg, q), pixels);
+        return;
+      }
+    }
     if (paint.getLetterSpacing() != 0f) advances(text, paint, p);
     draw(
         () -> {
