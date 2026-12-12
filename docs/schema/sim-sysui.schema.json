@@ -467,11 +467,12 @@
     "network": {
       "description": "The device's radios and networks, as the `network` command sets them (NetworkSim.devicePart): not an app's own traffic tools (HTTP replay, routes). Each app's simulator makes its ConnectivityManager, TelephonyManager, WifiManager and status bar this, telling its NetworkCallbacks and sending CONNECTIVITY_ACTION, AIRPLANE_MODE and ACTION_RESTRICT_BACKGROUND_CHANGED as they change.",
       "type": "object",
-      "required": ["mode", "airplane", "wifi", "associated", "data", "metered", "cellular", "downKbps", "upKbps", "latencyMs", "kbps", "block", "lanHosts", "dataSaver"],
+      "required": ["mode", "airplane", "wifi", "wifiBeforeAirplane", "associated", "data", "metered", "cellular", "downKbps", "upKbps", "latencyMs", "kbps", "block", "lanHosts", "dataSaver"],
       "properties": {
         "mode": { "description": "What the device is connected through when its radios let it.", "enum": ["offline", "wifi", "cellular", "ethernet", "vpn", "captive", "bluetooth"] },
         "airplane": { "type": "boolean" },
         "wifi": { "description": "The Wi-Fi radio.", "type": "boolean" },
+        "wifiBeforeAirplane": { "description": "Whether the Wi-Fi radio was on when airplane mode last went on: turning airplane mode off turns it on again.", "type": "boolean" },
         "associated": { "description": "Whether the Wi-Fi radio is associated with an access point.", "type": "boolean" },
         "data": { "description": "Mobile data, the person's switch.", "type": "boolean" },
         "metered": { "description": "Overrides each network's own metering; null leaves it (cellular metered, the rest not).", "type": ["boolean", "null"] },

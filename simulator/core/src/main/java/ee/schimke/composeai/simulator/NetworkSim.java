@@ -363,6 +363,7 @@ public final class NetworkSim {
         .put("mode", model.mode.id())
         .put("airplane", model.airplane)
         .put("wifi", model.wifiRadio)
+        .put("wifiBeforeAirplane", model.wifiBeforeAirplane)
         .put("associated", model.wifiConnected)
         .put("data", model.data)
         .put("metered", model.metered)
@@ -389,6 +390,8 @@ public final class NetworkSim {
       if (part.getBoolean("airplane") != model.airplane) setAirplane(part.getBoolean("airplane"));
       // The radios last: airplane mode and a mode switch move them, the part says where they are.
       model.wifiRadio = part.getBoolean("wifi");
+      // What airplane mode off restores: the device's, not what this app's radio was as it went on.
+      model.wifiBeforeAirplane = part.getBoolean("wifiBeforeAirplane");
       model.wifiConnected = part.getBoolean("associated");
       model.data = part.getBoolean("data");
       model.metered = part.isNull("metered") ? null : part.getBoolean("metered");

@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
@@ -265,6 +266,21 @@ public class WorldServicesTest {
             WorldDeviceState.SET,
             new org.json.JSONObject().put("network", cellular));
         await(() -> "cellular".equals(NetworkSim.get().state().optString("default")));
+
+        // It turned Wi-Fi off, then airplane mode on: turning airplane mode off here leaves Wi-Fi
+        // off, as it would there, whatever this app's own radio was when it followed.
+        org.json.JSONObject airplane =
+            new org.json.JSONObject(cellular.toString())
+                .put("airplane", true)
+                .put("wifi", false)
+                .put("wifiBeforeAirplane", false);
+        peer.request(
+            WorldServices.SYSTEM,
+            WorldDeviceState.SET,
+            new org.json.JSONObject().put("network", airplane));
+        await(() -> NetworkSim.get().devicePart().optBoolean("airplane"));
+        NetworkSim.get().command(new org.json.JSONObject().put("airplane", false));
+        assertFalse(NetworkSim.get().devicePart().getBoolean("wifi"));
 
         // It sets the clock: this app's clock reads it, frozen, and hears the time changed.
         long noon = 1_900_000_000_000L;
