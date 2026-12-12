@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.49.0](https://github.com/yschimke/android-simulator/compare/v0.48.0...v0.49.0) (2026-12-12)
+
+
+### Features
+
+* one error object for failed requests on every bus ([#560](https://github.com/yschimke/android-simulator/issues/560)) ([daec625](https://github.com/yschimke/android-simulator/commit/daec625582e75882e49305af6c284b92abd44173))
+* **simulator:** --fake-services unity answers Unity's analytics and remote settings ([#561](https://github.com/yschimke/android-simulator/issues/561)) ([8df0399](https://github.com/yschimke/android-simulator/commit/8df0399b8af17344dcaab063d3a2f3f6e31247a7))
+
+
+### Bug Fixes
+
+* **service:** wake RC streams on each new frame of their device ([#563](https://github.com/yschimke/android-simulator/issues/563)) ([d4beb26](https://github.com/yschimke/android-simulator/commit/d4beb262647cb463533c7d4fb3044cac28a0ceb0))
+
 ## [0.48.0](https://github.com/yschimke/android-simulator/compare/v0.47.0...v0.48.0) (2026-12-12)
 
 
