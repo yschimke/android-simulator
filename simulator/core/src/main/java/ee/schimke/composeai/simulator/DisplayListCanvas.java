@@ -863,15 +863,19 @@ public final class DisplayListCanvas extends Canvas {
       raster(pixels);
       return;
     }
-    if (paint.getTypeface() != null && DisplayLists.systemFamily(paint.getTypeface()) == null) {
-      // A frontend draws text in the system face its family names: an app's own font (Jetsnack's
-      // Karla) is recorded as its glyphs' outlines instead, which every frontend fills as drawn.
-      Path outline = new Path();
-      paint.getTextPath(text, 0, text.length(), x, y, outline);
-      JSONObject svg = DisplayLists.path(outline);
-      if (svg != null) {
-        shape(paint, q -> op("path", svg, q), pixels);
+    Typeface face = paint.getTypeface();
+    if (face != null && DisplayLists.systemFamily(face) == null) {
+      // An app's own font (Jetsnack's Karla), which no frontend has: the text names the font's
+      // file, sent with the frame once, so a frontend draws it in the face the app drew it in.
+      DisplayLists.FontFile file = DisplayLists.fontFile(face);
+      if (file == null) {
+        raster(pixels);
         return;
+      }
+      try {
+        p.put("font", images.font(file));
+      } catch (org.json.JSONException e) {
+        throw new IllegalStateException(e);
       }
     }
     if (paint.getLetterSpacing() != 0f) advances(text, paint, p);
@@ -903,13 +907,18 @@ public final class DisplayListCanvas extends Canvas {
   /**
    * Letter-spaced text's {@code advances}: each UTF-16 char's advance, the spacing included (0 for
    * the rest of a cluster), so a frontend without letter spacing can place its clusters. Only for
-   * text in the system face its {@code family} names: a frontend draws an app's own font in that
-   * face, whose glyphs would not fit another font's advances.
+   * a face the frontend has (an app's own font sent with the frame, or the system face its {@code
+   * family} names), whose glyphs fit these advances.
    */
   private static void advances(String text, Paint paint, JSONObject p) {
     float[] widths = new float[text.length()];
     paint.getTextWidths(text, widths);
-    if (!Arrays.equals(widths, systemWidths(text, paint, p.optString("family")))) return;
+    // Only for a face the frontend has: the app's own font sent with the frame, or the system face
+    // its family names (another face's advances would not fit that face's glyphs).
+    if (!p.has("font")
+        && !Arrays.equals(widths, systemWidths(text, paint, p.optString("family")))) {
+      return;
+    }
     JSONArray advances = new JSONArray();
     for (float width : widths) advances.put(DisplayLists.number(width));
     try {

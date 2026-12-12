@@ -66,9 +66,10 @@ import org.json.JSONObject;
  * {@code aa}, {@code filter} (an image scaled smoothly, not by nearest pixel); for text, {@code
  * size}, {@code family} ({@code sans-serif}, {@code serif}, {@code monospace}), {@code weight},
  * {@code italic}, {@code align}, {@code scaleX}, {@code skewX}, {@code letterSpacing} (in ems),
- * {@code underline}, {@code strike}, {@code fakeBold}; letter-spaced text in the system face of its
- * {@code family} also has {@code advances}, each UTF-16 char's advance with the spacing (0 for the
- * rest of its cluster).
+ * {@code underline}, {@code strike}, {@code fakeBold}, {@code font} (an app's own font: the digest
+ * of a file in the frame's {@code fonts}, each sent once per stream as Base64); letter-spaced text
+ * in a face the frontend has also has {@code advances}, each UTF-16 char's advance with the spacing
+ * (0 for the rest of its cluster).
  */
 public final class DisplayLists {
 
@@ -205,6 +206,30 @@ public final class DisplayLists {
       return id;
     }
 
+    /** The fonts this stream has sent, by digest. */
+    private final java.util.Set<String> fontsSent = new java.util.HashSet<>();
+
+    private JSONObject pendingFonts = new JSONObject();
+
+    /** [file]'s digest, its bytes pending when this stream has not sent them yet. */
+    synchronized String font(FontFile file) {
+      if (fontsSent.add(file.digest)) {
+        try {
+          pendingFonts.put(file.digest, Base64.getEncoder().encodeToString(file.bytes));
+        } catch (JSONException e) {
+          throw new IllegalStateException(e);
+        }
+      }
+      return file.digest;
+    }
+
+    /** The fonts first used since the last call. */
+    synchronized JSONObject drainFonts() {
+      JSONObject drained = pendingFonts;
+      pendingFonts = new JSONObject();
+      return drained;
+    }
+
     /** The images first used, or changed, since the last call. */
     synchronized JSONObject drain() {
       JSONObject drained = pending;
@@ -300,6 +325,8 @@ public final class DisplayLists {
               .put("rasters", canvas.rasters());
       JSONArray dropped = images.dropped();
       if (dropped.length() > 0) frame.put("dropped", dropped);
+      JSONObject fonts = images.drainFonts();
+      if (fonts.length() > 0) frame.put("fonts", fonts);
       return frame;
     } catch (JSONException e) {
       throw new IllegalStateException(e);
@@ -426,6 +453,68 @@ public final class DisplayLists {
               return "";
             });
     return found.isEmpty() ? null : found;
+  }
+
+  /** A font file an app's text is drawn in: its bytes and their digest, which names it. */
+  static final class FontFile {
+    final String digest;
+    final byte[] bytes;
+
+    FontFile(String digest, byte[] bytes) {
+      this.digest = digest;
+      this.bytes = bytes;
+    }
+  }
+
+  /** Each app face's file, as {@link #fontFile} found it. */
+  private static final Map<Typeface, FontFile> FONT_FILES =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
+  /** Each font file's face, by digest: a layer replayed here draws its text in it again. */
+  private static final Map<String, java.lang.ref.WeakReference<Typeface>> FACES =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * The file [typeface] draws text from: the font its sample text is shaped with, read whole. Null
+   * where this platform cannot say (before API 31), for a face from a collection's later member,
+   * or where the font has no readable buffer.
+   */
+  static FontFile fontFile(Typeface typeface) {
+    if (Build.VERSION.SDK_INT < 31) return null;
+    FontFile found =
+        FONT_FILES.computeIfAbsent(
+            typeface,
+            face -> {
+              try {
+                Paint paint = new Paint();
+                paint.setTypeface(face);
+                paint.setTextSize(100f);
+                android.graphics.text.PositionedGlyphs glyphs =
+                    android.graphics.text.TextRunShaper.shapeTextRun(
+                        FACE_SAMPLE, 0, FACE_SAMPLE.length(), 0, FACE_SAMPLE.length(), 0f, 0f,
+                        false, paint);
+                if (glyphs.glyphCount() == 0) return new FontFile("", new byte[0]);
+                android.graphics.fonts.Font font = glyphs.getFont(0);
+                java.nio.ByteBuffer buffer = font.getBuffer();
+                if (font.getTtcIndex() != 0 || buffer == null) {
+                  return new FontFile("", new byte[0]);
+                }
+                java.nio.ByteBuffer all = buffer.duplicate();
+                all.rewind();
+                byte[] bytes = new byte[all.remaining()];
+                all.get(bytes);
+                String digest =
+                    Base64.getUrlEncoder()
+                        .withoutPadding()
+                        .encodeToString(
+                            java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+                FACES.put(digest, new java.lang.ref.WeakReference<>(face));
+                return new FontFile(digest, bytes);
+              } catch (RuntimeException | java.security.NoSuchAlgorithmException e) {
+                return new FontFile("", new byte[0]);
+              }
+            });
+    return found.digest.isEmpty() ? null : found;
   }
 
   private static float[] sampleWidths(Typeface typeface) {
@@ -923,7 +1012,13 @@ public final class DisplayLists {
             case "serif" -> Typeface.SERIF;
             default -> Typeface.SANS_SERIF;
           };
-      paint.setTypeface(Typeface.create(family, p.optInt("weight", 400), p.optBoolean("italic")));
+      java.lang.ref.WeakReference<Typeface> own =
+          p.has("font") ? FACES.get(p.optString("font")) : null;
+      Typeface face = own != null ? own.get() : null;
+      paint.setTypeface(
+          face != null
+              ? Typeface.create(face, p.optInt("weight", 400), p.optBoolean("italic"))
+              : Typeface.create(family, p.optInt("weight", 400), p.optBoolean("italic")));
       paint.setTextAlign(Paint.Align.valueOf(p.optString("align", "left").toUpperCase(Locale.ROOT)));
       paint.setTextScaleX((float) p.optDouble("scaleX", 1));
       paint.setTextSkewX((float) p.optDouble("skewX", 0));

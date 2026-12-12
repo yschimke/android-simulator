@@ -24,7 +24,7 @@ fun main(args: Array<String>) {
   }
   val imagesDir = File(out, "images").apply { mkdirs() }
   val images = DisplayListImages(args[1])
-  val rc = DisplayListRc(images::image)
+  val rc = DisplayListRc(images::image, images::font)
   val written = HashSet<String>()
   args.drop(2).forEachIndexed { n, path ->
     val frame = Json.parseToJsonElement(File(path).readText()).jsonObject
