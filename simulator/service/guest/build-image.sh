@@ -217,7 +217,7 @@ echo "build-image: $(find "$work/sim-apt/archives" -maxdepth 1 -name '*.deb' | w
 virt-customize -a "$work/root.qcow2" --no-network \
   --upload "$work/debian.sources:/etc/apt/sources.list.d/debian.sources" \
   --copy-in "$work/sim-apt:/var/tmp" \
-  --run-command "find /var/tmp/sim-apt/lists -maxdepth 1 -type f -name '*_*' -exec cp -t /var/lib/apt/lists {} + && find /var/tmp/sim-apt/archives -maxdepth 1 -name '*.deb' -exec mv -t /var/cache/apt/archives {} + && rm -rf /var/tmp/sim-apt && DEBIAN_FRONTEND=noninteractive apt-get -q -y --no-download -o Dpkg::Options::=--force-confnew install ${packages[*]}" \
+  --run-command "mkdir -p /var/lib/apt/lists/partial /var/cache/apt/archives/partial && find /var/tmp/sim-apt/lists -maxdepth 1 -type f -name '*_*' -exec cp -t /var/lib/apt/lists {} + && find /var/tmp/sim-apt/archives -maxdepth 1 -name '*.deb' -exec mv -t /var/cache/apt/archives {} + && rm -rf /var/tmp/sim-apt && DEBIAN_FRONTEND=noninteractive apt-get -q -y --no-download -o Dpkg::Options::=--force-confnew install ${packages[*]}" \
   --uninstall cloud-init,openssh-server,unattended-upgrades \
   --run-command 'systemctl mask systemd-networkd.service systemd-resolved.service networking.service ssh.service getty@tty1.service || true' \
   --run-command 'apt-get clean' \
