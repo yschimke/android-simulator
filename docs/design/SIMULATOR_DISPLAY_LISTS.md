@@ -57,7 +57,9 @@ is recorded twice.
 
 A paint is `{"c": ARGB, "s": "stroke"|"fillStroke" (fill when absent), "w", "cap", "join",
 "miter", "aa", "filter"}`. A text paint also carries `size`, `family`, `weight`, `italic`, `align`, `letterSpacing`,
-`scaleX`, `skewX`, `underline`, `strike` and `fakeBold`. A path's conics (circles and arcs) become
+`scaleX`, `skewX`, `underline`, `strike` and `fakeBold`; letter-spaced text also has `advances`, each
+UTF-16 char's advance with the spacing (0 for the rest of its cluster), for a frontend without letter
+spacing to place clusters by. A path's conics (circles and arcs) become
 cubics. A frontend skips an op it doesn't know.
 
 A shape's paint may carry a gradient, which the frontend draws with Canvas 2D's gradients; the
@@ -290,7 +292,9 @@ Open items:
   density. At density 2 it stretches one unevenly, so the page draws at 1×, as the screenshots are.
   Next: write the header's density behavior so a player scales the document to a HiDPI canvas.
 - **Player gaps (rc-players 4.5.2)**: URL bitmaps (taught by the page for now), a path's fill
-  rule, two-point conical gradients, letter spacing, and a fill-and-stroke drawn twice. Text
+  rule, two-point conical gradients, letter spacing (the converter places a spaced left-to-right
+  text's clusters at its `advances`; right-to-left spaced text is still drawn tight), and a
+  fill-and-stroke drawn twice. Text
   decorations (underline, strike-through, fake bold) are not written yet.
 - **A `saveLayer`** is a save whose alpha multiplies its draws until the restore. That differs from
   a layer where the draws overlap.
