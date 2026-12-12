@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-transport.schema.json",
+  "title": "sim-transport/1",
+  "description": "The transport under every bus between simulator hosts (docs/design/SIMULATOR_WIRE_CONTRACTS.md): a hub (DataLayerHub) each host connects to over a loopback TCP port or a Unix socket, one hub per device bus (sim-device-bus, sim-sysui/1) and one for a pair's Data Layer (wear-datalayer/1). A frame is a big-endian int32 length, then that many bytes of one UTF-8 JSON object; the limits are x-limits. A connection names itself with a `hello` (its `from` is its node) within x-limits.helloDeadlineMs, or the hub closes it. The hub routes: a frame with a string `to` goes to every connection that said hello as that node (a Data Layer node has one per app), a frame without one to every other connection. A frame for a node no connection has said hello as is held for it, up to x-limits.maxHeldBytes in all, and sent to the first connection that does, after its hello reaches the others; what a node does not join for within the hello deadline is dropped, except a `request` to an app the device starts on demand (`--apps`), held while it starts. When a connection that said hello closes, the hub writes a `bye` to the others. The hub reads `type`, `from`, `to` and a hello's `package`, and nothing else: every other field is the bus's. fixtures/wire/sim-transport.jsonl is a session as the hub routes it.",
+  "x-limits": {
+    "maxFrameBytes": 67108864,
+    "helloDeadlineMs": 30000,
+    "maxConnections": 64,
+    "maxHeldBytes": 4194304
+  },
+  "oneOf": [{ "$ref": "#/$defs/frames/hello" }, { "$ref": "#/$defs/frames/bye" }, { "$ref": "#/$defs/frames/routed" }],
+  "$defs": {
+    "node": {
+      "description": "A connection's name on its hub: a device bus address (`android`, a package, `<package>:<process>`) or a Data Layer node (`phone-sim`). Several connections may share one.",
+      "type": "string",
+      "minLength": 1
+    },
+    "frames": {
+      "hello": {
+        "description": "A connection names itself: the hub routes frames whose `to` is `from` to it, from now on. Relayed to every other connection. A connection may say hello again (a device bus app that joined early, as it starts serving); only the first names it.",
+        "type": "object",
+        "required": ["type", "from"],
+        "properties": {
+          "type": { "const": "hello" },
+          "from": { "$ref": "#/$defs/node" },
+          "to": { "$ref": "#/$defs/node" },
+          "package": { "description": "The app of the node this connection is: the hub's `bye` names it.", "type": "string", "minLength": 1 }
+        }
+      },
+      "bye": {
+        "description": "Written by the hub, to every other connection, when one that said hello closes: its `from` and, when its hello named one, its `package`. Also for an app the device was to start and could not, without a package.",
+        "type": "object",
+        "required": ["type", "from"],
+        "properties": {
+          "type": { "const": "bye" },
+          "from": { "$ref": "#/$defs/node" },
+          "package": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      },
+      "routed": {
+        "description": "Every other frame: the bus's (a device bus request, reply or broadcast; a Data Layer message, data item or channel chunk). The hub reads its `to` alone.",
+        "type": "object",
+        "required": ["type", "from"],
+        "properties": {
+          "type": { "type": "string", "minLength": 1, "not": { "enum": ["hello", "bye"] } },
+          "from": { "$ref": "#/$defs/node" },
+          "to": { "$ref": "#/$defs/node" }
+        }
+      }
+    }
+  }
+}

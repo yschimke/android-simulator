@@ -23,14 +23,16 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * The simulated Wearable Data Layer's hub for `android-simulator --pair`: a localhost socket each
- * paired simulator's `DataLayer` connects to, relaying every frame (a big-endian length, then one
- * JSON object) to the others. A device pair's Play services do the same over Bluetooth; here both
- * apps run in their own simulator JVM, so the hub is the only shared piece.
+ * The hub of `sim-transport/1` (docs/schema/sim-transport.schema.json): a localhost socket (or a
+ * Unix socket) each simulator connects to, one per device bus and one for a pair's Data Layer.
+ * Frames are a big-endian length, then one JSON object. A frame with a `to` goes to the connections
+ * that said `hello` as that node, one without to every other connection: a device pair's Play
+ * services do the same over Bluetooth, and here each app runs in its own simulator JVM, so the hub
+ * is the only shared piece.
  *
- * The hub reads only a `hello`'s `from` and `package`, to tell the others with a `bye` when that
- * app's simulator goes away (a device of several apps, `--app`, is one node with an app per
- * simulator); everything else a frame means is the simulators' business.
+ * The hub reads a frame's `to`, and a `hello`'s `from` and `package`, to tell the others with a
+ * `bye` when that app's simulator goes away (a device of several apps, `--app`, is one node with an
+ * app per simulator); everything else a frame means is the simulators' business.
  *
  * A device bus whose apps start on demand (`--apps <dir>`) passes [startOnDemand]: a request to an
  * app that is not connected is held, the app is started, and what was held goes to it once it says
@@ -220,10 +222,10 @@ public class DataLayerHub(
           val length = input.readInt()
           if (length < 0 || length > MAX_FRAME) throw IOException("bad frame length $length")
           val bytes = readFrame(input, length)
-          val parsed =
-            if (from.node == null || startOnDemand != null || onFrame != null) parse(bytes)
-            else null
+          // Read once here, for its `to`, rather than by every connection it would otherwise reach.
+          val parsed = parse(bytes)
           val type = (parsed?.get("type") as? JsonPrimitive)?.contentOrNull
+          val to = (parsed?.get("to") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
           var joined: String? = null
           if (from.node == null && type == "hello") {
             synchronized(held) {
@@ -234,8 +236,8 @@ public class DataLayerHub(
           }
           if (log !== NO_LOG) log(summary(bytes))
           parsed?.let { frame -> onFrame?.let { runCatching { it(frame) } } }
-          if (type == "request" && hold(parsed!!, bytes)) continue
-          for (to in connections) if (to !== from) to.send(bytes)
+          if (hold(type, to, bytes)) continue
+          route(from, to, bytes)
           // What was held for the app that just joined, after its hello reached the others.
           joined?.let { node -> release(node)?.forEach(from::send) }
         }
@@ -257,35 +259,62 @@ public class DataLayerHub(
   }
 
   /**
-   * Holds [bytes], a request, when its app is not connected and [startOnDemand] is starting it;
-   * false when it is to be relayed now.
+   * Sends [bytes] from [from] on: to each connection that said `hello` as [to], or with no [to] to
+   * every other connection.
    */
-  private fun hold(frame: JsonObject, bytes: ByteArray): Boolean {
-    val start = startOnDemand ?: return false
-    val to = (frame["to"] as? JsonPrimitive)?.contentOrNull ?: return false
-    val first: Boolean
+  private fun route(from: Connection, to: String?, bytes: ByteArray) {
+    var sent = false
+    for (connection in connections) {
+      if (connection === from || (to != null && connection.node != to)) continue
+      connection.send(bytes)
+      sent = true
+    }
+    // The node left between the hold's check and here.
+    if (!sent && to != null && log !== NO_LOG) log("dropped a frame to $to: not connected")
+  }
+
+  /**
+   * Holds [bytes], a frame for [to], when no connection has said `hello` as [to] yet: it goes to
+   * the first that does. A node connects before its hello is read, so a frame sent the moment it
+   * connects (to the world, whose address every app knows) would otherwise be lost. What is held
+   * for a node that does not join within [helloDeadlineMillis] is dropped. A request with
+   * [startOnDemand] starts its app, which joins when it has started, however long that takes. False
+   * when the frame is to be routed now.
+   */
+  private fun hold(type: String?, to: String?, bytes: ByteArray): Boolean {
+    if (to == null) return false
+    val waiting: MutableList<ByteArray>
     synchronized(held) {
       if (connections.any { it.node == to }) return false
-      // Held for an app the sender may itself keep from ever joining: bounded, and over that the
-      // request is dropped, as one to an app that never answers.
+      // Held for a node the sender may itself keep from ever joining: bounded, and over that the
+      // frame is dropped, as one to a node that never answers.
       if (heldBytes + bytes.size > MAX_HELD_BYTES) {
-        if (log !== NO_LOG) log("dropped a request to $to: $MAX_HELD_BYTES bytes held")
+        if (log !== NO_LOG) log("dropped a frame to $to: $MAX_HELD_BYTES bytes held")
         return true
       }
       heldBytes += bytes.size
-      val waiting = held[to]
-      if (waiting != null) {
-        waiting += bytes
+      held[to]?.let {
+        it += bytes
         return true
       }
-      first = true
-      held[to] = mutableListOf(bytes)
+      waiting = mutableListOf(bytes)
+      held[to] = waiting
     }
-    if (first && !runCatching { start(to) }.getOrDefault(false)) {
-      // Not an app this device can start: the request goes out as before, and nobody answers.
-      val dropped = release(to).orEmpty()
-      for (each in dropped) for (connection in connections) connection.send(each)
-    }
+    val start = startOnDemand.takeIf { type == "request" }
+    if (start != null && runCatching { start(to) }.getOrDefault(false)) return true
+    // Not an app this device starts: it has until the hello deadline to join.
+    DEADLINES.schedule(
+      {
+        val dropped =
+          synchronized(held) {
+            if (held[to] !== waiting) return@schedule
+            release(to)
+          }
+        if (dropped != null && log !== NO_LOG) log("dropped ${dropped.size} frame(s) to $to")
+      },
+      helloDeadlineMillis,
+      java.util.concurrent.TimeUnit.MILLISECONDS,
+    )
     return true
   }
 
