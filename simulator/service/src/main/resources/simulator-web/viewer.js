@@ -1097,6 +1097,8 @@
       Object.keys(hosts).forEach((host) => { if (hosts[host].state === 'pending') hostRequest({ host }); });
     });
   }
+  // A session's hosts are its own: none carried to the next session this page starts.
+  function hostsReset() { hostAsks.length = 0; hostsUi(); }
   function answerHost(allow) {
     const host = hostAsks.shift();
     hostsUi();
@@ -2203,7 +2205,7 @@
     if (!session) return;
     const reason = m.reason || (m.stage === 'live' ? '' : 'The session ended.');
     session = null; clearInterval(timer); $('sim-remaining').textContent = '';
-    controlsReset(true); logcatReset(); cameraReset(); micReset();
+    controlsReset(true); logcatReset(); cameraReset(); micReset(); hostsReset();
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     if (fsOn) exitFull();
