@@ -214,7 +214,10 @@ jobs:
           java-version: '21'
 
       # virt-customize boots a small appliance with the runner's kernel, which Ubuntu keeps
-      # unreadable to anyone but root, and uses KVM when it can.
+      # unreadable to anyone but root, and uses KVM when it can. The appliance resolves names with
+      # the runner's /etc/resolv.conf, which on Ubuntu names systemd-resolved's stub at 127.0.0.53:
+      # unreachable from the appliance, so its apt-get could not resolve snapshot.debian.org
+      # (v1.1.0's first build). Point it at the upstream servers systemd-resolved itself uses.
       - name: Install libguestfs
         run: |
           set -euo pipefail
@@ -222,6 +225,12 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends libguestfs-tools qemu-utils
           sudo chmod 0644 /boot/vmlinuz-*
           [ -e /dev/kvm ] && sudo chmod 0666 /dev/kvm || echo "::notice::no KVM; the build runs emulated"
+          if [ -s /run/systemd/resolve/resolv.conf ]; then
+            sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+          fi
+          grep '^nameserver' /etc/resolv.conf
+          ! grep -q '^nameserver 127\.' /etc/resolv.conf ||
+            { echo "::error::/etc/resolv.conf names only a local resolver, which the appliance cannot reach"; exit 1; }
 
       - name: Fetch this release's archives
         run: |
