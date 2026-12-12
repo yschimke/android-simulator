@@ -10,8 +10,11 @@ import android.graphics.Path;
 import android.graphics.Picture;
 import android.graphics.PorterDuff;
 import android.graphics.Rect;
+import android.graphics.RecordingCanvas;
 import android.graphics.RectF;
 import android.graphics.Region;
+import android.graphics.RenderNode;
+import android.graphics.Typeface;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.function.Consumer;
@@ -854,6 +857,7 @@ public final class DisplayListCanvas extends Canvas {
       raster(pixels);
       return;
     }
+    if (paint.getLetterSpacing() != 0f) advances(text, paint, p);
     draw(
         () -> {
           if (direction != null) {
@@ -863,6 +867,42 @@ public final class DisplayListCanvas extends Canvas {
           }
         },
         pixels);
+  }
+
+  /**
+   * Letter-spaced text's {@code advances}: each UTF-16 char's advance, the spacing included (0 for
+   * the rest of a cluster), so a frontend without letter spacing can place its clusters. Only for
+   * text in the system face its {@code family} names: a frontend draws an app's own font in that
+   * face, whose glyphs would not fit another font's advances.
+   */
+  private static void advances(String text, Paint paint, JSONObject p) {
+    float[] widths = new float[text.length()];
+    paint.getTextWidths(text, widths);
+    if (!Arrays.equals(widths, systemWidths(text, paint, p.optString("family")))) return;
+    JSONArray advances = new JSONArray();
+    for (float width : widths) advances.put(DisplayLists.number(width));
+    try {
+      p.put("advances", advances);
+    } catch (org.json.JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** [text]'s widths in the system face of [family], at [paint]'s weight and style. */
+  private static float[] systemWidths(String text, Paint paint, String family) {
+    Typeface face = paint.getTypeface();
+    Typeface base =
+        switch (family) {
+          case "serif" -> Typeface.SERIF;
+          case "monospace" -> Typeface.MONOSPACE;
+          default -> Typeface.SANS_SERIF;
+        };
+    Paint system = new Paint(paint);
+    system.setTypeface(
+        face == null ? base : Typeface.create(base, face.getWeight(), face.isItalic()));
+    float[] widths = new float[text.length()];
+    system.getTextWidths(text, widths);
+    return widths;
   }
 
   // Images
@@ -1077,6 +1117,15 @@ public final class DisplayListCanvas extends Canvas {
   }
 
   /**
+   * {@code node} drawn by the hardware renderer ({@link SoftwareRenderNodes}), as a raster under
+   * the current clip and matrix: a node carries what ops cannot, such as a {@code RenderEffect}'s
+   * blur.
+   */
+  void rasterRenderNode(android.graphics.RenderNode node) {
+    raster(c -> SoftwareRenderNodes.draw(c, node));
+  }
+
+  /**
    * [pixels] as a raster op; with [mode] {@code erase}, the pixels are a mask whose alpha erases
    * what is beneath them.
    */
@@ -1091,20 +1140,16 @@ public final class DisplayListCanvas extends Canvas {
     device.roundOut(bounds);
     if (!bounds.intersect(0, 0, width, height)) return;
     Bitmap pixelsBitmap = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ARGB_8888);
-    Canvas canvas = new Canvas(pixelsBitmap);
-    // Bitmaps drawn into it scale against the density this canvas has.
-    canvas.setDensity(getDensity());
-    canvas.translate(-bounds.left, -bounds.top);
-    for (UnwalkableClip clip : unwalkable) {
-      if (clip.out()) {
-        canvas.clipOutPath(clip.path());
-      } else {
-        canvas.clipPath(clip.path());
-      }
+    try {
+      pixels.accept(placed(new Canvas(pixelsBitmap), bounds, local));
+    } catch (IllegalArgumentException e) {
+      if (!hardwareOnly(e)) throw e;
+      // A RuntimeShader (AGSL) or another feature only the hardware renderer draws: the call drawn
+      // again through a render node, as the device would draw it.
+      pixelsBitmap.recycle();
+      pixelsBitmap = hardwarePixels(pixels, bounds, local);
+      if (pixelsBitmap == null) return;
     }
-    canvas.concat(getMatrix());
-    canvas.clipRect(local);
-    pixels.accept(canvas);
     rasters++;
     // Its pixels are an image, by their digest: an unchanged raster is sent once.
     int id = images.rasterId(pixelsBitmap);
@@ -1118,6 +1163,46 @@ public final class DisplayListCanvas extends Canvas {
       layerImages.putIfAbsent(String.valueOf(id), pixelsBitmap);
     } else {
       pixelsBitmap.recycle();
+    }
+  }
+
+  /** [canvas], a raster of [bounds] in device space, given this canvas's clip and matrix. */
+  private <C extends Canvas> C placed(C canvas, Rect bounds, Rect local) {
+    // Bitmaps drawn into it scale against the density this canvas has.
+    canvas.setDensity(getDensity());
+    canvas.translate(-bounds.left, -bounds.top);
+    for (UnwalkableClip clip : unwalkable) {
+      if (clip.out()) {
+        canvas.clipOutPath(clip.path());
+      } else {
+        canvas.clipPath(clip.path());
+      }
+    }
+    canvas.concat(getMatrix());
+    canvas.clipRect(local);
+    return canvas;
+  }
+
+  /** Whether [e] is a software canvas refusing what only a hardware canvas draws. */
+  private static boolean hardwareOnly(IllegalArgumentException e) {
+    String message = e.getMessage();
+    return message != null && message.startsWith("Software rendering doesn't support");
+  }
+
+  /** [pixels] drawn by the hardware renderer ({@link SoftwareRenderNodes#render}) over [bounds]. */
+  private Bitmap hardwarePixels(Consumer<Canvas> pixels, Rect bounds, Rect local) {
+    RenderNode node = new RenderNode("DisplayListCanvas.raster");
+    node.setPosition(0, 0, bounds.width(), bounds.height());
+    RecordingCanvas recording = node.beginRecording(bounds.width(), bounds.height());
+    try {
+      pixels.accept(placed(recording, bounds, local));
+    } finally {
+      node.endRecording();
+    }
+    try {
+      return SoftwareRenderNodes.render(node, new Matrix(), bounds.width(), bounds.height());
+    } finally {
+      node.discardDisplayList();
     }
   }
 

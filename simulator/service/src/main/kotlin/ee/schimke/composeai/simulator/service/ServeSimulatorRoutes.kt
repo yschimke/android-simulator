@@ -1963,8 +1963,9 @@ private const val STANDALONE_WAKE_MILLIS = 5 * 60_000L
 private const val MIN_STREAM_POLL_MILLIS = 16L
 
 /**
- * The CMP player page's CSP: its import map is inline, the player is Wasm, and its image loader
- * decodes the screen's images in a worker it starts from a `blob:` URL.
+ * The CMP player page's CSP: its import map is inline, the player is Wasm, its image loader decodes
+ * the screen's images in a worker it starts from a `blob:` URL, and it fetches its emoji font from
+ * Google Fonts.
  */
 internal val rcCmpPolicy: String =
   listOf(
@@ -1972,7 +1973,9 @@ internal val rcCmpPolicy: String =
       "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
-      "connect-src 'self'",
+      // fonts.gstatic.com: the player's emoji fallback, Noto Color Emoji, which it fetches when
+      // a text has emoji; without it an emoji draws as a missing glyph's box.
+      "connect-src 'self' https://fonts.gstatic.com",
       "worker-src 'self' blob:",
       "object-src 'none'",
       "base-uri 'none'",

@@ -5,5 +5,5 @@
 #   converted again, once, on its next launch (and by sim.coo.ee's prewarm).
 # source: the SHA-256 of ApkClassConverter.java. ApkClassConverterVersionTest fails when it is
 #   stale: bump version if the change alters the output, else only update source.
-version=1
-source=2e8bb2750282e2df33424d9cc5e52b481f759cbd5c4578ed5f4af303e5207324
+version=2
+source=109b9e871acf6837430267475e1d5b1b17952c260905df811d101de7fe06a7d5

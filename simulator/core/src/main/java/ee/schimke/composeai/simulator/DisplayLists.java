@@ -64,7 +64,9 @@ import org.json.JSONObject;
  * {@code aa}, {@code filter} (an image scaled smoothly, not by nearest pixel); for text, {@code
  * size}, {@code family} ({@code sans-serif}, {@code serif}, {@code monospace}), {@code weight},
  * {@code italic}, {@code align}, {@code scaleX}, {@code skewX}, {@code letterSpacing} (in ems),
- * {@code underline}, {@code strike}, {@code fakeBold}.
+ * {@code underline}, {@code strike}, {@code fakeBold}; letter-spaced text in the system face of its
+ * {@code family} also has {@code advances}, each UTF-16 char's advance with the spacing (0 for the
+ * rest of its cluster).
  */
 public final class DisplayLists {
 

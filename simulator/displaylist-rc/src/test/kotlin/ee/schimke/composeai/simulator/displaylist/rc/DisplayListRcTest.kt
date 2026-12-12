@@ -102,6 +102,30 @@ class DisplayListRcTest {
   }
 
   @Test
+  fun letterSpacedTextPlacesEachClusterAtItsAdvance() {
+    val rc = DisplayListRc { null }
+    fun document(ops: String) =
+      rc.document(frame("""{"format":"displaylist/1","width":80,"height":50,"ops":[$ops]}"""))
+    val paint = """"c":-16777216,"size":20,"letterSpacing":0.1"""
+    // "A" at 5 and "é" (e and a combining accent, one cluster) at 5 + 10, each in by half the
+    // spacing (1); the space draws nothing; then "C" centred on 30 over the run's 34.
+    val spaced = """["text","Ae\u0301 C",5,20,{$paint,"advances":[10,12,0,4,8]}]"""
+    val placed =
+      """["text","A",6,20,{$paint}],["text","e\u0301",16,20,{$paint}],["text","C",32,20,{$paint}]"""
+    assertTrue(document(placed).contentEquals(document(spaced)))
+    val centred = """["text","AB",30,20,{$paint,"align":"center","advances":[10,12]}]"""
+    val centredPlaced = """["text","A",20,20,{$paint}],["text","B",30,20,{$paint}]"""
+    assertTrue(document(centredPlaced).contentEquals(document(centred)))
+    // A text scale is in the matrix: the advances (in device space, scaled) and the spacing are
+    // drawn unscaled under it: "B" at 24 / 2 + 1, not 24 + 2.
+    val scaled = """["text","AB",5,20,{$paint,"scaleX":2,"advances":[24,28]}]"""
+    val scaledPlaced =
+      """["save"],["matrix",2,0,0,1,5,20],["text","A",1,0,{$paint}],""" +
+        """["text","B",13,0,{$paint}],["restore"]"""
+    assertTrue(document(scaledPlaced).contentEquals(document(scaled)))
+  }
+
+  @Test
   fun aMatrixIsTheDifferenceFromTheCurrentOne() {
     val m = Affine(0.5, 0.866, -0.866, 0.5, 10.0, 20.0)
     val back = m.inverse()!! * m

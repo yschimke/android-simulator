@@ -42,9 +42,12 @@ import kotlinx.serialization.json.long
  * - Images are named by [images], as URLs: a document refers to them rather than carrying them,
  *   unless [images] gives an image's PNG ([embedded]: a capture that stands alone).
  *
- * Not drawn as on Android: text decorations (underline, strike-through, fake bold), letter spacing,
- * and anything the player itself lacks (the TypeScript player ignores a path's fill rule and a
- * two-point conical gradient).
+ * - Letter spacing, which the player's text lacks, places each cluster at the `advances` Android
+ *   gave it (left-to-right text only).
+ *
+ * Not drawn as on Android: text decorations (underline, strike-through, fake bold), letter spacing
+ * in right-to-left text, and anything the player itself lacks (the TypeScript player ignores a
+ * path's fill rule and a two-point conical gradient).
  */
 class DisplayListRc(private val images: (String) -> RcImage?) {
 
@@ -382,12 +385,54 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
           "ltr" -> false
           else -> firstStrongRtl(string)
         }
+      val advances = if (rtl) null else advances(paint, string.length)
+      if (advances != null) {
+        spaced(string, advances, x, y, paint)
+        if (transformed) restore()
+        return
+      }
       when (paint["align"]?.jsonPrimitive?.content) {
         "center" -> w.drawTextAnchored(string, x, y, 0f, Float.NaN, if (rtl) 1 else 0)
         "right" -> w.drawTextAnchored(string, x, y, 1f, Float.NaN, if (rtl) 1 else 0)
         else -> w.drawTextRun(string, 0, string.length, 0, string.length, x, y, rtl)
       }
       if (transformed) restore()
+    }
+
+    /**
+     * Letter-spaced text, which the player's text lacks: each cluster on its own, at the advances
+     * Android gave it, and set in by half the spacing, where Android draws a spaced glyph. Advances
+     * are in device space, a text scale included; [text] has put that scale in the matrix, so they
+     * are drawn unscaled.
+     */
+    private fun spaced(
+      string: String,
+      advances: FloatArray,
+      x: Float,
+      y: Float,
+      paint: JsonObject,
+    ) {
+      val scaleX = (paint.num("scaleX") ?: 1.0).toFloat()
+      val total = advances.sum() / scaleX
+      var pen =
+        when (paint["align"]?.jsonPrimitive?.content) {
+          "center" -> x - total / 2
+          "right" -> x - total
+          else -> x
+        }
+      val half = ((paint.num("letterSpacing") ?: 0.0) * (paint.num("size") ?: 12.0) / 2).toFloat()
+      var start = 0
+      while (start < string.length) {
+        // A cluster: a char with an advance and those after it without one.
+        var end = start + 1
+        while (end < string.length && advances[end] == 0f) end++
+        val cluster = string.substring(start, end)
+        if (cluster.isNotBlank()) {
+          w.drawTextRun(cluster, 0, cluster.length, 0, cluster.length, pen + half, y, false)
+        }
+        pen += advances.copyOfRange(start, end).sum() / scaleX
+        start = end
+      }
     }
 
     private fun bitmap(id: String): Pair<Int, RcImage>? {
@@ -557,5 +602,12 @@ private fun JsonArray.obj(i: Int): JsonObject =
   (getOrNull(i) as? JsonObject) ?: JsonObject(emptyMap())
 
 private fun JsonObject.num(key: String): Double? = this[key]?.jsonPrimitive?.doubleOrNull
+
+/** A letter-spaced text paint's `advances`, one per char of a [length]-char string; else null. */
+private fun advances(paint: JsonObject, length: Int): FloatArray? {
+  val array = paint["advances"] as? JsonArray ?: return null
+  if (array.size != length) return null
+  return FloatArray(length) { array[it].jsonPrimitive.doubleOrNull?.toFloat() ?: 0f }
+}
 
 internal fun JsonObject.color(): Int = this["c"]?.jsonPrimitive?.long?.toInt() ?: -0x1000000
