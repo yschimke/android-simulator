@@ -39,4 +39,18 @@ class RobolectricRepositoryTest {
   fun `anything else is refused`() {
     assertThrows(IllegalArgumentException::class.java) { props(env = "goggle") }
   }
+
+  @Test
+  fun `the CLI downloads from the mirror then Central, or the chosen repository alone`() {
+    assertThat(RobolectricRepository.repositories(env = { null }, property = { null }))
+      .containsExactly(RobolectricRepository.GOOGLE_MIRROR, RobolectricRepository.MAVEN_CENTRAL)
+      .inOrder()
+    assertThat(
+        RobolectricRepository.repositories(
+          env = { if (it == RobolectricRepository.ENV) "central" else null },
+          property = { null },
+        ),
+      )
+      .containsExactly(RobolectricRepository.MAVEN_CENTRAL)
+  }
 }

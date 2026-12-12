@@ -1,0 +1,30 @@
+name: Cache Robolectric's android-all
+description: >
+  Keeps the android-all jars Robolectric runs on (about 200 MB per API level) between runs, so a
+  job downloads them once per Robolectric version instead of on every run. Maven Central answers a
+  busy CI 429 Too Many Requests; a cached jar asks nothing of it.
+inputs:
+  key:
+    description: >
+      What sets this cache apart from other jobs' (default the job's name): the API levels a job
+      needs are saved when its cache is first written, and a key is never written again.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      run: |
+        version="$(sed -n 's/^robolectric = "\(.*\)"$/\1/p' gradle/libs.versions.toml 2>/dev/null | head -1)"
+        echo "robolectric=${version:-unknown}" >> "$GITHUB_OUTPUT"
+    # The CLI's own copy (`android-simulator` provisions it before launching), and Robolectric's
+    # Maven-local one (its resolver, in Gradle's Robolectric tests).
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/composeai/robolectric-deps/android-all*.jar
+          ~/.m2/repository/org/robolectric/android-all*
+        key: android-all-${{ runner.os }}-${{ steps.version.outputs.robolectric }}-${{ inputs.key || github.job }}
+        restore-keys: |
+          android-all-${{ runner.os }}-${{ steps.version.outputs.robolectric }}-
