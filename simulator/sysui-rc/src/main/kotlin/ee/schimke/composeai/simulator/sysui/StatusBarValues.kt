@@ -21,8 +21,9 @@ import kotlinx.serialization.json.longOrNull
 object StatusBarValues {
 
   /**
-   * The values, at the host's [nowMillis]. [dark] asks for dark icons, for an app whose status bar
-   * is light.
+   * The values, at the host's [nowMillis]. [is24Hour] is the device's clock format as its app
+   * resolves it (a forced one, else its locale's); [dark] asks for dark icons, for an app whose
+   * status bar is light.
    */
   fun of(
     battery: JsonObject?,
@@ -30,6 +31,7 @@ object StatusBarValues {
     clock: JsonObject?,
     notifications: Int,
     nowMillis: Long = System.currentTimeMillis(),
+    is24Hour: Boolean = false,
     dark: Boolean = false,
   ): Map<String, RcNamedValue> {
     val airplane = network.flag("airplane")
@@ -44,7 +46,7 @@ object StatusBarValues {
         else -> plugged
       }
     return mapOf(
-      StatusBarDocument.TIME to RcNamedValue.Text(time(clock, nowMillis)),
+      StatusBarDocument.TIME to RcNamedValue.Text(time(clock, nowMillis, is24Hour)),
       StatusBarDocument.BATTERY to RcNamedValue.FloatValue((battery.int("level") ?: 100).toFloat()),
       StatusBarDocument.CHARGING to RcNamedValue.BooleanValue(charging),
       // The default network is Wi-Fi when the radio is on and associated, and Wi-Fi is the mode.
@@ -68,9 +70,9 @@ object StatusBarValues {
 
   /**
    * The bar's time: the device's wall clock, set `wallMillis` at the host's `at` and running at
-   * `rate` from there unless `frozen`, in its zone, `HH:mm` or `h:mm`.
+   * `rate` from there unless `frozen`, in its zone, `HH:mm` when [is24Hour] or `h:mm`.
    */
-  fun time(clock: JsonObject?, nowMillis: Long): String {
+  fun time(clock: JsonObject?, nowMillis: Long, is24Hour: Boolean): String {
     val set = clock?.long("wallMillis")
     val wall =
       when {
@@ -85,8 +87,7 @@ object StatusBarValues {
     val zone =
       clock.string("timeZone")?.let { runCatching { ZoneId.of(it) }.getOrNull() }
         ?: ZoneId.systemDefault()
-    // A forced format, else the locale's: a phone in the simulator's default locale is 12-hour.
-    val pattern = if (clock.bool("is24Hour") == true) "HH:mm" else "h:mm"
+    val pattern = if (is24Hour) "HH:mm" else "h:mm"
     return DateTimeFormatter.ofPattern(pattern).format(Instant.ofEpochMilli(wall).atZone(zone))
   }
 

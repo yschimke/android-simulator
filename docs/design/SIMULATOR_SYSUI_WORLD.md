@@ -231,7 +231,8 @@ What it costs, and must be designed before it starts:
 (`:simulator-sysui-rc`) is one `.rc` document with named values (`bar.time`, `bar.battery`,
 `bar.charging`, `bar.wifi`, `bar.cellular`, `bar.airplane`, `bar.notifications`, `bar.dark`).
 `StatusBarValues` sets them from the world's `battery`, `network` and `clock` parts and its
-notification list. `HostStatusBar` (`:simulator-cli`) plays the document headless
+notification list, with the clock format the app resolved (`statusBar` → `is24Hour`: a forced one,
+else its locale's). `HostStatusBar` (`:simulator-cli`) plays the document headless
 (`StatusBarRenderer`, rc-players' CMP player in an `ImageComposeScene`) and composites it over the
 app's `screenshot`. The app's `PhoneSystemUi` keeps the bar's window but paints only the app's status
 bar colour there (`composeai.simulator.hostStatusBar`, `statusBar` → `drawnBy`).

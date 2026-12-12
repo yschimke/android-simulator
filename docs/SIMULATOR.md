@@ -3826,7 +3826,7 @@ actions are offered, not its `WearableExtender` ones. Commands:
 | `notifications` | `op`? (`open` / `close` / `clear`) | opens or closes the shade, or clears every dismissible notification the shade shows (not those it hides); without `op`, the list ([Wear system UI](#wear-system-ui)) |
 | `notification` | `key`, `op`: `expand` / `collapse`, or the Wear ops | expands or collapses one in the shade |
 | `quickSettings` | `wifi`?, `data`?, `airplane`? | switches those radios, opens the shade with quick settings expanded (the brightness slider over the tiles, no notifications), and returns the battery, radios and default network |
-| `statusBar` | | `surface`, and the bar: `visible`, `heightPx`, `time`, `notifications` (keys, in the bar's order), `wifi`, `cellular`, `airplane`, `battery`, `charging`, `darkIcons`, `background`; `shade`, `headsUp` |
+| `statusBar` | | `surface`, and the bar: `visible`, `drawnBy` (`app`, or `host` under `--host-status-bar`), `heightPx`, `time`, `is24Hour` (the clock format the app resolved), `notifications` (keys, in the bar's order), `wifi`, `cellular`, `airplane`, `battery`, `charging`, `darkIcons`, `background`; `shade`, `headsUp` |
 
 `info`'s `surface` is `notificationShade` while the shade is open, and a `surface` event follows it
 opening and closing; a `headsUp` event names the key a card shows. The views carry ids for `find`

@@ -48,11 +48,17 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
       if (path != null) File(path).readBytes()
       else Base64.getDecoder().decode((shot["png"] as JsonPrimitive).content)
     val composited = composite(encoded, bar)
+    // The app's `digest` is of the pixels without the bar: dropped rather than left stale.
+    val answer = shot - "digest"
     return if (path != null) {
       File(path).writeBytes(composited)
-      shot
+      JsonObject(answer)
     } else {
-      JsonObject(shot + ("png" to JsonPrimitive(Base64.getEncoder().encodeToString(composited))))
+      // Inline, the image is both the generic `data` and `png`.
+      val image = JsonPrimitive(Base64.getEncoder().encodeToString(composited))
+      JsonObject(
+        answer + answer.keys.filter { it == "png" || it == "data" }.associateWith { image },
+      )
     }
   }
 
@@ -72,6 +78,7 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
           world.deviceState.part(DeviceStateService.NETWORK),
           world.deviceState.part(DeviceStateService.CLOCK),
           notifications = world.notifications.notifications().count { it.shown },
+          is24Hour = bar.flag("is24Hour"),
           dark = bar.flag("darkIcons"),
         )
       val drawnBar = renderer.render(values)
@@ -91,8 +98,11 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
   }
 
   private companion object {
-    /** The keys of a screenshot this composites: any other asks for what it does not draw. */
-    val PLAIN = setOf("cmd", "id", "path")
+    /**
+     * The keys of a screenshot this composites, `device` being the launch's routing key: any other
+     * asks for what it does not draw.
+     */
+    val PLAIN = setOf("cmd", "id", "path", "device")
     const val TIMEOUT_MS = 60_000L
 
     fun JsonObject?.flag(name: String): Boolean =

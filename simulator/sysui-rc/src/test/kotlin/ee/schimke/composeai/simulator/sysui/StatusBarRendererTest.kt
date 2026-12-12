@@ -43,17 +43,10 @@ class StatusBarRendererTest {
 
   @Test
   fun theTimeIsTheDevicesClockRunningFromWhereItWasSet() {
-    assertEquals("9:30", StatusBarValues.time(clock, noon))
-    assertEquals("9:31", StatusBarValues.time(clock, noon + 60_000L))
-    val frozen24 =
-      JsonObject(
-        clock +
-          buildJsonObject {
-            put("frozen", true)
-            put("is24Hour", true)
-          },
-      )
-    assertEquals("09:30", StatusBarValues.time(frozen24, noon + 3_600_000L))
+    assertEquals("9:30", StatusBarValues.time(clock, noon, is24Hour = false))
+    assertEquals("9:31", StatusBarValues.time(clock, noon + 60_000L, is24Hour = false))
+    val frozen = JsonObject(clock + buildJsonObject { put("frozen", true) })
+    assertEquals("09:30", StatusBarValues.time(frozen, noon + 3_600_000L, is24Hour = true))
   }
 
   @Test

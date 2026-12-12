@@ -444,6 +444,7 @@ final class PhoneSystemUi {
             .put("drawnBy", hostBar ? "host" : "app")
             .put("heightPx", height)
             .put("time", bar == null ? null : bar.time)
+            .put("is24Hour", DateFormat.is24HourFormat(app))
             .put("notifications", icons)
             .put("wifi", "wifi".equals(quick.optString("default")))
             .put("cellular", quick.optBoolean("cellular") && !quick.optBoolean("airplane"))
