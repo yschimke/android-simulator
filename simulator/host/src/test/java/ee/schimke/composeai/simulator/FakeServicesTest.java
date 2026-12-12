@@ -195,6 +195,50 @@ public class FakeServicesTest {
   }
 
   @Test
+  public void aResponseEndedByItsConnectionReachesTheClientAtOnce() throws Exception {
+    java.net.InetAddress loopback = java.net.InetAddress.getLoopbackAddress();
+    try (java.net.ServerSocket origin = new java.net.ServerSocket(0, 1, loopback);
+        java.net.ServerSocket proxy = new java.net.ServerSocket(0, 1, loopback)) {
+      Thread server =
+          new Thread(
+              () -> {
+                try (java.net.Socket s = origin.accept()) {
+                  s.getOutputStream()
+                      .write("HTTP/1.0 200 OK\r\n\r\nhello".getBytes(StandardCharsets.ISO_8859_1));
+                } catch (java.io.IOException ignored) {
+                  // The test fails on what the client reads.
+                }
+              });
+      server.start();
+      try (java.net.Socket client = new java.net.Socket(loopback, proxy.getLocalPort())) {
+        java.net.Socket accepted = proxy.accept();
+        client.setSoTimeout(20_000);
+        java.net.Socket far = new java.net.Socket(loopback, origin.getLocalPort());
+        Thread relay =
+            new Thread(
+                () -> {
+                  // As handle() does: the client's socket closes once the pipe is done.
+                  try (accepted) {
+                    FakeServices.pipe(accepted, accepted.getInputStream(), far);
+                  } catch (java.io.IOException ignored) {
+                    // The test fails on what the client reads.
+                  }
+                });
+        relay.start();
+        long start = System.nanoTime();
+        // The client keeps its own half open, as one waiting for the end of the response does.
+        String response = new String(client.getInputStream().readAllBytes(), StandardCharsets.ISO_8859_1);
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(response, response.endsWith("hello"));
+        assertTrue("took " + ms + " ms", ms < 2_000);
+        client.close();
+        relay.join(10_000);
+      }
+      server.join(10_000);
+    }
+  }
+
+  @Test
   public void theUpstreamIsAnHttpProxyUrlOrHostAndPort() {
     assertEquals(
         new FakeServices.Upstream("127.0.0.1", 39115),
