@@ -30,6 +30,8 @@ public class CastReceiverTest {
 
   private final Map<String, byte[]> bodies = new ConcurrentHashMap<>();
   private final Set<String> noCors = ConcurrentHashMap.newKeySet();
+  private final Map<String, String> corsOrigin = new ConcurrentHashMap<>();
+  private final Map<String, String> redirects = new ConcurrentHashMap<>();
   private final List<String> requested = new CopyOnWriteArrayList<>();
   private final AtomicLong playhead = new AtomicLong();
   private final Events events = new Events();
@@ -45,7 +47,14 @@ public class CastReceiverTest {
           requested.add(path);
           byte[] body = bodies.get(path);
           if (!noCors.contains(path)) {
-            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+            exchange.getResponseHeaders().add("Access-Control-Allow-Origin", corsOrigin.getOrDefault(path, "*"));
+          }
+          String location = redirects.get(path);
+          if (location != null) {
+            exchange.getResponseHeaders().add("Location", location);
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+            return;
           }
           if (body == null) {
             exchange.sendResponseHeaders(404, -1);
@@ -170,6 +179,50 @@ public class CastReceiverTest {
     start("/h/v.m3u8", "application/x-mpegurl", "fmp4", 0L);
     String reason = events.await("failed").reason;
     assertTrue(reason, reason.contains("Access-Control-Allow-Origin"));
+  }
+
+  @Test
+  public void redirectedPlaylistResolvesItsSegmentsAgainstWhereItWent() throws Exception {
+    fmp4Vod(2, true);
+    redirects.put("/old/v.m3u8", "/h/v.m3u8");
+    start("/old/v.m3u8", "application/x-mpegurl", "fmp4", 0L);
+    events.await("loaded");
+    assertTrue(requested.contains("/h/init.mp4"));
+    assertTrue(requested.contains("/h/f0.m4s"));
+    assertTrue(!requested.contains("/old/f0.m4s"));
+    // The redirect is reported at the sender's address, as the receiver saw it.
+    JSONObject first = receiver.describe().getJSONArray("log").getJSONObject(0);
+    assertEquals(url("/h/v.m3u8"), first.getString("redirectedTo"));
+  }
+
+  @Test
+  public void redirectedVariantReloadsFromWhereItWent() throws Exception {
+    fmp4Vod(2, false);
+    redirects.put("/v/media.m3u8", "/h/v.m3u8");
+    playlist("/master.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nv/media.m3u8\n");
+    start("/master.m3u8", "application/x-mpegurl", "fmp4", 0L);
+    events.await("loaded");
+    fmp4Vod(3, true);
+    playhead.set(5_000L);
+    events.waitFor(() -> requested.contains("/h/f2.m4s"));
+    assertNull(events.find("failed"));
+  }
+
+  @Test
+  public void corsForAnotherOriginFails() throws Exception {
+    fmp4Vod(2, true);
+    corsOrigin.put("/h/v.m3u8", "https://example.com");
+    start("/h/v.m3u8", "application/x-mpegurl", "fmp4", 0L);
+    String reason = events.await("failed").reason;
+    assertTrue(reason, reason.contains("is https://example.com, not * or https://www.gstatic.com"));
+  }
+
+  @Test
+  public void allowsTheReceiversOriginOrAnyOrigin() {
+    assertTrue(CastReceiver.allowsReceiver("*"));
+    assertTrue(CastReceiver.allowsReceiver(" https://www.gstatic.com "));
+    assertTrue(!CastReceiver.allowsReceiver("null"));
+    assertTrue(!CastReceiver.allowsReceiver("https://example.com"));
   }
 
   @Test

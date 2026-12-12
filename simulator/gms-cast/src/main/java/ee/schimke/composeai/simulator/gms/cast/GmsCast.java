@@ -234,6 +234,9 @@ public final class GmsCast {
   /** Whether to autoplay once the receiver's fetch has loaded. */
   private volatile boolean pendingAutoplay;
 
+  /** A seek asked for while the receiver's fetch was loading, or -1. */
+  private volatile long pendingSeekMs = -1L;
+
   /** The simulator's control channel, for {@code cast} events: null in tests. */
   private volatile java.util.function.BiConsumer<String, JSONObject> events;
 
@@ -977,6 +980,7 @@ public final class GmsCast {
         this.idleReason = IDLE_REASON_NONE;
         this.playbackAnchorMs = -1L;
         this.pendingAutoplay = autoplay;
+        this.pendingSeekMs = -1L;
         cancelAllProgressTimersLocked();
       }
       CastReceiver r =
@@ -1014,6 +1018,7 @@ public final class GmsCast {
 
   public Object playMedia(ClassLoader loader) {
     ClassLoader resolved = resolveLoader(loader);
+    if (deferWhileLoading(true, -1L)) return GmsCastTasks.mediaChannelPendingResult(resolved, true);
     synchronized (progressLock) {
       if (this.playerState == PLAYER_STATE_PLAYING) {
         this.streamPositionMs = currentStreamPositionMsLocked();
@@ -1028,6 +1033,7 @@ public final class GmsCast {
 
   public Object pauseMedia(ClassLoader loader) {
     ClassLoader resolved = resolveLoader(loader);
+    if (deferWhileLoading(false, -1L)) return GmsCastTasks.mediaChannelPendingResult(resolved, true);
     synchronized (progressLock) {
       if (this.playerState == PLAYER_STATE_PLAYING) {
         this.streamPositionMs = currentStreamPositionMsLocked();
@@ -1057,6 +1063,11 @@ public final class GmsCast {
 
   public Object seekMedia(long positionMs, int resumeState, ClassLoader loader) {
     ClassLoader resolved = resolveLoader(loader);
+    Boolean resume =
+        resumeState == RESUME_STATE_PLAY ? Boolean.TRUE : resumeState == RESUME_STATE_PAUSE ? Boolean.FALSE : null;
+    if (deferWhileLoading(resume, Math.max(0L, positionMs))) {
+      return GmsCastTasks.mediaChannelPendingResult(resolved, true);
+    }
     synchronized (progressLock) {
       this.streamPositionMs = clampPosition(positionMs);
       if (resumeState == RESUME_STATE_PLAY) {
@@ -1166,11 +1177,28 @@ public final class GmsCast {
         }
       };
 
+  /**
+   * While the receiver's fetch is still loading, a play, pause or seek is what the player does once
+   * it has loaded, as a receiver queues them: true when it was deferred.
+   */
+  private boolean deferWhileLoading(Boolean play, long seekMs) {
+    synchronized (progressLock) {
+      if (playerState != PLAYER_STATE_LOADING || receiver == null) return false;
+      if (play != null) pendingAutoplay = play;
+      if (seekMs >= 0L) {
+        pendingSeekMs = seekMs;
+        streamPositionMs = seekMs;
+      }
+    }
+    return true;
+  }
+
   private void receiverLoaded(CastReceiver r, long startMs, long durationMs) {
     if (r != receiver || playerState != PLAYER_STATE_LOADING) return;
     synchronized (progressLock) {
       if (streamDurationMs == 0L && durationMs > 0L) streamDurationMs = durationMs;
-      streamPositionMs = clampPosition(startMs);
+      streamPositionMs = clampPosition(pendingSeekMs >= 0L ? pendingSeekMs : startMs);
+      pendingSeekMs = -1L;
       if (pendingAutoplay) {
         playerState = PLAYER_STATE_PLAYING;
         playbackAnchorMs = scheduler.nowMs();

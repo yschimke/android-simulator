@@ -318,16 +318,18 @@ final class CastReceiver implements Runnable {
 
     void run() throws IOException, InterruptedException {
       declared = declaredFormat();
+      // Relative URIs resolve against each playlist's final URL, after any redirect.
       Response first = get(request.url, null, Integer.MAX_VALUE, true);
       String text = playlistText(first, request.url);
       if (text.contains("#EXT-X-STREAM-INF")) {
-        String chosen = firstVariant(text, request.url);
+        String chosen = firstVariant(text, first.url);
         if (chosen == null) throw new Fail("A master playlist with no variant: " + request.url);
         variant = chosen;
-        mediaUrl = chosen;
-        text = playlistText(get(mediaUrl, null, Integer.MAX_VALUE, true), mediaUrl);
+        Response media = get(chosen, null, Integer.MAX_VALUE, true);
+        text = playlistText(media, chosen);
+        mediaUrl = media.url;
       } else {
-        mediaUrl = request.url;
+        mediaUrl = first.url;
       }
       MediaPlaylist playlist = parse(text, mediaUrl);
       place(playlist);
@@ -405,7 +407,8 @@ final class CastReceiver implements Runnable {
     }
 
     private MediaPlaylist reload(MediaPlaylist old) throws IOException {
-      MediaPlaylist next = parse(playlistText(get(mediaUrl, null, Integer.MAX_VALUE, true), mediaUrl), mediaUrl);
+      Response response = get(mediaUrl, null, Integer.MAX_VALUE, true);
+      MediaPlaylist next = parse(playlistText(response, mediaUrl), response.url);
       if (!next.segments.isEmpty()
           && !old.segments.isEmpty()
           && next.segments.get(next.segments.size() - 1).sequence < last(old)) {
@@ -569,6 +572,9 @@ final class CastReceiver implements Runnable {
   // ---- HTTP ----
 
   private static final class Response {
+    /** The URL that answered, after any redirect, at the address the request named. */
+    String url;
+
     int status;
     String contentType;
     long totalLength = -1;
@@ -613,17 +619,32 @@ final class CastReceiver implements Runnable {
       int code = connection.getResponseCode();
       put(entry, "status", code);
       Response response = new Response();
+      response.url = finalUrl(url, connectTo, connection.getURL());
+      if (!response.url.equals(url)) put(entry, "redirectedTo", response.url);
       response.status = code;
       response.contentType = connection.getContentType();
       if (response.contentType != null) put(entry, "contentType", response.contentType);
       if (code >= 400) {
         throw new Fail("HTTP " + code + " for " + url);
       }
-      if (cors && connection.getHeaderField("Access-Control-Allow-Origin") == null) {
-        throw new Fail(
-            "No Access-Control-Allow-Origin on "
-                + url
-                + ": the receiver's player cannot read it across origins");
+      if (cors) {
+        String allowed = connection.getHeaderField("Access-Control-Allow-Origin");
+        if (allowed == null) {
+          throw new Fail(
+              "No Access-Control-Allow-Origin on "
+                  + url
+                  + ": the receiver's player cannot read it across origins");
+        }
+        if (!allowsReceiver(allowed)) {
+          throw new Fail(
+              "Access-Control-Allow-Origin on "
+                  + url
+                  + " is "
+                  + allowed.trim()
+                  + ", not * or "
+                  + ORIGIN
+                  + ": the receiver's player cannot read it");
+        }
       }
       String contentRange = connection.getHeaderField("Content-Range");
       if (contentRange != null && contentRange.contains("/")) {
@@ -652,6 +673,32 @@ final class CastReceiver implements Runnable {
         while (log.size() > MAX_LOG) log.removeFirst();
       }
     }
+  }
+
+  /** Whether an {@code Access-Control-Allow-Origin} value lets the receiver's page read the answer. */
+  static boolean allowsReceiver(String allowed) {
+    String value = allowed.trim();
+    return value.equals("*") || value.equalsIgnoreCase(ORIGIN);
+  }
+
+  /**
+   * The URL that answered [requested]: [answered] after a redirect, with the loopback address the
+   * request was sent to ([sentTo]) named as the sender's address again, as the receiver sees it.
+   */
+  static String finalUrl(String requested, URL sentTo, URL answered) {
+    if (answered == null || answered.equals(sentTo)) return requested;
+    try {
+      URL original = URI.create(requested).toURL();
+      if (!sentTo.getHost().equals(original.getHost())
+          && answered.getHost().equals(sentTo.getHost())
+          && answered.getPort() == sentTo.getPort()) {
+        return new URL(answered.getProtocol(), original.getHost(), answered.getPort(), answered.getFile())
+            .toString();
+      }
+    } catch (java.net.MalformedURLException | IllegalArgumentException e) {
+      return answered.toString();
+    }
+    return answered.toString();
   }
 
   /** The Default Media Receiver's page origin. */
