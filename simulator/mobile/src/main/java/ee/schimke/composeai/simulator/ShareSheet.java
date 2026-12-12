@@ -283,6 +283,10 @@ final class ShareSheet implements Handoffs.Sheet {
           }
         };
     apps.setVerticalScrollBarEnabled(true);
+    // Shown for as long as the apps outgrow their rows, rather than awoken on each layout and
+    // faded on a timer: whether a screenshot caught it mid-fade depended on the machine's speed.
+    // A thumb is drawn only when the grid is taller than the rows it has.
+    apps.setScrollbarFadingEnabled(false);
     PhoneSystemUi.simId(apps, "share_targets");
     apps.addView(
         grid(share.targets, onSurface, variant),
