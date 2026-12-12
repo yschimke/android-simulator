@@ -1271,7 +1271,8 @@ class Commands:
         asked for off `--allow-host` this session (`state` `pending` / `granted` / `denied`, `by`,
         `port`, the proxy's `connections` and `refused`); `allow` lets one through for the session
         (its subdomains too) and answers the connections waiting on it, `deny` refuses it, `forget`
-        asks again next time (below)
+        asks again next time (below); on sim.coo.ee, the operator's, for an app whose config sets
+        `hostApproval` (SIMULATOR_SERVICE.md)
           allow: a host, or a list
           deny: a host, or a list
           forget: a host, or a list

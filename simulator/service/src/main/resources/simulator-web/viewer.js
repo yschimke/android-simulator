@@ -1053,6 +1053,7 @@
         if (e.event === 'controls') { showPanel(m.device, e.panel); break; }
         if (e.event === 'camera') cameraEvent(m.device, e);
         if (e.event === 'microphone') micEvent(m.device, e);
+        if (e.event === 'hostRequest') hostRequest(e);
         log('[' + m.device + '] ' + (e.event || '?') + ' ' + JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'event'))));
         toParent('event', { device: m.device, event: e });
         break;
@@ -1065,6 +1066,38 @@
       case 'error': log('error: ' + (m.message || '')); break;
       case 'ended': if (session) forgetLaunch(session.sessionId); ended(m); break;
     }
+  }
+
+  // An app whose config asks about hosts (`hostApproval`): the first time it reaches a host off its
+  // list, only the operator's page hears (`hostRequest`), and its answer lets the session, and the
+  // host's egress proxy, through or not. The app's connection waits a little for it; one asked
+  // again later is asked here again.
+  const hostAsks = [];
+  function hostsUi() {
+    const box = $('sim-hosts');
+    if (!box) return;
+    const host = hostAsks[0];
+    box.hidden = !host;
+    $('sim-hosts-text').textContent = host
+      ? 'The app wants to reach ' + host + (hostAsks.length > 1 ? ' (and ' + (hostAsks.length - 1) + ' more)' : '') + '.'
+      : '';
+  }
+  function hostRequest(e) {
+    if (!e.host || hostAsks.includes(e.host)) return;
+    hostAsks.push(e.host);
+    hostsUi();
+  }
+  function answerHost(allow) {
+    const host = hostAsks.shift();
+    hostsUi();
+    if (!host) return;
+    command('hosts', allow ? { allow: host } : { deny: host }).then((r) => {
+      if (r && r.ok === false) log('hosts: ' + (r.error || 'not answered'));
+    });
+  }
+  if ($('sim-hosts')) {
+    $('sim-hosts-allow').onclick = () => answerHost(true);
+    $('sim-hosts-block').onclick = () => answerHost(false);
   }
 
   // The person's own camera, for an app that films: when the app starts streaming from a camera

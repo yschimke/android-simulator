@@ -122,6 +122,7 @@ internal fun simulatorViewerBody(
   $bannerHtml
   <div id="sim-prompts" class="prompts" aria-live="polite">
     <span id="sim-camera" class="camera-ask" role="group" aria-label="Camera" hidden>$ICON_CAMERA<span id="sim-camera-text"></span> <button id="sim-camera-mine" type="button" class="primary">Use my camera</button> <button id="sim-camera-card" type="button">Test card</button></span>
+    <span id="sim-hosts" class="camera-ask" role="group" aria-label="Network" hidden>$ICON_GLOBE<span id="sim-hosts-text"></span> <button id="sim-hosts-allow" type="button" class="primary">Allow</button> <button id="sim-hosts-block" type="button">Block</button></span>
     <span id="sim-mic" class="camera-ask" role="group" aria-label="Microphone" hidden>$ICON_MIC<span id="sim-mic-text"></span> <button id="sim-mic-mine" type="button" class="primary">Use my microphone</button> <button id="sim-mic-quiet" type="button">Silence</button></span>
   </div>
   <div id="sim-workspace" class="workspace">
@@ -196,6 +197,9 @@ internal fun simulatorViewerBody(
 
 private const val ICON_CAMERA =
   """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h2.2l1.1-1.5h4.4l1.1 1.5h2.2a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8.6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>"""
+// A globe: the network, for the operator's prompt to let an app reach a host.
+private const val ICON_GLOBE =
+  """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c1.8 1.7 2.6 3.7 2.6 6S9.8 12.3 8 14C6.2 12.3 5.4 10.3 5.4 8S6.2 3.7 8 2Z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>"""
 private const val ICON_MIC =
   """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.8" y="1.8" width="4.4" height="8" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v2.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>"""
 private const val ICON_CARET =
