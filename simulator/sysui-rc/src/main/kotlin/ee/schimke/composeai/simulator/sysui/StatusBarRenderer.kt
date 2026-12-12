@@ -17,12 +17,14 @@ import org.jetbrains.skia.Image
 class StatusBarRenderer(
   /** The bar's width in pixels: the device's screen. */
   val width: Int,
+  /**
+   * The bar's height in pixels: [StatusBarDocument.HEIGHT_DP], or a display cutout's when that is
+   * taller. The bar's content keeps its size and is centred in it, as the app's bar is.
+   */
+  val height: Int,
   /** The device's density, as pixels per dp. */
   val density: Float,
 ) : AutoCloseable {
-
-  /** The bar's height in pixels. */
-  val height: Int = Math.round(StatusBarDocument.HEIGHT_DP * density)
 
   private val named = mutableStateMapOf<String, RcNamedValue>()
   private val scene = ImageComposeScene(width, height, Density(density))

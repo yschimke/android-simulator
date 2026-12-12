@@ -69,8 +69,7 @@ class StatusBarRendererTest {
 
   @Test
   fun drawsTheBarAndRedrawsItAsTheWorldChanges() {
-    StatusBarRenderer(width = 1080, density = 2.625f).use { renderer ->
-      assertEquals(63, renderer.height)
+    StatusBarRenderer(width = 1080, height = 63, density = 2.625f).use { renderer ->
       val calm = renderer.render(StatusBarValues.of(battery(80), network("wifi"), clock, 0, noon))
       val calmPng = save(calm, "calm")
       assertTrue(drawn(calm) > 20, "the bar drew something")
@@ -86,6 +85,36 @@ class StatusBarRendererTest {
         )
       save(dark, "dark")
     }
+  }
+
+  @Test
+  fun aTallBarKeepsItsContentsSizeAndCentresIt() {
+    val values = StatusBarValues.of(battery(80), network("wifi"), clock, 0, noon)
+    val standard =
+      StatusBarRenderer(width = 1080, height = 63, density = 2.625f).use { rows(it.render(values)) }
+    val tall =
+      StatusBarRenderer(width = 1080, height = 126, density = 2.625f).use {
+        rows(it.render(values))
+      }
+    assertEquals(
+      (standard.last - standard.first).toDouble(),
+      (tall.last - tall.first).toDouble(),
+      2.0,
+      "the same size",
+    )
+    val middle = (tall.first + tall.last) / 2.0
+    assertEquals(63.0, middle, 3.0, "centred in the tall bar")
+  }
+
+  /** The first and last rows that draw anything. */
+  private fun rows(image: Image): IntRange {
+    val bitmap = Bitmap.makeFromImage(image)
+    val drawn =
+      (0 until bitmap.height).filter { y ->
+        (0 until bitmap.width).any { x -> (bitmap.getColor(x, y) ushr 24) != 0 }
+      }
+    image.close()
+    return drawn.first()..drawn.last()
   }
 
   private fun save(image: Image, name: String): ByteArray {
@@ -129,7 +158,7 @@ class StatusBarBootTest {
     val values =
       StatusBarValues.of(null, null, null, 2, nowMillis = 1_780_315_200_000L, dark = false)
     val lines = mutableListOf<String>()
-    StatusBarRenderer(width = 1080, density = 2.625f).use { renderer ->
+    StatusBarRenderer(width = 1080, height = 63, density = 2.625f).use { renderer ->
       renderer.render(values).close()
       lines += "first bar ms: ${(System.nanoTime() - start) / 1_000_000}"
       val next = System.nanoTime()

@@ -443,6 +443,7 @@ final class PhoneSystemUi {
             .put("visible", bar != null && bar.getVisibility() == View.VISIBLE)
             .put("drawnBy", hostBar ? "host" : "app")
             .put("heightPx", height)
+            .put("density", app.getResources().getDisplayMetrics().density)
             .put("time", bar == null ? null : bar.time)
             .put("is24Hour", DateFormat.is24HourFormat(app))
             .put("notifications", icons)

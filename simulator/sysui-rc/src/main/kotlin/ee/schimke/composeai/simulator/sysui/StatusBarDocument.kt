@@ -51,7 +51,10 @@ import kotlinx.coroutines.runBlocking
  * right, light icons or dark ones ([DARK]).
  */
 object StatusBarDocument {
-  /** The bar's height, as `PhoneSystemUi.STATUS_BAR_DP`. */
+  /**
+   * The bar's standard height, as `PhoneSystemUi.STATUS_BAR_DP`; a cutout's bar is taller, and the
+   * document fills it, its row centred.
+   */
   const val HEIGHT_DP = 24
 
   /** The width the document is written at; a player lays it out at its own. */
@@ -121,7 +124,7 @@ object StatusBarDocument {
     val fg = dark.select(DARK_FG, LIGHT_FG)
 
     RemoteRow(
-      modifier = RemoteModifier.fillMaxWidth().height(HEIGHT_DP.rdp).padding(horizontal = 16.rdp),
+      modifier = RemoteModifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 16.rdp),
       horizontalArrangement = RemoteArrangement.SpaceBetween,
       verticalAlignment = RemoteAlignment.CenterVertically,
     ) {

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -65,10 +66,13 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
   private fun composite(png: ByteArray, bar: JsonObject): ByteArray {
     Image.makeFromEncoded(png).use { frame ->
       val heightPx = (bar["heightPx"] as? JsonPrimitive)?.intOrNull ?: return png
-      val density = heightPx / StatusBarDocument.HEIGHT_DP.toFloat()
+      // The bar's own: a cutout's bar is taller than the standard one at the same density.
+      val density = (bar["density"] as? JsonPrimitive)?.floatOrNull ?: return png
       val renderer =
-        renderer?.takeIf { it.width == frame.width && it.density == density }
-          ?: StatusBarRenderer(frame.width, density).also {
+        renderer?.takeIf {
+          it.width == frame.width && it.height == heightPx && it.density == density
+        }
+          ?: StatusBarRenderer(frame.width, heightPx, density).also {
             renderer?.close()
             renderer = it
           }
