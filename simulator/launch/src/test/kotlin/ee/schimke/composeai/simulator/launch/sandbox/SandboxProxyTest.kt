@@ -532,6 +532,75 @@ class SandboxProxyTest {
   }
 
   @Test
+  fun `with approvals, a host off the list waits for an answer, and a grant lets it through`() {
+    val seen = CopyOnWriteArrayList<String>()
+    val upstream = egress(seen)
+    val asked = CopyOnWriteArrayList<HostApprovals.Request>()
+    val approvals = HostApprovals(onRequest = { asked += it }, waitMs = 10_000)
+    SandboxProxy(
+        File(dir, "a.sock"),
+        proxies = null,
+        blockPrivateNetworks = true,
+        ports = setOf(443),
+        upstream = upstream,
+        approvals = approvals,
+      )
+      .start()
+      .use { proxy ->
+        // An empty list, asking: nothing is open unasked.
+        assertTrue(!proxy.allows("api.example.test"))
+        fun ask(target: String): String =
+          client(proxy.socket).use { channel ->
+            ChannelStreams.output(channel).write("CONNECT $target HTTP/1.1\r\n\r\n".toByteArray())
+            ChannelStreams.input(channel).bufferedReader().readLine().orEmpty()
+          }
+        val reply =
+          java.util.concurrent.CompletableFuture.supplyAsync { ask("api.example.test:443") }
+        // The connection waits while the question is out.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (asked.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertEquals(listOf(HostApprovals.Request("api.example.test", 443)), asked.toList())
+        assertTrue(!reply.isDone, "waiting for the answer")
+        approvals.grant("example.test")
+        val answered = reply.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        assertTrue(answered.startsWith("HTTP/1.1 200"), answered)
+        // The grant covers the domain's other names, asked once each: never.
+        assertTrue(ask("cdn.example.test:443").startsWith("HTTP/1.1 200"))
+        assertEquals(1, asked.size)
+        // Never a port off the list, nor a private address, whatever is granted; nor asked about.
+        assertTrue(ask("api.example.test:25").startsWith("HTTP/1.1 403"))
+        assertTrue(ask("10.0.0.5:443").startsWith("HTTP/1.1 403"))
+        // A deny refuses at once, and outranks its parent's grant.
+        approvals.deny("ads.example.test")
+        assertTrue(ask("ads.example.test:443").startsWith("HTTP/1.1 403"))
+        assertEquals(1, asked.size)
+      }
+    assertEquals(
+      listOf("CONNECT api.example.test:443 HTTP/1.1", "CONNECT cdn.example.test:443 HTTP/1.1"),
+      seen.toList(),
+    )
+  }
+
+  @Test
+  fun `with approvals, an unanswered host is refused when its wait ends and stays pending`() {
+    val approvals = HostApprovals(waitMs = 50)
+    SandboxProxy(File(dir, "w.sock"), proxies = null, approvals = approvals).start().use { proxy ->
+      client(proxy.socket).use { channel ->
+        ChannelStreams.output(channel)
+          .write("CONNECT slow.example.test:443 HTTP/1.1\r\n\r\n".toByteArray())
+        val input = ChannelStreams.input(channel).bufferedReader()
+        assertTrue(input.readLine().startsWith("HTTP/1.1 403"))
+        assertTrue(input.readText().contains("waiting for approval"))
+      }
+      assertEquals(
+        HostApprovals.State.PENDING,
+        approvals.decisions.getValue("slow.example.test").state,
+      )
+      assertEquals(1L, proxy.hosts.getValue("slow.example.test").refused)
+    }
+  }
+
+  @Test
   fun `with an upstream, the allow list and ports are still checked here first`() {
     val seen = CopyOnWriteArrayList<String>()
     val upstream = egress(seen)

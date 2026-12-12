@@ -262,6 +262,12 @@ public final class DisplayListCanvas extends Canvas {
   private final java.util.Map<String, Bitmap> layerImages = new java.util.HashMap<>();
 
   /**
+   * The bitmaps this frame has drawn, by id, once any node has a backdrop render effect: the
+   * frame so far replayed is what such a node's effect reads ({@link #rasterOverBackdrop}).
+   */
+  private final java.util.Map<String, Bitmap> frameImages = new java.util.HashMap<>();
+
+  /**
    * Replaces [layer]'s ops, now restored, with one raster: the ops drawn again into a layer with
    * its paint, under the matrix and clips it was made with.
    */
@@ -853,7 +859,7 @@ public final class DisplayListCanvas extends Canvas {
   private void text(
       String text, float x, float y, String direction, Paint paint, Consumer<Canvas> pixels) {
     JSONObject p = DisplayLists.paint(paint, true);
-    if (p == null) {
+    if (p == null || privateUse(text)) {
       raster(pixels);
       return;
     }
@@ -867,6 +873,20 @@ public final class DisplayListCanvas extends Canvas {
           }
         },
         pixels);
+  }
+
+  /**
+   * Whether [text] has a private-use character: an icon font's glyph (Material Symbols, React
+   * Native's vector icons), which a frontend drawing the system face has no glyph for. Such text
+   * is recorded as its pixels.
+   */
+  static boolean privateUse(String text) {
+    for (int i = 0; i < text.length(); ) {
+      int cp = text.codePointAt(i);
+      if (Character.getType(cp) == Character.PRIVATE_USE) return true;
+      i += Character.charCount(cp);
+    }
+    return false;
   }
 
   /**
@@ -1058,6 +1078,9 @@ public final class DisplayListCanvas extends Canvas {
     // Its pixels as drawn, not the bitmap: the app may change it before the layer is restored. A
     // bitmap changed within the frame takes a new id, so one copy per id is enough.
     if (!filtered.isEmpty()) layerImages.computeIfAbsent(String.valueOf(id), key -> snapshot(bitmap));
+    if (SoftwareRenderNodes.anyBackdrop()) {
+      frameImages.computeIfAbsent(String.valueOf(id), key -> snapshot(bitmap));
+    }
     return id;
   }
 
@@ -1122,7 +1145,58 @@ public final class DisplayListCanvas extends Canvas {
    * blur.
    */
   void rasterRenderNode(android.graphics.RenderNode node) {
+    if (SoftwareRenderNodes.hasBackdrop(node)) {
+      rasterOverBackdrop(node);
+      return;
+    }
     raster(c -> SoftwareRenderNodes.draw(c, node));
+  }
+
+  /**
+   * {@code node}, whose backdrop render effect (a frosted panel's blur) reads what is drawn behind
+   * it: drawn by the hardware renderer over this frame's ops so far, replayed, and recorded as the
+   * raster of its bounds. Drawn alone, it would have nothing to read.
+   */
+  private void rasterOverBackdrop(android.graphics.RenderNode node) {
+    Bitmap backdrop = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    Canvas behind = new Canvas(backdrop);
+    behind.setDensity(getDensity());
+    int base = behind.getSaveCount();
+    try {
+      DisplayLists.replay(
+          new JSONObject().put("ops", ops), behind, new java.util.HashMap<>(frameImages));
+    } catch (org.json.JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    // The frame so far is inside saves and layers this node is drawn in: a layer reaches the
+    // bitmap only once it is restored.
+    behind.restoreToCount(base);
+    Matrix matrix = getMatrix();
+    Bitmap drawn = SoftwareRenderNodes.render(node, matrix, width, height, backdrop);
+    backdrop.recycle();
+    if (drawn == null) return;
+    Matrix toDevice = new Matrix();
+    if (!matrix.invert(toDevice)) {
+      drawn.recycle();
+      return;
+    }
+    // The node's bounds where drawRenderNode put them: its position, after its own transform.
+    android.graphics.RectF bounds =
+        new android.graphics.RectF(0f, 0f, (float) node.getWidth(), (float) node.getHeight());
+    Matrix own = new Matrix();
+    node.getMatrix(own);
+    own.mapRect(bounds);
+    bounds.offset(node.getLeft(), node.getTop());
+    save();
+    clipRect(bounds);
+    raster(
+        c -> {
+          // [c] draws in local space; [drawn] is in the device's.
+          c.concat(toDevice);
+          c.drawBitmap(drawn, 0f, 0f, null);
+        });
+    restore();
+    drawn.recycle();
   }
 
   /**
@@ -1158,12 +1232,15 @@ public final class DisplayListCanvas extends Canvas {
     } else {
       op("raster", bounds.left, bounds.top, bounds.width(), bounds.height(), id, mode);
     }
+    boolean kept = false;
     if (!filtered.isEmpty()) {
       // A filtered layer's replay draws it from its id.
-      layerImages.putIfAbsent(String.valueOf(id), pixelsBitmap);
-    } else {
-      pixelsBitmap.recycle();
+      kept = layerImages.putIfAbsent(String.valueOf(id), pixelsBitmap) == null;
     }
+    if (SoftwareRenderNodes.anyBackdrop()) {
+      kept |= frameImages.putIfAbsent(String.valueOf(id), pixelsBitmap) == null;
+    }
+    if (!kept) pixelsBitmap.recycle();
   }
 
   /** [canvas], a raster of [bounds] in device space, given this canvas's clip and matrix. */

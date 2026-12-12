@@ -1256,6 +1256,39 @@ class Commands:
             args,
         )
 
+    def hosts(
+        self,
+        *,
+        allow: Any = None,
+        deny: Any = None,
+        forget: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`hosts`: answered by the CLI, with `--desktop --host-approval`: the hosts the sandboxed app
+        asked for off `--allow-host` this session (`state` `pending` / `granted` / `denied`, `by`,
+        `port`, the proxy's `connections` and `refused`); `allow` lets one through for the session
+        (its subdomains too) and answers the connections waiting on it, `deny` refuses it, `forget`
+        asks again next time (below)
+          allow: a host, or a list
+          deny: a host, or a list
+          forget: a host, or a list
+        """
+        return self._send(
+            "hosts",
+            {
+                "allow": allow,
+                "deny": deny,
+                "forget": forget,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
     def wifi(
         self,
         *,

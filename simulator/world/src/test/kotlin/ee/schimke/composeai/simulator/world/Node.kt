@@ -5,8 +5,12 @@ import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,12 +29,14 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
   private val socket = Socket(InetAddress.getLoopbackAddress(), port)
   private val out = DataOutputStream(socket.getOutputStream())
   /**
-   * Frames read and not yet taken, in order. A test can wait on two at once (a request on another
-   * thread while this one takes the call it makes), so each wait takes only its own frame.
+   * Frames read and not yet taken, in order. More than one thread can wait at once (a test's
+   * request on another thread while it answers the call that request makes into this node): each
+   * takes the first frame that matches it, and leaves the rest for the others.
    */
   private val frames = ArrayList<JsonObject>()
-  private val lock = Object()
-  private var nextId = 1L
+  private val lock = ReentrantLock()
+  private val arrived = lock.newCondition()
+  private val nextId = AtomicLong(1)
 
   init {
     send(
@@ -48,9 +54,9 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
               val bytes = ByteArray(input.readInt())
               input.readFully(bytes)
               val frame = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
-              synchronized(lock) {
+              lock.withLock {
                 frames += frame
-                lock.notifyAll()
+                arrived.signalAll()
               }
             }
           }
@@ -71,7 +77,7 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
         put("from", address)
         put("pkg", address)
         put("to", World.SYSTEM)
-        put("id", nextId++)
+        put("id", nextId.getAndIncrement())
         put("op", op)
         put("body", body)
       },
@@ -79,7 +85,7 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
   }
 
   fun request(to: String, op: String, body: JsonObject): JsonObject {
-    val id = nextId++
+    val id = nextId.getAndIncrement()
     send(
       buildJsonObject {
         put("type", "request")
@@ -157,19 +163,16 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
     it.type == "broadcast" && it["event"]?.jsonPrimitive?.content == event
   }
 
-  private fun next(match: (JsonObject) -> Boolean): JsonObject {
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-    synchronized(lock) {
-      while (true) {
-        frames.firstOrNull(match)?.let {
-          frames.remove(it)
-          return it
-        }
-        val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
-        assertTrue(left > 0, "no frame matched in 5 s")
-        lock.wait(left)
-      }
+  /** The first frame read that [match]es, taken; waits up to five seconds for one. */
+  private fun next(match: (JsonObject) -> Boolean): JsonObject = lock.withLock {
+    var left = TimeUnit.SECONDS.toNanos(5)
+    while (true) {
+      val index = frames.indexOfFirst(match)
+      if (index >= 0) return frames.removeAt(index)
+      if (left <= 0) fail("no frame matched in 5s; unmatched: $frames")
+      left = arrived.awaitNanos(left)
     }
+    @Suppress("UNREACHABLE_CODE") error("unreachable")
   }
 
   private val JsonObject.type: String?
