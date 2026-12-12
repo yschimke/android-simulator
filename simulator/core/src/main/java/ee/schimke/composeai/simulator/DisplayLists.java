@@ -692,6 +692,7 @@ public final class DisplayLists {
       }
     }
     Matrix base = canvas.getMatrix();
+    int entry = canvas.getSaveCount();
     JSONArray ops = frame.getJSONArray("ops");
     for (int i = 0; i < ops.length(); i++) {
       JSONArray op = ops.getJSONArray(i);
@@ -706,7 +707,9 @@ public final class DisplayLists {
             break;
           }
         case "restore":
-          canvas.restore();
+          // As Canvas 2D does, a restore with no save of the frame's own is ignored: it never
+          // pops the state the frame was drawn into.
+          if (canvas.getSaveCount() > entry) canvas.restore();
           break;
         case "matrix":
           {
@@ -833,6 +836,8 @@ public final class DisplayLists {
           break;
       }
     }
+    // A save the frame left open is closed: the canvas is as it was given.
+    canvas.restoreToCount(entry);
     // Images no later frame uses.
     JSONArray dropped = frame.optJSONArray("dropped");
     if (dropped != null) {

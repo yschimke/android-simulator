@@ -125,6 +125,31 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
     return data.readInt()
   }
 
+  /** The next request of [op] made into this node: answer it with [reply]. */
+  fun nextRequest(op: String): JsonObject = next {
+    it.type == "request" &&
+      it["to"]?.jsonPrimitive?.content == address &&
+      it.getValue("op").jsonPrimitive.content == op
+  }
+
+  /** Answers [request], one [nextRequest] returned, with [body]. */
+  fun reply(request: JsonObject, body: JsonObject) {
+    send(
+      buildJsonObject {
+        put("type", "reply")
+        put("from", address)
+        put("to", request.getValue("from").jsonPrimitive.content)
+        put("id", request.getValue("id").jsonPrimitive.long)
+        put("body", body)
+      },
+    )
+  }
+
+  /** The next broadcast of [event]. */
+  fun nextBroadcast(event: String): JsonObject = next {
+    it.type == "broadcast" && it["event"]?.jsonPrimitive?.content == event
+  }
+
   /** Frames read while waiting for another, in order: the next wait sees them first. */
   private val unmatched = ArrayList<JsonObject>()
 

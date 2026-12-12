@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator.world
 
 import ee.schimke.composeai.simulator.launch.DataLayerHub
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -58,6 +59,8 @@ class NotificationServiceTest {
       val frame = entry.getValue("frame").jsonObject
       if (frame.getValue("type").jsonPrimitive.content != "request") continue
       if (frame.getValue("to").jsonPrimitive.content != World.SYSTEM) continue
+      // An interaction needs its owner to answer: anInteractionGoesToTheOwnerAndBack.
+      if (frame.getValue("op").jsonPrimitive.content == NotificationService.INTERACT) continue
       val note = entry.getValue("note").jsonPrimitive.content
       val answer =
         node(frame.getValue("from").jsonPrimitive.content)
@@ -153,6 +156,98 @@ class NotificationServiceTest {
       app.request(World.SYSTEM, NotificationService.LIST, buildJsonObject { put("views", true) })
     assertEquals(null, plain.only()["views"])
     assertEquals(VIEWS, drawn.only()["views"])
+  }
+
+  @Test
+  fun aShadeListsTheOtherAppsPostsInFull() {
+    val builds = node(BUILDS)
+    val chat = node(CHAT)
+    builds.request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1", postTime = 10))
+    chat.request(World.SYSTEM, NotificationService.POST, post(CHAT, "2", postTime = 20))
+    val others =
+      chat.request(
+        World.SYSTEM,
+        NotificationService.LIST,
+        buildJsonObject {
+          put("full", true)
+          put("others", true)
+        },
+      )
+    assertEquals(post(BUILDS, "1", postTime = 10), others.only())
+    val all =
+      chat.request(World.SYSTEM, NotificationService.LIST, buildJsonObject { put("full", true) })
+    assertEquals(2, all.getValue("notifications").jsonArray.size)
+  }
+
+  @Test
+  fun eachChangeIsBroadcast() {
+    val builds = node(BUILDS)
+    val chat = node(CHAT)
+    builds.request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1"))
+    val heard = chat.nextBroadcast(NotificationService.CHANGED)
+    assertEquals(World.SYSTEM, heard.getValue("from").jsonPrimitive.content)
+    builds.request(
+      World.SYSTEM,
+      NotificationService.REMOVE,
+      buildJsonObject {
+        put("package", BUILDS)
+        put("key", "1")
+        put("reason", "cancel")
+      },
+    )
+    chat.nextBroadcast(NotificationService.CHANGED)
+  }
+
+  @Test
+  fun anInteractionGoesToTheOwnerAndBack() {
+    val builds = node(BUILDS)
+    val chat = node(CHAT)
+    builds.request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1"))
+    val answer = CompletableFuture.supplyAsync {
+      chat.request(
+        World.SYSTEM,
+        NotificationService.INTERACT,
+        buildJsonObject {
+          put("package", BUILDS)
+          put("key", "1")
+          put("interaction", "reply")
+          put("action", 0)
+          put("text", "On my way")
+        },
+      )
+    }
+    val asked = builds.nextRequest("notificationReply")
+    assertEquals(World.SYSTEM, asked.getValue("from").jsonPrimitive.content)
+    assertEquals(
+      buildJsonObject {
+        put("key", "1")
+        put("action", 0)
+        put("text", "On my way")
+      },
+      asked.getValue("body"),
+    )
+    builds.reply(asked, buildJsonObject { put("sent", true) })
+    assertEquals(buildJsonObject { put("sent", true) }, answer.get(5, TimeUnit.SECONDS))
+  }
+
+  @Test
+  fun anInteractionWithNoNotificationOrKindIsRefused() {
+    val chat = node(CHAT)
+    chat.request(World.SYSTEM, NotificationService.POST, post(CHAT, "1"))
+    fun interact(key: String, kind: String) =
+      chat
+        .request(
+          World.SYSTEM,
+          NotificationService.INTERACT,
+          buildJsonObject {
+            put("package", BUILDS)
+            put("key", key)
+            put("interaction", kind)
+          },
+        )
+        .error()
+    assertEquals("no notification 9 of $BUILDS", interact("9", "tap"))
+    assertEquals("no interaction poke", interact("9", "poke"))
   }
 
   private fun listed(): List<String> = notifications.notifications().map { "${it.pkg}|${it.key}" }

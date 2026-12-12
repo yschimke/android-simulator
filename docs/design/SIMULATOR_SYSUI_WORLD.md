@@ -98,7 +98,13 @@ command describes (`NotificationStream.describe`), so the two cannot drift apart
 | `notificationViews` | world → app | `key`, `widthPx`, `density`, `night`: draw again at this size (a rotation, a fold, the shade's width); the reply carries `views` |
 | `notificationReply` | world → app | `key`, `action` (an index), exactly one of `text` / `choice`: the app fills the `RemoteInput` and sends the action (`NotificationStream.reply` today); the reply carries `sent` |
 | `notificationDismiss` | world → app | `key`: the app cancels it and sends its `deleteIntent`; an ongoing one is refused with a bus error |
-| `notificationList` | anyone → world | the device's list, in shade order, as summaries; `views: true` adds the views |
+| `notificationList` | anyone → world | the device's list, in shade order, as summaries; `views: true` adds the views; `full: true` lists each whole post instead (what a shade draws from), and `others: true` leaves out the asker's own |
+| `notificationInteract` | app → world | a person's `tap`, `action`, `reply` or `dismiss` (`interaction`) of another app's notification (`package`, `key`) in this app's shade, with the action's index, the reply's `text` / `choice`, or `clearAll`. The world sends it to the process that posted it as `notificationTap`, `notificationAction`, `notificationReply` or `notificationDismiss`, and answers with its reply |
+| `notificationTap`, `notificationAction` | world → app | `key` (and `action`): the owner sends the content intent or the action's, as the `notification` command's `tap` / `action` do; the reply carries `sent` and what it `started` (a shade closes for an `activity`). Interim: with durable records (below) they become `pendingIntentSend` |
+
+After each change to its list (a post, a removal, a process that leaves) the world broadcasts
+`notificationsChanged` to every app, a bus `broadcast` frame with no answer, and each app's shade
+lists the others' notifications again.
 
 **`PendingIntent`s have to outlive the process that made them.** Today's tokens
 (`PendingIntentTokens`) cannot: the creating JVM keeps the `PendingIntent` in a static map, and each
@@ -205,7 +211,7 @@ device.
 |---|---|---|
 | 1 | `sim-sysui/1` notification ops as a schema (`docs/schema/`), with a transcript, as `wear-datalayer/1`. **Done:** [`sim-sysui.schema.json`](../schema/sim-sysui.schema.json) | 1 day |
 | 2 | World `notifications` service; `NotificationStream` reports to it; `--world` only. Notifications of a process that leaves are dropped, as today. **Done:** `NotificationService` (`:simulator-world`) answers `notificationPost` / `Remove` / `List` and refuses an app acting for another package; `WorldNotifications` posts each change from `NotificationStream`'s cycle, in order, with intents as `PendingIntentTokens` references and no views yet. `NotificationServiceTest` replays the transcript's app → world requests against it | 2–3 days |
-| 3 | Shade, heads-up and bar icons of the app on screen draw the device list; other apps' views as `displaylist/1`; interactions routed to owners. Evidence: a two-app shade before and after; existing sysui shots unchanged | 3–4 days |
+| 3 | Shade, heads-up and bar icons of the app on screen draw the device list; other apps' views as `displaylist/1`; interactions routed to owners. Evidence: a two-app shade before and after; existing sysui shots unchanged. **Done:** each app's `NotificationStream` lists the other apps' notifications (`notificationList` with `full` and `others`) on the world's `notificationsChanged`, and shows them beside its own as stand-in notifications built from their posts (`ForeignNotifications`), keyed `<package>/<key>`. `PhoneSystemUi` draws each of its own app's cards for the world (collapsed, expanded, heads-up, with the buttons' `hits`), and replays another app's in its shade and heads-up card, a target over each button; without a drawing (a watch, a peer with no renderer) it inflates the stand-in. Taps, actions, replies and dismissals of another app's notification, Clear all included, go to their owner through `notificationInteract`. Not yet: `notificationViews` (a rotation draws another app's cards scaled, not redrawn); the `notification` command acts on the app's own notifications only | 3–4 days |
 | 3b | `android-values/1` intents, then durable `PendingIntent` records in the world (`pendingIntentRecord` / `Send` / `Run`), replacing `LIFE` tokens for notifications first; notifications then survive their app's process | 3–4 days |
 | 4 | Battery, connectivity and minute ticks as world services; the bar and every app read them | 2–3 days |
 | 5 | Phone → watch notification bridging between worlds | 2 days |

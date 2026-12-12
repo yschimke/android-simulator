@@ -4533,7 +4533,8 @@ class AndroidSimulatorCommand(
                               every app over binder-wire/1, as system_server does. The
                               apps' managers reach it through ServiceManager. It keeps
                               the device's notifications too: each app posts its own
-                              to it (sim-sysui/1).
+                              to it (sim-sysui/1), and the shade of the app on screen
+                              lists every app's.
         --one-process         Run all of an app's components in its one simulator, whatever
                               android:process they declare. By default each other process
                               (":remote") is a simulator of its own, started when something

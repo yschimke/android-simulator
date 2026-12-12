@@ -171,6 +171,9 @@ class SimSysuiTest(unittest.TestCase):
         open_ids = {}
         for e in self.entries:
             frame = e["frame"]
+            if frame["type"] == "broadcast":  # the world's notificationsChanged: no answer
+                self.assertEqual((frame["from"], frame["event"]), ("android", e["op"]), e["note"])
+                continue
             if frame["type"] == "request":
                 self.assertEqual(frame["op"], e["op"])
                 open_ids[frame["id"]] = (frame["from"], frame["to"], e["op"])
@@ -198,6 +201,8 @@ class SimSysuiTest(unittest.TestCase):
         validator = jsonschema.Draft202012Validator(self.schema)
         post = next(e["frame"] for e in self.entries if e["op"] == "notificationPost")
         reply = next(e["frame"] for e in self.entries if e["op"] == "notificationReply")
+        changed_event = next(e["frame"] for e in self.entries if e["frame"]["type"] == "broadcast")
+        interact = next(e["frame"] for e in self.entries if e["op"] == "notificationInteract")
 
         def changed(frame, **body):
             frame = json.loads(json.dumps(frame))
@@ -224,10 +229,17 @@ class SimSysuiTest(unittest.TestCase):
             "a reply with both text and a choice": changed(reply, choice="Yes"),
             "a reply with neither": changed(reply, text=None),
             "an unknown op": dict(post, op="notificationExplode"),
+            "a broadcast from an app": dict(changed_event, **{"from": post["from"]}),
+            "a broadcast of an unknown event": dict(changed_event, event="notificationsExploded"),
+            "a reply interaction with no text": changed(interact, interaction="reply", action=0),
+            "an action interaction with no action": changed(interact, interaction="action"),
         }
         for why, frame in bad.items():
             with self.subTest(why):
                 self.assertFalse(validator.is_valid(frame), why)
+        with self.subTest("a tap answer that started what is not a kind"):
+            self.assertFalse(self.reply_validator("notificationTap").is_valid(
+                {"sent": True, "started": "rocket"}))
         with self.subTest("a dismiss reply that is both an answer and an error"):
             self.assertFalse(self.reply_validator("notificationDismiss").is_valid(
                 {"dismissed": True, "busError": "x"}))

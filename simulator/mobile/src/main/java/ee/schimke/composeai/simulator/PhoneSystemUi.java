@@ -203,6 +203,21 @@ final class PhoneSystemUi {
     windows.addView(bar, barParams);
     barScreenWidth = app.getResources().getDisplayMetrics().widthPixels;
     stream.onChange(this::streamChanged);
+    stream.drawViews(this::views);
+    stream.onAnswered(
+        answer -> {
+          if (answer.has("busError")) {
+            protocol.event(
+                "error",
+                new Protocol.Json()
+                    .put("kind", "notificationInteract")
+                    .put("key", answer.optString("key"))
+                    .put("message", answer.optString("busError"))
+                    .object());
+          } else {
+            run(() -> collapseFor(answer));
+          }
+        });
     navigationBar.start();
     lockScreen.start();
     refresh();
@@ -1342,6 +1357,11 @@ final class PhoneSystemUi {
   @SuppressWarnings("deprecation")
   private View inflate(
       NotificationStream.Item item, boolean open, boolean headsUp, ViewGroup parent) {
+    if (item.foreign != null) {
+      JSONObject frame = item.foreign.view(headsUp ? "headsUp" : open ? "expanded" : "collapsed");
+      if (frame == null && open) frame = item.foreign.view("collapsed");
+      if (frame != null) return replayed(item, frame, open);
+    }
     try {
       Notification.Builder builder =
           Notification.Builder.recoverBuilder(context, item.notification);
@@ -1388,6 +1408,179 @@ final class PhoneSystemUi {
           text((title == null ? "" : title) + (body == null ? "" : "\n" + body), 14, primaryText());
       fallback.setPadding(dp(16), dp(12), dp(16), dp(12));
       return fallback;
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Another app's notifications: drawn by their owner, replayed here
+
+  /**
+   * [item]'s views as this shade draws them, for a shade in another app's process to replay
+   * ({@code sim-sysui/1}'s {@code views}): each card, collapsed, expanded and (when it interrupts)
+   * heads-up, at the width it has here, as a {@code displaylist/1} frame with where its action
+   * buttons and expand button are ({@code hits}).
+   */
+  JSONObject views(NotificationStream.Item item) {
+    if (isMedia(item)) return null;
+    int screen = app.getResources().getDisplayMetrics().widthPixels;
+    Protocol.Json views =
+        new Protocol.Json()
+            .put("widthPx", screen)
+            .put("density", app.getResources().getDisplayMetrics().density)
+            .put("night", night())
+            .put("collapsed", drawn(card(item, false, false), item, screen - dp(24)))
+            .put("expanded", drawn(card(item, true, false), item, screen - dp(24)));
+    if (stream.headsUp(item)) {
+      views.put("headsUp", drawn(card(item, false, true), item, screen - dp(16)));
+    }
+    return views.object();
+  }
+
+  /** [card] laid out at [width] and drawn as a frame, with its buttons' bounds. */
+  private JSONObject drawn(View card, NotificationStream.Item item, int width) {
+    card.measure(
+        MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+    card.layout(0, 0, card.getMeasuredWidth(), card.getMeasuredHeight());
+    JSONObject frame = DisplayLists.record(card);
+    JSONArray hits = new JSONArray();
+    hits(card, card, item, hits);
+    try {
+      frame.put("hits", hits);
+    } catch (org.json.JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    return frame;
+  }
+
+  /** The action buttons ({@code key/index}) and expand button under [view], in [card]'s space. */
+  private void hits(View view, View card, NotificationStream.Item item, JSONArray hits) {
+    if (view.getVisibility() != View.VISIBLE) return;
+    CharSequence description = view.getContentDescription();
+    int expand = Resources.getSystem().getIdentifier("expand_button", "id", "android");
+    Protocol.Json hit = null;
+    if (description != null && description.toString().startsWith(item.key + "/")) {
+      String index = description.toString().substring(item.key.length() + 1);
+      if (index.matches("\\d+")) {
+        hit =
+            new Protocol.Json()
+                .put("id", "notification_action")
+                .put("action", Integer.parseInt(index));
+      }
+    } else if (expand != 0 && view.getId() == expand) {
+      hit = new Protocol.Json().put("id", "notification_expand");
+    }
+    if (hit != null) {
+      int left = 0;
+      int top = 0;
+      for (View v = view; v != card && v != null; v = (View) v.getParent()) {
+        left += v.getLeft() - v.getScrollX();
+        top += v.getTop() - v.getScrollY();
+        if (!(v.getParent() instanceof View)) break;
+      }
+      JSONArray bounds = new JSONArray();
+      bounds.put(left).put(top).put(left + view.getWidth()).put(top + view.getHeight());
+      hits.put(hit.put("bounds", bounds).object());
+    }
+    if (view instanceof ViewGroup) {
+      ViewGroup group = (ViewGroup) view;
+      for (int i = 0; i < group.getChildCount(); i++) hits(group.getChildAt(i), card, item, hits);
+    }
+  }
+
+  /**
+   * Another app's notification as its owner drew it: the frame replayed, scaled to the width it has
+   * here, with a target over each of its buttons that presses it, as the owner's own would.
+   */
+  private View replayed(NotificationStream.Item item, JSONObject frame, boolean open) {
+    FrameLayout holder = new Replayed(context, frame);
+    JSONArray hits = frame.optJSONArray("hits");
+    if (hits == null) return holder;
+    for (int i = 0; i < hits.length(); i++) {
+      JSONObject hit = hits.optJSONObject(i);
+      JSONArray b = hit == null ? null : hit.optJSONArray("bounds");
+      if (b == null || b.length() != 4) continue;
+      View target = new View(context);
+      target.setTag(new int[] {b.optInt(0), b.optInt(1), b.optInt(2), b.optInt(3)});
+      if ("notification_action".equals(hit.optString("id"))) {
+        int index = hit.optInt("action");
+        simId(target, "notification_action");
+        target.setContentDescription(item.key + "/" + index);
+        target.setOnClickListener(v -> press(item, index));
+      } else if ("notification_expand".equals(hit.optString("id"))) {
+        simId(target, "notification_expand");
+        target.setContentDescription(item.key);
+        target.setOnClickListener(
+            v -> {
+              expanded.put(item.key, !open);
+              rebuildShade();
+            });
+      } else {
+        continue;
+      }
+      holder.addView(target);
+    }
+    return holder;
+  }
+
+  /**
+   * Holds a replayed frame: as tall as the frame at the width it is given, its targets placed at
+   * their bounds, scaled the same.
+   */
+  private static final class Replayed extends FrameLayout {
+    private final JSONObject frame;
+    private final java.util.Map<String, android.graphics.Bitmap> images = new HashMap<>();
+
+    Replayed(Context context, JSONObject frame) {
+      super(context);
+      this.frame = frame;
+      setWillNotDraw(false);
+    }
+
+    private float scale(int width) {
+      int drawn = frame.optInt("width");
+      return drawn <= 0 ? 1f : width / (float) drawn;
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+      int width = MeasureSpec.getSize(widthMeasureSpec);
+      float scale = scale(width);
+      setMeasuredDimension(width, Math.round(frame.optInt("height") * scale));
+      for (int i = 0; i < getChildCount(); i++) {
+        int[] b = (int[]) getChildAt(i).getTag();
+        getChildAt(i)
+            .measure(
+                MeasureSpec.makeMeasureSpec(Math.round((b[2] - b[0]) * scale), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(
+                    Math.round((b[3] - b[1]) * scale), MeasureSpec.EXACTLY));
+      }
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+      float scale = scale(r - l);
+      for (int i = 0; i < getChildCount(); i++) {
+        View child = getChildAt(i);
+        int[] bounds = (int[]) child.getTag();
+        int left = Math.round(bounds[0] * scale);
+        int top = Math.round(bounds[1] * scale);
+        child.layout(left, top, left + child.getMeasuredWidth(), top + child.getMeasuredHeight());
+      }
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+      int save = canvas.save();
+      float scale = scale(getWidth());
+      canvas.scale(scale, scale);
+      try {
+        DisplayLists.replay(frame, canvas, images);
+      } catch (org.json.JSONException e) {
+        // A frame this player cannot read draws nothing: the card's background stays.
+      } finally {
+        canvas.restoreToCount(save);
+      }
     }
   }
 
@@ -1598,7 +1791,9 @@ final class PhoneSystemUi {
   /** An activity started from the shade or a heads-up card closes them, as on a device. */
   private JSONObject collapseFor(JSONObject result) {
     JSONObject sent = result.optJSONObject("sent");
-    if ("activity".equals((sent == null ? result : sent).optString("kind"))) {
+    // Another app's notification: its owner says what the tap started.
+    if ("activity".equals((sent == null ? result : sent).optString("kind"))
+        || "activity".equals(result.optString("started"))) {
       closeShade();
       hideHeadsUp();
     }
@@ -1704,8 +1899,7 @@ final class PhoneSystemUi {
   }
 
   private boolean stillActive(String key) {
-    for (NotificationStream.Item item : stream.items()) if (item.key.equals(key)) return true;
-    return false;
+    return stream.active(key);
   }
 
   private void showHeadsUp(NotificationStream.Item item) {

@@ -5518,8 +5518,13 @@ and with the interop pair, what another app reaches in its `:remote` process.
 
 `--world` adds the device's world to each device's bus: a process serving system services to every
 app on the device over binder-wire/1, as `system_server` does, starting with `thermalservice`, so
-every app's `PowerManager` reads one thermal status. See
-[`design/SIMULATOR_WORLD.md`](design/SIMULATOR_WORLD.md).
+every app's `PowerManager` reads one thermal status. It also keeps the device's notifications: the
+shade, heads-up card and status bar icons of the app on screen show every app's, each drawn by the
+app that posted it (its own cards, replayed), keyed `<package>/<key>` in `hierarchy`
+(`notification_card`, `notification_action`). A tap, action, reply, swipe or Clear all on another
+app's notification is done by that app. The `notification` command still acts on the app's own. See
+[`design/SIMULATOR_WORLD.md`](design/SIMULATOR_WORLD.md) and
+[`design/SIMULATOR_SYSUI_WORLD.md`](design/SIMULATOR_SYSUI_WORLD.md).
 
 ### A directory of apps, started when needed
 

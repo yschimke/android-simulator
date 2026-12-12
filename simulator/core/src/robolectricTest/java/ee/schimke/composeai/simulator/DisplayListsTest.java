@@ -997,6 +997,31 @@ public class DisplayListsTest {
     return count;
   }
 
+  @Test
+  public void replayingLeavesTheCanvasItsOwnStateAsCanvas2DDoes() throws Exception {
+    // A frame with a restore it has no save for, and a save it never restores: drawn into a
+    // canvas with state of its own (a shade's card), neither touches that state.
+    JSONObject frame =
+        new JSONObject()
+            .put("format", DisplayLists.FORMAT)
+            .put("width", 4)
+            .put("height", 4)
+            .put(
+                "ops",
+                new JSONArray()
+                    .put(new JSONArray().put("restore"))
+                    .put(new JSONArray().put("save"))
+                    .put(new JSONArray().put("save")));
+    Canvas canvas = new Canvas(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888));
+    canvas.save();
+    canvas.translate(2, 2);
+    DisplayLists.replay(frame, canvas, new HashMap<>());
+    assertEquals(2, canvas.getSaveCount());
+    float[] matrix = new float[9];
+    canvas.getMatrix().getValues(matrix);
+    assertEquals(2f, matrix[android.graphics.Matrix.MTRANS_X], 0f);
+  }
+
   private static Set<String> names(JSONArray ops) throws Exception {
     Set<String> names = new HashSet<>();
     for (int i = 0; i < ops.length(); i++) names.add(ops.getJSONArray(i).getString(0));
