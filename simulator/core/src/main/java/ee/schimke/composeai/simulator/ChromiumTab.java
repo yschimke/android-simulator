@@ -509,7 +509,10 @@ final class ChromiumTab implements AutoCloseable {
           + " || el.getAttribute('aria-label') || el.getAttribute('title') || '';\n"
           + "      if (isField) text = type === 'password' ? '' : (el.value || el.textContent ||"
           + " '');\n"
-          + "      if (type === 'submit' || type === 'button') text = el.value || text;\n"
+          // A button input shows its value; an image button is named by its alt text.
+          + "      if (type === 'submit' || type === 'button' || type === 'reset') text = el.value"
+          + " || text;\n"
+          + "      if (type === 'image') text = el.getAttribute('alt') || text;\n"
           + "      out.push({tag, id: el.id || '', role: el.getAttribute('role') || '', text:"
           + " String(text).slice(0, 200), hint: isField ? labelOf(el, false) : pressed ?"
           + " labelOf(el, true) : (el.getAttribute('aria-label') || ''), x: r.left, y: r.top, w: r.width, h: r.height,"
