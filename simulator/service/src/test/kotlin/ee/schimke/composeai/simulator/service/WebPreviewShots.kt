@@ -696,10 +696,14 @@ class WebPreviewShots {
         (it.command["cmd"] as? JsonPrimitive)?.content == SimulatorHostApprovals.COMMAND
       }
     val answeredBy = System.currentTimeMillis() + 5_000
-    while (hostCommands().isEmpty() && System.currentTimeMillis() < answeredBy) Thread.sleep(50)
+    while (
+      hostCommands().none { "allow" in it.command } && System.currentTimeMillis() < answeredBy
+    ) {
+      Thread.sleep(50)
+    }
     assertEquals(
       JsonPrimitive("api.example.com"),
-      hostCommands().firstOrNull()?.command?.get("allow"),
+      hostCommands().firstOrNull { "allow" in it.command }?.command?.get("allow"),
       "the operator's answer did not reach the session",
     )
     page.click("#sim-hosts-block")
@@ -707,6 +711,19 @@ class WebPreviewShots {
       "#sim-hosts",
       Page.WaitForSelectorOptions().setState(WaitForSelectorState.HIDDEN).setTimeout(5_000.0),
     )
+    // Reloaded while a host still waits: the page asks the session, and asks the operator again.
+    runtime.answers[SimulatorHostApprovals.COMMAND] =
+      Json.parseToJsonElement(
+        """{"waitMs":30000,"hosts":{"cdn.example.org":{"state":"pending","port":443},
+             "api.example.com":{"state":"granted","by":"operator"}}}""",
+      )
+    page.reload()
+    page.waitForFunction(
+      "() => (document.getElementById('sim-hosts-text') || {}).textContent.includes('cdn.example.org')",
+      null,
+      Page.WaitForFunctionOptions().setTimeout(15_000.0),
+    )
+    runtime.answers.remove(SimulatorHostApprovals.COMMAND)
     hostAsk.close()
 
     // The version menu of an app with published builds: a pull request's, and a branch's lasting

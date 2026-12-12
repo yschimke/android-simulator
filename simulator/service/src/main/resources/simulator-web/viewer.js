@@ -1020,7 +1020,7 @@
         // control panels: reloading them queues a command per panel ahead of the next frame.
         const same = lane && laneKey(lane) === laneKey(m);
         lane = m; buildDevices(m); onLanePlan(m);
-        if (!same) { initDisplay(m); loadControls(m); logcatLane(m); sideLane(m); }
+        if (!same) { initDisplay(m); loadControls(m); logcatLane(m); sideLane(m); hostsLane(m); }
         statusBar();
         countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break; }
       case 'audio': {
@@ -1086,6 +1086,16 @@
     if (!e.host || hostAsks.includes(e.host)) return;
     hostAsks.push(e.host);
     hostsUi();
+  }
+  // A page opened, or reloaded, while hosts wait for an answer: the session tells it which, as the
+  // app's own retries never ask again. Only where this tier may answer, and quietly for an app that
+  // does not ask about hosts.
+  function hostsLane(m) {
+    if (!$('sim-hosts') || (m.commands || []).indexOf('hosts') < 0) return;
+    command('hosts').then((r) => {
+      const hosts = (r && r.ok && r.result && r.result.hosts) || {};
+      Object.keys(hosts).forEach((host) => { if (hosts[host].state === 'pending') hostRequest({ host }); });
+    });
   }
   function answerHost(allow) {
     const host = hostAsks.shift();
