@@ -143,15 +143,45 @@ public final class MmkvFilesTest {
     assertEquals("dark", entries.getJSONObject("THEME_MODE").getString("value"));
   }
 
+  /** [value] followed by MMKV's expiry time, [expires] seconds since the epoch. */
+  private static byte[] expiring(byte[] value, long expires) {
+    return ByteBuffer.allocate(value.length + 4)
+        .order(ByteOrder.LITTLE_ENDIAN)
+        .put(value)
+        .putInt((int) expires)
+        .array();
+  }
+
+  private static Map<String, byte[]> decodeExpiring(byte[] file, long now) {
+    int size = ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN).getInt(0);
+    return MmkvFiles.decode(file, meta(size, 1), now);
+  }
+
   @Test
   public void expiringValuesLoseTheirExpiryTime() {
-    byte[] expiry = {0x10, 0x20, 0x30, 0x40};
-    byte[] withExpiry = new byte[string("dark").length + 4];
-    System.arraycopy(string("dark"), 0, withExpiry, 0, string("dark").length);
-    System.arraycopy(expiry, 0, withExpiry, string("dark").length, 4);
-    byte[] file = store("THEME_MODE", withExpiry);
-    int size = ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN).getInt(0);
-    Map<String, byte[]> items = MmkvFiles.decode(file, meta(size, 1));
+    byte[] file =
+        store(
+            "THEME_MODE", expiring(string("dark"), 2_000),
+            "LANG", expiring(string("en"), 0));
+    Map<String, byte[]> items = decodeExpiring(file, 1_000);
     assertArrayEquals(string("dark"), items.get("THEME_MODE"));
+    assertArrayEquals(string("en"), items.get("LANG"));
+  }
+
+  @Test
+  public void anExpiredValueIsAbsentAndDoesNotRevealAnEarlierOne() {
+    byte[] file =
+        store(
+            "THEME_MODE", expiring(string("light"), 0),
+            "THEME_MODE", expiring(string("dark"), 1_000),
+            "TOKEN", expiring(string("abc"), 1_000));
+    Map<String, byte[]> items = decodeExpiring(file, 1_000);
+    assertTrue(items.isEmpty());
+  }
+
+  @Test
+  public void anExpiryPast2038IsStillInTheFuture() {
+    byte[] file = store("THEME_MODE", expiring(string("dark"), 0xFFFF_FFF0L));
+    assertArrayEquals(string("dark"), decodeExpiring(file, 1_000).get("THEME_MODE"));
   }
 }

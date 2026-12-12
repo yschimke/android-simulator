@@ -106,6 +106,14 @@ public final class MmkvFiles {
    * written. [meta] is its {@code .crc} file, or null.
    */
   static Map<String, byte[]> decode(byte[] file, byte[] meta) {
+    return decode(file, meta, System.currentTimeMillis() / 1000);
+  }
+
+  /**
+   * As {@link #decode(byte[], byte[])}, at [nowSeconds]: a key whose latest value has expired is
+   * absent, as MMKV treats it, so neither it nor an earlier value of the key is reported.
+   */
+  static Map<String, byte[]> decode(byte[] file, byte[] meta, long nowSeconds) {
     if (file.length < 4) throw new IllegalArgumentException("too short");
     ByteBuffer m = meta == null ? null : ByteBuffer.wrap(meta).order(ByteOrder.LITTLE_ENDIAN);
     int version = m != null && meta.length >= 32 ? m.getInt(4) : 0;
@@ -124,7 +132,16 @@ public final class MmkvFiles {
     while (!in.done()) {
       String key = utf8(in.bytes());
       byte[] value = in.bytes();
-      if (expiring && value.length >= 4) value = Arrays.copyOf(value, value.length - 4);
+      if (expiring && value.length >= 4) {
+        // A uint32 of seconds since the epoch; 0 never expires.
+        long expires =
+            Integer.toUnsignedLong(
+                ByteBuffer.wrap(value, value.length - 4, 4)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .getInt());
+        value = Arrays.copyOf(value, value.length - 4);
+        if (expires != 0 && expires <= nowSeconds) value = new byte[0];
+      }
       if (value.length == 0) out.remove(key);
       else out.put(key, value);
     }
