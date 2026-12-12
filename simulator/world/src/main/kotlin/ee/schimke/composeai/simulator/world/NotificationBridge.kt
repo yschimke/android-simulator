@@ -60,6 +60,9 @@ public class NotificationBridge(
 
   private val received = ConcurrentHashMap<String, List<JsonObject>>()
   private val configs = ConcurrentHashMap<String, Config>()
+
+  /** Held while a list is taken and sent. */
+  private val listing = Any()
   private val waiting = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
   private val ids = AtomicLong()
   private val acts = Executors.newCachedThreadPool {
@@ -146,8 +149,13 @@ public class NotificationBridge(
 
   private fun sendList(to: String?) {
     if (output == null) return
-    val list = bridgeable()
-    send(frame(NOTIFICATIONS, to) { put("notifications", buildJsonArray { list.forEach(::add) }) })
+    // Each list replaces the last: one taken before another must not be sent after it.
+    synchronized(listing) {
+      val list = bridgeable()
+      send(
+        frame(NOTIFICATIONS, to) { put("notifications", buildJsonArray { list.forEach(::add) }) },
+      )
+    }
   }
 
   private fun read(input: DataInputStream) {
