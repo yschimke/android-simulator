@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-sysui.schema.json",
   "title": "sim-sysui/1",
-  "description": "The system UI's device-bus ops between a device's apps and its world (docs/design/SIMULATOR_SYSUI_WORLD.md): notifications first. Frames are the device bus's (DeviceBus: a big-endian int32 length, then one UTF-8 JSON object, relayed by the hub). A request names its `op`; its reply echoes the request's `id` and carries the op's reply body, or `{\"busError\": …}`. The world's address is `android`; it tells every app of a change with a `broadcast` frame. $defs/ops/<op> gives each op's direction (x-from → x-to), its request body and its reply body. Each app posts its own notifications, drawn by itself; any app's shade lists the device's and acts on another app's through the world. Unknown keys are ignored, so a later minor version may add them.",
-  "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/reply" }, { "$ref": "#/$defs/broadcast" }],
+  "description": "The system UI's device-bus ops between a device's apps and its world (docs/design/SIMULATOR_SYSUI_WORLD.md): notifications first. Frames are the device bus's (DeviceBus: a big-endian int32 length, then one UTF-8 JSON object, relayed by the hub). A request names its `op`; its reply echoes the request's `id` and carries the op's reply body, or `{\"busError\": …}`. The world's address is `android`; it tells every app of a change with a `broadcast` frame. $defs/ops/<op> gives each op's direction (x-from → x-to), its request body and its reply body. Each app posts its own notifications, drawn by itself; any app's shade lists the device's and acts on another app's through the world. A notification's PendingIntents are records the world holds (`pendingIntentRecord`), so it outlives the process that posted it; intents are `android-values/1` (android-values.schema.json). Unknown keys are ignored, so a later minor version may add them.",
+  "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/reply" }, { "$ref": "#/$defs/broadcast" }, { "$ref": "#/$defs/bye" }],
   "$defs": {
     "address": {
       "description": "A node on the device bus: `android` (the world), an app's package, or one of its processes (`<package>:<process>`).",
@@ -21,7 +21,7 @@
         "pkg": { "type": "string" },
         "id": { "description": "Chosen by the sender, unique among its open requests.", "type": "integer", "minimum": 1 },
         "op": {
-          "enum": ["notificationPost", "notificationRemove", "notificationList", "notificationAct"]
+          "enum": ["notificationPost", "notificationRemove", "notificationList", "notificationAct", "pendingIntentRecord", "pendingIntentCancel", "pendingIntentSend", "pendingIntentRun"]
         },
         "body": { "type": "object" }
       },
@@ -29,7 +29,11 @@
         { "if": { "properties": { "op": { "const": "notificationPost" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationPost/request" } } } },
         { "if": { "properties": { "op": { "const": "notificationRemove" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationRemove/request" } } } },
         { "if": { "properties": { "op": { "const": "notificationList" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/notificationList/request" } } } },
-        { "if": { "properties": { "op": { "const": "notificationAct" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/ops/notificationAct/request" } } } }
+        { "if": { "properties": { "op": { "const": "notificationAct" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/ops/notificationAct/request" } } } },
+        { "if": { "properties": { "op": { "const": "pendingIntentRecord" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentRecord/request" } } } },
+        { "if": { "properties": { "op": { "const": "pendingIntentCancel" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentCancel/request" } } } },
+        { "if": { "properties": { "op": { "const": "pendingIntentSend" } } }, "then": { "properties": { "to": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentSend/request" } } } },
+        { "if": { "properties": { "op": { "const": "pendingIntentRun" } } }, "then": { "properties": { "from": { "const": "android" }, "body": { "$ref": "#/$defs/ops/pendingIntentRun/request" } } } }
       ]
     },
     "reply": {
@@ -57,21 +61,47 @@
     },
     "package": { "type": "string", "minLength": 1 },
     "pendingIntent": {
-      "description": "A PendingIntent of the poster's: a PendingIntentTokens token, which names the creating JVM's life and dies with it (durable records the world owns are the design's step 3b). null for none.",
+      "description": "A PendingIntent of the poster's: the record the world holds for it (`pendingIntentRecord`'s `id`), recorded before the post, and whether a sender's fill-in reaches its intent. null for none, and for another app's PendingIntent the poster holds, which is not its to record.",
       "oneOf": [
         { "type": "null" },
         {
           "type": "object",
-          "required": ["owner", "life", "id"],
+          "required": ["id"],
           "properties": {
-            "owner": { "$ref": "#/$defs/address" },
-            "life": { "description": "The creator JVM's DeviceBus.LIFE.", "type": "string", "pattern": "^[0-9a-f]+$" },
-            "id": { "type": "integer", "minimum": 1 },
+            "id": { "$ref": "#/$defs/recordId" },
             "mutable": { "type": "boolean", "default": false }
           },
           "additionalProperties": false
         }
       ]
+    },
+    "recordId": { "description": "A PendingIntent record the world holds: unique on the device while it lives.", "type": "integer", "minimum": 1 },
+    "pendingIntentKind": { "description": "What the PendingIntent does: PendingIntent.getActivity / getActivities, getBroadcast, getService, getForegroundService.", "enum": ["activity", "broadcast", "service", "foregroundService"] },
+    "record": {
+      "description": "A PendingIntent as the world holds it: what system_server's PendingIntentRecord keeps.",
+      "type": "object",
+      "required": ["package", "kind", "requestCode", "flags", "intents"],
+      "properties": {
+        "package": { "$ref": "#/$defs/package" },
+        "kind": { "$ref": "#/$defs/pendingIntentKind" },
+        "requestCode": { "type": "integer" },
+        "flags": { "description": "PendingIntent.FLAG_* as the creator passed them: FLAG_IMMUTABLE / FLAG_MUTABLE say whether a fill-in reaches the intent; the world consumes a FLAG_ONE_SHOT record on its first send.", "type": "integer" },
+        "intents": {
+          "description": "Its intents, android-values/1: one, or an activity's several (getActivities), the last of which a fill-in reaches and which matching compares.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent" }
+        }
+      }
+    },
+    "bye": {
+      "description": "The hub tells the world a node left the device (its JVM ended), as the binder driver reports a process's death. The process's notifications and PendingIntent records stay, as a device's outlive their process; a foreground service's notification goes with it.",
+      "type": "object",
+      "required": ["type", "from"],
+      "properties": {
+        "type": { "const": "bye" },
+        "from": { "$ref": "#/$defs/address" }
+      }
     },
     "image": {
       "description": "A bitmap: its size and PNG bytes, base64, as displaylist/1's images are.",
@@ -200,6 +230,8 @@
             "contentIntent": { "$ref": "#/$defs/pendingIntent" },
             "deleteIntent": { "$ref": "#/$defs/pendingIntent" },
             "fullScreenIntent": { "$ref": "#/$defs/pendingIntent" },
+            "foregroundService": { "description": "Whether a foreground service posted it (startForeground): it goes with its process, as the service does.", "type": "boolean", "default": false },
+            "process": { "description": "In notificationList's answer only: the process that posted it, while it lives. Absent once that process left the device: the world then acts on it itself, from its records.", "$ref": "#/$defs/address" },
             "headsUp": { "description": "Whether it interrupts: its channel's importance is HIGH or more (or, before channels, its priority).", "type": "boolean" },
             "timeoutAfterMs": { "type": "integer", "minimum": 1 },
             "shown": { "type": "boolean" },
@@ -222,7 +254,7 @@
         "reply": { "type": "object", "maxProperties": 0 }
       },
       "notificationRemove": {
-        "description": "An app's notification is gone: cancelled by the app, timed out (setTimeoutAfter), or snoozed. A process that leaves the bus removes all of its own (until PendingIntents are durable records).",
+        "description": "An app's notification is gone: cancelled by the app, timed out (setTimeoutAfter), or snoozed. A process that leaves the bus does not remove its own: they stay, as on a device, but for a foreground service's.",
         "x-from": "app",
         "x-to": "world",
         "request": {
@@ -258,7 +290,7 @@
         }
       },
       "notificationAct": {
-        "description": "A person acted on a notification in the shade or heads-up card of whichever app is on screen: a tap (`tap`), an action pressed (`action`), an inline reply (`reply`, with `text` or a suggested `choice`), a dismissal (`dismiss`; `clearAll` from Clear all, which leaves an ongoing one), or a tap on one of the custom view's own controls (`click`: the `notification_click` hit `click` of the card `view` the shade replayed). An app sends it to the world for another app's notification; the world sends the same body on to the process that posted it, which acts on it as the `notification` command does, and returns that process's reply. The world answers a notification it does not have with a bus error.",
+        "description": "A person acted on a notification in the shade or heads-up card of whichever app is on screen: a tap (`tap`), an action pressed (`action`), an inline reply (`reply`, with `text` or a suggested `choice`), a dismissal (`dismiss`; `clearAll` from Clear all, which leaves an ongoing one), or a tap on one of the custom view's own controls (`click`: the `notification_click` hit `click` of the card `view` the shade replayed). An app sends it to the world for another app's notification; the world sends the same body on to the process that posted it, which acts on it as the `notification` command does, and returns that process's reply. Once that process has left, the world acts on it itself: a tap sends the content intent's record (and removes an auto-cancel notification), an action its intent's, and a dismissal removes it and sends its delete intent's; a reply or a click, which need the poster's own notification, is a bus error. Sending a record starts the app when it is installed but not running (`--apps`). The world answers a notification it does not have with a bus error.",
         "x-from": "app",
         "x-to": "world",
         "x-forwarded-to": "app",
@@ -311,10 +343,85 @@
             { "$ref": "#/$defs/busError" }
           ]
         }
+      },
+      "pendingIntentRecord": {
+        "description": "An app hands one of its PendingIntents to the world (a notification's, before the post that names it): the world keeps it as a record, which outlives the app's process. A record matching one the world holds by (package, kind, requestCode, Intent.filterEquals of the last intent) is that record, its flags and intents replaced: the creator's PendingIntent.get* has already applied FLAG_UPDATE_CURRENT / FLAG_CANCEL_CURRENT. An app records its own PendingIntents only.",
+        "x-from": "app",
+        "x-to": "world",
+        "request": { "$ref": "#/$defs/record" },
+        "reply": {
+          "oneOf": [
+            { "type": "object", "required": ["id"], "properties": { "id": { "$ref": "#/$defs/recordId" } }, "additionalProperties": false },
+            { "$ref": "#/$defs/busError" }
+          ]
+        }
+      },
+      "pendingIntentCancel": {
+        "description": "The app cancelled a PendingIntent it recorded: the record goes, for every holder, as PendingIntent.cancel does on a device. Cancelling what the world does not have is not an error. An app cancels its own records only.",
+        "x-from": "app",
+        "x-to": "world",
+        "request": {
+          "type": "object",
+          "required": ["id"],
+          "properties": { "id": { "$ref": "#/$defs/recordId" } },
+          "additionalProperties": false
+        },
+        "reply": { "oneOf": [{ "type": "object", "maxProperties": 0 }, { "$ref": "#/$defs/busError" }] }
+      },
+      "pendingIntentSend": {
+        "description": "Anyone sends a record, as PendingIntent.send: with a result `code`, a `fillIn` intent and a receiver `permission`. The world consumes a FLAG_ONE_SHOT record and asks its creator to run it (pendingIntentRun), and answers with the creator's reply; with `canceled` when it holds no such record.",
+        "x-from": "any",
+        "x-to": "world",
+        "request": {
+          "type": "object",
+          "required": ["id"],
+          "properties": {
+            "id": { "$ref": "#/$defs/recordId" },
+            "code": { "type": "integer", "default": 0 },
+            "fillIn": { "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent" },
+            "permission": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "reply": { "$ref": "#/$defs/ops/pendingIntentRun/reply" }
+      },
+      "pendingIntentRun": {
+        "description": "The world asks a record's creator to run it: the process that recorded it while it lives, else the app, which the hub starts first when it is installed but not running (`--apps`). The creator sends its own PendingIntent if it still holds it, else makes it again from the record (as mutable as it was), fills in `fillIn` as Intent.fillIn does unless it is immutable, and sends it as itself: an activity started, a broadcast to its receivers (holding `permission`), a service started.",
+        "x-from": "world",
+        "x-to": "app",
+        "request": {
+          "type": "object",
+          "required": ["record", "code"],
+          "properties": {
+            "record": {
+              "allOf": [{ "$ref": "#/$defs/record" }],
+              "required": ["id"],
+              "properties": { "id": { "$ref": "#/$defs/recordId" } }
+            },
+            "code": { "type": "integer" },
+            "fillIn": { "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent" },
+            "permission": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "reply": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "started": { "description": "What it started: PendingIntents.send's kind.", "enum": ["activity", "broadcast", "service"] },
+                "canceled": { "description": "No such record, or the creator cancelled it: the sender's send throws CanceledException.", "const": true }
+              },
+              "additionalProperties": false,
+              "not": { "required": ["started", "canceled"] }
+            },
+            { "$ref": "#/$defs/busError" }
+          ]
+        }
       }
     },
     "broadcast": {
-      "description": "The world tells every app of a change to the device's notifications (`notificationsChanged`): a post, a removal, or a process that left with its own. Each shade then lists them again. No answer.",
+      "description": "The world tells every app of a change to the device's notifications (`notificationsChanged`): a post, a removal, or a process that left (whose notifications stay, no longer naming it). Each shade then lists them again. No answer.",
       "type": "object",
       "required": ["type", "from", "event", "body"],
       "properties": {

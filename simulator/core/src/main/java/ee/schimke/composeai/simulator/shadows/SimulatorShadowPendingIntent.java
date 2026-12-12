@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Parcel;
 import android.os.Parcelable;
+import ee.schimke.composeai.simulator.PendingIntentRecords;
 import ee.schimke.composeai.simulator.PendingIntentTokens;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -184,6 +185,7 @@ public class SimulatorShadowPendingIntent extends ShadowPendingIntent {
   @Override
   protected void cancel() {
     created.remove(real());
+    PendingIntentRecords.cancelled(real());
     if (!PendingIntentTokens.cancel(real())) super.cancel();
   }
 

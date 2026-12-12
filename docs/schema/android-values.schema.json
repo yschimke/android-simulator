@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json",
+  "title": "android-values/1",
+  "description": "Android values as typed JSON, so that any peer on a device bus can read and write them, not only another Robolectric JVM (docs/design/SIMULATOR_WIRE_CONTRACTS.md). Intents and bundles first: AndroidValues in simulator/core writes and reads them. Other contracts refer to these $defs.",
+  "$defs": {
+    "intent": {
+      "description": "An Intent: each field only when set. What Intent.filterEquals compares is action, data, type, identifier, package, component and categories; flags and extras are not.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string" },
+        "data": { "description": "The data URI, as Uri.toString.", "type": "string" },
+        "type": { "description": "The MIME type.", "type": "string" },
+        "identifier": { "type": "string" },
+        "package": { "type": "string", "minLength": 1 },
+        "component": {
+          "type": "object",
+          "required": ["package", "class"],
+          "properties": {
+            "package": { "type": "string", "minLength": 1 },
+            "class": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "categories": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "flags": { "description": "Intent.FLAG_*.", "type": "integer" },
+        "extras": { "$ref": "#/$defs/bundle" }
+      },
+      "additionalProperties": false
+    },
+    "bundle": {
+      "description": "A Bundle: each key's value as `[tag, value]`. `s` a string, `i` an int, `l` a long, `z` a boolean, `f` a float, `d` a double, `c` a CharSequence (its text), `b` bytes (base64), `s[]` `i[]` `l[]` `z[]` `f[]` `d[]` arrays, `sl` / `il` array lists of strings / integers, `u` a Uri, `bundle` a nested bundle, `intent` a nested intent, `null`. `parcel` is any other value: the one-entry Bundle that holds it, marshalled by the sender's Parcel and base64, which only a peer with the value's class reads, as on a device.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/value" }
+    },
+    "value": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "enum": ["s", "i", "l", "z", "f", "d", "c", "b", "s[]", "i[]", "l[]", "z[]", "f[]", "d[]", "sl", "il", "u", "bundle", "intent", "null", "parcel"]
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2,
+      "allOf": [
+        { "if": { "prefixItems": [{ "enum": ["s", "c", "b", "u", "parcel"] }] }, "then": { "prefixItems": [true, { "type": "string" }] } },
+        { "if": { "prefixItems": [{ "enum": ["i", "l"] }] }, "then": { "prefixItems": [true, { "type": "integer" }] } },
+        { "if": { "prefixItems": [{ "const": "z" }] }, "then": { "prefixItems": [true, { "type": "boolean" }] } },
+        { "if": { "prefixItems": [{ "enum": ["f", "d"] }] }, "then": { "prefixItems": [true, { "type": "number" }] } },
+        { "if": { "prefixItems": [{ "enum": ["s[]", "sl"] }] }, "then": { "prefixItems": [true, { "type": "array", "items": { "type": ["string", "null"] } }] } },
+        { "if": { "prefixItems": [{ "enum": ["i[]", "l[]", "il"] }] }, "then": { "prefixItems": [true, { "type": "array", "items": { "type": "integer" } }] } },
+        { "if": { "prefixItems": [{ "const": "z[]" }] }, "then": { "prefixItems": [true, { "type": "array", "items": { "type": "boolean" } }] } },
+        { "if": { "prefixItems": [{ "enum": ["f[]", "d[]"] }] }, "then": { "prefixItems": [true, { "type": "array", "items": { "type": "number" } }] } },
+        { "if": { "prefixItems": [{ "const": "bundle" }] }, "then": { "prefixItems": [true, { "$ref": "#/$defs/bundle" }] } },
+        { "if": { "prefixItems": [{ "const": "intent" }] }, "then": { "prefixItems": [true, { "$ref": "#/$defs/intent" }] } },
+        { "if": { "prefixItems": [{ "const": "null" }] }, "then": { "prefixItems": [true, { "type": "null" }] } }
+      ]
+    }
+  }
+}

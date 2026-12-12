@@ -402,6 +402,7 @@ public final class DeviceServices {
     AppProcesses.serve();
     BinderParcels.serve(app);
     PendingIntentTokens.serve(app);
+    PendingIntentRecords.serve(app);
     DeviceBus.on(
         START,
         (from, body, reply) -> {
