@@ -121,15 +121,19 @@ public final class SoftwareRenderNodes {
 
   private static volatile boolean anyBackdrop;
 
-  private static final Optional<Method> SET_BACKDROP = backdropSetter();
+  // Looked up on first use, not when this class loads: plain-JVM callers (the watch-face
+  // profiler's tests) load this class with no android.graphics.RenderNode to find.
+  private static final class Backdrop {
+    static final Optional<Method> SET = setter();
 
-  private static Optional<Method> backdropSetter() {
-    try {
-      return Optional.of(
-          RenderNode.class.getMethod(
-              "setBackdropRenderEffect", android.graphics.RenderEffect.class));
-    } catch (NoSuchMethodException e) {
-      return Optional.empty();
+    private static Optional<Method> setter() {
+      try {
+        return Optional.of(
+            RenderNode.class.getMethod(
+                "setBackdropRenderEffect", android.graphics.RenderEffect.class));
+      } catch (NoSuchMethodException e) {
+        return Optional.empty();
+      }
     }
   }
 
@@ -147,9 +151,9 @@ public final class SoftwareRenderNodes {
       BACKDROPS.put(node, Boolean.TRUE);
       anyBackdrop = true;
     }
-    if (SET_BACKDROP.isEmpty()) return false;
+    if (Backdrop.SET.isEmpty()) return false;
     try {
-      return (Boolean) SET_BACKDROP.get().invoke(node, effect);
+      return (Boolean) Backdrop.SET.get().invoke(node, effect);
     } catch (java.lang.reflect.InvocationTargetException e) {
       if (e.getCause() instanceof RuntimeException runtime) throw runtime;
       throw new IllegalStateException(e.getCause());
