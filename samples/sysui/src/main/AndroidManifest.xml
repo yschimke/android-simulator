@@ -54,6 +54,7 @@
       </intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/list_widget" />
     </receiver>
+    <receiver android:name=".TimerReceiver" android:exported="false" />
     <receiver android:name=".ProgressWidget" android:exported="false" android:label="Progress">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

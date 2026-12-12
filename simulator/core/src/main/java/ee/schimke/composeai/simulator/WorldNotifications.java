@@ -131,6 +131,12 @@ final class WorldNotifications {
           String text = body.has("text") ? body.getString("text") : body.getString("choice");
           return started(stream.action(item, body.getInt("action"), text));
         }
+      case "click":
+        {
+          NotificationStream.ViewRenderer renderer = stream.renderer();
+          if (renderer == null) return DeviceBus.error(item.key + " has no controls drawn");
+          return started(renderer.click(item, body.getString("view"), body.getInt("click")));
+        }
       case "dismiss":
         {
           JSONObject result = stream.dismiss(item, body.optBoolean("clearAll"));

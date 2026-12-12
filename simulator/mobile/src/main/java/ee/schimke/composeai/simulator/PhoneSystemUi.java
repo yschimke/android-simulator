@@ -203,7 +203,18 @@ final class PhoneSystemUi {
     windows.addView(bar, barParams);
     barScreenWidth = app.getResources().getDisplayMetrics().widthPixels;
     stream.onChange(this::streamChanged);
-    stream.drawViews(this::views);
+    stream.drawViews(
+        new NotificationStream.ViewRenderer() {
+          @Override
+          public JSONObject views(NotificationStream.Item item) {
+            return PhoneSystemUi.this.views(item);
+          }
+
+          @Override
+          public JSONObject click(NotificationStream.Item item, String view, int index) {
+            return PhoneSystemUi.this.click(item, view, index);
+          }
+        });
     // Another app's notification: the shade closes once its owner says the tap opened an activity.
     stream.onActed(answer -> run(() -> collapseFor(answer)));
     navigationBar.start();
@@ -1365,9 +1376,13 @@ final class PhoneSystemUi {
   private View inflate(
       NotificationStream.Item item, boolean open, boolean headsUp, ViewGroup parent) {
     if (item.foreign != null) {
-      JSONObject frame = item.foreign.view(headsUp ? "headsUp" : open ? "expanded" : "collapsed");
-      if (frame == null && open) frame = item.foreign.view("collapsed");
-      if (frame != null) return replayed(item, frame, open);
+      String which = headsUp ? "headsUp" : open ? "expanded" : "collapsed";
+      JSONObject frame = item.foreign.view(which);
+      if (frame == null && open) {
+        which = "collapsed";
+        frame = item.foreign.view(which);
+      }
+      if (frame != null) return replayed(item, which, frame, open);
     }
     try {
       Notification.Builder builder =
@@ -1443,6 +1458,65 @@ final class PhoneSystemUi {
     return views.object();
   }
 
+  /**
+   * The controls of [card]'s custom view that send a {@code PendingIntent} of their own (a
+   * {@code setOnClickPendingIntent} that is not one of the notification's actions or its content
+   * intent), in the order the views nest: what {@code notification_click} hits number. A disabled
+   * control keeps its number, so the others' do not shift, but is exported disabled and cannot be
+   * clicked.
+   */
+  private List<View> clickTargets(View card, NotificationStream.Item item) {
+    List<View> targets = new ArrayList<>();
+    int tag = Resources.getSystem().getIdentifier("pending_intent_tag", "id", "android");
+    if (tag != 0) clickTargets(card, card, item, tag, targets);
+    return targets;
+  }
+
+  private void clickTargets(
+      View view, View card, NotificationStream.Item item, int tag, List<View> targets) {
+    if (view.getVisibility() != View.VISIBLE) return;
+    Object pending = view.getTag(tag);
+    if (view != card && pending instanceof PendingIntent && view.hasOnClickListeners()) {
+      boolean own = pending.equals(item.notification.contentIntent);
+      for (Notification.Action action : NotificationStream.actions(item.notification)) {
+        own |= pending.equals(action.actionIntent);
+      }
+      if (!own) targets.add(view);
+    }
+    if (view instanceof ViewGroup) {
+      ViewGroup group = (ViewGroup) view;
+      for (int i = 0; i < group.getChildCount(); i++) {
+        clickTargets(group.getChildAt(i), card, item, tag, targets);
+      }
+    }
+  }
+
+  /**
+   * Clicks control [index] of [item]'s card [view] for another app's shade, which replayed the card
+   * and was tapped there: the same card drawn again, and its control's intent sent.
+   */
+  private JSONObject click(NotificationStream.Item item, String view, int index) {
+    boolean headsUp = view.equals("headsUp");
+    View card = card(item, view.equals("expanded"), headsUp);
+    int width = app.getResources().getDisplayMetrics().widthPixels - dp(headsUp ? 16 : 24);
+    card.measure(
+        MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+    card.layout(0, 0, card.getMeasuredWidth(), card.getMeasuredHeight());
+    List<View> targets = clickTargets(card, item);
+    if (index < 0 || index >= targets.size()) {
+      throw new IllegalArgumentException(
+          item.key + "'s " + view + " card has " + targets.size() + " controls, no " + index);
+    }
+    int tag = Resources.getSystem().getIdentifier("pending_intent_tag", "id", "android");
+    View target = targets.get(index);
+    if (!target.isEnabled()) {
+      throw new IllegalStateException(item.key + "'s " + view + " control " + index + " is disabled");
+    }
+    PendingIntent pending = (PendingIntent) target.getTag(tag);
+    return new Protocol.Json().put("key", item.key).put("sent", stream.send(pending, null)).object();
+  }
+
   /** [card] laid out at [width] and drawn as a frame, with its buttons' bounds. */
   private JSONObject drawn(View card, NotificationStream.Item item, int width) {
     card.measure(
@@ -1451,7 +1525,7 @@ final class PhoneSystemUi {
     card.layout(0, 0, card.getMeasuredWidth(), card.getMeasuredHeight());
     JSONObject frame = DisplayLists.record(card);
     JSONArray hits = new JSONArray();
-    hits(card, card, item, hits);
+    hits(card, card, item, clickTargets(card, item), hits);
     try {
       frame.put("hits", hits);
     } catch (org.json.JSONException e) {
@@ -1464,7 +1538,8 @@ final class PhoneSystemUi {
    * The action buttons ({@code key/index}), the expand button and the text under [view], in
    * [card]'s space: what another app's shade, replaying the card, puts targets and text over.
    */
-  private void hits(View view, View card, NotificationStream.Item item, JSONArray hits) {
+  private void hits(
+      View view, View card, NotificationStream.Item item, List<View> clicks, JSONArray hits) {
     if (view.getVisibility() != View.VISIBLE) return;
     CharSequence description = view.getContentDescription();
     int expand = Resources.getSystem().getIdentifier("expand_button", "id", "android");
@@ -1479,6 +1554,12 @@ final class PhoneSystemUi {
       }
     } else if (expand != 0 && view.getId() == expand) {
       hit = new Protocol.Json().put("id", "notification_expand");
+    } else if (clicks.contains(view)) {
+      hit = new Protocol.Json().put("id", "notification_click").put("click", clicks.indexOf(view));
+      if (!view.isEnabled()) hit.put("enabled", false);
+      if (view instanceof TextView && ((TextView) view).getText() != null) {
+        hit.put("text", ((TextView) view).getText().toString());
+      }
     } else if (view instanceof TextView && !(view instanceof android.widget.Button)) {
       CharSequence text = ((TextView) view).getText();
       if (text != null && text.length() > 0 && view.getWidth() > 0 && view.getHeight() > 0) {
@@ -1499,7 +1580,9 @@ final class PhoneSystemUi {
     }
     if (view instanceof ViewGroup) {
       ViewGroup group = (ViewGroup) view;
-      for (int i = 0; i < group.getChildCount(); i++) hits(group.getChildAt(i), card, item, hits);
+      for (int i = 0; i < group.getChildCount(); i++) {
+        hits(group.getChildAt(i), card, item, clicks, hits);
+      }
     }
   }
 
@@ -1507,7 +1590,8 @@ final class PhoneSystemUi {
    * Another app's notification as its owner drew it: the frame replayed, scaled to the width it has
    * here, with a target over each of its buttons that presses it, as the owner's own would.
    */
-  private View replayed(NotificationStream.Item item, JSONObject frame, boolean open) {
+  private View replayed(
+      NotificationStream.Item item, String which, JSONObject frame, boolean open) {
     FrameLayout holder = new Replayed(context, frame);
     JSONArray hits = frame.optJSONArray("hits");
     if (hits == null) return holder;
@@ -1525,6 +1609,7 @@ final class PhoneSystemUi {
         holder.addView(text);
         continue;
       }
+      if ("notification_click".equals(hit.optString("id"))) label = hit.optString("text", null);
       if ("notification_action".equals(hit.optString("id"))) {
         List<Notification.Action> actions = NotificationStream.actions(item.notification);
         int index = hit.optInt("action");
@@ -1539,6 +1624,15 @@ final class PhoneSystemUi {
         simId(target, "notification_action");
         target.setContentDescription(item.key + "/" + index);
         target.setOnClickListener(v -> press(item, index));
+      } else if ("notification_click".equals(hit.optString("id"))) {
+        int index = hit.optInt("click");
+        simId(target, "notification_click");
+        target.setContentDescription(item.key + "#" + index);
+        target.setEnabled(hit.optBoolean("enabled", true));
+        target.setOnClickListener(
+            v -> {
+              if (v.isEnabled()) run(() -> collapseFor(stream.click(item, which, index)));
+            });
       } else if ("notification_expand".equals(hit.optString("id"))) {
         simId(target, "notification_expand");
         target.setContentDescription(item.key);

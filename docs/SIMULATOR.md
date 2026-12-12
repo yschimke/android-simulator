@@ -5533,7 +5533,7 @@ app on the device over binder-wire/1, as `system_server` does, starting with `th
 every app's `PowerManager` reads one thermal status. It also keeps the device's notifications: the
 shade, heads-up card and status bar icons of the app on screen show every app's, each drawn by the
 app that posted it (its own cards, replayed), keyed `<package>/<key>` in `hierarchy`
-(`notification_card`, `notification_action`). A tap, action, reply, swipe or Clear all on another
+(`notification_card`, `notification_action`, `notification_click` for a custom view's own controls, and its text). A tap, action, reply, swipe or Clear all on another
 app's notification is done by that app, which answers with a `notificationAct` event. The
 `notifications` command lists every app's, and `notification` names another app's by `package` and
 `key`. See
