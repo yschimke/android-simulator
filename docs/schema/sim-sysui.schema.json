@@ -140,6 +140,7 @@
       "properties": {
         "title": { "type": ["string", "null"] },
         "remoteInputs": { "type": "array", "items": { "$ref": "#/$defs/remoteInput" } },
+        "icon": { "description": "A media player's button: the action's icon. Only a `media` post's actions carry one.", "$ref": "#/$defs/image" },
         "intent": { "$ref": "#/$defs/pendingIntent" }
       }
     },
@@ -190,7 +191,7 @@
             },
             "picture": { "description": "Whether it has a BigPictureStyle picture.", "type": "boolean", "default": false },
             "smallIcon": { "$ref": "#/$defs/image" },
-            "largeIcon": { "$ref": "#/$defs/image" },
+            "largeIcon": { "description": "The large icon, drawn 128dp square: a player's art, a sender's avatar.", "$ref": "#/$defs/image" },
             "actions": { "type": "array", "items": { "$ref": "#/$defs/action" } },
             "wearableActions": { "description": "Whether its WearableExtender has actions of its own.", "type": "boolean", "default": false },
             "contentIntent": { "$ref": "#/$defs/pendingIntent" },
@@ -202,7 +203,7 @@
             "hiddenBecause": { "description": "Why a device would not show it, when `shown` is false.", "type": "string" },
             "ongoingActivity": { "description": "OngoingActivities.describe: a Wear OngoingActivity's status, icon and touch intent.", "type": "object" },
             "media": {
-              "description": "A MediaStyle notification: which actions the compact player shows.",
+              "description": "A MediaStyle notification: which actions the compact player shows. A shade draws a player from the post (title, text, `largeIcon`, the actions' icons), as there are no `views`.",
               "type": "object",
               "properties": { "compactActions": { "type": "array", "items": { "type": "integer", "minimum": 0 } } }
             },

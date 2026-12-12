@@ -227,8 +227,10 @@ final class WorldNotifications {
     for (int i = 0; i < actions.length() && i < declared.size(); i++) {
       actions.getJSONObject(i).put("intent", reference(declared.get(i).actionIntent));
     }
-    JSONObject small = icon(n.getSmallIcon());
+    JSONObject small = icon(n.getSmallIcon(), 24);
     if (small != null) body.put("smallIcon", small);
+    JSONObject large = icon(n.getLargeIcon(), 128);
+    if (large != null) body.put("largeIcon", large);
     NotificationStream.ViewRenderer renderer = stream.renderer();
     if (renderer != null) {
       try {
@@ -243,6 +245,11 @@ final class WorldNotifications {
       int[] shown = n.extras.getIntArray(Notification.EXTRA_COMPACT_ACTIONS);
       if (shown != null) for (int index : shown) compact.put(index);
       body.put("media", new Protocol.Json().put("compactActions", compact).object());
+      // A player's buttons are its actions' icons.
+      for (int i = 0; i < actions.length() && i < declared.size(); i++) {
+        JSONObject icon = icon(declared.get(i).getIcon(), 24);
+        if (icon != null) actions.getJSONObject(i).put("icon", icon);
+      }
     }
     return body;
   }
@@ -257,8 +264,8 @@ final class WorldNotifications {
         .object();
   }
 
-  /** [icon] as an image of the post: drawn at the status bar's icon size. */
-  private JSONObject icon(android.graphics.drawable.Icon icon) {
+  /** [icon] as an image of the post, drawn [dp] square. */
+  private JSONObject icon(android.graphics.drawable.Icon icon, int dp) {
     if (icon == null) return null;
     android.graphics.drawable.Drawable drawable;
     try {
@@ -267,7 +274,7 @@ final class WorldNotifications {
       return null;
     }
     if (drawable == null) return null;
-    int size = Math.round(24 * app.getResources().getDisplayMetrics().density);
+    int size = Math.round(dp * app.getResources().getDisplayMetrics().density);
     android.graphics.Bitmap bitmap =
         android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888);
     android.graphics.Canvas canvas = new android.graphics.Canvas(bitmap);

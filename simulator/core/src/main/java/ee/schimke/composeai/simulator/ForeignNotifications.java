@@ -43,6 +43,16 @@ final class ForeignNotifications {
             .setSmallIcon(icon(post.optJSONObject("smallIcon")));
     String bigText = string(post, "bigText");
     if (bigText != null) builder.setStyle(new Notification.BigTextStyle().bigText(bigText));
+    JSONObject large = post.optJSONObject("largeIcon");
+    if (large != null) builder.setLargeIcon(icon(large));
+    JSONObject media = post.optJSONObject("media");
+    if (media != null) {
+      // A player: the shade draws it as one, from the title, art and the actions' icons.
+      JSONArray compact = media.optJSONArray("compactActions");
+      int[] shown = new int[compact == null ? 0 : compact.length()];
+      for (int i = 0; i < shown.length; i++) shown[i] = compact.optInt(i);
+      builder.setStyle(new Notification.MediaStyle().setShowActionsInCompactView(shown));
+    }
     String key = post.optString("package") + "/" + post.optString("key");
     if (!post.isNull("contentIntent") && post.has("contentIntent")) {
       builder.setContentIntent(placeholder(app, key, -1));
@@ -54,7 +64,9 @@ final class ForeignNotifications {
         if (action == null) continue;
         Notification.Action.Builder a =
             new Notification.Action.Builder(
-                (Icon) null, string(action, "title"), placeholder(app, key, i));
+                action.has("icon") ? icon(action.optJSONObject("icon")) : null,
+                string(action, "title"),
+                placeholder(app, key, i));
         JSONArray inputs = action.optJSONArray("remoteInputs");
         if (inputs != null) {
           for (int j = 0; j < inputs.length(); j++) {

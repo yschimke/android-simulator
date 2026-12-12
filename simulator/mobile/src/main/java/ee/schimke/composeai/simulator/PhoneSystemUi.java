@@ -1256,7 +1256,8 @@ final class PhoneSystemUi {
     LinearLayout column = new LinearLayout(context);
     column.setOrientation(LinearLayout.VERTICAL);
     column.setPadding(dp(16), dp(16), dp(16), dp(12));
-    TextView app = text(appLabel(), 12, 0xCCFFFFFF);
+    String label = item.foreign == null ? appLabel() : label(item.foreign.pkg);
+    TextView app = text(label, 12, 0xCCFFFFFF);
     column.addView(app);
     String title = NotificationStream.text(n.extras, Notification.EXTRA_TITLE);
     String artist = NotificationStream.text(n.extras, Notification.EXTRA_TEXT);
@@ -1307,6 +1308,16 @@ final class PhoneSystemUi {
 
   private String appLabel() {
     return app.getApplicationInfo().loadLabel(app.getPackageManager()).toString();
+  }
+
+  /** Another app's label, as this app's package manager knows it, or its package name. */
+  private String label(String pkg) {
+    try {
+      android.content.pm.PackageManager pm = app.getPackageManager();
+      return pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString();
+    } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+      return pkg;
+    }
   }
 
   /** A group summary whose children are listed is not, as the shade shows a group. */
@@ -1782,10 +1793,9 @@ final class PhoneSystemUi {
   /** An activity started from the shade or a heads-up card closes them, as on a device. */
   private JSONObject collapseFor(JSONObject result) {
     JSONObject sent = result.optJSONObject("sent");
-    // Another app's notification: its owner says what the tap started.
+    // Another app's notification: its owner says what the tap or action started.
     if ("activity".equals((sent == null ? result : sent).optString("kind"))
-        || ("tap".equals(result.optString("act"))
-            && "activity".equals(result.optString("started")))) {
+        || "activity".equals(result.optString("started"))) {
       closeShade();
       hideHeadsUp();
     }
