@@ -107,6 +107,31 @@ public class FakeServicesTest {
   }
 
   @Test
+  public void anAuthenticatedUpstreamGetsItsCredentialsUnlessTheClientSentSome() throws Exception {
+    FakeServices.Upstream upstream = new FakeServices.Upstream("proxy", 8080, "Basic abc=");
+    FakeServices.Head connect =
+        FakeServices.Head.read(
+            new ByteArrayInputStream(
+                "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n"
+                    .getBytes(StandardCharsets.ISO_8859_1)));
+    assertEquals(
+        "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n"
+            + "Proxy-Authorization: Basic abc=\r\n\r\n",
+        new String(connect.toProxy(upstream), StandardCharsets.ISO_8859_1));
+    FakeServices.Head own =
+        FakeServices.Head.read(
+            new ByteArrayInputStream(
+                "CONNECT example.com:443 HTTP/1.1\r\nProxy-Authorization: Basic x\r\n\r\n"
+                    .getBytes(StandardCharsets.ISO_8859_1)));
+    assertEquals(
+        "CONNECT example.com:443 HTTP/1.1\r\nProxy-Authorization: Basic x\r\n\r\n",
+        new String(own.toProxy(upstream), StandardCharsets.ISO_8859_1));
+    assertEquals(
+        new String(connect.raw, StandardCharsets.ISO_8859_1),
+        new String(connect.toProxy(new FakeServices.Upstream("proxy", 8080)), StandardCharsets.ISO_8859_1));
+  }
+
+  @Test
   public void theUpstreamIsAnHttpProxyUrlOrHostAndPort() {
     assertEquals(
         new FakeServices.Upstream("127.0.0.1", 39115),
@@ -114,6 +139,11 @@ public class FakeServicesTest {
     assertEquals(
         new FakeServices.Upstream("proxy", 8080), FakeServices.Upstream.parse(" proxy:8080/ "));
     assertEquals(new FakeServices.Upstream("proxy", 80), FakeServices.Upstream.parse("http://proxy"));
+    FakeServices.Upstream authenticated =
+        FakeServices.Upstream.parse("http://us%40er:p%3Ass@proxy:8080");
+    assertEquals("proxy", authenticated.host());
+    // Base64 of "us@er:p:ss", the user info decoded.
+    assertEquals("Basic dXNAZXI6cDpzcw==", authenticated.authorization());
     assertNull(FakeServices.Upstream.parse("socks5://proxy:1080"));
     assertNull(FakeServices.Upstream.parse(""));
     assertNull(FakeServices.Upstream.parse(null));

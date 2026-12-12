@@ -224,7 +224,11 @@ final class FakeServices {
   }
 
   /** Where requests not answered here go: an HTTP proxy, or (null) straight out. */
-  record Upstream(String host, int port) {
+  record Upstream(String host, int port, String authorization) {
+
+    Upstream(String host, int port) {
+      this(host, port, null);
+    }
 
     /** The JVM's own HTTPS proxy setting, else the environment's {@code https_proxy}. */
     static Upstream current() {
@@ -247,7 +251,18 @@ final class FakeServices {
       try {
         URI uri = new URI(v);
         if (!"http".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) return null;
-        return new Upstream(uri.getHost(), uri.getPort() > 0 ? uri.getPort() : 80);
+        // An authenticated proxy's user and password: the client named this proxy, not that
+        // one, so they are sent on its behalf (Basic, as libcurl sends a URL's credentials).
+        String user = uri.getRawUserInfo();
+        String authorization =
+            user == null || user.isEmpty()
+                ? null
+                : "Basic "
+                    + java.util.Base64.getEncoder()
+                        .encodeToString(
+                            java.net.URLDecoder.decode(user, StandardCharsets.UTF_8)
+                                .getBytes(StandardCharsets.UTF_8));
+        return new Upstream(uri.getHost(), uri.getPort() > 0 ? uri.getPort() : 80, authorization);
       } catch (Exception e) {
         return null;
       }
@@ -403,7 +418,7 @@ final class FakeServices {
       out.flush();
     } else {
       far.connect(new InetSocketAddress(upstream.host, upstream.port), 30_000);
-      far.getOutputStream().write(head.raw);
+      far.getOutputStream().write(head.toProxy(upstream));
       far.getOutputStream().flush();
     }
     pipe(client, in, far);
@@ -420,7 +435,7 @@ final class FakeServices {
       far.getOutputStream().write(head.originForm());
     } else {
       far.connect(new InetSocketAddress(upstream.host, upstream.port), 30_000);
-      far.getOutputStream().write(head.raw);
+      far.getOutputStream().write(head.toProxy(upstream));
     }
     far.getOutputStream().flush();
     // Later requests on this connection go to the same place: a client keeps one per host.
@@ -557,6 +572,18 @@ final class FakeServices {
       }
       String length = header("content-length");
       if (length != null) skip(in, Long.parseLong(length.trim()));
+    }
+
+    /**
+     * The head for [upstream]: as it came, with the proxy's own credentials added when it has some
+     * and the client sent none (the client was told of this proxy, not that one).
+     */
+    byte[] toProxy(Upstream upstream) {
+      if (upstream.authorization() == null || header("proxy-authorization") != null) return raw;
+      String text = new String(raw, StandardCharsets.ISO_8859_1);
+      String head = text.substring(0, text.length() - 2);
+      return (head + "Proxy-Authorization: " + upstream.authorization() + "\r\n\r\n")
+          .getBytes(StandardCharsets.ISO_8859_1);
     }
 
     /** The head with its request line in origin form, for the host itself. */
