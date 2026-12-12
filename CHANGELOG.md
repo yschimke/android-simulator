@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.1.0](https://github.com/yschimke/android-simulator/compare/v1.0.0...v1.1.0) (2026-12-12)
+
+
+### Features
+
+* **service:** attach the sim guest's base image to each release ([#584](https://github.com/yschimke/android-simulator/issues/584)) ([6d71072](https://github.com/yschimke/android-simulator/commit/6d710720b106743b0874b9bfe38a736fa81d4b4e))
+
+
+### Bug Fixes
+
+* release-please bumps the minor version for every release ([#581](https://github.com/yschimke/android-simulator/issues/581)) ([23b1cd4](https://github.com/yschimke/android-simulator/commit/23b1cd44c7cd452f76c2e446325e816b82a8fa25))
+* **simulator:** record elevation shadows and surfaces beneath a window in display lists ([#583](https://github.com/yschimke/android-simulator/issues/583)) ([9fca05b](https://github.com/yschimke/android-simulator/commit/9fca05bda4db98da0008669a011254c0ee064f28))
+
 ## [1.0.0](https://github.com/yschimke/android-simulator/compare/v0.49.0...v1.0.0) (2026-12-12)
 
 
