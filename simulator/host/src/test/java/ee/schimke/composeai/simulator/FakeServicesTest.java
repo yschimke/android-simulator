@@ -64,6 +64,29 @@ public class FakeServicesTest {
   }
 
   @Test
+  public void aPlainHttpAnswerEndsItsConnection() throws Exception {
+    FakeServices.Answer answer = FakeServices.answers("unity").get("cdp.cloud.unity3d.com");
+    FakeServices.Head first =
+        FakeServices.Head.read(
+            new ByteArrayInputStream(
+                "POST http://cdp.cloud.unity3d.com/v1/events HTTP/1.1\r\nContent-Length: 0\r\n\r\n"
+                    .getBytes(StandardCharsets.ISO_8859_1)));
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    // The next request on the connection names another host: it must not get this answer.
+    FakeServices.serve(
+        new ByteArrayInputStream(
+            "GET http://example.com/account HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1)),
+        out,
+        "http",
+        answer,
+        first);
+    assertEquals(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n"
+            + "Connection: close\r\n\r\n{}",
+        out.toString(StandardCharsets.ISO_8859_1));
+  }
+
+  @Test
   public void aHeadIsItsRequestLineAndHeadersAlone() throws Exception {
     InputStream in =
         new ByteArrayInputStream(

@@ -374,7 +374,10 @@ final class FakeServices {
                 + answer.service()
                 + ")");
       }
-      boolean close = "close".equalsIgnoreCase(head.header("connection"));
+      // Plain HTTP: the client's next request on this proxy connection may name another host, so
+      // the connection ends with this answer and that request comes afresh. A CONNECT tunnel is
+      // to this host alone, and stays open.
+      boolean close = !scheme.equals("https") || "close".equalsIgnoreCase(head.header("connection"));
       byte[] body = answer.body().getBytes(StandardCharsets.UTF_8);
       boolean noBody = head.method.equals("HEAD") || answer.status() == 204;
       StringBuilder response =
