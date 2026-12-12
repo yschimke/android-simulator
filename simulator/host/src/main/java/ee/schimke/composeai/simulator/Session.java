@@ -1116,8 +1116,9 @@ public final class Session {
       case "find":
         {
           JSONArray array = new JSONArray();
-          for (Hierarchy.Node node : Hierarchy.find(snapshot(displays.target(c)), selector(c))) {
-            array.put(node.toJson(false));
+          List<Hierarchy.Node> windows = snapshot(displays.target(c));
+          for (Hierarchy.Node node : Hierarchy.find(windows, selector(c))) {
+            array.put(withCover(node.toJson(false), windows, node));
           }
           return new Protocol.Json().put("nodes", array).object();
         }
@@ -1936,7 +1937,8 @@ public final class Session {
       x = (float) c.getDouble("x");
       y = (float) c.getDouble("y");
     } else {
-      List<Hierarchy.Node> matches = Hierarchy.find(snapshot(displayId), selector(c));
+      List<Hierarchy.Node> windows = snapshot(displayId);
+      List<Hierarchy.Node> matches = Hierarchy.find(windows, selector(c));
       int index = c.optInt("index", 0);
       if (matches.size() <= index) {
         throw new IllegalArgumentException(
@@ -1945,7 +1947,7 @@ public final class Session {
       Hierarchy.Node node = matches.get(index);
       x = node.bounds.exactCenterX();
       y = node.bounds.exactCenterY();
-      target = node.toJson(false);
+      target = withCover(node.toJson(false), windows, node);
     }
     if (displayId == android.view.Display.DEFAULT_DISPLAY) overlay.touch(x, y, holdMs > 0);
     long down = SystemClock.uptimeMillis();
@@ -1965,6 +1967,17 @@ public final class Session {
         .put("display", displayId)
         .put("node", target)
         .object();
+  }
+
+  /**
+   * [json] with {@code coveredBy}, the node a touch at its centre would reach first ({@link
+   * Hierarchy#coveredBy}), when something covers it: a tap there misses it.
+   */
+  private static JSONObject withCover(
+      JSONObject json, List<Hierarchy.Node> windows, Hierarchy.Node node) throws JSONException {
+    Hierarchy.Node cover = Hierarchy.coveredBy(windows, node);
+    if (cover != null) json.put("coveredBy", cover.toJson(false));
+    return json;
   }
 
   /** The down time of the pointer {@code touch} holds down, or -1. */

@@ -105,9 +105,33 @@ class ScenarioPhoneSteps(
     }
     val (selector, nodes) = found
     val chosen = Math.floorMod(index ?: 0, nodes.size)
+    awaitUncovered(selector, chosen, target)
     val reply = send("tap", selector + ("index" to JsonPrimitive(chosen)), target)
     settle(obj?.get("settle"), target)
     return reply
+  }
+
+  /**
+   * Waits, letting the app run, while the node [selector] finds at [index] is covered (`find`'s
+   * `coveredBy`: a tap at its centre would reach something drawn over it, such as a WebView's
+   * loading overlay that is still up although the page's nodes are already in the tree), so a tap
+   * right after a `waitFor` lands where a person's would once the screen is ready. Gives up after
+   * [timeoutMs] and lets the tap go ahead.
+   */
+  fun awaitUncovered(
+    selector: Map<String, JsonElement>,
+    index: Int,
+    target: Target,
+    timeoutMs: Long = COVERED_TIMEOUT_MS,
+  ) {
+    val deadline = clock() + timeoutMs
+    while (true) {
+      val nodes = send("find", selector, target)["nodes"] as? JsonArray ?: return
+      if (nodes.isEmpty()) return
+      val node = nodes[Math.floorMod(index, nodes.size)] as? JsonObject ?: return
+      if ("coveredBy" !in node || clock() > deadline) return
+      send("wait", mapOf("ms" to JsonPrimitive(POLL_MS)), target)
+    }
   }
 
   /** Moves simulated screen-reader focus forward (or backward with [reverse]). */
@@ -505,6 +529,7 @@ class ScenarioPhoneSteps(
     const val SETTLE_MS = 3000L
     const val WAIT_TIMEOUT_MS = 20_000L
     const val POLL_MS = 500L
+    const val COVERED_TIMEOUT_MS = 10_000L
     const val DEFAULT_MAX_SWIPES = 8
 
     private val STRUCTURAL_FLAGS =

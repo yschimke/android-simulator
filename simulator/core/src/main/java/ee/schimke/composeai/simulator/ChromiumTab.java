@@ -486,8 +486,15 @@ final class ChromiumTab implements AutoCloseable {
           + "    const tag = el.tagName.toLowerCase();\n"
           + "    if (tag === 'script' || tag === 'style' || tag === 'template') return;\n"
           + "    const r = el.getBoundingClientRect();\n"
-          + "    const isField = tag === 'input' || tag === 'textarea' || tag === 'select' ||"
-          + " el.isContentEditable || el.getAttribute('role') === 'textbox';\n"
+          + "    const inputType = tag === 'input' ? (el.getAttribute('type') ||"
+          + " 'text').toLowerCase() : '';\n"
+          // A button, check box or the like is pressed, not typed in: an <input type=submit> is
+          // a Button node, as a device's WebView reports it, not an EditText named by its `name`.
+          + "    const pressed = ['submit', 'button', 'reset', 'image', 'checkbox', 'radio',"
+          + " 'range', 'color', 'file'].includes(inputType);\n"
+          + "    if (inputType === 'hidden') return;\n"
+          + "    const isField = (tag === 'input' && !pressed) || tag === 'textarea' || tag ==="
+          + " 'select' || el.isContentEditable || el.getAttribute('role') === 'textbox';\n"
           + "    const clickable = !isField && el.matches(interactive) &&"
           + " el.getAttribute('tabindex') !== '-1';\n"
           + "    const own = textOf(el);\n"

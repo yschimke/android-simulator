@@ -309,6 +309,15 @@ public final class AppSettings {
           ShadowNotificationManager shadow =
               Shadow.extract(app.getSystemService(NotificationManager.class));
           shadow.setNotificationsEnabled(on);
+          // From Android 13 the app's notifications switch is its POST_NOTIFICATIONS grant.
+          if (Build.VERSION.SDK_INT >= 33 && Permissions.targetSdk(app) >= 33) {
+            org.robolectric.shadows.ShadowApplication shadowApp = Shadow.extract(app);
+            if (on) {
+              shadowApp.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+            } else {
+              shadowApp.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+            }
+          }
           break;
         }
       default:

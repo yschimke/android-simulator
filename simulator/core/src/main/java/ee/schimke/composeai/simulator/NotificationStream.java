@@ -322,6 +322,19 @@ final class NotificationStream {
   /** As {@link #lastVisibility}, with the {@code POST_NOTIFICATIONS} grant: what the world heard. */
   private String lastWorldVisibility;
 
+  /**
+   * The app's notifications setting, without its {@code POST_NOTIFICATIONS} grant (which {@code
+   * areNotificationsEnabled} includes from Android 13): {@link #whyHidden} judges the grant itself,
+   * with its exemptions.
+   */
+  private boolean notificationsSettingEnabled() {
+    Object shadow = org.robolectric.shadow.api.Shadow.extract(manager());
+    return shadow
+            instanceof ee.schimke.composeai.simulator.shadows.SimulatorShadowNotificationManager s
+        ? s.settingEnabled()
+        : manager().areNotificationsEnabled();
+  }
+
   /** Whether the app holds {@code POST_NOTIFICATIONS}, on an API level that has it. */
   private boolean postNotificationsGranted() {
     return Build.VERSION.SDK_INT < 33
@@ -423,7 +436,7 @@ final class NotificationStream {
         && !isCallNotification(item.notification)) {
       return "POST_NOTIFICATIONS denied";
     }
-    if (!manager().areNotificationsEnabled()) return "notifications disabled for the app";
+    if (!notificationsSettingEnabled()) return "notifications disabled for the app";
     NotificationChannel channel = channel(item.notification);
     if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
       return "channel " + channel.getId() + " is blocked";

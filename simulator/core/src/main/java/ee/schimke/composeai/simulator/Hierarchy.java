@@ -58,6 +58,9 @@ final class Hierarchy {
 
     boolean bold;
 
+    /** Whether an accessibility provider reported it (a WebView's page, Compose): not a View. */
+    boolean virtual;
+
     /**
      * Where a TextView's text is drawn on screen, inside its bounds (gravity and padding place it):
      * null where not known. Not in the JSON; the findings' overlap rule reads it.
@@ -255,6 +258,7 @@ final class Hierarchy {
       if (info == null) continue;
       count++;
       Node child = describe(info, null);
+      child.virtual = true;
       List<String> extraFlags = composeOverflows.get(virtualId);
       if (extraFlags != null) {
         for (String f : extraFlags) addFlag(child, f);
@@ -658,6 +662,47 @@ final class Hierarchy {
       if (found != null) return found;
     }
     return node;
+  }
+
+  /**
+   * What a touch at [target]'s centre would reach before it, if anything: the top-most clickable
+   * node there, as a touch goes to the top-most clickable view under it, when that is not [target],
+   * inside it or around it. A loading overlay (Hotwire's progress view over its WebView) covers the
+   * page's nodes until it is hidden, though they are already in the tree. Two nodes of one
+   * provider (a page's elements, Compose's) are its own business: null. [windows] is top-most last.
+   */
+  static Node coveredBy(List<Node> windows, Node target) {
+    if (target.bounds.isEmpty()) return null;
+    int x = target.bounds.centerX();
+    int y = target.bounds.centerY();
+    Node hit = null;
+    for (int i = windows.size() - 1; i >= 0 && hit == null; i--) {
+      hit = topClickableAt(windows.get(i), x, y);
+    }
+    if (hit == null || hit == target || encloses(hit, target) || encloses(target, hit)) return null;
+    if (hit.virtual && target.virtual) return null;
+    return hit;
+  }
+
+  /** The top-most clickable node under ([x], [y]) in [node], a later sibling first; else null. */
+  private static Node topClickableAt(Node node, int x, int y) {
+    Rect b = node.bounds;
+    if (x < b.left || x >= b.right || y < b.top || y >= b.bottom) return null;
+    List<Node> onTopFirst = new ArrayList<>(node.children);
+    java.util.Collections.reverse(onTopFirst);
+    onTopFirst.sort((a, c) -> Integer.compare(c.drawRank, a.drawRank));
+    for (Node child : onTopFirst) {
+      Node found = topClickableAt(child, x, y);
+      if (found != null) return found;
+    }
+    return node.has("clickable") ? node : null;
+  }
+
+  /** Whether [inner] is [outer] or one of its descendants. */
+  private static boolean encloses(Node outer, Node inner) {
+    if (outer == inner) return true;
+    for (Node child : outer.children) if (encloses(child, inner)) return true;
+    return false;
   }
 
   private static Method childrenDrawingOrderEnabled;

@@ -157,7 +157,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   private volatile double contentHeight;
   private volatile double scrollX;
   private volatile double scrollY;
-  private boolean painting;
+  private volatile boolean painting;
   private boolean paused;
   private boolean destroyed;
   private boolean reloading;
@@ -373,7 +373,9 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
       case "onAttachedToWindow" -> {
         detached = false;
         updatePainting();
+        updateColorScheme();
       }
+      case "onConfigurationChanged" -> updateColorScheme();
       case "onDetachedFromWindow" -> {
         // Still attached while it hears it.
         detached = true;
@@ -506,6 +508,8 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   // The page
 
   private void init(Map<String, Object> javaScriptInterfaces) {
+    boolean dark = darkTheme();
+    colorSchemeDark = dark;
     view.setWillNotDraw(false);
     view.setFocusable(true);
     view.setFocusableInTouchMode(true);
@@ -532,6 +536,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                   opened.wideViewPort(settings.getUseWideViewPort());
                   opened.acceptCookies(SimulatorCookieManager.get().acceptCookie());
                   if (settings.getBlockNetworkLoads()) opened.networkBlocked(true);
+                  opened.colorScheme(dark);
                   page.set(opened);
                   tab = opened;
                 } catch (RuntimeException e) {
@@ -551,6 +556,36 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
         addInterface(entry.getValue(), entry.getKey());
       }
     }
+  }
+
+  /** The {@code prefers-color-scheme} last given the page: dark or not. */
+  private boolean colorSchemeDark;
+
+  /** The page's {@code prefers-color-scheme} follows the view's theme again, if it changed. */
+  private void updateColorScheme() {
+    boolean dark = darkTheme();
+    if (dark == colorSchemeDark) return;
+    colorSchemeDark = dark;
+    run(t -> t.colorScheme(dark));
+  }
+
+  /**
+   * Whether the page should see {@code prefers-color-scheme: dark}: as a device's WebView does for
+   * an app targeting Android 13 or later, by the theme's {@code isLightTheme} (a DayNight theme
+   * sets it per mode), or by the configuration's night mode where the theme does not say. Earlier
+   * apps get a light page, as without force dark.
+   */
+  private boolean darkTheme() {
+    android.content.Context context = view.getContext();
+    if (context.getApplicationInfo().targetSdkVersion < 33) return false;
+    android.util.TypedValue value = new android.util.TypedValue();
+    if (context.getTheme().resolveAttribute(android.R.attr.isLightTheme, value, true)
+        && value.type == android.util.TypedValue.TYPE_INT_BOOLEAN) {
+      return value.data == 0;
+    }
+    return (context.getResources().getConfiguration().uiMode
+            & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+        == android.content.res.Configuration.UI_MODE_NIGHT_YES;
   }
 
   /** Runs [op] on the page, in order, once it is open; nothing without one. */
@@ -765,7 +800,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
         + ", post = globalThis."
         + WebViewTab.BRIDGE_BINDING
         + ";\n"
-        + "  const message = (m, args) => JSON.stringify({o: name, m, a: Array.from(args)});\n"
+        + "  const message = (m, args) => JSON.stringify({o: name, m, a: Array.from(args), t: document.title});\n"
         + "  const object = {};\n"
         + "  for (const m of "
         + new JSONArray(voids)
@@ -1633,6 +1668,11 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   }
 
   /** The {@code webview} command's entry for this page. */
+  /** Whether the view is on screen: attached, shown, in a visible window and laid out. */
+  boolean shown() {
+    return painting;
+  }
+
   JSONObject state() {
     JSONObject json = describe();
     put(json, "progress", progress);
