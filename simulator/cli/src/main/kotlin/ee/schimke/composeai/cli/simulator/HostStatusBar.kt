@@ -43,10 +43,13 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
       supervisor.ask(buildJsonObject { put("cmd", "statusBar") }, TIMEOUT_MS).getOrNull()
         ?: return null
     val bar = status["statusBar"]?.jsonObject
+    // A screen that is off (or dozing with nothing to show) screenshots black, bar and all.
+    val dark =
+      supervisor.ask(buildJsonObject { put("cmd", "screen") }, TIMEOUT_MS).getOrNull().flag("dark")
     val shot = supervisor.ask(command, TIMEOUT_MS).getOrThrow()
     // The bar is covered while the shade or the lock screen is up: they draw their own row.
     val covered = status.flag("shade") || (status["lockScreen"] as? JsonObject).flag("showing")
-    if (bar == null || !bar.flag("visible") || covered) return shot
+    if (bar == null || !bar.flag("visible") || covered || dark) return shot
     val path = (shot["path"] as? JsonPrimitive)?.content
     val encoded =
       if (path != null) File(path).readBytes()
