@@ -932,6 +932,9 @@ final class PhoneSystemUi {
     shadeList.setOrientation(LinearLayout.VERTICAL);
     shadeList.setPadding(dp(12), dp(8), dp(12), dp(16));
     ScrollView scroll = new ScrollView(context);
+    // As SystemUI's notification list: no scrollbar. Awoken on each layout and faded on a timer,
+    // it was caught mid-fade or not depending on the machine's speed.
+    scroll.setVerticalScrollBarEnabled(false);
     scroll.addView(shadeList);
     simId(scroll, "notification_shade");
     shade.scroll = scroll;
