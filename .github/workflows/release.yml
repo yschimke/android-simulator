@@ -214,10 +214,7 @@ jobs:
           java-version: '21'
 
       # virt-customize boots a small appliance with the runner's kernel, which Ubuntu keeps
-      # unreadable to anyone but root, and uses KVM when it can. The appliance resolves names with
-      # the runner's /etc/resolv.conf, which on Ubuntu names systemd-resolved's stub at 127.0.0.53:
-      # unreachable from the appliance, so its apt-get could not resolve snapshot.debian.org
-      # (v1.1.0's first build). Point it at the upstream servers systemd-resolved itself uses.
+      # unreadable to anyone but root, and uses KVM when it can.
       - name: Install libguestfs
         run: |
           set -euo pipefail
@@ -225,12 +222,16 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends libguestfs-tools qemu-utils
           sudo chmod 0644 /boot/vmlinuz-*
           [ -e /dev/kvm ] && sudo chmod 0666 /dev/kvm || echo "::notice::no KVM; the build runs emulated"
-          if [ -s /run/systemd/resolve/resolv.conf ]; then
-            sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
-          fi
-          grep '^nameserver' /etc/resolv.conf
-          ! grep -q '^nameserver 127\.' /etc/resolv.conf ||
-            { echo "::error::/etc/resolv.conf names only a local resolver, which the appliance cannot reach"; exit 1; }
+
+      # The image's build script and pins from the commit this workflow runs at, which for a release
+      # is the tag itself, and for release recovery (publish_tag) is main: a build fixed since the
+      # tag (v1.1.0's) applies to it. What goes in the image is still this release's: its archives,
+      # and host natives as of its tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: build-src
+          sparse-checkout: simulator/service/guest
+          persist-credentials: false
 
       - name: Fetch this release's archives
         run: |
@@ -253,7 +254,7 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/out"
           sudo --preserve-env=JAVA_HOME env "PATH=$JAVA_HOME/bin:$PATH" LIBGUESTFS_BACKEND=direct \
-            simulator/service/guest/build-image.sh "${SIMULATOR_VERSION}" \
+            build-src/simulator/service/guest/build-image.sh "${SIMULATOR_VERSION}" \
             "$RUNNER_TEMP/in/simulator-service-${SIMULATOR_VERSION}.tar.gz" \
             "$RUNNER_TEMP/in/android-simulator-${SIMULATOR_VERSION}.tar.gz" \
             "$RUNNER_TEMP/out/sim-guest-${SIMULATOR_VERSION}.qcow2"
@@ -322,7 +323,26 @@ jobs:
           cache-provider: basic
           cache-read-only: true
 
+      # Release recovery (publish_tag) re-runs this job for a release whose artifacts Central may
+      # already hold, and Central refuses a version twice: skip the publish when both are there.
+      - name: Check whether Central already has this version
+        id: central
+        run: |
+          set -euo pipefail
+          base=https://repo1.maven.org/maven2/ee/schimke/composeai
+          published=true
+          for artifact in simulator-launch simulator-plugin-api; do
+            pom="$base/$artifact/$SIMULATOR_VERSION/$artifact-$SIMULATOR_VERSION.pom"
+            if curl --fail --silent --head --location --retry 3 -o /dev/null "$pom"; then
+              echo "::notice::$artifact $SIMULATOR_VERSION is already on Maven Central"
+            else
+              published=false
+            fi
+          done
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+
       - name: Publish to Maven Central
+        if: steps.central.outputs.published != 'true'
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
