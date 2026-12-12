@@ -115,6 +115,26 @@ public class AppSettingsTest {
   }
 
   @Test
+  public void aSavedNotificationsSwitchSurvivesADeniedPermission() throws Exception {
+    Permissions.apkTargetSdk = 35;
+    String post = android.Manifest.permission.POST_NOTIFICATIONS;
+    NotificationManager notifications = app.getSystemService(NotificationManager.class);
+    org.robolectric.shadows.ShadowApplication shadowApp = org.robolectric.Shadows.shadowOf(app);
+    settings.set(AppSettings.Setting.NOTIFICATIONS, true);
+    shadowApp.denyPermissions(post);
+    assertFalse(notifications.areNotificationsEnabled());
+
+    // A restart keeps the switch, not the switch and the grant together.
+    org.json.JSONObject saved = settings.state();
+    assertTrue(saved.getBoolean(AppSettings.Setting.NOTIFICATIONS.id));
+    AppSettings.applySaved(app, saved);
+
+    // So a later grant turns notifications on.
+    shadowApp.grantPermissions(post);
+    assertTrue(notifications.areNotificationsEnabled());
+  }
+
+  @Test
   public void theNotificationsSwitchKeepsThePermissionModelInStep() throws Exception {
     Permissions.apkTargetSdk = 35;
     Permissions permissions =

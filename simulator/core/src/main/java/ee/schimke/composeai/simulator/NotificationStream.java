@@ -328,11 +328,7 @@ final class NotificationStream {
    * with its exemptions.
    */
   private boolean notificationsSettingEnabled() {
-    Object shadow = org.robolectric.shadow.api.Shadow.extract(manager());
-    return shadow
-            instanceof ee.schimke.composeai.simulator.shadows.SimulatorShadowNotificationManager s
-        ? s.settingEnabled()
-        : manager().areNotificationsEnabled();
+    return AppSettings.notificationsSetting(app);
   }
 
   /** Whether the app holds {@code POST_NOTIFICATIONS}, on an API level that has it. */

@@ -25,6 +25,7 @@ import org.json.JSONObject;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowAlarmManager;
 import org.robolectric.shadows.ShadowAppOpsManager;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowNotificationManager;
 import org.robolectric.shadows.ShadowNotificationManager;
 import org.robolectric.shadows.ShadowPackageManager;
 import org.robolectric.shadows.ShadowPowerManager;
@@ -240,6 +241,19 @@ public final class AppSettings {
     }
   }
 
+  /**
+   * The app's notifications switch, without the {@code POST_NOTIFICATIONS} grant that {@code
+   * areNotificationsEnabled} includes from Android 13.
+   */
+  static boolean notificationsSetting(Application app) {
+    NotificationManager manager = app.getSystemService(NotificationManager.class);
+    if (manager == null) return false;
+    Object shadow = Shadow.extract(manager);
+    return shadow instanceof SimulatorShadowNotificationManager s
+        ? s.settingEnabled()
+        : manager.areNotificationsEnabled();
+  }
+
   /** Every setting, as the app reads it, and each of its channels' importance. */
   public JSONObject describe() throws JSONException {
     JSONObject out = new JSONObject();
@@ -374,6 +388,9 @@ public final class AppSettings {
   JSONObject state() throws JSONException {
     JSONObject saved = describe();
     saved.remove("package");
+    // The switch alone: from Android 13 what the app reads also needs POST_NOTIFICATIONS, which
+    // Permissions keeps, and a later grant must find the switch still on.
+    saved.put(Setting.NOTIFICATIONS.id, notificationsSetting(app));
     JSONObject channels = new JSONObject();
     for (Map.Entry<String, Integer> kept : keptChannels.entrySet()) {
       channels.put(kept.getKey(), importanceName(kept.getValue()));
