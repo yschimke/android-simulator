@@ -101,6 +101,44 @@ public class DisplayListsTest {
   }
 
   @Test
+  public void aGoogleFontFromTheHostsCacheIsNamedNotSent() throws Exception {
+    Typeface own = Typeface.create("cursive", Typeface.NORMAL);
+    org.junit.Assume.assumeTrue(
+        "no face other than the system ones here", DisplayLists.systemFamily(own) == null);
+    DisplayLists.FontFile file = DisplayLists.fontFile(own);
+    org.junit.Assume.assumeTrue("no font bytes here", file != null);
+    // The host's cache holds the file Play services' provider hands the app as Lato.
+    java.io.File cache = java.nio.file.Files.createTempDirectory("fonts").toFile();
+    java.io.File play = new java.io.File(cache, "play/lato-700.ttf");
+    play.getParentFile().mkdirs();
+    java.nio.file.Files.write(play.toPath(), file.bytes);
+    String was = System.getProperty(GoogleFontsCache.PROPERTY);
+    System.setProperty(GoogleFontsCache.PROPERTY, cache.getPath());
+    try {
+      java.io.File handed = GoogleFontsCache.play("Lato", 700, false, 0);
+      assertEquals(play, handed);
+      Typeface lato = Typeface.createFromFile(handed);
+      DisplayLists.Images images = new DisplayLists.Images();
+      DisplayListCanvas recorder = new DisplayListCanvas(200, 50, images);
+      Paint paint = new Paint();
+      paint.setTextSize(20);
+      paint.setTypeface(lato);
+      recorder.drawText("Lato", 10, 30, paint);
+      JSONArray ops = recorder.ops();
+      JSONObject p = ops.getJSONArray(ops.length() - 1).getJSONObject(4);
+      assertEquals("text", ops.getJSONArray(ops.length() - 1).getString(0));
+      assertEquals("Lato", p.getString("google"));
+      assertFalse(p.has("font"));
+      // Named, so the frame carries no file.
+      assertEquals(0, images.drainFonts().length());
+    } finally {
+      GoogleFontsCache.forgetHanded();
+      if (was == null) System.clearProperty(GoogleFontsCache.PROPERTY);
+      else System.setProperty(GoogleFontsCache.PROPERTY, was);
+    }
+  }
+
+  @Test
   public void anIconFontsPrivateUseGlyphIsRecordedAsPixels() throws Exception {
     DisplayListCanvas recorder = new DisplayListCanvas(100, 50, new DisplayLists.Images());
     Paint paint = new Paint();

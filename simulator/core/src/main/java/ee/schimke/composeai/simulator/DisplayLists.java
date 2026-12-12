@@ -67,7 +67,9 @@ import org.json.JSONObject;
  * size}, {@code family} ({@code sans-serif}, {@code serif}, {@code monospace}), {@code weight},
  * {@code italic}, {@code align}, {@code scaleX}, {@code skewX}, {@code letterSpacing} (in ems),
  * {@code underline}, {@code strike}, {@code fakeBold}, {@code font} (an app's own font: the digest
- * of a file in the frame's {@code fonts}, each sent once per stream as Base64); letter-spaced text
+ * of a file in the frame's {@code fonts}, each sent once per stream as Base64), {@code google} (a
+ * Google Fonts family the app downloaded, by name, in place of {@code font}: a frontend fetches it
+ * from the host's cache); letter-spaced text
  * in a face the frontend has also has {@code advances}, each UTF-16 char's advance with the spacing
  * (0 for the rest of its cluster).
  */
@@ -503,18 +505,30 @@ public final class DisplayLists {
                 all.rewind();
                 byte[] bytes = new byte[all.remaining()];
                 all.get(bytes);
-                String digest =
-                    Base64.getUrlEncoder()
-                        .withoutPadding()
-                        .encodeToString(
-                            java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+                String digest = FontDigest.of(bytes);
                 FACES.put(digest, new java.lang.ref.WeakReference<>(face));
                 return new FontFile(digest, bytes);
-              } catch (RuntimeException | java.security.NoSuchAlgorithmException e) {
+              } catch (RuntimeException e) {
                 return new FontFile("", new byte[0]);
               }
             });
     return found.digest.isEmpty() ? null : found;
+  }
+
+  /**
+   * The faces of text that names a Google Fonts family, by {@link #googleKey}: a layer replayed
+   * here draws that text in the face the app drew it in again.
+   */
+  private static final Map<String, java.lang.ref.WeakReference<Typeface>> GOOGLE_FACES =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  static String googleKey(String family, int weight, boolean italic) {
+    return family + "|" + weight + (italic ? "i" : "");
+  }
+
+  /** Keeps [face] as the one text naming [family] at [weight] and [italic] replays in. */
+  static void googleFace(String family, int weight, boolean italic, Typeface face) {
+    GOOGLE_FACES.put(googleKey(family, weight, italic), new java.lang.ref.WeakReference<>(face));
   }
 
   private static float[] sampleWidths(Typeface typeface) {
@@ -1013,7 +1027,13 @@ public final class DisplayLists {
             default -> Typeface.SANS_SERIF;
           };
       java.lang.ref.WeakReference<Typeface> own =
-          p.has("font") ? FACES.get(p.optString("font")) : null;
+          p.has("font")
+              ? FACES.get(p.optString("font"))
+              : p.has("google")
+                  ? GOOGLE_FACES.get(
+                      googleKey(
+                          p.optString("google"), p.optInt("weight", 400), p.optBoolean("italic")))
+                  : null;
       Typeface face = own != null ? own.get() : null;
       paint.setTypeface(
           face != null
