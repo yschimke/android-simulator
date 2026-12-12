@@ -336,6 +336,12 @@ public class ApkConversionCache(
      * (`ApkClassConverter.SHARED_LIBRARY_PACKAGES`).
      */
     public const val CONVERTER_CLASSES: String = "ee/schimke/composeai/simulator/ApkClassConverter"
+
+    /**
+     * The converter's output version, in the simulator-core jar: what the stamp keys on in place of
+     * the converter's bytes, so only a release that bumps it reconverts every APK.
+     */
+    public const val CONVERTER_VERSION: String = "$CONVERTER_CLASSES.version"
     public val SHARED_LIBRARY_PACKAGES: List<String> =
       listOf("com/google/android/wearable/", "com/google/wear/", "android/test/mock/")
 
@@ -343,8 +349,9 @@ public class ApkConversionCache(
     public fun indexOf(jar: File): File = File(jar.parentFile, "${jar.name}.index")
 
     /**
-     * A stamp for the converter: the converter's own classes and the shared-library classes in the
-     * simulator host jar (so a change to the rest of the simulator does not reconvert every APK),
+     * A stamp for the converter: its version ([CONVERTER_VERSION], bumped when its output changes;
+     * its own classes in a distribution without one) and the names of the shared-library classes
+     * the simulator provides (so a release that does not change conversion reconverts nothing),
      * every other jar it runs from (dex2jar), and the platform jar's name and size (its content is
      * large and changes only with a new platform).
      */
@@ -372,7 +379,7 @@ public class ApkConversionCache(
         digest.update(unversioned(jar.name).toByteArray())
         // Each jar's part, remembered while the jar is unchanged: the dex2jar jars are read whole.
         val part =
-          FileFacts.remember(jar, "converter-jar-1") {
+          FileFacts.remember(jar, "converter-jar-2") {
             val own = MessageDigest.getInstance("SHA-256")
             val isSimulatorJar =
               jar.name.startsWith("simulator-host") ||
@@ -398,28 +405,49 @@ public class ApkConversionCache(
 
     private val VERSION_SUFFIX = Regex("""-\d[0-9A-Za-z.+_-]*\.jar$""")
 
-    /** Digests [jar]'s converter classes, by name; false when it holds none. */
+    /**
+     * Digests what [jar] holds of the converter: its version ([CONVERTER_VERSION]) where the jar
+     * has one, else its classes' bytes, and the names of its shared-library classes (the converter
+     * drops an APK's copy of each by name, whatever the simulator's own holds). False when it holds
+     * none of these.
+     */
     private fun digestConverterClasses(jar: File, digest: MessageDigest): Boolean {
       val zip = runCatching { ZipFile(jar) }.getOrNull() ?: return false
       zip.use {
+        val version =
+          zip.getEntry(CONVERTER_VERSION)?.let { entry ->
+            zip.getInputStream(entry).use { versionOf(it.readBytes().decodeToString()) }
+          }
         val entries =
           zip
             .entries()
             .asSequence()
             .filter { entry ->
               entry.name.endsWith(".class") &&
-                (entry.name.startsWith(CONVERTER_CLASSES) ||
+                ((version == null && entry.name.startsWith(CONVERTER_CLASSES)) ||
                   SHARED_LIBRARY_PACKAGES.any { entry.name.startsWith(it) })
             }
             .sortedBy { it.name }
             .toList()
+        version?.let { digest.update("converter-version $it\n".toByteArray()) }
         for (entry in entries) {
           digest.update(entry.name.toByteArray())
-          zip.getInputStream(entry).use { digest.update(it) }
+          if (entry.name.startsWith(CONVERTER_CLASSES)) {
+            zip.getInputStream(entry).use { digest.update(it) }
+          }
         }
-        return entries.isNotEmpty()
+        return version != null || entries.isNotEmpty()
       }
     }
+
+    /** `version=` of a [CONVERTER_VERSION] file; the whole file when it names none. */
+    internal fun versionOf(text: String): String =
+      text
+        .lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.substringBefore('=', "").trim() == "version" }
+        ?.substringAfter('=')
+        ?.trim() ?: text.trim()
 
     /** [sha256] of [file], remembered while it is unchanged ([FileFacts]). */
     public fun rememberedSha256(file: File): String =

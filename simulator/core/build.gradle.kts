@@ -131,6 +131,12 @@ tasks.withType<Test>().configureEach {
     // PathIterator's buffer (DisplayListsTest), as the simulator JVM opens it (SimulatorJvm).
     "--add-opens=java.base/java.nio=ALL-UNNAMED",
   )
+  // ApkClassConverterVersionTest hashes the converter's source: an edit that compiles to the same
+  // classes (a comment) must still run it.
+  inputs
+    .file("src/main/java/ee/schimke/composeai/simulator/ApkClassConverter.java")
+    .withPathSensitivity(PathSensitivity.RELATIVE)
+    .withPropertyName("apkClassConverterSource")
 }
 
 @CacheableTask

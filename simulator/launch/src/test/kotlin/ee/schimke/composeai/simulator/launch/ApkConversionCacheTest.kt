@@ -172,4 +172,61 @@ class ApkConversionCacheTest {
       ApkConversionCache.unversioned("simulator-wear-complications.jar"),
     )
   }
+
+  @Test
+  fun `with a version file the stamp follows the version, not the converter's bytes`() {
+    val platform = File(File(root, "android-36").apply { mkdirs() }, "android.jar")
+    platform.writeText("platform")
+    var n = 0
+    fun stamp(
+      version: String,
+      converterBytes: String,
+      wearClasses: List<Pair<String, String>> =
+        listOf("com/google/android/wearable/A.class" to "stub"),
+    ): String {
+      val dir = "v${n++}"
+      return ApkConversionCache.converterStamp(
+        listOf(
+          jar(
+            dir,
+            "simulator-core-0.$n.0.jar",
+            "${ApkConversionCache.CONVERTER_CLASSES}.class" to converterBytes,
+            ApkConversionCache.CONVERTER_VERSION to "# comment\nversion=$version\nsource=abc\n",
+          ),
+          jar(dir, "simulator-wear-0.$n.0.jar", *wearClasses.toTypedArray()),
+        ),
+        platform,
+      )
+    }
+
+    val before = stamp("1", "converter")
+    // A refactor that keeps the output: the version stays, and so does every cache entry.
+    assertEquals(before, stamp("1", "converter, refactored"))
+    // The simulator's own copy of a shared-library class changed; the converter drops an APK's by
+    // name, so nothing it writes did.
+    assertEquals(
+      before,
+      stamp("1", "converter", listOf("com/google/android/wearable/A.class" to "stub 2")),
+    )
+    // A bumped version reconverts.
+    assertTrue(before != stamp("2", "converter"))
+    // A new shared-library class: the converter now drops it from an APK.
+    assertTrue(
+      before !=
+        stamp(
+          "1",
+          "converter",
+          listOf(
+            "com/google/android/wearable/A.class" to "stub",
+            "com/google/android/wearable/B.class" to "stub",
+          ),
+        ),
+    )
+  }
+
+  @Test
+  fun `a version file's version is its version line`() {
+    assertEquals("3", ApkConversionCache.versionOf("# about\nversion=3\nsource=abc\n"))
+    assertEquals("3", ApkConversionCache.versionOf("  version = 3 \n"))
+  }
 }
