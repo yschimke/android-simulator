@@ -32,7 +32,10 @@ data class SimulatorProjectConfig(
   val defaultBranch: String = "main",
   val publishWorkflow: String = ".github/workflows/sim-publish.yml",
   val publishEnvironment: String = "sim-publish",
-  /** Minimum repository role allowed to publish: `"maintain"` (default) or `"admin"`. */
+  /**
+   * Minimum repository role allowed to publish: `"maintain"` (default), `"admin"`, or `"write"`
+   * (for a repository owned by a personal account, whose collaborators can hold only write).
+   */
   val publishers: String = "maintain",
   /**
    * Maximum visibility a build of this project may request: `"private"`, `"write"`, `"read"`, or
@@ -169,7 +172,7 @@ data class SimulatorProjectConfig(
     /** A build variant's name, as Gradle's (`debug`, `sduiDebug`): a letter, then up to 39 more. */
     fun isVariantName(name: String): Boolean = VARIANT.matches(name)
 
-    val PUBLISHER_ROLES = listOf("maintain", "admin")
+    val PUBLISHER_ROLES = listOf("write", "maintain", "admin")
     val VISIBILITIES = listOf("private", "write", "read", "link")
     private val VISIBILITY_RANK = mapOf("private" to 0, "write" to 1, "read" to 2, "link" to 3)
 
