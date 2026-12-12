@@ -1,0 +1,24 @@
+{
+  "protocol": "sim-launch/1",
+  "address": "com.example.mail:sync",
+  "package": "com.example.mail",
+  "device": "phone",
+  "bus": {
+    "hub": "4100",
+    "peers": ["/apks/files.apk"],
+    "sdcard": "/tmp/sdcard",
+    "background": true,
+    "oneProcess": false,
+    "world": true
+  },
+  "processes": {
+    "all": ["com.example.mail", "com.example.mail:sync"],
+    "own": "com.example.mail:sync",
+    "data": "/d"
+  },
+  "dataLayer": {
+    "hub": "4200",
+    "node": "phone-sim",
+    "name": "Simulated Phone"
+  }
+}

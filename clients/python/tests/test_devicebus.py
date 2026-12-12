@@ -117,6 +117,21 @@ class DeviceBusNodeTest(unittest.TestCase):
         self.assertEqual(reply.read_int(), 5)
         self.assertEqual(heard, [(1, "saved notes", 1)])
 
+    def test_a_launch_manifest_says_where_to_join(self):
+        files = self.node("com.example.files")
+        manifest = {"protocol": "sim-launch/1", "address": "com.example.mail:sync",
+                    "package": "com.example.mail", "device": "phone",
+                    "bus": {"hub": str(self.hub.port), "peers": [], "background": False,
+                            "oneProcess": False, "world": False}}
+        sync = DeviceBusNode.from_manifest(manifest, timeout=5)
+        self.addCleanup(sync.close)
+        sync.request("com.example.files", "ping", {})
+        self.assertEqual(files.speaks["com.example.mail:sync"], ["binder-wire/1"])
+        with self.assertRaises(ValueError):
+            DeviceBusNode.from_manifest({**manifest, "protocol": "sim-launch/2"})
+        with self.assertRaises(ValueError):
+            DeviceBusNode.from_manifest({k: v for k, v in manifest.items() if k != "bus"})
+
     def test_errors_cross_as_the_bus_says(self):
         files = self.node("com.example.files")
         mail = self.node("com.example.mail")

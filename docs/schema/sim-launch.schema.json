@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-launch.schema.json",
+  "title": "sim-launch/1",
+  "description": "How one node of a simulated device is wired, as one document (LaunchManifest in :simulator-launch). The launchers build one per simulator JVM and pass it on as the -D properties the JVM reads; a host that is not a simulator JVM (a peer in another language, another world) reads the document. Paths are absolute, on the host that runs the node.",
+  "type": "object",
+  "required": [
+    "protocol",
+    "address",
+    "package",
+    "device"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "protocol": {
+      "const": "sim-launch/1"
+    },
+    "address": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Its address on the device bus: its package, or its process's name (`<package>:<name>`) for one of the app's other processes."
+    },
+    "package": {
+      "type": "string",
+      "minLength": 1
+    },
+    "device": {
+      "type": "string",
+      "minLength": 1,
+      "description": "`phone`, `watch`, …"
+    },
+    "bus": {
+      "type": "object",
+      "description": "The device bus it joins with the device's other apps (sim-device-bus/1).",
+      "required": [
+        "hub",
+        "peers",
+        "background",
+        "oneProcess",
+        "world"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hub": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The hub: its loopback port, or its Unix socket's absolute path (sim-transport/1)."
+        },
+        "peers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The device's other apps' APKs: each app reads the others' manifests."
+        },
+        "sdcard": {
+          "type": "string",
+          "description": "The /sdcard the device's apps share."
+        },
+        "background": {
+          "type": "boolean",
+          "description": "It starts in the background, with no activity."
+        },
+        "oneProcess": {
+          "type": "boolean",
+          "description": "Every app's components run in its one JVM (--one-process)."
+        },
+        "world": {
+          "type": "boolean",
+          "description": "The device has a world at the bus's `android` (--world)."
+        }
+      }
+    },
+    "processes": {
+      "type": "object",
+      "description": "The app's processes, when it has several.",
+      "required": [
+        "all",
+        "data"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Its default one first."
+        },
+        "own": {
+          "type": "string",
+          "minLength": 1,
+          "description": "This node's process name (`<package>:<name>`); absent for the default one."
+        },
+        "data": {
+          "type": "string",
+          "description": "The data directory they share."
+        }
+      }
+    },
+    "dataLayer": {
+      "type": "object",
+      "description": "The pair's Data Layer it joins (wear-datalayer/1).",
+      "required": [
+        "hub",
+        "node",
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hub": {
+          "type": "string",
+          "minLength": 1
+        },
+        "node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

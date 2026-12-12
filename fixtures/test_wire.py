@@ -684,5 +684,37 @@ class SimSysuiTest(unittest.TestCase):
         self.assertLessEqual({"title", "remoteInputs"}, set(self.schema["$defs"]["action"]["properties"]))
 
 
+
+class LaunchManifestTest(unittest.TestCase):
+    """sim-launch/1: the example document LaunchManifestTest compares its own against."""
+
+    def setUp(self):
+        if jsonschema is None:
+            self.skipTest("jsonschema is not installed")
+        self.schema = load("sim-launch.schema.json")
+
+    def example(self):
+        with open(os.path.join(HERE, "wire", "sim-launch.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_it_is_a_json_schema_and_the_example_validates(self):
+        jsonschema.Draft202012Validator.check_schema(self.schema)
+        jsonschema.Draft202012Validator(self.schema).validate(self.example())
+        alone = {"protocol": "sim-launch/1", "address": "a", "package": "a", "device": "watch"}
+        jsonschema.Draft202012Validator(self.schema).validate(alone)
+
+    def test_it_refuses_malformed_documents(self):
+        validator = jsonschema.Draft202012Validator(self.schema)
+        bad = [
+            {**self.example(), "protocol": "sim-launch/2"},
+            {k: v for k, v in self.example().items() if k != "device"},
+            {**self.example(), "extra": 1},
+            {**self.example(), "bus": {"peers": []}},
+            {**self.example(), "processes": {"all": "com.example.mail", "data": "/d"}},
+        ]
+        for doc in bad:
+            self.assertFalse(validator.is_valid(doc), doc)
+
+
 if __name__ == "__main__":
     unittest.main()

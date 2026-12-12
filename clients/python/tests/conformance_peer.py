@@ -3,7 +3,7 @@ the real world: a plain-Python node that calls the world's ThermalService, expor
 world calls back, and is told an op the world does not handle. Each step prints one JSON line;
 the JVM side reads them, and acts on the device between them.
 
-    python3 -I conformance_peer.py <hub port> <clients/python dir> [<repo root>]
+    python3 -I conformance_peer.py <sim-launch/1 manifest> <clients/python dir> [<repo root>]
 
 With a repo root and jsonschema installed, it also checks every frame it sent and read against
 docs/schema with scripts/wire_check.py.
@@ -28,8 +28,7 @@ def say(**line):
 
 
 def main():
-    port = int(sys.argv[1])
-    with DeviceBusNode(port, "com.example.conformance") as bus:
+    with DeviceBusNode.from_manifest(sys.argv[1]) as bus:
         services = bus.request("android", "worldServices", {})
         thermal = next(s["binder"] for s in services["services"] if s["name"] == "thermalservice")
         say(step="services", protocol=services["protocol"], speaks=bus.speaks.get("android"))

@@ -251,11 +251,7 @@ public object SimulatorJvm {
    * ([DataLayerHub.address]).
    */
   public fun dataLayerProperties(hubAddress: String, device: String): Map<String, String> =
-    mapOf(
-      PROPERTY_DATALAYER_HUB to hubAddress,
-      PROPERTY_DATALAYER_NODE to "$device-sim",
-      PROPERTY_DATALAYER_NAME to "Simulated ${device.replaceFirstChar { it.uppercase() }}",
-    )
+    LaunchManifest.DataLayer.of(hubAddress, device).properties()
 
   /** Where `:simulator-core`'s `DataExtractors` reads the extractor jars from. */
   public const val PROPERTY_EXTRACTORS_DIR: String = "composeai.cli.libExtractorsDir"

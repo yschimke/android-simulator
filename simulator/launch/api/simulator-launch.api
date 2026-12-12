@@ -602,6 +602,97 @@ public final class ee/schimke/composeai/simulator/launch/HostNatives$Resolution$
 	public final fun getNONE ()Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
 }
 
+public final class ee/schimke/composeai/simulator/launch/LaunchManifest {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/LaunchManifest$Companion;
+	public static final field PROPERTY_WORLD Ljava/lang/String;
+	public static final field PROTOCOL Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/LaunchManifest$Bus;Lee/schimke/composeai/simulator/launch/LaunchManifest$Processes;Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/LaunchManifest$Bus;Lee/schimke/composeai/simulator/launch/LaunchManifest$Processes;Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lee/schimke/composeai/simulator/launch/LaunchManifest$Bus;
+	public final fun component4 ()Lee/schimke/composeai/simulator/launch/LaunchManifest$Processes;
+	public final fun component5 ()Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/LaunchManifest$Bus;Lee/schimke/composeai/simulator/launch/LaunchManifest$Processes;Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer;)Lee/schimke/composeai/simulator/launch/LaunchManifest;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/LaunchManifest;Ljava/lang/String;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/LaunchManifest$Bus;Lee/schimke/composeai/simulator/launch/LaunchManifest$Processes;Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/LaunchManifest;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAddress ()Ljava/lang/String;
+	public final fun getBus ()Lee/schimke/composeai/simulator/launch/LaunchManifest$Bus;
+	public final fun getDataLayer ()Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer;
+	public final fun getDevice ()Ljava/lang/String;
+	public final fun getPackageName ()Ljava/lang/String;
+	public final fun getProcesses ()Lee/schimke/composeai/simulator/launch/LaunchManifest$Processes;
+	public fun hashCode ()I
+	public final fun properties ()Ljava/util/Map;
+	public final fun toJson ()Lkotlinx/serialization/json/JsonObject;
+	public fun toString ()Ljava/lang/String;
+	public final fun writeTo (Ljava/io/File;)Ljava/io/File;
+}
+
+public final class ee/schimke/composeai/simulator/launch/LaunchManifest$Bus {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/io/File;ZZZ)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/io/File;ZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/io/File;
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun component6 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/io/File;ZZZ)Lee/schimke/composeai/simulator/launch/LaunchManifest$Bus;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/LaunchManifest$Bus;Ljava/lang/String;Ljava/util/List;Ljava/io/File;ZZZILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/LaunchManifest$Bus;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBackground ()Z
+	public final fun getHub ()Ljava/lang/String;
+	public final fun getOneProcess ()Z
+	public final fun getPeers ()Ljava/util/List;
+	public final fun getSdcard ()Ljava/io/File;
+	public final fun getWorld ()Z
+	public fun hashCode ()I
+	public final fun properties ()Ljava/util/Map;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/LaunchManifest$Companion {
+	public final fun parse (Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/LaunchManifest;
+}
+
+public final class ee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHub ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getNode ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun properties ()Ljava/util/Map;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer$Companion {
+	public final fun of (Ljava/lang/String;Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/LaunchManifest$DataLayer;
+}
+
+public final class ee/schimke/composeai/simulator/launch/LaunchManifest$Processes {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/io/File;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/io/File;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;Ljava/io/File;)Lee/schimke/composeai/simulator/launch/LaunchManifest$Processes;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/LaunchManifest$Processes;Ljava/util/List;Ljava/lang/String;Ljava/io/File;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/LaunchManifest$Processes;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAll ()Ljava/util/List;
+	public final fun getData ()Ljava/io/File;
+	public final fun getOwn ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun properties ()Ljava/util/Map;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class ee/schimke/composeai/simulator/launch/OomCounters {
 	public static final field Companion Lee/schimke/composeai/simulator/launch/OomCounters$Companion;
 	public fun <init> (Ljava/lang/Long;Ljava/lang/Long;)V

@@ -261,7 +261,16 @@ Concretely:
    op.
 5. **Launch manifest.** One JSON document per node (`--manifest <file>` or an env var holding it):
    node id, device, bus address, process, peers, world, sdcard, timeouts. The JVM launcher keeps
-   writing `-D` properties from it; other hosts read the document.
+   writing `-D` properties from it; other hosts read the document. **Done** as `sim-launch/1`
+   ([`docs/schema/sim-launch.schema.json`](../schema/sim-launch.schema.json),
+   `LaunchManifest` in `:simulator-launch`): a node's address, package and device, and its device
+   bus (hub, peers, sdcard, background, one process, world), processes and Data Layer node. Both
+   launchers (`AppSimulatorLauncher` and the CLI's device bus) build one per simulator JVM and
+   turn it into the `-D` properties the JVM reads, so the properties a bus needs are written in one
+   place; `DeviceBusNode.from_manifest` reads the document, and the conformance peer joins from
+   one. `fixtures/wire/sim-launch.json` is the example both sides check. Timeouts stay in the
+   per-op schema (`x-timeout-ms`), not the manifest. The simulator JVM still reads properties, not
+   the document: a JVM has nothing to gain from parsing JSON it was launched with.
 6. **Conformance kit.** Recorded transcripts (hello → ops → bye) as fixtures under `fixtures/bus/`,
    replayed against both sides in CI, and a second, non-Robolectric peer in the build:
    - the World already is one for `binderTransact` with items;
@@ -345,7 +354,7 @@ simulator. The contracts let their *callers* be anything; they do not make the p
 | Unified error envelope; hub routes by `to`. Both **done** (`sim-transport/1`, above) | 1 day |
 | Per-op body schemas with semantic annotations. **Done** for `sim-device-bus/1` and `sim-sysui/1` (`x-thread`, `x-order`, `x-timeout-ms`, `x-errors`) | 2–3 days |
 | Python conformance peer + recorded fixtures in CI. **Done** for the device bus (`DeviceBusNode`, `DeviceBusConformanceTest`; recorded fixtures under `fixtures/wire/`, live recordings checked by `wire_check.py`) | 2–3 days |
-| Launch manifest; stream fallback for file descriptors | 2–4 days |
+| Launch manifest; stream fallback for file descriptors. The manifest **done** (`sim-launch/1`) | 2–4 days |
 
 The first win, publishing `wear-datalayer/1`, is done: the Data Layer was already portable apart
 from typed intent extras, so the schema mostly writes down what was there. The best next step for
