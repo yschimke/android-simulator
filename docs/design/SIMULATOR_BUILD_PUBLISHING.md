@@ -515,7 +515,10 @@ boundary. **Decided** (2026-11-29):
   is in bubblewrap as above. The guest holds no secret at all. It has **no network card**
   (`-nic none`): an app, or an escape from its jail, has no network to reach, so no firewall rule
   can be got wrong. Its image is built from pinned releases, android-all baked in, and the APKs it
-  runs arrive over the runner protocol.
+  runs arrive over the runner protocol. Each release attaches that image's base,
+  `sim-guest-<version>.qcow2` (`simulator/service/guest/build-image.sh`): Debian and the JDK from
+  a pinned snapshot, this release's `simulator-service` and distribution, android-all, the host
+  natives. The deployment adds only its own users, units and settings, offline.
 - **`sim-web`, on the host.** It is a container in a `sim` Compose project of its own, behind
   Caddy. It serves the pages and the API, and holds the GitHub App's secrets, the cookie secret and
   the admin token. It runs no app code and parses no APK beyond its manifest. It shares no network,
@@ -548,7 +551,8 @@ the token-holding job, and a typed user code for `sim-publish` grants).
 | --- | --- |
 | `yschimke/android-simulator` | `bundle --archive` writes a `.simbuild`. A `publish` verb, with OIDC from `ACTIONS_ID_TOKEN_REQUEST_URL` in Actions and the device-code grant elsewhere, plus a credential store. The sandbox moves into `simulator-launch`, which gains a sandbox option on `AppSimulatorLauncher`. `SandboxProxy` refuses metadata and private ranges. A reusable `sim-publish` workflow, or a composite action pair (`build`, `publish`), that consumers call. |
 | `yschimke/android-simulator`, `simulator/service/` | The builds registry, beside `SimulatorApps`. Projects, OIDC verification, the `sim-publish` and `sim-run` grant capabilities, GitHub App permission checks, the webhook, the sweeper, tombstones, `/b/{id}`. `features.builds`, refused without a passing jail probe. This document. (The service moved here from `yschimke/compose-preview-server`, 2026-11-30, so the jail and its one hosted user release together.) |
-| `yschimke/preview-coo-ee` | `deploy/sim/`: the guest image (pinned android-simulator release: its distribution and its simulator-service, android-all baked in) and the unit that runs it with no network card; the vsock bridge; the `sim` Compose project for `sim-web` (its own `.env` and GitHub App secrets) and its Caddy site file. DNS for `sim.coo.ee`. |
+| `yschimke/android-simulator`, `simulator/service/guest/` | The guest's base image, built by `release.yml` and attached to every release as `sim-guest-<version>.qcow2` (in parts under 2 GiB, with a `.sha256` for the whole), from `versions.env`'s pins: Debian, the snapshot its packages come from, android-all, the SDK platform, the Flutter engine. |
+| `yschimke/preview-coo-ee` | `deploy/sim/`: the guest image (the pinned release's `sim-guest-<version>.qcow2`, finished with its own users, units and settings) and the unit that runs it with no network card; the vsock bridge; the `sim` Compose project for `sim-web` (its own `.env` and GitHub App secrets) and its Caddy site file. DNS for `sim.coo.ee`. |
 | `yschimke/skills` | Consumer docs: adding the workflow, registering a project, `publish` from a laptop or an agent. |
 
 ## Order of work
