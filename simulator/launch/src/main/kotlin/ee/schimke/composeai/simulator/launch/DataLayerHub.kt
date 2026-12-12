@@ -38,6 +38,10 @@ import kotlinx.serialization.json.contentOrNull
  * app that is not connected is held, the app is started, and what was held goes to it once it says
  * `hello`, as the system starts an app's process for a call into it. [onFrame] sees every frame,
  * parsed (the directory's index learns each app's label and icons from it).
+ *
+ * With [WIRE_LOG_ENV] set to a directory, the hub records every frame it routes there, its own
+ * `bye`s included, one JSON object a line, in a file of its own: `scripts/wire_check.py` validates
+ * such a recording against the published contracts (docs/schema).
  */
 public class DataLayerHub(
   private val log: (String) -> Unit = NO_LOG,
@@ -64,6 +68,9 @@ public class DataLayerHub(
     startOnDemand: ((String) -> Boolean)?,
     onFrame: ((JsonObject) -> Unit)?,
   ) : this(log, startOnDemand, onFrame, DEFAULT_MAX_CONNECTIONS)
+
+  /** Where [WIRE_LOG_ENV] says to record the frames routed; null when it is not set. */
+  private val recording: WireLog? = WireLog.open(System.getenv(WIRE_LOG_ENV))
 
   /** [HELLO_DEADLINE_MILLIS], shorter in tests. */
   internal var helloDeadlineMillis: Long = HELLO_DEADLINE_MILLIS
@@ -237,6 +244,7 @@ public class DataLayerHub(
             joined = from.node
           }
           if (log !== NO_LOG) log(summary(bytes))
+          parsed?.let { recording?.write(it.toString()) }
           parsed?.let { frame -> onFrame?.let { runCatching { it(frame) } } }
           if (hold(from, type, to, bytes)) continue
           route(from, to, bytes)
@@ -263,6 +271,7 @@ public class DataLayerHub(
       from.node?.let { node ->
         val pkg = from.pkg?.let { ""","package":${Json.encodeToString(it)}""" }.orEmpty()
         val bye = """{"type":"bye","from":${Json.encodeToString(node)}$pkg}""".toByteArray()
+        recording?.write(bye.decodeToString())
         if (log !== NO_LOG) log("$node left")
         for (to in connections) to.send(bye)
       }
@@ -384,6 +393,7 @@ public class DataLayerHub(
     val dropped = release(pkg) ?: return
     if (dropped.isEmpty()) return
     val bye = """{"type":"bye","from":${Json.encodeToString(pkg)}}""".toByteArray()
+    recording?.write(bye.decodeToString())
     for (connection in connections) connection.send(bye)
   }
 
@@ -402,10 +412,17 @@ public class DataLayerHub(
     runCatching { unixServer?.close() }
     socket?.delete()
     for (connection in connections) connection.close()
+    recording?.close()
   }
 
   public companion object {
     private val NO_LOG: (String) -> Unit = {}
+
+    /**
+     * A directory to record each hub's frames in, for `scripts/wire_check.py`: a debug mode for the
+     * wire contracts, off unless set.
+     */
+    public const val WIRE_LOG_ENV: String = "SIM_WIRE_LOG"
 
     /** As the simulator side's `DataLayerLink.MAX_FRAME`. */
     public const val MAX_FRAME: Int = 64 * 1024 * 1024
@@ -464,5 +481,34 @@ public class DataLayerHub(
         isDaemon = true
         start()
       }
+  }
+}
+
+/** A hub's recording: one frame a line, in order, in a file of its own under the directory. */
+internal class WireLog private constructor(private val out: java.io.Writer) {
+
+  fun write(frame: String) {
+    synchronized(this) {
+      runCatching {
+        out.write(frame)
+        out.write("\n")
+        out.flush()
+      }
+    }
+  }
+
+  fun close() {
+    synchronized(this) { runCatching { out.close() } }
+  }
+
+  companion object {
+    private val next = java.util.concurrent.atomic.AtomicInteger()
+
+    fun open(directory: String?): WireLog? {
+      if (directory.isNullOrBlank()) return null
+      val dir = File(directory).apply { mkdirs() }
+      val name = "hub-${ProcessHandle.current().pid()}-${next.incrementAndGet()}.jsonl"
+      return WireLog(File(dir, name).bufferedWriter())
+    }
   }
 }

@@ -176,16 +176,17 @@ jobs:
       - name: Test the Python client
         run: python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
 
-      - name: Test the developer scripts (apk_triage.py)
+      - name: Install jsonschema, for the wire checks
+        run: python3 -m pip install --user --break-system-packages jsonschema pyyaml
+
+      - name: Test the developer scripts (apk_triage.py, wire_check.py)
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
       - name: Test the web previews' comment
         run: python3 -m unittest discover -s .github/web-preview -p 'test_*.py'
 
       - name: Check the shared fixtures against the state schema
-        run: |
-          python3 -m pip install --user --break-system-packages jsonschema pyyaml
-          python3 -m unittest discover -s fixtures -p 'test_*.py'
+        run: python3 -m unittest discover -s fixtures -p 'test_*.py'
 
   # The check the main branch's ruleset requires, by this name: green only when every job above is.
   build:
@@ -260,10 +261,25 @@ jobs:
 
       # The simulators run on Java 21; the runner image has one beside the build's 17.
       # (The image's own variable, so read in the shell: it is not in the workflow's env context.)
+      # Each hub records what it routes (SIM_WIRE_LOG), for the check after.
       - name: Run SimulatorE2ETest
         run: |
-          SIMULATOR_E2E_JAVA="$JAVA_HOME_21_X64" \
+          echo "SIM_WIRE_LOG=$RUNNER_TEMP/wire" >> "$GITHUB_ENV"
+          SIM_WIRE_LOG="$RUNNER_TEMP/wire" SIMULATOR_E2E_JAVA="$JAVA_HOME_21_X64" \
             ./gradlew :simulator-service:test --tests '*SimulatorE2ETest*'
+
+      # Every frame the pair's Data Layer and device buses carried, against docs/schema.
+      - name: Check the recorded frames against the wire contracts
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user --break-system-packages jsonschema
+          shopt -s nullglob
+          logs=("$SIM_WIRE_LOG"/*.jsonl)
+          if [ "${#logs[@]}" -eq 0 ]; then
+            echo "::error::no hub recorded its frames in $SIM_WIRE_LOG"
+            exit 1
+          fi
+          python3 scripts/wire_check.py "${logs[@]}"
 
       - name: Upload the frames and results
         if: always()
@@ -273,6 +289,7 @@ jobs:
           path: |
             ${{ env.SIMULATOR_E2E_DIR }}/*.png
             ${{ env.SIMULATOR_E2E_DIR }}/e2e-results.json
+            ${{ env.SIM_WIRE_LOG }}/*.jsonl
             simulator/service/build/reports/tests/test
           if-no-files-found: ignore
 

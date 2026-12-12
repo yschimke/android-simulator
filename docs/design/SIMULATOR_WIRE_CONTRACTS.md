@@ -269,7 +269,12 @@ Concretely:
      answering one AIDL method over `binder-wire/1`, and a Data Layer node that echoes messages —
      run against a sample app in `robolectricTest`.
    A schema-validating debug mode in `DeviceBus`/`DataLayer` (as `SIMULATOR_PROTOCOL.md` plans for
-   `Session`) catches drift in every existing test.
+   `Session`) catches drift in every existing test. **Done, at the hub**: with `SIM_WIRE_LOG` set to
+   a directory, each `DataLayerHub` records every frame it routes, its own `bye`s included, and
+   `scripts/wire_check.py` validates a recording against the schemas: each frame against its bus,
+   each reply's body against its op's reply, each request against a node that said `hello`. The
+   hub sees every node's frames, so nothing in the simulator JVMs carries a validator, and CI's
+   service end-to-end job checks the paired phone and watch's recordings.
 
 ## Efficiency: what the contracts let the simulator stop doing
 
@@ -329,7 +334,7 @@ simulator. The contracts let their *callers* be anything; they do not make the p
 
 | Step | Size |
 |---|---|
-| Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode. `sim-transport/1`, `wear-datalayer/1` and `sim-device-bus/1` **done**; the debug mode is left | 1–2 days |
+| Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode. `sim-transport/1`, `wear-datalayer/1` and `sim-device-bus/1` **done**; the debug mode **done** (`SIM_WIRE_LOG`, `scripts/wire_check.py`) | 1–2 days |
 | `hello.speaks` negotiation; app-to-app `binderTransact` over `binder-wire/1` when both speak it (World path generalised); jser kept as fallback. **Done**: binder-wire/1 is every node's default, jser a negotiated fallback for items with no binder-wire form | 2–3 days |
 | `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras). **Done**: every device-bus body and the `activity` frame; no jser left but the negotiated parcel fallback and `parcel` values | 3–4 days |
 | Unified error envelope; hub routes by `to`. Both **done** (`sim-transport/1`, above) | 1 day |
