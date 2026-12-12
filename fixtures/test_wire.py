@@ -146,6 +146,9 @@ class WearDataLayerTest(unittest.TestCase):
                 "data": "A" * 87388,
             },
             "a hello without its app": {"type": "hello", "from": "p"},
+            "a remote intent whose extra lost its type": {
+                "type": "activity", "from": "w", "to": "p", "package": "a", "requestId": 1,
+                "intent": {"action": "a", "extras": {"count": "3"}}},
             # DataLayer.onMessage answers only a requestId other than 0.
             "a request numbered 0": {
                 "type": "message", "from": "w", "to": "p", "path": "/p", "requestId": 0,
@@ -426,6 +429,12 @@ class SimDeviceBusTest(unittest.TestCase):
             "a split with no partner": dict(split, body=dict(split["body"], split={
                 k: v for k, v in split["body"]["split"].items() if k != "partner"})),
             "a clip of no time": changed(first("clipboard"), time=None),
+            "a service started by a marshalled intent": changed(first("serviceStart"), intent="AAAA"),
+            "an intent extra of no tag": changed(first("serviceStart"), intent={"extras": {"n": 1}}),
+            "an intent extra of a tag there is not": changed(first("serviceStart"), intent={"extras": {"n": ["q", 1]}}),
+            "a clip of no items": changed(first("clipboard"), clip={"mimeTypes": [], "items": []}),
+            "content values holding a bundle": changed(query, method="insert", values={"x": ["bundle", {}]}),
+            "a parcelable of no class": changed(first("complicationData"), data={"items": []}),
             "a setting of a table there is not": changed(first("setting"), table="private"),
             "a reply both answered and failed":
                 {"type": "reply", "from": "a", "to": "b", "id": 1, "body": {}, "error": {"code": -5, "message": "x"}},

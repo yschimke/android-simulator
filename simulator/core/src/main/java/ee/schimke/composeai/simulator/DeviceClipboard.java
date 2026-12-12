@@ -64,7 +64,7 @@ final class DeviceClipboard {
   private static Protocol.Json current(ClipboardManager manager) {
     ClipData clip = AppFocus.asSystem(manager::getPrimaryClip);
     return new Protocol.Json()
-        .put("clip", clip == null ? null : Parcels.encode(clip))
+        .put("clip", AndroidValues.clipOrNull(clip))
         .put("time", clipTime);
   }
 
@@ -73,7 +73,7 @@ final class DeviceClipboard {
     long time = body.optLong("time");
     if (manager == null || time <= clipTime) return;
     clipTime = time;
-    ClipData clip = Parcels.decode(Protocol.string(body, "clip"), ClipData.CREATOR);
+    ClipData clip = AndroidValues.clip(body, "clip");
     receiving = true;
     try {
       if (clip != null) manager.setPrimaryClip(clip);

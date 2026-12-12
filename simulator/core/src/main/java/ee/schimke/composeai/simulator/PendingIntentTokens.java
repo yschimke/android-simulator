@@ -141,7 +141,7 @@ public final class PendingIntentTokens {
             reply.send(new Protocol.Json().put("canceled", true).object());
             return;
           }
-          Intent fillIn = Parcels.decode(Protocol.string(body, "fillIn"), Intent.CREATOR);
+          Intent fillIn = AndroidValues.intent(body, "fillIn");
           sendHere(
               pending, body.optInt("code"), fillIn, Protocol.string(body, "permission"));
           reply.send(new JSONObject());
@@ -364,7 +364,7 @@ public final class PendingIntentTokens {
                         .put("id", parsed.id)
                         .put("life", parsed.life)
                         .put("code", code)
-                        .put("fillIn", fillIn == null ? null : Parcels.encode(fillIn))
+                        .put("fillIn", AndroidValues.intentOrNull(fillIn))
                         .put("permission", requiredPermission)
                         .object())
                 .get(10, java.util.concurrent.TimeUnit.SECONDS);

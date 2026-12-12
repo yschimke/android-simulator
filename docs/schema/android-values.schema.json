@@ -2,58 +2,670 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json",
   "title": "android-values/1",
-  "description": "Android values as typed JSON, so that any peer on a device bus can read and write them, not only another Robolectric JVM (docs/design/SIMULATOR_WIRE_CONTRACTS.md). Intents and bundles first: AndroidValues in simulator/core writes and reads them. Other contracts refer to these $defs.",
+  "description": "Android values as typed JSON, so that any peer on a device bus can read and write them, not only another Robolectric JVM (docs/design/SIMULATOR_WIRE_CONTRACTS.md): intents, bundles, content values, clips and parcelables. AndroidValues in simulator/core writes and reads them. Other contracts refer to these $defs.",
   "$defs": {
     "intent": {
-      "description": "An Intent: each field only when set. What Intent.filterEquals compares is action, data, type, identifier, package, component and categories; flags and extras are not.",
+      "description": "An Intent: each field only when set. What Intent.filterEquals compares is action, data, type, identifier, package, component and categories; flags, extras, clipData and selector are not.",
       "type": "object",
       "properties": {
-        "action": { "type": "string" },
-        "data": { "description": "The data URI, as Uri.toString.", "type": "string" },
-        "type": { "description": "The MIME type.", "type": "string" },
-        "identifier": { "type": "string" },
-        "package": { "type": "string", "minLength": 1 },
+        "action": {
+          "type": "string"
+        },
+        "data": {
+          "description": "The data URI, as Uri.toString.",
+          "type": "string"
+        },
+        "type": {
+          "description": "The MIME type.",
+          "type": "string"
+        },
+        "identifier": {
+          "type": "string"
+        },
+        "package": {
+          "type": "string",
+          "minLength": 1
+        },
         "component": {
           "type": "object",
-          "required": ["package", "class"],
+          "required": [
+            "package",
+            "class"
+          ],
           "properties": {
-            "package": { "type": "string", "minLength": 1 },
-            "class": { "type": "string", "minLength": 1 }
+            "package": {
+              "type": "string",
+              "minLength": 1
+            },
+            "class": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           "additionalProperties": false
         },
-        "categories": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
-        "flags": { "description": "Intent.FLAG_*.", "type": "integer" },
-        "extras": { "$ref": "#/$defs/bundle" }
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "flags": {
+          "description": "Intent.FLAG_*.",
+          "type": "integer"
+        },
+        "extras": {
+          "$ref": "#/$defs/bundle"
+        },
+        "clipData": {
+          "$ref": "#/$defs/clip"
+        },
+        "selector": {
+          "$ref": "#/$defs/intent"
+        },
+        "sourceBounds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Intent.getSourceBounds(): left, top, right, bottom."
+        }
       },
       "additionalProperties": false
     },
     "bundle": {
-      "description": "A Bundle: each key's value as `[tag, value]`. `s` a string, `i` an int, `l` a long, `z` a boolean, `f` a float, `d` a double, `c` a CharSequence (its text), `b` bytes (base64), `s[]` `i[]` `l[]` `z[]` `f[]` `d[]` arrays, `sl` / `il` array lists of strings / integers, `u` a Uri, `bundle` a nested bundle, `intent` a nested intent, `null`. `parcel` is any other value: the one-entry Bundle that holds it, marshalled by the sender's Parcel and base64, which only a peer with the value's class reads, as on a device.",
+      "description": "A Bundle: each key's value as `[tag, value]`. `s` a string, `i` an int, `l` a long, `h` a short, `y` a byte, `z` a boolean, `f` a float, `d` a double, `c` a CharSequence (its text), `b` bytes (base64), `s[]` `i[]` `l[]` `z[]` `f[]` `d[]` arrays, `sl` / `il` array lists of strings / integers, `u` a Uri, `bundle` a nested bundle, `intent` a nested intent, `binder` a binder (sim-device-bus/1's binder ref), `parcelable` any other Parcelable as its class and parcel items, `null`. `parcel` is a value none of those carries (a Serializable, or a Parcelable holding a file descriptor): the one-entry Bundle that holds it, marshalled by the sender's Robolectric Parcel and base64, which only a Robolectric peer with the value's class reads.",
       "type": "object",
-      "additionalProperties": { "$ref": "#/$defs/value" }
+      "additionalProperties": {
+        "$ref": "#/$defs/value"
+      }
     },
     "value": {
       "type": "array",
       "prefixItems": [
         {
-          "enum": ["s", "i", "l", "z", "f", "d", "c", "b", "s[]", "i[]", "l[]", "z[]", "f[]", "d[]", "sl", "il", "u", "bundle", "intent", "null", "parcel"]
+          "enum": [
+            "s",
+            "i",
+            "l",
+            "h",
+            "y",
+            "z",
+            "f",
+            "d",
+            "c",
+            "b",
+            "s[]",
+            "i[]",
+            "l[]",
+            "z[]",
+            "f[]",
+            "d[]",
+            "sl",
+            "il",
+            "c[]",
+            "cl",
+            "size",
+            "sizeF",
+            "u",
+            "bundle",
+            "p[]",
+            "pl",
+            "sparse",
+            "intent",
+            "binder",
+            "parcelable",
+            "null",
+            "parcel"
+          ]
         }
       ],
       "minItems": 2,
       "maxItems": 2,
       "allOf": [
-        { "if": { "prefixItems": [{ "enum": ["s", "c", "b", "u", "parcel"] }] }, "then": { "prefixItems": [true, { "type": "string" }] } },
-        { "if": { "prefixItems": [{ "enum": ["i", "l"] }] }, "then": { "prefixItems": [true, { "type": "integer" }] } },
-        { "if": { "prefixItems": [{ "const": "z" }] }, "then": { "prefixItems": [true, { "type": "boolean" }] } },
-        { "if": { "prefixItems": [{ "enum": ["f", "d"] }] }, "then": { "prefixItems": [true, { "type": "number" }] } },
-        { "if": { "prefixItems": [{ "enum": ["s[]", "sl"] }] }, "then": { "prefixItems": [true, { "type": "array", "items": { "type": ["string", "null"] } }] } },
-        { "if": { "prefixItems": [{ "enum": ["i[]", "l[]", "il"] }] }, "then": { "prefixItems": [true, { "type": "array", "items": { "type": "integer" } }] } },
-        { "if": { "prefixItems": [{ "const": "z[]" }] }, "then": { "prefixItems": [true, { "type": "array", "items": { "type": "boolean" } }] } },
-        { "if": { "prefixItems": [{ "enum": ["f[]", "d[]"] }] }, "then": { "prefixItems": [true, { "type": "array", "items": { "type": "number" } }] } },
-        { "if": { "prefixItems": [{ "const": "bundle" }] }, "then": { "prefixItems": [true, { "$ref": "#/$defs/bundle" }] } },
-        { "if": { "prefixItems": [{ "const": "intent" }] }, "then": { "prefixItems": [true, { "$ref": "#/$defs/intent" }] } },
-        { "if": { "prefixItems": [{ "const": "null" }] }, "then": { "prefixItems": [true, { "type": "null" }] } }
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "enum": [
+                  "s",
+                  "c",
+                  "b",
+                  "u",
+                  "parcel"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "enum": [
+                  "i",
+                  "l",
+                  "h",
+                  "y"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "integer"
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "z"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "enum": [
+                  "f",
+                  "d"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "$ref": "#/$defs/real"
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "enum": [
+                  "s[]",
+                  "sl"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "enum": [
+                  "i[]",
+                  "l[]",
+                  "il"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "z[]"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "type": "boolean"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "enum": [
+                  "f[]",
+                  "d[]"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/real"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "bundle"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "$ref": "#/$defs/bundle"
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "intent"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "$ref": "#/$defs/intent"
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "null"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "binder"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "$ref": "#/$defs/binder"
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "parcelable"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "$ref": "#/$defs/parcelable"
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "enum": [
+                  "p[]",
+                  "pl"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/value",
+                  "description": "A parcelable element: tagged u, intent, bundle, binder, parcelable, parcel or null."
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "sparse"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "$ref": "#/$defs/value",
+                      "description": "A parcelable element: tagged u, intent, bundle, binder, parcelable, parcel or null."
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "enum": [
+                  "c[]",
+                  "cl"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "size"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "sizeF"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/real"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "binder": {
+      "description": "A binder a node exported: the node that holds it, that node's life and the object's id (sim-device-bus/1's binder).",
+      "type": "object",
+      "required": [
+        "owner",
+        "life",
+        "id"
+      ],
+      "properties": {
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "life": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "parcelItems": {
+      "type": "array",
+      "description": "A parcel as binder-wire/1 items: `[\"i\", int]`, `[\"l\", long]`, `[\"f\", float]`, `[\"d\", double]` (NaN and infinities as strings), `[\"s\", string|null]`, `[\"b\", base64]` (after its length's `i`), `[\"o\", binder|null]`, `[\"z\", bytes never written]`.",
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "prefixItems": [
+          {
+            "enum": [
+              "i",
+              "l",
+              "f",
+              "d",
+              "s",
+              "b",
+              "o",
+              "z"
+            ]
+          }
+        ]
+      }
+    },
+    "parcelable": {
+      "description": "A Parcelable: its class, whose CREATOR the receiver makes it with, and what its writeToParcel wrote. Only a peer with the class makes it, as on a device; any peer can read the items.",
+      "type": "object",
+      "required": [
+        "class",
+        "items"
+      ],
+      "properties": {
+        "class": {
+          "type": "string",
+          "minLength": 1
+        },
+        "items": {
+          "$ref": "#/$defs/parcelItems"
+        }
+      },
+      "additionalProperties": false
+    },
+    "contentValues": {
+      "description": "A ContentValues: each column's value as `[tag, value]`, with the bundle's scalar tags `s` `i` `l` `h` `y` `z` `f` `d` `b` and `null`.",
+      "type": "object",
+      "additionalProperties": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/value"
+          },
+          {
+            "prefixItems": [
+              {
+                "enum": [
+                  "s",
+                  "i",
+                  "l",
+                  "h",
+                  "y",
+                  "z",
+                  "f",
+                  "d",
+                  "b",
+                  "null"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "clip": {
+      "description": "A ClipData: its description's label, MIME types and extras, and each item's text, HTML text, URI and intent, each only when set.",
+      "type": "object",
+      "required": [
+        "mimeTypes",
+        "items"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "mimeTypes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "htmlText": {
+                "type": "string"
+              },
+              "uri": {
+                "type": "string"
+              },
+              "intent": {
+                "$ref": "#/$defs/intent"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "extras": {
+          "$ref": "#/$defs/bundle",
+          "description": "The description's PersistableBundle extras (ClipDescription.getExtras): its types only, nested bundles as bundles."
+        }
+      },
+      "additionalProperties": false
+    },
+    "real": {
+      "description": "A float or double: JSON has no NaN or infinities, so those are their Double.toString.",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "enum": [
+            "NaN",
+            "Infinity",
+            "-Infinity"
+          ]
+        }
       ]
     }
   }

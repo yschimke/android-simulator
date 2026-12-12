@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Messenger;
 import android.os.Parcel;
+import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -47,10 +48,13 @@ public class BinderParcelsTest {
   }
 
   @Test
-  public void aMessengerInAnIntentCrosses() {
+  public void aMessengerInAnIntentCrosses() throws Exception {
     Messenger messenger = new Messenger(new Handler(Looper.getMainLooper()));
     Intent intent = new Intent("go").putExtra("replyTo", messenger).putExtra("n", 3);
-    Intent back = Parcels.decode(Parcels.encode(intent), Intent.CREATOR);
+    JSONObject json = new JSONObject(AndroidValues.intent(intent).toString());
+    assertEquals(
+        "parcelable", json.getJSONObject("extras").getJSONArray("replyTo").getString(0));
+    Intent back = AndroidValues.intent(json);
     assertEquals(3, back.getIntExtra("n", 0));
     Messenger received = back.getParcelableExtra("replyTo", Messenger.class);
     assertSame(messenger.getBinder(), received.getBinder());

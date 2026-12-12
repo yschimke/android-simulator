@@ -72,7 +72,7 @@ public final class DeviceBroadcasts {
         ORDERED_TARGETS,
         (from, body, reply) -> {
           JSONArray priorities = new JSONArray();
-          Intent intent = Parcels.decode(Protocol.string(body, "intent"), Intent.CREATOR);
+          Intent intent = AndroidValues.intent(body, "intent");
           if (intent != null && holds(Protocol.string(body, "permission"))) {
             for (Target target : targets(intent, body.optBoolean("named"), sameApp(from))) {
               priorities.put(target.priority);
@@ -83,14 +83,14 @@ public final class DeviceBroadcasts {
     DeviceBus.on(
         ORDERED_DELIVER,
         (from, body, reply) -> {
-          Intent intent = Parcels.decode(Protocol.string(body, "intent"), Intent.CREATOR);
+          Intent intent = AndroidValues.intent(body, "intent");
           List<Target> targets = targets(intent, body.optBoolean("named"), sameApp(from));
           int index = body.getInt("index");
           Result in =
               new Result(
                   body.getInt("code"),
                   Protocol.string(body, "data"),
-                  Parcels.decode(Protocol.string(body, "extras"), Bundle.CREATOR),
+                  AndroidValues.bundle(body, "extras"),
                   false);
           if (index < targets.size() && !body.optBoolean("named") && !sameApp(from)) {
             DeviceProviders.claim(from, intent);
@@ -148,7 +148,7 @@ public final class DeviceBroadcasts {
     JSONObject body =
         new Protocol.Json()
             .put("to", target)
-            .put("intent", Parcels.encode(intent))
+            .put("intent", AndroidValues.intent(intent))
             .put("permission", receiverPermission)
             .object();
     if (target != null && !DeviceBus.isRunning(target)) {
@@ -179,7 +179,7 @@ public final class DeviceBroadcasts {
       JSONObject body =
           new Protocol.Json()
               .put("to", process)
-              .put("intent", Parcels.encode(intent))
+              .put("intent", AndroidValues.intent(intent))
               .put("permission", receiverPermission)
               // Relayed already: the receiving process does not pass it on again.
               .put("origin", DeviceBus.self())
@@ -213,7 +213,7 @@ public final class DeviceBroadcasts {
     if (!crosses(intent) || target(intent) != null) return;
     DeviceBus.broadcast(
         EVENT,
-        new Protocol.Json().put("intent", Parcels.encode(intent)).put("sticky", true).object());
+        new Protocol.Json().put("intent", AndroidValues.intent(intent)).put("sticky", true).object());
   }
 
   /**
@@ -249,7 +249,7 @@ public final class DeviceBroadcasts {
     if (!named && AppProcesses.multi()) {
       for (String sibling : AppProcesses.others()) if (DeviceBus.isRunning(sibling)) apps.add(sibling);
     }
-    String encoded = Parcels.encode(intent);
+    JSONObject encoded = AndroidValues.intent(intent);
     List<Step> chain = new ArrayList<>();
     if (!named || own) {
       List<Target> local = targets(intent, own, true);
@@ -332,7 +332,7 @@ public final class DeviceBroadcasts {
       JSONObject body =
           new Protocol.Json()
               .put("to", process)
-              .put("intent", Parcels.encode(intent))
+              .put("intent", AndroidValues.intent(intent))
               // The app's own: its receivers there that are not exported hear it too.
               .put("origin", DeviceBus.address())
               .object();
@@ -386,7 +386,7 @@ public final class DeviceBroadcasts {
     return new ArrayList<>(out);
   }
 
-  private static Result deliverRemote(Step step, String encoded, boolean named, Result in) {
+  private static Result deliverRemote(Step step, JSONObject encoded, boolean named, Result in) {
     JSONObject answer =
         ask(
             step.app,
@@ -397,13 +397,13 @@ public final class DeviceBroadcasts {
                 .put("index", step.index)
                 .put("code", in.code)
                 .put("data", in.data)
-                .put("extras", in.extras == null ? null : Parcels.encode(in.extras))
+                .put("extras", AndroidValues.bundleOrNull(in.extras))
                 .object());
     if (answer == null) return in;
     return new Result(
         answer.optInt("code", in.code),
         Protocol.string(answer, "data"),
-        Parcels.decode(Protocol.string(answer, "extras"), Bundle.CREATOR),
+        AndroidValues.bundle(answer, "extras"),
         answer.optBoolean("abort"));
   }
 
@@ -432,7 +432,7 @@ public final class DeviceBroadcasts {
     // From another of this app's own processes: its receivers not exported hear it too.
     boolean own = self.getPackageName().equals(AppProcesses.packageOf(from));
     if (!holds(Protocol.string(body, "permission"))) return;
-    Intent intent = Parcels.decode(Protocol.string(body, "intent"), Intent.CREATOR);
+    Intent intent = AndroidValues.intent(body, "intent");
     if (intent == null) return;
     if (body.optBoolean("sticky")) {
       receiving = true;
@@ -614,7 +614,7 @@ public final class DeviceBroadcasts {
       return new Protocol.Json()
           .put("code", code)
           .put("data", data)
-          .put("extras", extras == null ? null : Parcels.encode(extras))
+          .put("extras", AndroidValues.bundleOrNull(extras))
           .put("abort", abort)
           .object();
     }

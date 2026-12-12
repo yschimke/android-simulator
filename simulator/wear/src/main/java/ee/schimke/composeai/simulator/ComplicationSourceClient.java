@@ -297,7 +297,7 @@ final class ComplicationSourceClient {
             JSONObject summary = body.optJSONObject("summary");
             client.lastRemoteSummaryJson = summary != null ? summary.toString() : null;
             client.remoteHasTapAction = summary != null && summary.optBoolean("hasTapAction");
-            String encoded = Protocol.string(body, "data");
+            JSONObject encoded = body.optJSONObject("data");
             Parcelable decoded =
                 encoded != null
                     ? ComplicationParcels.decodeParcelable(app.getClassLoader(), encoded)
@@ -339,8 +339,7 @@ final class ComplicationSourceClient {
                   cl,
                   data -> {
                     served.lastData = data;
-                    String encoded =
-                        data instanceof Parcelable ? Parcels.encode((Parcelable) data) : null;
+                    Object encoded = ComplicationParcels.encodeParcelable(data);
                     long evalTime =
                         served.hostTimeMillis > 0
                             ? served.hostTimeMillis

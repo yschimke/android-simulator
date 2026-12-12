@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import org.json.JSONObject;
 import android.app.PendingIntent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -288,18 +289,32 @@ final class ComplicationParcels {
   }
 
   /**
-   * Decodes a Base64-encoded wire {@code ComplicationData} parcel using {@code classLoader}'s
+   * A wire {@code ComplicationData} as {@code android-values/1}'s parcelable ({@code {class,
+   * items}}), or {@link JSONObject#NULL} when it is not a parcelable or holds an item with no
+   * binder-wire form: the summary sent beside it still draws it.
+   */
+  static Object encodeParcelable(Object data) {
+    if (!(data instanceof Parcelable)) return JSONObject.NULL;
+    try {
+      return AndroidValues.parcelable((Parcelable) data);
+    } catch (IllegalArgumentException noBinderWireForm) {
+      return JSONObject.NULL;
+    }
+  }
+
+  /**
+   * Decodes a wire {@code ComplicationData} ({@link #encodeParcelable}) using {@code classLoader}'s
    * {@code ComplicationData.CREATOR}, or returns null if {@code classLoader} has no complication
    * wire classes (for example a resource-only WFF APK running without the runtime).
    */
   @SuppressWarnings("unchecked")
-  static Parcelable decodeParcelable(ClassLoader classLoader, String encoded) {
-    if (encoded == null || encoded.isEmpty()) return null;
+  static Parcelable decodeParcelable(ClassLoader classLoader, JSONObject encoded) {
+    if (encoded == null) return null;
     try {
       Class<?> dataType = Class.forName(DATA_CLASS, false, classLoader);
       Parcelable.Creator<Parcelable> creator =
           (Parcelable.Creator<Parcelable>) dataType.getField("CREATOR").get(null);
-      return Parcels.decode(encoded, creator);
+      return AndroidValues.parcelable(encoded, creator);
     } catch (ReflectiveOperationException | RuntimeException ignored) {
       return null;
     }
