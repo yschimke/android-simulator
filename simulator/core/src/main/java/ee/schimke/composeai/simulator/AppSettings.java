@@ -25,6 +25,7 @@ import org.json.JSONObject;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowAlarmManager;
 import org.robolectric.shadows.ShadowAppOpsManager;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowNotificationManager;
 import org.robolectric.shadows.ShadowNotificationManager;
 import org.robolectric.shadows.ShadowPackageManager;
 import org.robolectric.shadows.ShadowPowerManager;
@@ -117,6 +118,23 @@ public final class AppSettings {
     this.app = app;
     this.protocol = protocol;
     this.broadcaster = broadcaster;
+    this.grants =
+        (name, on) -> {
+          org.robolectric.shadows.ShadowApplication shadowApp = Shadow.extract(app);
+          if (on) shadowApp.grantPermissions(name);
+          else shadowApp.denyPermissions(name);
+        };
+  }
+
+  /** Grants or revokes a runtime permission a setting stands for: Robolectric's alone by default. */
+  private java.util.function.BiConsumer<String, Boolean> grants;
+
+  /**
+   * Routes the runtime permissions a setting stands for (the notifications switch is {@code
+   * POST_NOTIFICATIONS}) through [permissions], so its model keeps them.
+   */
+  public void grantsThrough(Permissions permissions) {
+    this.grants = permissions::setGranted;
   }
 
   /**
@@ -173,7 +191,15 @@ public final class AppSettings {
    */
   public boolean set(Setting setting, boolean on) {
     if (read(setting) == on) return false;
-    apply(app, setting, on);
+    // From Android 13 the app's notifications switch is its POST_NOTIFICATIONS grant: turning it
+    // off only denies the grant, so granting it again (a permissions command or the app's own
+    // request) turns notifications back on, as on a device.
+    boolean grant =
+        setting == Setting.NOTIFICATIONS
+            && Build.VERSION.SDK_INT >= 33
+            && Permissions.targetSdk(app) >= 33;
+    if (on || !grant) apply(app, setting, on);
+    if (grant) grants.accept(android.Manifest.permission.POST_NOTIFICATIONS, on);
     setOp(app, setting, on);
     // The app's other processes hold the new value before any of them hears the change.
     share();
@@ -215,6 +241,19 @@ public final class AppSettings {
       default:
         throw new IllegalArgumentException(setting.id);
     }
+  }
+
+  /**
+   * The app's notifications switch, without the {@code POST_NOTIFICATIONS} grant that {@code
+   * areNotificationsEnabled} includes from Android 13.
+   */
+  static boolean notificationsSetting(Application app) {
+    NotificationManager manager = app.getSystemService(NotificationManager.class);
+    if (manager == null) return false;
+    Object shadow = Shadow.extract(manager);
+    return shadow instanceof SimulatorShadowNotificationManager s
+        ? s.settingEnabled()
+        : manager.areNotificationsEnabled();
   }
 
   /** Every setting, as the app reads it, and each of its channels' importance. */
@@ -351,6 +390,9 @@ public final class AppSettings {
   JSONObject state() throws JSONException {
     JSONObject saved = describe();
     saved.remove("package");
+    // The switch alone: from Android 13 what the app reads also needs POST_NOTIFICATIONS, which
+    // Permissions keeps, and a later grant must find the switch still on.
+    saved.put(Setting.NOTIFICATIONS.id, notificationsSetting(app));
     JSONObject channels = new JSONObject();
     for (Map.Entry<String, Integer> kept : keptChannels.entrySet()) {
       channels.put(kept.getKey(), importanceName(kept.getValue()));

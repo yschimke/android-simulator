@@ -262,9 +262,11 @@ public class WebViewTabTest {
   public void aLoadReportsItsPageAndTitle() throws Exception {
     tab.navigate(base + "/", null);
     assertEquals("started " + base + "/", recorder.await("started"));
+    // The page's own title is reported as its <head> is parsed (after the host, which stands in
+    // until then), before the body's script logs and before the load is reported finished, as a
+    // device's WebView has it.
+    assertEquals("title Home", recorder.await("title Home"));
     assertEquals("console log hello 42", recorder.await("console"));
-    // The title is read before the load is reported finished, as a device's WebView has it.
-    assertEquals("title Home", recorder.await("title"));
     recorder.await("finished");
     assertEquals("\"Home\"", tab.evaluate("document.title").get(5, TimeUnit.SECONDS));
     assertEquals("TestAgent/1.0 wv", tab.evaluateNow("navigator.userAgent"));

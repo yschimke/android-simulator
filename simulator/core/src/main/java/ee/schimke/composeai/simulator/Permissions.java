@@ -488,6 +488,17 @@ public final class Permissions {
     }
   }
 
+  /**
+   * Grants or revokes [name] as the user would in Settings (the app's notifications switch is
+   * {@code POST_NOTIFICATIONS} from Android 13): the model and the grant change together, so a
+   * later request or {@code permissions} command does not put the old state back.
+   */
+  public void setGranted(String name, boolean granted) {
+    known.add(name);
+    model().set(name, granted);
+    sync();
+  }
+
   /** Applies the model's state to Robolectric: grants and the rationale flag. */
   private void sync() {
     ShadowPackageManager pm = Shadow.extract(app.getPackageManager());

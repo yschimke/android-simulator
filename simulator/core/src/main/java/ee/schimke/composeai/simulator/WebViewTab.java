@@ -292,6 +292,30 @@ final class WebViewTab implements AutoCloseable {
   /** The binding the Java bridge's methods returning nothing call. */
   static final String BRIDGE_BINDING = "__simulatorJavaBridge";
 
+  /** The binding {@link #TITLE_SCRIPT} calls with the page's new title. */
+  static final String TITLE_BINDING = "__simulatorTitle";
+
+  /**
+   * Reports the main frame's {@code document.title} whenever it changes (not an iframe's, which
+   * {@code getTitle()} never reports), not only at a load: a device's WebView
+   * updates {@code getTitle()} and calls {@code onReceivedTitle} as soon as the page sets it, which
+   * a Turbo visit (history.pushState, then a new title) relies on.
+   */
+  static final String TITLE_SCRIPT =
+      "(() => {\n"
+          + "  const post = globalThis."
+          + TITLE_BINDING
+          + ";\n"
+          + "  if (typeof post !== 'function' || window !== window.top) return;\n"
+          + "  let last = null;\n"
+          + "  const check = () => {\n"
+          + "    const now = document.title;\n"
+          + "    if (now !== last) { last = now; if (now) post(now); }\n"
+          + "  };\n"
+          + "  new MutationObserver(check)\n"
+          + "      .observe(document, {subtree: true, childList: true, characterData: true});\n"
+          + "})();";
+
   static final int JPEG_QUALITY = 80;
 
   private static String context;
@@ -381,8 +405,10 @@ final class WebViewTab implements AutoCloseable {
     cdp.call(session, "Page.setLifecycleEventsEnabled", json("enabled", Boolean.TRUE));
     cdp.call(session, "Runtime.addBinding", json("name", ExternalNavigations.BINDING));
     cdp.call(session, "Runtime.addBinding", json("name", BRIDGE_BINDING));
+    cdp.call(session, "Runtime.addBinding", json("name", TITLE_BINDING));
     cdp.call(
         session, "Page.addScriptToEvaluateOnNewDocument", json("source", ExternalNavigations.GUARD_SCRIPT));
+    cdp.call(session, "Page.addScriptToEvaluateOnNewDocument", json("source", TITLE_SCRIPT));
     tab.fetchPatterns();
     cdp.call("", "Target.setDiscoverTargets", json("discover", Boolean.TRUE));
     tab.userAgent(userAgent);
@@ -451,6 +477,17 @@ final class WebViewTab implements AutoCloseable {
         session,
         "Emulation.setUserAgentOverride",
         json("userAgent", userAgent, "platform", "Linux armv8l"));
+  }
+
+  /** The page's {@code prefers-color-scheme}: dark or light. */
+  void colorScheme(boolean dark) {
+    cdp.send(
+        session,
+        "Emulation.setEmulatedMedia",
+        json(
+            "features",
+            new JSONArray()
+                .put(json("name", "prefers-color-scheme", "value", dark ? "dark" : "light"))));
   }
 
   /** {@code blockNetworkLoads}: the page is offline, as a device's WebView then fails a load. */
@@ -1049,7 +1086,11 @@ final class WebViewTab implements AutoCloseable {
         if (ExternalNavigations.BINDING.equals(name)) {
           external(params.optString("payload"), false, true, true);
         } else if (BRIDGE_BINDING.equals(name)) {
-          client.bridge(params.optString("payload"));
+          String payload = params.optString("payload");
+          bridgeTitle(payload);
+          client.bridge(payload);
+        } else if (TITLE_BINDING.equals(name)) {
+          retitle(params.optString("payload"));
         }
       }
       case "Page.frameRequestedNavigation" ->
@@ -1288,6 +1329,7 @@ final class WebViewTab implements AutoCloseable {
       kind = Kind.RESOURCE;
     }
     Request paused = new Request(requestId, kind, resource, redirect, type, postData, load);
+    if (kind == Kind.BRIDGE) bridgeTitle(postData);
     if (kind != Kind.NAVIGATION) {
       client.request(paused);
       return;
@@ -1325,6 +1367,29 @@ final class WebViewTab implements AutoCloseable {
   /** Paused navigations whose {@code Network.requestWillBeSent} has not come yet, by its id. */
   private final Map<String, Request> awaitingGesture =
       new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** [now] is the page's title: the client hears of it if it changed. */
+  private void retitle(String now) {
+    if (now != null && !now.isEmpty() && !now.equals(title)) {
+      title = now;
+      client.title(now);
+    }
+  }
+
+  /**
+   * A Java bridge call carries the page's title ({@code t}) as it was when the page made the call,
+   * so the app's method sees the title the page had set by then: Hotwire Native reads {@code
+   * getTitle()} for its toolbar from its visit-completed callback, before {@link #TITLE_SCRIPT}'s
+   * observer has run.
+   */
+  private void bridgeTitle(String payload) {
+    if (payload == null || payload.isEmpty()) return;
+    try {
+      retitle(new JSONObject(payload).optString("t", ""));
+    } catch (org.json.JSONException e) {
+      // Not a bridge message: nothing to note.
+    }
+  }
 
   /**
    * The main frame's document at [finishedUrl] has loaded: its title is read first, so the page's

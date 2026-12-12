@@ -2295,8 +2295,8 @@ class Commands:
     ) -> Any:
         """`webview`: the app's WebViews (below): `tabs` (`tab`, `url`, `title`, `progress`,
         `canGoBack`, `attached`, `shown`, `interfaces`), `available` and why not; with `eval`, the
-        script's value in `tab` (else the newest) as `evaluateJavascript` reports it (`result`,
-        JSON)
+        script's value in `tab` (else the newest on screen, else the newest) as `evaluateJavascript`
+        reports it (`result`, JSON)
           timeout_ms: default 10000
         """
         return self._send(

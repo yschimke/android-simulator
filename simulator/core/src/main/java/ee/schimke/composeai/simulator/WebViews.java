@@ -150,7 +150,7 @@ public final class WebViews {
 
   /**
    * The {@code webview} command: the open pages; with {@code eval}, a script's value in one ({@code
-   * id}, else the newest), as {@code evaluateJavascript} reports it.
+   * tab}, else the newest on screen, else the newest), as {@code evaluateJavascript} reports it.
    */
   static JSONObject command(JSONObject c) throws Exception {
     if (c.has("eval")) {
@@ -168,11 +168,18 @@ public final class WebViews {
     return state;
   }
 
+  /**
+   * WebView [id]; without one, the newest on screen, so an app that keeps a WebView per tab (or a
+   * hidden one it made later) is read where a person is looking; else the newest.
+   */
   private static WebViewProviderHandler page(int id) {
     WebViewProviderHandler found = null;
+    WebViewProviderHandler shown = null;
     for (WebViewProviderHandler page : pages()) {
       if (id < 0 || page.id == id) found = page;
+      if (id < 0 && page.shown()) shown = page;
     }
+    if (shown != null) found = shown;
     if (found == null) {
       throw new IllegalArgumentException(id < 0 ? "no WebView is open" : "no WebView " + id);
     }

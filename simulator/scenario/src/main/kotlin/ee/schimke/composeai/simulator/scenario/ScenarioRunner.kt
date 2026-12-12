@@ -428,6 +428,14 @@ object ScenarioRunner {
           // 1. Dispatch any command part of the step (a step can also carry snapshot + expect).
           val commands = buildCommandsForStep(step, device)
           for (cmd in commands) {
+            // A tap on a selector waits, as a label's does, for its node to be uncovered.
+            if ((cmd["cmd"] as? JsonPrimitive)?.contentOrNull == "tap" && "x" !in cmd) {
+              val selector = cmd.filterKeys { it in TAP_SELECTOR_KEYS }
+              if (selector.isNotEmpty()) {
+                val index = (cmd["index"] as? JsonPrimitive)?.intOrNull ?: 0
+                phone.awaitUncovered(selector, index, target)
+              }
+            }
             val reply = transport.send(cmd)
             if ((reply["ok"] as? JsonPrimitive)?.booleanOrNull == false) {
               val err = (reply["error"] as? JsonPrimitive)?.contentOrNull ?: reply.toString()
@@ -764,7 +772,7 @@ object ScenarioRunner {
     )
   }
 
-  private fun buildCommandsForStep(step: JsonObject, device: String?): List<JsonObject> {
+  internal fun buildCommandsForStep(step: JsonObject, device: String?): List<JsonObject> {
     val commands = mutableListOf<JsonObject>()
     fun withDevice(base: Map<String, JsonElement>): JsonObject {
       val merged = LinkedHashMap(base)
@@ -819,8 +827,8 @@ object ScenarioRunner {
         "http" to "http",
         "screenReader" to "screenReader",
         "focus" to "focus",
-        "text" to "text",
-        "key" to "key",
+        // `text` and `key` have their own handling below: listed here as well, each step was sent
+        // twice (typed text doubled, a key pressed twice).
       )
     for ((stepKey, cmdName) in directCommands) {
       val payload = step[stepKey] ?: continue
@@ -836,18 +844,6 @@ object ScenarioRunner {
             commands +=
               withDevice(
                 mapOf("cmd" to JsonPrimitive("screenReader"), "enabled" to JsonPrimitive(enabled)),
-              )
-          }
-          "text" -> {
-            commands +=
-              withDevice(
-                mapOf("cmd" to JsonPrimitive("text"), "text" to JsonPrimitive(payload.content)),
-              )
-          }
-          "key" -> {
-            commands +=
-              withDevice(
-                mapOf("cmd" to JsonPrimitive("key"), "key" to JsonPrimitive(payload.content)),
               )
           }
         }
@@ -1244,6 +1240,9 @@ object ScenarioRunner {
             ((tap["index"] as? JsonPrimitive)?.intOrNull ?: 0) < 0)
       else -> false
     }
+
+  private val TAP_SELECTOR_KEYS =
+    setOf("text", "desc", "textContains", "descContains", "resourceId", "cls", "clickable")
 
   private val PHONE_EXPECTATIONS = setOf("shown", "notShown", "appErrors", "crash", "announced")
 

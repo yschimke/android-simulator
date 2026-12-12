@@ -962,7 +962,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `browser` | `answer`? (a page id, or `"next"`), `url`?, `cancel`? | with `--browser script`, the pages open in the device's browser ([below](#the-browser---browser)); `url` answers one with where the browser went, `cancel` closes it; without an answer, the mode and the open pages |
 | `browser` (`--browser device`) | `url`?, `start`? | the device browser's open pages (`url`, `title`, `customTab`), and `available: false` with the `error` once its Chromium could not start; `start` starts it now rather than on the first link (`available` either way); `url` opens one, as a link from elsewhere does ([below](#the-browser---browser)) |
 | `browser` (`--browser host`) | `op`? (`state` / `open` / `screenshot` / `fill` / `click` / `eval` / `wait` / `close`), `tab`?, `url`?, `selector`?, `value`?, `expression`?, `path`?, `timeoutMs`? (10000) | answered by the CLI: the host Chromium's tabs ([below](#the-browser---browser)); `state` (the default) lists `tabs` (`tab`, `url`, `title`, `opener`); `fill` types `value` into `selector`, `click` clicks it, `wait` waits for `selector` or for `url` in the tab's URL (`met`), `eval` returns the `value` of `expression`, `screenshot` writes a PNG to `path` (else base64 `png`). All but `state` and `open` act on `tab`, default the last opened still open |
-| `webview` | `eval`?, `tab`?, `timeoutMs`? (10000) | the app's WebViews ([below](#webview---webview)): `tabs` (`tab`, `url`, `title`, `progress`, `canGoBack`, `attached`, `shown`, `interfaces`), `available` and why not; with `eval`, the script's value in `tab` (else the newest) as `evaluateJavascript` reports it (`result`, JSON) |
+| `webview` | `eval`?, `tab`?, `timeoutMs`? (10000) | the app's WebViews ([below](#webview---webview)): `tabs` (`tab`, `url`, `title`, `progress`, `canGoBack`, `attached`, `shown`, `interfaces`), `available` and why not; with `eval`, the script's value in `tab` (else the newest on screen, else the newest) as `evaluateJavascript` reports it (`result`, JSON) |
 | `assistant` | `invoke`? (a capability, e.g. `actions.intent.OPEN_APP_FEATURE`), `params`? (built-in intent parameter → value) | the App Actions capabilities of the app's `shortcuts.xml`; `invoke` starts the activity the first fulfilling intent names, as Assistant does ([below](#app-actions-appsearch-and-app-functions)) |
 | `appfunctions` | `execute`? (a function id), `params`? (JSON), `service`?, `describe`? | the app's `AppFunctionService`s and function ids; `describe` adds each function's `metadata` (description, JSON Schemas of its parameters and result); `execute` calls one (`--sdk 36`), replying with its result document |
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity; one that changes the display's size makes it a new display, as `display size` does: upright, with no preset and no fold |
@@ -1872,7 +1872,7 @@ commits; `sameDocument` for the History API), `loaded`, `title`, `override` (a n
 `error`, `code`; or no Chromium), `crashed` (the page's renderer went away) and `closed`
 (`collected` when the app dropped it). The `webview` command lists the open WebViews (`tabs`:
 `tab`, `url`, `title`, `progress`, `canGoBack`, `attached`, `shown`, `interfaces`) and with `eval`
-runs a script in one (`tab`, else the newest), answering its value as `evaluateJavascript` would.
+runs a script in one (`tab`, else the newest on screen, else the newest), answering its value as `evaluateJavascript` would.
 `-Dcomposeai.simulator.browser.trace=true` prints every page event but frames to stderr.
 
 Home Assistant Companion, against a real Home Assistant: onboarding's WebView shows HA's login
@@ -3435,7 +3435,9 @@ steps:
   or description containing it. `tap: Connect` taps the first match and waits for the screen to
   settle; `tap: { label: Connect, index: -1 }` taps the last (a card's button after its title of
   the same text), `optional: true` does nothing when the label isn't shown, and `settle: false`
-  doesn't wait. A selector (`{ resourceId: username }`, `text`, `desc`, `textContains`,
+  doesn't wait. A tap waits (up to 10 s) while its node is covered: `find` and `tap` report
+  `coveredBy`, the clickable node drawn over its centre, such as a WebView's loading overlay still
+  up although the page's nodes are already listed. A selector (`{ resourceId: username }`, `text`, `desc`, `textContains`,
   `descContains`, `cls`, `clickable`) stands in for a label anywhere. A `tap` with a point or a
   selector and none of those keys is the `tap` command, as before.
 - **`waitFor`** polls, letting the app run half a second between looks, until a label is shown
