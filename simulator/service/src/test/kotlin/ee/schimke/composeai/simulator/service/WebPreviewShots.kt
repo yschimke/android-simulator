@@ -125,6 +125,7 @@ class WebPreviewShots {
       frame(SimulatorDevice.PHONE, splash(SimulatorDevice.PHONE, foldable)),
       foldable,
     )
+    val builds = SimulatorBuildRegistry(File(dir.toFile(), "sim-builds"), onLog = {})
     val engine =
       embeddedServer(CIO, host = "127.0.0.1", port = 0) {
         install(WebSockets)
@@ -134,6 +135,19 @@ class WebPreviewShots {
             isOperator = { it.request.headers[SIMULATOR_ADMIN_HEADER] == TOKEN },
             signedInActor = { null },
             enabled = true,
+          )
+          // For a branch's lasting link: no builds, so the operator is told there is none, and a
+          // visitor with no session is asked to sign in.
+          installSimulatorBuildRoutes(
+            simulator = sim,
+            builds = builds,
+            oidcVerifier = null,
+            github = null,
+            publicUrl = null,
+            webhookSecret = null,
+            isOperator = { it.request.headers[SIMULATOR_ADMIN_HEADER] == TOKEN },
+            signedInLogin = { null },
+            signIn = SimulatorSignIn(startPath = "/auth/github", logoutPath = "/auth/logout"),
           )
         }
       }
@@ -159,6 +173,7 @@ class WebPreviewShots {
       }
     } finally {
       sim.close()
+      builds.close()
       engine.stop(100, 500)
     }
     File(out, "index.json")
@@ -646,6 +661,18 @@ class WebPreviewShots {
     await(".device.pending.phone button.go")
     page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "foldable")
     shot("embed-start-foldable", "Embed: an anonymous embed's phone switched to a foldable")
+
+    // A branch's lasting link, for the same visitor: asked to sign in first. Its status is the
+    // answer, which the browser reports as an error, so it is checked here rather than watched.
+    page = page.context().newPage()
+    assertEquals(401, page.navigate("$base/p/example/app/main?variant=sduiDebug")?.status())
+    await("a.button.primary")
+    shot("branch-link-sign-in", "Branch link: a visitor is asked to sign in")
+    // And for the operator, a branch nothing has been published from.
+    page = browser.newContext(contextOptions()).newPage()
+    assertEquals(404, page.navigate("$base/p/example/app/main")?.status())
+    await("p.message")
+    shot("branch-link-no-build", "Branch link: no build of the branch to run")
   }
 
   private fun frame(device: SimulatorDevice, png: ByteArray): SimulatorSessions.Frame {
