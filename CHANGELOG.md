@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.48.0](https://github.com/yschimke/android-simulator/compare/v0.47.0...v0.48.0) (2026-12-12)
+
+
+### Features
+
+* a custom view's own controls work in another app's shade ([#537](https://github.com/yschimke/android-simulator/issues/537)) ([26d16b7](https://github.com/yschimke/android-simulator/commit/26d16b76a3cf263a0aabd8c5aff77bd1e3880bb6))
+* **bionic:** trace a native game's frame rate with ANDROID_SIMULATOR_TRACE=frames ([#543](https://github.com/yschimke/android-simulator/issues/543)) ([942399c](https://github.com/yschimke/android-simulator/commit/942399c9ffabbc658daee8d2bbb9dafbb766879c))
+* bridge a paired phone's notifications to its watch between worlds ([#554](https://github.com/yschimke/android-simulator/issues/554)) ([2402a2e](https://github.com/yschimke/android-simulator/commit/2402a2e2404007a58190bf0aac9bdc8652d50582))
+* **cast:** a receiver that fetches what it is loaded with ([#556](https://github.com/yschimke/android-simulator/issues/556)) ([3e182db](https://github.com/yschimke/android-simulator/commit/3e182db827e4390123c6d91b09851690522c1e29))
+* **desktop:** decide a sandboxed app's hosts per session with --host-approval ([#547](https://github.com/yschimke/android-simulator/issues/547)) ([c353419](https://github.com/yschimke/android-simulator/commit/c3534194f0f43343287e6bd4963e6e48b6345931))
+* notifications outlive their process through PendingIntent records in the world ([#541](https://github.com/yschimke/android-simulator/issues/541)) ([4daeb73](https://github.com/yschimke/android-simulator/commit/4daeb73685ba0acb67038d740dee953f85b37490))
+* publish sim-transport/1; the hub routes frames by their to ([#552](https://github.com/yschimke/android-simulator/issues/552)) ([ba37084](https://github.com/yschimke/android-simulator/commit/ba37084b33b96726fd278818de8abf6c35cb4554))
+* **scenario:** dump the simulator's threads at a scenario's first failed step ([#551](https://github.com/yschimke/android-simulator/issues/551)) ([efcc4b3](https://github.com/yschimke/android-simulator/commit/efcc4b3c9a9707dbf50e35d5475df71befc15cc3))
+* **service:** let operators approve hosts in sim.coo.ee sessions ([#555](https://github.com/yschimke/android-simulator/issues/555)) ([97c5c84](https://github.com/yschimke/android-simulator/commit/97c5c84d6536d7988e343affe7314eb217b8e451))
+* the device's battery, networks and clock are the world's ([#544](https://github.com/yschimke/android-simulator/issues/544)) ([4b11d62](https://github.com/yschimke/android-simulator/commit/4b11d62f9c864e366dcd143e0b11d39073523914))
+
+
+### Bug Fixes
+
+* **bionic:** run the Unity sample from its release APK, no licence needed ([#540](https://github.com/yschimke/android-simulator/issues/540)) ([860ae57](https://github.com/yschimke/android-simulator/commit/860ae57b3f54640a978638a23e23a0dd1a25137e))
+* **cast:** the receiver follows redirects, checks the CORS origin, and keeps a load through play and pause ([#559](https://github.com/yschimke/android-simulator/issues/559)) ([cd836d3](https://github.com/yschimke/android-simulator/commit/cd836d3edec006fe27e695945bfb487d0cb8f64a))
+* download android-all from Google's Maven Central mirror, retrying 429s ([#542](https://github.com/yschimke/android-simulator/issues/542)) ([d459ba8](https://github.com/yschimke/android-simulator/commit/d459ba8ce92fb25be4ed5e095dcfced23c1c69e7))
+* make the RC and Wasm players match the device's pictures ([#538](https://github.com/yschimke/android-simulator/issues/538)) ([c555a8b](https://github.com/yschimke/android-simulator/commit/c555a8b7596469ee9cd492b6b36a89b3c3f0222e))
+* **simulator:** backdrop blur and icon fonts in RC players; cache player Wasm ([#545](https://github.com/yschimke/android-simulator/issues/545)) ([a04a60e](https://github.com/yschimke/android-simulator/commit/a04a60ea0911c4a015b38fb471ddb01c85c357d0))
+* **simulator:** start the simulated monotonic clock level with the host's ([#557](https://github.com/yschimke/android-simulator/issues/557)) ([d6b277e](https://github.com/yschimke/android-simulator/commit/d6b277e3614ac06b0b2839c36230cd14894c90c9))
+* three flaky CI tests: lost frame requests, JDWP VMStart, WebView JavaScript switch ([#546](https://github.com/yschimke/android-simulator/issues/546)) ([1a72fdf](https://github.com/yschimke/android-simulator/commit/1a72fdf2ca2210394ca2630cd67d56c1c384c354))
+* **webview:** titles, dark mode, notification grant and scenario taps from a Hotwire Native trial ([#553](https://github.com/yschimke/android-simulator/issues/553)) ([69e2416](https://github.com/yschimke/android-simulator/commit/69e24162f58e0bb97d5e6882b05522777c2b3449))
+
+
+### Performance Improvements
+
+* **service:** write the first RC document as the session comes up ([#558](https://github.com/yschimke/android-simulator/issues/558)) ([5e5628e](https://github.com/yschimke/android-simulator/commit/5e5628e50057e5b6b11d1e5b8534c2fdc374a971))
+* **viewer:** fetch the Wasm player's files while the app launches ([#550](https://github.com/yschimke/android-simulator/issues/550)) ([c616adb](https://github.com/yschimke/android-simulator/commit/c616adb4d50e41a6691cb11df6793d91f7b83491))
+
 ## [0.47.0](https://github.com/yschimke/android-simulator/compare/v0.46.0...v0.47.0) (2026-12-12)
 
 
