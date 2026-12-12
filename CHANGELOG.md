@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.0.0](https://github.com/yschimke/android-simulator/compare/v0.49.0...v1.0.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* publish sim-device-bus/1, the device bus envelope and op catalogue ([#566](https://github.com/yschimke/android-simulator/issues/566))
+
+### Features
+
+* a plain-Python device-bus node, run against the real world ([#575](https://github.com/yschimke/android-simulator/issues/575)) ([eb539f3](https://github.com/yschimke/android-simulator/commit/eb539f3cd2dd162b27e585f0b9211787735cc7f9))
+* android-values/1 for every device-bus value and the activity frame ([#572](https://github.com/yschimke/android-simulator/issues/572)) ([7bc2631](https://github.com/yschimke/android-simulator/commit/7bc2631bab28467a83bd7d495d28ca5530faa33a))
+* every device has its world by default ([#577](https://github.com/yschimke/android-simulator/issues/577)) ([afab148](https://github.com/yschimke/android-simulator/commit/afab148a38eeb69ed4b04f3544e8e83ce4decccb))
+* negotiate parcel encodings in hello; binder-wire/1 between apps ([#571](https://github.com/yschimke/android-simulator/issues/571)) ([8f7482a](https://github.com/yschimke/android-simulator/commit/8f7482a5536894575a8a12982183fd77f2b73a69))
+* publish sim-device-bus/1, the device bus envelope and op catalogue ([#566](https://github.com/yschimke/android-simulator/issues/566)) ([c419331](https://github.com/yschimke/android-simulator/commit/c419331f71a2e9dcef8b82d8cf49982cbb0e0da5))
+* record the hubs' frames and check them against the wire contracts ([#573](https://github.com/yschimke/android-simulator/issues/573)) ([456868f](https://github.com/yschimke/android-simulator/commit/456868f9a806a7e2d2d65745eca76d3d722cb30c))
+* sim-launch/1, one launch manifest per node ([#576](https://github.com/yschimke/android-simulator/issues/576)) ([b9ba930](https://github.com/yschimke/android-simulator/commit/b9ba9306b9ed4d10d193aa30d9eb6d5248ad6ab5))
+* **simulator:** name Google Fonts in display lists for the player to fetch ([#574](https://github.com/yschimke/android-simulator/issues/574)) ([15e1082](https://github.com/yschimke/android-simulator/commit/15e1082e9e58328b77a9ff07dd4fe87888ad0534))
+* the host can draw a phone status bar as a Remote Compose document ([#578](https://github.com/yschimke/android-simulator/issues/578)) ([25f3add](https://github.com/yschimke/android-simulator/commit/25f3add3d7e0979875b8793c251ceecfc1f6885e))
+
+
+### Bug Fixes
+
+* **core:** draw an app's own font as its glyph outlines in display lists ([#564](https://github.com/yschimke/android-simulator/issues/564)) ([7483e7a](https://github.com/yschimke/android-simulator/commit/7483e7a9a0e42e898b995a2b365d603066eb6dfd))
+* **core:** embed an app's own font in RC documents instead of its outlines ([#569](https://github.com/yschimke/android-simulator/issues/569)) ([d7dbbb0](https://github.com/yschimke/android-simulator/commit/d7dbbb07a87730bcbf6ae84835f30958f538dfcb))
+* **service:** stage rc-player-wasm 4.13.0, which fetches google: fonts ([#579](https://github.com/yschimke/android-simulator/issues/579)) ([cfb00a6](https://github.com/yschimke/android-simulator/commit/cfb00a6ba4da0a31ea017cd27af0b2a440991415))
+* **simulator:** end a passed-on response at once when its far side closes ([#568](https://github.com/yschimke/android-simulator/issues/568)) ([34b542a](https://github.com/yschimke/android-simulator/commit/34b542a07acd2c928c66364a54872dc33779c79c))
+* stop the shade and share sheet shots flaking on a scrollbar fade ([#580](https://github.com/yschimke/android-simulator/issues/580)) ([d5d6bc9](https://github.com/yschimke/android-simulator/commit/d5d6bc9231c8e55f38fedeb134c8421c374e8f6f))
+
 ## [0.49.0](https://github.com/yschimke/android-simulator/compare/v0.48.0...v0.49.0) (2026-12-12)
 
 
