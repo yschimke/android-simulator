@@ -121,6 +121,10 @@ on:
         description: Android SDK packages to install (space- or newline-separated).
         type: string
         default: platform-tools platforms;android-36
+      lfs:
+        description: Check out Git LFS files for the build (a project whose resources are in LFS).
+        type: boolean
+        default: false
       gradle:
         description: Set up Gradle with a read-only cache.
         type: boolean
@@ -456,6 +460,7 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.head_sha }}
           persist-credentials: false
+          lfs: ${{ inputs.lfs }}
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
