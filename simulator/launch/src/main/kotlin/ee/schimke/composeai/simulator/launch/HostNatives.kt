@@ -422,20 +422,36 @@ public object HostNatives {
       served += "lib${choice.loadName}.so"
       if (dir !in dirs) dirs += dir
       for ((key, value) in choice.library.properties) {
-        val filled = value.replace("{dir}", dir.absolutePath)
-        val before = properties[key]
-        properties[key] =
-          if (before == null || !key.endsWith(".library.path")) filled
-          else
-            before
-              .split(File.pathSeparator)
-              .plus(filled)
-              .distinct()
-              .joinToString(File.pathSeparator)
+        properties[key] = joined(key, properties[key], value.replace("{dir}", dir.absolutePath))
       }
     }
     return Resolution(dirs, properties, served)
   }
+
+  /**
+   * [before] and then [after], as [resolution] combines libraries' properties: a search path (a
+   * property named `*.library.path`) joins the values of both, in order, each directory once; any
+   * other property takes [after]'s value.
+   */
+  public fun joinProperties(
+    before: Map<String, String>,
+    after: Map<String, String>,
+  ): Map<String, String> {
+    val properties = LinkedHashMap(before)
+    for ((key, value) in after) properties[key] = joined(key, properties[key], value)
+    return properties
+  }
+
+  private fun joined(key: String, before: String?, value: String): String =
+    if (before == null || !key.endsWith(".library.path")) value
+    else
+      before
+        .split(File.pathSeparator)
+        .plus(value.split(File.pathSeparator))
+        .distinct()
+        .joinToString(
+          File.pathSeparator,
+        )
 
   /**
    * The host builds for [apk] at [sdk] from a provisioned, read-only directory [root] (its

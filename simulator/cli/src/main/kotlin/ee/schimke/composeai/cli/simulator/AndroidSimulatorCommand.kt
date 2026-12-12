@@ -3225,7 +3225,7 @@ class AndroidSimulatorCommand(
         BionicLibraries.prepare(apk, standIns, HostNativesProvision.cacheRoot()) ?: return@let
       return HostNatives(
         withJvmLibraryPath(listOf(dir), System.getProperty("java.library.path")),
-        mapOf(BionicLibraries.PROPERTY to dir.absolutePath),
+        BionicLibraries.properties(dir),
       )
     }
     val fetcher = HostNativesProvision.fetcherFor(environment.httpClientFactory)
@@ -3262,7 +3262,13 @@ class AndroidSimulatorCommand(
     val dirs = listOfNotNull(flutter?.shimDir) + resolved.dirs + listOfNotNull(rest)
     if (dirs.isEmpty()) return HostNatives(emptyList(), emptyMap())
     var properties = resolved.properties
-    if (rest != null) properties = properties + (BionicLibraries.PROPERTY to rest.absolutePath)
+    if (rest != null) {
+      properties =
+        ee.schimke.composeai.simulator.launch.HostNatives.joinProperties(
+          properties,
+          BionicLibraries.properties(rest),
+        )
+    }
     if (flutter != null) {
       properties = properties + (FlutterHostEngine.PROPERTY to flutter.engineDir.absolutePath)
     }

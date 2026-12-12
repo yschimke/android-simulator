@@ -38,6 +38,18 @@ public object BionicLibraries {
   /** `SoLoaderHost.BIONIC_DIR`. */
   public const val PROPERTY: String = "composeai.simulator.bionic.dir"
 
+  /**
+   * JNA's search path. JNA does not read `java.library.path`, so a library an app opens through JNA
+   * (a UniFFI binding's: Element X's `libmatrix_sdk_ffi.so`) is found in the readied directory only
+   * through this, as for its host builds (`SIMULATOR_NATIVE_LIBRARIES.md`). `SoLoaderHost` has
+   * already loaded it from there, so JNA's `dlopen` gets that copy.
+   */
+  public const val JNA_LIBRARY_PATH: String = "jna.library.path"
+
+  /** The system properties a simulator takes for [dir], a directory [prepare] readied. */
+  public fun properties(dir: File): Map<String, String> =
+    mapOf(PROPERTY to dir.absolutePath, JNA_LIBRARY_PATH to dir.absolutePath)
+
   /** Bumped when [rewrite] changes what it writes, so cached directories are rebuilt. */
   internal const val STAMP = "bionic-4"
 

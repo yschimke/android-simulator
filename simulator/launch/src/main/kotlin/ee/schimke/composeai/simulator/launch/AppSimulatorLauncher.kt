@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.ZipFile
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -933,7 +934,7 @@ public object AppSimulatorLauncher {
         java.util.concurrent.atomic.AtomicReference(
           pooledIndex?.let { i ->
             val (device, apk) = bundle[i]
-            val natives = hostNatives(host, apk, launch.sdkOf(device))
+            val natives = hostNatives(host, apk, launch.sdkOf(device), launch.properties)
             if (natives.dirs.all { dir -> nativeRoots(host).any { dir.startsWith(it) } }) {
               pool!!.take(poolKey(launch, device), host.sandbox)
             } else null
@@ -1052,7 +1053,7 @@ public object AppSimulatorLauncher {
             (if (host.sandbox == null) emptyMap()
             else mapOf(PROPERTY_PID to "${jailPids.getAndIncrement()}"))
         val classes = conversion(i).classesJar
-        val natives = hostNatives(host, apk, launchNow.sdkOf(device))
+        val natives = hostNatives(host, apk, launchNow.sdkOf(device), launchNow.properties)
         // Only the first start of the pooled app: a restart is a JVM of its own.
         if (i == pooledIndex) {
           pooledJvm.getAndSet(null)?.let { jvm ->
@@ -1455,10 +1456,20 @@ public object AppSimulatorLauncher {
    */
   /**
    * [libraryNatives], with the font cache's property when [AppSimulatorHost.fonts] is set. The
-   * cache itself is bound into a jail beside them ([fontReads]), never put on the library path.
+   * cache itself is bound into a jail beside them ([fontReads]), never put on the library path. A
+   * launch whose [properties] name its own `java.library.path` gets none of them, as the CLI's
+   * `-Djava.library.path` does: neither host builds nor the bionic route, whose libraries
+   * `SoLoaderHost` would otherwise load ahead of the ones that path names.
    */
-  private fun hostNatives(host: AppSimulatorHost, apk: File, sdk: Int): HostNatives.Resolution {
-    val natives = libraryNatives(host, apk, sdk)
+  internal fun hostNatives(
+    host: AppSimulatorHost,
+    apk: File,
+    sdk: Int,
+    properties: Map<String, String>,
+  ): HostNatives.Resolution {
+    val natives =
+      if (OWN_LIBRARY_PATH in properties) HostNatives.Resolution.NONE
+      else libraryNatives(host, apk, sdk)
     val fonts = host.fonts ?: return natives
     return HostNatives.Resolution(
       natives.dirs,
@@ -1466,6 +1477,9 @@ public object AppSimulatorLauncher {
       natives.served,
     )
   }
+
+  /** A launch property that sets the simulator's library path itself. */
+  private const val OWN_LIBRARY_PATH = "java.library.path"
 
   /** The font cache a jail reads, made now so there is something to bind. */
   internal fun fontReads(host: AppSimulatorHost): List<File> =
@@ -1477,20 +1491,40 @@ public object AppSimulatorLauncher {
     bionicNatives(host, apk, log = log)?.let {
       return it
     }
-    val dir = host.hostNativesDir?.absoluteFile ?: return HostNatives.Resolution.NONE
+    val dir = host.hostNativesDir?.absoluteFile
     // A library aliased under the APK's own load name goes beside the converted-APK cache, where
     // the CLI keeps its host natives (`<cache>/composeai/host-natives`).
     val aliases = File(cacheRoot(host).parentFile, "host-natives")
-    val libraries = runCatching {
-      HostNatives.fromDirectory(dir, apk, sdk, aliasRoot = aliases, log = log)
-    }
-      .getOrDefault(HostNatives.Resolution.NONE)
+    val libraries =
+      dir?.let {
+        runCatching { HostNatives.fromDirectory(it, apk, sdk, aliasRoot = aliases, log = log) }
+          .getOrDefault(HostNatives.Resolution.NONE)
+      } ?: HostNatives.Resolution.NONE
     // A Flutter debug APK's engine: the distribution's shim, over the provisioned Linux engine.
-    val flutter = runCatching {
-      FlutterEngines.resolve(apk, dir, host.home ?: distribution(), log)
+    val flutter =
+      dir?.let {
+        runCatching { FlutterEngines.resolve(apk, it, host.home ?: distribution(), log) }
+          .getOrDefault(HostNatives.Resolution.NONE)
+      } ?: HostNatives.Resolution.NONE
+    // The APK's other x86_64 libraries (its own C or C++), readied for glibc beside them. Never
+    // Flutter's Android engine, which needs the device's GPU drivers: it runs as the host engine
+    // above or not at all.
+    val isFlutter = runCatching {
+      ZipFile(apk).use { FlutterEngines.engineEntry(it) != null }
     }
-      .getOrDefault(HostNatives.Resolution.NONE)
-    return if (flutter.dirs.isEmpty()) libraries else flutter + libraries
+      .getOrDefault(false)
+    val rest =
+      restNatives(
+        host,
+        apk,
+        skip =
+          libraries.served +
+            flutter.served +
+            if (isFlutter) setOf(FlutterEngines.LIBRARY) else emptySet(),
+        log = log,
+      ) ?: HostNatives.Resolution.NONE
+    val hosted = if (flutter.dirs.isEmpty()) libraries else flutter + libraries
+    return hosted + rest
   }
 
   /**
@@ -1508,14 +1542,48 @@ public object AppSimulatorLauncher {
     log: (String) -> Unit = { System.err.println("app-simulator: $it") },
     platform: String? = HostNatives.currentPlatformToken(),
   ): HostNatives.Resolution? {
-    val home = host.home ?: distribution()
     val standIns =
-      BionicLibraries.standInsFor(
-        apk,
-        env,
-        bundled = { home?.let { File(it, BionicLibraries.SIDECAR) }?.takeIf(File::isDirectory) },
-        platform,
-      ) ?: return null
+      BionicLibraries.standInsFor(apk, env, bundled = { bionicSidecar(host) }, platform)
+        ?: return null
+    return readied(host, apk, standIns, emptySet(), log, platform)
+  }
+
+  /**
+   * The bionic route's second use, as the CLI takes it: the libraries of [apk] no host build stands
+   * in for ([skip], file names), an app's own C or C++, readied as [bionicNatives] readies a React
+   * Native APK's, to load beside the host builds. Null when there are none, the route is off
+   * (`ANDROID_SIMULATOR_BIONIC` names stand-ins, which [bionicNatives] then uses for every
+   * library), the host is not Linux x86_64 or the distribution has no stand-ins.
+   */
+  internal fun restNatives(
+    host: AppSimulatorHost,
+    apk: File,
+    skip: Set<String>,
+    env: (String) -> String? = System::getenv,
+    log: (String) -> Unit = { System.err.println("app-simulator: $it") },
+    platform: String? = HostNatives.currentPlatformToken(),
+  ): HostNatives.Resolution? {
+    val standIns =
+      BionicLibraries.standInsForRest(env, bundled = { bionicSidecar(host) }, platform)
+        ?: return null
+    return readied(host, apk, standIns, skip, log, platform)
+  }
+
+  /** The distribution's `lib-bionic/` stand-ins, when it has them. */
+  private fun bionicSidecar(host: AppSimulatorHost): File? =
+    (host.home ?: distribution())
+      ?.let { File(it, BionicLibraries.SIDECAR) }
+      ?.takeIf(File::isDirectory)
+
+  /** [apk]'s libraries readied against [standIns] under the host-natives root, or null. */
+  private fun readied(
+    host: AppSimulatorHost,
+    apk: File,
+    standIns: File,
+    skip: Set<String>,
+    log: (String) -> Unit,
+    platform: String?,
+  ): HostNatives.Resolution? {
     val dir =
       try {
         BionicLibraries.prepare(
@@ -1524,21 +1592,23 @@ public object AppSimulatorLauncher {
           File(cacheRoot(host).parentFile, "host-natives"),
           log = { log(it) },
           platform = platform,
+          skip = skip,
         )
       } catch (e: Exception) {
         log("bionic: could not ready ${apk.name}'s libraries: $e")
         null
       } ?: return null
-    return HostNatives.Resolution(
-      listOf(dir.absoluteFile),
-      mapOf(BionicLibraries.PROPERTY to dir.absolutePath),
-    )
+    return HostNatives.Resolution(listOf(dir.absoluteFile), BionicLibraries.properties(dir))
   }
 
   private operator fun HostNatives.Resolution.plus(
     other: HostNatives.Resolution,
   ): HostNatives.Resolution =
-    HostNatives.Resolution(dirs + other.dirs, properties + other.properties, served + other.served)
+    HostNatives.Resolution(
+      dirs + other.dirs,
+      HostNatives.joinProperties(properties, other.properties),
+      served + other.served,
+    )
 
   /**
    * [natives]' directories ahead of this JVM's default `java.library.path`, so the system's
