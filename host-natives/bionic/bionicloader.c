@@ -180,6 +180,17 @@ __attribute__((visibility("default"))) char* android_simulator_errors(void) {
 }
 
 /* SoLoaderHost.nativeErrors: android_simulator_errors' text. */
+/* SoLoaderHost.setenv: --fake-services' proxy in the environment libcurl reads. */
+JNIEXPORT void JNICALL
+Java_ee_schimke_composeai_simulator_SoLoaderHost_setenv(JNIEnv* env, jclass cls, jstring name, jstring value) {
+  (void)cls;
+  const char* n = (*env)->GetStringUTFChars(env, name, NULL);
+  const char* v = (*env)->GetStringUTFChars(env, value, NULL);
+  setenv(n, v, 1);
+  (*env)->ReleaseStringUTFChars(env, value, v);
+  (*env)->ReleaseStringUTFChars(env, name, n);
+}
+
 JNIEXPORT jstring JNICALL
 Java_ee_schimke_composeai_simulator_SoLoaderHost_nativeErrors(JNIEnv* env, jclass cls) {
   (void)cls;

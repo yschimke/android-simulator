@@ -2530,6 +2530,29 @@ do the same ([SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md)).
 [`samples/mocked-backend`](../samples/mocked-backend) records an app against one as an `.rcrec`,
 with a live card a Compose composition serves.
 
+#### Canned answers for an engine's own services (`--fake-services`)
+
+`--fake-services unity` answers the services a game engine calls by itself, rather than letting
+them reach the real ones: Unity's analytics (`cdp.cloud.unity3d.com`) and remote settings
+(`config.uca.cloud.unity3d.com`), which every Unity player with analytics on calls at start, each
+get `200` and `{}` (no remote settings, the events accepted). A Unity game runs as it does against
+the real answers, and sends Unity nothing.
+
+```sh
+android-simulator game.apk --fake-services unity
+```
+
+The answers come from a proxy in the simulator's JVM that both kinds of client use: Java's, through
+`http(s).proxyHost`, as `--http-proxy` sets them, and native code's, through `https_proxy` and the
+rest in the process's environment, which the [bionic route](design/SIMULATOR_BIONIC.md) sets
+before the APK's libraries load. Unity's `UnityWebRequest` is libcurl inside `libunity.so`, which
+no Java hook sees. The proxy answers HTTPS with a certificate for those hosts from a CA minted for
+the run with the JDK's `keytool` (about two seconds at start), trusted as a `--proxy-ca` is.
+Everything else goes on as it would have: through `--http-proxy` or the sandbox's proxy when one is
+set, else the proxy the environment's `https_proxy` names, else straight out. Each distinct request
+answered is logged once (`android-simulator: fake-services: POST https://cdp.cloud.unity3d.com/v1/events -> 200`).
+Offline, the proxy refuses as the services would be unreachable.
+
 #### Chrome NetLog
 
 `http` with `"netlog":"<path>"`, or the Network Inspector's Save NetLog, writes what the inspector

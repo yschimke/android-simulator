@@ -175,6 +175,7 @@ def run(args: argparse.Namespace) -> dict:
     command = [str(args.cli), str(args.apk), "--headless", "--control", "stdio", "--sdk", str(args.sdk)]
     if args.java:
         command += ["--java", args.java]
+    command += getattr(args, "sim_arg", None) or []
     report: dict = {
         "apk": str(args.apk),
         "log": str(out / "log.txt"),
@@ -258,6 +259,13 @@ def main() -> int:
     )
     parser.add_argument("--pref", type=parse_pref, action="append", default=[], metavar="NAME:KEY=VALUE[:TYPE]")
     parser.add_argument("--tap", type=parse_tap, action="append", default=[], metavar="X,Y@SECONDS")
+    parser.add_argument(
+        "--sim-arg",
+        action="append",
+        default=[],
+        metavar="ARG",
+        help="one more argument for the simulator (repeatable), e.g. --sim-arg=--fake-services --sim-arg=unity",
+    )
     parser.add_argument("--startup-timeout", type=float, default=600)
     args = parser.parse_args()
     args.out = args.out or ROOT / "build" / "triage" / args.apk.stem
