@@ -1390,6 +1390,19 @@ class AndroidSimulatorCommand(
             scenarioInputMode == INPUT_MODE_SWITCH,
         privacyCanaries = "--privacy-canaries" in args,
         dontKeepActivities = "--dont-keep-activities" in args,
+        detectLeaks = "--detect-leaks" in args,
+        strictMode = "--strict-mode" in args,
+        logNetwork =
+          args.flagValue("--log-network")?.let { raw ->
+            val level = raw.trim().lowercase()
+            if (level !in setOf("none", "basic", "headers", "body")) {
+              fail("unknown --log-network $raw (basic, headers, body, none)")
+            }
+            if ("--no-inspect-network" in args && level != "none") {
+              fail("--log-network cannot be used with --no-inspect-network")
+            }
+            level
+          },
         inspectNetwork =
           when {
             "--no-inspect-network" in args -> NetworkInspection.OFF
@@ -3072,6 +3085,14 @@ class AndroidSimulatorCommand(
     val privacyCanaries: Boolean = false,
     /** Developer options' "Don't keep activities" from launch (`--dont-keep-activities`). */
     val dontKeepActivities: Boolean = false,
+    /**
+     * Check destroyed activities and analyse retained ones without being asked (`--detect-leaks`).
+     */
+    val detectLeaks: Boolean = false,
+    /** StrictMode on the app's main thread and VM from launch (`--strict-mode`). */
+    val strictMode: Boolean = false,
+    /** The network inspector's exchanges in logcat at this level (`--log-network <level>`). */
+    val logNetwork: String? = null,
     /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
     val inspectNetwork: NetworkInspection = NetworkInspection.READY,
     /** HAR 1.2 file replayed by the OkHttp 5 hook from launch (`--network-replay <file.har>`). */
@@ -3964,6 +3985,9 @@ class AndroidSimulatorCommand(
       if (options.dontKeepActivities) {
         properties["composeai.simulator.dontKeepActivities"] = "true"
       }
+      if (options.detectLeaks) properties["composeai.simulator.detectLeaks"] = "true"
+      if (options.strictMode) properties["composeai.simulator.strictMode"] = "true"
+      options.logNetwork?.let { properties["composeai.simulator.logNetwork"] = it }
       when (options.inspectNetwork) {
         NetworkInspection.OFF -> properties["composeai.simulator.okhttpHook.enabled"] = "false"
         NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
@@ -4244,6 +4268,13 @@ class AndroidSimulatorCommand(
                               destroyed as it stops, keeping only its saved state, and created
                               again from it when it comes back (settings put global
                               always_finish_activities 1 turns it on while the app runs).
+        --detect-leaks        Find leaked activities as LeakCanary would, without it in the APK:
+                              each destroyed activity still reachable 5 s later is analysed
+                              with Shark and its leak trace written to logcat (LeakDetector).
+                              The `leaks` command checks and analyses on request without it.
+        --strict-mode         Run the app's main thread and VM under StrictMode from launch, as
+                              a debug build that enables it does: violations in logcat
+                              (StrictMode), `strictMode` events and the `strictMode` command.
         --privacy-canaries    Seed marked fake canary data (email, name, phone, location, contacts,
                               Android ID, Advertising ID, IMEI, clipboard, shared file), record
                               sensitive API reads with calling stacks, and scan HTTP/SDK/file/log/
@@ -4252,6 +4283,9 @@ class AndroidSimulatorCommand(
                               command, `http` events, the window's Tools → Network
                               Inspector, HAR export). Without it, recording starts when asked.
         --no-inspect-network  Leave the app's OkHttp untouched: no inspector at all.
+        --log-network <level> Write the app's OkHttp 5 exchanges to logcat (NetworkInspector) as
+                              HttpLoggingInterceptor does, without it in the APK: basic,
+                              headers or body. Credential headers are always redacted.
         --network-replay <file.har>
                               Replay matching OkHttp 5 requests from a HAR 1.2 recording
                               without hitting the network (works with --network offline).

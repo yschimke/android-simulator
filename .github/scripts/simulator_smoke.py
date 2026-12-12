@@ -4,7 +4,7 @@ agent drives it. `--cli` is the standalone `android-simulator` binary (`:simulat
 or `compose-preview`, which runs it as `compose-preview android-simulator`.
 
     simulator_smoke.py --cli <android-simulator> --apk <apk> \\
-        --check surface-view|host-natives|rive|gl|native-gl|unity|launch|leakcanary \\
+        --check surface-view|host-natives|rive|gl|native-gl|unity|launch|leakcanary|debug-tools \\
         [--sdk 35] [--java <JDK 21 home>] [--out <dir>] [--expect <log text>]...
 
 Every run checks that the control channel's stdout carries only JSON (one object a line) and that
@@ -30,6 +30,11 @@ the app reaches `ready`. Then, per sample:
                  `org.junit.Test` visible to the app), its notification's dump heap action writes
                  the heap with `Debug.dumpHprofData`, and its analysis reports the one application
                  leak through `static LeakyActivity.leaked`.
+  debug-tools    samples/debug-tools' release build, which has neither LeakCanary nor a logging
+                 interceptor in it, run with `--log-network basic`: its GET to a server this
+                 script serves is in logcat (`NetworkInspector`), and the simulator's own leak
+                 detector (`leaks` `analyze`) finds the leaked activity through
+                 `static LeakyActivity.leaked`.
   unity          samples/unity's Unity player (built by .github/workflows/unity-sample.yml) logs
                  `UnitySample: PASS 60 frames`, and a screenshot shows its red square on green; a
                  tap turns the green blue.
@@ -470,6 +475,46 @@ def check_leakcanary(sim: Simulator, out: Path) -> str:
     return "LeakCanary found the leak:\n" + analysis[: analysis.index("0 LIBRARY LEAKS")] + f"screenshot: {shot}"
 
 
+def check_debug_tools(sim: Simulator, out: Path) -> str:
+    import http.server
+
+    class Hello(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"hello":"debug-tools"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    # samples/debug-tools' default URL.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 8765), Hello)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        sim.command("tap", text="GET")
+        wait_for_log(sim, "<-- 200 OK http://127.0.0.1:8765/hello", "<-- HTTP FAILED", timeout=60)
+    finally:
+        server.shutdown()
+    sim.command("tap", text="LEAK")
+    # Waits until the activity has had its five seconds to go, then dumps and analyses.
+    result = sim.command("leaks", timeout=DONE_TIMEOUT_S, op="analyze", wait=True)
+    leaks = result.get("applicationLeaks") or []
+    if result.get("error") or len(leaks) != 1:
+        raise SmokeFailure(f"the leak detector did not find the one leak: {json.dumps(result)[:3000]}")
+    trace = leaks[0].get("trace", "")
+    for expected in ("static LeakyActivity.leaked", "LeakyActivity instance"):
+        if expected not in trace:
+            raise SmokeFailure(f"the leak trace lacks {expected!r}:\n{trace}")
+    wait_for_log(sim, "APPLICATION LEAK LeakyActivity.leaked", "Leak analysis failed", timeout=30)
+    return (
+        f"NetworkInspector logged the GET; the leak detector found {leaks[0].get('shortDescription')}"
+        f" (dump {result.get('dumpMillis')} ms, analysis {result.get('analysisMillis')} ms):\n{trace}"
+    )
+
+
 CHECKS = {
     "surface-view": check_surface_view,
     "host-natives": check_host_natives,
@@ -479,6 +524,12 @@ CHECKS = {
     "unity": check_unity,
     "launch": check_launch,
     "leakcanary": check_leakcanary,
+    "debug-tools": check_debug_tools,
+}
+
+# Options a check's run needs on the simulator's command line.
+CHECK_ARGS = {
+    "debug-tools": ["--log-network", "basic"],
 }
 
 
@@ -498,6 +549,7 @@ def main() -> int:
     # The standalone binary takes the APK first; compose-preview needs its subcommand.
     subcommand = [] if Path(args.cli).name == "android-simulator" else ["android-simulator"]
     command = [args.cli, *subcommand, args.apk, "--headless", "--control", "stdio", "--sdk", args.sdk]
+    command += CHECK_ARGS.get(args.check, [])
     # Extra options for the simulator's JVM, to debug a run (SMOKE_JVM_OPTS="-Xcheck:jni").
     command += [f"--jvm-opt={o}" for o in os.environ.get("SMOKE_JVM_OPTS", "").split()]
     if args.java:

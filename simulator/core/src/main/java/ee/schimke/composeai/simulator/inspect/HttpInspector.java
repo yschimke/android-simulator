@@ -112,6 +112,7 @@ public final class HttpInspector {
    */
   public static void install() {
     HttpReplay.installFromProperties();
+    NetworkLogcat.install();
     for (JSONObject entry : ee.schimke.composeai.simulator.LaunchState.take("http")) {
       try {
         command(entry);
@@ -209,10 +210,12 @@ public final class HttpInspector {
    * exchange} (one exchange in full, by the id listed; not {@code id}, which is the command's own),
    * {@code har} (a path to write the kept exchanges to), {@code netlog} (a path for a Chrome NetLog
    * of them and the sockets), {@code redact} (false keeps credential headers), {@code limit} (the
-   * summaries listed, newest; default 50).
+   * summaries listed, newest; default 50), {@code logcat} ({@code none}, {@code basic}, {@code
+   * headers} or {@code body}: each exchange written to logcat as it ends, {@link NetworkLogcat}).
    */
   public static JSONObject command(JSONObject c) throws IOException, org.json.JSONException {
     if (c.has("record")) record(c.getBoolean("record"));
+    if (c.has("logcat")) NetworkLogcat.set(NetworkLogcat.Level.parse(c.getString("logcat")));
     if (c.optBoolean("clear", false)) clear();
     HttpReplay.applyCommand(c);
     boolean redact = c.optBoolean("redact", true);
@@ -249,6 +252,7 @@ public final class HttpInspector {
   public static JSONObject status() {
     return new Protocol.Json()
         .put("recording", recording)
+        .put("logcat", NetworkLogcat.level().id())
         .put("hook", hook() == null ? "OkHttp not loaded" : hook())
         .put("kept", exchanges().size())
         .put("replay", HttpReplay.replayStatus())

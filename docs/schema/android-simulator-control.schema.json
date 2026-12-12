@@ -259,8 +259,8 @@
         ]
       },
       "http": {
-        "description": "the [network inspector](#inspecting-traffic) and [replay / fault injection](#network-replay-and-fault-injection): `recording`, `hook`, `kept`, `replay`, `routes` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets",
-        "x-arguments": "`record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50), `replay`?, `replayMiss`?, `ignoreQueryParams`?, `matchBody`?, `routes`?, `addRoute`?, `clearRoutes`?, `resetReplay`?",
+        "description": "the [network inspector](#inspecting-traffic) and [replay / fault injection](#network-replay-and-fault-injection): `recording`, `hook`, `kept`, `replay`, `routes` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets; with `logcat`, [each exchange in logcat](#debug-tools-without-them-in-the-apk) as it ends",
+        "x-arguments": "`record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50), `logcat`? (`none` / `basic` / `headers` / `body`), `replay`?, `replayMiss`?, `ignoreQueryParams`?, `matchBody`?, `routes`?, `addRoute`?, `clearRoutes`?, `resetReplay`?",
         "properties": {
           "record": {},
           "clear": {},
@@ -278,6 +278,9 @@
           },
           "limit": {
             "default": 50
+          },
+          "logcat": {
+            "enum": ["none", "basic", "headers", "body"]
           },
           "replay": {},
           "replayMiss": {},
@@ -851,6 +854,22 @@
         "properties": {
           "op": { "enum": ["list", "clear"], "default": "list" },
           "max": {}
+        }
+      },
+      "leaks": {
+        "description": "the [leak detector](#debug-tools-without-them-in-the-apk): `retained` (each `key`, `className`, `description`, `ageMs`), `pending`, `analyzing`, `analyses`, the `leaks` found so far by signature, `libraryLeaks` and the `last` analysis. `analyze` dumps the heap and runs Shark; with `wait`, the reply is the analysis (`applicationLeaks`, `libraryLeaks`, each with its leak `trace`), and otherwise it comes as a `leaks` event",
+        "x-arguments": "`op`? (`status` / `analyze` / `clear`), `wait`? (with `analyze`), `hprof`? (a path to keep the dump)",
+        "properties": {
+          "op": { "enum": ["status", "analyze", "clear"], "default": "status" },
+          "wait": { "description": "with `analyze`" },
+          "hprof": { "description": "a path to keep the dump" }
+        }
+      },
+      "strictMode": {
+        "description": "[StrictMode](#debug-tools-without-them-in-the-apk)'s violations under `--strict-mode` (or since `enable`): `enabled`, `total`, and `violations` (each `type`, `message`, `thread`, `count`, `stack`), grouped by kind and stack",
+        "x-arguments": "`op`? (`list` / `clear` / `enable`)",
+        "properties": {
+          "op": { "enum": ["list", "clear", "enable"], "default": "list" }
         }
       },
       "files": {

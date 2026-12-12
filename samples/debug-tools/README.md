@@ -39,5 +39,21 @@ $S stop
 | StrictMode | Logs a real finding: `OkHttpClient`'s constructor builds an `SSLContext` on the main thread (`CustomViolation: newSSLContext`). |
 | LeakCanary | Watches destroyed activities, fragments and view models. With fewer than 5 retained while the app is visible, its notification offers the dump (`2 retained objects, tap to dump heap`); tapping it dumps the heap (`Debug.dumpHprofData`), and about 15 s later the analysis in logcat and in its own screens reports `1 APPLICATION LEAKS` through `static LeakyActivity.leaked`. `.github/scripts/simulator_smoke.py --check leakcanary` runs this in CI ([docs](../../docs/SIMULATOR.md#heap-dumps-and-leakcanary)). |
 
+## Without the tools in the APK
+
+The release build has no LeakCanary (`debugImplementation`), and the simulator stands in for it and
+for the logging interceptor ([docs](../../docs/SIMULATOR.md#debug-tools-without-them-in-the-apk)):
+
+```sh
+./gradlew :samples:debug-tools:assembleRelease
+$S start samples/debug-tools/build/outputs/apk/release/debug-tools-release-unsigned.apk --log-network basic
+$S cmd tap --text GET          # NetworkInspector: --> GET … / <-- 200 OK … in logcat
+$S cmd tap --text LEAK
+$S cmd '{"cmd":"leaks","op":"analyze","wait":true}'   # LeakyActivity.leaked, with its trace
+```
+
+`.github/scripts/simulator_smoke.py --check debug-tools` runs this in CI. This app sets its own
+StrictMode policies, which replace `--strict-mode`'s; `samples/network` shows that flag's findings.
+
 Python's `http.server` answers `POST` with 501; the first POST also fails once with `unexpected end
 of stream` on the reused HTTP/1.0 connection before OkHttp retries it. Both are the server's doing.

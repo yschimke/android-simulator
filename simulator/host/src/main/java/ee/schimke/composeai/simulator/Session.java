@@ -346,7 +346,12 @@ public final class Session {
       }
     }
     this.plugins = SimulatorPluginHost.current();
-    this.plugins.onSessionStart(app, navigator, protocol);
+    // The simulator's own work, not the app's: under no StrictMode policy (--strict-mode).
+    SystemWork.run(
+        () -> {
+          plugins.onSessionStart(app, navigator, protocol);
+          return null;
+        });
     CompanionDevices.attach(protocol);
     this.radios = new Radios(app, protocol, navigator);
     this.prompts = new SystemPrompts(app, protocol, navigator);
@@ -354,6 +359,10 @@ public final class Session {
     // The window's layout inspector reads what `hierarchy` reads, and outlines on the overlay.
     LayoutInspectorWindow.source = () -> snapshot(android.view.Display.DEFAULT_DISPLAY);
     LayoutInspectorWindow.overlay = overlay;
+    // The leak detector's analyses and StrictMode's violations, each as it comes.
+    ee.schimke.composeai.simulator.leaks.LeakDetector.addListener(
+        result -> protocol.event("leaks", result));
+    StrictModeWatch.addListener(violation -> protocol.event("strictMode", violation));
     // The network inspector's exchanges, each as it ends.
     HttpInspector.addListener(
         exchange -> {
@@ -714,6 +723,15 @@ public final class Session {
                 replies.error(replyId, describe(t));
               }
             });
+        return;
+      }
+      if (name.equals("leaks")
+          && ee.schimke.composeai.simulator.leaks.LeakDetector.waitsForAnalysis(command)) {
+        // A heap dump and Shark's analysis take seconds: on the detector's thread, answered when
+        // done, while the device runs on.
+        Object replyId = id;
+        ee.schimke.composeai.simulator.leaks.LeakDetector.analyze(
+            command, result -> replies.ok(replyId, result));
         return;
       }
       boolean streamingTouchpad = name.equals("touchpad") && command.has("action");
@@ -1277,6 +1295,10 @@ public final class Session {
         return findings.command(c);
       case "errors":
         return AppErrors.command(c);
+      case "leaks":
+        return ee.schimke.composeai.simulator.leaks.LeakDetector.command(c);
+      case "strictMode":
+        return StrictModeWatch.command(c);
       case "localization":
         return localization(c);
       case "privacy":

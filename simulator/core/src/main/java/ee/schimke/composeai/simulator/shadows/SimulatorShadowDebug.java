@@ -30,7 +30,8 @@ public class SimulatorShadowDebug extends ShadowDebug {
     dump(new File(fileName).toPath());
   }
 
-  static void dump(Path target) throws IOException {
+  /** Writes the JVM's live heap to [target] as HPROF, replacing any file there. */
+  public static void dump(Path target) throws IOException {
     Path absolute = target.toAbsolutePath();
     if (absolute.getParent() != null) Files.createDirectories(absolute.getParent());
     // HotSpot refuses a file that exists and a name without .hprof; ART overwrites either.

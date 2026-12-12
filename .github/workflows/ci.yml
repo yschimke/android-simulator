@@ -106,6 +106,17 @@ jobs:
             --apk samples/debug-tools/build/outputs/apk/debug/debug-tools-debug.apk \
             --check leakcanary --sdk 36 --java "$JAVA_HOME_21_X64" --out build/leakcanary-smoke
 
+      # The same app's release build, without LeakCanary or a logging interceptor: the simulator's
+      # own leak detector and network logcat stand in for them.
+      - name: Find samples/debug-tools' leak with the simulator's own leak detector
+        run: |
+          set -euo pipefail
+          ./gradlew :samples:debug-tools:assembleRelease
+          python3 .github/scripts/simulator_smoke.py \
+            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
+            --apk samples/debug-tools/build/outputs/apk/release/debug-tools-release-unsigned.apk \
+            --check debug-tools --sdk 36 --java "$JAVA_HOME_21_X64" --out build/debug-tools-smoke
+
       # A native renderer shaped like Unity's player: its x86_64 libraries on the bionic route, drawing
       # through ANativeWindow and EGL on the host's OpenGL ES (docs/design/SIMULATOR_UNITY.md).
       - name: Draw samples/native-gl's engine thread on the host's OpenGL ES in the simulator

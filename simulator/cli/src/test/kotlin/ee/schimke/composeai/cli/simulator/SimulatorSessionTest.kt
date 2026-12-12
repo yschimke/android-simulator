@@ -265,18 +265,7 @@ class SimulatorSessionTest {
       assertEquals(JsonArray(emptyList()), sinceRes["events"])
 
       // Logs filtering by device.
-      val watchLogs =
-        SimulatorSession.request(
-          socket,
-          buildJsonObject {
-            put("op", "logs")
-            put("device", "watch")
-          },
-        )
-      assertEquals(
-        listOf("[watch] boot line 2"),
-        watchLogs["lines"]?.jsonArray?.map { it.jsonPrimitive.content },
-      )
+      assertEquals(listOf("[watch] boot line 2"), logsOnceThere(socket, "watch"))
 
       // Stop shuts down cleanly and removes socket.
       val stopRes = SimulatorSession.request(socket, buildJsonObject { put("op", "stop") })
@@ -338,18 +327,7 @@ class SimulatorSessionTest {
         )
       assertEquals(true, ready["ok"]?.jsonPrimitive?.boolean)
 
-      val phoneLogs =
-        SimulatorSession.request(
-          socket,
-          buildJsonObject {
-            put("op", "logs")
-            put("device", "phone")
-          },
-        )
-      assertEquals(
-        listOf("[phone/com.example.debug] phone log"),
-        phoneLogs["lines"]?.jsonArray?.map { it.jsonPrimitive.content },
-      )
+      assertEquals(listOf("[phone/com.example.debug] phone log"), logsOnceThere(socket, "phone"))
     } finally {
       daemon.close()
       dir.deleteRecursively()
@@ -444,6 +422,28 @@ class SimulatorSessionTest {
     } finally {
       daemon.close()
       dir.deleteRecursively()
+    }
+  }
+
+  /**
+   * The device's stderr lines, once there are any. The daemon reads stderr and stdout on separate
+   * threads, so a `ready` event on stdout can arrive before the stderr written ahead of it.
+   */
+  private fun logsOnceThere(socket: File, device: String): List<String>? {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    while (true) {
+      val lines =
+        SimulatorSession.request(
+            socket,
+            buildJsonObject {
+              put("op", "logs")
+              put("device", device)
+            },
+          )["lines"]
+          ?.jsonArray
+          ?.map { it.jsonPrimitive.content }
+      if (!lines.isNullOrEmpty() || System.nanoTime() >= deadline) return lines
+      Thread.sleep(50)
     }
   }
 }
