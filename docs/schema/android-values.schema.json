@@ -106,6 +106,10 @@
             "d[]",
             "sl",
             "il",
+            "c[]",
+            "cl",
+            "size",
+            "sizeF",
             "u",
             "bundle",
             "p[]",
@@ -433,6 +437,76 @@
                   "minItems": 2,
                   "maxItems": 2
                 }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "enum": [
+                  "c[]",
+                  "cl"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "size"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "prefixItems": [
+              {
+                "const": "sizeF"
+              }
+            ]
+          },
+          "then": {
+            "prefixItems": [
+              true,
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/real"
+                },
+                "minItems": 2,
+                "maxItems": 2
               }
             ]
           }
