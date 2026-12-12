@@ -161,7 +161,12 @@ What it says:
 - **Text** in a system face (`sans-serif`, `serif`, `monospace`, told apart by its widths) uses the
   frontend's fonts. Text in an app's own font (Jetsnack's Karla and Montserrat) names that font's
   file by digest (`font`), and the frame sends the file once per stream (`fonts`); the RC writer
-  embeds it in the document, so the player draws it as text in the app's face. A face whose bytes
+  embeds it in the document, so the player draws it as text in the app's face. A Google Font the
+  app got from the host's cache (Play services' fonts provider, or `google_fonts` in Flutter) is
+  named instead (`google`): the document names `google:<Family>`, and the CMP player
+  (`?googleFonts=/fonts/google/`) fetches the family the first time it meets it, from
+  `/fonts/google/<family>/fonts.json` and its faces, which the service serves from that cache. The
+  browser keeps the files a week; the player keeps each family for the page's life. A face whose bytes
   can't be read (before API 31, or a collection) is its pixels. Emoji have no font in the CMP
   player, in any face.
 - **`saveLayer`** records only alpha. A layer whose paint has a color filter or blend mode is one

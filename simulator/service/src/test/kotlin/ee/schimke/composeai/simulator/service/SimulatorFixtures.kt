@@ -117,6 +117,11 @@ internal class FakeSimulatorRuntime(
   val answers = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
   @Volatile var onAudio: ((SimulatorDevice, JsonObject) -> JsonObject?)? = null
   var bootEvents: Boolean = true
+  /** The Google Fonts this runtime's simulators were handed; none by default. */
+  @Volatile var fonts: GoogleFontSource? = null
+
+  override fun googleFonts(): GoogleFontSource? = fonts
+
   /** Launches that fail to start at all, as a runtime that throws. */
   @Volatile var failsToStart: (SimulatorLaunch) -> Boolean = { false }
   /** What [sdks] offers. */

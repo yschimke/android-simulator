@@ -871,7 +871,8 @@
       frame.setAttribute('tabindex', '-1');
       frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;background:transparent';
       frame.onload = () => { s.wait.hidden = true; };
-      frame.src = '/rc-player/cmp/index.html?stream=' + encodeURIComponent(stream);
+      // A Google Font a device names comes from this host's cache, once per family.
+      frame.src = '/rc-player/cmp/index.html?stream=' + encodeURIComponent(stream) + '&googleFonts=/fonts/google/';
       if (s.canvas) s.canvas.style.visibility = 'hidden';
       if (s.img) s.img.style.visibility = 'hidden';
       s.screen.appendChild(frame);
