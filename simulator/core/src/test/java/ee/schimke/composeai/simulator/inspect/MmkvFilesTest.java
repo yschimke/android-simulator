@@ -125,7 +125,7 @@ public final class MmkvFilesTest {
         .putInt(4, 4)
         .putInt(8, 1)
         .putInt(28, size)
-        .putLong(56, flags)
+        .putLong(104, flags) // MMKVMetaInfo.m_flags
         .array();
   }
 

@@ -29,7 +29,8 @@ import org.json.JSONObject;
  * one with its key, and an empty value removes it. How much of the file is data is in its meta file
  * {@code <id>.crc} ({@code MMKVMetaInfo}: from version 3, the little-endian {@code uint32} at byte
  * 28, and the file's own first four bytes are left 0); an older store has it in those four bytes.
- * With the meta's key-expiry flag set, each value ends in its four-byte expiry time.
+ * With the meta's key-expiry flag set (version 4, the {@code uint64} at byte 104), each value ends
+ * in its four-byte expiry time.
  *
  * <p>The file keeps no types: a value is the bytes the app encoded. Each is shown as what it most
  * likely is: text (a length-prefixed string, as {@code encode(String)} writes it), a boolean (one
@@ -91,7 +92,13 @@ public final class MmkvFiles {
   /** {@code MMKVMetaInfo}'s version from which it holds flags. */
   private static final int META_VERSION_FLAGS = 4;
 
-  /** The meta's flag for values that carry an expiry time. */
+  /**
+   * Where {@code MMKVMetaInfo} keeps its flags: after its CRC, version, sequence, 16-byte IV, data
+   * size (byte 28) and last-confirmed info (two {@code uint32}s and 16 reserved, bytes 32 to 103).
+   */
+  private static final int META_FLAGS = 104;
+
+  /** The meta's flag for values that carry an expiry time ({@code EnableKeyExipre}). */
   private static final long FLAG_KEY_EXPIRE = 1;
 
   /**
@@ -107,7 +114,9 @@ public final class MmkvFiles {
             ? m.getInt(28)
             : ByteBuffer.wrap(file, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
     boolean expiring =
-        version >= META_VERSION_FLAGS && meta.length >= 64 && (m.getLong(56) & FLAG_KEY_EXPIRE) != 0;
+        version >= META_VERSION_FLAGS
+            && meta.length >= META_FLAGS + 8
+            && (m.getLong(META_FLAGS) & FLAG_KEY_EXPIRE) != 0;
     if (size < 0 || size > file.length - 4) throw new IllegalArgumentException("bad size " + size);
     Reader in = new Reader(file, 4, 4 + size);
     Map<String, byte[]> out = new LinkedHashMap<>();
