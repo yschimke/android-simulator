@@ -96,14 +96,15 @@
         "draws": { "type": "integer" },
         "rasters": { "type": "integer" },
         "hits": {
-          "description": "Where the view's buttons and text are, in the frame's pixels: each action button (`notification_action`, its `action` index), the expand button (`notification_expand`) and each piece of text (`text`, with the `text`). A shade that replays the frame puts a target over each button, so a tap on it presses the button, and a node over each text, so its hierarchy and text selectors find what the frame draws.",
+          "description": "Where the view's buttons and text are, in the frame's pixels: each action button (`notification_action`, its `action` index), the expand button (`notification_expand`), each control of a custom view that sends a PendingIntent of its own (`notification_click`, numbered `click` from 0 in the order the views nest) and each piece of text (`text`, with the `text`). A shade that replays the frame puts a target over each button and control, so a tap on it presses the button or sends the owner a `click`, and a node over each text, so its hierarchy and text selectors find what the frame draws.",
           "type": "array",
           "items": {
             "type": "object",
             "required": ["id", "bounds"],
             "properties": {
-              "id": { "enum": ["notification_action", "notification_expand", "text"] },
+              "id": { "enum": ["notification_action", "notification_expand", "notification_click", "text"] },
               "action": { "type": "integer", "minimum": 0 },
+              "click": { "type": "integer", "minimum": 0 },
               "text": { "type": "string" },
               "bounds": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 }
             }
@@ -256,7 +257,7 @@
         }
       },
       "notificationAct": {
-        "description": "A person acted on a notification in the shade or heads-up card of whichever app is on screen: a tap (`tap`), an action pressed (`action`), an inline reply (`reply`, with `text` or a suggested `choice`), a dismissal (`dismiss`; `clearAll` from Clear all, which leaves an ongoing one). An app sends it to the world for another app's notification; the world sends the same body on to the process that posted it, which acts on it as the `notification` command does, and returns that process's reply. The world answers a notification it does not have with a bus error.",
+        "description": "A person acted on a notification in the shade or heads-up card of whichever app is on screen: a tap (`tap`), an action pressed (`action`), an inline reply (`reply`, with `text` or a suggested `choice`), a dismissal (`dismiss`; `clearAll` from Clear all, which leaves an ongoing one), or a tap on one of the custom view's own controls (`click`: the `notification_click` hit `click` of the card `view` the shade replayed). An app sends it to the world for another app's notification; the world sends the same body on to the process that posted it, which acts on it as the `notification` command does, and returns that process's reply. The world answers a notification it does not have with a bus error.",
         "x-from": "app",
         "x-to": "world",
         "x-forwarded-to": "app",
@@ -266,11 +267,13 @@
           "properties": {
             "package": { "$ref": "#/$defs/package" },
             "key": { "$ref": "#/$defs/key" },
-            "act": { "enum": ["tap", "action", "reply", "dismiss"] },
+            "act": { "enum": ["tap", "action", "reply", "dismiss", "click"] },
             "action": { "description": "The action's index in notificationPost's `actions`.", "type": "integer", "minimum": 0 },
             "text": { "type": "string" },
             "choice": { "type": "string" },
-            "clearAll": { "type": "boolean", "default": false }
+            "clearAll": { "type": "boolean", "default": false },
+            "view": { "description": "The card a `click` was on: one of the post's `views`.", "enum": ["collapsed", "expanded", "headsUp"] },
+            "click": { "description": "The `notification_click` hit's index in that card's `hits`.", "type": "integer", "minimum": 0 }
           },
           "additionalProperties": false,
           "allOf": [
@@ -284,7 +287,12 @@
               "then": { "oneOf": [{ "required": ["text"] }, { "required": ["choice"] }] },
               "else": { "not": { "anyOf": [{ "required": ["text"] }, { "required": ["choice"] }] } }
             },
-            { "if": { "properties": { "act": { "const": "dismiss" } } }, "else": { "not": { "required": ["clearAll"] } } }
+            { "if": { "properties": { "act": { "const": "dismiss" } } }, "else": { "not": { "required": ["clearAll"] } } },
+            {
+              "if": { "properties": { "act": { "const": "click" } } },
+              "then": { "required": ["view", "click"] },
+              "else": { "not": { "anyOf": [{ "required": ["view"] }, { "required": ["click"] }] } }
+            }
           ]
         },
         "reply": {
@@ -293,7 +301,7 @@
               "type": "object",
               "properties": {
                 "started": {
-                  "description": "What sending the notification's PendingIntent did (tap, action, reply): PendingIntents.send's kind. A shade closes when an activity started, as on a device. Absent for a dismissal.",
+                  "description": "What sending the notification's PendingIntent did (tap, action, reply, click): PendingIntents.send's kind. A shade closes when an activity started, as on a device. Absent for a dismissal.",
                   "enum": ["activity", "broadcast", "service", "creator"]
                 }
               },

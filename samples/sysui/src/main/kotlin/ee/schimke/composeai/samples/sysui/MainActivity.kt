@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     shortcuts()
     ProgressWidget.publishPreview(this)
     if (intent.getBooleanExtra("heads_up", false)) headsUp()
+    if (intent.getBooleanExtra("timer", false)) Timer.post(this, paused = false)
     // Once per start: a rotation recreates the activity while its share sheet stays up.
     if (savedInstanceState == null && intent.getBooleanExtra("share", false)) share()
   }
@@ -59,6 +60,7 @@ class MainActivity : Activity() {
     super.onNewIntent(intent)
     notifications()
     if (intent.getBooleanExtra("heads_up", false)) headsUp()
+    if (intent.getBooleanExtra("timer", false)) Timer.post(this, paused = false)
     if (intent.getBooleanExtra("share", false)) share()
   }
 

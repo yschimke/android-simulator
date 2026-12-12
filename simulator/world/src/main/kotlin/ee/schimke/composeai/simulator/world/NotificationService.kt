@@ -190,7 +190,7 @@ public class NotificationService : WorldOps {
     public const val CHANGED: String = "notificationsChanged"
 
     /** What a person does to a notification ([ACT]'s `act`). */
-    public val ACTS: Set<String> = setOf("tap", "action", "reply", "dismiss")
+    public val ACTS: Set<String> = setOf("tap", "action", "reply", "dismiss", "click")
 
     private const val OWNER_TIMEOUT_SECONDS = 30L
 

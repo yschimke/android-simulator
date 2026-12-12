@@ -252,6 +252,10 @@ class SimSysuiTest(unittest.TestCase):
             "a tap with text": changed(act, text="hi"),
             "a tap from Clear all": changed(act, clearAll=True),
             "an unknown act": changed(act, act="snooze"),
+            "a click without its target": changed(act, act="click", view="expanded"),
+            "a click without its card": changed(act, act="click", click=0),
+            "a click on a card it has not": changed(act, act="click", view="peek", click=0),
+            "a tap with a click's target": changed(act, view="expanded", click=0),
             "a broadcast from an app": dict(event, **{"from": post["from"]}),
             "a broadcast of an unknown event": dict(event, event="notificationsExploded"),
         }

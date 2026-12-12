@@ -484,6 +484,95 @@ public class WorldServicesTest {
     await(() -> notifications.notifications().isEmpty());
   }
 
+  @Test
+  public void aClickOnACustomControlGoesToItsOwnerWhichClicksItsOwn() throws Exception {
+    shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    android.app.NotificationManager manager =
+        app.getSystemService(android.app.NotificationManager.class);
+    manager.createNotificationChannel(
+        new android.app.NotificationChannel(
+            "timers", "Timers", android.app.NotificationManager.IMPORTANCE_LOW));
+    NotificationStream stream =
+        new NotificationStream(app, new Navigator(app, Protocol.create()), Protocol.create());
+    List<org.json.JSONObject> answers = new CopyOnWriteArrayList<>();
+    stream.onActed(answers::add);
+    List<String> clicked = new CopyOnWriteArrayList<>();
+    stream.drawViews(
+        new NotificationStream.ViewRenderer() {
+          @Override
+          public org.json.JSONObject views(NotificationStream.Item item) {
+            return null;
+          }
+
+          @Override
+          public org.json.JSONObject click(NotificationStream.Item item, String view, int index) {
+            clicked.add(item.key + " " + view + " " + index);
+            return new Protocol.Json()
+                .put("sent", new Protocol.Json().put("kind", "broadcast").object())
+                .object();
+          }
+        });
+    manager.notify(
+        5,
+        new android.app.Notification.Builder(app, "timers")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Tea")
+            .build());
+    stream.cycle();
+    await(() -> notifications.notifications().size() == 1);
+
+    try (Peer peer = new Peer(hub.getPort(), "com.example.peer")) {
+      // The peer's shade replayed this app's card and a control on it was tapped: this app
+      // clicks the same control of its own card.
+      java.util.concurrent.CompletableFuture<org.json.JSONObject> answered =
+          java.util.concurrent.CompletableFuture.supplyAsync(
+              () ->
+                  peer.request(
+                      World.SYSTEM,
+                      "notificationAct",
+                      new Protocol.Json()
+                          .put("package", app.getPackageName())
+                          .put("key", "5")
+                          .put("act", "click")
+                          .put("view", "expanded")
+                          .put("click", 0)
+                          .object()));
+      await(answered::isDone);
+      assertEquals("{\"started\":\"broadcast\"}", answered.get().toString());
+      assertEquals(List.of("5 expanded 0"), clicked);
+
+      // The other way: a control on the peer's card, replayed in this app's shade.
+      org.json.JSONObject post =
+          new org.json.JSONObject()
+              .put("package", "com.example.peer")
+              .put("key", "8")
+              .put("id", 8)
+              .put("channel", new org.json.JSONObject().put("id", "timers"))
+              .put("title", "Eggs")
+              .put("shown", true)
+              .put("postTime", System.currentTimeMillis())
+              .put("contentIntent", org.json.JSONObject.NULL)
+              .put("deleteIntent", org.json.JSONObject.NULL)
+              .put("actions", new org.json.JSONArray());
+      assertEquals("{}", peer.request(World.SYSTEM, "notificationPost", post).toString());
+      await(() -> stream.active("com.example.peer/8"));
+      NotificationStream.Item item =
+          stream.item(
+              new Protocol.Json().put("package", "com.example.peer").put("key", "8").object());
+      assertEquals("click", stream.click(item, "collapsed", 1).getString("act"));
+      org.json.JSONObject asked = peer.nextRequest("notificationAct");
+      org.json.JSONObject body = asked.getJSONObject("body");
+      assertEquals("collapsed", body.getString("view"));
+      assertEquals(1, body.getInt("click"));
+      peer.reply(asked, new org.json.JSONObject().put("started", "broadcast"));
+      await(() -> !answers.isEmpty());
+      assertEquals("broadcast", answers.get(0).getString("started"));
+    }
+    manager.cancel(5);
+    stream.cycle();
+    await(() -> notifications.notifications().isEmpty());
+  }
+
   /** Another app's simulator, as the bus sees it: a socket that speaks the frames. */
   private static final class Peer implements AutoCloseable {
     private final java.net.Socket socket;

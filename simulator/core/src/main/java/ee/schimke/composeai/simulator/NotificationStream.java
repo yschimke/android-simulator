@@ -102,6 +102,15 @@ final class NotificationStream {
    */
   interface ViewRenderer {
     JSONObject views(Item item);
+
+    /**
+     * Clicks control [index] of a custom view's {@code notification_click} hits on [item]'s card
+     * [view] ({@code collapsed}, {@code expanded}, {@code headsUp}), as another app's shade asked:
+     * what sending its {@code PendingIntent} did, as {@code sent}.
+     */
+    default JSONObject click(Item item, String view, int index) {
+      throw new IllegalStateException("this app's cards have no controls to click");
+    }
   }
 
   private final Application app;
@@ -572,6 +581,17 @@ final class NotificationStream {
   private static String keyArgument(JSONObject c) throws JSONException {
     Object key = c.get("key");
     return key instanceof Number ? Integer.toString(((Number) key).intValue()) : key.toString();
+  }
+
+  /**
+   * Clicks control [index] of [item]'s card [view], another app's, as replayed here: its owner
+   * clicks the same control of its own card ({@link ViewRenderer#click}).
+   */
+  JSONObject click(Item item, String view, int index) {
+    if (item.foreign == null) {
+      throw new IllegalArgumentException(item.key + " is this app's: its controls are its own");
+    }
+    return act(item, "click", new Protocol.Json().put("view", view).put("click", index).object());
   }
 
   /** Taps [item]: sends its content intent, and cancels it when it auto-cancels. */
