@@ -40,13 +40,19 @@ import org.robolectric.shadows.ShadowPendingIntent;
  */
 final class NotificationStream {
 
-  /** One active notification. */
+  /**
+   * One active notification: this app's, or another app's on the device ({@link #foreign}), whose
+   * {@link #notification} is a stand-in built from its post, and whose key is {@code
+   * <package>/<key>}.
+   */
   static final class Item {
     final String key;
     final String tag;
     final int id;
     final Notification notification;
     final long postTime;
+    /** Null for this app's own; else what the world said of another app's. */
+    final Foreign foreign;
 
     Item(StatusBarNotification sbn) {
       this.tag = sbn.getTag();
@@ -54,7 +60,48 @@ final class NotificationStream {
       this.key = keyOf(tag, id);
       this.notification = sbn.getNotification();
       this.postTime = sbn.getPostTime();
+      this.foreign = null;
     }
+
+    Item(Foreign foreign, Notification standIn) {
+      this.tag = null;
+      this.id = foreign.post.optInt("id");
+      this.key = foreign.pkg + "/" + foreign.key;
+      this.notification = standIn;
+      this.postTime = foreign.post.optLong("postTime");
+      this.foreign = foreign;
+    }
+  }
+
+  /** Another app's notification, as its {@code notificationPost} told the world. */
+  static final class Foreign {
+    final String pkg;
+    final String key;
+    final JSONObject post;
+
+    Foreign(JSONObject post) {
+      this.pkg = post.optString("package");
+      this.key = post.optString("key");
+      this.post = post;
+    }
+
+    boolean headsUp() {
+      return post.optBoolean("headsUp");
+    }
+
+    /** One of its views ({@code collapsed}, {@code expanded}, {@code headsUp}), or null. */
+    JSONObject view(String which) {
+      JSONObject views = post.optJSONObject("views");
+      return views == null ? null : views.optJSONObject(which);
+    }
+  }
+
+  /**
+   * Draws a notification's views as this app's system UI shows them, for a shade in another app's
+   * process: a {@code views} object of {@code sim-sysui/1}, or null.
+   */
+  interface ViewRenderer {
+    JSONObject views(Item item);
   }
 
   private final Application app;
@@ -70,6 +117,14 @@ final class NotificationStream {
 
   /** The device's world, told of each change; null without {@code --world}. */
   private final WorldNotifications world;
+
+  /** The other apps' notifications the device shows, newest first, by key; empty off the world. */
+  private Map<String, Item> foreign = new LinkedHashMap<>();
+
+  private ViewRenderer renderer;
+
+  /** Hear what the owner of another app's notification acted on here answered. */
+  private final List<java.util.function.Consumer<JSONObject>> acted = new ArrayList<>();
 
   /** Keys this stream cancelled because their timeout passed, until a cycle sees them gone. */
   private final java.util.Set<String> timedOut = new java.util.HashSet<>();
@@ -97,6 +152,24 @@ final class NotificationStream {
     listeners.add(listener);
   }
 
+  /** Draws this app's notifications' views for the world from now on. */
+  void drawViews(ViewRenderer renderer) {
+    this.renderer = renderer;
+  }
+
+  ViewRenderer renderer() {
+    return renderer;
+  }
+
+  /**
+   * Hears, on the main thread, each act on another app's notification once its owner answered: the
+   * {@code notificationAct} event, {@code package}, {@code key} and {@code act} with the owner's
+   * answer ({@code started}) or a {@code busError}.
+   */
+  void onActed(java.util.function.Consumer<JSONObject> listener) {
+    acted.add(listener);
+  }
+
   /** The {@code key} a command names a notification by: its id, or {@code tag:id}. */
   static String keyOf(String tag, int id) {
     return tag == null ? Integer.toString(id) : tag + ":" + id;
@@ -107,6 +180,10 @@ final class NotificationStream {
 
   /** One cycle: reports what was posted, updated or removed, and applies timeouts and snoozes. */
   void cycle() {
+    if (world != null && !listed) {
+      listed = true;
+      world.list();
+    }
     long now = SystemClock.uptimeMillis();
     for (Map.Entry<String, Snoozed> e : new ArrayList<>(snoozed.entrySet())) {
       if (e.getValue().until > now) continue;
@@ -161,12 +238,56 @@ final class NotificationStream {
       // Each notification's `shown` may have changed: the world hears them all again. The
       // permission counts here too (whyHidden reads it), though the system UI does not redraw for
       // it: a notification a grant reveals is not a new one to interrupt with.
-      String forWorld = shown + "|" + postNotificationsGranted();
+      // So do the display's width, density and night mode, which the cards are drawn at.
+      String forWorld = shown + "|" + postNotificationsGranted() + "|" + world.drawnAt();
       if (lastWorldVisibility != null && !forWorld.equals(lastWorldVisibility)) {
         for (Item item : active.values()) world.posted(item);
       }
       lastWorldVisibility = forWorld;
     }
+    if (changed) for (Runnable listener : listeners) listener.run();
+  }
+
+  /** Whether the other apps' notifications were listed yet: once, on the first cycle. */
+  private boolean listed;
+
+  /**
+   * The other apps' notifications, as the world listed them ({@code notificationList} with {@code
+   * full}): those a device shows become items of the stream, each with a stand-in notification
+   * built from its post. One whose post did not change keeps its item.
+   */
+  void foreign(JSONArray posts) {
+    Map<String, Item> next = new LinkedHashMap<>();
+    for (int i = 0; i < posts.length(); i++) {
+      JSONObject post = posts.optJSONObject(i);
+      if (post == null || !post.optBoolean("shown") || post.optBoolean("groupSummary")) continue;
+      // What this process posted is in the stream already. Another process of this app (an
+      // android:process service) is another JVM with its own notifications: those come from
+      // the world, as another app's do, and its owner acts on them.
+      if (app.getPackageName().equals(post.optString("package"))
+          && active.containsKey(post.optString("key"))) {
+        continue;
+      }
+      Foreign f = new Foreign(post);
+      String key = f.pkg + "/" + f.key;
+      Item before = foreign.get(key);
+      if (before != null && before.foreign.post.toString().equals(post.toString())) {
+        next.put(key, before);
+        continue;
+      }
+      try {
+        next.put(key, new Item(f, ForeignNotifications.standIn(app, post)));
+      } catch (RuntimeException e) {
+        System.err.println("world: " + key + " not shown: " + e);
+      }
+    }
+    boolean changed = !next.keySet().equals(foreign.keySet());
+    if (!changed) {
+      for (Map.Entry<String, Item> e : next.entrySet()) {
+        changed |= foreign.get(e.getKey()) != e.getValue();
+      }
+    }
+    foreign = next;
     if (changed) for (Runnable listener : listeners) listener.run();
   }
 
@@ -216,14 +337,46 @@ final class NotificationStream {
     return new ArrayList<>(active.values());
   }
 
-  /** Those a device would show, newest first, as the stream orders them. */
+  /**
+   * Those a device would show, newest first, as the stream orders them: the other apps' too, on a
+   * device with a world.
+   */
   List<Item> shown() {
     List<Item> shown = new ArrayList<>();
     for (Item item : active.values()) if (whyHidden(item) == null) shown.add(0, item);
+    if (!foreign.isEmpty()) {
+      shown.addAll(foreign.values());
+      shown.sort(java.util.Comparator.comparingLong((Item item) -> item.postTime).reversed());
+    }
     return shown;
   }
 
-  Item item(String key) {
+  /** Whether [key] names a notification still active: this app's, or another's it shows. */
+  boolean active(String key) {
+    return active.containsKey(key) || foreign.containsKey(key);
+  }
+
+  /**
+   * The notification a command names: {@code key}, this process's ({@link #own}) unless {@code
+   * package} names another app on the device, or the key is one another process of this app
+   * posted.
+   */
+  Item item(JSONObject c) throws JSONException {
+    String key = keyArgument(c);
+    String pkg = c.optString("package", app.getPackageName());
+    Item other = foreign.get(pkg + "/" + key);
+    // This process's own, else one another process of this app posted.
+    if (pkg.equals(app.getPackageName()) && (other == null || active.containsKey(key))) {
+      return own(key);
+    }
+    if (other == null) {
+      throw new IllegalArgumentException("no notification " + key + " of " + pkg + " shown");
+    }
+    return other;
+  }
+
+  /** This app's active notification [key]: its id, or {@code tag:id}. */
+  Item own(String key) {
     Item item = active.get(key);
     if (item == null) {
       // Not yet seen by a cycle: posted by the command before this one.
@@ -238,6 +391,7 @@ final class NotificationStream {
 
   /** Why a device would not show [item], or null when it would. */
   String whyHidden(Item item) {
+    if (item.foreign != null) return null;
     if (Build.VERSION.SDK_INT >= 33
         && Permissions.targetSdk(app) >= 33
         && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
@@ -287,6 +441,7 @@ final class NotificationStream {
 
   /** Whether [item] interrupts: a heads-up on a device. */
   boolean headsUp(Item item) {
+    if (item.foreign != null) return item.foreign.headsUp();
     NotificationChannel channel = channel(item.notification);
     if (channel != null) return channel.getImportance() >= NotificationManager.IMPORTANCE_HIGH;
     @SuppressWarnings("deprecation")
@@ -298,7 +453,7 @@ final class NotificationStream {
   List<Item> children(Item summary) {
     List<Item> children = new ArrayList<>();
     String group = summary.notification.getGroup();
-    if (group == null || !isSummary(summary)) return children;
+    if (group == null || !isSummary(summary) || summary.foreign != null) return children;
     for (Item item : active.values()) {
       if (item != summary && group.equals(item.notification.getGroup())) children.add(item);
     }
@@ -312,7 +467,7 @@ final class NotificationStream {
   /** Whether [item] is a group child that a summary for its group collapses. */
   boolean collapsedUnderSummary(Item item) {
     String group = item.notification.getGroup();
-    if (group == null || isSummary(item)) return false;
+    if (group == null || isSummary(item) || item.foreign != null) return false;
     for (Item other : active.values()) {
       if (other != item && isSummary(other) && group.equals(other.notification.getGroup())) {
         return true;
@@ -366,9 +521,19 @@ final class NotificationStream {
     return name.equals("notification") || name.equals("ongoing");
   }
 
-  private JSONObject list() {
+  /**
+   * Every notification on the device: this app's, described, and with a world the other apps'
+   * this app's shade shows, as their posts without the drawn icon and views.
+   */
+  private JSONObject list() throws JSONException {
     JSONArray array = new JSONArray();
     for (Item item : items()) array.put(describe(item, null));
+    for (Item item : foreign.values()) {
+      JSONObject post = new JSONObject(item.foreign.post.toString());
+      post.remove("views");
+      post.remove("smallIcon");
+      array.put(post);
+    }
     return new Protocol.Json()
         .put("notifications", array)
         .put("ongoing", ongoing.list())
@@ -377,7 +542,7 @@ final class NotificationStream {
 
   private JSONObject act(JSONObject c) throws JSONException {
     String op = c.optString("op", "tap");
-    Item item = item(keyArgument(c));
+    Item item = item(c);
     switch (op) {
       case "tap":
         return tap(item);
@@ -389,6 +554,10 @@ final class NotificationStream {
         return dismiss(item);
       case "snooze":
         {
+          if (item.foreign != null) {
+            throw new IllegalArgumentException(
+                "snooze " + item.foreign.key + " in " + item.foreign.pkg + "'s own process");
+          }
           long ms = c.optLong("ms", 60_000);
           snoozed.put(item.key, new Snoozed(item, SystemClock.uptimeMillis() + ms));
           manager().cancel(item.tag, item.id);
@@ -407,6 +576,7 @@ final class NotificationStream {
 
   /** Taps [item]: sends its content intent, and cancels it when it auto-cancels. */
   JSONObject tap(Item item) {
+    if (item.foreign != null) return act(item, "tap", null);
     PendingIntent content = item.notification.contentIntent;
     if (content == null) {
       throw new IllegalStateException("notification " + item.key + " has no content intent");
@@ -440,6 +610,11 @@ final class NotificationStream {
     if (index < 0 || index >= actions.size()) {
       throw new IllegalArgumentException(
           "notification " + item.key + " has " + actions.size() + " actions, no " + index);
+    }
+    if (item.foreign != null) {
+      Protocol.Json extra = new Protocol.Json().put("action", index);
+      if (reply != null) extra.put("text", reply);
+      return act(item, reply == null ? "action" : "reply", extra.object());
     }
     Notification.Action action = actions.get(index);
     if (action.actionIntent == null) {
@@ -514,6 +689,21 @@ final class NotificationStream {
 
   JSONObject dismiss(Item item, boolean fromClearAll) {
     boolean locked = isDeviceLocked();
+    if (item.foreign != null) {
+      // The owner decides against its own notification: the stand-in lacks flags that matter (a
+      // foreground service's). This shade keeps only what is its own to decide: a locked
+      // device, and Clear all leaving ongoing notifications.
+      boolean ongoing = item.foreign.post.optBoolean("ongoing");
+      if (locked || (fromClearAll && ongoing)) {
+        return new Protocol.Json()
+            .put("key", item.key)
+            .put("dismissed", false)
+            .put("reason", locked ? "locked" : "ongoing")
+            .object();
+      }
+      JSONObject extra = fromClearAll ? new Protocol.Json().put("clearAll", true).object() : null;
+      return act(item, "dismiss", extra);
+    }
     boolean allowed =
         canDismiss(
             item.notification.flags,
@@ -543,7 +733,63 @@ final class NotificationStream {
     for (Item item : items()) {
       if (dismiss(item, true).optBoolean("dismissed")) cleared.put(item.key);
     }
-    return new Protocol.Json().put("cleared", cleared).object();
+    JSONArray sent = new JSONArray();
+    for (Item item : new ArrayList<>(foreign.values())) {
+      if (!dismiss(item, true).has("act")) continue;
+      sent.put(new Protocol.Json().put("package", item.foreign.pkg).put("key", item.foreign.key)
+          .object());
+    }
+    Protocol.Json json = new Protocol.Json().put("cleared", cleared);
+    if (sent.length() > 0) json.put("sent", sent);
+    return json.object();
+  }
+
+  /**
+   * Sends a person's [act] on another app's [item], with the act's fields [extra], through the
+   * world to its owner. What returns now names it; the owner's answer comes later, as a {@code
+   * notificationAct} event and to {@link #onActed}. A dismissal is not undone here when the owner
+   * refuses it: the world's list keeps the notification, and the shade shows it again.
+   */
+  private JSONObject act(Item item, String act, JSONObject extra) {
+    if (world == null) throw new IllegalStateException(item.key + " is not this app's");
+    // The event is built from this, not from what returns: a caller may change that.
+    String named =
+        new Protocol.Json()
+            .put("package", item.foreign.pkg)
+            .put("key", item.foreign.key)
+            .put("act", act)
+            .object()
+            .toString();
+    world
+        .act(item, act, extra)
+        .whenComplete(
+            (answer, failure) -> {
+              JSONObject event;
+              try {
+                event = new JSONObject(named);
+                JSONObject result =
+                    failure != null ? DeviceBus.error(String.valueOf(failure)) : answer;
+                for (java.util.Iterator<String> k = result.keys(); k.hasNext(); ) {
+                  String name = k.next();
+                  event.put(name, result.get(name));
+                }
+              } catch (JSONException e) {
+                throw new IllegalStateException(e);
+              }
+              new android.os.Handler(android.os.Looper.getMainLooper())
+                  .post(
+                      () -> {
+                        protocol.event(WorldNotifications.ACT, event);
+                        for (java.util.function.Consumer<JSONObject> listener : acted) {
+                          listener.accept(event);
+                        }
+                      });
+            });
+    try {
+      return new JSONObject(named);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /**
@@ -571,6 +817,7 @@ final class NotificationStream {
     Bundle extras = n.extras;
     Protocol.Json json = new Protocol.Json();
     if (state != null) json.put("state", state);
+    json.put("package", app.getPackageName());
     json.put("key", item.key);
     json.put("id", item.id);
     json.put("tag", item.tag);

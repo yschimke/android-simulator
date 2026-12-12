@@ -1,6 +1,9 @@
 package ee.schimke.composeai.simulator.world
 
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -14,7 +17,10 @@ import kotlinx.serialization.json.put
  * The device's notifications: what `NotificationManagerService` keeps in `system_server`, here the
  * one list every app on the device posts to, so a shade drawn in any app's process can list them
  * all (`docs/design/SIMULATOR_SYSUI_WORLD.md`). It answers the app → world ops of `sim-sysui/1`
- * (`docs/schema/sim-sysui.schema.json`): [POST], [REMOVE] and [LIST].
+ * (`docs/schema/sim-sysui.schema.json`): [POST], [REMOVE] and [LIST], and [ACT], which takes a
+ * person's tap, action, reply or dismissal in one app's shade to the app that posted the
+ * notification. After each change it broadcasts [CHANGED], for each app's shade to list the
+ * device's notifications again.
  *
  * A notification is named by its `package` and its key within the app (`<id>` or `<tag>:<id>`, as
  * the `notification` command names it). The app decides whether a device shows it (`shown`); the
@@ -55,12 +61,17 @@ public class NotificationService : WorldOps {
       get() = body.flag("groupSummary")
   }
 
-  override val ops: Set<String> = setOf(POST, REMOVE, LIST)
+  override val ops: Set<String> = setOf(POST, REMOVE, LIST, ACT)
 
   private val lock = Any()
   private val posted = LinkedHashMap<Pair<String, String>, Posted>()
   private var seq = 0L
   private val listeners = CopyOnWriteArrayList<Runnable>()
+  @Volatile private var world: World? = null
+
+  override fun onAttach(world: World) {
+    this.world = world
+  }
 
   /** Runs [listener] after each change to the list, on the thread that made it. */
   public fun onChange(listener: Runnable) {
@@ -85,7 +96,8 @@ public class NotificationService : WorldOps {
     when (op) {
       POST -> post(body, call)
       REMOVE -> remove(body, call)
-      LIST -> list(body)
+      LIST -> list()
+      ACT -> act(body)
       else -> World.busError("no op $op")
     }
 
@@ -127,19 +139,35 @@ public class NotificationService : WorldOps {
       null
     }
 
-  private fun list(body: JsonObject): JsonObject {
-    val views = (body["views"] as? JsonPrimitive)?.booleanOrNull == true
-    return buildJsonObject {
-      put(
-        "notifications",
-        buildJsonArray { for (item in notifications()) add(summary(item, views)) },
-      )
-    }
+  /**
+   * Each notification's whole post, in the shade's order: what a shade draws another app's from.
+   */
+  private fun list(): JsonObject = buildJsonObject {
+    put("notifications", buildJsonArray { for (item in notifications()) add(item.body) })
   }
 
-  private fun summary(item: Posted, views: Boolean): JsonObject = buildJsonObject {
-    for (field in SUMMARY) item.body[field]?.let { put(field, it) }
-    if (views) item.body["views"]?.let { put("views", it) }
+  /**
+   * A person's tap, action, reply or dismissal of a notification, in the shade of whichever app is
+   * on screen: sent as it is to the process that posted it, which acts on it, and its answer
+   * returned. Its `PendingIntent`s live there until they are records the world holds (the design's
+   * step 3b), so only it can send them.
+   */
+  private fun act(body: JsonObject): JsonObject {
+    val pkg = body.string("package") ?: return World.busError("an act names its package")
+    val key = body.string("key") ?: return World.busError("an act names its key")
+    val act = body.string("act")
+    if (act !in ACTS) return World.busError("no act $act")
+    val owner =
+      synchronized(lock) { posted[pkg to key] }?.from
+        ?: return World.busError("no notification $key of $pkg")
+    val world = world ?: return World.busError("not on the bus")
+    return try {
+      world.request(owner, ACT, body).get(OWNER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    } catch (e: ExecutionException) {
+      World.busError("$owner: ${e.cause?.message ?: e}")
+    } catch (e: TimeoutException) {
+      World.busError("$owner did not answer $ACT")
+    }
   }
 
   override fun onGone(address: String) {
@@ -148,6 +176,7 @@ public class NotificationService : WorldOps {
   }
 
   private fun changed() {
+    world?.broadcast(CHANGED, EMPTY)
     for (listener in listeners) listener.run()
   }
 
@@ -155,9 +184,15 @@ public class NotificationService : WorldOps {
     public const val POST: String = "notificationPost"
     public const val REMOVE: String = "notificationRemove"
     public const val LIST: String = "notificationList"
+    public const val ACT: String = "notificationAct"
 
-    /** What a [LIST] reply says of each notification (the schema's `summary`). */
-    private val SUMMARY = listOf("package", "key", "title", "text", "shown", "headsUp", "postTime")
+    /** The broadcast after each change to the list: each shade lists the notifications again. */
+    public const val CHANGED: String = "notificationsChanged"
+
+    /** What a person does to a notification ([ACT]'s `act`). */
+    public val ACTS: Set<String> = setOf("tap", "action", "reply", "dismiss")
+
+    private const val OWNER_TIMEOUT_SECONDS = 30L
 
     private val EMPTY = JsonObject(emptyMap())
 

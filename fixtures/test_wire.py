@@ -152,16 +152,30 @@ class SimSysuiTest(unittest.TestCase):
             op = rule["if"]["properties"]["op"]["const"]
             then = rule["then"]["properties"]
             self.assertEqual(then["body"]["$ref"], "#/$defs/ops/%s/request" % op)
-            bound[op] = "to" if "to" in then else "from"
-            self.assertEqual(then[bound[op]], {"const": "android"}, op)
+            sides = [side for side in ("to", "from") if side in then]
+            # notificationAct goes app → world, then the same body world → the owning app.
+            bound[op] = sides[0] if sides else "both"
+            if sides:
+                self.assertEqual(then[bound[op]], {"const": "android"}, op)
         self.assertEqual(set(bound), set(self.ops))
         for name, op in self.ops.items():
             self.assertIn("description", op, name)
-            if bound[name] == "to":  # notificationList: any process may ask for the device's list
-                self.assertIn(op["x-from"], ("app", "any"), name)
-                self.assertEqual(op["x-to"], "world", name)
+            self.assertEqual(op["x-to"], "world", name)
+            if bound[name] == "both":
+                self.assertEqual((op["x-from"], op["x-forwarded-to"]), ("app", "app"), name)
             else:
-                self.assertEqual((op["x-from"], op["x-to"]), ("world", "app"), name)
+                self.assertEqual(bound[name], "to", name)
+                self.assertIn(op["x-from"], ("app", "any"), name)
+
+    def test_an_act_reaches_its_owner_unchanged(self):
+        acts = [e["frame"] for e in self.entries
+                if e["op"] == "notificationAct" and e["frame"]["type"] == "request"]
+        sent = [f["body"] for f in acts if f["to"] == "android"]
+        forwarded = [f for f in acts if f["from"] == "android"]
+        self.assertTrue(forwarded)
+        for f in forwarded:
+            self.assertIn(f["body"], sent)
+            self.assertEqual(f["to"], f["body"]["package"])
 
     def test_the_transcript_asks_and_answers_every_op(self):
         asked = {e["op"] for e in self.entries if e["frame"]["type"] == "request"}
@@ -171,6 +185,12 @@ class SimSysuiTest(unittest.TestCase):
         open_ids = {}
         for e in self.entries:
             frame = e["frame"]
+            if frame["type"] == "broadcast":  # the world's notificationsChanged: no answer
+                self.assertEqual((frame["from"], frame["event"]), ("android", e["op"]), e["note"])
+                continue
+            if frame["type"] == "broadcast":  # the world's notificationsChanged: no answer
+                self.assertEqual((frame["from"], frame["event"]), ("android", e["op"]), e["note"])
+                continue
             if frame["type"] == "request":
                 self.assertEqual(frame["op"], e["op"])
                 open_ids[frame["id"]] = (frame["from"], frame["to"], e["op"])
@@ -197,7 +217,8 @@ class SimSysuiTest(unittest.TestCase):
     def test_it_refuses_malformed_frames(self):
         validator = jsonschema.Draft202012Validator(self.schema)
         post = next(e["frame"] for e in self.entries if e["op"] == "notificationPost")
-        reply = next(e["frame"] for e in self.entries if e["op"] == "notificationReply")
+        act = next(e["frame"] for e in self.entries if e["op"] == "notificationAct")
+        event = next(e["frame"] for e in self.entries if e["frame"]["type"] == "broadcast")
 
         def changed(frame, **body):
             frame = json.loads(json.dumps(frame))
@@ -221,16 +242,30 @@ class SimSysuiTest(unittest.TestCase):
             "a hidden notification without its reason": hidden,
             "views that dropped ops": drawn,
             "a post without its intents": changed(post, contentIntent=None),
-            "a reply with both text and a choice": changed(reply, choice="Yes"),
-            "a reply with neither": changed(reply, text=None),
             "an unknown op": dict(post, op="notificationExplode"),
+            "a list that asks for anything": dict(post, op="notificationList", body={"views": True}),
+            "a reply with both text and a choice":
+                changed(act, act="reply", action=0, text="Yes", choice="No"),
+            "a reply with neither": changed(act, act="reply", action=0),
+            "an action without its index": changed(act, act="action"),
+            "a tap with an action's index": changed(act, action=0),
+            "a tap with text": changed(act, text="hi"),
+            "a tap from Clear all": changed(act, clearAll=True),
+            "an unknown act": changed(act, act="snooze"),
+            "a broadcast from an app": dict(event, **{"from": post["from"]}),
+            "a broadcast of an unknown event": dict(event, event="notificationsExploded"),
         }
         for why, frame in bad.items():
             with self.subTest(why):
                 self.assertFalse(validator.is_valid(frame), why)
-        with self.subTest("a dismiss reply that is both an answer and an error"):
-            self.assertFalse(self.reply_validator("notificationDismiss").is_valid(
-                {"dismissed": True, "busError": "x"}))
+        answers = self.reply_validator("notificationAct")
+        for why, body in {
+            "an act answer that started what is not a kind": {"started": "rocket"},
+            "an act answer that is both an answer and an error":
+                {"started": "activity", "busError": "x"},
+        }.items():
+            with self.subTest(why):
+                self.assertFalse(answers.is_valid(body), why)
 
     def test_a_post_carries_what_the_notification_command_describes(self):
         code = source(*CORE, "NotificationStream.java")

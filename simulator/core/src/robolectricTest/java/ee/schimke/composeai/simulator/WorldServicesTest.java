@@ -45,6 +45,8 @@ public class WorldServicesTest {
 
   private static NotificationService notifications;
 
+  private static World world;
+
   private Application app;
 
   @Before
@@ -54,8 +56,9 @@ public class WorldServicesTest {
       hub = new DataLayerHub(line -> Unit.INSTANCE).start();
       thermal = new ThermalService();
       notifications = new NotificationService();
-      new World(List.of(thermal), World.SYSTEM, line -> Unit.INSTANCE, List.of(notifications))
-          .connect(String.valueOf(hub.getPort()));
+      world =
+          new World(List.of(thermal), World.SYSTEM, line -> Unit.INSTANCE, List.of(notifications))
+              .connect(String.valueOf(hub.getPort()));
       System.setProperty(DeviceBus.BUS_PROPERTY, String.valueOf(hub.getPort()));
       System.setProperty(WorldServices.PROPERTY, "true");
       DeviceBus.start(app.getPackageName());
@@ -270,6 +273,349 @@ public class WorldServicesTest {
     manager.cancel("chat", 42);
     stream.cycle();
     await(() -> notifications.notifications().isEmpty());
+  }
+
+  @Test
+  public void anotherAppsNotificationsAreInTheShadeAndActedOnByTheirOwner() throws Exception {
+    shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    android.app.NotificationManager manager =
+        app.getSystemService(android.app.NotificationManager.class);
+    manager.createNotificationChannel(
+        new android.app.NotificationChannel(
+            "chat", "Chat", android.app.NotificationManager.IMPORTANCE_HIGH));
+    NotificationStream stream =
+        new NotificationStream(app, new Navigator(app, Protocol.create()), Protocol.create());
+    List<org.json.JSONObject> answers = new CopyOnWriteArrayList<>();
+    stream.onActed(answers::add);
+    // This app draws its notifications for the others' shades.
+    stream.drawViews(
+        item -> new Protocol.Json().put("widthPx", 1000).put("density", 2.5).object());
+    stream.cycle();
+
+    try (Peer peer = new Peer(hub.getPort(), "com.example.peer")) {
+      // The peer posts a notification with a reply action; this app's shade lists it.
+      org.json.JSONObject post =
+          new org.json.JSONObject()
+              .put("package", "com.example.peer")
+              .put("key", "7")
+              .put("id", 7)
+              .put("channel", new org.json.JSONObject().put("id", "messages"))
+              .put("title", "Grace")
+              .put("text", "Coffee?")
+              .put("shown", true)
+              .put("headsUp", true)
+              .put("postTime", System.currentTimeMillis())
+              .put("contentIntent", new org.json.JSONObject().put("id", 1))
+              .put("deleteIntent", org.json.JSONObject.NULL)
+              .put(
+                  "actions",
+                  new org.json.JSONArray()
+                      .put(
+                          new org.json.JSONObject()
+                              .put("title", "Reply")
+                              .put(
+                                  "remoteInputs",
+                                  new org.json.JSONArray()
+                                      .put(
+                                          new org.json.JSONObject()
+                                              .put("key", "text")
+                                              .put("label", "Reply")
+                                              .put("choices", new org.json.JSONArray())
+                                              .put("freeForm", true)))));
+      assertEquals("{}", peer.request(World.SYSTEM, "notificationPost", post).toString());
+      await(() -> stream.active("com.example.peer/7"));
+      NotificationStream.Item item =
+          stream.item(
+              new Protocol.Json().put("package", "com.example.peer").put("key", "7").object());
+      assertTrue(stream.shown().contains(item));
+      assertTrue(stream.headsUp(item));
+      assertNull(stream.whyHidden(item));
+      assertEquals(
+          "Grace",
+          item.notification
+              .extras
+              .getCharSequence(android.app.Notification.EXTRA_TITLE)
+              .toString());
+      assertEquals(1, NotificationStream.actions(item.notification).size());
+      // Not this app's own: the commands' list does not have it.
+      assertTrue(stream.items().isEmpty());
+
+      // A reply typed in this app's shade goes through the world to the peer.
+      org.json.JSONObject sent = stream.action(item, 0, "Yes");
+      assertEquals(
+          "{\"package\":\"com.example.peer\",\"key\":\"7\",\"act\":\"reply\"}",
+          sent.toString());
+      org.json.JSONObject asked = peer.nextRequest("notificationAct");
+      assertEquals(World.SYSTEM, asked.getString("from"));
+      org.json.JSONObject body = asked.getJSONObject("body");
+      assertEquals("com.example.peer", body.getString("package"));
+      assertEquals("7", body.getString("key"));
+      assertEquals("reply", body.getString("act"));
+      assertEquals(0, body.getInt("action"));
+      assertEquals("Yes", body.getString("text"));
+      assertEquals(5, body.length());
+      peer.reply(asked, new org.json.JSONObject().put("started", "broadcast"));
+      await(() -> !answers.isEmpty());
+      assertEquals(
+          "{\"package\":\"com.example.peer\",\"key\":\"7\",\"act\":\"reply\","
+              + "\"started\":\"broadcast\"}",
+          answers.get(0).toString());
+
+      // This app's own notification, dismissed in the peer's shade: the world asks this app.
+      manager.notify(
+          3,
+          new android.app.Notification.Builder(app, "chat")
+              .setSmallIcon(android.R.drawable.ic_dialog_info)
+              .setContentTitle("Ada")
+              .build());
+      stream.cycle();
+      await(() -> notifications.notifications().size() == 2);
+      org.json.JSONObject own =
+          new org.json.JSONObject(
+              notifications.notifications().stream()
+                  .filter(n -> n.getPkg().equals(app.getPackageName()))
+                  .findFirst()
+                  .get()
+                  .getBody()
+                  .toString());
+      assertEquals(1000, own.getJSONObject("views").getInt("widthPx"));
+      assertTrue(own.getJSONObject("smallIcon").getString("png").length() > 0);
+      java.util.concurrent.CompletableFuture<org.json.JSONObject> dismissed =
+          java.util.concurrent.CompletableFuture.supplyAsync(
+              () ->
+                  peer.request(
+                      World.SYSTEM,
+                      "notificationAct",
+                      new Protocol.Json()
+                          .put("package", app.getPackageName())
+                          .put("key", "3")
+                          .put("act", "dismiss")
+                          .object()));
+      await(dismissed::isDone);
+      assertEquals("{}", dismissed.get().toString());
+      stream.cycle();
+      await(
+          () ->
+              notifications.notifications().stream()
+                  .noneMatch(n -> n.getPkg().equals(app.getPackageName())));
+    }
+    // The peer left: its notification leaves this app's shade.
+    await(() -> !stream.active("com.example.peer/7"));
+  }
+
+  @Test
+  public void anotherProcessOfThisAppHasItsNotificationsInTheShade() throws Exception {
+    shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    android.app.NotificationManager manager =
+        app.getSystemService(android.app.NotificationManager.class);
+    manager.createNotificationChannel(
+        new android.app.NotificationChannel(
+            "chat", "Chat", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+    NotificationStream stream =
+        new NotificationStream(app, new Navigator(app, Protocol.create()), Protocol.create());
+    List<org.json.JSONObject> answers = new CopyOnWriteArrayList<>();
+    stream.onActed(answers::add);
+    manager.notify(
+        1,
+        new android.app.Notification.Builder(app, "chat")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Mine")
+            .build());
+    stream.cycle();
+    await(() -> notifications.notifications().size() == 1);
+
+    // An android:process service is a JVM of its own, posting as this app.
+    try (Peer remote = new Peer(hub.getPort(), app.getPackageName() + ":remote", app.getPackageName())) {
+      org.json.JSONObject post =
+          new org.json.JSONObject()
+              .put("package", app.getPackageName())
+              .put("key", "9")
+              .put("id", 9)
+              .put("channel", new org.json.JSONObject().put("id", "sync"))
+              .put("title", "Syncing")
+              .put("shown", true)
+              .put("postTime", System.currentTimeMillis())
+              .put("contentIntent", new org.json.JSONObject().put("id", 1))
+              .put("deleteIntent", org.json.JSONObject.NULL)
+              .put("actions", new org.json.JSONArray());
+      assertEquals("{}", remote.request(World.SYSTEM, "notificationPost", post).toString());
+      String key = app.getPackageName() + "/9";
+      await(() -> stream.active(key));
+      // This process's own is not shown twice.
+      assertTrue(!stream.active(app.getPackageName() + "/1"));
+      assertEquals(2, stream.shown().size());
+
+      // Named by package and key, it is the remote process's, and the tap goes there.
+      NotificationStream.Item item =
+          stream.item(
+              new Protocol.Json().put("package", app.getPackageName()).put("key", "9").object());
+      assertEquals(key, item.key);
+      stream.tap(item);
+      org.json.JSONObject asked = remote.nextRequest("notificationAct");
+      assertEquals("tap", asked.getJSONObject("body").getString("act"));
+      remote.reply(asked, new org.json.JSONObject().put("started", "service"));
+      await(() -> !answers.isEmpty());
+      assertEquals("service", answers.get(0).getString("started"));
+      // An ongoing one (a foreground service's): Clear all leaves it, but a swipe asks its owner,
+      // which knows the flags the stand-in lacks.
+      post.put("key", "10").put("id", 10).put("ongoing", true);
+      assertEquals("{}", remote.request(World.SYSTEM, "notificationPost", post).toString());
+      String ongoing = app.getPackageName() + "/10";
+      await(() -> stream.active(ongoing));
+      NotificationStream.Item running =
+          stream.item(
+              new Protocol.Json().put("package", app.getPackageName()).put("key", "10").object());
+      assertEquals(
+          "ongoing", stream.dismiss(running, /* fromClearAll= */ true).getString("reason"));
+      assertEquals("dismiss", stream.dismiss(running, false).getString("act"));
+      org.json.JSONObject swiped = remote.nextRequest("notificationAct");
+      assertEquals("10", swiped.getJSONObject("body").getString("key"));
+      remote.reply(swiped, new org.json.JSONObject());
+      // This process's own, by the same package, is still its own.
+      assertNull(
+          stream.item(
+                  new Protocol.Json().put("package", app.getPackageName()).put("key", "1").object())
+              .foreign);
+    }
+    // The process left: its notification goes; this process's own is cancelled. The world is the
+    // class's, so the next test starts from an empty list.
+    manager.cancel(1);
+    stream.cycle();
+    await(() -> notifications.notifications().isEmpty());
+  }
+
+  /** Another app's simulator, as the bus sees it: a socket that speaks the frames. */
+  private static final class Peer implements AutoCloseable {
+    private final java.net.Socket socket;
+    private final java.io.DataOutputStream out;
+    private final java.util.concurrent.LinkedBlockingQueue<org.json.JSONObject> frames =
+        new java.util.concurrent.LinkedBlockingQueue<>();
+    private final String address;
+    private final String pkg;
+    private long nextId = 1;
+
+    Peer(int port, String address) throws java.io.IOException {
+      this(port, address, address);
+    }
+
+    /** One of [pkg]'s processes, at [address]. */
+    Peer(int port, String address, String pkg) throws java.io.IOException {
+      this.address = address;
+      this.pkg = pkg;
+      socket = new java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port);
+      out = new java.io.DataOutputStream(socket.getOutputStream());
+      send(
+          new Protocol.Json()
+              .put("type", "hello")
+              .put("from", address)
+              .put("pkg", pkg)
+              .object());
+      Thread reader =
+          new Thread(
+              () -> {
+                try {
+                  java.io.DataInputStream in = new java.io.DataInputStream(socket.getInputStream());
+                  while (true) {
+                    byte[] bytes = new byte[in.readInt()];
+                    in.readFully(bytes);
+                    frames.put(
+                        new org.json.JSONObject(
+                            new String(bytes, java.nio.charset.StandardCharsets.UTF_8)));
+                  }
+                } catch (Exception e) {
+                  // Closed.
+                }
+              });
+      reader.setDaemon(true);
+      reader.start();
+    }
+
+    org.json.JSONObject request(String to, String op, org.json.JSONObject body) {
+      long id;
+      synchronized (this) {
+        id = nextId++;
+      }
+      send(
+          new Protocol.Json()
+              .put("type", "request")
+              .put("from", address)
+              .put("pkg", pkg)
+              .put("to", to)
+              .put("id", id)
+              .put("op", op)
+              .put("body", body)
+              .object());
+      org.json.JSONObject reply =
+          next(f -> f.optString("type").equals("reply") && f.optLong("id") == id);
+      return reply.optJSONObject("body");
+    }
+
+    org.json.JSONObject nextRequest(String op) {
+      return next(f -> f.optString("type").equals("request") && f.optString("op").equals(op));
+    }
+
+    void reply(org.json.JSONObject request, org.json.JSONObject body) {
+      send(
+          new Protocol.Json()
+              .put("type", "reply")
+              .put("from", address)
+              .put("to", request.optString("from"))
+              .put("id", request.optLong("id"))
+              .put("body", body)
+              .object());
+    }
+
+    /** Frames another wait skipped, in order. */
+    private final List<org.json.JSONObject> skipped = new CopyOnWriteArrayList<>();
+
+    private org.json.JSONObject next(java.util.function.Predicate<org.json.JSONObject> match) {
+      synchronized (skipped) {
+        for (org.json.JSONObject f : skipped) {
+          if (match.test(f)) {
+            skipped.remove(f);
+            return f;
+          }
+        }
+      }
+      long deadline = System.nanoTime() + 5_000_000_000L;
+      while (true) {
+        org.json.JSONObject f;
+        try {
+          f =
+              frames.poll(
+                  Math.max(0, deadline - System.nanoTime()),
+                  java.util.concurrent.TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+          throw new AssertionError(e);
+        }
+        if (f == null) throw new AssertionError("timed out");
+        if (!address.equals(f.optString("to")) && !f.optString("type").equals("broadcast")) {
+          continue;
+        }
+        if (match.test(f)) return f;
+        synchronized (skipped) {
+          skipped.add(f);
+        }
+      }
+    }
+
+    private void send(org.json.JSONObject frame) {
+      byte[] bytes = frame.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      synchronized (out) {
+        try {
+          out.writeInt(bytes.length);
+          out.write(bytes);
+          out.flush();
+        } catch (java.io.IOException e) {
+          throw new AssertionError(e);
+        }
+      }
+    }
+
+    @Override
+    public void close() throws java.io.IOException {
+      socket.close();
+    }
   }
 
   /** Lets the main looper run until [done]: callbacks arrive on binder threads, then post to it. */

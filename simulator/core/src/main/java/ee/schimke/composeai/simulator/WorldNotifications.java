@@ -19,8 +19,14 @@ import org.json.JSONObject;
  * <p>{@link NotificationStream}'s cycle tells it what was posted, updated or removed, as it emits
  * the {@code notification} events. A post is the event's description of the notification, with
  * what a system UI in another process needs as well: the channel's importance, and the intents as
- * {@link PendingIntentTokens} references the world can send. The notification's views are not
- * drawn for the world yet (the design's step 3), so a post leaves them out.
+ * {@link PendingIntentTokens} references the world can send, and the notification's views as
+ * this app's system UI draws them ({@link NotificationStream#drawViews}), for a shade in another
+ * app's process to replay.
+ *
+ * <p>The other way, it keeps the stream's list of the other apps' notifications ({@link
+ * NotificationStream#foreign}): it lists them when the world says the device's list changed, and
+ * sends a person's tap, action, reply or dismissal of one through the world to the app that
+ * posted it ({@code notificationAct}). It answers those for this app's own.
  *
  * <p>Requests go out in order, each once the last is answered: the world runs requests on threads
  * of its own, so a removal sent before its post was answered could overtake it.
@@ -29,6 +35,14 @@ final class WorldNotifications {
 
   static final String POST = "notificationPost";
   static final String REMOVE = "notificationRemove";
+  static final String LIST = "notificationList";
+  /**
+   * A person's tap, action, reply or dismissal of a notification: this app's shade sends it to the
+   * world for another app's, and the world sends it on to this app for one of its own.
+   */
+  static final String ACT = "notificationAct";
+
+  static final String CHANGED = "notificationsChanged";
 
   /** Why a notification went: the app cancelled it, its timeout passed, or it was snoozed. */
   static final String CANCEL = "cancel";
@@ -43,6 +57,115 @@ final class WorldNotifications {
   WorldNotifications(Application app, NotificationStream stream) {
     this.app = app;
     this.stream = stream;
+    DeviceBus.on(ACT, (from, body, reply) -> reply.send(owner(from, body)));
+    DeviceBus.onBroadcast(
+        CHANGED,
+        (from, body) -> {
+          if (WorldServices.SYSTEM.equals(from)) list();
+        });
+  }
+
+  /**
+   * Lists the other apps' notifications for the stream, once now and again each time the world
+   * says the list changed. The answer lands on the main thread, in the order asked.
+   */
+  void list() {
+    JSONObject body = new JSONObject();
+    synchronized (this) {
+      listing =
+          listing
+              .handle((answer, failure) -> null)
+              .thenCompose(
+                  ignored ->
+                      DeviceBus.request(WorldServices.SYSTEM, LIST, body, /* early= */ true))
+              .thenAccept(
+                  answer -> {
+                    JSONArray posts = answer == null ? null : answer.optJSONArray("notifications");
+                    if (posts == null) return;
+                    new android.os.Handler(android.os.Looper.getMainLooper())
+                        .post(() -> stream.foreign(posts));
+                  });
+    }
+  }
+
+  private CompletableFuture<?> listing = CompletableFuture.completedFuture(null);
+
+  /**
+   * A person's [act] ({@code tap}, {@code action}, {@code reply}, {@code dismiss}) of another app's
+   * notification [item], with the act's fields [extra], sent through the world to the app that
+   * posted it: the future has that app's answer.
+   */
+  CompletableFuture<JSONObject> act(NotificationStream.Item item, String act, JSONObject extra) {
+    JSONObject body;
+    try {
+      body = extra == null ? new JSONObject() : new JSONObject(extra.toString());
+      body.put("package", item.foreign.pkg);
+      body.put("key", item.foreign.key);
+      body.put("act", act);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    return DeviceBus.request(WorldServices.SYSTEM, ACT, body, /* early= */ false);
+  }
+
+  /**
+   * Does what a person did in another app's shade to one of this app's notifications, as the
+   * {@code notification} command does: a tap, action or reply answers with what sending its
+   * intent {@code started}; a dismissal with nothing, or a bus error when the notification stays.
+   */
+  private JSONObject owner(String from, JSONObject body) throws JSONException {
+    if (!WorldServices.SYSTEM.equals(from)) {
+      return DeviceBus.error(from + " cannot act on " + app.getPackageName() + "'s notifications");
+    }
+    if (!app.getPackageName().equals(body.getString("package"))) {
+      return DeviceBus.error("no notification of " + body.getString("package") + " here");
+    }
+    NotificationStream.Item item = stream.own(body.getString("key"));
+    switch (body.getString("act")) {
+      case "tap":
+        return started(stream.tap(item));
+      case "action":
+        return started(stream.action(item, body.getInt("action"), null));
+      case "reply":
+        {
+          String text = body.has("text") ? body.getString("text") : body.getString("choice");
+          return started(stream.action(item, body.getInt("action"), text));
+        }
+      case "dismiss":
+        {
+          JSONObject result = stream.dismiss(item, body.optBoolean("clearAll"));
+          if (!result.optBoolean("dismissed")) {
+            return DeviceBus.error(item.key + " is " + result.optString("reason", "ongoing"));
+          }
+          return new JSONObject();
+        }
+      default:
+        return DeviceBus.error("no act " + body.getString("act"));
+    }
+  }
+
+  /** What sending a notification's intent started ({@link PendingIntents#send}'s kind). */
+  private static JSONObject started(JSONObject result) {
+    JSONObject sent = result.optJSONObject("sent");
+    Protocol.Json answer = new Protocol.Json();
+    if (sent != null && sent.has("kind")) answer.put("started", sent.optString("kind"));
+    return answer.object();
+  }
+
+  /**
+   * What this app's cards are drawn at: its display's width, density and night mode. A change
+   * draws them again, and posts them again, so another app's shade shows them as they look now.
+   */
+  String drawnAt() {
+    android.content.res.Configuration config = app.getResources().getConfiguration();
+    android.util.DisplayMetrics metrics = app.getResources().getDisplayMetrics();
+    return metrics.widthPixels
+        + "x"
+        + metrics.density
+        + (((config.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+            ? "n"
+            : "");
   }
 
   /** Whether this device has a world to tell: {@code --world}. */
@@ -104,11 +227,29 @@ final class WorldNotifications {
     for (int i = 0; i < actions.length() && i < declared.size(); i++) {
       actions.getJSONObject(i).put("intent", reference(declared.get(i).actionIntent));
     }
+    JSONObject small = icon(n.getSmallIcon(), 24);
+    if (small != null) body.put("smallIcon", small);
+    JSONObject large = icon(n.getLargeIcon(), 128);
+    if (large != null) body.put("largeIcon", large);
+    NotificationStream.ViewRenderer renderer = stream.renderer();
+    if (renderer != null) {
+      try {
+        JSONObject views = renderer.views(item);
+        if (views != null) body.put("views", views);
+      } catch (RuntimeException e) {
+        System.err.println("world: notification " + item.key + " not drawn: " + e);
+      }
+    }
     if (NotificationStream.isMediaSession(n)) {
       JSONArray compact = new JSONArray();
       int[] shown = n.extras.getIntArray(Notification.EXTRA_COMPACT_ACTIONS);
       if (shown != null) for (int index : shown) compact.put(index);
       body.put("media", new Protocol.Json().put("compactActions", compact).object());
+      // A player's buttons are its actions' icons.
+      for (int i = 0; i < actions.length() && i < declared.size(); i++) {
+        JSONObject icon = icon(declared.get(i).getIcon(), 24);
+        if (icon != null) actions.getJSONObject(i).put("icon", icon);
+      }
     }
     return body;
   }
@@ -120,6 +261,29 @@ final class WorldNotifications {
         .put("id", channel.getId())
         .put("importance", channel.getImportance())
         .put("name", channel.getName() == null ? null : channel.getName().toString())
+        .object();
+  }
+
+  /** [icon] as an image of the post, drawn [dp] square. */
+  private JSONObject icon(android.graphics.drawable.Icon icon, int dp) {
+    if (icon == null) return null;
+    android.graphics.drawable.Drawable drawable;
+    try {
+      drawable = icon.loadDrawable(app);
+    } catch (RuntimeException e) {
+      return null;
+    }
+    if (drawable == null) return null;
+    int size = Math.round(dp * app.getResources().getDisplayMetrics().density);
+    android.graphics.Bitmap bitmap =
+        android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888);
+    android.graphics.Canvas canvas = new android.graphics.Canvas(bitmap);
+    drawable.setBounds(0, 0, size, size);
+    drawable.draw(canvas);
+    return new Protocol.Json()
+        .put("width", size)
+        .put("height", size)
+        .put("png", DisplayLists.png(bitmap))
         .object();
   }
 

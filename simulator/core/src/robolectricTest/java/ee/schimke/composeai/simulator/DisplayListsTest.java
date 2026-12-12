@@ -997,6 +997,48 @@ public class DisplayListsTest {
     return count;
   }
 
+  @Test
+  public void aNotificationTemplatesSavesAndRestoresBalance() throws Exception {
+    // A template's views save through Canvas methods the recorder does not override; each such
+    // save's restore used to be recorded without its save, so the frame popped its host's state.
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    android.app.Notification n =
+        new android.app.Notification.Builder(app, "c")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Ada")
+            .setContentText("Lunch?")
+            .addAction(new android.app.Notification.Action.Builder(null, "Reply", null).build())
+            .build();
+    android.app.Notification.Builder builder =
+        android.app.Notification.Builder.recoverBuilder(app, n);
+    for (android.widget.RemoteViews views :
+        new android.widget.RemoteViews[] {
+          builder.createContentView(), builder.createBigContentView()
+        }) {
+      FrameLayout card = new FrameLayout(app);
+      card.setBackground(new android.graphics.drawable.GradientDrawable());
+      card.setClipToOutline(true);
+      card.addView(views.apply(app, card));
+      card.measure(
+          View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+      card.layout(0, 0, card.getMeasuredWidth(), card.getMeasuredHeight());
+      JSONObject frame = DisplayLists.record(card);
+      JSONArray ops = frame.getJSONArray("ops");
+      int depth = 0;
+      for (int i = 0; i < ops.length(); i++) {
+        String op = ops.getJSONArray(i).getString(0);
+        if (op.equals("save") || op.equals("saveLayer")) depth++;
+        if (op.equals("restore")) depth--;
+        assertTrue("a restore with no save at op " + i, depth >= 0);
+      }
+      assertEquals(0, depth);
+      Canvas canvas = new Canvas(Bitmap.createBitmap(1000, 400, Bitmap.Config.ARGB_8888));
+      DisplayLists.replay(frame, canvas, new HashMap<>());
+      assertEquals(1, canvas.getSaveCount());
+    }
+  }
+
   private static Set<String> names(JSONArray ops) throws Exception {
     Set<String> names = new HashSet<>();
     for (int i = 0; i < ops.length(); i++) names.add(ops.getJSONArray(i).getString(0));
@@ -1020,5 +1062,40 @@ public class DisplayListsTest {
       if (op.getString(0).equals("image")) ids.merge(op.getInt(1), 1, Integer::sum);
     }
     return ids;
+  }
+
+  @Test
+  public void aScrollBarIsRecorded() throws Exception {
+    // A list's scroll bar replays where the list draws it.
+    android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+    android.widget.ScrollView scroll = new android.widget.ScrollView(context);
+    scroll.setVerticalScrollBarEnabled(true);
+    scroll.setScrollbarFadingEnabled(false);
+    android.widget.LinearLayout column = new android.widget.LinearLayout(context);
+    column.setOrientation(android.widget.LinearLayout.VERTICAL);
+    for (int i = 0; i < 40; i++) {
+      android.widget.TextView row = new android.widget.TextView(context);
+      row.setText("row " + i);
+      row.setHeight(60);
+      column.addView(row);
+    }
+    scroll.addView(column);
+    scroll.measure(
+        android.view.View.MeasureSpec.makeMeasureSpec(400, android.view.View.MeasureSpec.EXACTLY),
+        android.view.View.MeasureSpec.makeMeasureSpec(600, android.view.View.MeasureSpec.EXACTLY));
+    scroll.layout(0, 0, 400, 600);
+    scroll.scrollTo(0, 300);
+    Bitmap direct = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888);
+    scroll.draw(new Canvas(direct));
+    JSONObject frame = DisplayLists.record(scroll);
+    Bitmap replayed = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888);
+    DisplayLists.replay(frame, new Canvas(replayed), new HashMap<>());
+    int differing = 0;
+    for (int y = 0; y < 600; y += 5) {
+      for (int x = 380; x < 400; x++) {
+        if (direct.getPixel(x, y) != replayed.getPixel(x, y)) differing++;
+      }
+    }
+    assertEquals(0, differing);
   }
 }

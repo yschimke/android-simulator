@@ -110,7 +110,7 @@ constructor(
  * through the same bus.
  *
  * Frames are the bus's own: a big-endian length, then one JSON object (`hello`, `request`, `reply`,
- * and the hub's `bye`).
+ * `broadcast`, and the hub's `bye`).
  */
 public class World
 @JvmOverloads
@@ -235,7 +235,11 @@ constructor(
     }
   }
 
-  private fun request(to: String, op: String, body: JsonObject): CompletableFuture<JsonObject> {
+  /**
+   * Sends [op] to [to], an app on the bus: the future completes with the reply's body, or fails
+   * when [to] leaves before answering.
+   */
+  public fun request(to: String, op: String, body: JsonObject): CompletableFuture<JsonObject> {
     val id = nextId.getAndIncrement()
     val pending = Pending(to)
     waiting[id] = pending
@@ -251,6 +255,18 @@ constructor(
       },
     )
     return pending.future
+  }
+
+  /** Tells every app on the bus [event], as `system_server` sends a broadcast: no answer. */
+  public fun broadcast(event: String, body: JsonObject) {
+    send(
+      buildJsonObject {
+        put("type", "broadcast")
+        put("from", address)
+        put("event", event)
+        put("body", body)
+      },
+    )
   }
 
   private fun read(input: DataInputStream) {

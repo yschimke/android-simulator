@@ -49,8 +49,41 @@ public final class DisplayListCanvas extends Canvas {
   /** The matrix last recorded, as Android's 9 values; null for identity. One per save level. */
   private float[] recorded;
 
-  /** The recorded matrices of the save levels below, null for identity (so not an ArrayDeque). */
-  private final Deque<float[]> recordedStack = new java.util.LinkedList<>();
+  /**
+   * A save level the frame knows of: the canvas's save count once it was made, the matrix last
+   * recorded below it (null for identity), and whether it is a {@code save} / {@code saveLayer} op
+   * (a filtered layer is not: its ops become one raster).
+   */
+  private record Level(int count, float[] matrix, boolean op) {}
+
+  /**
+   * The frame's save levels, innermost first. A {@code restore} is recorded only for one of them,
+   * so a frame's saves and restores always balance, whichever of {@code Canvas}'s methods (a hidden
+   * one included) made or undid a save.
+   */
+  private final Deque<Level> levels = new java.util.ArrayDeque<>();
+
+  /**
+   * Records a {@code save} for each level the canvas has above the frame's innermost: saves made
+   * by a method this class does not see (a hidden {@code Canvas.save(int)}, {@code
+   * saveUnclippedLayer}), before a clip or draw inside them is recorded.
+   */
+  private void syncLevels() {
+    int known = levels.isEmpty() ? 1 : levels.peek().count();
+    for (int count = known + 1; count <= getSaveCount(); count++) {
+      ops.put(new JSONArray().put("save"));
+      levels.push(new Level(count, copy(recorded), true));
+    }
+  }
+
+  /** Pops the frame's levels above [count], recording a restore for each that is an op. */
+  private void popLevels(int count) {
+    while (!levels.isEmpty() && levels.peek().count() > count) {
+      Level level = levels.pop();
+      recorded = level.matrix();
+      if (level.op()) ops.put(new JSONArray().put("restore"));
+    }
+  }
   private int rasters;
   private int drawn;
 
@@ -115,11 +148,12 @@ public final class DisplayListCanvas extends Canvas {
 
   @Override
   public int save() {
-    if (nested == 0) {
-      recordedStack.push(copy(recorded));
-      op("save");
-    }
-    return nest(() -> super.save());
+    if (nested != 0) return nest(() -> super.save());
+    op("save");
+    float[] below = copy(recorded);
+    int count = nest(() -> super.save());
+    levels.push(new Level(getSaveCount(), below, true));
+    return count;
   }
 
   @Override
@@ -178,13 +212,15 @@ public final class DisplayListCanvas extends Canvas {
   private int layer(RectF bounds, Paint paint, java.util.function.IntSupplier save) {
     if (nested == 0 && filters(paint)) {
       // Recorded as usual until its restore, then drawn as one raster through its paint.
+      syncLevels();
       syncMatrix();
-      recordedStack.push(copy(recorded));
+      float[] below = copy(recorded);
       FilteredLayer layer =
           new FilteredLayer(
               ops.length(), copy(recorded), bounds == null ? null : new RectF(bounds), new Paint(paint));
       int count = nest(save);
       layer.level = getSaveCount();
+      levels.push(new Level(layer.level, below, false));
       filtered.push(layer);
       return count;
     }
@@ -266,22 +302,20 @@ public final class DisplayListCanvas extends Canvas {
    * more ({@link #filters}) is drawn as pixels instead.
    */
   private int layerAlpha(RectF bounds, int alpha, java.util.function.IntSupplier save) {
-    if (nested == 0) {
-      syncMatrix();
-      recordedStack.push(copy(recorded));
-      op("saveLayer", bounds == null ? JSONObject.NULL : rect(bounds), alpha);
-    }
-    return nest(save);
+    if (nested != 0) return nest(save);
+    syncMatrix();
+    float[] below = copy(recorded);
+    op("saveLayer", bounds == null ? JSONObject.NULL : rect(bounds), alpha);
+    int count = nest(save);
+    levels.push(new Level(getSaveCount(), below, true));
+    return count;
   }
 
   @Override
   public void restore() {
     boolean closes =
         nested == 0 && !filtered.isEmpty() && filtered.peek().level == getSaveCount();
-    if (nested == 0 && getSaveCount() > 1) {
-      recorded = recordedStack.isEmpty() ? null : recordedStack.pop();
-      if (!closes) op("restore");
-    }
+    if (nested == 0) popLevels(getSaveCount() - 1);
     nest(
         () -> {
           super.restore(); // at the bottom, throws as Canvas does
@@ -298,12 +332,7 @@ public final class DisplayListCanvas extends Canvas {
       while (getSaveCount() > saveCount) restore();
       return;
     }
-    if (nested == 0) {
-      for (int i = getSaveCount(); i > Math.max(saveCount, 1); i--) {
-        recorded = recordedStack.isEmpty() ? null : recordedStack.pop();
-        op("restore");
-      }
-    }
+    if (nested == 0) popLevels(Math.max(saveCount, 1));
     nest(
         () -> {
           super.restoreToCount(saveCount);
@@ -865,9 +894,10 @@ public final class DisplayListCanvas extends Canvas {
 
   @Override
   public void drawBitmap(Bitmap bitmap, Matrix matrix, Paint paint) {
-    int saved = super.save();
-    recordedStack.push(copy(recorded));
     op("save");
+    float[] below = copy(recorded);
+    int saved = super.save();
+    levels.push(new Level(getSaveCount(), below, true));
     super.concat(matrix);
     // The bitmap's own pixels under the matrix: unlike drawing it at a point, no density scaling.
     RectF size = new RectF(0, 0, bitmap.getWidth(), bitmap.getHeight());
@@ -1102,6 +1132,8 @@ public final class DisplayListCanvas extends Canvas {
     if (values[Matrix.MPERSP_0] != 0f || values[Matrix.MPERSP_1] != 0f || values[Matrix.MPERSP_2] != 1f) {
       return false;
     }
+    // A save this class did not see comes first, keeping the matrix it was made under.
+    if (nested == 0) syncLevels();
     float[] last = recorded == null ? IDENTITY : recorded;
     if (Arrays.equals(values, last)) return true;
     recorded = values;
@@ -1124,6 +1156,7 @@ public final class DisplayListCanvas extends Canvas {
   }
 
   private void op(String name, Object... args) {
+    if (nested == 0) syncLevels();
     JSONArray op = new JSONArray().put(name);
     for (Object arg : args) op.put(arg instanceof Float ? DisplayLists.number((Float) arg) : arg);
     ops.put(op);
