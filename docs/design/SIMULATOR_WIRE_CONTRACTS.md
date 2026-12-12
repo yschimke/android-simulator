@@ -65,8 +65,10 @@ against the schema's rules and `DataLayerHubTest` replays against the hub. What 
 - A frame for a node no connection has said `hello` as is held (≤ 4 MiB in all) and delivered after
   that node's `hello` is relayed; what is not claimed within the hello deadline is dropped. With
   on-demand start (`--apps`), a `request` to an app not running starts it, and waits however long
-  that takes. What a connection sent that is still held when it closes is dropped before its `bye`
-  goes out, so no node hears from it after hearing it left.
+  that takes. Until what was held is all sent, frames for the node that joined queue behind it. A
+  `reply` is never held: its node joined to ask, so one not joined has left (a process that joins
+  as it next starts its ids again). What a connection sent that is still held when it closes is
+  dropped before its `bye` goes out, so no node hears from it after hearing it left.
 
 Since every node sees only what is for it, a device-bus app that joined early says `hello` again as
 it starts serving, so the others know it runs. Left: the hub's parsing still depends on L1 field

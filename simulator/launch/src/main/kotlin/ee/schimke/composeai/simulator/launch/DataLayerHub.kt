@@ -231,6 +231,8 @@ public class DataLayerHub(
             synchronized(held) {
               from.node = (parsed!!["from"] as? JsonPrimitive)?.contentOrNull
               from.pkg = (parsed["package"] as? JsonPrimitive)?.contentOrNull
+              // What waits for it is now its, at whatever deadline.
+              from.node?.let { held[it]?.draining = true }
             }
             joined = from.node
           }
@@ -239,7 +241,7 @@ public class DataLayerHub(
           if (hold(from, type, to, bytes)) continue
           route(from, to, bytes)
           // What was held for the app that just joined, after its hello reached the others.
-          joined?.let { node -> release(node)?.forEach(from::send) }
+          joined?.let { node -> drain(node, from) }
         }
       }
     } catch (_: EOFException) {
@@ -296,7 +298,15 @@ public class DataLayerHub(
     val fresh: Boolean
     var start: ((String) -> Boolean)? = null
     synchronized(held) {
-      if (connections.any { it.node == to }) return false
+      val joined = connections.any { it.node == to }
+      // Joined, it is sent frames as they come, once what was held for it has gone first.
+      if (joined && held[to] == null) return false
+      // A reply answers a node that joined to ask: not joined, it left, and the reply is not for
+      // whichever process joins as it next (whose ids start again).
+      if (!joined && type == "reply") {
+        if (log !== NO_LOG) log("dropped a reply to $to: it left")
+        return true
+      }
       // Held for a node the sender may itself keep from ever joining: bounded, and over that the
       // frame is dropped, as one to a node that never answers.
       if (heldBytes + bytes.size > MAX_HELD_BYTES) {
@@ -322,7 +332,7 @@ public class DataLayerHub(
         {
           val dropped =
             synchronized(held) {
-              if (held[to] !== waiting || waiting.starting) return@schedule
+              if (held[to] !== waiting || waiting.starting || waiting.draining) return@schedule
               release(to)
             }
           if (dropped != null && log !== NO_LOG) log("dropped ${dropped.size} frame(s) to $to")
@@ -335,12 +345,35 @@ public class DataLayerHub(
   }
 
   /**
+   * Sends [to], which just joined as [node], what was held for it, and what comes for it while that
+   * goes, in order: until it is all sent, frames for [node] join the queue rather than overtake it.
+   */
+  private fun drain(node: String, to: Connection) {
+    while (true) {
+      val batch =
+        synchronized(held) {
+          val waiting = held[node] ?: return
+          if (waiting.frames.isEmpty()) {
+            held.remove(node)
+            return
+          }
+          val frames = waiting.frames.map { it.second }
+          waiting.frames.clear()
+          heldBytes -= frames.sumOf { it.size.toLong() }
+          frames
+        }
+      batch.forEach(to::send)
+    }
+  }
+
+  /**
    * Frames held for one node, with the connection each came from; [starting] once [startOnDemand]
-   * is starting its app.
+   * is starting its app, [draining] once it has joined and they are being sent to it.
    */
   private class Held {
     val frames = mutableListOf<Pair<Connection, ByteArray>>()
     var starting = false
+    var draining = false
   }
 
   /**

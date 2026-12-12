@@ -190,7 +190,10 @@ class SimTransportTest(unittest.TestCase):
                         node[sender] = frame["from"]
                         hub["pkg"][sender] = frame.get("package")
                     to = frame.get("to")
-                    if to is not None and to not in node.values():
+                    joined = {node[c] for c in conns if c in node}
+                    if to is not None and to not in joined and frame["type"] == "reply":
+                        expected = []  # it left: dropped, never held
+                    elif to is not None and to not in node.values():
                         held.setdefault(to, []).append(frame)
                         expected = []
                     elif to is not None:

@@ -10,6 +10,7 @@
 {"note": "a broadcast reaches every other connection", "from": "world", "frame": {"type": "broadcast", "from": "android", "event": "notificationsChanged", "body": {}}, "delivered": ["chat", "builds"]}
 {"note": "a request between apps reaches its app alone", "from": "builds", "frame": {"type": "request", "from": "com.example.builds", "to": "com.example.chat", "id": 7, "op": "binderTransact", "body": {}}, "delivered": ["chat"]}
 {"note": "the app leaves: the hub says so", "close": "chat", "frame": {"type": "bye", "from": "com.example.chat"}, "delivered": ["world", "builds"]}
+{"note": "a reply to the app that left goes nowhere, and is not held for the next to join as it", "from": "world", "frame": {"type": "reply", "from": "android", "to": "com.example.chat", "id": 2, "body": {}}, "delivered": []}
 {"note": "a pair's Data Layer hub: the phone's app joins", "hub": "pair", "open": "phone"}
 {"note": "two apps of the watch join", "hub": "pair", "open": "watchA"}
 {"note": "a third connection", "hub": "pair", "open": "watchB"}
