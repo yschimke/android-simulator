@@ -8,6 +8,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -30,6 +31,15 @@ class NotificationServiceTest {
   private lateinit var world: World
   private val nodes = LinkedHashMap<String, Node>()
 
+  /**
+   * The transcript's watch, paired with `--world`: its own world, whose paired phone this stands in
+   * for, bridging what the transcript's watch lists and taking the acts on it.
+   */
+  private lateinit var watchHub: DataLayerHub
+  private lateinit var watchWorld: World
+  private val watchNodes = LinkedHashMap<String, Node>()
+  private val phoneActs = ArrayList<Pair<String, JsonObject>>()
+
   @BeforeTest
   fun setUp() {
     hub = DataLayerHub().start()
@@ -39,17 +49,52 @@ class NotificationServiceTest {
       World(emptyList(), parts = listOf(pendingIntents, notifications, DeviceStateService()))
         .connect(hub.port.toString())
     awaitConnected(1)
+    watchHub = DataLayerHub().start()
+    val watchNotifications = NotificationService(PendingIntentService())
+    val bridge = NotificationBridge(watchNotifications, "watch-sim", sends = false)
+    watchWorld =
+      World(emptyList(), parts = listOf(watchNotifications, bridge))
+        .connect(watchHub.port.toString())
+    await { watchHub.connected == 1 }
+    watchNotifications.bridged =
+      object : NotificationService.Bridged {
+        override fun posts() = bridgedByThePhone()
+
+        override fun act(node: String, body: JsonObject): JsonObject {
+          phoneActs += node to body
+          return JsonObject(emptyMap())
+        }
+      }
   }
+
+  /** What the transcript's watch lists of its phone's: the phone's world bridged those. */
+  private fun bridgedByThePhone(): List<JsonObject> =
+    transcript()
+      .map { it.getValue("frame").jsonObject }
+      .filter { it["type"]?.jsonPrimitive?.content == "reply" }
+      .flatMap { (it.getValue("body").jsonObject["notifications"]?.jsonArray).orEmpty() }
+      .map { it.jsonObject }
+      .filter { it.containsKey("node") }
 
   @AfterTest
   fun tearDown() {
     nodes.values.forEach(Node::close)
+    watchNodes.values.forEach(Node::close)
     world.close()
+    watchWorld.close()
     hub.close()
+    watchHub.close()
   }
 
   private fun node(address: String): Node =
     nodes.getOrPut(address) { Node(hub.port, address).also { awaitConnected(nodes.size + 2) } }
+
+  private fun node(address: String, onTheWatch: Boolean): Node =
+    if (!onTheWatch) node(address)
+    else
+      watchNodes.getOrPut(address) {
+        Node(watchHub.port, address).also { await { watchHub.connected == watchNodes.size + 2 } }
+      }
 
   @Test
   fun playsTheTranscriptsWorldSide() {
@@ -66,10 +111,11 @@ class NotificationServiceTest {
       val id = frame["id"]?.jsonPrimitive?.long
       val from = frame["from"]?.jsonPrimitive?.content
       val to = frame["to"]?.jsonPrimitive?.content
+      val onTheWatch = note.startsWith("on a watch") || note.startsWith("on that watch")
       when (frame.getValue("type").jsonPrimitive.content) {
         "request" ->
           if (to == World.SYSTEM) {
-            val node = node(from!!)
+            val node = node(from!!, onTheWatch)
             val op = frame.getValue("op").jsonPrimitive.content
             val body = frame.getValue("body").jsonObject
             waiting[id!!] = CompletableFuture.supplyAsync { node.request(World.SYSTEM, op, body) }
@@ -97,6 +143,9 @@ class NotificationServiceTest {
       }
     }
     assertTrue(replayed >= 12, "replayed $replayed")
+    // The watch's act on the phone's notification went to the phone, without its node.
+    assertEquals(listOf("phone-sim"), phoneActs.map { it.first })
+    assertNull(phoneActs.single().second["node"])
     assertEquals(listOf("com.example.chat|99", "com.example.builds|nightly:1"), listed())
   }
 

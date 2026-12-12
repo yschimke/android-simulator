@@ -18,15 +18,21 @@ import java.util.Objects;
 final class DataLayerFrames {
   private DataLayerFrames() {}
 
+  /** The package of the frames the device worlds send each other over a pair's hub. */
+  static final String WORLD_PACKAGE = "android";
+
   /**
    * Whether a frame of [type] from the app [framePackage] on another node is this app's
    * ([ownPackage]). Play services delivers messages, data items, channels and the remote activity
    * and authentication requests to the app of the same package on the receiving node; which nodes
    * are connected and what they are capable of is the device's, seen by every app. A frame without
-   * a package (one the hub writes, a {@code bye}) is everyone's.
+   * a package (one the hub writes, a {@code bye}) is everyone's. One with the package {@code
+   * android} is a world's (its notification bridging, and the {@code hello} and {@code bye} of its
+   * link), never an app's.
    */
   static boolean forApp(String type, String framePackage, String ownPackage) {
     if (framePackage == null) return true;
+    if (framePackage.equals(WORLD_PACKAGE)) return false;
     switch (type) {
       case "hello":
       case "bye":

@@ -79,4 +79,13 @@ public class DataLayerFramesTest {
     assertTrue(DataLayerFrames.forApp("bye", null, "com.a"));
     assertTrue(DataLayerFrames.forApp("message", null, "com.a"));
   }
+
+  @Test
+  public void aWorldsFramesReachNoApp() {
+    // A device world's link: its hello and the hub's bye for it are not a node joining or leaving.
+    assertFalse(DataLayerFrames.forApp("hello", "android", "com.a"));
+    assertFalse(DataLayerFrames.forApp("bye", "android", "com.a"));
+    assertFalse(DataLayerFrames.forApp("notifications", "android", "com.a"));
+    assertFalse(DataLayerFrames.forApp("notificationAct", "android", "android"));
+  }
 }

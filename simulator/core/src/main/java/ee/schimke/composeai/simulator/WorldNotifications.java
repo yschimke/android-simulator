@@ -102,6 +102,7 @@ final class WorldNotifications {
       body = extra == null ? new JSONObject() : new JSONObject(extra.toString());
       body.put("package", item.foreign.pkg);
       body.put("key", item.foreign.key);
+      if (item.foreign.node != null) body.put("node", item.foreign.node);
       body.put("act", act);
     } catch (JSONException e) {
       throw new IllegalStateException(e);

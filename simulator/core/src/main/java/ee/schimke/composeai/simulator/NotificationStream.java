@@ -66,7 +66,7 @@ final class NotificationStream {
     Item(Foreign foreign, Notification standIn) {
       this.tag = null;
       this.id = foreign.post.optInt("id");
-      this.key = foreign.pkg + "/" + foreign.key;
+      this.key = foreign.name();
       this.notification = standIn;
       this.postTime = foreign.post.optLong("postTime");
       this.foreign = foreign;
@@ -77,12 +77,28 @@ final class NotificationStream {
   static final class Foreign {
     final String pkg;
     final String key;
+
+    /** The paired device that bridged it here (a phone's, on its watch), or null for this one's. */
+    final String node;
+
     final JSONObject post;
 
     Foreign(JSONObject post) {
       this.pkg = post.optString("package");
       this.key = post.optString("key");
+      this.node = Protocol.string(post, "node");
       this.post = post;
+    }
+
+    /** {@code <package>/<key>}; a bridged one's, {@code <node>/<package>/<key>}. */
+    String name() {
+      return (node == null ? "" : node + "/") + pkg + "/" + key;
+    }
+
+    /** What names it to the world: its {@code package}, {@code key} and any {@code node}. */
+    Protocol.Json named() {
+      Protocol.Json json = new Protocol.Json().put("package", pkg).put("key", key);
+      return node == null ? json : json.put("node", node);
     }
 
     boolean headsUp() {
@@ -271,7 +287,9 @@ final class NotificationStream {
     for (int i = 0; i < posts.length(); i++) {
       JSONObject post = posts.optJSONObject(i);
       if (post == null) continue;
-      boolean own = app.getPackageName().equals(post.optString("package"));
+      // A notification another device bridged here is never this process's, whatever its package.
+      boolean own =
+          !post.has("node") && app.getPackageName().equals(post.optString("package"));
       // What this process posted is in the stream already. Another process of this app (an
       // android:process service) is another JVM with its own notifications: those come from
       // the world, as another app's do, and its owner acts on them. One that posted a key this
@@ -282,7 +300,7 @@ final class NotificationStream {
       }
       if (!post.optBoolean("shown") || post.optBoolean("groupSummary")) continue;
       Foreign f = new Foreign(post);
-      String key = f.pkg + "/" + f.key;
+      String key = f.name();
       Item before = foreign.get(key);
       if (before != null && before.foreign.post.toString().equals(post.toString())) {
         next.put(key, before);
@@ -387,7 +405,11 @@ final class NotificationStream {
   Item item(JSONObject c) throws JSONException {
     String key = keyArgument(c);
     String pkg = c.optString("package", app.getPackageName());
-    Item other = foreign.get(pkg + "/" + key);
+    String node = Protocol.string(c, "node");
+    Item other = foreign.get((node == null ? "" : node + "/") + pkg + "/" + key);
+    if (node != null && other == null) {
+      throw new IllegalArgumentException("no notification " + key + " of " + pkg + " from " + node);
+    }
     // This process's own, else one another process of this app posted.
     if (pkg.equals(app.getPackageName()) && (other == null || active.containsKey(key))) {
       return own(key);
@@ -770,8 +792,7 @@ final class NotificationStream {
     JSONArray sent = new JSONArray();
     for (Item item : new ArrayList<>(foreign.values())) {
       if (!dismiss(item, true).has("act")) continue;
-      sent.put(new Protocol.Json().put("package", item.foreign.pkg).put("key", item.foreign.key)
-          .object());
+      sent.put(item.foreign.named().object());
     }
     Protocol.Json json = new Protocol.Json().put("cleared", cleared);
     if (sent.length() > 0) json.put("sent", sent);
@@ -788,12 +809,7 @@ final class NotificationStream {
     if (world == null) throw new IllegalStateException(item.key + " is not this app's");
     // The event is built from this, not from what returns: a caller may change that.
     String named =
-        new Protocol.Json()
-            .put("package", item.foreign.pkg)
-            .put("key", item.foreign.key)
-            .put("act", act)
-            .object()
-            .toString();
+        item.foreign.named().put("act", act).object().toString();
     world
         .act(item, act, extra)
         .whenComplete(
@@ -871,6 +887,12 @@ final class NotificationStream {
     for (Notification.Action action : actions(n)) actions.put(describe(action));
     json.put("actions", actions);
     json.put("wearableActions", wearableActions(n));
+    // Whether a paired watch shows it (its world bridges it), and the tag a watch app's
+    // BridgingManager excludes it by.
+    json.put("localOnly", (n.flags & Notification.FLAG_LOCAL_ONLY) != 0);
+    json.put(
+        "bridgeTag",
+        Build.VERSION.SDK_INT >= 26 ? new Notification.WearableExtender(n).getBridgeTag() : null);
     json.put("contentIntent", n.contentIntent != null);
     json.put("deleteIntent", n.deleteIntent != null);
     json.put("headsUp", headsUp(item));

@@ -85,6 +85,28 @@ public class NotificationService(
     this.world = world
   }
 
+  /**
+   * Notifications another device shows here: a paired phone's, on its watch ([NotificationBridge]).
+   */
+  public interface Bridged {
+    /** Each bridged post, as the other device's world listed it, with its `node`. */
+    public fun posts(): List<JsonObject>
+
+    /**
+     * A person's act on one, done by the device [node] that bridged it: its answer. [body] is the
+     * act as that device's own shade sends it, without `node`.
+     */
+    public fun act(node: String, body: JsonObject): JsonObject
+  }
+
+  /** The notifications bridged to this device, listed after its own, or null. */
+  @Volatile public var bridged: Bridged? = null
+
+  /** The bridged notifications changed: every shade lists the device's again. */
+  public fun bridgedChanged() {
+    changed()
+  }
+
   /** Runs [listener] after each change to the list, on the thread that made it. */
   public fun onChange(listener: Runnable) {
     listeners += listener
@@ -154,8 +176,16 @@ public class NotificationService(
   /**
    * Each notification's whole post, in the shade's order: what a shade draws another app's from.
    */
-  private fun list(): JsonObject = buildJsonObject {
-    put("notifications", buildJsonArray { for (item in notifications()) add(item.listed()) })
+  private fun list(): JsonObject {
+    val bridged = this.bridged?.posts().orEmpty().filter { !it.flag("groupSummary") }
+    // The shade's order over both: interrupting first, then newest; a stable sort keeps the
+    // device's own order between equals.
+    val all =
+      (notifications().map { it.listed() } + bridged).sortedWith(
+        compareByDescending<JsonObject> { it.flag("headsUp") }
+          .thenByDescending { (it["postTime"] as? JsonPrimitive)?.longOrNull ?: 0 },
+      )
+    return buildJsonObject { put("notifications", buildJsonArray { all.forEach(::add) }) }
   }
 
   /**
@@ -163,11 +193,16 @@ public class NotificationService(
    * on screen: sent as it is to the process that posted it, which acts on it as its own shade does,
    * and its answer returned. Once that process has left, the world acts on it ([orphaned]).
    */
-  private fun act(body: JsonObject): JsonObject {
+  internal fun act(body: JsonObject): JsonObject {
     val pkg = body.string("package") ?: return World.busError("an act names its package")
     val key = body.string("key") ?: return World.busError("an act names its key")
     val act = body.string("act")
     if (act !in ACTS) return World.busError("no act $act")
+    // Another device's notification, bridged here: that device does it.
+    body.string("node")?.let { node ->
+      val bridged = bridged ?: return World.busError("no device $node bridges notifications here")
+      return bridged.act(node, JsonObject(body - "node"))
+    }
     val item =
       synchronized(lock) { posted[pkg to key] }
         ?: return World.busError("no notification $key of $pkg")
