@@ -168,15 +168,19 @@ public final class LeakDetector {
 
   /**
    * --detect-leaks: a watched object is due; analyse soon if any is retained and not yet analysed,
-   * whether this check marked it or a {@code leaks status} did first.
+   * whether this check marked it or a {@code leaks status} did first. An analysis already pending
+   * is postponed only for newly retained objects, so a stream of collected ones cannot starve it.
    */
   private static void checkWhenDue() {
-    markRetained();
+    int newly = markRetained();
     int retained = unanalysed();
     if (retained == 0) return;
-    Log.d(TAG, retained + " retained object" + (retained == 1 ? "" : "s") + ", dumping the heap");
     synchronized (LeakDetector.class) {
-      if (scheduled != null) scheduled.cancel(false);
+      boolean pending = scheduled != null && !scheduled.isDone();
+      if (pending && newly == 0) return;
+      Log.d(
+          TAG, retained + " retained object" + (retained == 1 ? "" : "s") + ", dumping the heap");
+      if (pending) scheduled.cancel(false);
       scheduled =
           worker()
               .schedule(
