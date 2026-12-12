@@ -5,8 +5,8 @@ process of its own; an app's `PowerManager` reads the device's thermal status an
 and hears its changes. It also keeps the device's notifications (`NotificationService`), which
 each app posts to over the bus ops of `sim-sysui/1` rather than a binder interface
 ([`SIMULATOR_SYSUI_WORLD.md`](SIMULATOR_SYSUI_WORLD.md)), and that the shade of whichever app is on
-screen lists, each app's drawn by that app. `android-simulator --world` launches one
-per device (below); without the flag nothing changes.
+screen lists, each app's drawn by that app. Every launch starts one per device (below);
+`--no-world` launches none.
 
 ## Why
 
@@ -103,13 +103,15 @@ shadow sends that method back to the framework's code while the world serves the
 
 ## Launching it
 
-`android-simulator <app.apk> --world` gives every device of the launch a bus (a `DataLayerHub`,
-which a device of one app otherwise goes without) and starts a `World` serving `ThermalService` on
-it, in the CLI's own JVM, before any app joins. Each simulator gets `composeai.simulator.world=true`
-and the bus, and logs `world: serving [thermalservice]` once it has installed the world's services.
-A lone app launches as a device then (`launchTopology`), named `phone` as a plain launch is; paths
-that launch one simulator directly (`--android-test` shards) take no world. The flag is opt-in
-while the world serves one service: without it a launch is as before.
+Every launch gives each of its devices a bus (a `DataLayerHub`) and starts that device's world on
+it (`DeviceWorld`: thermal, notifications, pending intents, battery, network and clock, and a pair's
+notification bridge), in the CLI's own JVM, before any app joins. Each simulator gets the bus and
+`composeai.simulator.world=true` (`sim-launch/1`'s `bus.world`), and logs
+`world: serving [thermalservice]` once it has installed the world's services. A lone app keeps its
+plain launch, every mode of it (window, control channel, scenario, desktop, browser host), with a
+bus of its own on which it is the only app. An instrumented run (`--android-test`, `--instrument`)
+takes no world, so a test's device is its own. `--no-world` launches no world: a lone app then has
+no bus, and a device of several apps keeps its bus with no world on it.
 
 ## Cost
 

@@ -4234,8 +4234,8 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
 | --- | --- | --- |
 | `home` | | the watch face |
 | `launcher` | `index`? / `component`? / `label`? | without one, opens the launcher and lists its apps and ongoing activities; with one, launches it (bringing the app's task back when it is that task's root) |
-| `notifications` | `op`? (`open` / `close` / `clear`) | without `op`, every active notification with its `package`, key, channel, category, extras, actions, `ongoingActivity`, and `shown: false` plus `hiddenBecause` for one a watch would drop (blocked channel, `POST_NOTIFICATIONS` denied; a media session's player is shown without it, as Android 13 exempts it). With `--world`, the other apps' too, as their posts. `clear` reports this app's `cleared` keys and the others' it `sent` to their owners |
-| `notification` | `key`, `package`?, `node`?, `op` (`tap` / `action` / `reply` / `dismiss` / `snooze`), `index`?, `text`?, `ms`? | with `--world` and another app's `package`, sends the act to that app (with a bridged notification's `node`, to that paired device's app), which answers with a `notificationAct` event (`started`, or the `error` it failed with: `code`, `message`); snooze is the app's own. Otherwise sends its content intent (auto-cancel honored), presses action `index`, fills the action's `RemoteInput` with `text` (the first reply action without `index`), sends the delete intent and cancels (not when ongoing), or snoozes for `ms`. Activities land on the back stack, broadcasts reach manifest receivers, services start; an immutable `PendingIntent` drops a reply as on a device (`fillInDropped`) |
+| `notifications` | `op`? (`open` / `close` / `clear`) | without `op`, every active notification with its `package`, key, channel, category, extras, actions, `ongoingActivity`, and `shown: false` plus `hiddenBecause` for one a watch would drop (blocked channel, `POST_NOTIFICATIONS` denied; a media session's player is shown without it, as Android 13 exempts it). The other apps' too, as their posts (not with `--no-world`). `clear` reports this app's `cleared` keys and the others' it `sent` to their owners |
+| `notification` | `key`, `package`?, `node`?, `op` (`tap` / `action` / `reply` / `dismiss` / `snooze`), `index`?, `text`?, `ms`? | with another app's `package`, sends the act to that app (with a bridged notification's `node`, to that paired device's app), which answers with a `notificationAct` event (`started`, or the `error` it failed with: `code`, `message`); snooze is the app's own. Otherwise sends its content intent (auto-cancel honored), presses action `index`, fills the action's `RemoteInput` with `text` (the first reply action without `index`), sends the delete intent and cancels (not when ongoing), or snoozes for `ms`. Activities land on the back stack, broadcasts reach manifest receivers, services start; an immutable `PendingIntent` drops a reply as on a device (`fillInDropped`) |
 | `ongoing` | `op`? (`list` / `tap`), `index`? | the ongoing activities, or sends one's touch intent |
 | `tiles` | `op` (`list` / `add` / `remove` / `show` / `next` / `prev` / `refresh` / `layout`), `component`?, `index`?, `value`? | the carousel: its pages, what the app offers (a widget with its `container`), each tile's and widget's render state, and `widgetLayout`; `show` takes a page index or a component; `layout` takes `value` `list` (the widgets on one scrolling page) or `tiles` (a page each) |
 | `watchface` | `op` (`status` / `set` / `unset` / `render` / `config` / `complication` / `uncomplication` / `tap` / `theme` / `push` / `pushed` / `removePush`), `component`?, `watchface`?, `slot`?, `type`?, `config`?, `flavor`?, `apk`?, `token`?, `slotId`?, `themeFromWatchface`? | hosts androidx and Declarative / WFF watch faces, binds local or `--install` cross-app complication providers or inline fake complications (`text`, `title`, `value`, `min`, `max`), updates user style / `ColorConfiguration` / `BooleanConfiguration` options and flavors, triggers complication tap actions, toggles dynamic Material 3 theming from the face's palette, and manages Watch Face Push slots |
@@ -5485,8 +5485,8 @@ What the apps share:
   - A sticky broadcast is kept by every app, so a receiver another app registers later gets it.
   - A receiver permission is checked against the receiving app's permissions. Each app that gets
     one reports a `broadcast` event naming the sender (`from`). The system's own implicit
-    broadcasts (`TIME_TICK`, `CONNECTIVITY_CHANGE`) are each app's simulator's; with `--world` they
-    follow the device's one battery, networks and clock (below).
+    broadcasts (`TIME_TICK`, `CONNECTIVITY_CHANGE`) are each app's simulator's, and follow the
+    device's one battery, networks and clock (below).
 - **Content providers.** Each app reaches the others' providers by authority, every call run by
   the owning app's provider in its own simulator with the caller as its `getCallingPackage()`:
   `query` (typed rows: integers, floats, strings, blobs, nulls), `insert`, `update`, `delete`,
@@ -5611,7 +5611,8 @@ runtime permissions, which the default process shares with the others. Each app 
 JVM's own `Process.myPid()`, the pid its calls carry. `samples/multiprocess` checks all of this,
 and with the interop pair, what another app reaches in its `:remote` process.
 
-`--world` adds the device's world to each device's bus: a process serving system services to every
+Each device has its world on its bus (`--no-world` drops it; a lone app's bus then goes too, and a
+device of several apps keeps a bus with no world on it): a process serving system services to every
 app on the device over binder-wire/1, as `system_server` does, starting with `thermalservice`, so
 every app's `PowerManager` reads one thermal status. It also keeps the device's notifications: the
 shade, heads-up card and status bar icons of the app on screen show every app's, each drawn by the
@@ -5658,7 +5659,7 @@ The device's bus holds a call into an app that is not running until that app has
 three minutes (a first start converts its classes), then delivers it. The app that opens another
 stays on screen until the other can take it (an `appStarting` event, then the usual `foreground`
 events). An app that exits is started again the next time it is needed, a tap on a notification it left
-in the shade (`--world`) among them; only the apps started with the launch end the session.
+in the shade among them; only the apps started with the launch end the session.
 
 ```
 android-simulator --apps ~/apks --home fr.neamar.kiss --control stdio
@@ -6971,7 +6972,7 @@ What does not, or not yet:
   system colors derived from the active watch face; the interactive on-watch face editor UI itself
   is not drawn (`watchface op:config` sets configurations directly). A tile's `TileUpdateRequester` is not wired to the
   carousel (`tiles op:refresh` requests it again), widgets are drawn as their large container only,
-  and the paired phone's launcher entries are not shown (its notifications are, with `--world`). Ambient mode
+  and the paired phone's launcher entries are not shown (its notifications are). Ambient mode
   reaches the app ([above](#screen-power-and-ambient-mode)), but nothing enforces it: the system
   does not dim, shift for burn-in or cap the frame rate of an ambient app's drawing, ambient
   offload (`setAmbientOffloadEnabled`) and auto-resume are accepted and ignored, and the Wear SDK's
