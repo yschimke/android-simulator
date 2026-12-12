@@ -998,28 +998,45 @@ public class DisplayListsTest {
   }
 
   @Test
-  public void replayingLeavesTheCanvasItsOwnStateAsCanvas2DDoes() throws Exception {
-    // A frame with a restore it has no save for, and a save it never restores: drawn into a
-    // canvas with state of its own (a shade's card), neither touches that state.
-    JSONObject frame =
-        new JSONObject()
-            .put("format", DisplayLists.FORMAT)
-            .put("width", 4)
-            .put("height", 4)
-            .put(
-                "ops",
-                new JSONArray()
-                    .put(new JSONArray().put("restore"))
-                    .put(new JSONArray().put("save"))
-                    .put(new JSONArray().put("save")));
-    Canvas canvas = new Canvas(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888));
-    canvas.save();
-    canvas.translate(2, 2);
-    DisplayLists.replay(frame, canvas, new HashMap<>());
-    assertEquals(2, canvas.getSaveCount());
-    float[] matrix = new float[9];
-    canvas.getMatrix().getValues(matrix);
-    assertEquals(2f, matrix[android.graphics.Matrix.MTRANS_X], 0f);
+  public void aNotificationTemplatesSavesAndRestoresBalance() throws Exception {
+    // A template's views save through Canvas methods the recorder does not override; each such
+    // save's restore used to be recorded without its save, so the frame popped its host's state.
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    android.app.Notification n =
+        new android.app.Notification.Builder(app, "c")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Ada")
+            .setContentText("Lunch?")
+            .addAction(new android.app.Notification.Action.Builder(null, "Reply", null).build())
+            .build();
+    android.app.Notification.Builder builder =
+        android.app.Notification.Builder.recoverBuilder(app, n);
+    for (android.widget.RemoteViews views :
+        new android.widget.RemoteViews[] {
+          builder.createContentView(), builder.createBigContentView()
+        }) {
+      FrameLayout card = new FrameLayout(app);
+      card.setBackground(new android.graphics.drawable.GradientDrawable());
+      card.setClipToOutline(true);
+      card.addView(views.apply(app, card));
+      card.measure(
+          View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+      card.layout(0, 0, card.getMeasuredWidth(), card.getMeasuredHeight());
+      JSONObject frame = DisplayLists.record(card);
+      JSONArray ops = frame.getJSONArray("ops");
+      int depth = 0;
+      for (int i = 0; i < ops.length(); i++) {
+        String op = ops.getJSONArray(i).getString(0);
+        if (op.equals("save") || op.equals("saveLayer")) depth++;
+        if (op.equals("restore")) depth--;
+        assertTrue("a restore with no save at op " + i, depth >= 0);
+      }
+      assertEquals(0, depth);
+      Canvas canvas = new Canvas(Bitmap.createBitmap(1000, 400, Bitmap.Config.ARGB_8888));
+      DisplayLists.replay(frame, canvas, new HashMap<>());
+      assertEquals(1, canvas.getSaveCount());
+    }
   }
 
   private static Set<String> names(JSONArray ops) throws Exception {

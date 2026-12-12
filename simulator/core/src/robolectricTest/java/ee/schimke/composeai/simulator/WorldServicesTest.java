@@ -286,7 +286,7 @@ public class WorldServicesTest {
     NotificationStream stream =
         new NotificationStream(app, new Navigator(app, Protocol.create()), Protocol.create());
     List<org.json.JSONObject> answers = new CopyOnWriteArrayList<>();
-    stream.onAnswered(answers::add);
+    stream.onActed(answers::add);
     // This app draws its notifications for the others' shades.
     stream.drawViews(
         item -> new Protocol.Json().put("widthPx", 1000).put("density", 2.5).object());
@@ -324,7 +324,9 @@ public class WorldServicesTest {
                                               .put("freeForm", true)))));
       assertEquals("{}", peer.request(World.SYSTEM, "notificationPost", post).toString());
       await(() -> stream.active("com.example.peer/7"));
-      NotificationStream.Item item = stream.item("com.example.peer/7");
+      NotificationStream.Item item =
+          stream.item(
+              new Protocol.Json().put("package", "com.example.peer").put("key", "7").object());
       assertTrue(stream.shown().contains(item));
       assertTrue(stream.headsUp(item));
       assertNull(stream.whyHidden(item));
@@ -339,17 +341,25 @@ public class WorldServicesTest {
       assertTrue(stream.items().isEmpty());
 
       // A reply typed in this app's shade goes through the world to the peer.
-      org.json.JSONObject forwarded = stream.action(item, 0, "Yes");
-      assertEquals("com.example.peer", forwarded.getString("forwardedTo"));
-      org.json.JSONObject asked = peer.nextRequest("notificationReply");
-      assertEquals(World.SYSTEM, asked.getString("from"));
+      org.json.JSONObject sent = stream.action(item, 0, "Yes");
       assertEquals(
-          new org.json.JSONObject().put("key", "7").put("action", 0).put("text", "Yes").toString(),
-          asked.getJSONObject("body").toString());
-      peer.reply(asked, new org.json.JSONObject().put("sent", true).put("started", "broadcast"));
+          "{\"package\":\"com.example.peer\",\"key\":\"7\",\"act\":\"reply\"}",
+          sent.toString());
+      org.json.JSONObject asked = peer.nextRequest("notificationAct");
+      assertEquals(World.SYSTEM, asked.getString("from"));
+      org.json.JSONObject body = asked.getJSONObject("body");
+      assertEquals("com.example.peer", body.getString("package"));
+      assertEquals("7", body.getString("key"));
+      assertEquals("reply", body.getString("act"));
+      assertEquals(0, body.getInt("action"));
+      assertEquals("Yes", body.getString("text"));
+      assertEquals(5, body.length());
+      peer.reply(asked, new org.json.JSONObject().put("started", "broadcast"));
       await(() -> !answers.isEmpty());
-      assertEquals("broadcast", answers.get(0).getString("started"));
-      assertEquals("com.example.peer/7", answers.get(0).getString("key"));
+      assertEquals(
+          "{\"package\":\"com.example.peer\",\"key\":\"7\",\"act\":\"reply\","
+              + "\"started\":\"broadcast\"}",
+          answers.get(0).toString());
 
       // This app's own notification, dismissed in the peer's shade: the world asks this app.
       manager.notify(
@@ -375,14 +385,14 @@ public class WorldServicesTest {
               () ->
                   peer.request(
                       World.SYSTEM,
-                      "notificationInteract",
+                      "notificationAct",
                       new Protocol.Json()
                           .put("package", app.getPackageName())
                           .put("key", "3")
-                          .put("interaction", "dismiss")
+                          .put("act", "dismiss")
                           .object()));
       await(dismissed::isDone);
-      assertEquals("{\"dismissed\":true}", dismissed.get().toString());
+      assertEquals("{}", dismissed.get().toString());
       stream.cycle();
       await(
           () ->

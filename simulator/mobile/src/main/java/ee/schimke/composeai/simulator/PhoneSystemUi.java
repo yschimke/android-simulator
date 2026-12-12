@@ -204,20 +204,8 @@ final class PhoneSystemUi {
     barScreenWidth = app.getResources().getDisplayMetrics().widthPixels;
     stream.onChange(this::streamChanged);
     stream.drawViews(this::views);
-    stream.onAnswered(
-        answer -> {
-          if (answer.has("busError")) {
-            protocol.event(
-                "error",
-                new Protocol.Json()
-                    .put("kind", "notificationInteract")
-                    .put("key", answer.optString("key"))
-                    .put("message", answer.optString("busError"))
-                    .object());
-          } else {
-            run(() -> collapseFor(answer));
-          }
-        });
+    // Another app's notification: the shade closes once its owner says the tap opened an activity.
+    stream.onActed(answer -> run(() -> collapseFor(answer)));
     navigationBar.start();
     lockScreen.start();
     refresh();
@@ -349,16 +337,12 @@ final class PhoneSystemUi {
         {
           String op = c.optString("op", "");
           if (!op.equals("expand") && !op.equals("collapse")) return null;
-          Object value = c.get("key");
-          String key =
-              value instanceof Number
-                  ? Integer.toString(((Number) value).intValue())
-                  : value.toString();
-          NotificationStream.Item item = stream.item(key);
+          NotificationStream.Item item = stream.item(c);
           expanded.put(item.key, op.equals("expand"));
           rebuildShade();
           return new Protocol.Json()
-              .put("key", item.key)
+              .put("package", item.foreign == null ? app.getPackageName() : item.foreign.pkg)
+              .put("key", item.foreign == null ? item.key : item.foreign.key)
               .put("expanded", op.equals("expand"))
               .object();
         }
@@ -1224,10 +1208,17 @@ final class PhoneSystemUi {
    */
   private JSONObject clearShown() {
     JSONArray cleared = new JSONArray();
+    JSONArray sent = new JSONArray();
     for (NotificationStream.Item item : barItems()) {
-      if (stream.dismiss(item, true).optBoolean("dismissed")) cleared.put(item.key);
+      JSONObject result = stream.dismiss(item, true);
+      if (result.optBoolean("dismissed")) cleared.put(item.key);
+      // Another app's: sent to its owner, which cancels it.
+      if (result.has("act")) result.remove("act");
+      if (item.foreign != null && result.has("package")) sent.put(result);
     }
-    return new Protocol.Json().put("cleared", cleared).object();
+    Protocol.Json json = new Protocol.Json().put("cleared", cleared);
+    if (sent.length() > 0) json.put("sent", sent);
+    return json.object();
   }
 
   /** Whether [item] is a player's: {@code MediaStyle}, platform or AndroidX's. */
@@ -1793,7 +1784,8 @@ final class PhoneSystemUi {
     JSONObject sent = result.optJSONObject("sent");
     // Another app's notification: its owner says what the tap started.
     if ("activity".equals((sent == null ? result : sent).optString("kind"))
-        || "activity".equals(result.optString("started"))) {
+        || ("tap".equals(result.optString("act"))
+            && "activity".equals(result.optString("started")))) {
       closeShade();
       hideHeadsUp();
     }

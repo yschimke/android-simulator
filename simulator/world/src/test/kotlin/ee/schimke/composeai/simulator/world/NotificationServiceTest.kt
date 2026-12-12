@@ -47,33 +47,43 @@ class NotificationServiceTest {
     nodes.getOrPut(address) { Node(hub.port, address).also { awaitConnected(nodes.size + 2) } }
 
   @Test
-  fun answersTheTranscriptsRequestsAsItsRepliesSay() {
+  fun playsTheTranscriptsWorldSide() {
+    // Each request to the world is sent as the transcript sends it; one the world sends on (an
+    // act) arrives at the node the transcript names, with its body, and that node answers as the
+    // transcript does; each answer from the world is the transcript's.
     val entries = transcript()
-    val replies =
-      entries
-        .map { it.getValue("frame").jsonObject }
-        .filter { it.getValue("type").jsonPrimitive.content == "reply" }
-        .associateBy { it.getValue("id").jsonPrimitive.long }
+    val waiting = HashMap<Long, CompletableFuture<JsonObject>>()
+    val forwarded = HashMap<Long, JsonObject>()
     var replayed = 0
     for (entry in entries) {
       val frame = entry.getValue("frame").jsonObject
-      if (frame.getValue("type").jsonPrimitive.content != "request") continue
-      if (frame.getValue("to").jsonPrimitive.content != World.SYSTEM) continue
-      // An interaction needs its owner to answer: anInteractionGoesToTheOwnerAndBack.
-      if (frame.getValue("op").jsonPrimitive.content == NotificationService.INTERACT) continue
       val note = entry.getValue("note").jsonPrimitive.content
-      val answer =
-        node(frame.getValue("from").jsonPrimitive.content)
-          .request(
-            World.SYSTEM,
-            frame.getValue("op").jsonPrimitive.content,
-            frame.getValue("body").jsonObject,
-          )
-      val expected = replies.getValue(frame.getValue("id").jsonPrimitive.long)
-      assertEquals(expected.getValue("body"), answer, note)
-      replayed++
+      val id = frame["id"]?.jsonPrimitive?.long
+      val from = frame["from"]?.jsonPrimitive?.content
+      val to = frame["to"]?.jsonPrimitive?.content
+      when (frame.getValue("type").jsonPrimitive.content) {
+        "request" ->
+          if (to == World.SYSTEM) {
+            val node = node(from!!)
+            val op = frame.getValue("op").jsonPrimitive.content
+            val body = frame.getValue("body").jsonObject
+            waiting[id!!] = CompletableFuture.supplyAsync { node.request(World.SYSTEM, op, body) }
+          } else {
+            val asked = node(to!!).nextRequest(frame.getValue("op").jsonPrimitive.content)
+            assertEquals(frame.getValue("body"), asked.getValue("body"), note)
+            forwarded[id!!] = asked
+          }
+        "reply" ->
+          if (from == World.SYSTEM) {
+            val answer = waiting.remove(id)!!.get(5, TimeUnit.SECONDS)
+            assertEquals(frame.getValue("body"), answer, note)
+            replayed++
+          } else {
+            node(from!!).reply(forwarded.remove(id)!!, frame.getValue("body").jsonObject)
+          }
+      }
     }
-    assertTrue(replayed >= 6, "replayed $replayed")
+    assertTrue(replayed >= 12, "replayed $replayed")
     assertEquals(listOf("com.example.chat|99", "com.example.builds|nightly:1"), listed())
   }
 
@@ -142,41 +152,25 @@ class NotificationServiceTest {
     notifications.onChange { changes.incrementAndGet() }
     nodes.remove(CHAT)!!.close()
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-    while (listed().size > 1 && System.nanoTime() < deadline) Thread.sleep(10)
+    // The listeners hear the change after the list has it.
+    while ((listed().size > 1 || changes.get() == 0) && System.nanoTime() < deadline) {
+      Thread.sleep(10)
+    }
     assertEquals(listOf("$BUILDS|1"), listed())
     assertEquals(1, changes.get())
   }
 
   @Test
-  fun theListCarriesViewsOnlyWhenAsked() {
-    val app = node(BUILDS)
-    app.request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1"))
-    val plain = app.request(World.SYSTEM, NotificationService.LIST, JsonObject(emptyMap()))
-    val drawn =
-      app.request(World.SYSTEM, NotificationService.LIST, buildJsonObject { put("views", true) })
-    assertEquals(null, plain.only()["views"])
-    assertEquals(VIEWS, drawn.only()["views"])
-  }
-
-  @Test
-  fun aShadeListsTheOtherAppsPostsInFull() {
+  fun theListIsEachWholePost() {
     val builds = node(BUILDS)
     val chat = node(CHAT)
     builds.request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1", postTime = 10))
     chat.request(World.SYSTEM, NotificationService.POST, post(CHAT, "2", postTime = 20))
-    val others =
-      chat.request(
-        World.SYSTEM,
-        NotificationService.LIST,
-        buildJsonObject {
-          put("full", true)
-          put("others", true)
-        },
-      )
-    assertEquals(post(BUILDS, "1", postTime = 10), others.only())
-    val all =
-      chat.request(World.SYSTEM, NotificationService.LIST, buildJsonObject { put("full", true) })
-    assertEquals(2, all.getValue("notifications").jsonArray.size)
+    val list = chat.request(World.SYSTEM, NotificationService.LIST, JsonObject(emptyMap()))
+    assertEquals(
+      listOf(post(CHAT, "2", postTime = 20), post(BUILDS, "1", postTime = 10)),
+      list.getValue("notifications").jsonArray.toList(),
+    )
   }
 
   @Test
@@ -199,55 +193,44 @@ class NotificationServiceTest {
   }
 
   @Test
-  fun anInteractionGoesToTheOwnerAndBack() {
+  fun anActIsRefusedWithNoNotificationOrAnUnknownAct() {
+    val chat = node(CHAT)
+    chat.request(World.SYSTEM, NotificationService.POST, post(CHAT, "1"))
+    fun act(key: String, act: String) =
+      chat
+        .request(
+          World.SYSTEM,
+          NotificationService.ACT,
+          buildJsonObject {
+            put("package", BUILDS)
+            put("key", key)
+            put("act", act)
+          },
+        )
+        .error()
+    assertEquals("no notification 9 of $BUILDS", act("9", "tap"))
+    assertEquals("no act poke", act("9", "poke"))
+  }
+
+  @Test
+  fun anOwnerThatLeavesBeforeAnsweringIsABusError() {
     val builds = node(BUILDS)
     val chat = node(CHAT)
     builds.request(World.SYSTEM, NotificationService.POST, post(BUILDS, "1"))
     val answer = CompletableFuture.supplyAsync {
       chat.request(
         World.SYSTEM,
-        NotificationService.INTERACT,
+        NotificationService.ACT,
         buildJsonObject {
           put("package", BUILDS)
           put("key", "1")
-          put("interaction", "reply")
-          put("action", 0)
-          put("text", "On my way")
+          put("act", "tap")
         },
       )
     }
-    val asked = builds.nextRequest("notificationReply")
-    assertEquals(World.SYSTEM, asked.getValue("from").jsonPrimitive.content)
-    assertEquals(
-      buildJsonObject {
-        put("key", "1")
-        put("action", 0)
-        put("text", "On my way")
-      },
-      asked.getValue("body"),
-    )
-    builds.reply(asked, buildJsonObject { put("sent", true) })
-    assertEquals(buildJsonObject { put("sent", true) }, answer.get(5, TimeUnit.SECONDS))
-  }
-
-  @Test
-  fun anInteractionWithNoNotificationOrKindIsRefused() {
-    val chat = node(CHAT)
-    chat.request(World.SYSTEM, NotificationService.POST, post(CHAT, "1"))
-    fun interact(key: String, kind: String) =
-      chat
-        .request(
-          World.SYSTEM,
-          NotificationService.INTERACT,
-          buildJsonObject {
-            put("package", BUILDS)
-            put("key", key)
-            put("interaction", kind)
-          },
-        )
-        .error()
-    assertEquals("no notification 9 of $BUILDS", interact("9", "tap"))
-    assertEquals("no interaction poke", interact("9", "poke"))
+    builds.nextRequest(NotificationService.ACT)
+    builds.close()
+    assertEquals("$BUILDS: $BUILDS is gone", answer.get(5, TimeUnit.SECONDS).error())
   }
 
   private fun listed(): List<String> = notifications.notifications().map { "${it.pkg}|${it.key}" }
