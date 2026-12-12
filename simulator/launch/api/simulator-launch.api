@@ -374,6 +374,7 @@ public final class ee/schimke/composeai/simulator/launch/DataLayerHub : java/lan
 	public static final field HELLO_DEADLINE_MILLIS J
 	public static final field MAX_FRAME I
 	public static final field MAX_HELD_BYTES J
+	public static final field WIRE_LOG_ENV Ljava/lang/String;
 	public fun <init> ()V
 	public fun <init> (Lkotlin/jvm/functions/Function1;)V
 	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
