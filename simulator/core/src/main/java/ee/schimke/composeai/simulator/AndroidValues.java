@@ -5,11 +5,13 @@ import android.content.ClipDescription;
 import android.content.ComponentName;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.Parcelable;
+import android.util.SparseArray;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Iterator;
@@ -25,11 +27,13 @@ import org.json.JSONObject;
  * another Robolectric JVM.
  *
  * <p>An intent is {@code {action, data, type, identifier, package, component, categories, flags,
- * extras, clipData, selector}}, each only when set. A bundle is {@code {key: [tag, value]}}: {@code
+ * extras, clipData, selector, sourceBounds}}, each only when set. A bundle is {@code {key: [tag, value]}}: {@code
  * s} a string, {@code i} an int, {@code l} a long, {@code h} a short, {@code y} a byte, {@code z} a
  * boolean, {@code f} a float, {@code d} a double, {@code c} a char sequence (as its text), {@code b}
  * bytes (base64), {@code s[]} / {@code i[]} / {@code l[]} / {@code z[]} / {@code f[]} / {@code d[]}
- * arrays, {@code sl} / {@code il} array lists, {@code u} a {@code Uri}, {@code bundle} a nested
+ * arrays, {@code sl} / {@code il} array lists, {@code p[]} / {@code pl} / {@code sparse} a parcelable
+ * array, array list or sparse array (each element itself a tagged parcelable value; a sparse array's
+ * as {@code [key, element]}), {@code u} a {@code Uri}, {@code bundle} a nested
  * bundle, {@code intent} a nested intent, {@code binder} a binder ({@link BinderParcels#ref}), {@code
  * parcelable} any other {@code Parcelable} as its class and its parcel's {@code binder-wire/1} items
  * ({@link #parcelable}), and {@code null}. A value none of those carries ({@code parcel}: a {@code
@@ -71,6 +75,12 @@ final class AndroidValues {
     if (extras != null && !extras.isEmpty()) json.put("extras", bundle(extras));
     if (intent.getClipData() != null) json.put("clipData", clip(intent.getClipData()));
     if (intent.getSelector() != null) json.put("selector", intent(intent.getSelector()));
+    Rect bounds = intent.getSourceBounds();
+    if (bounds != null) {
+      json.put(
+          "sourceBounds",
+          new JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom));
+    }
     return json.object();
   }
 
@@ -112,6 +122,11 @@ final class AndroidValues {
     if (clip != null) intent.setClipData(clip(clip));
     JSONObject selector = json.optJSONObject("selector");
     if (selector != null) intent.setSelector(intent(selector));
+    JSONArray bounds = json.optJSONArray("sourceBounds");
+    if (bounds != null) {
+      intent.setSourceBounds(
+          new Rect(bounds.optInt(0), bounds.optInt(1), bounds.optInt(2), bounds.optInt(3)));
+    }
     return intent;
   }
 
@@ -428,6 +443,28 @@ final class AndroidValues {
     if (v instanceof ArrayList && allOf((List<?>) v, Integer.class)) {
       return tagged.put("il").put(new JSONArray((List<?>) v));
     }
+    if (v instanceof Parcelable[]) {
+      JSONArray elements = new JSONArray();
+      for (Parcelable element : (Parcelable[]) v) elements.put(element(element));
+      return tagged.put("p[]").put(elements);
+    }
+    if (v instanceof ArrayList && parcelables((List<?>) v)) {
+      JSONArray elements = new JSONArray();
+      for (Object element : (List<?>) v) elements.put(element((Parcelable) element));
+      return tagged.put("pl").put(elements);
+    }
+    if (v instanceof SparseArray) {
+      SparseArray<?> sparse = (SparseArray<?>) v;
+      JSONArray entries = new JSONArray();
+      for (int i = 0; i < sparse.size(); i++) {
+        Object element = sparse.valueAt(i);
+        if (element != null && !(element instanceof Parcelable)) {
+          throw new IllegalArgumentException("extra " + key + " holds a " + element.getClass());
+        }
+        entries.put(new JSONArray().put(sparse.keyAt(i)).put(element((Parcelable) element)));
+      }
+      return tagged.put("sparse").put(entries);
+    }
     if (v instanceof Uri) return tagged.put("u").put(v.toString());
     if (v instanceof Bundle) return tagged.put("bundle").put(bundle((Bundle) v));
     if (v instanceof Intent) return tagged.put("intent").put(intent((Intent) v));
@@ -473,6 +510,32 @@ final class AndroidValues {
   private static boolean allOf(List<?> list, Class<?> type) {
     for (Object item : list) if (!type.isInstance(item)) return false;
     return true;
+  }
+
+  private static boolean parcelables(List<?> list) {
+    for (Object item : list) if (item != null && !(item instanceof Parcelable)) return false;
+    return true;
+  }
+
+  /** One element of a parcelable array, list or sparse array: a tagged value like any extra. */
+  private static JSONArray element(Parcelable element) throws JSONException {
+    Bundle one = new Bundle();
+    one.putParcelable("e", element);
+    return value(one, "e");
+  }
+
+  @SuppressWarnings("deprecation") // Bundle.getParcelable: the element of whatever class it is
+  private static Parcelable element(String key, Object tagged) {
+    if (!(tagged instanceof JSONArray) || ((JSONArray) tagged).length() != 2) {
+      throw new IllegalArgumentException("an element of extra " + key + " is not [tag, value]");
+    }
+    Bundle one = new Bundle();
+    put(one, "e", ((JSONArray) tagged).optString(0), ((JSONArray) tagged).opt(1));
+    Object element = one.get("e");
+    if (element != null && !(element instanceof Parcelable)) {
+      throw new IllegalArgumentException("an element of extra " + key + " is not parcelable");
+    }
+    return (Parcelable) element;
   }
 
   private static void put(Bundle bundle, String key, String tag, Object value) {
@@ -572,6 +635,36 @@ final class AndroidValues {
           ArrayList<Integer> out = new ArrayList<>();
           for (int i = 0; i < array.length(); i++) out.add(array.optInt(i));
           bundle.putIntegerArrayList(key, out);
+          return;
+        }
+      case "p[]":
+        {
+          JSONArray array = (JSONArray) value;
+          Parcelable[] out = new Parcelable[array.length()];
+          for (int i = 0; i < out.length; i++) out[i] = element(key, array.opt(i));
+          bundle.putParcelableArray(key, out);
+          return;
+        }
+      case "pl":
+        {
+          JSONArray array = (JSONArray) value;
+          ArrayList<Parcelable> out = new ArrayList<>();
+          for (int i = 0; i < array.length(); i++) out.add(element(key, array.opt(i)));
+          bundle.putParcelableArrayList(key, out);
+          return;
+        }
+      case "sparse":
+        {
+          JSONArray array = (JSONArray) value;
+          SparseArray<Parcelable> out = new SparseArray<>();
+          for (int i = 0; i < array.length(); i++) {
+            JSONArray entry = array.optJSONArray(i);
+            if (entry == null || entry.length() != 2) {
+              throw new IllegalArgumentException("an entry of extra " + key + " is not [key, value]");
+            }
+            out.put(entry.optInt(0), element(key, entry.opt(1)));
+          }
+          bundle.putSparseParcelableArray(key, out);
           return;
         }
       case "u":

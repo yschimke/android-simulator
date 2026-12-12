@@ -180,6 +180,44 @@ public class AndroidValuesTest {
   }
 
   @Test
+  @SuppressWarnings("deprecation") // the untyped getters: what an app on an older SDK calls
+  public void parcelableArraysListsAndSparseArraysCross() throws Exception {
+    android.util.SparseArray<android.os.Parcelable> sparse = new android.util.SparseArray<>();
+    sparse.put(3, Uri.parse("content://a/3"));
+    sparse.put(9, new Intent("nine"));
+    Bundle extras = new Bundle();
+    extras.putSparseParcelableArray("sparse", sparse);
+    extras.putParcelableArray("array", new Uri[] {Uri.parse("content://a/1"), null});
+    extras.putParcelableArrayList(
+        "list", new ArrayList<>(List.of(new Intent("one"), Uri.parse("content://a/2"))));
+    Intent intent = new Intent("go").putExtras(extras);
+    JSONObject json = new JSONObject(AndroidValues.intent(intent).toString());
+    assertEquals("sparse", json.getJSONObject("extras").getJSONArray("sparse").getString(0));
+    Bundle back = AndroidValues.intent(json).getExtras();
+    android.util.SparseArray<android.os.Parcelable> sparseBack =
+        back.getSparseParcelableArray("sparse");
+    assertEquals(2, sparseBack.size());
+    assertEquals(Uri.parse("content://a/3"), sparseBack.get(3));
+    assertEquals("nine", ((Intent) sparseBack.get(9)).getAction());
+    android.os.Parcelable[] array = back.getParcelableArray("array");
+    assertEquals(Uri.parse("content://a/1"), array[0]);
+    assertNull(array[1]);
+    ArrayList<android.os.Parcelable> list = back.getParcelableArrayList("list");
+    assertEquals("one", ((Intent) list.get(0)).getAction());
+    assertEquals(Uri.parse("content://a/2"), list.get(1));
+  }
+
+  @Test
+  public void anIntentKeepsItsSourceBounds() throws Exception {
+    Intent intent = new Intent("go");
+    intent.setSourceBounds(new android.graphics.Rect(1, 2, 30, 40));
+    JSONObject json = new JSONObject(AndroidValues.intent(intent).toString());
+    assertEquals("[1,2,30,40]", json.getJSONArray("sourceBounds").toString());
+    assertEquals(
+        new android.graphics.Rect(1, 2, 30, 40), AndroidValues.intent(json).getSourceBounds());
+  }
+
+  @Test
   public void aClipKeepsItsDescriptionsExtras() throws Exception {
     ClipData clip = ClipData.newPlainText("otp", "123456");
     android.os.PersistableBundle nested = new android.os.PersistableBundle();
