@@ -127,6 +127,7 @@ class DeviceBusNode:
         self._waiting = {}
         self._binders = {}
         self._binder_ids = itertools.count(1)
+        self._oneways = {}
         self._heard = queue.Queue()
         self._closed = threading.Event()
         self._send(self._hello())
@@ -146,8 +147,7 @@ class DeviceBusNode:
         request_id = next(self._ids)
         answer = queue.Queue(maxsize=1)
         self._waiting[(to, request_id)] = answer
-        self._send({"type": "request", "from": self.address, "to": to, "pid": os.getpid(),
-                    "package": self.package, "id": request_id, "op": op, "body": body})
+        self._send(self._request(to, request_id, op, body))
         try:
             frame = answer.get(timeout=timeout or self.timeout)
         except queue.Empty:
@@ -159,11 +159,14 @@ class DeviceBusNode:
         return frame["body"]
 
     def transact(self, binder, code, data, flags=0):
-        """IBinder.transact on another node's [binder]: its reply Parcel (empty for a oneway one)."""
-        body = self.request(binder["owner"], "binderTransact",
-                            {"binder": binder["id"], "life": binder["life"], "code": code,
-                             "flags": flags, "items": data.items})
-        return Parcel(body.get("items", []))
+        """IBinder.transact on another node's [binder]: its reply Parcel. A oneway call returns an
+        empty one at once, as a binder does: its reply, when it comes, is dropped unread."""
+        body = {"binder": binder["id"], "life": binder["life"], "code": code, "flags": flags,
+                "items": data.items}
+        if flags & FLAG_ONEWAY:
+            self._send(self._request(binder["owner"], next(self._ids), "binderTransact", body))
+            return Parcel()
+        return Parcel(self.request(binder["owner"], "binderTransact", body).get("items", []))
 
     def broadcast(self, event, body):
         self._send({"type": "broadcast", "from": self.address, "event": event, "body": body})
@@ -174,6 +177,12 @@ class DeviceBusNode:
 
     def close(self):
         self._closed.set()
+        try:
+            # A reader blocked in recv only wakes, and the hub only sees this node go, once the
+            # connection is shut down: close() alone leaves both waiting.
+            self._socket.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         try:
             self._socket.close()
         except OSError:
@@ -193,6 +202,10 @@ class DeviceBusNode:
         if to is not None:
             frame["to"] = to
         return frame
+
+    def _request(self, to, request_id, op, body):
+        return {"type": "request", "from": self.address, "to": to, "pid": os.getpid(),
+                "package": self.package, "id": request_id, "op": op, "body": body}
 
     def _send(self, frame):
         data = json.dumps(frame, separators=(",", ":")).encode("utf-8")
@@ -246,7 +259,26 @@ class DeviceBusNode:
         elif kind == "broadcast":
             self._heard.put(frame)
         elif kind == "request":
-            threading.Thread(target=self._answer, args=(frame,), daemon=True).start()
+            body = frame.get("body") or {}
+            if frame.get("op") == "binderTransact" and body.get("flags", 0) & FLAG_ONEWAY:
+                self._oneway(body.get("binder")).put(frame)
+            else:
+                threading.Thread(target=self._answer, args=(frame,), daemon=True).start()
+
+    def _oneway(self, binder_id):
+        """[binder_id]'s oneway calls, run one at a time in the order they came, as a binder runs
+        them; calls into different binders, and every other request, still run side by side."""
+        with self._lock:
+            calls = self._oneways.get(binder_id)
+            if calls is None:
+                calls = self._oneways[binder_id] = queue.Queue()
+
+                def run():
+                    while True:
+                        self._answer(calls.get())
+
+                threading.Thread(target=run, name="oneway-%s" % binder_id, daemon=True).start()
+        return calls
 
     def _answer(self, frame):
         reply = {"type": "reply", "from": self.address, "to": frame["from"], "id": frame["id"]}
