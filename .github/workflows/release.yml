@@ -34,9 +34,14 @@ jobs:
       publish: ${{ steps.plan.outputs.publish }}
       publish_tag: ${{ steps.plan.outputs.tag }}
     steps:
+      # Only the release PR's own merge commit cuts its release. Another push's run that starts
+      # after that merge would otherwise race it for the same release, tagging its own older sha.
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
-        if: ${{ !inputs.publish_tag }}
+        if: >-
+          ${{ !inputs.publish_tag
+          && (github.event_name != 'push'
+          || startsWith(github.event.head_commit.message, 'chore(main): release ')) }}
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
@@ -305,20 +310,36 @@ jobs:
       && (needs.release-please.outputs.release_created != 'true'
       || needs.finish-release.result == 'success') }}
     runs-on: ubuntu-latest
+    # One release PR update at a time, whichever push started it.
+    concurrency:
+      group: release-pr-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       actions: write
       contents: write
       pull-requests: write
     steps:
+      # A release PR merged while release-please is updating it leaves release-please rebuilding
+      # it from the release before, on top of the merge: a second PR for the version just released
+      # (#567 opened as a second 0.49.0), and a "cannot be reopened" error. That is a race this run
+      # lost, not a failure: the merge's own run rebuilds the PR once its release is tagged.
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release-pr
+        continue-on-error: true
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-release: true
 
+      # Closes a release PR for a version main already holds, and passes the failure above when
+      # main moved on during it. Shared with the other release-please repositories.
+      - uses: yschimke/renovate-config/.github/actions/release-please-guard@main # zizmor: ignore[unpinned-uses]
+        if: ${{ !cancelled() }}
+        with:
+          outcome: ${{ steps.release-pr.outcome }}
+
       - name: Run the release PR's checks
-        if: ${{ steps.release-pr.outputs.pr != '' }}
+        if: ${{ steps.release-pr.outcome == 'success' && steps.release-pr.outputs.pr != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
