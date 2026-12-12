@@ -106,6 +106,28 @@ class StatusBarRendererTest {
     assertEquals(63.0, middle, 3.0, "centred in the tall bar")
   }
 
+  @Test
+  fun theContentStaysClearOfACutout() {
+    val values = StatusBarValues.of(battery(80), network("wifi"), clock, 0, noon)
+    // A punch hole at the left, as `contentPx` reports it: the clock starts past it.
+    StatusBarRenderer(width = 1080, height = 63, density = 2.625f, content = 300..1038).use {
+      val columns = columns(it.render(values))
+      assertTrue(columns.first >= 300, "clear of the cutout: ${columns.first}")
+      assertTrue(columns.last <= 1038, "inside the end: ${columns.last}")
+    }
+  }
+
+  /** The first and last columns that draw anything. */
+  private fun columns(image: Image): IntRange {
+    val bitmap = Bitmap.makeFromImage(image)
+    val drawn =
+      (0 until bitmap.width).filter { x ->
+        (0 until bitmap.height).any { y -> (bitmap.getColor(x, y) ushr 24) != 0 }
+      }
+    image.close()
+    return drawn.first()..drawn.last()
+  }
+
   /** The first and last rows that draw anything. */
   private fun rows(image: Image): IntRange {
     val bitmap = Bitmap.makeFromImage(image)

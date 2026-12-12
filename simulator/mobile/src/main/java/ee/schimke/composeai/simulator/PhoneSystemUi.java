@@ -434,6 +434,38 @@ final class PhoneSystemUi {
     return home == null ? "app" : home.surface();
   }
 
+  /**
+   * Where a bar [width] by [height] draws its content, {@code {start, end}} in pixels: 16dp in from
+   * each side, and clear of a cutout at either end of the bar (a punch hole, a corner notch), as
+   * SystemUI moves the clock and the system icons past one.
+   */
+  float[] contentEdges(int width, float height) {
+    float start = dp(16);
+    float end = width - dp(16);
+    for (android.graphics.Rect cut : DisplayCutouts.boundingRects()) {
+      if (cut.top >= height) continue;
+      if (cut.right <= width / 3) start = Math.max(start, cut.right + dp(8));
+      if (cut.left >= width * 2 / 3) end = Math.min(end, cut.left - dp(8));
+    }
+    return new float[] {start, end};
+  }
+
+  /** [contentEdges] across the display, as {@code [start, end]}, for a host that draws the bar. */
+  private JSONArray content(int height) {
+    float[] edges = contentEdges(app.getResources().getDisplayMetrics().widthPixels, height);
+    return new JSONArray().put(Math.round(edges[0])).put(Math.round(edges[1]));
+  }
+
+  /** The cutout's bounding rects that reach into a bar [height] tall, as {@code [l, t, r, b]}. */
+  private static JSONArray cutouts(int height) {
+    JSONArray rects = new JSONArray();
+    for (android.graphics.Rect cut : DisplayCutouts.boundingRects()) {
+      if (cut.top >= height) continue;
+      rects.put(new JSONArray().put(cut.left).put(cut.top).put(cut.right).put(cut.bottom));
+    }
+    return rects;
+  }
+
   JSONObject describe() {
     JSONArray icons = new JSONArray();
     for (NotificationStream.Item item : barItems()) icons.put(item.key);
@@ -444,6 +476,8 @@ final class PhoneSystemUi {
             .put("drawnBy", hostBar ? "host" : "app")
             .put("heightPx", height)
             .put("density", app.getResources().getDisplayMetrics().density)
+            .put("contentPx", content(height))
+            .put("cutoutsPx", cutouts(height))
             .put("time", bar == null ? null : bar.time)
             .put("is24Hour", DateFormat.is24HourFormat(app))
             .put("notifications", icons)
@@ -717,18 +751,11 @@ final class PhoneSystemUi {
       if (hostBar && this == bar) return;
       int fg = darkIcons ? 0xFF1F1F1F : Color.WHITE;
       float h = getHeight();
-      float pad = dp(16);
       float icon = dp(16);
       float top = (h - icon) / 2f;
-      // Clear of a cutout at either end of the bar (a punch hole, a corner notch), as SystemUI
-      // moves the clock and the system icons past one.
-      float start = pad;
-      float end = getWidth() - pad;
-      for (android.graphics.Rect cut : DisplayCutouts.boundingRects()) {
-        if (cut.top >= h) continue;
-        if (cut.right <= getWidth() / 3) start = Math.max(start, cut.right + dp(8));
-        if (cut.left >= getWidth() * 2 / 3) end = Math.min(end, cut.left - dp(8));
-      }
+      float[] edges = contentEdges(getWidth(), h);
+      float start = edges[0];
+      float end = edges[1];
       paint.setColor(fg);
       paint.setStyle(Paint.Style.FILL);
       paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));

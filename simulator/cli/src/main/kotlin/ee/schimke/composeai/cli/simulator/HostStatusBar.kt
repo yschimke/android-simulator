@@ -6,16 +6,19 @@ import ee.schimke.composeai.simulator.sysui.StatusBarValues
 import ee.schimke.composeai.simulator.world.DeviceStateService
 import java.io.File
 import java.util.Base64
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 
 /**
@@ -68,11 +71,16 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
       val heightPx = (bar["heightPx"] as? JsonPrimitive)?.intOrNull ?: return png
       // The bar's own: a cutout's bar is taller than the standard one at the same density.
       val density = (bar["density"] as? JsonPrimitive)?.floatOrNull ?: return png
+      // Clear of a cutout, as the app lays its bar out.
+      val content = (bar["contentPx"] as? JsonArray)?.let { it.int(0)..it.int(1) } ?: return png
       val renderer =
         renderer?.takeIf {
-          it.width == frame.width && it.height == heightPx && it.density == density
+          it.width == frame.width &&
+            it.height == heightPx &&
+            it.density == density &&
+            it.content == content
         }
-          ?: StatusBarRenderer(frame.width, heightPx, density).also {
+          ?: StatusBarRenderer(frame.width, heightPx, density, content).also {
             renderer?.close()
             renderer = it
           }
@@ -90,6 +98,21 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
       surface.use {
         it.canvas.drawImage(frame, 0f, 0f)
         drawnBar.use { drawn -> it.canvas.drawImage(drawn, 0f, 0f) }
+        // The cutout stays over the bar: the app's frame there already has it painted.
+        (bar["cutoutsPx"] as? JsonArray)?.forEach { cut ->
+          val rect = cut as JsonArray
+          it.canvas.save()
+          it.canvas.clipRect(
+            Rect.makeLTRB(
+              rect.int(0).toFloat(),
+              rect.int(1).toFloat(),
+              rect.int(2).toFloat(),
+              rect.int(3).toFloat(),
+            ),
+          )
+          it.canvas.drawImage(frame, 0f, 0f)
+          it.canvas.restore()
+        }
         return it.makeImageSnapshot().use { image ->
           image.encodeToData(EncodedImageFormat.PNG)!!.bytes
         }
@@ -108,6 +131,8 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
      */
     val PLAIN = setOf("cmd", "id", "path", "device")
     const val TIMEOUT_MS = 60_000L
+
+    fun JsonArray.int(index: Int): Int = (this[index] as JsonPrimitive).int
 
     fun JsonObject?.flag(name: String): Boolean =
       (this?.get(name) as? JsonPrimitive)?.booleanOrNull ?: false

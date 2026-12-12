@@ -1,10 +1,12 @@
 package ee.schimke.composeai.simulator.sysui
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
 import org.jetbrains.skia.Image
@@ -24,6 +26,11 @@ class StatusBarRenderer(
   val height: Int,
   /** The device's density, as pixels per dp. */
   val density: Float,
+  /**
+   * Where the bar's content may go, in pixels across it: the document's own 16dp from each side, or
+   * further in, clear of a display cutout, as the app's bar lays out (`statusBar` → `contentPx`).
+   */
+  val content: IntRange = Math.round(PAD_DP * density)..width - Math.round(PAD_DP * density),
 ) : AutoCloseable {
 
   private val named = mutableStateMapOf<String, RcNamedValue>()
@@ -33,7 +40,14 @@ class StatusBarRenderer(
   init {
     val bytes = document
     scene.setContent {
-      RcComposePlayer(bytes, modifier = Modifier.fillMaxSize(), namedValues = named)
+      // The document pads its row by PAD_DP; a cutout moves the content further in.
+      val start = (content.first / density - PAD_DP).coerceAtLeast(0f)
+      val end = ((width - content.last) / density - PAD_DP).coerceAtLeast(0f)
+      RcComposePlayer(
+        bytes,
+        modifier = Modifier.fillMaxSize().padding(start = start.dp, end = end.dp),
+        namedValues = named,
+      )
     }
   }
 
@@ -55,6 +69,8 @@ class StatusBarRenderer(
   }
 
   private companion object {
+    /** The horizontal padding [StatusBarDocument] gives its row. */
+    const val PAD_DP = 16f
     const val FRAMES = 20
     const val FRAME_NANOS = 16_000_000L
 
