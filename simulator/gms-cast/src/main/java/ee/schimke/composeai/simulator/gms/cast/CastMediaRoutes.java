@@ -92,7 +92,7 @@ final class CastMediaRoutes extends MediaRouteProvider implements GmsCast.RouteB
     filter.addCategory(CATEGORY_CAST);
     filter.addCategory(category(receiverAppId));
     MediaRouteProviderDescriptor.Builder descriptor = new MediaRouteProviderDescriptor.Builder();
-    for (GmsCast.VirtualDevice device : engine.devicesSnapshot()) {
+    for (GmsCast.VirtualDevice device : engine.discoveredDevices()) {
       boolean connected = active != null && active.deviceId().equals(device.deviceId());
       descriptor.addRoute(
           new MediaRouteDescriptor.Builder(device.deviceId(), device.friendlyName())

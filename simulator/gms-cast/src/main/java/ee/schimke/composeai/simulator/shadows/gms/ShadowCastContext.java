@@ -32,6 +32,7 @@ public class ShadowCastContext {
 
   @Implementation
   protected static @ClassName(CAST_CONTEXT) Object getSharedInstance(Context context) {
+    GmsCast.checkMainThread();
     ClassLoader loader =
         context != null ? context.getClassLoader() : ShadowCastContext.class.getClassLoader();
     return GmsCast.getOrCreate().getSharedInstance(loader);
@@ -46,11 +47,13 @@ public class ShadowCastContext {
 
   @Implementation
   protected int getCastState() {
+    GmsCast.checkMainThread();
     return GmsCast.getOrCreate().getCastState();
   }
 
   @Implementation
   protected @ClassName(SESSION_MANAGER) Object getSessionManager() {
+    GmsCast.checkMainThread();
     ClassLoader loader =
         realContext != null
             ? realContext.getClass().getClassLoader()
@@ -64,6 +67,7 @@ public class ShadowCastContext {
    */
   @Implementation
   protected @ClassName(MEDIA_ROUTE_SELECTOR) Object getMergedSelector() {
+    GmsCast.checkMainThread();
     ClassLoader loader =
         realContext != null
             ? realContext.getClass().getClassLoader()
@@ -73,11 +77,13 @@ public class ShadowCastContext {
 
   @Implementation
   protected void addCastStateListener(@ClassName(CAST_STATE_LISTENER) Object listener) {
+    GmsCast.checkMainThread();
     GmsCast.getOrCreate().addCastStateListener(listener);
   }
 
   @Implementation
   protected void removeCastStateListener(@ClassName(CAST_STATE_LISTENER) Object listener) {
+    GmsCast.checkMainThread();
     GmsCast.getOrCreate().removeCastStateListener(listener);
   }
 }
