@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.Outline;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.RenderNode;
@@ -88,7 +89,205 @@ public final class SoftwareRenderNodes {
    */
   public static boolean layerHardware(Canvas canvas, Object layer) {
     if (canvas.isHardwareAccelerated()) return true;
-    return canvas instanceof DisplayListCanvas && hasRenderEffect(layer);
+    if (!(canvas instanceof DisplayListCanvas recording)) return false;
+    // A layer's elevation shadow is drawn by its parent, around the node, so neither path draws
+    // it: the display list records it first, as pixels under the layer.
+    recording.layerShadow(layer);
+    return hasRenderEffect(layer);
+  }
+
+  /** The outline each node was last given ({@link #setOutline}), as the platform has no getter. */
+  private static final java.util.Map<RenderNode, Outline> OUTLINES =
+      java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+  /**
+   * Replacement for {@code RenderNode.setOutline} in converted APK code ({@link
+   * ApkClassConverter}): sets it, and keeps a copy, as the caller reuses its {@code Outline}, so a
+   * display list can draw the node's elevation shadow ({@link #shadow}).
+   */
+  public static boolean setOutline(RenderNode node, Outline outline) {
+    if (outline == null) {
+      OUTLINES.remove(node);
+    } else {
+      OUTLINES.put(node, new Outline(outline));
+    }
+    return node.setOutline(outline);
+  }
+
+  /** The outline [node] was last given, or null. */
+  static Outline outline(RenderNode node) {
+    return OUTLINES.get(node);
+  }
+
+  private static final ClassValue<Optional<java.lang.reflect.Field>> NODE_FIELD =
+      new ClassValue<>() {
+        @Override
+        protected Optional<java.lang.reflect.Field> computeValue(Class<?> type) {
+          for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+              if (RenderNode.class.isAssignableFrom(field.getType())) {
+                try {
+                  field.setAccessible(true);
+                  return Optional.of(field);
+                } catch (RuntimeException e) {
+                  return Optional.empty();
+                }
+              }
+            }
+          }
+          return Optional.empty();
+        }
+      };
+
+  /**
+   * Compose's {@code layer}'s render node: a {@code RenderNode} field of the layer or of one of
+   * the objects it holds (its implementation), found by type, as R8 may rename them; else null.
+   */
+  static RenderNode nodeOf(Object layer) {
+    if (layer == null) return null;
+    RenderNode node = nodeField(layer);
+    if (node != null) return node;
+    for (Class<?> c = layer.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+      for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+        if (field.getType().isPrimitive() || java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+          continue;
+        }
+        try {
+          field.setAccessible(true);
+          Object held = field.get(layer);
+          if (held != null && held != layer && !(held instanceof String)) {
+            node = nodeField(held);
+            if (node != null) return node;
+          }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+          // Not readable: not where the node is.
+        }
+      }
+    }
+    return null;
+  }
+
+  private static RenderNode nodeField(Object owner) {
+    Optional<java.lang.reflect.Field> field = NODE_FIELD.get(owner.getClass());
+    if (field.isEmpty()) return null;
+    try {
+      return (RenderNode) field.get().get(owner);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * [node]'s elevation shadow, cast by [outline], alone (none of its content), drawn with [matrix]
+   * into a [width]x[height] ARGB bitmap, lit as a window is from ([lightX], [lightY]) in that
+   * bitmap's space; null where it casts none. Through a {@link HardwareRenderer}, as {@code
+   * Surface.lockHardwareCanvas} draws no shadows.
+   */
+  static Bitmap shadow(
+      RenderNode node,
+      Outline outline,
+      Matrix matrix,
+      int width,
+      int height,
+      float lightX,
+      float lightY,
+      Light light) {
+    if (outline == null || outline.isEmpty() || node.getElevation() + node.getTranslationZ() <= 0f) {
+      return null;
+    }
+    RenderNode caster = new RenderNode("SoftwareRenderNodes.shadow");
+    caster.setPosition(node.getLeft(), node.getTop(), node.getRight(), node.getBottom());
+    caster.setTranslationX(node.getTranslationX());
+    caster.setTranslationY(node.getTranslationY());
+    caster.setTranslationZ(node.getTranslationZ());
+    caster.setElevation(node.getElevation());
+    caster.setScaleX(node.getScaleX());
+    caster.setScaleY(node.getScaleY());
+    caster.setRotationX(node.getRotationX());
+    caster.setRotationY(node.getRotationY());
+    caster.setRotationZ(node.getRotationZ());
+    caster.setCameraDistance(node.getCameraDistance());
+    if (node.isPivotExplicitlySet()) {
+      caster.setPivotX(node.getPivotX());
+      caster.setPivotY(node.getPivotY());
+    }
+    caster.setAlpha(node.getAlpha());
+    caster.setAmbientShadowColor(node.getAmbientShadowColor());
+    caster.setSpotShadowColor(node.getSpotShadowColor());
+    caster.setOutline(outline);
+    // Something to draw, or the renderer skips the node and its shadow; it changes no pixel.
+    android.graphics.RecordingCanvas content = caster.beginRecording();
+    content.drawColor(Color.TRANSPARENT, PorterDuff.Mode.DST);
+    caster.endRecording();
+
+    RenderNode root = new RenderNode("SoftwareRenderNodes.shadowRoot");
+    root.setPosition(0, 0, width, height);
+    android.graphics.RecordingCanvas canvas = root.beginRecording();
+    canvas.concat(matrix);
+    canvas.enableZ();
+    canvas.drawRenderNode(caster);
+    canvas.disableZ();
+    root.endRecording();
+
+    ImageReader reader =
+        ImageReader.newInstance(
+            width,
+            height,
+            PixelFormat.RGBA_8888,
+            1,
+            android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
+                | android.hardware.HardwareBuffer.USAGE_CPU_READ_OFTEN);
+    android.graphics.HardwareRenderer renderer = new android.graphics.HardwareRenderer();
+    try {
+      renderer.setContentRoot(root);
+      renderer.setSurface(reader.getSurface());
+      renderer.setLightSourceGeometry(lightX, lightY, light.z(), light.radius());
+      renderer.setLightSourceAlpha(light.ambient(), light.spot());
+      renderer.setOpaque(false);
+      renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw();
+      try (Image image = reader.acquireNextImage()) {
+        return image == null ? null : bitmapOf(image, width, height);
+      }
+    } finally {
+      renderer.destroy();
+      reader.close();
+    }
+  }
+
+  /**
+   * The light a window's shadows are cast by, from the platform's resources as {@code
+   * ThreadedRenderer} reads them: its height above the window's top, its depth and size, and the
+   * ambient and spot shadows' alphas.
+   */
+  record Light(float y, float z, float radius, float ambient, float spot) {
+    static Light of(android.content.res.Resources resources) {
+      return new Light(
+          dimen(resources, "light_y", 0f),
+          dimen(resources, "light_z", 500f),
+          dimen(resources, "light_radius", 800f),
+          fraction(resources, "ambient_shadow_alpha", 0.039f),
+          fraction(resources, "spot_shadow_alpha", 0.19f));
+    }
+
+    private static float dimen(android.content.res.Resources resources, String name, float dp) {
+      int id = android.content.res.Resources.getSystem().getIdentifier(name, "dimen", "android");
+      try {
+        if (id != 0) return android.content.res.Resources.getSystem().getDimension(id);
+      } catch (RuntimeException e) {
+        // Not a dimension here: the platform's default.
+      }
+      return dp * resources.getDisplayMetrics().density;
+    }
+
+    private static float fraction(android.content.res.Resources resources, String name, float alpha) {
+      int id = android.content.res.Resources.getSystem().getIdentifier(name, "dimen", "android");
+      try {
+        if (id != 0) return android.content.res.Resources.getSystem().getFloat(id);
+      } catch (RuntimeException e) {
+        // Not a float here: the platform's default.
+      }
+      return alpha;
+    }
   }
 
   private static final ClassValue<Optional<Method>> RENDER_EFFECT =
@@ -197,29 +396,33 @@ public final class SoftwareRenderNodes {
       // One acquireNextImage per posted frame: Robolectric's native reader aborts on an acquire
       // with nothing queued (see SimulatorShadowSurfaceView#readBack).
       try (Image image = reader.acquireNextImage()) {
-        if (image == null) return null;
-        Image.Plane plane = image.getPlanes()[0];
-        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        int rowStride = plane.getRowStride();
-        ByteBuffer buffer = plane.getBuffer();
-        if (rowStride == width * 4) {
-          bitmap.copyPixelsFromBuffer(buffer);
-        } else {
-          ByteBuffer packed = ByteBuffer.allocate(width * height * 4);
-          byte[] row = new byte[width * 4];
-          for (int y = 0; y < height; y++) {
-            buffer.position(y * rowStride);
-            buffer.get(row);
-            packed.put(row);
-          }
-          packed.rewind();
-          bitmap.copyPixelsFromBuffer(packed);
-        }
-        return bitmap;
+        return image == null ? null : bitmapOf(image, width, height);
       }
     } finally {
       surface.release();
       reader.close();
     }
+  }
+
+  /** [image]'s RGBA pixels as a [width]x[height] ARGB bitmap. */
+  private static Bitmap bitmapOf(Image image, int width, int height) {
+    Image.Plane plane = image.getPlanes()[0];
+    Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    int rowStride = plane.getRowStride();
+    ByteBuffer buffer = plane.getBuffer();
+    if (rowStride == width * 4) {
+      bitmap.copyPixelsFromBuffer(buffer);
+    } else {
+      ByteBuffer packed = ByteBuffer.allocate(width * height * 4);
+      byte[] row = new byte[width * 4];
+      for (int y = 0; y < height; y++) {
+        buffer.position(y * rowStride);
+        buffer.get(row);
+        packed.put(row);
+      }
+      packed.rewind();
+      bitmap.copyPixelsFromBuffer(packed);
+    }
+    return bitmap;
   }
 }

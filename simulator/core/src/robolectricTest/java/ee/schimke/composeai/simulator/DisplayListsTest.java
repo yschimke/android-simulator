@@ -698,6 +698,26 @@ public class DisplayListsTest {
   }
 
   @Test
+  public void whereAWindowClearsItselfWhatIsBeneathItIsDrawnAgain() throws Exception {
+    // A frame converted to Remote Compose has no window layers, so a window's clear would erase
+    // the surface beneath it (Flutter's) too: what is beneath is drawn again where it clears.
+    DisplayListCanvas recorder = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    recorder.beneath(c -> c.drawColor(Color.GREEN));
+    recorder.translate(10, 10);
+    recorder.drawColor(Color.BLUE);
+    recorder.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
+    recorder.beneath(null);
+    recorder.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
+
+    String ops = recorder.ops().toString();
+    int clear = ops.indexOf("\"clear\"");
+    int green = ops.indexOf(String.valueOf(Color.GREEN));
+    assertTrue(ops, clear >= 0 && green > clear);
+    // Once the window is drawn, a clear is only a clear.
+    assertEquals(ops, green, ops.lastIndexOf(String.valueOf(Color.GREEN)));
+  }
+
+  @Test
   public void aDisplaysCutoutIsDrawnOverItsWindows() throws Exception {
     Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
     View white = new View(activity);

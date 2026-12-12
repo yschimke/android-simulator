@@ -44,6 +44,39 @@ public class SoftwareRenderNodesTest {
   }
 
   @Test
+  public void anElevatedNodesShadowIsDrawnAloneUnderIt() {
+    RenderNode node = redLayer();
+    node.setPosition(30, 30, 70, 50);
+    android.graphics.Outline outline = new android.graphics.Outline();
+    outline.setRect(0, 0, 40, 20);
+    outline.setAlpha(1f);
+    SoftwareRenderNodes.setOutline(node, outline);
+    // The caller reuses its outline: the copy kept is the one set.
+    outline.setEmpty();
+    node.setElevation(12f);
+    SoftwareRenderNodes.Light light = new SoftwareRenderNodes.Light(0f, 600f, 800f, 0.1f, 0.4f);
+
+    Bitmap shadow =
+        SoftwareRenderNodes.shadow(
+            node, SoftwareRenderNodes.outline(node), new android.graphics.Matrix(), 100, 100, 50f, 0f, light);
+
+    assertTrue("no shadow", shadow != null);
+    // Below the node, where the light from above casts it: dark, translucent.
+    int below = shadow.getPixel(50, 53);
+    assertTrue("no shadow below: " + Integer.toHexString(below), Color.alpha(below) > 0);
+    // None of the node's own content: no red where the node is.
+    assertTrue(Color.red(shadow.getPixel(50, 40)) < 0x40);
+    // Far from it, nothing.
+    assertEquals(0, Color.alpha(shadow.getPixel(5, 95)));
+
+    node.setElevation(0f);
+    assertEquals(
+        null,
+        SoftwareRenderNodes.shadow(
+            node, SoftwareRenderNodes.outline(node), new android.graphics.Matrix(), 100, 100, 50f, 0f, light));
+  }
+
+  @Test
   public void theFrameworkRefusesASoftwareCanvas() {
     Canvas canvas = new Canvas(Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888));
     assertThrows(IllegalArgumentException.class, () -> canvas.drawRenderNode(redLayer()));
