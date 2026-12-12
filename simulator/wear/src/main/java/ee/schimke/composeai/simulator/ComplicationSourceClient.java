@@ -168,18 +168,23 @@ final class ComplicationSourceClient {
     this.remoteOwner = owner;
     this.remoteId = nextRemoteId.getAndIncrement();
     activeRemotes.put(remoteId, this);
-    JSONObject reply =
-        askBus(
-            owner,
-            BUS_ACTIVATE,
-            new Protocol.Json()
-                .put("id", remoteId)
-                .put("component", component.flattenToString())
-                .put("instanceId", instanceId)
-                .put("type", type)
-                .put("timeMillis", WatchState.currentTimeMillis())
-                .put("timeZone", java.util.TimeZone.getDefault().getID())
-                .object());
+    try {
+      askBus(
+          owner,
+          BUS_ACTIVATE,
+          new Protocol.Json()
+              .put("id", remoteId)
+              .put("component", component.flattenToString())
+              .put("instanceId", instanceId)
+              .put("type", type)
+              .put("timeMillis", WatchState.currentTimeMillis())
+              .put("timeZone", java.util.TimeZone.getDefault().getID())
+              .object());
+    } catch (RuntimeException e) {
+      // The owner refused (no navigator yet, no binder): this client is never released.
+      activeRemotes.remove(remoteId);
+      throw e;
+    }
     updateRemote();
   }
 

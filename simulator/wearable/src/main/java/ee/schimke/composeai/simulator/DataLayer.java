@@ -1086,7 +1086,12 @@ public final class DataLayer {
             response.put("data", encode(bytes));
             event("response", "out", from, path, bytes, null);
           } else {
-            response.put("error", BusError.of(task.getException()).toJson());
+            Exception failure = task.getException();
+            BusError error =
+                failure == null
+                    ? BusError.illegalState(app.getPackageName() + " cancelled its answer to " + path)
+                    : BusError.of(failure);
+            response.put("error", error.toJson());
           }
           send(response);
         });
