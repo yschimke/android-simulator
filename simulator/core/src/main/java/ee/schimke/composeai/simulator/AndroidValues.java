@@ -11,6 +11,8 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.Parcelable;
+import android.util.Size;
+import android.util.SizeF;
 import android.util.SparseArray;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -31,7 +33,9 @@ import org.json.JSONObject;
  * s} a string, {@code i} an int, {@code l} a long, {@code h} a short, {@code y} a byte, {@code z} a
  * boolean, {@code f} a float, {@code d} a double, {@code c} a char sequence (as its text), {@code b}
  * bytes (base64), {@code s[]} / {@code i[]} / {@code l[]} / {@code z[]} / {@code f[]} / {@code d[]}
- * arrays, {@code sl} / {@code il} array lists, {@code p[]} / {@code pl} / {@code sparse} a parcelable
+ * arrays, {@code sl} / {@code il} array lists, {@code c[]} / {@code cl} a char sequence array or array
+ * list (as their text), {@code size} / {@code sizeF} a {@code Size} / {@code SizeF} as {@code [width,
+ * height]}, {@code p[]} / {@code pl} / {@code sparse} a parcelable
  * array, array list or sparse array (each element itself a tagged parcelable value; a sparse array's
  * as {@code [key, element]}), {@code u} a {@code Uri}, {@code bundle} a nested
  * bundle, {@code intent} a nested intent, {@code binder} a binder ({@link BinderParcels#ref}), {@code
@@ -408,6 +412,21 @@ final class AndroidValues {
     if (v instanceof Float) return tagged.put("f").put(real((Float) v));
     if (v instanceof Double) return tagged.put("d").put(real((Double) v));
     if (v instanceof CharSequence) return tagged.put("c").put(v.toString());
+    if (v instanceof Size) {
+      Size size = (Size) v;
+      return tagged.put("size").put(new JSONArray().put(size.getWidth()).put(size.getHeight()));
+    }
+    if (v instanceof SizeF) {
+      SizeF size = (SizeF) v;
+      return tagged
+          .put("sizeF")
+          .put(new JSONArray().put(real(size.getWidth())).put(real(size.getHeight())));
+    }
+    if (v instanceof CharSequence[] && !(v instanceof String[])) {
+      JSONArray texts = new JSONArray();
+      for (CharSequence text : (CharSequence[]) v) texts.put(text == null ? JSONObject.NULL : text.toString());
+      return tagged.put("c[]").put(texts);
+    }
     if (v instanceof byte[]) {
       return tagged.put("b").put(Base64.getEncoder().encodeToString((byte[]) v));
     }
@@ -439,6 +458,11 @@ final class AndroidValues {
     }
     if (v instanceof ArrayList && allOf((List<?>) v, String.class)) {
       return tagged.put("sl").put(new JSONArray((List<?>) v));
+    }
+    if (v instanceof ArrayList && allOf((List<?>) v, CharSequence.class)) {
+      JSONArray texts = new JSONArray();
+      for (Object text : (List<?>) v) texts.put(text.toString());
+      return tagged.put("cl").put(texts);
     }
     if (v instanceof ArrayList && allOf((List<?>) v, Integer.class)) {
       return tagged.put("il").put(new JSONArray((List<?>) v));
@@ -680,8 +704,42 @@ final class AndroidValues {
         bundle.putBinder(key, BinderParcels.binder((JSONObject) value));
         return;
       case "parcelable":
-        bundle.putParcelable(key, parcelable((JSONObject) value));
+        try {
+          bundle.putParcelable(key, parcelable((JSONObject) value));
+        } catch (IllegalArgumentException noSuchClass) {
+          // A class the sender has and this app does not: Android unparcels an extra only when it
+          // is read, so the rest of the intent still arrives. This extra is left out.
+          System.err.println("android-values: extra " + key + " dropped: " + noSuchClass.getMessage());
+        }
         return;
+      case "size":
+        {
+          JSONArray size = (JSONArray) value;
+          bundle.putSize(key, new Size(size.optInt(0), size.optInt(1)));
+          return;
+        }
+      case "sizeF":
+        {
+          JSONArray size = (JSONArray) value;
+          bundle.putSizeF(key, new SizeF((float) realOf(size.opt(0)), (float) realOf(size.opt(1))));
+          return;
+        }
+      case "c[]":
+        {
+          JSONArray array = (JSONArray) value;
+          CharSequence[] out = new CharSequence[array.length()];
+          for (int i = 0; i < out.length; i++) out[i] = array.isNull(i) ? null : array.optString(i);
+          bundle.putCharSequenceArray(key, out);
+          return;
+        }
+      case "cl":
+        {
+          JSONArray array = (JSONArray) value;
+          ArrayList<CharSequence> out = new ArrayList<>();
+          for (int i = 0; i < array.length(); i++) out.add(array.optString(i));
+          bundle.putCharSequenceArrayList(key, out);
+          return;
+        }
       case "parcel":
         {
           Bundle one = Parcels.decode((String) value, Bundle.CREATOR);
