@@ -2412,6 +2412,9 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                 continue
               }
             }
+            // Taken, not read and cleared after the tick: a request (requestFrame, pictures on, a
+            // new view) that comes while this tick sends is for the next one, not lost with it.
+            val forced = wantFrame.getAndSet(false)
             for (device in session.devices) {
               val format =
                 if (clientJpeg.get() && sessions.isActive(session, device)) "jpeg" else "png"
@@ -2419,7 +2422,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                 withContext(Dispatchers.IO) {
                   runCatching { sessions.frame(session, device, format = format) }.getOrNull()
                 } ?: continue
-              if (wantFrame.get() || sent[device] != frame.seq) {
+              if (forced || sent[device] != frame.seq) {
                 if (clientAck.get()) {
                   synchronized(ackLock) {
                     unacked.addLast(frame.seq)
@@ -2442,7 +2445,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                     runCatching { sessions.sideFrame(session, device, side.id, format = format) }
                       .getOrNull()
                   } ?: continue
-                if (!wantFrame.get() && sentSide[device to side.id] == sideFrame.seq) continue
+                if (!forced && sentSide[device to side.id] == sideFrame.seq) continue
                 if (clientAck.get()) {
                   synchronized(ackLock) {
                     unacked.addLast(sideFrame.seq)
@@ -2457,7 +2460,6 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                 sentSide[device to side.id] = sideFrame.seq
               }
             }
-            wantFrame.set(false)
             val interval = sessions.frameIntervalFor(session)
             val waitMs = (interval - (System.currentTimeMillis() - tickStart)).coerceAtLeast(0L)
             if (waitMs > 0) withTimeoutOrNull(waitMs) { frameWake.receive() }
