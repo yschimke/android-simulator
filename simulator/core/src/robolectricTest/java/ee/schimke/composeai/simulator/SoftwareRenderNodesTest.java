@@ -8,9 +8,11 @@ import static org.junit.Assert.assertTrue;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.RecordingCanvas;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
+import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import java.util.HashMap;
 import org.json.JSONArray;
@@ -130,6 +132,34 @@ public class SoftwareRenderNodesTest {
     assertTrue("blurred at the seam: " + Integer.toHexString(seam), Color.blue(seam) > 40);
     // Outside the clip, nothing.
     assertEquals(0, replayed.getPixel(50, 20));
+  }
+
+  @Test
+  public void aDisplayListRastersARuntimeShaderThroughTheHardwareRenderer() throws Exception {
+    DisplayLists.Images images = new DisplayLists.Images();
+    DisplayListCanvas recorder = new DisplayListCanvas(100, 100, images);
+    Paint paint = new Paint();
+    // AGSL: a software canvas refuses it ("Software rendering doesn't support RuntimeShader").
+    paint.setShader(
+        new RuntimeShader("half4 main(float2 p) { return p.x < 50 ? half4(1,0,0,1) : half4(0,0,1,1); }"));
+
+    recorder.drawRect(20, 20, 80, 80, paint);
+
+    JSONArray ops = recorder.ops();
+    JSONArray raster = ops.getJSONArray(ops.length() - 1);
+    assertEquals("raster", raster.getString(0));
+    JSONObject frame =
+        new JSONObject()
+            .put("format", DisplayLists.FORMAT)
+            .put("width", 100)
+            .put("height", 100)
+            .put("images", images.drain())
+            .put("ops", ops);
+    Bitmap replayed = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
+    assertEquals(Color.RED, replayed.getPixel(30, 50));
+    assertEquals(Color.BLUE, replayed.getPixel(70, 50));
+    assertEquals(0, replayed.getPixel(10, 50));
   }
 
   /** Stands in for Compose's {@code GraphicsLayer}: only its {@code getRenderEffect()} is read. */

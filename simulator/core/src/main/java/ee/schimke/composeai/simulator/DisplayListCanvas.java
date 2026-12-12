@@ -10,8 +10,10 @@ import android.graphics.Path;
 import android.graphics.Picture;
 import android.graphics.PorterDuff;
 import android.graphics.Rect;
+import android.graphics.RecordingCanvas;
 import android.graphics.RectF;
 import android.graphics.Region;
+import android.graphics.RenderNode;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.function.Consumer;
@@ -1100,20 +1102,16 @@ public final class DisplayListCanvas extends Canvas {
     device.roundOut(bounds);
     if (!bounds.intersect(0, 0, width, height)) return;
     Bitmap pixelsBitmap = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ARGB_8888);
-    Canvas canvas = new Canvas(pixelsBitmap);
-    // Bitmaps drawn into it scale against the density this canvas has.
-    canvas.setDensity(getDensity());
-    canvas.translate(-bounds.left, -bounds.top);
-    for (UnwalkableClip clip : unwalkable) {
-      if (clip.out()) {
-        canvas.clipOutPath(clip.path());
-      } else {
-        canvas.clipPath(clip.path());
-      }
+    try {
+      pixels.accept(placed(new Canvas(pixelsBitmap), bounds, local));
+    } catch (IllegalArgumentException e) {
+      if (!hardwareOnly(e)) throw e;
+      // A RuntimeShader (AGSL) or another feature only the hardware renderer draws: the call drawn
+      // again through a render node, as the device would draw it.
+      pixelsBitmap.recycle();
+      pixelsBitmap = hardwarePixels(pixels, bounds, local);
+      if (pixelsBitmap == null) return;
     }
-    canvas.concat(getMatrix());
-    canvas.clipRect(local);
-    pixels.accept(canvas);
     rasters++;
     // Its pixels are an image, by their digest: an unchanged raster is sent once.
     int id = images.rasterId(pixelsBitmap);
@@ -1127,6 +1125,46 @@ public final class DisplayListCanvas extends Canvas {
       layerImages.putIfAbsent(String.valueOf(id), pixelsBitmap);
     } else {
       pixelsBitmap.recycle();
+    }
+  }
+
+  /** [canvas], a raster of [bounds] in device space, given this canvas's clip and matrix. */
+  private <C extends Canvas> C placed(C canvas, Rect bounds, Rect local) {
+    // Bitmaps drawn into it scale against the density this canvas has.
+    canvas.setDensity(getDensity());
+    canvas.translate(-bounds.left, -bounds.top);
+    for (UnwalkableClip clip : unwalkable) {
+      if (clip.out()) {
+        canvas.clipOutPath(clip.path());
+      } else {
+        canvas.clipPath(clip.path());
+      }
+    }
+    canvas.concat(getMatrix());
+    canvas.clipRect(local);
+    return canvas;
+  }
+
+  /** Whether [e] is a software canvas refusing what only a hardware canvas draws. */
+  private static boolean hardwareOnly(IllegalArgumentException e) {
+    String message = e.getMessage();
+    return message != null && message.startsWith("Software rendering doesn't support");
+  }
+
+  /** [pixels] drawn by the hardware renderer ({@link SoftwareRenderNodes#render}) over [bounds]. */
+  private Bitmap hardwarePixels(Consumer<Canvas> pixels, Rect bounds, Rect local) {
+    RenderNode node = new RenderNode("DisplayListCanvas.raster");
+    node.setPosition(0, 0, bounds.width(), bounds.height());
+    RecordingCanvas recording = node.beginRecording(bounds.width(), bounds.height());
+    try {
+      pixels.accept(placed(recording, bounds, local));
+    } finally {
+      node.endRecording();
+    }
+    try {
+      return SoftwareRenderNodes.render(node, new Matrix(), bounds.width(), bounds.height());
+    } finally {
+      node.discardDisplayList();
     }
   }
 
