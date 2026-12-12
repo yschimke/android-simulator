@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.robolectric.res.android.NativeObjRegistry;
 import org.robolectric.shadows.ShadowParcel;
@@ -103,32 +104,23 @@ final class BinderParcels {
   }
 
   /**
-   * Runs one call another app made into [binder], its parcels from and to [body]'s base64: the
-   * answer's {@code handled} and {@code reply}.
+   * Runs one call another node made into [binder], its parcel read from [body] ({@link #read}): the
+   * answer's {@code handled} and reply parcel ({@link #put}).
    */
   static JSONObject run(IBinder binder, String from, JSONObject body) throws Exception {
     Parcel data = Parcel.obtain();
     Parcel out = Parcel.obtain();
-    // The world sends a call's parcel as typed items (ParcelItems), and takes its answer so.
-    boolean items = body.has("items");
     try {
-      if (items) {
-        ParcelItems.decode(data, body.getJSONArray("items"));
-      } else {
-        unmarshall(data, Base64.getDecoder().decode(body.getString("data")));
-      }
+      read(data, body);
       int flags = body.optInt("flags");
       boolean handled =
           app == null
               ? binder.transact(body.getInt("code"), data, out, flags)
               : DevicePeers.asCaller(
                   app, from, () -> binder.transact(body.getInt("code"), data, out, flags));
-      return items
-          ? new Protocol.Json().put("handled", handled).put("items", ParcelItems.encode(out)).object()
-          : new Protocol.Json()
-              .put("handled", handled)
-              .put("reply", Base64.getEncoder().encodeToString(marshall(out)))
-              .object();
+      Protocol.Json answer = new Protocol.Json().put("handled", handled);
+      put(answer, out, from);
+      return answer.object();
     } finally {
       data.recycle();
       out.recycle();
@@ -137,6 +129,29 @@ final class BinderParcels {
 
   // -----------------------------------------------------------------------------------------------
   // Parcels
+
+  /**
+   * Puts [parcel] into [json], a call or its answer to [to]: as {@code binder-wire/1}'s typed items
+   * ({@code items}), which every node reads; or, holding a value items have no form for, as
+   * Robolectric's marshalled bytes ({@code jser}), when [to] said it speaks them.
+   */
+  static void put(Protocol.Json json, Parcel parcel, String to) {
+    try {
+      json.put("items", ParcelItems.encode(parcel));
+    } catch (IllegalArgumentException e) {
+      if (!DeviceBus.speaks(to, DeviceBus.PARCEL_JSER)) throw e;
+      json.put("jser", Base64.getEncoder().encodeToString(marshall(parcel)));
+    }
+  }
+
+  /** Reads into [parcel] the one [json] carries ({@link #put}), and rewinds it. */
+  static void read(Parcel parcel, JSONObject json) throws JSONException {
+    if (json.has("items")) {
+      ParcelItems.decode(parcel, json.getJSONArray("items"));
+    } else {
+      unmarshall(parcel, Base64.getDecoder().decode(json.getString("jser")));
+    }
+  }
 
   /**
    * [parcel]'s bytes, as {@link Parcel#marshall()} gives them, with each binder in it exported and
@@ -361,12 +376,7 @@ final class BinderParcels {
               .put("life", life)
               .put("code", code)
               .put("flags", flags);
-      // The world reads typed items; another app's simulator, Robolectric's own marshalled bytes.
-      if (ParcelItems.speaks(owner)) {
-        request.put("items", ParcelItems.encode(data));
-      } else {
-        request.put("data", Base64.getEncoder().encodeToString(marshall(data)));
-      }
+      put(request, data, owner);
       java.util.concurrent.CompletableFuture<JSONObject> answer =
           DeviceBus.request(owner, TRANSACT, request.object());
       if ((flags & IBinder.FLAG_ONEWAY) != 0) return true;
@@ -404,13 +414,10 @@ final class BinderParcels {
     } catch (TimeoutException e) {
       throw new DeadObjectException(owner + " did not answer: " + e);
     }
-    String bytes = Protocol.string(body, "reply");
-    if (reply != null && bytes != null) {
-      unmarshall(reply, Base64.getDecoder().decode(bytes));
-    } else if (reply != null && body.has("items")) {
+    if (reply != null && (body.has("items") || body.has("jser"))) {
       try {
-        ParcelItems.decode(reply, body.getJSONArray("items"));
-      } catch (org.json.JSONException e) {
+        read(reply, body);
+      } catch (JSONException e) {
         throw new DeadObjectException(owner + " answered with a bad parcel: " + e);
       }
     }

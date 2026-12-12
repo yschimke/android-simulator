@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-device-bus.schema.json",
   "title": "sim-device-bus/1",
-  "description": "The device bus between a device's app processes and its world (DeviceBus, World), over sim-transport/1: one node per process, addressed `<package>` (its default process), `<package>:<process>`, or `android` (the world). A request asks one node for an `op` and its reply answers it; a broadcast tells every other node of an `event`; the hub's `bye` says a node left. $defs/ops/<op> gives each op's direction (x-from → x-to), the thread it runs on (x-thread: main, or binder for one that may block on another call), its ordering (x-order), the caller's timeout (x-timeout-ms), its request body and its reply body (false: it never answers), with the errors it fails with (x-errors, by sim-transport/1 error code); $defs/events/<event> each broadcast's body. The world's own ops (notifications, PendingIntent records, device state, bridging) are sim-sysui/1's. Bodies are JSON; a value marked jser is base64 of Robolectric's Parcel.marshall, readable only by a Robolectric JVM, until android-values/1 replaces it. A request makes its sender visible to the receiver (PackageVisibility), as an interaction does on a device. Unknown keys in a frame are refused; a later minor version adds them here first.",
+  "description": "The device bus between a device's app processes and its world (DeviceBus, World), over sim-transport/1: one node per process, addressed `<package>` (its default process), `<package>:<process>`, or `android` (the world). A request asks one node for an `op` and its reply answers it; a broadcast tells every other node of an `event`; the hub's `bye` says a node left. $defs/ops/<op> gives each op's direction (x-from → x-to), the thread it runs on (x-thread: main, or binder for one that may block on another call), its ordering (x-order), the caller's timeout (x-timeout-ms), its request body and its reply body (false: it never answers), with the errors it fails with (x-errors, by sim-transport/1 error code); $defs/events/<event> each broadcast's body. The world's own ops (notifications, PendingIntent records, device state, bridging) are sim-sysui/1's. Bodies are JSON. Parcels cross as binder-wire/1 items between every pair of nodes; a parcel with an item that has none crosses as jser, base64 of Robolectric's Parcel.marshall, only to a node whose hello speaks parcel-jser. Other values marked jser (Intents, Bundles, ClipData) stay jser until android-values/1 replaces them. A request makes its sender visible to the receiver (PackageVisibility), as an interaction does on a device. Unknown keys in a frame are refused; a later minor version adds them here first.",
   "oneOf": [
     {
       "$ref": "#/$defs/frames/hello"
@@ -165,18 +165,22 @@
     "frames": {
       "hello": {
         "type": "object",
-        "description": "A node joins: its address, process and app. The hub names the app in the node's `bye`. A node that joined early (`early`) says hello again as it starts serving.",
+        "description": "A node joins: its address, process, app and the encodings it reads. Every node that runs answers a node's first hello (one with no `to`) with its own, `to` it, so a newcomer learns what the earlier nodes speak. The hub names the app in the node's `bye`. A node that joined early (`early`) says hello again as it starts serving.",
         "required": [
           "type",
           "from",
           "pid",
-          "package"
+          "package",
+          "speaks"
         ],
         "properties": {
           "type": {
             "const": "hello"
           },
           "from": {
+            "$ref": "#/$defs/address"
+          },
+          "to": {
             "$ref": "#/$defs/address"
           },
           "pid": {
@@ -188,6 +192,20 @@
           },
           "early": {
             "$ref": "#/$defs/early"
+          },
+          "speaks": {
+            "type": "array",
+            "uniqueItems": true,
+            "contains": {
+              "const": "binder-wire/1"
+            },
+            "items": {
+              "enum": [
+                "binder-wire/1",
+                "parcel-jser"
+              ]
+            },
+            "description": "The parcel encodings it reads: binder-wire/1 always; parcel-jser (Robolectric's Parcel.marshall) only from a Robolectric JVM. A sender uses jser to a node only when an item has no binder-wire form and the node speaks it."
           }
         },
         "additionalProperties": false
@@ -976,25 +994,25 @@
               "description": "IBinder flags; 1 is FLAG_ONEWAY.",
               "default": 0
             },
-            "data": {
-              "$ref": "#/$defs/jser",
-              "description": "The data parcel, between apps."
-            },
             "items": {
               "$ref": "#/$defs/parcelItems",
-              "description": "The data parcel as binder-wire/1, to or from `android`."
+              "description": "The data parcel as binder-wire/1: always, unless an item has no binder-wire form."
+            },
+            "jser": {
+              "$ref": "#/$defs/jser",
+              "description": "The data parcel, when an item has no binder-wire form and the receiver's hello speaks parcel-jser."
             }
           },
           "additionalProperties": false,
           "oneOf": [
             {
               "required": [
-                "data"
+                "items"
               ]
             },
             {
               "required": [
-                "items"
+                "jser"
               ]
             }
           ]
@@ -1006,20 +1024,20 @@
               "type": "boolean",
               "description": "What transact returned; true when absent."
             },
-            "reply": {
-              "$ref": "#/$defs/jser",
-              "description": "The reply parcel, to a `data` call."
-            },
             "items": {
               "$ref": "#/$defs/parcelItems",
-              "description": "The reply parcel, to an `items` call."
+              "description": "The reply parcel as binder-wire/1: always, unless an item has no binder-wire form."
+            },
+            "jser": {
+              "$ref": "#/$defs/jser",
+              "description": "The reply parcel, when an item has no binder-wire form and the receiver's hello speaks parcel-jser."
             }
           },
           "additionalProperties": false,
           "not": {
             "required": [
-              "reply",
-              "items"
+              "items",
+              "jser"
             ]
           }
         },
@@ -1247,8 +1265,7 @@
           "type": "object",
           "required": [
             "id",
-            "code",
-            "data"
+            "code"
           ],
           "properties": {
             "id": {
@@ -1263,25 +1280,52 @@
               "type": "integer",
               "default": 0
             },
-            "data": {
+            "items": {
+              "$ref": "#/$defs/parcelItems",
+              "description": "The data parcel as binder-wire/1: always, unless an item has no binder-wire form."
+            },
+            "jser": {
               "$ref": "#/$defs/jser",
-              "description": "The data parcel."
+              "description": "The data parcel, when an item has no binder-wire form and the receiver's hello speaks parcel-jser."
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "items"
+              ]
+            },
+            {
+              "required": [
+                "jser"
+              ]
+            }
+          ]
         },
         "reply": {
           "type": "object",
           "properties": {
             "handled": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "What transact returned; true when absent."
             },
-            "reply": {
+            "items": {
+              "$ref": "#/$defs/parcelItems",
+              "description": "The reply parcel as binder-wire/1: always, unless an item has no binder-wire form."
+            },
+            "jser": {
               "$ref": "#/$defs/jser",
-              "description": "The reply parcel."
+              "description": "The reply parcel, when an item has no binder-wire form and the receiver's hello speaks parcel-jser."
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "items",
+              "jser"
+            ]
+          }
         },
         "x-errors": {
           "-5": "the service is not bound"

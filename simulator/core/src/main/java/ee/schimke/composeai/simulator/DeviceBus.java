@@ -142,14 +142,51 @@ public final class DeviceBus {
     }
   }
 
-  /** This app's {@code hello}: its address, process id and package. */
+  /** This app's {@code hello}: its address, process id and package, and what it speaks. */
   private static JSONObject hello() {
     return new Protocol.Json()
         .put("type", "hello")
         .put("from", self)
         .put("pid", PID)
         .put("package", ownPackage)
+        .put("speaks", new org.json.JSONArray().put(BINDER_WIRE).put(PARCEL_JSER))
         .object();
+  }
+
+  /** A parcel as typed items ({@link ParcelItems}): every node on the bus speaks it. */
+  static final String BINDER_WIRE = "binder-wire/1";
+
+  /**
+   * A parcel as Robolectric's {@code Parcel.marshall()} gives it (Java serialization), which only
+   * another Robolectric JVM reads: for a parcel holding what has no {@link #BINDER_WIRE} form.
+   */
+  static final String PARCEL_JSER = "parcel-jser";
+
+  /** What each address heard from speaks, as its hello said. */
+  private static final Map<String, java.util.Set<String>> speaks = new ConcurrentHashMap<>();
+
+  /** Whether [address] said in its hello that it speaks [encoding]. */
+  static boolean speaks(String address, String encoding) {
+    java.util.Set<String> said = speaks.get(address);
+    return said != null && said.contains(encoding);
+  }
+
+  /**
+   * Hears a hello from another node: what it speaks, and, when it was to every node (one that just
+   * joined), this node's hello back to it, so each knows the other.
+   */
+  private static void heardHello(JSONObject frame, String from) {
+    org.json.JSONArray said = frame.optJSONArray("speaks");
+    java.util.Set<String> encodings = ConcurrentHashMap.newKeySet();
+    for (int i = 0; said != null && i < said.length(); i++) encodings.add(said.optString(i));
+    boolean first = speaks.put(from, encodings) == null;
+    if (first && !frame.has("to") && self != null) {
+      try {
+        send(hello().put("to", from));
+      } catch (JSONException e) {
+        throw new IllegalStateException(e);
+      }
+    }
   }
 
   /**
@@ -457,6 +494,7 @@ public final class DeviceBus {
     String type = frame.optString("type");
     if (type.equals("bye")) {
       String gone = frame.optString("from");
+      speaks.remove(gone);
       running.remove(gone);
       pids.remove(gone);
       AppProcesses.refresh();
@@ -484,6 +522,7 @@ public final class DeviceBus {
       if (pkg != null && !pkg.isEmpty()) packages.put(sender, pkg);
       // One that joined early, before it serves, is not running yet: a call into it pings first.
       if (!frame.optBoolean("early") && running.add(sender)) AppProcesses.refresh();
+      if (type.equals("hello") && !sender.equals(self)) heardHello(frame, sender);
     }
     if (type.equals("broadcast") || type.equals("request")) {
       synchronized (early) {

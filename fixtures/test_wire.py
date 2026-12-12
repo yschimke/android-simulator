@@ -417,7 +417,11 @@ class SimDeviceBusTest(unittest.TestCase):
             "a provider call of no method": changed(query, method=None),
             "a provider call of a method it has not": changed(query, method="truncate"),
             "a provider write of no bytes": changed(query, method="openFile", write=True, mode="w"),
-            "a binder call with a parcel twice": changed(transact, data="AAAA"),
+            "a binder call with a parcel twice": changed(transact, jser="AAAA"),
+            "a binder call in the retired data key": changed(transact, items=None, data="AAAA"),
+            "a hello that does not speak binder-wire/1": dict(hello, speaks=["parcel-jser"]),
+            "a hello of no encodings": {k: v for k, v in hello.items() if k != "speaks"},
+            "a hello speaking an encoding there is not": dict(hello, speaks=["binder-wire/1", "parcel-xml"]),
             "a binder call with no parcel": changed(transact, items=None),
             "a split with no partner": dict(split, body=dict(split["body"], split={
                 k: v for k, v in split["body"]["split"].items() if k != "partner"})),
@@ -433,7 +437,7 @@ class SimDeviceBusTest(unittest.TestCase):
         for op, why, body in [
             ("pendingSend", "a send that was not cancelled after all", {"canceled": False}),
             ("provider", "a provider answer of two results", {"count": 1, "uri": "content://a/1"}),
-            ("binderTransact", "a binder answer in both forms", {"reply": "AAAA", "items": []}),
+            ("binderTransact", "a binder answer in both forms", {"jser": "AAAA", "items": []}),
             ("orderedDeliver", "an ordered step that does not say whether it aborted",
              {"code": 0, "data": None, "extras": None}),
             ("processExit", "an answer to an exit", {}),
