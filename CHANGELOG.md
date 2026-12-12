@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.47.0](https://github.com/yschimke/android-simulator/compare/v0.46.0...v0.47.0) (2026-12-12)
+
+
+### Features
+
+* **service:** a Storage tab for the app's preferences, DataStore and databases ([#534](https://github.com/yschimke/android-simulator/issues/534)) ([b73aef5](https://github.com/yschimke/android-simulator/commit/b73aef50c000a85250881c361bcca0ad8ddc9c0e))
+* **simulator:** a React Native app's MMKV stores, offered only for React Native ([#536](https://github.com/yschimke/android-simulator/issues/536)) ([8a43cc3](https://github.com/yschimke/android-simulator/commit/8a43cc3ddbbc2ce63cb755a491be14b81e5f10d4))
+* **simulator:** branch builds, build variants, large phone by default ([#535](https://github.com/yschimke/android-simulator/issues/535)) ([99714fb](https://github.com/yschimke/android-simulator/commit/99714fb8311242a3cb0ff2d8948e15a3f7cec95e))
+* **simulator:** key converted APKs on an explicit converter version ([#531](https://github.com/yschimke/android-simulator/issues/531)) ([1d59ce3](https://github.com/yschimke/android-simulator/commit/1d59ce368abd25ed0ac8033b019fbb86c9b9ac4e))
+* the shade lists every app's notifications (sim-sysui/1 step 3) ([#533](https://github.com/yschimke/android-simulator/issues/533)) ([be794cc](https://github.com/yschimke/android-simulator/commit/be794cce0fd44562a25465b7cdbe129d7a538407))
+* world notifications service (sim-sysui/1 step 2) ([#530](https://github.com/yschimke/android-simulator/issues/530)) ([6d67156](https://github.com/yschimke/android-simulator/commit/6d671563658c10321a3ed2db52917f1adefbe463))
+
 ## [0.46.0](https://github.com/yschimke/android-simulator/compare/v0.45.0...v0.46.0) (2026-12-12)
 
 
