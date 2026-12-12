@@ -48,12 +48,6 @@ import ee.schimke.composeai.simulator.scenario.INPUT_MODE_SWITCH
 import ee.schimke.composeai.simulator.scenario.INPUT_MODE_TOUCH
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import ee.schimke.composeai.simulator.scenario.StoreLayout
-import ee.schimke.composeai.simulator.world.DeviceStateService
-import ee.schimke.composeai.simulator.world.NotificationBridge
-import ee.schimke.composeai.simulator.world.NotificationService
-import ee.schimke.composeai.simulator.world.PendingIntentService
-import ee.schimke.composeai.simulator.world.ThermalService
-import ee.schimke.composeai.simulator.world.World
 import java.awt.GraphicsEnvironment
 import java.io.Closeable
 import java.io.File
@@ -2254,8 +2248,7 @@ class AndroidSimulatorCommand(
     }
 
     // A lone --app still names its device, which a plain launch would call the phone.
-    // --world: each device's bus carries its world, so even a lone app launches as a device.
-    if (topology.size > 1 || appSpecs.isNotEmpty() || appDir != null || "--world" in args) {
+    if (topology.size > 1 || appSpecs.isNotEmpty() || appDir != null) {
       val exit =
         if (scenarioFile != null) {
           // The topology's aliases, so a step's `device: <package>` matches its app's events.
@@ -2312,6 +2305,21 @@ class AndroidSimulatorCommand(
       finish(exit)
     }
 
+    // A lone app's device has its world too (`--no-world` drops it), on a bus of its own: the app
+    // is
+    // its only node. An instrumented run keeps its device to itself.
+    val loneWorld =
+      if ("--no-world" in args || instrumentApk != null) null
+      else DeviceWorld.start(primaryDevice, DataLayerHub().start(), dataLayer = null)
+    val loneOptions =
+      loneWorld?.let {
+        options.copy(
+          properties =
+            options.properties +
+              LaunchManifest.Bus(it.bus.port.toString(), world = true).properties(),
+        )
+      } ?: options
+
     // --android-test: the app's classes compiled since the base ahead of its converted jar, and its
     // relinked resources when they changed, as a `reload` restarts with them.
     val instrumentLaunch =
@@ -2343,7 +2351,7 @@ class AndroidSimulatorCommand(
         commandFor(
           if (instrumentApk != null) instrumentLaunch
           else SimulatorSupervisor.Launch(effectiveHostApk, listOf(classes)),
-          options,
+          loneOptions,
         )
       if (verbose)
         System.err.println("compose-preview android-simulator: ${command.joinToString(" ")}")
@@ -2392,7 +2400,12 @@ class AndroidSimulatorCommand(
               )
           }
           val supervisor =
-            supervise(null, conversion, options, emit = BrowserLaunch.tap(output) { browserBroker })
+            supervise(
+              null,
+              conversion,
+              loneOptions,
+              emit = BrowserLaunch.tap(output) { browserBroker },
+            )
           scenarioSupervisor = supervisor
           PairedLaunch(
               listOf(primaryDevice to supervisor),
@@ -2593,7 +2606,7 @@ class AndroidSimulatorCommand(
         )
       }
       val supervisor =
-        supervise(null, conversion, options, emit = session::onLine, properties = restore)
+        supervise(null, conversion, loneOptions, emit = session::onLine, properties = restore)
       session.submit = supervisor::submit
       session.end = supervisor::close
       session.start()
@@ -2648,7 +2661,7 @@ class AndroidSimulatorCommand(
           baseEmit(line)
         }
       }
-    val supervisor = supervise(null, conversion, options, emit = emitWithRecorder)
+    val supervisor = supervise(null, conversion, loneOptions, emit = emitWithRecorder)
     browserSupervisor = supervisor
     if (live != null && liveWatch) watch(live, supervisor)
     val exit =
@@ -2741,8 +2754,9 @@ class AndroidSimulatorCommand(
     val packages = topology.map {
       it.process ?: ApkFormFactor.packageOf(it.apk) ?: it.apk.nameWithoutExtension
     }
-    // --world: every device has a bus, its world on it (`system_server`'s services).
-    val withWorld = "--world" in args
+    // Every device has a bus, its world on it (`system_server`'s services); `--no-world` keeps a
+    // bus only where a device has several apps, and no world on it.
+    val withWorld = "--no-world" !in args
     val buses =
       devices
         .filter { device -> withWorld || topology.count { it.device == device } > 1 }
@@ -2761,33 +2775,9 @@ class AndroidSimulatorCommand(
             .start()
         }
     // On the bus before any app joins: an app asks it for its services as it starts.
-    val bridges = ArrayList<NotificationBridge>()
-    val worlds = buses.map { (device, bus) ->
-      val log = { line: String ->
-        System.err.println("compose-preview android-simulator: [$device world] $line")
-      }
-      val pendingIntents = PendingIntentService()
-      val notifications = NotificationService(pendingIntents)
-      // A pair's worlds bridge the phone's notifications to the watch over its Data Layer hub.
-      val bridge = dataLayer?.let {
-        NotificationBridge(
-            notifications,
-            DataLayerNode(it.port, device).nodeId,
-            sends = !LaunchTopology.isWatch(device),
-            log,
-          )
-          .also(bridges::add)
-      }
-      val world =
-        World(
-            listOf(ThermalService()),
-            log = log,
-            parts = listOfNotNull(pendingIntents, notifications, DeviceStateService(), bridge),
-          )
-          .connect(bus.port.toString())
-      bridge?.connect(dataLayer!!.port)
-      world
-    }
+    val worlds =
+      if (!withWorld) emptyList()
+      else buses.map { (device, bus) -> DeviceWorld.start(device, bus, dataLayer) }
     // Each device of several apps has one /sdcard, which all of them see.
     val sdcards =
       buses.keys.associateWith {
@@ -2908,7 +2898,6 @@ class AndroidSimulatorCommand(
     session = paired
     val exit = paired.run()
     dataLayer?.close()
-    bridges.forEach { it.close() }
     worlds.forEach { it.close() }
     buses.values.forEach { it.close() }
     sdcards.values.forEach { it.deleteRecursively() }
@@ -4596,13 +4585,14 @@ class AndroidSimulatorCommand(
                               "datalayer" event of kind "send"; {"cmd":"dataLayer","action":...}
                               connects, disconnects, puts, deletes, messages and replies.
         --pair-qualifiers <q> The paired watch's display (default ${ApkFormFactor.WEAR.qualifiers}).
-        --world               Run each device's world beside its apps: a process on the
-                              device's bus serving system services (thermalservice) to
-                              every app over binder-wire/1, as system_server does. The
-                              apps' managers reach it through ServiceManager. It keeps
-                              the device's notifications too: each app posts its own
-                              to it (sim-sysui/1), and the shade of the app on screen
-                              lists every app's.
+        --no-world            Run no world beside the device's apps. By default each
+                              device has one: a process on the device's bus serving
+                              system services (thermalservice) to every app over
+                              binder-wire/1, as system_server does, that also keeps the
+                              device's notifications (the shade of the app on screen
+                              lists every app's), pending intents, battery, network and
+                              clock, and bridges a pair's notifications to the watch.
+                              Without it each app keeps its own, as it did alone.
         --one-process         Run all of an app's components in its one simulator, whatever
                               android:process they declare. By default each other process
                               (":remote") is a simulator of its own, started when something
