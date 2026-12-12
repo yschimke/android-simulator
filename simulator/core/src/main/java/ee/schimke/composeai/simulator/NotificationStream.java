@@ -689,6 +689,21 @@ final class NotificationStream {
 
   JSONObject dismiss(Item item, boolean fromClearAll) {
     boolean locked = isDeviceLocked();
+    if (item.foreign != null) {
+      // The owner decides against its own notification: the stand-in lacks flags that matter (a
+      // foreground service's). This shade keeps only what is its own to decide: a locked
+      // device, and Clear all leaving ongoing notifications.
+      boolean ongoing = item.foreign.post.optBoolean("ongoing");
+      if (locked || (fromClearAll && ongoing)) {
+        return new Protocol.Json()
+            .put("key", item.key)
+            .put("dismissed", false)
+            .put("reason", locked ? "locked" : "ongoing")
+            .object();
+      }
+      JSONObject extra = fromClearAll ? new Protocol.Json().put("clearAll", true).object() : null;
+      return act(item, "dismiss", extra);
+    }
     boolean allowed =
         canDismiss(
             item.notification.flags,
@@ -704,10 +719,6 @@ final class NotificationStream {
           .put("dismissed", false)
           .put("reason", reason)
           .object();
-    }
-    if (item.foreign != null) {
-      JSONObject extra = fromClearAll ? new Protocol.Json().put("clearAll", true).object() : null;
-      return act(item, "dismiss", extra);
     }
     JSONObject sent =
         item.notification.deleteIntent == null ? null : send(item.notification.deleteIntent, null);

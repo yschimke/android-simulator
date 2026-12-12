@@ -456,6 +456,21 @@ public class WorldServicesTest {
       remote.reply(asked, new org.json.JSONObject().put("started", "service"));
       await(() -> !answers.isEmpty());
       assertEquals("service", answers.get(0).getString("started"));
+      // An ongoing one (a foreground service's): Clear all leaves it, but a swipe asks its owner,
+      // which knows the flags the stand-in lacks.
+      post.put("key", "10").put("id", 10).put("ongoing", true);
+      assertEquals("{}", remote.request(World.SYSTEM, "notificationPost", post).toString());
+      String ongoing = app.getPackageName() + "/10";
+      await(() -> stream.active(ongoing));
+      NotificationStream.Item running =
+          stream.item(
+              new Protocol.Json().put("package", app.getPackageName()).put("key", "10").object());
+      assertEquals(
+          "ongoing", stream.dismiss(running, /* fromClearAll= */ true).getString("reason"));
+      assertEquals("dismiss", stream.dismiss(running, false).getString("act"));
+      org.json.JSONObject swiped = remote.nextRequest("notificationAct");
+      assertEquals("10", swiped.getJSONObject("body").getString("key"));
+      remote.reply(swiped, new org.json.JSONObject());
       // This process's own, by the same package, is still its own.
       assertNull(
           stream.item(
