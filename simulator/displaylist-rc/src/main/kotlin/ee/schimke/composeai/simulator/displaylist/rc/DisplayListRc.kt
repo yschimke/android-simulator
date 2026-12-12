@@ -401,7 +401,9 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
 
     /**
      * Letter-spaced text, which the player's text lacks: each cluster on its own, at the advances
-     * Android gave it, and set in by half the spacing, where Android draws a spaced glyph.
+     * Android gave it, and set in by half the spacing, where Android draws a spaced glyph. Advances
+     * are in device space, a text scale included; [text] has put that scale in the matrix, so they
+     * are drawn unscaled.
      */
     private fun spaced(
       string: String,
@@ -410,18 +412,15 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
       y: Float,
       paint: JsonObject,
     ) {
-      val total = advances.sum()
+      val scaleX = (paint.num("scaleX") ?: 1.0).toFloat()
+      val total = advances.sum() / scaleX
       var pen =
         when (paint["align"]?.jsonPrimitive?.content) {
           "center" -> x - total / 2
           "right" -> x - total
           else -> x
         }
-      val half =
-        ((paint.num("letterSpacing") ?: 0.0) *
-            (paint.num("size") ?: 12.0) *
-            (paint.num("scaleX") ?: 1.0) / 2)
-          .toFloat()
+      val half = ((paint.num("letterSpacing") ?: 0.0) * (paint.num("size") ?: 12.0) / 2).toFloat()
       var start = 0
       while (start < string.length) {
         // A cluster: a char with an advance and those after it without one.
@@ -431,7 +430,7 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
         if (cluster.isNotBlank()) {
           w.drawTextRun(cluster, 0, cluster.length, 0, cluster.length, pen + half, y, false)
         }
-        pen += advances.copyOfRange(start, end).sum()
+        pen += advances.copyOfRange(start, end).sum() / scaleX
         start = end
       }
     }

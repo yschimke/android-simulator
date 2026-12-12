@@ -116,6 +116,13 @@ class DisplayListRcTest {
     val centred = """["text","AB",30,20,{$paint,"align":"center","advances":[10,12]}]"""
     val centredPlaced = """["text","A",20,20,{$paint}],["text","B",30,20,{$paint}]"""
     assertTrue(document(centredPlaced).contentEquals(document(centred)))
+    // A text scale is in the matrix: the advances (in device space, scaled) and the spacing are
+    // drawn unscaled under it: "B" at 24 / 2 + 1, not 24 + 2.
+    val scaled = """["text","AB",5,20,{$paint,"scaleX":2,"advances":[24,28]}]"""
+    val scaledPlaced =
+      """["save"],["matrix",2,0,0,1,5,20],["text","A",1,0,{$paint}],""" +
+        """["text","B",13,0,{$paint}],["restore"]"""
+    assertTrue(document(scaledPlaced).contentEquals(document(scaled)))
   }
 
   @Test
