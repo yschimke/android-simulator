@@ -154,12 +154,18 @@ final class NotificationStream {
     // system UI redraws for that too, though no notification changed.
     String shown = visibility();
     if (!shown.equals(lastVisibility)) {
-      if (lastVisibility != null) {
-        changed = true;
-        // Each notification's `shown` may have changed: the world hears them all again.
-        if (world != null) for (Item item : active.values()) world.posted(item);
-      }
+      changed |= lastVisibility != null;
       lastVisibility = shown;
+    }
+    if (world != null) {
+      // Each notification's `shown` may have changed: the world hears them all again. The
+      // permission counts here too (whyHidden reads it), though the system UI does not redraw for
+      // it: a notification a grant reveals is not a new one to interrupt with.
+      String forWorld = shown + "|" + postNotificationsGranted();
+      if (lastWorldVisibility != null && !forWorld.equals(lastWorldVisibility)) {
+        for (Item item : active.values()) world.posted(item);
+      }
+      lastWorldVisibility = forWorld;
     }
     if (changed) for (Runnable listener : listeners) listener.run();
   }
@@ -171,22 +177,23 @@ final class NotificationStream {
     return WorldNotifications.CANCEL;
   }
 
+  /** As {@link #lastVisibility}, with the {@code POST_NOTIFICATIONS} grant: what the world heard. */
+  private String lastWorldVisibility;
+
+  /** Whether the app holds {@code POST_NOTIFICATIONS}, on an API level that has it. */
+  private boolean postNotificationsGranted() {
+    return Build.VERSION.SDK_INT < 33
+        || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            == PackageManager.PERMISSION_GRANTED;
+  }
+
   /** What decides which notifications are shown, as of the last cycle ({@link #visibility}). */
   private String lastVisibility;
 
-  /**
-   * Whether the app's notifications are on, whether it holds {@code POST_NOTIFICATIONS} where that
-   * decides ({@link #whyHidden}), and each channel's importance, as one string.
-   */
+  /** Whether the app's notifications are on, and each channel's importance, as one string. */
   private String visibility() {
     NotificationManager manager = manager();
     StringBuilder out = new StringBuilder().append(manager.areNotificationsEnabled());
-    if (Build.VERSION.SDK_INT >= 33) {
-      out.append('|')
-          .append(
-              app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                  == PackageManager.PERMISSION_GRANTED);
-    }
     if (Build.VERSION.SDK_INT >= 26) {
       for (NotificationChannel channel : manager.getNotificationChannels()) {
         out.append('|').append(channel.getId()).append('=').append(channel.getImportance());
