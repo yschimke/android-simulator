@@ -4,10 +4,8 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.Socket
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -26,7 +24,12 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
   val life = "app-life"
   private val socket = Socket(InetAddress.getLoopbackAddress(), port)
   private val out = DataOutputStream(socket.getOutputStream())
-  private val frames = LinkedBlockingQueue<JsonObject>()
+  /**
+   * Frames read and not yet taken, in order. A test can wait on two at once (a request on another
+   * thread while this one takes the call it makes), so each wait takes only its own frame.
+   */
+  private val frames = ArrayList<JsonObject>()
+  private val lock = Object()
   private var nextId = 1L
 
   init {
@@ -44,7 +47,11 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
             while (true) {
               val bytes = ByteArray(input.readInt())
               input.readFully(bytes)
-              frames.put(Json.parseToJsonElement(bytes.decodeToString()).jsonObject)
+              val frame = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
+              synchronized(lock) {
+                frames += frame
+                lock.notifyAll()
+              }
             }
           }
         },
@@ -150,20 +157,18 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
     it.type == "broadcast" && it["event"]?.jsonPrimitive?.content == event
   }
 
-  /** Frames read while waiting for another, in order: the next wait sees them first. */
-  private val unmatched = ArrayList<JsonObject>()
-
   private fun next(match: (JsonObject) -> Boolean): JsonObject {
-    unmatched.firstOrNull(match)?.let {
-      unmatched.remove(it)
-      return it
-    }
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-    while (true) {
-      val left = deadline - System.nanoTime()
-      val frame = assertNotNull(frames.poll(left.coerceAtLeast(0), TimeUnit.NANOSECONDS))
-      if (match(frame)) return frame
-      unmatched += frame
+    synchronized(lock) {
+      while (true) {
+        frames.firstOrNull(match)?.let {
+          frames.remove(it)
+          return it
+        }
+        val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        assertTrue(left > 0, "no frame matched in 5 s")
+        lock.wait(left)
+      }
     }
   }
 
