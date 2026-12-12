@@ -164,6 +164,15 @@ public class SoftwareRenderNodesTest {
 
   @Test
   public void aBackdropNodeIsDrawnOverWhatTheDisplayListDrewBehindIt() throws Exception {
+    assertBackdropPanel(false);
+  }
+
+  @Test
+  public void aPositionedBackdropNodeIsClippedToWhereItIsDrawn() throws Exception {
+    assertBackdropPanel(true);
+  }
+
+  private static void assertBackdropPanel(boolean positioned) throws Exception {
     DisplayLists.Images images = new DisplayLists.Images();
     DisplayListCanvas recorder = new DisplayListCanvas(100, 100, images);
     Paint red = new Paint();
@@ -176,14 +185,15 @@ public class SoftwareRenderNodesTest {
     // A frosted panel: a translucent white tint over what is behind it. Its blur (API 37) is not
     // on this SDK; the panel is still drawn over the frame so far, in its bounds alone.
     RenderNode panel = new RenderNode("panel");
-    panel.setPosition(0, 0, 60, 40);
+    if (positioned) panel.setPosition(20, 30, 80, 70);
+    else panel.setPosition(0, 0, 60, 40);
     SoftwareRenderNodes.setBackdropRenderEffect(
         panel, RenderEffect.createBlurEffect(12f, 12f, Shader.TileMode.CLAMP));
     RecordingCanvas tint = panel.beginRecording(60, 40);
     tint.drawColor(0x80FFFFFF);
     panel.endRecording();
     recorder.save();
-    recorder.translate(20, 30);
+    if (!positioned) recorder.translate(20, 30);
     SoftwareRenderNodes.draw(recorder, panel);
     recorder.restore();
 

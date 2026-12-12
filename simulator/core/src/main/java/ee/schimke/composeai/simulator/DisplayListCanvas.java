@@ -1180,8 +1180,15 @@ public final class DisplayListCanvas extends Canvas {
       drawn.recycle();
       return;
     }
+    // The node's bounds where drawRenderNode put them: its position, after its own transform.
+    android.graphics.RectF bounds =
+        new android.graphics.RectF(0f, 0f, (float) node.getWidth(), (float) node.getHeight());
+    Matrix own = new Matrix();
+    node.getMatrix(own);
+    own.mapRect(bounds);
+    bounds.offset(node.getLeft(), node.getTop());
     save();
-    clipRect(0f, 0f, (float) node.getWidth(), (float) node.getHeight());
+    clipRect(bounds);
     raster(
         c -> {
           // [c] draws in local space; [drawn] is in the device's.
