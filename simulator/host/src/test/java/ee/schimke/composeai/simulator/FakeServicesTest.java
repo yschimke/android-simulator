@@ -132,6 +132,26 @@ public class FakeServicesTest {
   }
 
   @Test
+  public void aForwardedPlainRequestClosesItsConnectionSoTheNextIsDispatchedAfresh()
+      throws Exception {
+    FakeServices.Head head =
+        FakeServices.Head.read(
+            new ByteArrayInputStream(
+                ("GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n"
+                        + "Proxy-Connection: keep-alive\r\nconnection: Keep-Alive\r\n\r\n")
+                    .getBytes(StandardCharsets.ISO_8859_1)));
+    assertEquals(
+        "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n",
+        new String(head.closing(head.originForm()), StandardCharsets.ISO_8859_1));
+    assertEquals(
+        "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n"
+            + "Proxy-Authorization: Basic abc=\r\nConnection: close\r\n\r\n",
+        new String(
+            head.closing(head.toProxy(new FakeServices.Upstream("proxy", 8080, "Basic abc="))),
+            StandardCharsets.ISO_8859_1));
+  }
+
+  @Test
   public void theUpstreamIsAnHttpProxyUrlOrHostAndPort() {
     assertEquals(
         new FakeServices.Upstream("127.0.0.1", 39115),
@@ -144,6 +164,10 @@ public class FakeServicesTest {
     assertEquals("proxy", authenticated.host());
     // Base64 of "us@er:p:ss", the user info decoded.
     assertEquals("Basic dXNAZXI6cDpzcw==", authenticated.authorization());
+    // A '+' in user info is a plus, as libcurl reads it, not a form-encoded space.
+    assertEquals(
+        "Basic " + java.util.Base64.getEncoder().encodeToString("user+tag:p+ass".getBytes()),
+        FakeServices.Upstream.parse("http://user+tag:p+ass@proxy:8080").authorization());
     assertNull(FakeServices.Upstream.parse("socks5://proxy:1080"));
     assertNull(FakeServices.Upstream.parse(""));
     assertNull(FakeServices.Upstream.parse(null));

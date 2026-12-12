@@ -253,15 +253,14 @@ final class FakeServices {
         if (!"http".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) return null;
         // An authenticated proxy's user and password: the client named this proxy, not that
         // one, so they are sent on its behalf (Basic, as libcurl sends a URL's credentials).
-        String user = uri.getRawUserInfo();
+        // URI's own percent-decoding: a user-info '+' is a plus, not a form-encoded space.
+        String user = uri.getUserInfo();
         String authorization =
             user == null || user.isEmpty()
                 ? null
                 : "Basic "
                     + java.util.Base64.getEncoder()
-                        .encodeToString(
-                            java.net.URLDecoder.decode(user, StandardCharsets.UTF_8)
-                                .getBytes(StandardCharsets.UTF_8));
+                        .encodeToString(user.getBytes(StandardCharsets.UTF_8));
         return new Upstream(uri.getHost(), uri.getPort() > 0 ? uri.getPort() : 80, authorization);
       } catch (Exception e) {
         return null;
@@ -432,13 +431,15 @@ final class FakeServices {
     if (upstream == null) {
       int port = uri.getPort() > 0 ? uri.getPort() : 80;
       far.connect(new InetSocketAddress(uri.getHost(), port), 30_000);
-      far.getOutputStream().write(head.originForm());
+      far.getOutputStream().write(head.closing(head.originForm()));
     } else {
       far.connect(new InetSocketAddress(upstream.host, upstream.port), 30_000);
-      far.getOutputStream().write(head.toProxy(upstream));
+      far.getOutputStream().write(head.closing(head.toProxy(upstream)));
     }
     far.getOutputStream().flush();
-    // Later requests on this connection go to the same place: a client keeps one per host.
+    // One request, its connection then closed: a client may send its next request on a proxy
+    // connection for another host, an answered one included, and this pipe would carry it on to
+    // the first's. Closed, the client opens another, and that request is dispatched afresh.
     pipe(client, in, far);
   }
 
@@ -584,6 +585,26 @@ final class FakeServices {
       String head = text.substring(0, text.length() - 2);
       return (head + "Proxy-Authorization: " + upstream.authorization() + "\r\n\r\n")
           .getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+    /**
+     * [head] (this head, rewritten) asking that the connection close after its answer: {@code
+     * Connection: close}, in place of any {@code Connection} or {@code Proxy-Connection}.
+     */
+    byte[] closing(byte[] head) {
+      String[] lines = new String(head, StandardCharsets.ISO_8859_1).split("\r\n");
+      StringBuilder out = new StringBuilder(lines[0]).append("\r\n");
+      for (int i = 1; i < lines.length; i++) {
+        String name = lines[i].contains(":") ? lines[i].substring(0, lines[i].indexOf(':')).trim() : "";
+        if (lines[i].isEmpty()
+            || name.equalsIgnoreCase("connection")
+            || name.equalsIgnoreCase("proxy-connection")) {
+          continue;
+        }
+        out.append(lines[i]).append("\r\n");
+      }
+      out.append("Connection: close\r\n\r\n");
+      return out.toString().getBytes(StandardCharsets.ISO_8859_1);
     }
 
     /** The head with its request line in origin form, for the host itself. */
