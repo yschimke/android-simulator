@@ -131,6 +131,8 @@ object ScenarioRunner {
     val error: String? = null,
     val snapshot: String? = null,
     val assertions: List<AssertionOutcome> = emptyList(),
+    /** The file, in the report's directory, of the simulator's threads as this step failed. */
+    val threads: String? = null,
   )
 
   data class ScenarioReport(
@@ -178,6 +180,7 @@ object ScenarioRunner {
                 put("durationMs", step.durationMs)
                 step.snapshot?.let { put("snapshot", it) }
                 step.error?.let { put("error", it) }
+                step.threads?.let { put("threads", it) }
                 if (step.assertions.isNotEmpty()) {
                   put(
                     "assertions",
@@ -269,6 +272,7 @@ object ScenarioRunner {
           storeCleanOverride = storeCleanOverride,
           updateGoldens = updateGoldens,
           goldenCell = goldenCell,
+          threadDump = { SimulatorThreads.dump(it) },
         )
       } finally {
         runCatching { transport.close() }
@@ -309,8 +313,26 @@ object ScenarioRunner {
     updateGoldens: Boolean = false,
     /** A matrix cell's name: its goldens are kept in a subdirectory of that name. */
     goldenCell: String? = null,
+    /**
+     * Writes the simulator's threads to the file it is given, returning whether it could: run once,
+     * at the run's first failed step, so a hang says where it is stuck ([SimulatorThreads]).
+     */
+    threadDump: ((File) -> Boolean)? = null,
   ): ScenarioReport {
     reportDir.mkdirs()
+    var dumped = false
+    /** The simulator's threads at the first failure, as `threads-<name>.txt`; null after it. */
+    fun threadsAt(name: String): String? {
+      if (dumped || threadDump == null) return null
+      dumped = true
+      val file = File(reportDir, "threads-$name.txt")
+      val written = runCatching { threadDump(file) }.getOrDefault(false)
+      if (!written) return null
+      System.err.println(
+        "scenario: the simulator's threads at the first failure ($name): ${file.path}",
+      )
+      return file.name
+    }
     val goldens =
       GoldenScreenshots.Context(
         dir = spec.goldenDir?.let { dir -> goldenCell?.let { File(dir, it) } ?: dir },
@@ -345,6 +367,7 @@ object ScenarioRunner {
           passed = false,
           durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs),
           error = e.message ?: "$e",
+          threads = threadsAt("boot"),
         )
       val reportFile = File(reportDir, "report.json")
       val failedReport =
@@ -657,6 +680,7 @@ object ScenarioRunner {
       }
 
       val passed = stepError == null && assertions.all { it.passed }
+      val threads = if (passed) null else threadsAt("step${idx + 1}")
       stepOutcomes +=
         StepOutcome(
           index = idx + 1,
@@ -669,6 +693,7 @@ object ScenarioRunner {
           error = stepError,
           snapshot = snapshotNameRecorded,
           assertions = assertions,
+          threads = threads,
         )
     }
 

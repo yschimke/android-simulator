@@ -3371,7 +3371,10 @@ channel:
 
 `--scenario <file>` runs steps over the control channel with no client, writes `report.json` (and
 any snapshots) to `--report-dir` (default `build/compose-previews/scenario/<name>`), and exits 2
-when a step fails. The watch face steps are [below](#wear-system-ui);
+when a step fails. At the first failed step it also writes the simulator's threads beside them,
+`threads-step<N>.txt` (`threads-boot.txt` when the app never says it is ready), and that step's
+`threads` names the file: each JVM's Java threads and their locks (`jcmd Thread.print`), and their
+native frames (`gdb`, where it is installed and may attach), so a hang says where it is stuck. The watch face steps are [below](#wear-system-ui);
 a phone app's flow reads like the Python client's, and a fixture's peer plays the device:
 
 ```yaml
