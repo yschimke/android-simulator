@@ -7,8 +7,11 @@ check ([`fixtures/test_wire.py`](../../fixtures/test_wire.py)) that the frame ty
 lists are exactly the ones `DataLayer`, `ChannelPipes`, `DataLayerAgent`, `NetworkBeacon` and the hub
 send and read. `sim-sysui/1`, the device's notifications between each app and the world, is drafted
 the same way ([`docs/schema/sim-sysui.schema.json`](../schema/sim-sysui.schema.json); design in
-[SIMULATOR_SYSUI_WORLD.md](SIMULATOR_SYSUI_WORLD.md)), ahead of any code that speaks it. The rest is
-still proposal. This doc inventories every way one
+[SIMULATOR_SYSUI_WORLD.md](SIMULATOR_SYSUI_WORLD.md)), and `sim-device-bus/1`, the device bus's
+envelope and every op and event apps send each other
+([`docs/schema/sim-device-bus.schema.json`](../schema/sim-device-bus.schema.json), transcript
+[`fixtures/wire/sim-device-bus.jsonl`](../../fixtures/wire/sim-device-bus.jsonl)), checked against
+the handlers in code. The rest is still proposal. This doc inventories every way one
 simulator JVM talks to another — apps on one device, and devices across the Wearable Data Layer —
 says which parts already work as language-neutral contracts and which only work because both ends
 are Robolectric on a JVM, and proposes how to make them stable, versioned and checked, so that a
@@ -71,40 +74,47 @@ against the schema's rules and `DataLayerHubTest` replays against the hub. What 
   dropped before its `bye` goes out, so no node hears from it after hearing it left.
 
 Since every node sees only what is for it, a device-bus app that joined early says `hello` again as
-it starts serving, so the others know it runs. Left: the hub's parsing still depends on L1 field
-names that the two L1 protocols spell differently (`hello.package` here, `pkg` on the device bus,
-below).
+it starts serving, so the others know it runs. Both L1 protocols name a node's app `package`, the
+field the hub reads, so its `bye` names the app on either bus.
 
 ## L1a: the device bus (apps on one device)
 
-**Envelope** (`DeviceBus.java`):
+Published as `sim-device-bus/1`
+([`sim-device-bus.schema.json`](../schema/sim-device-bus.schema.json)): every frame, and in
+`$defs/ops` and `$defs/events` each op and event an app handles, with its direction, its thread
+(`x-thread`), its ordering (`x-order`), the caller's timeout (`x-timeout-ms`), its request and reply
+bodies and the errors it fails with (`x-errors`). The world's own ops are `sim-sysui/1`'s, whose
+frames are these. `fixtures/test_wire.py` checks the catalogue against every `DeviceBus.on`,
+`onBinderThread` and `onBroadcast` in `simulator/*/src/main`, so an op added in code without its
+schema fails CI.
+
+**Envelope** (`DeviceBus.java`, `World.kt`):
 
 | `type` | Fields | Notes |
 |---|---|---|
-| `hello` | `from` (address), `pid`, `pkg`, `early`? | Address is `<package>` or `<package>:<process>`. |
-| `request` | `from`, `pid`, `pkg`, `to`, `id` (sender-scoped long), `op`, `body`, `early`? | Runs on the receiver's main looper, or a binder thread for ops registered with `onBinderThread`. |
+| `hello` | `from` (address), `pid`, `package`, `early`? | Address is `<package>`, `<package>:<process>`, or `android`. |
+| `request` | `from`, `pid`, `package`, `to`, `id` (sender-scoped long), `op`, `body`, `early`? | Runs on the receiver's main looper, or a binder thread for ops registered with `onBinderThread`. |
 | `reply` | `from`, `to`, `id`, `body` or `error` | `error` is sim-transport/1's `{"code", "message", "class"?}`: what the handler threw, `UNKNOWN_TRANSACTION` for no such op, `DEAD_OBJECT` when no one is left to answer. The requester's future fails with it (`BusError`). |
-| `broadcast` | `from`, `event`, `body` | To every node; receiver runs it on its main looper. |
-| `bye` | `from`, `package`? | Written by the hub. Fails every request waiting on `from`; `onGone` listeners (binder death). |
+| `broadcast` | `from`, `event`, `body`, `early`? | To every other node; receiver runs it on its main looper. |
+| `bye` | `from`, `package` | Written by the hub. Fails every request waiting on `from`; `onGone` listeners (binder death). |
 
 Built-in op: `ping` (answered as soon as a node serves; used to wait for on-demand starts).
 
-**Op catalogue** (every `DeviceBus.on`/`onBinderThread`/`onBroadcast` in `simulator/*/src/main`):
+**Op catalogue**, in brief (the schema has each body):
 
 | Area | Requests (`op`) | Broadcasts (`event`) | Body encoding |
 |---|---|---|---|
-| Binder | `binderTransact` (binder thread; oneway calls serialized per binder) | — | `data`/`reply`: base64 **jser** parcel, *or* `items`: `binder-wire/1` (only when `to == "android"`) |
+| Binder | `binderTransact` (binder thread; oneway calls serialized per binder) | — | `data`/`reply`: base64 **jser** parcel, *or* `items`: `binder-wire/1` (to and from `android`) |
 | Services | `serviceStart`, `serviceStop`, `serviceBind`, `serviceUnbind`, `serviceTransact` | — | `intent`: base64 **jser** `Intent`; bind answers a binder token |
-| Broadcasts | `orderedTargets`, `orderedDeliver` | `intent` | `intent`, `extras`: **jser** |
-| Providers | `provider` (query/insert/update/delete/call/openFile…), `grantClaim` | `notifyChange` | `values`/`extras`: **jser**; cursor: typed rows `["i"|"f"|"s"|"b"|"n", v]` (portable) |
+| Broadcasts | `orderedTargets`, `orderedDeliver`, `grantClaim` | `intent` | `intent`, `extras`: **jser** |
+| Providers | `provider` (query/insert/update/delete/getType/call/openFile) | `notifyChange` | `values`/`extras`: **jser**; cursor: typed rows `["i"|"f"|"s"|"b"|"n", v]` (portable) |
 | PendingIntents | `pendingSend`, `pendingCancel` (binder thread) | — | `fillIn`: **jser**; token `{id, life}` |
-| Processes | `processExit` | `processPermissions`, `processAppSettings` | JSON |
-| Settings / clipboard | — | `setting`, `settingsSync`, `clipboard`, `clipboardSync` | JSON |
+| Processes | `processExit` (never answered) | `processPermissions`, `processAppSettings` | JSON |
+| Settings / clipboard | — | `setting`, `settingsSync`, `clipboard`, `clipboardSync` | JSON; clip **jser** |
 | App Functions | `appFunction.execute` | — | JSON |
-| Launcher / screens | `activityResult`, `screenshot` | `foreground`, `label` | JSON |
-| Fonts | — | `font` | JSON |
+| Launcher / screens | `activityResult`, `screenshot` | `foreground`, `label` | JSON; intents **jser** |
 | Wear complications | `complicationActivate`, `…Update`, `…Reevaluate`, `…Deactivate`, `…Data`, `…Tap` | `complicationRequestUpdate`, `watchfacePalette`, `watchfacePaletteSync` | `data`: **jser** `ComplicationData` parcelable, plus a JSON summary |
-| World | `worldServices` (to `android`) | — | JSON + `binder-wire/1` |
+| World | `worldServices`, `binderTransact` (to `android`) | — | JSON + `binder-wire/1` |
 
 **Semantics a second implementation must match**, today found only in code:
 
@@ -165,9 +175,9 @@ Ordered by how much they block another implementation.
 4. **No version or capability negotiation.** Neither `hello` says which protocol revision or payload
    encodings it speaks, so adding `binder-wire/1` for app-to-app calls, or changing a frame, is a
    flag day.
-5. **The two `hello`s disagree with each other and with the hub.** The device bus says `pkg`, the
-   Data Layer and hub say `package`; `from` is an app address on one bus and a node id on the other;
-   the hub reads only `package`, so its `bye` on the device bus never carries one. Ids are a
+5. **The two `hello`s disagree with each other.** `from` is an app address on one bus and a node id
+   on the other. (The device bus said `pkg` where the Data Layer and hub say `package`, so the hub's
+   `bye` on the device bus never named the app; both now say `package`.) Ids are a
    sender-scoped `long` on one and an `int requestId` on the other. (Errors were a `busError` body
    on one bus and an `error` string on the other; both now carry sim-transport/1's `error`.)
 6. **Out-of-band shared filesystem.** `/sdcard` is a host directory every app's JVM mounts
@@ -199,7 +209,7 @@ independently:
 | Contract | Covers | First version from |
 |---|---|---|
 | `sim-transport/1` | L0: framing, limits, hello deadline, hub routing, `bye`, held requests | **Published**: `DataLayerHub`, routing by `to` |
-| `sim-device-bus/1` | L1a envelope and each op's request/reply body | `DeviceBus` + the op catalogue above |
+| `sim-device-bus/1` | L1a envelope and each op's request/reply body | **Published**: `DeviceBus`'s frames and the op catalogue above; jser bodies until `android-values/1` |
 | `wear-datalayer/1` | L1b frames | **Published**: `DataLayer`'s frames as they are, gaps (string extras, no channel flow control) noted in the schema |
 | `android-values/1` | L2: how `Intent`, `Bundle`, `ContentValues`, `Cursor`, binder refs, file descriptors cross | `binder-wire/1` + `DataMapJson`'s typed values + `DeviceProviders.rows` |
 
@@ -211,7 +221,7 @@ Concretely:
    client from them with `scripts/control_protocol.py`'s machinery.
 2. **One `hello`.** Both buses send
    `{"type":"hello","proto":"sim-device-bus/1"|"wear-datalayer/1","from","package","process"?,"pid"?,"speaks":["binder-wire/1","android-values/1","parcel-jser/robolectric-4.x"]}`.
-   Keep reading `pkg` for one release. A sender picks the best encoding both sides list; the jser form
+   (`package` is done; there is no `pkg` to keep reading.) A sender picks the best encoding both sides list; the jser form
    becomes a named, optional, deprecated encoding instead of the default.
 3. **`android-values/1`.** A typed JSON value per Android type, reusing what exists. Intents and
    bundles are published ([`android-values.schema.json`](../schema/android-values.schema.json),
@@ -235,7 +245,9 @@ Concretely:
      a Data Layer `response` and a bridged `notificationActResult` carry it.
 4. **Write down the semantics** next to each op in the schema (`x-thread: main|binder`,
    `x-order: per-binder-oneway`, `x-timeout-ms`, `x-on-gone`) so a port knows what it must
-   reproduce, not just what to parse.
+   reproduce, not just what to parse. **Done** in `sim-device-bus/1` as `x-thread`, `x-order`,
+   `x-timeout-ms` and `x-errors`; what a node's `bye` does is the `bye` frame's, the same for every
+   op.
 5. **Launch manifest.** One JSON document per node (`--manifest <file>` or an env var holding it):
    node id, device, bus address, process, peers, world, sdcard, timeouts. The JVM launcher keeps
    writing `-D` properties from it; other hosts read the document.
@@ -306,11 +318,11 @@ simulator. The contracts let their *callers* be anything; they do not make the p
 
 | Step | Size |
 |---|---|
-| Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode. `sim-transport/1` and `wear-datalayer/1` **done**; the device bus envelope and the debug mode are left | 1–2 days |
+| Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode. `sim-transport/1`, `wear-datalayer/1` and `sim-device-bus/1` **done**; the debug mode is left | 1–2 days |
 | `hello.speaks` negotiation; app-to-app `binderTransact` over `binder-wire/1` when both speak it (World path generalised); jser kept as fallback | 2–3 days |
 | `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras). Intents and bundles **done**, for `PendingIntent` records (`SIMULATOR_SYSUI_WORLD.md`) | 3–4 days |
 | Unified error envelope; hub routes by `to`. Both **done** (`sim-transport/1`, above) | 1 day |
-| Per-op body schemas with semantic annotations | 2–3 days |
+| Per-op body schemas with semantic annotations. **Done** for `sim-device-bus/1` and `sim-sysui/1` (`x-thread`, `x-order`, `x-timeout-ms`, `x-errors`) | 2–3 days |
 | Python conformance peer + recorded fixtures in CI | 2–3 days |
 | Launch manifest; stream fallback for file descriptors | 2–4 days |
 

@@ -43,7 +43,8 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
       buildJsonObject {
         put("type", "hello")
         put("from", address)
-        put("pkg", address)
+        put("pid", ProcessHandle.current().pid())
+        put("package", address)
       },
     )
     Thread(
@@ -75,7 +76,8 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
       buildJsonObject {
         put("type", "request")
         put("from", address)
-        put("pkg", address)
+        put("pid", ProcessHandle.current().pid())
+        put("package", address)
         put("to", World.SYSTEM)
         put("id", nextId.getAndIncrement())
         put("op", op)
@@ -90,7 +92,8 @@ internal class Node(port: Int, val address: String) : AutoCloseable {
       buildJsonObject {
         put("type", "request")
         put("from", address)
-        put("pkg", address)
+        put("pid", ProcessHandle.current().pid())
+        put("package", address)
         put("to", to)
         put("id", id)
         put("op", op)

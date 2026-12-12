@@ -129,7 +129,7 @@ public final class DeviceBus {
       for (JSONObject frame : held) {
         try {
           // One made before this app knew its address (from its Application.onCreate).
-          if (frame.isNull("from")) frame.put("from", packageName).put("pkg", ownPackage);
+          if (frame.isNull("from")) frame.put("from", packageName).put("package", ownPackage);
           markEarly(frame);
         } catch (JSONException e) {
           throw new IllegalStateException(e);
@@ -148,7 +148,7 @@ public final class DeviceBus {
         .put("type", "hello")
         .put("from", self)
         .put("pid", PID)
-        .put("pkg", ownPackage)
+        .put("package", ownPackage)
         .object();
   }
 
@@ -399,7 +399,7 @@ public final class DeviceBus {
             .put("type", "request")
             .put("from", self)
             .put("pid", PID)
-            .put("pkg", ownPackage)
+            .put("package", ownPackage)
             .put("to", to)
             .put("id", id)
             .put("op", op)
@@ -480,7 +480,7 @@ public final class DeviceBus {
     String sender = frame.optString("from", null);
     if (sender != null && !sender.isEmpty()) {
       if (frame.has("pid")) pids.put(sender, frame.optInt("pid"));
-      String pkg = frame.optString("pkg", null);
+      String pkg = frame.optString("package", null);
       if (pkg != null && !pkg.isEmpty()) packages.put(sender, pkg);
       // One that joined early, before it serves, is not running yet: a call into it pings first.
       if (!frame.optBoolean("early") && running.add(sender)) AppProcesses.refresh();
