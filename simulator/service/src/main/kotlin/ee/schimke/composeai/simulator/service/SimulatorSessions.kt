@@ -1911,6 +1911,7 @@ class SimulatorSessions(
           display = side,
         )
         .let(::store)
+        .also { if (key == null) session.remoteDisplays[device]?.changed() }
     }
   }
 

@@ -6,6 +6,7 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamSource
 import ee.schimke.composeai.rcplayer.editstream.RcWireIndex
 import ee.schimke.composeai.simulator.displaylist.rc.DisplayListImages
 import ee.schimke.composeai.simulator.displaylist.rc.DisplayListRc
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -45,6 +46,24 @@ internal class SimulatorRemoteDisplay(private val prefix: String) {
   private val source = RcStreamSource()
   /** Whether [source] has a version yet, which a new viewer's sender starts with. */
   private var published = false
+
+  /** What each open stream of this display runs when the device's screen has changed. */
+  private val watchers = CopyOnWriteArraySet<() -> Unit>()
+
+  /**
+   * Runs [onChange] each time the session caches a new frame of this display's device, until the
+   * returned handle is closed: a stream publishes on the frame the session already took, rather
+   * than waiting for its own poll to find it.
+   */
+  fun watch(onChange: () -> Unit): AutoCloseable {
+    watchers += onChange
+    return AutoCloseable { watchers -= onChange }
+  }
+
+  /** The device's screen has changed: wakes every stream watching it. */
+  fun changed() {
+    for (watcher in watchers) watcher()
+  }
 
   /** [block] with this display's stream, which no other thread uses meanwhile. */
   fun <T> locked(block: (RcStreamSource) -> T): T = synchronized(this) { block(source) }

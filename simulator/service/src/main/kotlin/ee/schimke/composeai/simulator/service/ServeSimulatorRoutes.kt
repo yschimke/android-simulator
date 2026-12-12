@@ -1700,6 +1700,9 @@ internal fun Route.installSimulatorRoutes(
     }
     val frames = Channel<Unit>(Channel.CONFLATED)
     val greeted = CompletableDeferred<Unit>()
+    // Each frame the session takes of the device wakes the stream at once: a player in its own
+    // frame (the CMP player) cannot nudge it as the viewer page's TypeScript player does.
+    val watch = display.watch { frames.trySend(Unit) }
     try {
       send(display.locked { sender.start() })
       frames.trySend(Unit)
@@ -1761,6 +1764,7 @@ internal fun Route.installSimulatorRoutes(
       watcher.cancel()
       renderer.cancel()
     } finally {
+      watch.close()
       frames.close()
       display.locked { sender.close() }
       if (standalone) sessions.detach(session, wasVisible = true)
