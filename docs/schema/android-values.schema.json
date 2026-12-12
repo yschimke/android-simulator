@@ -187,7 +187,7 @@
             "prefixItems": [
               true,
               {
-                "type": "number"
+                "$ref": "#/$defs/real"
               }
             ]
           }
@@ -279,7 +279,7 @@
               {
                 "type": "array",
                 "items": {
-                  "type": "number"
+                  "$ref": "#/$defs/real"
                 }
               }
             ]
@@ -467,7 +467,7 @@
       }
     },
     "clip": {
-      "description": "A ClipData: its description's label and MIME types, and each item's text, HTML text, URI and intent, each only when set.",
+      "description": "A ClipData: its description's label, MIME types and extras, and each item's text, HTML text, URI and intent, each only when set.",
       "type": "object",
       "required": [
         "mimeTypes",
@@ -504,9 +504,28 @@
             },
             "additionalProperties": false
           }
+        },
+        "extras": {
+          "$ref": "#/$defs/bundle",
+          "description": "The description's PersistableBundle extras (ClipDescription.getExtras): its types only, nested bundles as bundles."
         }
       },
       "additionalProperties": false
+    },
+    "real": {
+      "description": "A float or double: JSON has no NaN or infinities, so those are their Double.toString.",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "enum": [
+            "NaN",
+            "Infinity",
+            "-Infinity"
+          ]
+        }
+      ]
     }
   }
 }

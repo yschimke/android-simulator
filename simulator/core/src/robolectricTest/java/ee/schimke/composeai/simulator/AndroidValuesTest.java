@@ -157,6 +157,44 @@ public class AndroidValuesTest {
   }
 
   @Test
+  public void nonFiniteNumbersCross() throws Exception {
+    Intent intent =
+        new Intent("go")
+            .putExtra("nan", Float.NaN)
+            .putExtra("inf", Double.POSITIVE_INFINITY)
+            .putExtra("floats", new float[] {Float.NEGATIVE_INFINITY, 1f})
+            .putExtra("doubles", new double[] {Double.NaN});
+    JSONObject json = new JSONObject(AndroidValues.intent(intent).toString());
+    assertEquals("[\"f\",\"NaN\"]", json.getJSONObject("extras").getJSONArray("nan").toString());
+    Bundle back = AndroidValues.intent(json).getExtras();
+    assertTrue(Float.isNaN(back.getFloat("nan")));
+    assertEquals(Double.POSITIVE_INFINITY, back.getDouble("inf"), 0);
+    assertArrayEquals(
+        new float[] {Float.NEGATIVE_INFINITY, 1f}, back.getFloatArray("floats"), 0f);
+    assertTrue(Double.isNaN(back.getDoubleArray("doubles")[0]));
+    ContentValues values = new ContentValues();
+    values.put("score", Double.NaN);
+    JSONObject body =
+        new JSONObject(new JSONObject().put("v", AndroidValues.contentValues(values)).toString());
+    assertTrue(Double.isNaN(AndroidValues.contentValues(body, "v").getAsDouble("score")));
+  }
+
+  @Test
+  public void aClipKeepsItsDescriptionsExtras() throws Exception {
+    ClipData clip = ClipData.newPlainText("otp", "123456");
+    android.os.PersistableBundle nested = new android.os.PersistableBundle();
+    nested.putLong("at", 7L);
+    android.os.PersistableBundle extras = new android.os.PersistableBundle();
+    extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+    extras.putPersistableBundle("meta", nested);
+    clip.getDescription().setExtras(extras);
+    JSONObject json = new JSONObject(AndroidValues.clip(clip).toString());
+    android.os.PersistableBundle back = AndroidValues.clip(json).getDescription().getExtras();
+    assertTrue(back.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE));
+    assertEquals(7L, back.getPersistableBundle("meta").getLong("at"));
+  }
+
+  @Test
   public void contentValuesKeepTheirTypes() throws Exception {
     ContentValues values = new ContentValues();
     values.put("title", "Inbox");
