@@ -498,8 +498,10 @@ final class ChromiumTab implements AutoCloseable {
           + "    if (inputType === 'hidden') return;\n"
           + "    const isField = (tag === 'input' && !pressed) || tag === 'textarea' || tag ==="
           + " 'select' || el.isContentEditable || el.getAttribute('role') === 'textbox';\n"
-          + "    const clickable = !isField && el.matches(interactive) &&"
-          + " el.getAttribute('tabindex') !== '-1';\n"
+          // A pressed input is clickable whatever its tab order: tabindex=-1 only keeps the
+          // keyboard from tabbing to it, and it has no text of its own to be added for.
+          + "    const clickable = !isField && (pressed || (el.matches(interactive) &&"
+          + " el.getAttribute('tabindex') !== '-1'));\n"
           + "    const own = textOf(el);\n"
           + "    let added = false;\n"
           + "    if (visible(r, el) && (isField || (clickable && !inClickable) || own)) {\n"
