@@ -42,7 +42,7 @@ class DeviceStateServiceTest {
 
   @Test
   fun aPartOneAppSetsIsTheDevicesAndEveryAppHearsIt() {
-    assertEquals(JsonObject(emptyMap()), chat.request(World.SYSTEM, DeviceStateService.GET, EMPTY))
+    assertEquals(version(0), chat.request(World.SYSTEM, DeviceStateService.GET, EMPTY))
 
     val battery = buildJsonObject {
       put("level", 15)
@@ -64,6 +64,7 @@ class DeviceStateServiceTest {
       val changed = app.nextBroadcast(DeviceStateService.CHANGED).getValue("body").jsonObject
       assertEquals(battery, changed[DeviceStateService.BATTERY])
       assertEquals(JsonPrimitive("com.example.chat"), changed["by"])
+      assertEquals(JsonPrimitive(1), changed[DeviceStateService.VERSION])
     }
 
     // A later part replaces it whole; the others stay.
@@ -77,6 +78,7 @@ class DeviceStateServiceTest {
       buildJsonObject {
         put(DeviceStateService.BATTERY, battery)
         put(DeviceStateService.NETWORK, network)
+        put(DeviceStateService.VERSION, 2)
       },
       player.request(World.SYSTEM, DeviceStateService.GET, EMPTY),
     )
@@ -109,7 +111,7 @@ class DeviceStateServiceTest {
         .error(),
     )
     // Nothing of a refused set is kept.
-    assertEquals(EMPTY, chat.request(World.SYSTEM, DeviceStateService.GET, EMPTY))
+    assertEquals(version(0), chat.request(World.SYSTEM, DeviceStateService.GET, EMPTY))
   }
 
   private fun awaitConnected(count: Int) {
@@ -120,6 +122,8 @@ class DeviceStateServiceTest {
 
   private companion object {
     val EMPTY = JsonObject(emptyMap())
+
+    fun version(n: Int): JsonObject = buildJsonObject { put(DeviceStateService.VERSION, n) }
 
     fun JsonObject.error(): String? = (this["busError"] as? JsonPrimitive)?.content
   }

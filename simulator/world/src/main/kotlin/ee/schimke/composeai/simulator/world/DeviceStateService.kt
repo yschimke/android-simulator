@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.world
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -16,6 +17,10 @@ import kotlinx.serialization.json.put
  * `CONNECTIVITY_ACTION`, `ACTION_TIME_CHANGED`, …). Each app then sends `TIME_TICK` as its clock
  * enters a new minute, which is now the device's minute.
  *
+ * Each set is the state's next [VERSION], which [GET] and [CHANGED] carry: a reply and a broadcast
+ * travel separately, so an app joining the device may hear a later change before the state it asked
+ * for, and keeps the later one.
+ *
  * The world does not interpret a part: the app's simulator owns what a field means, and the schema
  * names the fields. A part is replaced whole.
  */
@@ -25,6 +30,7 @@ public class DeviceStateService : WorldOps {
 
   private val lock = Any()
   private val parts = LinkedHashMap<String, JsonObject>()
+  private var version = 0L
   @Volatile private var world: World? = null
 
   override fun onAttach(world: World) {
@@ -36,7 +42,10 @@ public class DeviceStateService : WorldOps {
 
   override fun onRequest(op: String, body: JsonObject, call: WorldCall): JsonObject =
     when (op) {
-      GET -> synchronized(lock) { JsonObject(LinkedHashMap(parts)) }
+      GET ->
+        synchronized(lock) {
+          JsonObject(LinkedHashMap(parts) + (VERSION to JsonPrimitive(version)))
+        }
       SET -> set(body, call)
       else -> World.busError("no op $op")
     }
@@ -50,11 +59,13 @@ public class DeviceStateService : WorldOps {
     // Under the lock, so the broadcasts go out in the order the parts were taken.
     synchronized(lock) {
       for ((name, value) in body) parts[name] = value as JsonObject
+      version++
       world?.broadcast(
         CHANGED,
         buildJsonObject {
           for ((name, value) in body) put(name, value)
           put("by", call.from)
+          put(VERSION, version)
         },
       )
     }
@@ -69,6 +80,7 @@ public class DeviceStateService : WorldOps {
     public const val BATTERY: String = "battery"
     public const val NETWORK: String = "network"
     public const val CLOCK: String = "clock"
+    public const val VERSION: String = "version"
     public val PARTS: Set<String> = setOf(BATTERY, NETWORK, CLOCK)
 
     private val EMPTY = JsonObject(emptyMap())

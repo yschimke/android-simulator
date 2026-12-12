@@ -32,7 +32,7 @@ final class WorldDeviceState {
   /** App → world: parts this app changed. */
   static final String SET = "deviceStateSet";
 
-  /** World → every app: the parts set, and {@code by} whom. */
+  /** World → every app: the parts set, {@code by} whom, and the state's {@code version}. */
   static final String CHANGED = "deviceStateChanged";
 
   static final String BATTERY = "battery";
@@ -44,6 +44,12 @@ final class WorldDeviceState {
 
   /** Each part as last sent or followed: its JSON, or the clock's definition. */
   private final Map<String, String> known = new HashMap<>();
+
+  /**
+   * The world's version of each part this app last followed: a reply and a broadcast travel
+   * separately, so the state asked for while joining may come after a later change, and is older.
+   */
+  private final Map<String, Long> versions = new HashMap<>();
 
   /** Set once the world's state is followed: until then, nothing is sent. */
   private boolean joined;
@@ -120,11 +126,16 @@ final class WorldDeviceState {
    * Makes this app's state the device's [parts] (each of {@link #BATTERY}, {@link #NETWORK} and
    * {@link #CLOCK} it has), unless it already is.
    */
-  private void follow(JSONObject parts) {
+  void follow(JSONObject parts) {
+    long version = parts.optLong("version");
     for (Iterator<String> names = parts.keys(); names.hasNext(); ) {
       String name = names.next();
       JSONObject part = parts.optJSONObject(name);
       if (part == null) continue;
+      Long followed = versions.get(name);
+      // Older than what this app already follows: the state it asked for, overtaken.
+      if (followed != null && followed >= version) continue;
+      versions.put(name, version);
       try {
         switch (name) {
           case BATTERY:
@@ -163,9 +174,10 @@ final class WorldDeviceState {
         return part.isNull("wallMillis") && mine.isNull("wallMillis");
       }
       long theirs = part.getLong("wallMillis");
-      if (!part.getBoolean("frozen")) {
-        theirs += Math.round((mine.getLong("at") - part.getLong("at")) * part.getDouble("rate"));
-      }
+      // A frozen clock is where it was set, to the millisecond; it never catches up.
+      if (part.getBoolean("frozen")) return theirs == mine.getLong("wallMillis");
+      // A running one crossed JVMs, read at two host times: equal within a second.
+      theirs += Math.round((mine.getLong("at") - part.getLong("at")) * part.getDouble("rate"));
       return Math.abs(theirs - mine.getLong("wallMillis")) <= 1_000L;
     } catch (JSONException e) {
       return false;

@@ -280,6 +280,21 @@ public class WorldServicesTest {
         assertTrue(heard.contains(android.content.Intent.ACTION_POWER_CONNECTED));
         assertTrue(heard.contains(android.net.ConnectivityManager.CONNECTIVITY_ACTION));
 
+        // A frozen clock moved by half a second is moved here too: it never catches up.
+        org.json.JSONObject later =
+            new org.json.JSONObject(set.toString()).put("wallMillis", noon + 500);
+        peer.request(
+            WorldServices.SYSTEM,
+            WorldDeviceState.SET,
+            new org.json.JSONObject().put("clock", later));
+        await(() -> clock.nowMillis() == noon + 500);
+
+        // The state asked for while joining, overtaken by a later change, is not followed.
+        org.json.JSONObject stale =
+            new org.json.JSONObject(battery.batteryPart().toString()).put("level", 7);
+        state.follow(new org.json.JSONObject().put("battery", stale).put("version", 1));
+        assertEquals(42, battery.batteryPart().getInt("level"));
+
         // What this app followed, it does not send back as its own change.
         String before = String.valueOf(deviceState.part("clock"));
         state.cycle();

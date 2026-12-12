@@ -422,11 +422,21 @@
         }
       },
       "deviceState": {
-        "description": "The device's battery, networks and clock: each part an app has set. An app joining the device makes its own state the parts there are, and sets the others from its own.",
+        "description": "The device's battery, networks and clock: each part an app has set, and the state's `version`. An app joining the device makes its own state the parts there are, but one it has already followed from a `deviceStateChanged` of a later version (the reply and the broadcast travel separately), and sets the others from its own.",
         "x-from": "app",
         "x-to": "world",
         "request": { "type": "object", "maxProperties": 0 },
-        "reply": { "$ref": "#/$defs/deviceState" }
+        "reply": {
+          "type": "object",
+          "required": ["version"],
+          "properties": {
+            "battery": { "$ref": "#/$defs/battery" },
+            "network": { "$ref": "#/$defs/network" },
+            "clock": { "$ref": "#/$defs/clock" },
+            "version": { "$ref": "#/$defs/stateVersion" }
+          },
+          "additionalProperties": false
+        }
       },
       "deviceStateSet": {
         "description": "Parts of the device's state an app changed (a `battery`, `network` or `clock` command to it, its quick settings, a setting it wrote), each whole. The world keeps each, replacing what it had, and broadcasts them (`deviceStateChanged`). Any app may set the device's state, as a device's Settings app does.",
@@ -491,6 +501,11 @@
       "if": { "properties": { "wallMillis": { "type": "integer" } } },
       "then": { "required": ["at"] }
     },
+    "stateVersion": {
+      "description": "How many sets the world has taken: 0 before the first. Each set is the next; a part is as new as the version it came with.",
+      "type": "integer",
+      "minimum": 0
+    },
     "deviceState": {
       "description": "Each part of the device's state an app has set.",
       "type": "object",
@@ -502,7 +517,7 @@
       "additionalProperties": false
     },
     "broadcast": {
-      "description": "The world tells every app of a change. `notificationsChanged`: to the device's notifications (a post, a removal, or a process that left, whose notifications stay, no longer naming it); each shade then lists them again. `deviceStateChanged`: the parts of the device's state an app set, and `by` whom, in the order the world took them; every app, the one that set them too, makes its own state these, so the last one the world took is every app's. No answer.",
+      "description": "The world tells every app of a change. `notificationsChanged`: to the device's notifications (a post, a removal, or a process that left, whose notifications stay, no longer naming it); each shade then lists them again. `deviceStateChanged`: the parts of the device's state an app set, `by` whom, and the state's `version`, in the order the world took them; every app, the one that set them too, makes its own state these, so the last one the world took is every app's. No answer.",
       "type": "object",
       "required": ["type", "from", "event", "body"],
       "properties": {
@@ -519,13 +534,14 @@
             "properties": {
               "body": {
                 "type": "object",
-                "required": ["by"],
-                "minProperties": 2,
+                "required": ["by", "version"],
+                "minProperties": 3,
                 "properties": {
                   "battery": { "$ref": "#/$defs/battery" },
                   "network": { "$ref": "#/$defs/network" },
                   "clock": { "$ref": "#/$defs/clock" },
-                  "by": { "$ref": "#/$defs/address" }
+                  "by": { "$ref": "#/$defs/address" },
+                  "version": { "$ref": "#/$defs/stateVersion", "minimum": 1 }
                 },
                 "additionalProperties": false
               }

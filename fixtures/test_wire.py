@@ -298,7 +298,10 @@ class SimSysuiTest(unittest.TestCase):
             "a set to an app": dict(state_set, to=post["from"]),
             "a device state change from nobody":
                 dict(state_changed, body={k: v for k, v in state_changed["body"].items() if k != "by"}),
-            "a device state change of nothing": dict(state_changed, body={"by": post["from"]}),
+            "a device state change of nothing":
+                dict(state_changed, body={"by": post["from"], "version": 1}),
+            "a device state change without its version":
+                dict(state_changed, body={k: v for k, v in state_changed["body"].items() if k != "version"}),
         }
         for why, frame in bad.items():
             with self.subTest(why):
@@ -311,6 +314,9 @@ class SimSysuiTest(unittest.TestCase):
         }.items():
             with self.subTest(why):
                 self.assertFalse(answers.is_valid(body), why)
+        state = self.reply_validator("deviceState")
+        with self.subTest("a device state without its version"):
+            self.assertFalse(state.is_valid({}))
         runs = self.reply_validator("pendingIntentRun")
         for why, body in {
             "a run that both started and was cancelled": {"started": "activity", "canceled": True},

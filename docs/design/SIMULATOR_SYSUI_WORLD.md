@@ -146,7 +146,10 @@ The device's state is the world's the same way (`DeviceStateService`):
 
 After each set the world broadcasts `deviceStateChanged`: the parts, and `by` whom, in the order it
 took them. Every app, the one that set them too, makes its own state these, so two apps changing the
-battery at once both end with the one the world took last. A part is what the `battery`, `network`
+battery at once both end with the one the world took last. Each set is the state's next `version`,
+which `deviceState` and `deviceStateChanged` carry: a reply and a broadcast travel separately, so an
+app joining the device may hear a later change before the state it asked for, and keeps the later
+part. A frozen clock is compared to the millisecond, a running one within a second. A part is what the `battery`, `network`
 and `clock` commands set, and the app's simulator still keeps it where it did (`DeviceState`,
 `NetworkSim`, `DeviceClock`): Robolectric's shadows answer the app's managers, which no binder
 reaches, so the world decides what they say rather than answering them itself. Whatever changes a
