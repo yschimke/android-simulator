@@ -403,6 +403,72 @@ public class WorldServicesTest {
     await(() -> !stream.active("com.example.peer/7"));
   }
 
+  @Test
+  public void anotherProcessOfThisAppHasItsNotificationsInTheShade() throws Exception {
+    shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    android.app.NotificationManager manager =
+        app.getSystemService(android.app.NotificationManager.class);
+    manager.createNotificationChannel(
+        new android.app.NotificationChannel(
+            "chat", "Chat", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+    NotificationStream stream =
+        new NotificationStream(app, new Navigator(app, Protocol.create()), Protocol.create());
+    List<org.json.JSONObject> answers = new CopyOnWriteArrayList<>();
+    stream.onActed(answers::add);
+    manager.notify(
+        1,
+        new android.app.Notification.Builder(app, "chat")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Mine")
+            .build());
+    stream.cycle();
+    await(() -> notifications.notifications().size() == 1);
+
+    // An android:process service is a JVM of its own, posting as this app.
+    try (Peer remote = new Peer(hub.getPort(), app.getPackageName() + ":remote", app.getPackageName())) {
+      org.json.JSONObject post =
+          new org.json.JSONObject()
+              .put("package", app.getPackageName())
+              .put("key", "9")
+              .put("id", 9)
+              .put("channel", new org.json.JSONObject().put("id", "sync"))
+              .put("title", "Syncing")
+              .put("shown", true)
+              .put("postTime", System.currentTimeMillis())
+              .put("contentIntent", new org.json.JSONObject().put("id", 1))
+              .put("deleteIntent", org.json.JSONObject.NULL)
+              .put("actions", new org.json.JSONArray());
+      assertEquals("{}", remote.request(World.SYSTEM, "notificationPost", post).toString());
+      String key = app.getPackageName() + "/9";
+      await(() -> stream.active(key));
+      // This process's own is not shown twice.
+      assertTrue(!stream.active(app.getPackageName() + "/1"));
+      assertEquals(2, stream.shown().size());
+
+      // Named by package and key, it is the remote process's, and the tap goes there.
+      NotificationStream.Item item =
+          stream.item(
+              new Protocol.Json().put("package", app.getPackageName()).put("key", "9").object());
+      assertEquals(key, item.key);
+      stream.tap(item);
+      org.json.JSONObject asked = remote.nextRequest("notificationAct");
+      assertEquals("tap", asked.getJSONObject("body").getString("act"));
+      remote.reply(asked, new org.json.JSONObject().put("started", "service"));
+      await(() -> !answers.isEmpty());
+      assertEquals("service", answers.get(0).getString("started"));
+      // This process's own, by the same package, is still its own.
+      assertNull(
+          stream.item(
+                  new Protocol.Json().put("package", app.getPackageName()).put("key", "1").object())
+              .foreign);
+    }
+    // The process left: its notification goes; this process's own is cancelled. The world is the
+    // class's, so the next test starts from an empty list.
+    manager.cancel(1);
+    stream.cycle();
+    await(() -> notifications.notifications().isEmpty());
+  }
+
   /** Another app's simulator, as the bus sees it: a socket that speaks the frames. */
   private static final class Peer implements AutoCloseable {
     private final java.net.Socket socket;
@@ -410,17 +476,24 @@ public class WorldServicesTest {
     private final java.util.concurrent.LinkedBlockingQueue<org.json.JSONObject> frames =
         new java.util.concurrent.LinkedBlockingQueue<>();
     private final String address;
+    private final String pkg;
     private long nextId = 1;
 
     Peer(int port, String address) throws java.io.IOException {
+      this(port, address, address);
+    }
+
+    /** One of [pkg]'s processes, at [address]. */
+    Peer(int port, String address, String pkg) throws java.io.IOException {
       this.address = address;
+      this.pkg = pkg;
       socket = new java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port);
       out = new java.io.DataOutputStream(socket.getOutputStream());
       send(
           new Protocol.Json()
               .put("type", "hello")
               .put("from", address)
-              .put("pkg", address)
+              .put("pkg", pkg)
               .object());
       Thread reader =
           new Thread(
@@ -451,7 +524,7 @@ public class WorldServicesTest {
           new Protocol.Json()
               .put("type", "request")
               .put("from", address)
-              .put("pkg", address)
+              .put("pkg", pkg)
               .put("to", to)
               .put("id", id)
               .put("op", op)

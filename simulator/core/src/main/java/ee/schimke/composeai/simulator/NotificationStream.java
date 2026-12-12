@@ -261,8 +261,13 @@ final class NotificationStream {
     for (int i = 0; i < posts.length(); i++) {
       JSONObject post = posts.optJSONObject(i);
       if (post == null || !post.optBoolean("shown") || post.optBoolean("groupSummary")) continue;
-      // This app's own are in the stream already, as this app posted them.
-      if (app.getPackageName().equals(post.optString("package"))) continue;
+      // What this process posted is in the stream already. Another process of this app (an
+      // android:process service) is another JVM with its own notifications: those come from
+      // the world, as another app's do, and its owner acts on them.
+      if (app.getPackageName().equals(post.optString("package"))
+          && active.containsKey(post.optString("key"))) {
+        continue;
+      }
       Foreign f = new Foreign(post);
       String key = f.pkg + "/" + f.key;
       Item before = foreign.get(key);
@@ -352,14 +357,18 @@ final class NotificationStream {
   }
 
   /**
-   * The notification a command names: {@code key}, this app's ({@link #own}) unless {@code
-   * package} names another app on the device.
+   * The notification a command names: {@code key}, this process's ({@link #own}) unless {@code
+   * package} names another app on the device, or the key is one another process of this app
+   * posted.
    */
   Item item(JSONObject c) throws JSONException {
     String key = keyArgument(c);
     String pkg = c.optString("package", app.getPackageName());
-    if (pkg.equals(app.getPackageName())) return own(key);
     Item other = foreign.get(pkg + "/" + key);
+    // This process's own, else one another process of this app posted.
+    if (pkg.equals(app.getPackageName()) && (other == null || active.containsKey(key))) {
+      return own(key);
+    }
     if (other == null) {
       throw new IllegalArgumentException("no notification " + key + " of " + pkg + " shown");
     }
