@@ -14,6 +14,8 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
+import android.os.Parcel;
+import android.os.Parcelable;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
@@ -114,6 +116,50 @@ public class AndroidValuesTest {
     assertEquals(-2, back.getShort("h"));
     assertEquals(9, back.getByte("y"));
     assertEquals(new java.util.Date(5), back.getSerializable("parcel", java.util.Date.class));
+  }
+
+  /**
+   * A parcelable whose first parcel has no binder-wire form, as one holding a file descriptor
+   * would on a device (Robolectric writes a descriptor as a plain int); its second, the
+   * marshalled one, is empty.
+   */
+  public static final class Unwired implements Parcelable {
+    private boolean written;
+
+    @Override
+    public int describeContents() {
+      return 0;
+    }
+
+    @Override
+    public void writeToParcel(Parcel dest, int flags) {
+      if (!written) {
+        written = true;
+        throw new IllegalArgumentException("a parcel item of a descriptor has no binder-wire form");
+      }
+    }
+
+    public static final Creator<Unwired> CREATOR =
+        new Creator<Unwired>() {
+          @Override
+          public Unwired createFromParcel(Parcel source) {
+            return new Unwired();
+          }
+
+          @Override
+          public Unwired[] newArray(int size) {
+            return new Unwired[size];
+          }
+        };
+  }
+
+  @Test
+  public void aParcelableWithNoWireFormIsMarshalledUnderOneTag() throws Exception {
+    JSONObject extras =
+        AndroidValues.intent(new Intent("com.example.FD").putExtra("fd", new Unwired()))
+            .getJSONObject("extras");
+    assertEquals(2, extras.getJSONArray("fd").length());
+    assertEquals("parcel", extras.getJSONArray("fd").getString(0));
   }
 
   @Test
