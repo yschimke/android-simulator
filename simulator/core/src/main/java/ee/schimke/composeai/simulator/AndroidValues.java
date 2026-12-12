@@ -176,10 +176,10 @@ final class AndroidValues {
           values.put(name, (Boolean) value);
           break;
         case "f":
-          values.put(name, ((Number) value).floatValue());
+          values.put(name, (float) realOf(value));
           break;
         case "d":
-          values.put(name, ((Number) value).doubleValue());
+          values.put(name, realOf(value));
           break;
         case "b":
           values.put(name, Base64.getDecoder().decode((String) value));
@@ -204,6 +204,8 @@ final class AndroidValues {
     JSONArray types = new JSONArray();
     for (int i = 0; i < description.getMimeTypeCount(); i++) types.put(description.getMimeType(i));
     json.put("mimeTypes", types);
+    android.os.PersistableBundle extras = description.getExtras();
+    if (extras != null && !extras.isEmpty()) json.put("extras", bundle(bundleOf(extras)));
     JSONArray items = new JSONArray();
     for (int i = 0; i < clip.getItemCount(); i++) {
       ClipData.Item item = clip.getItemAt(i);
@@ -229,6 +231,8 @@ final class AndroidValues {
     for (int i = 0; i < mimeTypes.length; i++) mimeTypes[i] = types.optString(i);
     ClipDescription description =
         new ClipDescription(json.has("label") ? json.optString("label") : null, mimeTypes);
+    JSONObject extras = json.optJSONObject("extras");
+    if (extras != null) description.setExtras(persistableOf(bundle(extras)));
     JSONArray items = json.optJSONArray("items");
     ClipData clip = null;
     for (int i = 0; items != null && i < items.length(); i++) {
@@ -244,6 +248,45 @@ final class AndroidValues {
     }
     if (clip == null) throw new IllegalArgumentException("a clip of no items");
     return clip;
+  }
+
+  /** [persistable] as a Bundle, its nested PersistableBundles as nested Bundles. */
+  @SuppressWarnings("deprecation") // BaseBundle.get: the value of whatever type it is
+  private static Bundle bundleOf(android.os.PersistableBundle persistable) {
+    Bundle bundle = new Bundle(persistable);
+    for (String key : persistable.keySet()) {
+      Object value = persistable.get(key);
+      if (value instanceof android.os.PersistableBundle) {
+        bundle.putBundle(key, bundleOf((android.os.PersistableBundle) value));
+      }
+    }
+    return bundle;
+  }
+
+  /**
+   * [bundle] as a PersistableBundle: the types one holds (strings, ints, longs, doubles, booleans,
+   * their arrays, nested bundles); a value of any other type is refused, as setExtras would.
+   */
+  @SuppressWarnings("deprecation")
+  private static android.os.PersistableBundle persistableOf(Bundle bundle) {
+    android.os.PersistableBundle out = new android.os.PersistableBundle();
+    for (String key : bundle.keySet()) {
+      Object v = bundle.get(key);
+      if (v == null) out.putString(key, null);
+      else if (v instanceof String) out.putString(key, (String) v);
+      else if (v instanceof Integer) out.putInt(key, (Integer) v);
+      else if (v instanceof Long) out.putLong(key, (Long) v);
+      else if (v instanceof Double) out.putDouble(key, (Double) v);
+      else if (v instanceof Boolean) out.putBoolean(key, (Boolean) v);
+      else if (v instanceof String[]) out.putStringArray(key, (String[]) v);
+      else if (v instanceof int[]) out.putIntArray(key, (int[]) v);
+      else if (v instanceof long[]) out.putLongArray(key, (long[]) v);
+      else if (v instanceof double[]) out.putDoubleArray(key, (double[]) v);
+      else if (v instanceof boolean[]) out.putBooleanArray(key, (boolean[]) v);
+      else if (v instanceof Bundle) out.putPersistableBundle(key, persistableOf((Bundle) v));
+      else throw new IllegalArgumentException("clip extra " + key + " of " + v.getClass());
+    }
+    return out;
   }
 
   /**
@@ -293,21 +336,17 @@ final class AndroidValues {
   /** A scalar as {@code [tag, value]}: what a ContentValues holds. */
   private static JSONArray scalar(Object v, String key) {
     JSONArray tagged = new JSONArray();
-    try {
-      if (v == null) return tagged.put("null").put(JSONObject.NULL);
-      if (v instanceof String) return tagged.put("s").put(v);
-      if (v instanceof Integer) return tagged.put("i").put(v);
-      if (v instanceof Long) return tagged.put("l").put(v);
-      if (v instanceof Short) return tagged.put("h").put(((Short) v).intValue());
-      if (v instanceof Byte) return tagged.put("y").put(((Byte) v).intValue());
-      if (v instanceof Boolean) return tagged.put("z").put(v);
-      if (v instanceof Float) return tagged.put("f").put((double) (Float) v);
-      if (v instanceof Double) return tagged.put("d").put(v);
-      if (v instanceof byte[]) {
-        return tagged.put("b").put(Base64.getEncoder().encodeToString((byte[]) v));
-      }
-    } catch (JSONException e) {
-      throw new IllegalStateException(e);
+    if (v == null) return tagged.put("null").put(JSONObject.NULL);
+    if (v instanceof String) return tagged.put("s").put(v);
+    if (v instanceof Integer) return tagged.put("i").put(v);
+    if (v instanceof Long) return tagged.put("l").put(v);
+    if (v instanceof Short) return tagged.put("h").put(((Short) v).intValue());
+    if (v instanceof Byte) return tagged.put("y").put(((Byte) v).intValue());
+    if (v instanceof Boolean) return tagged.put("z").put(v);
+    if (v instanceof Float) return tagged.put("f").put(real((Float) v));
+    if (v instanceof Double) return tagged.put("d").put(real((Double) v));
+    if (v instanceof byte[]) {
+      return tagged.put("b").put(Base64.getEncoder().encodeToString((byte[]) v));
     }
     throw new IllegalArgumentException("value " + key + " of " + v.getClass() + " cannot cross");
   }
@@ -351,8 +390,8 @@ final class AndroidValues {
     if (v instanceof Short) return tagged.put("h").put(((Short) v).intValue());
     if (v instanceof Byte) return tagged.put("y").put(((Byte) v).intValue());
     if (v instanceof Boolean) return tagged.put("z").put(v);
-    if (v instanceof Float) return tagged.put("f").put((double) (Float) v);
-    if (v instanceof Double) return tagged.put("d").put(v);
+    if (v instanceof Float) return tagged.put("f").put(real((Float) v));
+    if (v instanceof Double) return tagged.put("d").put(real((Double) v));
     if (v instanceof CharSequence) return tagged.put("c").put(v.toString());
     if (v instanceof byte[]) {
       return tagged.put("b").put(Base64.getEncoder().encodeToString((byte[]) v));
@@ -375,12 +414,12 @@ final class AndroidValues {
     }
     if (v instanceof float[]) {
       JSONArray array = new JSONArray();
-      for (float x : (float[]) v) array.put((double) x);
+      for (float x : (float[]) v) array.put(real(x));
       return tagged.put("f[]").put(array);
     }
     if (v instanceof double[]) {
       JSONArray array = new JSONArray();
-      for (double x : (double[]) v) array.put(x);
+      for (double x : (double[]) v) array.put(real(x));
       return tagged.put("d[]").put(array);
     }
     if (v instanceof ArrayList && allOf((List<?>) v, String.class)) {
@@ -406,6 +445,29 @@ final class AndroidValues {
     else if (v instanceof java.io.Serializable) one.putSerializable(key, (java.io.Serializable) v);
     else throw new IllegalArgumentException("extra " + key + " of " + v.getClass() + " cannot cross");
     return tagged.put("parcel").put(Parcels.encode(one));
+  }
+
+  /**
+   * [d] for JSON, which has no NaN or infinities: those as their {@code Double.toString}, {@code
+   * "NaN"}, {@code "Infinity"} or {@code "-Infinity"}, as binder-wire/1 writes them.
+   */
+  private static Object real(double d) {
+    return Double.isNaN(d) || Double.isInfinite(d) ? Double.toString(d) : d;
+  }
+
+  /** A float or double {@link #real} wrote. */
+  private static double realOf(Object value) {
+    if (value instanceof Number) return ((Number) value).doubleValue();
+    switch (String.valueOf(value)) {
+      case "NaN":
+        return Double.NaN;
+      case "Infinity":
+        return Double.POSITIVE_INFINITY;
+      case "-Infinity":
+        return Double.NEGATIVE_INFINITY;
+      default:
+        throw new IllegalArgumentException("not a number: " + value);
+    }
   }
 
   private static boolean allOf(List<?> list, Class<?> type) {
@@ -437,10 +499,10 @@ final class AndroidValues {
         bundle.putBoolean(key, (Boolean) value);
         return;
       case "f":
-        bundle.putFloat(key, ((Number) value).floatValue());
+        bundle.putFloat(key, (float) realOf(value));
         return;
       case "d":
-        bundle.putDouble(key, ((Number) value).doubleValue());
+        bundle.putDouble(key, realOf(value));
         return;
       case "c":
         bundle.putCharSequence(key, (String) value);
@@ -484,7 +546,7 @@ final class AndroidValues {
         {
           JSONArray array = (JSONArray) value;
           float[] out = new float[array.length()];
-          for (int i = 0; i < out.length; i++) out[i] = (float) array.optDouble(i);
+          for (int i = 0; i < out.length; i++) out[i] = (float) realOf(array.opt(i));
           bundle.putFloatArray(key, out);
           return;
         }
@@ -492,7 +554,7 @@ final class AndroidValues {
         {
           JSONArray array = (JSONArray) value;
           double[] out = new double[array.length()];
-          for (int i = 0; i < out.length; i++) out[i] = array.optDouble(i);
+          for (int i = 0; i < out.length; i++) out[i] = realOf(array.opt(i));
           bundle.putDoubleArray(key, out);
           return;
         }
