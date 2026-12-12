@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.48.0](https://github.com/yschimke/android-simulator/compare/v0.47.0...v0.48.0) (2026-12-12)
+
+
+### Features
+
+* a custom view's own controls work in another app's shade ([#537](https://github.com/yschimke/android-simulator/issues/537)) ([26d16b7](https://github.com/yschimke/android-simulator/commit/26d16b76a3cf263a0aabd8c5aff77bd1e3880bb6))
+* **bionic:** trace a native game's frame rate with ANDROID_SIMULATOR_TRACE=frames ([#543](https://github.com/yschimke/android-simulator/issues/543)) ([942399c](https://github.com/yschimke/android-simulator/commit/942399c9ffabbc658daee8d2bbb9dafbb766879c))
+* **desktop:** decide a sandboxed app's hosts per session with --host-approval ([#547](https://github.com/yschimke/android-simulator/issues/547)) ([c353419](https://github.com/yschimke/android-simulator/commit/c3534194f0f43343287e6bd4963e6e48b6345931))
+* notifications outlive their process through PendingIntent records in the world ([#541](https://github.com/yschimke/android-simulator/issues/541)) ([4daeb73](https://github.com/yschimke/android-simulator/commit/4daeb73685ba0acb67038d740dee953f85b37490))
+* the device's battery, networks and clock are the world's ([#544](https://github.com/yschimke/android-simulator/issues/544)) ([4b11d62](https://github.com/yschimke/android-simulator/commit/4b11d62f9c864e366dcd143e0b11d39073523914))
+
+
+### Bug Fixes
+
+* **bionic:** run the Unity sample from its release APK, no licence needed ([#540](https://github.com/yschimke/android-simulator/issues/540)) ([860ae57](https://github.com/yschimke/android-simulator/commit/860ae57b3f54640a978638a23e23a0dd1a25137e))
+* download android-all from Google's Maven Central mirror, retrying 429s ([#542](https://github.com/yschimke/android-simulator/issues/542)) ([d459ba8](https://github.com/yschimke/android-simulator/commit/d459ba8ce92fb25be4ed5e095dcfced23c1c69e7))
+* make the RC and Wasm players match the device's pictures ([#538](https://github.com/yschimke/android-simulator/issues/538)) ([c555a8b](https://github.com/yschimke/android-simulator/commit/c555a8b7596469ee9cd492b6b36a89b3c3f0222e))
+* **simulator:** backdrop blur and icon fonts in RC players; cache player Wasm ([#545](https://github.com/yschimke/android-simulator/issues/545)) ([a04a60e](https://github.com/yschimke/android-simulator/commit/a04a60ea0911c4a015b38fb471ddb01c85c357d0))
+* three flaky CI tests: lost frame requests, JDWP VMStart, WebView JavaScript switch ([#546](https://github.com/yschimke/android-simulator/issues/546)) ([1a72fdf](https://github.com/yschimke/android-simulator/commit/1a72fdf2ca2210394ca2630cd67d56c1c384c354))
+
+
+### Performance Improvements
+
+* **viewer:** fetch the Wasm player's files while the app launches ([#550](https://github.com/yschimke/android-simulator/issues/550)) ([c616adb](https://github.com/yschimke/android-simulator/commit/c616adb4d50e41a6691cb11df6793d91f7b83491))
+
 ## [0.47.0](https://github.com/yschimke/android-simulator/compare/v0.46.0...v0.47.0) (2026-12-12)
 
 
