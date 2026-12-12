@@ -836,7 +836,21 @@ public final class Displays {
       canvas.translate(root.location.x, root.location.y);
       canvas.clipRect(0, 0, root.view.getWidth(), root.view.getHeight());
       canvas.saveLayer(0, 0, root.view.getWidth(), root.view.getHeight(), null);
-      root.view.draw(canvas);
+      // A recording has no layers: where the window clears itself, its surfaces beneath are drawn
+      // again, as they show through it on the device.
+      DisplayListCanvas recording =
+          canvas instanceof DisplayListCanvas r && !surfaces.isEmpty() ? r : null;
+      if (recording != null) {
+        recording.beneath(
+            c ->
+                SimulatorShadowSurfaceView.drawFrames(
+                    c, root.view, root.location.x, root.location.y, surfaces, false));
+      }
+      try {
+        root.view.draw(canvas);
+      } finally {
+        if (recording != null) recording.beneath(null);
+      }
       canvas.restoreToCount(saved);
       SimulatorShadowSurfaceView.drawFrames(
           canvas, root.view, root.location.x, root.location.y, surfaces, true);

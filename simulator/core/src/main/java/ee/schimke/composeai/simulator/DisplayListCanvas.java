@@ -1093,12 +1093,41 @@ public final class DisplayListCanvas extends Canvas {
     if (unwalkable.isEmpty()) {
       drawn++;
       op("color", color, clear ? "clear" : "src");
-      return;
+    } else {
+      raster(c -> c.drawColor(0xff000000), "erase");
+      if (!clear && android.graphics.Color.alpha(color) != 0) {
+        drawn--;
+        raster(c -> c.drawColor(color), null);
+      }
     }
-    raster(c -> c.drawColor(0xff000000), "erase");
-    if (!clear && android.graphics.Color.alpha(color) != 0) {
-      drawn--;
-      raster(c -> c.drawColor(color), null);
+    if (clear) redrawBeneath();
+  }
+
+  /** What lies beneath the window being drawn ({@link #beneath}), or null. */
+  private Consumer<Canvas> beneath;
+
+  private boolean redrawingBeneath;
+
+  /**
+   * [under] drawn again wherever the window being drawn clears its own pixels, at identity: what a
+   * window clears shows what is beneath it (a {@code SurfaceView}'s surface, as Flutter's is), as
+   * the window is a layer of its own on the device, where a frame has no layers and a clear
+   * erases what is beneath too. Null once the window is drawn.
+   */
+  void beneath(Consumer<Canvas> under) {
+    beneath = under;
+  }
+
+  private void redrawBeneath() {
+    if (beneath == null || redrawingBeneath) return;
+    redrawingBeneath = true;
+    int saved = save();
+    try {
+      setMatrix(null);
+      beneath.accept(this);
+    } finally {
+      restoreToCount(saved);
+      redrawingBeneath = false;
     }
   }
 
@@ -1229,6 +1258,74 @@ public final class DisplayListCanvas extends Canvas {
     drawn.recycle();
   }
 
+  /** The layer whose shadow was last recorded, until its draw's second check ({@link #layerShadow}). */
+  private Object shadowed;
+
+  /** The window's light, for elevation shadows: read once. */
+  private SoftwareRenderNodes.Light light;
+
+  /**
+   * Compose's [layer]'s elevation shadow, as a raster under the layer, as the hardware renderer
+   * draws it around the layer's node: Compose draws a layer onto a software canvas without one.
+   * Called at each of the two checks of the layer's draw ({@link SoftwareRenderNodes#layerHardware});
+   * the first, before the layer's own transform, draws it.
+   */
+  void layerShadow(Object layer) {
+    if (shadowed == layer) {
+      shadowed = null;
+      return;
+    }
+    shadowed = layer;
+    RenderNode node = SoftwareRenderNodes.nodeOf(layer);
+    if (node == null) return;
+    android.graphics.Outline outline = SoftwareRenderNodes.outline(node);
+    float z = node.getElevation() + node.getTranslationZ();
+    if (outline == null || outline.isEmpty() || z <= 0f) return;
+    // The shadow's reach: blurred and offset by up to a few times the caster's height.
+    float reach = 4f * z + 8f;
+    RectF device =
+        new RectF(
+            node.getLeft() + node.getTranslationX() - reach,
+            node.getTop() + node.getTranslationY() - reach,
+            node.getRight() + node.getTranslationX() + reach,
+            node.getBottom() + node.getTranslationY() + 2f * reach);
+    getMatrix().mapRect(device);
+    Rect bounds = new Rect();
+    device.roundOut(bounds);
+    Rect clip = new Rect();
+    if (!getClipBounds(clip)) return;
+    RectF clipDevice = new RectF(clip);
+    getMatrix().mapRect(clipDevice);
+    Rect clipBounds = new Rect();
+    clipDevice.roundOut(clipBounds);
+    if (!bounds.intersect(clipBounds) || !bounds.intersect(0, 0, width, height)) return;
+    if (light == null) {
+      light =
+          SoftwareRenderNodes.Light.of(
+              org.robolectric.RuntimeEnvironment.getApplication().getResources());
+    }
+    Matrix matrix = new Matrix(getMatrix());
+    matrix.postTranslate(-bounds.left, -bounds.top);
+    Bitmap pixels;
+    try {
+      pixels =
+          SoftwareRenderNodes.shadow(
+              node,
+              outline,
+              matrix,
+              bounds.width(),
+              bounds.height(),
+              width / 2f - bounds.left,
+              light.y() - bounds.top,
+              light);
+    } catch (RuntimeException e) {
+      return;
+    }
+    if (pixels == null) return;
+    drawn++;
+    rasterOp(pixels, bounds, null);
+  }
+
   /**
    * [pixels] as a raster op; with [mode] {@code erase}, the pixels are a mask whose alpha erases
    * what is beneath them.
@@ -1254,6 +1351,11 @@ public final class DisplayListCanvas extends Canvas {
       pixelsBitmap = hardwarePixels(pixels, bounds, local);
       if (pixelsBitmap == null) return;
     }
+    rasterOp(pixelsBitmap, bounds, mode);
+  }
+
+  /** [pixelsBitmap], over [bounds] in device space, as a raster op; with [mode], drawn so. */
+  private void rasterOp(Bitmap pixelsBitmap, Rect bounds, String mode) {
     rasters++;
     // Its pixels are an image, by their digest: an unchanged raster is sent once.
     int id = images.rasterId(pixelsBitmap);

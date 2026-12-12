@@ -25,6 +25,19 @@ a frontend is data that any language can draw.
 onto `DisplayListCanvas`, a `Canvas` that records each call instead of rasterising it. The views'
 own `draw` runs unchanged, so a custom view's `onDraw` records too.
 
+Two things the hardware renderer draws are not canvas calls, so the recorder adds them:
+
+- **Elevation shadows.** A parent draws its child's shadow around the child's render node, and
+  Compose draws a layer onto a software canvas without its node. For a Compose layer with
+  elevation (where the APK kept Compose's names), the recorder renders that layer's shadow alone
+  through a `HardwareRenderer`, lit as the window is, and records it as a raster under the layer.
+  The layer's content stays as ops. The outline comes from `RenderNode.setOutline`, which the
+  converter routes through `SoftwareRenderNodes`, because the platform has no getter for it.
+- **What shows through a window.** A window is a layer of its own on the device, so a clear in it
+  shows what is beneath it, such as a `SurfaceView`'s surface (Flutter draws into one). A
+  Remote Compose document has no layers, so a clear there would erase the surface too. Where a
+  window clears itself, the recorder draws its surfaces beneath again, inside what it cleared.
+
 A canvas's overloads call one another, for example `saveLayerAlpha` calls `saveLayer`, and
 `clipRect(RectF)` calls `clipRect(float…)`. The recorder records only the outermost call, so nothing
 is recorded twice.
