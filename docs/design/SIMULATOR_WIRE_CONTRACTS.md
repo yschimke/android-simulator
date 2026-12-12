@@ -5,7 +5,10 @@
 transcript ([`fixtures/wire/wear-datalayer.jsonl`](../../fixtures/wire/wear-datalayer.jsonl)) and a
 check ([`fixtures/test_wire.py`](../../fixtures/test_wire.py)) that the frame types and scopes it
 lists are exactly the ones `DataLayer`, `ChannelPipes`, `DataLayerAgent`, `NetworkBeacon` and the hub
-send and read. The rest is still proposal. This doc inventories every way one
+send and read. `sim-sysui/1`, the device's notifications between each app and the world, is drafted
+the same way ([`docs/schema/sim-sysui.schema.json`](../schema/sim-sysui.schema.json); design in
+[SIMULATOR_SYSUI_WORLD.md](SIMULATOR_SYSUI_WORLD.md)), ahead of any code that speaks it. The rest is
+still proposal. This doc inventories every way one
 simulator JVM talks to another — apps on one device, and devices across the Wearable Data Layer —
 says which parts already work as language-neutral contracts and which only work because both ends
 are Robolectric on a JVM, and proposes how to make them stable, versioned and checked, so that a
@@ -255,7 +258,7 @@ Ranked by what they save:
    broadcasts `settingsSync` with `ask`, and each app already there broadcasts all of its changes to
    every app. Joining a device of N apps therefore costs O(N) broadcasts of the full state, each
    parsed by N−1 JVMs. As services of the world (`SIMULATOR_WORLD.md`), they are one store and one
-   request per change. That is only cheap to port once the ops are contracts rather than code.
+   request per change. That is only cheap to port once the ops are contracts rather than code. The system UI is the largest case: [`SIMULATOR_SYSUI_WORLD.md`](SIMULATOR_SYSUI_WORLD.md).
 3. **Route by the envelope instead of relaying to everyone.** The hub sends every frame to every
    connection, and each JVM parses it (Android's `org.json`, under Robolectric) only to drop most of
    them. Data items of tens of KB (Home Assistant's dashboards) reach every Wearable-using app on both
