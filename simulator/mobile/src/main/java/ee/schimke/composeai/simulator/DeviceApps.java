@@ -451,7 +451,7 @@ final class DeviceApps {
     JSONObject handOver =
         new Protocol.Json()
             .put("to", packageName)
-            .put("intent", intent == null ? null : Parcels.encode(intent))
+            .put("intent", AndroidValues.intentOrNull(intent))
             .put("result", resultId == 0 ? null : resultId)
             .put("caller", resultId == 0 || caller == null ? null : caller.flattenToString())
             .put("window", window)
@@ -586,7 +586,7 @@ final class DeviceApps {
     String to = body.optString("to");
     JSONObject split = body.optJSONObject("split");
     if (to.equals(app.getPackageName())) {
-      Intent sent = Parcels.decode(Protocol.string(body, "intent"), Intent.CREATOR);
+      Intent sent = AndroidValues.intent(body, "intent");
       if (split != null) {
         enterSplit(
             split.getString("side"),
@@ -831,7 +831,7 @@ final class DeviceApps {
     Pending request = pending.remove(body.optLong("id"));
     if (request == null) return;
     int resultCode = body.optInt("resultCode", Activity.RESULT_CANCELED);
-    Intent data = Parcels.decode(Protocol.string(body, "data"), Intent.CREATOR);
+    Intent data = AndroidValues.intent(body, "data");
     // The requester, or the instance that replaced it when it was re-created meanwhile.
     Activity requester =
         navigator.isRunning(request.requester)
@@ -879,7 +879,7 @@ final class DeviceApps {
         new Protocol.Json()
             .put("id", id)
             .put("resultCode", resultCode)
-            .put("data", data == null ? null : Parcels.encode(data))
+            .put("data", AndroidValues.intentOrNull(data))
             .put("onScreen", onScreen)
             .put("window", window)
             .object());

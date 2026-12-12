@@ -1303,7 +1303,7 @@ public final class DataLayer {
         frame("activity")
             .put("to", node)
             .put("requestId", id)
-            .put("intent", Intents.toJson(target)));
+            .put("intent", AndroidValues.intent(target)));
     activityEvent("out", node, target, "sent", null);
   }
 
@@ -1311,7 +1311,7 @@ public final class DataLayer {
   private void onRemoteActivity(JSONObject frame) throws JSONException {
     String from = frame.getString("from");
     int requestId = frame.optInt("requestId");
-    Intent intent = Intents.fromJson(frame.getJSONObject("intent"), app);
+    Intent intent = AndroidValues.intent(frame.getJSONObject("intent"));
     onMain(
         () -> {
           Intent launch = new Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

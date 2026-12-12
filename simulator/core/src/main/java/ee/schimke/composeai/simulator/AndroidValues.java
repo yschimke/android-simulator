@@ -1,9 +1,14 @@
 package ee.schimke.composeai.simulator;
 
+import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ComponentName;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.IBinder;
+import android.os.Parcel;
 import android.os.Parcelable;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -15,17 +20,24 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * {@code android-values/1} ({@code docs/schema/android-values.schema.json}): an {@code Intent} and a
- * {@code Bundle} as typed JSON that any peer can read and write, not only another Robolectric JVM.
+ * {@code android-values/1} ({@code docs/schema/android-values.schema.json}): the Android values
+ * that cross between a device's nodes, as typed JSON that any peer can read and write, not only
+ * another Robolectric JVM.
  *
  * <p>An intent is {@code {action, data, type, identifier, package, component, categories, flags,
- * extras}}, each only when set. A bundle is {@code {key: [tag, value]}}: {@code s} a string, {@code
- * i} an int, {@code l} a long, {@code z} a boolean, {@code f} a float, {@code d} a double, {@code
- * c} a char sequence (as its text), {@code b} bytes (base64), {@code s[]} / {@code i[]} / {@code
- * l[]} / {@code z[]} / {@code f[]} / {@code d[]} arrays, {@code sl} / {@code il} array lists,
- * {@code u} a {@code Uri}, {@code bundle} a nested bundle, {@code intent} a nested intent, and
- * {@code null}. Any other value ({@code parcel}) is the one-entry bundle that holds it, marshalled
- * as {@link Parcels} marshals it: only a peer with the class reads it, as on a device.
+ * extras, clipData, selector}}, each only when set. A bundle is {@code {key: [tag, value]}}: {@code
+ * s} a string, {@code i} an int, {@code l} a long, {@code h} a short, {@code y} a byte, {@code z} a
+ * boolean, {@code f} a float, {@code d} a double, {@code c} a char sequence (as its text), {@code b}
+ * bytes (base64), {@code s[]} / {@code i[]} / {@code l[]} / {@code z[]} / {@code f[]} / {@code d[]}
+ * arrays, {@code sl} / {@code il} array lists, {@code u} a {@code Uri}, {@code bundle} a nested
+ * bundle, {@code intent} a nested intent, {@code binder} a binder ({@link BinderParcels#ref}), {@code
+ * parcelable} any other {@code Parcelable} as its class and its parcel's {@code binder-wire/1} items
+ * ({@link #parcelable}), and {@code null}. A value none of those carries ({@code parcel}: a {@code
+ * Serializable}, or a parcelable holding a file descriptor) is the one-entry bundle that holds it,
+ * marshalled as {@link Parcels} marshals it: only a Robolectric peer with the class reads it.
+ *
+ * <p>A {@code ContentValues} is a bundle of the scalar tags; a {@code ClipData} is {@code
+ * {label, mimeTypes, items: [{text, htmlText, uri, intent}]}}.
  */
 final class AndroidValues {
 
@@ -57,7 +69,20 @@ final class AndroidValues {
     if (intent.getFlags() != 0) json.put("flags", intent.getFlags());
     Bundle extras = intent.getExtras();
     if (extras != null && !extras.isEmpty()) json.put("extras", bundle(extras));
+    if (intent.getClipData() != null) json.put("clipData", clip(intent.getClipData()));
+    if (intent.getSelector() != null) json.put("selector", intent(intent.getSelector()));
     return json.object();
+  }
+
+  /** [intent] as {@code android-values/1}, or {@link JSONObject#NULL} for null. */
+  static Object intentOrNull(Intent intent) {
+    return intent == null ? JSONObject.NULL : intent(intent);
+  }
+
+  /** The intent at [key] of [body], or null when it is null or absent. */
+  static Intent intent(JSONObject body, String key) {
+    JSONObject json = body.optJSONObject(key);
+    return json == null ? null : intent(json);
   }
 
   /** The intent [json] describes. */
@@ -83,7 +108,208 @@ final class AndroidValues {
     if (json.has("flags")) intent.setFlags(json.optInt("flags"));
     JSONObject extras = json.optJSONObject("extras");
     if (extras != null) intent.putExtras(bundle(extras));
+    JSONObject clip = json.optJSONObject("clipData");
+    if (clip != null) intent.setClipData(clip(clip));
+    JSONObject selector = json.optJSONObject("selector");
+    if (selector != null) intent.setSelector(intent(selector));
     return intent;
+  }
+
+  /** [bundle] as {@code android-values/1}, or {@link JSONObject#NULL} for null. */
+  static Object bundleOrNull(Bundle bundle) {
+    return bundle == null ? JSONObject.NULL : bundle(bundle);
+  }
+
+  /** The bundle at [key] of [body], or null when it is null or absent. */
+  static Bundle bundle(JSONObject body, String key) {
+    JSONObject json = body.optJSONObject(key);
+    return json == null ? null : bundle(json);
+  }
+
+  /** [values] as a bundle of scalar tags, or {@link JSONObject#NULL} for null. */
+  static Object contentValues(ContentValues values) {
+    if (values == null) return JSONObject.NULL;
+    JSONObject json = new JSONObject();
+    try {
+      for (String key : new java.util.TreeSet<>(values.keySet())) {
+        json.put(key, scalar(values.get(key), key));
+      }
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    return json;
+  }
+
+  /** The content values at [key] of [body], or null when it is null or absent. */
+  static ContentValues contentValues(JSONObject body, String key) {
+    JSONObject json = body.optJSONObject(key);
+    if (json == null) return null;
+    ContentValues values = new ContentValues();
+    Iterator<String> keys = json.keys();
+    while (keys.hasNext()) {
+      String name = keys.next();
+      JSONArray tagged = json.optJSONArray(name);
+      if (tagged == null || tagged.length() < 1) {
+        throw new IllegalArgumentException("value " + name + " is not [tag, value]");
+      }
+      Object value = tagged.opt(1);
+      switch (tagged.optString(0)) {
+        case "null":
+          values.putNull(name);
+          break;
+        case "s":
+          values.put(name, (String) value);
+          break;
+        case "i":
+          values.put(name, ((Number) value).intValue());
+          break;
+        case "l":
+          values.put(name, ((Number) value).longValue());
+          break;
+        case "h":
+          values.put(name, ((Number) value).shortValue());
+          break;
+        case "y":
+          values.put(name, ((Number) value).byteValue());
+          break;
+        case "z":
+          values.put(name, (Boolean) value);
+          break;
+        case "f":
+          values.put(name, ((Number) value).floatValue());
+          break;
+        case "d":
+          values.put(name, ((Number) value).doubleValue());
+          break;
+        case "b":
+          values.put(name, Base64.getDecoder().decode((String) value));
+          break;
+        default:
+          throw new IllegalArgumentException(
+              "value " + name + " has no content-values tag " + tagged.optString(0));
+      }
+    }
+    return values;
+  }
+
+  /** [clip] as {@code {label, mimeTypes, items}}, or {@link JSONObject#NULL} for null. */
+  static Object clipOrNull(ClipData clip) {
+    return clip == null ? JSONObject.NULL : clip(clip);
+  }
+
+  static JSONObject clip(ClipData clip) {
+    Protocol.Json json = new Protocol.Json();
+    ClipDescription description = clip.getDescription();
+    if (description.getLabel() != null) json.put("label", description.getLabel().toString());
+    JSONArray types = new JSONArray();
+    for (int i = 0; i < description.getMimeTypeCount(); i++) types.put(description.getMimeType(i));
+    json.put("mimeTypes", types);
+    JSONArray items = new JSONArray();
+    for (int i = 0; i < clip.getItemCount(); i++) {
+      ClipData.Item item = clip.getItemAt(i);
+      Protocol.Json one = new Protocol.Json();
+      if (item.getText() != null) one.put("text", item.getText().toString());
+      if (item.getHtmlText() != null) one.put("htmlText", item.getHtmlText());
+      if (item.getUri() != null) one.put("uri", item.getUri().toString());
+      if (item.getIntent() != null) one.put("intent", intent(item.getIntent()));
+      items.put(one.object());
+    }
+    return json.put("items", items).object();
+  }
+
+  /** The clip at [key] of [body], or null when it is null or absent. */
+  static ClipData clip(JSONObject body, String key) {
+    JSONObject json = body.optJSONObject(key);
+    return json == null ? null : clip(json);
+  }
+
+  static ClipData clip(JSONObject json) {
+    JSONArray types = json.optJSONArray("mimeTypes");
+    String[] mimeTypes = new String[types == null ? 0 : types.length()];
+    for (int i = 0; i < mimeTypes.length; i++) mimeTypes[i] = types.optString(i);
+    ClipDescription description =
+        new ClipDescription(json.has("label") ? json.optString("label") : null, mimeTypes);
+    JSONArray items = json.optJSONArray("items");
+    ClipData clip = null;
+    for (int i = 0; items != null && i < items.length(); i++) {
+      JSONObject one = items.optJSONObject(i);
+      ClipData.Item item =
+          new ClipData.Item(
+              one.has("text") ? one.optString("text") : null,
+              one.has("htmlText") ? one.optString("htmlText") : null,
+              one.optJSONObject("intent") != null ? intent(one.optJSONObject("intent")) : null,
+              one.has("uri") ? Uri.parse(one.optString("uri")) : null);
+      if (clip == null) clip = new ClipData(description, item);
+      else clip.addItem(item);
+    }
+    if (clip == null) throw new IllegalArgumentException("a clip of no items");
+    return clip;
+  }
+
+  /**
+   * [value] as {@code {class, items}}: its class and what its {@code writeToParcel} wrote, as
+   * {@code binder-wire/1} items. Throws {@link IllegalArgumentException} when an item has no
+   * binder-wire form (a file descriptor).
+   */
+  static JSONObject parcelable(Parcelable value) {
+    Parcel parcel = Parcel.obtain();
+    try {
+      value.writeToParcel(parcel, 0);
+      return new Protocol.Json()
+          .put("class", value.getClass().getName())
+          .put("items", ParcelItems.encode(parcel))
+          .object();
+    } finally {
+      parcel.recycle();
+    }
+  }
+
+  /** The parcelable [json] describes ({@link #parcelable}), made by [creator]. */
+  static <T> T parcelable(JSONObject json, Parcelable.Creator<T> creator) {
+    Parcel parcel = Parcel.obtain();
+    try {
+      ParcelItems.decode(parcel, json.getJSONArray("items"));
+      return creator.createFromParcel(parcel);
+    } catch (JSONException e) {
+      throw new IllegalArgumentException(e);
+    } finally {
+      parcel.recycle();
+    }
+  }
+
+  /** The parcelable [json] describes, made by its class's {@code CREATOR}. */
+  private static Parcelable parcelable(JSONObject json) {
+    String name = json.optString("class");
+    try {
+      Class<?> type = Class.forName(name, true, AndroidValues.class.getClassLoader());
+      Parcelable.Creator<?> creator =
+          (Parcelable.Creator<?>) type.getField("CREATOR").get(null);
+      return (Parcelable) parcelable(json, creator);
+    } catch (ReflectiveOperationException | ClassCastException e) {
+      throw new IllegalArgumentException("no Parcelable " + name, e);
+    }
+  }
+
+  /** A scalar as {@code [tag, value]}: what a ContentValues holds. */
+  private static JSONArray scalar(Object v, String key) {
+    JSONArray tagged = new JSONArray();
+    try {
+      if (v == null) return tagged.put("null").put(JSONObject.NULL);
+      if (v instanceof String) return tagged.put("s").put(v);
+      if (v instanceof Integer) return tagged.put("i").put(v);
+      if (v instanceof Long) return tagged.put("l").put(v);
+      if (v instanceof Short) return tagged.put("h").put(((Short) v).intValue());
+      if (v instanceof Byte) return tagged.put("y").put(((Byte) v).intValue());
+      if (v instanceof Boolean) return tagged.put("z").put(v);
+      if (v instanceof Float) return tagged.put("f").put((double) (Float) v);
+      if (v instanceof Double) return tagged.put("d").put(v);
+      if (v instanceof byte[]) {
+        return tagged.put("b").put(Base64.getEncoder().encodeToString((byte[]) v));
+      }
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    throw new IllegalArgumentException("value " + key + " of " + v.getClass() + " cannot cross");
   }
 
   /** [bundle] as {@code {key: [tag, value]}}. */
@@ -122,6 +348,8 @@ final class AndroidValues {
     if (v instanceof String) return tagged.put("s").put(v);
     if (v instanceof Integer) return tagged.put("i").put(v);
     if (v instanceof Long) return tagged.put("l").put(v);
+    if (v instanceof Short) return tagged.put("h").put(((Short) v).intValue());
+    if (v instanceof Byte) return tagged.put("y").put(((Byte) v).intValue());
     if (v instanceof Boolean) return tagged.put("z").put(v);
     if (v instanceof Float) return tagged.put("f").put((double) (Float) v);
     if (v instanceof Double) return tagged.put("d").put(v);
@@ -164,6 +392,14 @@ final class AndroidValues {
     if (v instanceof Uri) return tagged.put("u").put(v.toString());
     if (v instanceof Bundle) return tagged.put("bundle").put(bundle((Bundle) v));
     if (v instanceof Intent) return tagged.put("intent").put(intent((Intent) v));
+    if (v instanceof IBinder) return tagged.put("binder").put(BinderParcels.ref((IBinder) v));
+    if (v instanceof Parcelable) {
+      try {
+        return tagged.put("parcelable").put(parcelable((Parcelable) v));
+      } catch (IllegalArgumentException noBinderWireForm) {
+        // A file descriptor in it: marshalled below.
+      }
+    }
     // Anything else: the one-entry bundle that holds it, marshalled.
     Bundle one = new Bundle();
     if (v instanceof Parcelable) one.putParcelable(key, (Parcelable) v);
@@ -190,6 +426,12 @@ final class AndroidValues {
         return;
       case "l":
         bundle.putLong(key, ((Number) value).longValue());
+        return;
+      case "h":
+        bundle.putShort(key, ((Number) value).shortValue());
+        return;
+      case "y":
+        bundle.putByte(key, ((Number) value).byteValue());
         return;
       case "z":
         bundle.putBoolean(key, (Boolean) value);
@@ -278,6 +520,12 @@ final class AndroidValues {
         return;
       case "intent":
         bundle.putParcelable(key, intent((JSONObject) value));
+        return;
+      case "binder":
+        bundle.putBinder(key, BinderParcels.binder((JSONObject) value));
+        return;
+      case "parcelable":
+        bundle.putParcelable(key, parcelable((JSONObject) value));
         return;
       case "parcel":
         {

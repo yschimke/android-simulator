@@ -130,40 +130,8 @@
       }
     },
     "intent": {
-      "description": "An intent as Intents.toJson writes it. In wear-datalayer/1 extras are strings (String.valueOf of each value): typed extras are lost, a known gap that android-values/1 will close.",
-      "type": "object",
-      "properties": {
-        "action": {
-          "type": "string"
-        },
-        "data": {
-          "type": "string"
-        },
-        "type": {
-          "type": "string"
-        },
-        "component": {
-          "type": "string"
-        },
-        "package": {
-          "type": "string"
-        },
-        "categories": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "flags": {
-          "type": "integer"
-        },
-        "extras": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        }
-      }
+      "description": "The intent, as android-values/1 writes it: extras keep their types.",
+      "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent"
     },
     "frames": {
       "hello": {

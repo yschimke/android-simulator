@@ -97,9 +97,11 @@ public class WatchFaceScenariosRobolectricTest {
     assertNotNull(fakeGoal);
     assertTrue(fakeGoal instanceof ComplicationData);
 
-    String encoded = Parcels.encode(fakeGoal);
-    assertNotNull(encoded);
-    Object decoded = ComplicationParcels.decodeParcelable(cl, encoded);
+    Object encoded = ComplicationParcels.encodeParcelable(fakeGoal);
+    assertTrue(encoded instanceof JSONObject);
+    // As it crosses the bus: JSON text, read back.
+    Object decoded =
+        ComplicationParcels.decodeParcelable(cl, new JSONObject(encoded.toString()));
     assertTrue(decoded instanceof ComplicationData);
     ComplicationData goalData = (ComplicationData) decoded;
     assertEquals(13, goalData.getType());

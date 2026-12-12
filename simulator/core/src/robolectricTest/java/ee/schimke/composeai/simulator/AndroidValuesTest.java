@@ -3,11 +3,16 @@ package ee.schimke.composeai.simulator;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ComponentName;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.Bundle;
 import java.util.ArrayList;
 import java.util.List;
@@ -69,11 +74,20 @@ public class AndroidValuesTest {
             .putStringArrayListExtra("sl", names)
             .putIntegerArrayListExtra("il", numbers)
             .putExtra("c", (CharSequence) new StringBuilder("chars"))
-            .putExtra("parcel", new ComponentName("com.example", "com.example.X"));
+            .putExtra("parcelable", new ComponentName("com.example", "com.example.X"))
+            .putExtra("h", (short) -2)
+            .putExtra("y", (byte) 9)
+            .putExtra("parcel", new java.util.Date(5));
     JSONObject json = AndroidValues.intent(intent);
     JSONObject extras = json.getJSONObject("extras");
     assertEquals("[\"i\",7]", extras.getJSONArray("i").toString());
     assertEquals("[\"l\",1099511627776]", extras.getJSONArray("l").toString());
+    assertEquals("[\"h\",-2]", extras.getJSONArray("h").toString());
+    assertEquals("[\"y\",9]", extras.getJSONArray("y").toString());
+    assertEquals("parcelable", extras.getJSONArray("parcelable").getString(0));
+    assertEquals(
+        "android.content.ComponentName",
+        extras.getJSONArray("parcelable").getJSONObject(1).getString("class"));
     assertEquals("parcel", extras.getJSONArray("parcel").getString(0));
     // Through text, as it crosses the bus.
     Bundle back = AndroidValues.intent(new JSONObject(json.toString())).getExtras();
@@ -96,7 +110,70 @@ public class AndroidValuesTest {
     assertEquals("chars", back.getCharSequence("c").toString());
     assertEquals(
         new ComponentName("com.example", "com.example.X"),
-        back.getParcelable("parcel", ComponentName.class));
+        back.getParcelable("parcelable", ComponentName.class));
+    assertEquals(-2, back.getShort("h"));
+    assertEquals(9, back.getByte("y"));
+    assertEquals(new java.util.Date(5), back.getSerializable("parcel", java.util.Date.class));
+  }
+
+  @Test
+  public void aBinderExtraCrossesAsItsRef() throws Exception {
+    Binder binder = new Binder();
+    Bundle bundle = new Bundle();
+    bundle.putBinder("cb", binder);
+    JSONObject json = new JSONObject(AndroidValues.bundle(bundle).toString());
+    assertEquals("binder", json.getJSONArray("cb").getString(0));
+    assertTrue(json.getJSONArray("cb").getJSONObject(1).has("life"));
+    assertSame(binder, AndroidValues.bundle(json).getBinder("cb"));
+  }
+
+  @Test
+  public void anIntentKeepsItsClipAndSelector() throws Exception {
+    Intent intent = new Intent(Intent.ACTION_SEND).setType("image/png");
+    intent.setClipData(ClipData.newRawUri("shot", Uri.parse("content://shots/1")));
+    intent.setSelector(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY));
+    JSONObject json = new JSONObject(AndroidValues.intent(intent).toString());
+    assertEquals(
+        "content://shots/1",
+        json.getJSONObject("clipData").getJSONArray("items").getJSONObject(0).getString("uri"));
+    Intent back = AndroidValues.intent(json);
+    assertEquals(Uri.parse("content://shots/1"), back.getClipData().getItemAt(0).getUri());
+    assertEquals("shot", back.getClipData().getDescription().getLabel().toString());
+    assertTrue(back.getSelector().hasCategory(Intent.CATEGORY_APP_GALLERY));
+  }
+
+  @Test
+  public void aClipKeepsEachItem() throws Exception {
+    ClipData clip = ClipData.newHtmlText("note", "hi", "<b>hi</b>");
+    clip.addItem(new ClipData.Item(new Intent("com.example.OPEN")));
+    JSONObject body = new JSONObject().put("clip", AndroidValues.clipOrNull(clip));
+    ClipData back = AndroidValues.clip(new JSONObject(body.toString()), "clip");
+    assertEquals("note", back.getDescription().getLabel().toString());
+    assertEquals(ClipDescription.MIMETYPE_TEXT_HTML, back.getDescription().getMimeType(0));
+    assertEquals("hi", back.getItemAt(0).getText().toString());
+    assertEquals("<b>hi</b>", back.getItemAt(0).getHtmlText());
+    assertEquals("com.example.OPEN", back.getItemAt(1).getIntent().getAction());
+    assertNull(AndroidValues.clip(new JSONObject("{\"clip\":null}"), "clip"));
+  }
+
+  @Test
+  public void contentValuesKeepTheirTypes() throws Exception {
+    ContentValues values = new ContentValues();
+    values.put("title", "Inbox");
+    values.put("count", 3);
+    values.put("size", 1L << 33);
+    values.put("small", (short) 4);
+    values.put("read", false);
+    values.put("score", 0.5);
+    values.put("blob", new byte[] {7});
+    values.putNull("gone");
+    JSONObject body = new JSONObject().put("values", AndroidValues.contentValues(values));
+    ContentValues back = AndroidValues.contentValues(new JSONObject(body.toString()), "values");
+    assertArrayEquals(new byte[] {7}, back.getAsByteArray("blob"));
+    values.remove("blob");
+    back.remove("blob");
+    assertEquals(values, back);
+    assertEquals(Short.class, back.get("small").getClass());
   }
 
   @Test(expected = IllegalArgumentException.class)

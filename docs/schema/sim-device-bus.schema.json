@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yschimke/android-simulator/docs/schema/sim-device-bus.schema.json",
   "title": "sim-device-bus/1",
-  "description": "The device bus between a device's app processes and its world (DeviceBus, World), over sim-transport/1: one node per process, addressed `<package>` (its default process), `<package>:<process>`, or `android` (the world). A request asks one node for an `op` and its reply answers it; a broadcast tells every other node of an `event`; the hub's `bye` says a node left. $defs/ops/<op> gives each op's direction (x-from → x-to), the thread it runs on (x-thread: main, or binder for one that may block on another call), its ordering (x-order), the caller's timeout (x-timeout-ms), its request body and its reply body (false: it never answers), with the errors it fails with (x-errors, by sim-transport/1 error code); $defs/events/<event> each broadcast's body. The world's own ops (notifications, PendingIntent records, device state, bridging) are sim-sysui/1's. Bodies are JSON. Parcels cross as binder-wire/1 items between every pair of nodes; a parcel with an item that has none crosses as jser, base64 of Robolectric's Parcel.marshall, only to a node whose hello speaks parcel-jser. Other values marked jser (Intents, Bundles, ClipData) stay jser until android-values/1 replaces them. A request makes its sender visible to the receiver (PackageVisibility), as an interaction does on a device. Unknown keys in a frame are refused; a later minor version adds them here first.",
+  "description": "The device bus between a device's app processes and its world (DeviceBus, World), over sim-transport/1: one node per process, addressed `<package>` (its default process), `<package>:<process>`, or `android` (the world). A request asks one node for an `op` and its reply answers it; a broadcast tells every other node of an `event`; the hub's `bye` says a node left. $defs/ops/<op> gives each op's direction (x-from → x-to), the thread it runs on (x-thread: main, or binder for one that may block on another call), its ordering (x-order), the caller's timeout (x-timeout-ms), its request body and its reply body (false: it never answers), with the errors it fails with (x-errors, by sim-transport/1 error code); $defs/events/<event> each broadcast's body. The world's own ops (notifications, PendingIntent records, device state, bridging) are sim-sysui/1's. Bodies are JSON. Parcels cross as binder-wire/1 items between every pair of nodes; a parcel with an item that has none crosses as jser, base64 of Robolectric's Parcel.marshall, only to a node whose hello speaks parcel-jser. Intents, bundles, content values, clips and parcelables are android-values/1's. A request makes its sender visible to the receiver (PackageVisibility), as an interaction does on a device. Unknown keys in a frame are refused; a later minor version adds them here first.",
   "oneOf": [
     {
       "$ref": "#/$defs/frames/hello"
@@ -1107,8 +1107,7 @@
           ],
           "properties": {
             "intent": {
-              "$ref": "#/$defs/jser",
-              "description": "The Intent."
+              "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent"
             },
             "foreground": {
               "type": "boolean"
@@ -1150,8 +1149,7 @@
           ],
           "properties": {
             "intent": {
-              "$ref": "#/$defs/jser",
-              "description": "The Intent."
+              "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent"
             }
           },
           "additionalProperties": false
@@ -1188,8 +1186,7 @@
               "minimum": 1
             },
             "intent": {
-              "$ref": "#/$defs/jser",
-              "description": "The Intent."
+              "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent"
             },
             "flags": {
               "type": "integer",
@@ -1464,8 +1461,7 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
-                  "description": "ContentValues."
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/contentValues"
                 }
               ]
             },
@@ -1488,8 +1484,7 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
-                  "description": "A Bundle."
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/bundle"
                 }
               ]
             },
@@ -1607,8 +1602,7 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
-                  "description": "A Bundle."
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/bundle"
                 }
               ]
             },
@@ -1643,8 +1637,7 @@
           ],
           "properties": {
             "intent": {
-              "$ref": "#/$defs/jser",
-              "description": "The Intent."
+              "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent"
             },
             "named": {
               "type": "boolean",
@@ -1699,8 +1692,7 @@
           ],
           "properties": {
             "intent": {
-              "$ref": "#/$defs/jser",
-              "description": "The Intent."
+              "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent"
             },
             "named": {
               "type": "boolean"
@@ -1729,8 +1721,8 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
-                  "description": "The result extras, a Bundle."
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/bundle",
+                  "description": "The result extras."
                 }
               ]
             }
@@ -1765,8 +1757,7 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
-                  "description": "A Bundle."
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/bundle"
                 }
               ]
             },
@@ -1807,7 +1798,7 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent",
                   "description": "The fill-in Intent."
                 }
               ]
@@ -1966,7 +1957,7 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent",
                   "description": "The result Intent."
                 }
               ]
@@ -2273,8 +2264,8 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
-                  "description": "android.support.wearable.complications.ComplicationData."
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/parcelable",
+                  "description": "The source's android.support.wearable.complications.ComplicationData; null when it holds an item with no binder-wire form."
                 }
               ]
             },
@@ -2354,8 +2345,7 @@
               ]
             },
             "intent": {
-              "$ref": "#/$defs/jser",
-              "description": "The Intent."
+              "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent"
             },
             "permission": {
               "oneOf": [
@@ -2414,8 +2404,7 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
-                  "description": "The ClipData."
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/clip"
                 }
               ]
             },
@@ -2442,8 +2431,7 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
-                  "description": "The ClipData."
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/clip"
                 }
               ]
             },
@@ -2677,7 +2665,7 @@
                   "type": "null"
                 },
                 {
-                  "$ref": "#/$defs/jser",
+                  "$ref": "https://github.com/yschimke/android-simulator/docs/schema/android-values.schema.json#/$defs/intent",
                   "description": "The Intent it starts."
                 }
               ]

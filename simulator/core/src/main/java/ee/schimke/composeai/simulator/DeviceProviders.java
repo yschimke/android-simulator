@@ -507,7 +507,7 @@ public final class DeviceProviders {
       case "insert":
         {
           Uri inserted =
-              resolver.insert(uri, Parcels.decode(Protocol.string(body, "values"), ContentValues.CREATOR));
+              resolver.insert(uri, AndroidValues.contentValues(body, "values"));
           return out.put("uri", inserted == null ? null : inserted.toString()).object();
         }
       case "update":
@@ -515,7 +515,7 @@ public final class DeviceProviders {
                 "count",
                 resolver.update(
                     uri,
-                    Parcels.decode(Protocol.string(body, "values"), ContentValues.CREATOR),
+                    AndroidValues.contentValues(body, "values"),
                     Protocol.string(body, "selection"),
                     strings(body.optJSONArray("selectionArgs"))))
             .object();
@@ -536,8 +536,8 @@ public final class DeviceProviders {
                   uri,
                   body.getString("callMethod"),
                   Protocol.string(body, "arg"),
-                  Parcels.decode(Protocol.string(body, "extras"), Bundle.CREATOR));
-          return out.put("extras", result == null ? null : Parcels.encode(result)).object();
+                  AndroidValues.bundle(body, "extras"));
+          return out.put("extras", AndroidValues.bundleOrNull(result)).object();
         }
       case "openFile":
         {
@@ -755,7 +755,7 @@ public final class DeviceProviders {
               forward(
                   "insert",
                   uri,
-                  new Protocol.Json().put("values", values == null ? null : Parcels.encode(values))),
+                  new Protocol.Json().put("values", AndroidValues.contentValues(values))),
               "uri");
       return inserted == null ? null : Uri.parse(inserted);
     }
@@ -766,7 +766,7 @@ public final class DeviceProviders {
               "update",
               uri,
               new Protocol.Json()
-                  .put("values", values == null ? null : Parcels.encode(values))
+                  .put("values", AndroidValues.contentValues(values))
                   .put("selection", selection)
                   .put("selectionArgs", json(selectionArgs)))
           .optInt("count");
@@ -789,17 +789,15 @@ public final class DeviceProviders {
 
     @Override
     public Bundle call(String authority, String method, String arg, Bundle extras) {
-      String result =
-          Protocol.string(
-              forward(
-                  "call",
-                  Uri.parse("content://" + authority),
-                  new Protocol.Json()
-                      .put("callMethod", method)
-                      .put("arg", arg)
-                      .put("extras", extras == null ? null : Parcels.encode(extras))),
-              "extras");
-      return Parcels.decode(result, Bundle.CREATOR);
+      return AndroidValues.bundle(
+          forward(
+              "call",
+              Uri.parse("content://" + authority),
+              new Protocol.Json()
+                  .put("callMethod", method)
+                  .put("arg", arg)
+                  .put("extras", AndroidValues.bundleOrNull(extras))),
+          "extras");
     }
 
     @Override

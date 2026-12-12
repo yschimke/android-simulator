@@ -168,7 +168,7 @@ public final class DeviceServices {
     checkAccess(service, "start");
     JSONObject request =
         new Protocol.Json()
-            .put("intent", Parcels.encode(service))
+            .put("intent", AndroidValues.intent(service))
             .put("foreground", foreground)
             .object();
     if (!DeviceBus.joined()) {
@@ -194,12 +194,12 @@ public final class DeviceServices {
       DeviceBus.request(
           ownerOf(service),
           STOP,
-          new Protocol.Json().put("intent", Parcels.encode(service)).object(),
+          new Protocol.Json().put("intent", AndroidValues.intent(service)).object(),
           true);
       return false;
     }
     JSONObject answer =
-        ask(ownerOf(service), STOP, new Protocol.Json().put("intent", Parcels.encode(service)).object());
+        ask(ownerOf(service), STOP, new Protocol.Json().put("intent", AndroidValues.intent(service)).object());
     return answer != null && answer.optBoolean("stopped");
   }
 
@@ -228,7 +228,7 @@ public final class DeviceServices {
             BIND,
             new Protocol.Json()
                 .put("id", id)
-                .put("intent", Parcels.encode(service))
+                .put("intent", AndroidValues.intent(service))
                 .put("flags", flags)
                 .object(),
             true)
@@ -397,7 +397,7 @@ public final class DeviceServices {
     DeviceBus.on(
         START,
         (from, body, reply) -> {
-          Intent intent = Parcels.decode(Protocol.string(body, "intent"), Intent.CREATOR);
+          Intent intent = AndroidValues.intent(body, "intent");
           ComponentName started =
               body.optBoolean("foreground")
                   ? app.startForegroundService(intent)
@@ -410,7 +410,7 @@ public final class DeviceServices {
     DeviceBus.on(
         STOP,
         (from, body, reply) -> {
-          Intent intent = Parcels.decode(Protocol.string(body, "intent"), Intent.CREATOR);
+          Intent intent = AndroidValues.intent(body, "intent");
           // Whether it was running, which is what a device answers; Robolectric answers false.
           Navigator navigator = Navigator.current();
           boolean running = navigator != null && navigator.isStarted(intent);
@@ -421,7 +421,7 @@ public final class DeviceServices {
         BIND,
         (from, body, reply) -> {
           String key = from + "/" + body.getLong("id");
-          Intent intent = Parcels.decode(Protocol.string(body, "intent"), Intent.CREATOR);
+          Intent intent = AndroidValues.intent(body, "intent");
           boolean[] answered = {false};
           ServiceConnection connection =
               new ServiceConnection() {

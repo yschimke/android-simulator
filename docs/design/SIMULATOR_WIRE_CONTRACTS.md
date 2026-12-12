@@ -105,15 +105,15 @@ Built-in op: `ping` (answered as soon as a node serves; used to wait for on-dema
 | Area | Requests (`op`) | Broadcasts (`event`) | Body encoding |
 |---|---|---|---|
 | Binder | `binderTransact` (binder thread; oneway calls serialized per binder) | — | `items`: `binder-wire/1`, between every pair of nodes; `jser` only for an item with no binder-wire form, to a node that speaks `parcel-jser` |
-| Services | `serviceStart`, `serviceStop`, `serviceBind`, `serviceUnbind`, `serviceTransact` | — | `intent`: base64 **jser** `Intent`; bind answers a binder token; transact parcels as `binderTransact`'s |
-| Broadcasts | `orderedTargets`, `orderedDeliver`, `grantClaim` | `intent` | `intent`, `extras`: **jser** |
-| Providers | `provider` (query/insert/update/delete/getType/call/openFile) | `notifyChange` | `values`/`extras`: **jser**; cursor: typed rows `["i"|"f"|"s"|"b"|"n", v]` (portable) |
-| PendingIntents | `pendingSend`, `pendingCancel` (binder thread) | — | `fillIn`: **jser**; token `{id, life}` |
+| Services | `serviceStart`, `serviceStop`, `serviceBind`, `serviceUnbind`, `serviceTransact` | — | `intent`: `android-values/1`; bind answers a binder token; transact parcels as `binderTransact`'s |
+| Broadcasts | `orderedTargets`, `orderedDeliver`, `grantClaim` | `intent` | `intent`, `extras`: `android-values/1` |
+| Providers | `provider` (query/insert/update/delete/getType/call/openFile) | `notifyChange` | `values`/`extras`: `android-values/1`; cursor: typed rows `["i"|"f"|"s"|"b"|"n", v]` (portable) |
+| PendingIntents | `pendingSend`, `pendingCancel` (binder thread) | — | `fillIn`: `android-values/1`; token `{id, life}` |
 | Processes | `processExit` (never answered) | `processPermissions`, `processAppSettings` | JSON |
-| Settings / clipboard | — | `setting`, `settingsSync`, `clipboard`, `clipboardSync` | JSON; clip **jser** |
+| Settings / clipboard | — | `setting`, `settingsSync`, `clipboard`, `clipboardSync` | JSON; clip `android-values/1` |
 | App Functions | `appFunction.execute` | — | JSON |
-| Launcher / screens | `activityResult`, `screenshot` | `foreground`, `label` | JSON; intents **jser** |
-| Wear complications | `complicationActivate`, `…Update`, `…Reevaluate`, `…Deactivate`, `…Data`, `…Tap` | `complicationRequestUpdate`, `watchfacePalette`, `watchfacePaletteSync` | `data`: **jser** `ComplicationData` parcelable, plus a JSON summary |
+| Launcher / screens | `activityResult`, `screenshot` | `foreground`, `label` | JSON; intents `android-values/1` |
+| Wear complications | `complicationActivate`, `…Update`, `…Reevaluate`, `…Deactivate`, `…Data`, `…Tap` | `complicationRequestUpdate`, `watchfacePalette`, `watchfacePaletteSync` | `data`: `ComplicationData` as an `android-values/1` parcelable, plus a JSON summary |
 | World | `worldServices`, `binderTransact` (to `android`) | — | JSON + `binder-wire/1` |
 
 **Semantics a second implementation must match**, today found only in code:
@@ -160,9 +160,10 @@ Ordered by how much they block another implementation.
 
 1. **`Parcel.marshall()` on the device bus.** `Parcels.encode` and `BinderParcels.marshall` send
    base64 of Robolectric's `marshall()`, which is `ObjectOutputStream` over `ShadowParcel`'s
-   item objects. Every `Intent`, `Bundle` and `ContentValues` crosses this way. Nothing but a
+   item objects. Every `Intent`, `Bundle` and `ContentValues` crossed this way. Nothing but a
    Robolectric JVM with compatible shadow classes can read it — not a real device, not the world,
-   not a different Robolectric version. **Parcels are done**: every `binderTransact` and
+   not a different Robolectric version. **Done**: intents, bundles, content values, clips and
+   `ComplicationData` cross as `android-values/1` (below), and every `binderTransact` and
    `serviceTransact` parcel crosses as `binder-wire/1` items between every pair of nodes; one with
    an item that has no binder-wire form crosses as `jser` only to a node whose `hello` speaks
    `parcel-jser`, and fails with `IllegalArgumentException` to any other.
@@ -173,6 +174,8 @@ Ordered by how much they block another implementation.
 3. **Intents over the Data Layer are lossy.** `Intents.toJson` writes extras as
    `String.valueOf(value)`, so a remote activity's `int`/`boolean`/`Bundle` extras arrive as strings,
    and `fromJson` cannot restore them. On a device `RemoteActivityHelper` keeps them typed.
+   **Done**: the `activity` frame's intent is `android-values/1`'s; `Intents.toJson` is left for
+   the control protocol's events, which people read.
 4. **No version or capability negotiation.** Neither `hello` said which payload encodings it
    speaks, so changing one was a flag day. **Done for the device bus**: its `hello` carries
    `speaks` (`binder-wire/1` always, `parcel-jser` from a Robolectric JVM), and every running node
@@ -212,7 +215,7 @@ independently:
 | Contract | Covers | First version from |
 |---|---|---|
 | `sim-transport/1` | L0: framing, limits, hello deadline, hub routing, `bye`, held requests | **Published**: `DataLayerHub`, routing by `to` |
-| `sim-device-bus/1` | L1a envelope and each op's request/reply body | **Published**: `DeviceBus`'s frames and the op catalogue above; jser bodies until `android-values/1` |
+| `sim-device-bus/1` | L1a envelope and each op's request/reply body | **Published**: `DeviceBus`'s frames and the op catalogue above; values in `android-values/1` |
 | `wear-datalayer/1` | L1b frames | **Published**: `DataLayer`'s frames as they are, gaps (string extras, no channel flow control) noted in the schema |
 | `android-values/1` | L2: how `Intent`, `Bundle`, `ContentValues`, `Cursor`, binder refs, file descriptors cross | `binder-wire/1` + `DataMapJson`'s typed values + `DeviceProviders.rows` |
 
@@ -227,13 +230,15 @@ Concretely:
    (`package` is done; there is no `pkg` to keep reading.) A sender picks the best encoding both sides list; the jser form
    becomes a named, optional, deprecated encoding instead of the default. **Done on the device
    bus** for parcels: `speaks` is `["binder-wire/1", "parcel-jser"]` from an app and
-   `["binder-wire/1"]` from the world; `android-values/1` joins it as it replaces the other jser
-   bodies.
+   `["binder-wire/1"]` from the world. The other bodies are `android-values/1` unconditionally,
+   so it needs no entry.
 3. **`android-values/1`.** A typed JSON value per Android type, reusing what exists. Intents and
    bundles are published ([`android-values.schema.json`](../schema/android-values.schema.json),
-   `AndroidValues` in `:simulator-core`), first for the world's `PendingIntent` records; a value
-   outside the tag set is `parcel`, its one-entry bundle marshalled, until `parcelable` as items
-   lands:
+   `AndroidValues` in `:simulator-core`), first for the world's `PendingIntent` records. **Done**
+   for every device-bus body and the Data Layer's `activity` frame, with `parcelable` as items, a
+   `binder` tag, `h`/`y` for shorts and bytes, `contentValues`, `clip`, and an intent's `clipData`
+   and `selector`. A value none of these carries (a `Serializable`, a parcelable holding a file
+   descriptor) is still `parcel`, its one-entry bundle marshalled:
    - Parcel: `binder-wire/1` items, unchanged.
    - `Bundle`/extras: `{key: [tag, value]}` with the DataMap tag set (`i`,`l`,`f`,`d`,`z`,`s`,`b`,
      arrays, nested bundle, `parcelable` → `{class, items}` written by its `writeToParcel` as
@@ -326,7 +331,7 @@ simulator. The contracts let their *callers* be anything; they do not make the p
 |---|---|
 | Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode. `sim-transport/1`, `wear-datalayer/1` and `sim-device-bus/1` **done**; the debug mode is left | 1–2 days |
 | `hello.speaks` negotiation; app-to-app `binderTransact` over `binder-wire/1` when both speak it (World path generalised); jser kept as fallback. **Done**: binder-wire/1 is every node's default, jser a negotiated fallback for items with no binder-wire form | 2–3 days |
-| `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras). Intents and bundles **done**, for `PendingIntent` records (`SIMULATOR_SYSUI_WORLD.md`) | 3–4 days |
+| `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras). **Done**: every device-bus body and the `activity` frame; no jser left but the negotiated parcel fallback and `parcel` values | 3–4 days |
 | Unified error envelope; hub routes by `to`. Both **done** (`sim-transport/1`, above) | 1 day |
 | Per-op body schemas with semantic annotations. **Done** for `sim-device-bus/1` and `sim-sysui/1` (`x-thread`, `x-order`, `x-timeout-ms`, `x-errors`) | 2–3 days |
 | Python conformance peer + recorded fixtures in CI | 2–3 days |
