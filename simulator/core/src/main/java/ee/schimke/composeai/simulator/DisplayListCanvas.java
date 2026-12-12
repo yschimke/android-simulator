@@ -856,6 +856,7 @@ public final class DisplayListCanvas extends Canvas {
       raster(pixels);
       return;
     }
+    if (paint.getLetterSpacing() != 0f) advances(text, paint, p);
     draw(
         () -> {
           if (direction != null) {
@@ -865,6 +866,22 @@ public final class DisplayListCanvas extends Canvas {
           }
         },
         pixels);
+  }
+
+  /**
+   * Letter-spaced text's {@code advances}: each UTF-16 char's advance, the spacing included (0 for
+   * the rest of a cluster), so a frontend without letter spacing can place its clusters.
+   */
+  private static void advances(String text, Paint paint, JSONObject p) {
+    float[] widths = new float[text.length()];
+    paint.getTextWidths(text, widths);
+    JSONArray advances = new JSONArray();
+    for (float width : widths) advances.put(DisplayLists.number(width));
+    try {
+      p.put("advances", advances);
+    } catch (org.json.JSONException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   // Images
