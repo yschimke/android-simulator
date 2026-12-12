@@ -15,3 +15,17 @@ beforeSettings { settings ->
     url = mirror
   }
 }
+
+// Robolectric's own downloads in test JVMs (android-all, about 200 MB per API level) through the
+// mirror too: left alone it asks Maven Central first and gets the same 429. A build that names its
+// own repository (host-natives/verify, through the COO cache) keeps it.
+def robolectricRepo = 'robolectric.dependency.repo.url'
+gradle.projectsEvaluated {
+  gradle.rootProject.allprojects { project ->
+    project.tasks.withType(Test).configureEach { test ->
+      if (!test.systemProperties.containsKey(robolectricRepo)) {
+        test.systemProperty(robolectricRepo, mirror.replaceAll('/$', ''))
+      }
+    }
+  }
+}

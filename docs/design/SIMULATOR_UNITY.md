@@ -102,6 +102,11 @@ real player meets that `samples/native-gl` did not:
   "next vsync", which the main thread's always took, so that one never had a frame and the player
   waited forever after its first frames. `SimulatorShadowDisplayEventReceiver` gives a receiver on
   any other looper vsyncs of its own, on its looper at the simulator's frame delay.
+- **Unity 6.0's later players (6000.0.85f2).** Their `libunity.so` lists `libmediandk.so` as a
+  dependency, though it imports nothing from it, so the stand-ins include an empty one. Their
+  GameActivity (the Game Development Kit's 4.4) finds `libmain.so` with
+  `((BaseDexClassLoader) getClassLoader()).findLibrary("main")`; the converter rewrites that cast
+  to `AppClassLoaders.asBaseDex`, whose stand-in loader looks in the app's `nativeLibraryDir`.
 
 Still untested: GameActivity's `InputEnabledSurfaceView` and GameTextInput (Alto's uses
 `UnityPlayerActivity`), and speed (llvmpipe on a CPU, every frame read back). The
@@ -119,15 +124,22 @@ alone, and GameActivity (or `-sampleEntry Activity` for `UnityPlayerActivity`).
 The [Unity Sample](../../.github/workflows/unity-sample.yml) workflow builds it with game-ci's
 `unity-builder` and runs it with `simulator_smoke.py --check unity`, which waits for
 `UnitySample: PASS 60 frames`, checks the screenshot's colours, taps and checks again. It runs only
-by hand (Actions → Unity Sample → Run workflow), not on pull requests: a build takes a Unity licence
-(`UNITY_EMAIL`, `UNITY_PASSWORD`, and `UNITY_LICENSE` or `UNITY_SERIAL` as repository secrets) and
-most of an hour. Without a licence, its `apk-urls` input skips the build and tries Unity APKs
+by hand (Actions → Unity Sample → Run workflow), not on pull requests. By default it runs the
+sample's APK from a GitHub release (the workflow's `SAMPLE_APK_URL`, checked against
+`SAMPLE_APK_SHA256`), built once locally, so it needs no Unity licence. When `samples/unity` or its
+Unity version changes, build it again locally (below), attach it to a new release
+(`gh release create unity-sample-<unity version> unity-sample.apk --prerelease`) and update both
+values. `source: build` builds it in CI instead, which takes a Unity licence (`UNITY_EMAIL`,
+`UNITY_PASSWORD`, and `UNITY_LICENSE` or `UNITY_SERIAL` as repository secrets; an account that signs
+in with Google, Apple or 2FA cannot log in from batch mode) and most of an hour. Its `apk-urls` input
+skips the sample and tries Unity APKs
 someone else built: it lists each one's ABIs in the run's summary and runs the first with an
 x86_64 `libunity.so` (`--check launch`: still running a minute later, a screenshot, and the log's
 `Unity` lines). Its artifacts are the APK (`unity-sample-apk`) and the simulator's screenshots and
 log (`unity-sample-simulator`). To build it locally, open `samples/unity` in Unity 6 with Android
 Build Support, or run the editor with
-`-batchmode -quit -projectPath samples/unity -buildTarget Android -executeMethod SimulatorBuild.Build`.
+`-batchmode -quit -projectPath samples/unity -buildTarget Android -executeMethod SimulatorBuild.Build
+-customBuildPath <apk> -sampleEntry GameActivity`.
 
 ## Not done
 

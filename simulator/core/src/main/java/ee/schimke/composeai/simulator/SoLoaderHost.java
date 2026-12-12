@@ -178,6 +178,7 @@ public final class SoLoaderHost {
           "libjnigraphics.so",
           "libz.so",
           "libstdc++.so",
+          "libmediandk.so",
           "libEGL.so",
           "libGLESv2.so",
           "libGLESv3.so",

@@ -15,6 +15,8 @@
 # - libz.so: glibc's zlib (libz.so.1), under the name Android links it by;
 # - libstdc++.so: empty; bionic's is operator new/delete and __cxa_*, which glibc and libc++
 #   already give, but libraries (Facebook Conceal, uCrop) still list it;
+# - libmediandk.so: empty; Unity 6.0's libunity.so (6000.0.85f2) lists it but imports nothing from
+#   it, looking its AMedia* functions up at run time, so here it finds none and goes without;
 # - libEGL.so: Android's EGL over the simulator's host EGL (HostGl's display, Mesa's), window
 #   surfaces drawn into pbuffers whose frames each swap hands to the simulator's Java to show, as
 #   Java's OpenGL ES frames are (egl.c); with no host EGL, an EGL with no display;
@@ -42,6 +44,7 @@ echo "" > "$work/empty.c"
 "$cc" -shared -fPIC -Wl,-soname,libdl.so -o "$out/libdl.so" "$work/empty.c" -ldl
 "$cc" -shared -fPIC -Wl,-soname,libm.so -o "$out/libm.so" "$work/empty.c" -lm
 "$cc" -shared -fPIC -Wl,-soname,libstdc++.so -o "$out/libstdc++.so" "$work/empty.c"
+"$cc" -shared -fPIC -Wl,-soname,libmediandk.so -o "$out/libmediandk.so" "$work/empty.c"
 "$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libOpenSLES.so \
   -o "$out/libOpenSLES.so" "$here/opensles.c" -ldl
 "$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libaaudio.so \
