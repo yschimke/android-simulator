@@ -150,9 +150,14 @@ public final class LaunchMain {
     // In a sandbox with no network of its own: the app's traffic goes through the desktop shell's
     // proxy. Set before NetworkGate and any client reads the proxy settings.
     ProxyRelay.install();
+    // --fake-services: its CA, minted now, joins --proxy-ca's before the trust store is built.
+    FakeServices.prepare();
     // --http-proxy / --proxy-ca: a proxy of the person's own (MockServer), and its CA trusted.
     String upstream = UpstreamProxy.install();
     if (upstream != null) System.err.println("android-simulator: network: " + upstream);
+    // --fake-services: its proxy in front of whichever the two above set.
+    String fakes = FakeServices.start();
+    if (fakes != null) System.err.println("android-simulator: network: " + fakes);
     ee.schimke.composeai.simulator.net.NetworkGate.install();
     // --pcap: the app's connections from its first, before any app code runs.
     ee.schimke.composeai.simulator.net.PcapCapture.startFromProperty();

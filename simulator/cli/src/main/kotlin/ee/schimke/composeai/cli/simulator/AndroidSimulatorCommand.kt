@@ -490,6 +490,14 @@ class AndroidSimulatorCommand(
           "sandbox and --sandbox-network proxy",
       )
     }
+    val fakeServicesProperties =
+      args.flagValue("--fake-services")?.let { raw ->
+        val sets = raw.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        sets
+          .firstOrNull { it !in FAKE_SERVICE_SETS }
+          ?.let { fail("unknown --fake-services $it (${FAKE_SERVICE_SETS.joinToString(", ")})") }
+        if (sets.isEmpty()) emptyMap() else mapOf(FAKE_SERVICES_PROPERTY to sets.joinToString(","))
+      } ?: emptyMap()
     val userCaFiles = args.flagValuesAll("--user-ca").map { File(it).absoluteFile }
     userCaFiles.firstOrNull { !it.isFile }?.let { fail("no such --user-ca file: ${it.path}") }
     val userCaProperties =
@@ -1537,6 +1545,7 @@ class AndroidSimulatorCommand(
             mapTilesProperties +
             assetLinksProperties +
             httpProxyProperties +
+            fakeServicesProperties +
             userCaProperties +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
@@ -3883,6 +3892,11 @@ class AndroidSimulatorCommand(
 
     private const val WARM_UP_TIMEOUT_S = 180L
 
+    /** `:simulator-host`'s `FakeServices.PROPERTY`: `--fake-services`, its sets. */
+    const val FAKE_SERVICES_PROPERTY = "composeai.simulator.fakeServices"
+    /** `:simulator-host`'s `FakeServices.SETS`. */
+    val FAKE_SERVICE_SETS = listOf("unity")
+
     /** `:simulator-host`'s `ProxyRelay.PROPERTY`. */
     const val PROXY_SOCKET_PROPERTY = SimulatorJvm.PROPERTY_PROXY_SOCKET
     const val PROXY_PORT_PROPERTY = SimulatorJvm.PROPERTY_PROXY_PORT
@@ -4371,6 +4385,9 @@ class AndroidSimulatorCommand(
                               stays direct. The simulated network still applies.
         --proxy-ca <pem>      A CA the app trusts as well as the usual roots: the one your
                               proxy signs its HTTPS answers with (repeatable).
+        --fake-services <set> Answer the services an app's engine calls by itself, rather
+                              than the real ones: unity (Unity's analytics and remote settings,
+                              for its Java and native clients alike).
         --user-ca <pem>       A CA installed as the device's user CA (repeatable): trusted where
                               the app's network security config names `user` (PEM or DER).
         --pcap <file>         Write a Wireshark capture (pcapng) of the app's TCP connections

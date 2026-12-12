@@ -221,6 +221,33 @@ public final class SoLoaderHost {
   /** Empties native code's error report (android_simulator_errors_clear). */
   private static native void nativeClearErrors();
 
+  /** setenv(3) in this process, for the native code the bionic route loads. */
+  private static native void setenv(String name, String value);
+
+  /** {@code FakeServices.NATIVE_PROXY_PROPERTY}. */
+  static final String NATIVE_PROXY = "composeai.simulator.nativeProxy";
+
+  /**
+   * {@code --fake-services}' proxy as native code's too, before any of the APK's libraries load:
+   * libcurl (Unity's {@code UnityWebRequest}) reads {@code https_proxy} and the rest from the
+   * environment, not the JVM's settings.
+   */
+  private static void nativeProxy() {
+    String proxy = System.getProperty(NATIVE_PROXY, "");
+    if (proxy.isEmpty()) return;
+    try {
+      for (String name : new String[] {"https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"}) {
+        setenv(name, proxy);
+      }
+    } catch (UnsatisfiedLinkError e) {
+      ee.schimke.composeai.simulator.errors.ErrorReport.simulator(
+          "native library",
+          "--fake-services: libbionicloader.so has no setenv; rebuild the bionic stand-ins ("
+              + e.getMessage()
+              + ")");
+    }
+  }
+
   /**
    * Loads {@link #BIONIC_DIR}'s libraries now, if it is set: before the app starts, so that an app
    * which calls {@code System.loadLibrary} itself, not through SoLoader, finds them loaded. Once.
@@ -242,6 +269,7 @@ public final class SoLoaderHost {
     System.load(new File(dir, "libbionicloader.so").getAbsolutePath());
     ee.schimke.composeai.simulator.errors.ErrorReport.nativeSource(
         SoLoaderHost::nativeErrors, SoLoaderHost::nativeClearErrors);
+    nativeProxy();
     Set<String> visited = new HashSet<>();
     for (File lib : libs) bindInOrder(lib, visited);
   }

@@ -88,6 +88,10 @@ once its imports resolve. In LNReader's 30 libraries:
      they are one clock, and engines mix them: Robolectric's starts at 100 ms, and Unity's player,
      comparing a frame time from Java with its own reads, counted every frame as 0.00001 s of
      unscaled time, so Alto's Odyssey's splash fades never finished.
+   - Native code's HTTP clients read their proxy from the environment, not the JVM's settings, so
+     `--fake-services` has `libbionicloader.so` set `https_proxy` and the rest (`SoLoaderHost`)
+     before the APK's libraries load: Unity's libcurl then reaches the canned answers too
+     ([SIMULATOR.md](../SIMULATOR.md#canned-answers-for-an-engines-own-services---fake-services)).
    - **`liblog.so`, `libandroid.so`, `libjnigraphics.so`** reuse the React Native host builds'
      shims. `libandroid.so` adds a real `ANativeWindow` over the Java `Surface` it is made from
      (`nativewindow.c`), and the APIs a native main loop uses (`platform.c`): `ALooper` (epoll,

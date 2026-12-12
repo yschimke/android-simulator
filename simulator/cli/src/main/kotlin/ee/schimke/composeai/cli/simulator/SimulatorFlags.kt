@@ -97,6 +97,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--dwf-renderer-apk",
     "--dwf-runtime",
     "--fingerprint",
+    "--fake-services",
     "--firebase-emulator",
     "--firebase-project",
     "--flavor",
