@@ -221,6 +221,28 @@ public final class GmsCast {
   private volatile RouteBridge routes;
   private volatile String receiverAppId;
 
+  /** Whether the receiver fetches what it is loaded with ({@link CastReceiver}). */
+  private volatile boolean fetch = false;
+
+  private volatile long bufferAheadMs = CastReceiver.DEFAULT_BUFFER_AHEAD_MS;
+
+  /** The receiver's fetch of the current load, or null; the last one stays for {@code state}. */
+  private volatile CastReceiver receiver;
+
+  private volatile CastReceiver lastReceiver;
+
+  /** Whether to autoplay once the receiver's fetch has loaded. */
+  private volatile boolean pendingAutoplay;
+
+  /** The simulator's control channel, for {@code cast} events: null in tests. */
+  private volatile java.util.function.BiConsumer<String, JSONObject> events;
+
+  /** Whether the app's Cast calls must be on the main thread, as Play services checks. */
+  private volatile boolean enforceMainThread = true;
+
+  /** Whether discovery found no receivers for want of {@code ACCESS_LOCAL_NETWORK}. */
+  private volatile boolean discoveryBlocked;
+
   private volatile double volume = 0.5;
   private volatile boolean mute = false;
 
@@ -274,6 +296,33 @@ public final class GmsCast {
     GmsCast engine = new GmsCast(null, scheduler);
     active = engine;
     return engine;
+  }
+
+  /**
+   * Play services' {@code Preconditions.checkMainThread}: the Cast framework's {@code CastContext},
+   * {@code SessionManager}, {@code Session} and {@code RemoteMediaClient} calls throw off the main
+   * thread, {@code IllegalStateException: Must be called from the main thread.}
+   */
+  public static void checkMainThread() {
+    GmsCast engine = active;
+    if (engine != null && !engine.enforceMainThread) return;
+    boolean main;
+    try {
+      main = Looper.myLooper() == Looper.getMainLooper();
+    } catch (RuntimeException | LinkageError noLooper) {
+      return; // Unit tests on android.jar's stubs.
+    }
+    if (!main) throw new IllegalStateException("Must be called from the main thread.");
+  }
+
+  /** Where {@code cast} events go: the simulator's control channel. */
+  void setEvents(java.util.function.BiConsumer<String, JSONObject> events) {
+    this.events = events;
+  }
+
+  private void emit(JSONObject body) {
+    java.util.function.BiConsumer<String, JSONObject> sink = events;
+    if (sink != null) sink.accept("cast", body);
   }
 
   public static GmsCast current() {
@@ -432,12 +481,38 @@ public final class GmsCast {
   /** Publishes the receivers as the app's {@code MediaRouter} routes, once, when it can. */
   private synchronized void attachRoutes(ClassLoader loader) {
     if (routes != null || app == null || !hasMediaRouter(loader)) return;
+    // Android 17: a media router whose discovery starts before ACCESS_LOCAL_NETWORK is granted
+    // gets no network routes, and is not sent them once it is: until the process restarts.
+    if (!hasLocalNetworkAccess()) {
+      discoveryBlocked = true;
+      if (!connected && !connecting) setCastState(CAST_STATE_NO_DEVICES_AVAILABLE);
+    }
     try {
       routes = CastMediaRoutes.attach(app, this, receiverAppId(loader));
     } catch (RuntimeException | LinkageError e) {
       // An app whose androidx.mediarouter differs from the one the routes were written for.
       routes = () -> {};
     }
+  }
+
+  /** Whether the app may discover receivers on the local network now (Android 17's permission). */
+  private boolean hasLocalNetworkAccess() {
+    try {
+      if (android.os.Build.VERSION.SDK_INT < 37) return true;
+      return app.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK")
+          == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    } catch (RuntimeException | LinkageError e) {
+      return true;
+    }
+  }
+
+  /** The receivers the app's discovery sees: none when it started without local network access. */
+  List<VirtualDevice> discoveredDevices() {
+    return discoveryBlocked ? new ArrayList<>() : devicesSnapshot();
+  }
+
+  public boolean isDiscoveryBlocked() {
+    return discoveryBlocked;
   }
 
   private void routesChanged() {
@@ -680,7 +755,7 @@ public final class GmsCast {
       devices.removeIf(d -> d.deviceId.equalsIgnoreCase(id));
       devices.add(dev);
     }
-    if (!connected && !connecting) {
+    if (!connected && !connecting && !discoveryBlocked) {
       setCastState(CAST_STATE_NOT_CONNECTED);
     }
     routesChanged();
@@ -766,6 +841,7 @@ public final class GmsCast {
     activeCastDeviceObject = null;
     activeSessionId = null;
 
+    if (stopCasting) cancelReceiver();
     synchronized (progressLock) {
       if (stopCasting) {
         playerState = PLAYER_STATE_IDLE;
@@ -865,21 +941,58 @@ public final class GmsCast {
     Boolean autoplayObj = asBoolean(invokeNoArg(mediaLoadRequestData, "getAutoplay"));
     boolean autoplay = autoplayObj == null || autoplayObj;
     Long currentTime = asLong(invokeNoArg(mediaLoadRequestData, "getCurrentTime"));
-    long pos = currentTime != null && currentTime >= 0 ? currentTime : 0L;
-    return loadMedia(mediaInfo, autoplay, pos, loader);
+    long requested = currentTime != null && currentTime >= 0 ? currentTime : -1L;
+    return loadMedia(mediaInfo, autoplay, Math.max(0L, requested), requested, loader);
   }
 
   public Object loadMediaWithOptions(Object mediaInfo, Object mediaLoadOptions, ClassLoader loader) {
     Boolean autoplayObj = asBoolean(invokeNoArg(mediaLoadOptions, "getAutoplay"));
     boolean autoplay = autoplayObj == null || autoplayObj;
     Long playPos = asLong(invokeNoArg(mediaLoadOptions, "getPlayPosition"));
-    long pos = playPos != null && playPos >= 0 ? playPos : 0L;
-    return loadMedia(mediaInfo, autoplay, pos, loader);
+    long requested = playPos != null && playPos >= 0 ? playPos : -1L;
+    return loadMedia(mediaInfo, autoplay, Math.max(0L, requested), requested, loader);
   }
 
   public Object loadMedia(
       Object mediaInfo, boolean autoplay, long playPositionMs, ClassLoader loader) {
+    return loadMedia(mediaInfo, autoplay, playPositionMs, playPositionMs, loader);
+  }
+
+  /** [requestedStartMs] is -1 when the load names no start: a live stream joins at its edge. */
+  Object loadMedia(
+      Object mediaInfo,
+      boolean autoplay,
+      long playPositionMs,
+      long requestedStartMs,
+      ClassLoader loader) {
     ClassLoader resolved = resolveLoader(loader);
+    cancelReceiver();
+    CastReceiver.Request fetchRequest = fetch ? receiverRequest(mediaInfo, requestedStartMs) : null;
+    if (fetchRequest != null) {
+      synchronized (progressLock) {
+        this.currentMediaInfo = mediaInfo;
+        extractMediaInfo(mediaInfo);
+        this.streamPositionMs = clampPosition(playPositionMs);
+        this.playerState = PLAYER_STATE_LOADING;
+        this.idleReason = IDLE_REASON_NONE;
+        this.playbackAnchorMs = -1L;
+        this.pendingAutoplay = autoplay;
+        cancelAllProgressTimersLocked();
+      }
+      CastReceiver r =
+          new CastReceiver(
+              fetchRequest,
+              receiverListener,
+              this::getApproximateStreamPosition,
+              senderAddresses(),
+              bufferAheadMs);
+      receiver = r;
+      lastReceiver = r;
+      notifyMediaCallbacks("onMetadataUpdated");
+      notifyMediaCallbacks("onStatusUpdated");
+      r.start();
+      return GmsCastTasks.mediaChannelPendingResult(resolved, true);
+    }
     synchronized (progressLock) {
       this.currentMediaInfo = mediaInfo;
       extractMediaInfo(mediaInfo);
@@ -929,6 +1042,7 @@ public final class GmsCast {
 
   public Object stopMedia(ClassLoader loader) {
     ClassLoader resolved = resolveLoader(loader);
+    cancelReceiver();
     synchronized (progressLock) {
       this.playbackAnchorMs = -1L;
       this.playerState = PLAYER_STATE_IDLE;
@@ -976,6 +1090,140 @@ public final class GmsCast {
     return isPlaying() ? pauseMedia(loader) : playMedia(loader);
   }
 
+  /** What the receiver is asked to fetch, from the app's {@code MediaInfo}; null with no URL. */
+  private CastReceiver.Request receiverRequest(Object mediaInfo, long requestedStartMs) {
+    if (mediaInfo == null) return null;
+    Object url = invokeNoArg(mediaInfo, "getContentUrl");
+    if (!(url instanceof String) || ((String) url).isEmpty()) url = invokeNoArg(mediaInfo, "getContentId");
+    if (!(url instanceof String) || ((String) url).isEmpty()) return null;
+    Object type = invokeNoArg(mediaInfo, "getContentType");
+    Object segment = invokeNoArg(mediaInfo, "getHlsSegmentFormat");
+    Object videoSegment = invokeNoArg(mediaInfo, "getHlsVideoSegmentFormat");
+    Integer streamType = asInt(invokeNoArg(mediaInfo, "getStreamType"));
+    Long duration = asLong(invokeNoArg(mediaInfo, "getStreamDuration"));
+    return new CastReceiver.Request(
+        (String) url,
+        type instanceof String ? (String) type : null,
+        segment instanceof String ? (String) segment : null,
+        videoSegment instanceof String ? (String) videoSegment : null,
+        streamType != null && streamType == 2, // MediaInfo.STREAM_TYPE_LIVE
+        duration != null && duration > 0 ? duration : 0L,
+        requestedStartMs);
+  }
+
+  /** The device's own addresses: what an app serving media puts in the URL it loads. */
+  private java.util.Set<String> senderAddresses() {
+    java.util.Set<String> addresses = new java.util.HashSet<>();
+    if (app == null) return addresses;
+    try {
+      android.net.ConnectivityManager cm = app.getSystemService(android.net.ConnectivityManager.class);
+      for (android.net.Network network : cm.getAllNetworks()) {
+        android.net.LinkProperties link = cm.getLinkProperties(network);
+        if (link == null) continue;
+        for (android.net.LinkAddress address : link.getLinkAddresses()) {
+          addresses.add(address.getAddress().getHostAddress());
+        }
+      }
+    } catch (RuntimeException | LinkageError ignored) {
+      // No network model: URLs are fetched as they are.
+    }
+    return addresses;
+  }
+
+  private void cancelReceiver() {
+    CastReceiver r = receiver;
+    receiver = null;
+    if (r != null) r.cancel();
+  }
+
+  private final CastReceiver.Listener receiverListener =
+      new CastReceiver.Listener() {
+        @Override
+        public void loaded(CastReceiver r, long startMs, long durationMs, boolean live) {
+          main.execute(() -> receiverLoaded(r, startMs, durationMs));
+        }
+
+        @Override
+        public void buffering(CastReceiver r, boolean stalled) {
+          main.execute(() -> receiverBuffering(r, stalled));
+        }
+
+        @Override
+        public void duration(CastReceiver r, long durationMs) {
+          main.execute(
+              () -> {
+                if (r != receiver) return;
+                synchronized (progressLock) {
+                  if (streamDurationMs == 0L) streamDurationMs = durationMs;
+                }
+                notifyMediaCallbacks("onStatusUpdated");
+              });
+        }
+
+        @Override
+        public void failed(CastReceiver r, String reason) {
+          main.execute(() -> receiverFailed(r, reason));
+        }
+      };
+
+  private void receiverLoaded(CastReceiver r, long startMs, long durationMs) {
+    if (r != receiver || playerState != PLAYER_STATE_LOADING) return;
+    synchronized (progressLock) {
+      if (streamDurationMs == 0L && durationMs > 0L) streamDurationMs = durationMs;
+      streamPositionMs = clampPosition(startMs);
+      if (pendingAutoplay) {
+        playerState = PLAYER_STATE_PLAYING;
+        playbackAnchorMs = scheduler.nowMs();
+        rescheduleAllProgressTimersLocked();
+      } else {
+        playerState = PLAYER_STATE_PAUSED;
+      }
+    }
+    notifyMediaCallbacks("onStatusUpdated");
+    notifyProgressListeners();
+    try {
+      emit(new JSONObject().put("state", "receiverLoaded").put("receiver", r.describe()));
+    } catch (JSONException ignored) {
+    }
+  }
+
+  private void receiverBuffering(CastReceiver r, boolean stalled) {
+    if (r != receiver) return;
+    synchronized (progressLock) {
+      if (stalled && playerState == PLAYER_STATE_PLAYING) {
+        streamPositionMs = currentStreamPositionMsLocked();
+        playbackAnchorMs = -1L;
+        playerState = PLAYER_STATE_BUFFERING;
+        cancelAllProgressTimersLocked();
+      } else if (!stalled && playerState == PLAYER_STATE_BUFFERING) {
+        playerState = PLAYER_STATE_PLAYING;
+        playbackAnchorMs = scheduler.nowMs();
+        rescheduleAllProgressTimersLocked();
+      } else {
+        return;
+      }
+    }
+    notifyMediaCallbacks("onStatusUpdated");
+    try {
+      emit(new JSONObject().put("state", stalled ? "receiverBuffering" : "receiverPlaying"));
+    } catch (JSONException ignored) {
+    }
+  }
+
+  private void receiverFailed(CastReceiver r, String reason) {
+    if (r != receiver) return;
+    receiver = null;
+    failMedia();
+    try {
+      emit(
+          new JSONObject()
+              .put("state", "receiverError")
+              .put("error", reason)
+              .put("receiver", r.describe()));
+    } catch (JSONException ignored) {
+    }
+  }
+
   public long getApproximateStreamPosition() {
     synchronized (progressLock) {
       return currentStreamPositionMsLocked();
@@ -1016,6 +1264,7 @@ public final class GmsCast {
    * idle, with {@code IDLE_REASON_ERROR}.
    */
   public void failMedia() {
+    cancelReceiver();
     synchronized (progressLock) {
       if (playerState != PLAYER_STATE_IDLE) streamPositionMs = currentStreamPositionMsLocked();
       playbackAnchorMs = -1L;
@@ -1318,6 +1567,9 @@ public final class GmsCast {
       case "volume":
         if (c.has("volume")) setVolume(c.getDouble("volume"));
         return describe();
+      case "receiver":
+        configureReceiver(c);
+        return describe();
       case "mute":
         setMute(c.optBoolean("mute", true));
         return describe();
@@ -1325,6 +1577,7 @@ public final class GmsCast {
         // Allow direct property updates without an explicit action.
         if (c.has("volume")) setVolume(c.getDouble("volume"));
         if (c.has("mute")) setMute(c.getBoolean("mute"));
+        configureReceiver(c);
         if (c.has("durationMs")) streamDurationMs = Math.max(0L, c.getLong("durationMs"));
         if (c.has("duration")) streamDurationMs = Math.max(0L, c.getLong("duration"));
         if (c.has("positionMs")) {
@@ -1336,6 +1589,16 @@ public final class GmsCast {
       default:
         throw new IllegalArgumentException("Unknown cast action: " + action);
     }
+  }
+
+  /** {@code fetch}, {@code bufferAheadMs} and {@code mainThread}: the receiver and the checks. */
+  private void configureReceiver(JSONObject c) throws JSONException {
+    if (c.has("fetch")) {
+      fetch = c.getBoolean("fetch");
+      if (!fetch) cancelReceiver();
+    }
+    if (c.has("bufferAheadMs")) bufferAheadMs = Math.max(1L, c.getLong("bufferAheadMs"));
+    if (c.has("mainThread")) enforceMainThread = c.getBoolean("mainThread");
   }
 
   private static String extractDeviceQuery(JSONObject c) {
@@ -1356,6 +1619,11 @@ public final class GmsCast {
     }
     volume = 0.5;
     mute = false;
+    cancelReceiver();
+    lastReceiver = null;
+    fetch = false;
+    bufferAheadMs = CastReceiver.DEFAULT_BUFFER_AHEAD_MS;
+    enforceMainThread = true;
     synchronized (progressLock) {
       currentMediaInfo = null;
       contentId = null;
@@ -1395,7 +1663,20 @@ public final class GmsCast {
         .put("streamPositionMs", getApproximateStreamPosition())
         .put("streamDurationMs", streamDurationMs)
         .put("contentId", contentId == null ? JSONObject.NULL : contentId)
-        .put("mediaTitle", mediaTitle == null ? JSONObject.NULL : mediaTitle);
+        .put("mediaTitle", mediaTitle == null ? JSONObject.NULL : mediaTitle)
+        .put("discoveryBlocked", discoveryBlocked)
+        .put("receiver", describeReceiver());
+  }
+
+  private JSONObject describeReceiver() throws JSONException {
+    JSONObject o =
+        new JSONObject()
+            .put("fetch", fetch)
+            .put("bufferAheadMs", bufferAheadMs)
+            .put("mainThread", enforceMainThread);
+    CastReceiver r = lastReceiver;
+    if (r != null) o.put("load", r.describe());
+    return o;
   }
 
   private static String castStateName(int state) {

@@ -2973,7 +2973,36 @@ and `disconnect`, the control panel) selects or unselects its route.
 The receiver plays what it is loaded with in real time: `PLAYING` until the end of the stream, then
 idle with `IDLE_REASON_FINISHED` (with a progress listener registered); `stop` leaves it idle with
 `IDLE_REASON_CANCELED`, and `{"cmd":"cast","action":"error"}` with `IDLE_REASON_ERROR`, as a stream
-the receiver cannot fetch or decode does. The receiver does not fetch the media.
+the receiver cannot fetch or decode does.
+
+By default the receiver does not fetch the media. With `fetch` (`{"cmd":"cast","action":"receiver",
+"fetch":true}`, or `cast: {fetch: true}` in a `--state` file, for an app that casts as it starts)
+it fetches what it is loaded with over real HTTP, as the Default Media Receiver's player does, and
+plays only what it got:
+
+- **Progressive** (MP4, WebM, audio): `Range: bytes=0-`, checking the first bytes are media; then,
+  while it plays, ranges ahead of the playhead in proportion to the stream's duration.
+- **HLS**: the playlist (the first variant of a master playlist), its `EXT-X-MAP` and key, and
+  segments up to `bufferAheadMs` (10 s) past the playhead, reloading a playlist without
+  `EXT-X-ENDLIST`. A live or growing (`EVENT`) playlist is joined three segments from its end,
+  unless the load names a start time. The playlist and segments must carry
+  `Access-Control-Allow-Origin`, as the receiver's player is a web page; a segment that is not the
+  `hlsSegmentFormat` the load declares fails.
+- **DASH**: the manifest, with CORS; its segments are not fetched.
+
+The player is `LOADING` until the first segments arrive, `BUFFERING` while the playhead waits for a
+segment the playlist does not have yet, and idle with `IDLE_REASON_ERROR` when a request fails (no
+connection, an HTTP error, no CORS header, bytes that are not media). A URL at the phone's own
+address (its simulated Wi-Fi address, which an app serving media to the receiver puts in the URL)
+is fetched from this host's loopback interface. `state` reports the fetch as `receiver.load`: its
+`status`, `error`, `segments`, `bufferedMs`, `warnings` and the last requests; each load sends a
+`cast` event, `receiverLoaded`, `receiverBuffering`, `receiverPlaying` or `receiverError`.
+
+As in Play services, the app's `CastContext`, `SessionManager`, `Session` and `RemoteMediaClient`
+calls throw `IllegalStateException: Must be called from the main thread.` off the main thread
+(`mainThread: false` turns the check off). On Android 17 (`--sdk 37`), a `CastContext` started
+before the app holds `ACCESS_LOCAL_NETWORK` discovers no receivers, and none after the grant until
+the app restarts, as a device's media router does: `state` reports `discoveryBlocked`.
 
 ### Device state
 

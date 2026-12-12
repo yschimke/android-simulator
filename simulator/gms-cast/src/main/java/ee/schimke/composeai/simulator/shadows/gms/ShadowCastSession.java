@@ -22,6 +22,7 @@ public class ShadowCastSession extends ShadowSession {
 
   @Implementation
   protected @ClassName(CAST_DEVICE) Object getCastDevice() {
+    GmsCast.checkMainThread();
     ClassLoader loader =
         realSession != null
             ? realSession.getClass().getClassLoader()
@@ -31,26 +32,31 @@ public class ShadowCastSession extends ShadowSession {
 
   @Implementation
   protected double getVolume() {
+    GmsCast.checkMainThread();
     return GmsCast.getOrCreate().getVolume();
   }
 
   @Implementation
   protected void setVolume(double volume) {
+    GmsCast.checkMainThread();
     GmsCast.getOrCreate().setVolume(volume);
   }
 
   @Implementation
   protected boolean isMute() {
+    GmsCast.checkMainThread();
     return GmsCast.getOrCreate().isMute();
   }
 
   @Implementation
   protected void setMute(boolean mute) {
+    GmsCast.checkMainThread();
     GmsCast.getOrCreate().setMute(mute);
   }
 
   @Implementation
   protected @ClassName(REMOTE_MEDIA_CLIENT) Object getRemoteMediaClient() {
+    GmsCast.checkMainThread();
     ClassLoader loader =
         realSession != null
             ? realSession.getClass().getClassLoader()
