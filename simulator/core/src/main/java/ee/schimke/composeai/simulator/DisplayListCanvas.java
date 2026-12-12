@@ -859,7 +859,7 @@ public final class DisplayListCanvas extends Canvas {
   private void text(
       String text, float x, float y, String direction, Paint paint, Consumer<Canvas> pixels) {
     JSONObject p = DisplayLists.paint(paint, true);
-    if (p == null) {
+    if (p == null || privateUse(text)) {
       raster(pixels);
       return;
     }
@@ -873,6 +873,20 @@ public final class DisplayListCanvas extends Canvas {
           }
         },
         pixels);
+  }
+
+  /**
+   * Whether [text] has a private-use character: an icon font's glyph (Material Symbols, React
+   * Native's vector icons), which a frontend drawing the system face has no glyph for. Such text
+   * is recorded as its pixels.
+   */
+  static boolean privateUse(String text) {
+    for (int i = 0; i < text.length(); ) {
+      int cp = text.codePointAt(i);
+      if (Character.getType(cp) == Character.PRIVATE_USE) return true;
+      i += Character.charCount(cp);
+    }
+    return false;
   }
 
   /**

@@ -66,6 +66,21 @@ public class DisplayListsTest {
     assertFalse(spacedText(paint).has("advances"));
   }
 
+  @Test
+  public void anIconFontsPrivateUseGlyphIsRecordedAsPixels() throws Exception {
+    DisplayListCanvas recorder = new DisplayListCanvas(100, 50, new DisplayLists.Images());
+    Paint paint = new Paint();
+    paint.setTextSize(20);
+    recorder.drawText("Done", 10, 30, paint);
+    // U+F012C, a vector-icons check mark: no system face has it.
+    recorder.drawText(new String(Character.toChars(0xF012C)), 10, 30, paint);
+    JSONArray ops = recorder.ops();
+    assertEquals("text", ops.getJSONArray(ops.length() - 2).getString(0));
+    assertEquals("raster", ops.getJSONArray(ops.length() - 1).getString(0));
+    assertTrue(DisplayListCanvas.privateUse("\uE5CA"));
+    assertFalse(DisplayListCanvas.privateUse("Café ✓"));
+  }
+
   private static JSONObject spacedText(Paint paint) throws Exception {
     DisplayListCanvas recorder = new DisplayListCanvas(100, 50, new DisplayLists.Images());
     recorder.drawText("Abc", 10, 30, paint);
