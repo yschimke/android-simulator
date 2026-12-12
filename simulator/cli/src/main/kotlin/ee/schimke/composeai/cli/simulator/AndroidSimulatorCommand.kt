@@ -47,6 +47,7 @@ import ee.schimke.composeai.simulator.scenario.INPUT_MODE_SWITCH
 import ee.schimke.composeai.simulator.scenario.INPUT_MODE_TOUCH
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import ee.schimke.composeai.simulator.scenario.StoreLayout
+import ee.schimke.composeai.simulator.world.DeviceStateService
 import ee.schimke.composeai.simulator.world.NotificationService
 import ee.schimke.composeai.simulator.world.PendingIntentService
 import ee.schimke.composeai.simulator.world.ThermalService
@@ -2754,7 +2755,7 @@ class AndroidSimulatorCommand(
       World(
           listOf(ThermalService()),
           log = { System.err.println("compose-preview android-simulator: [$device world] $it") },
-          parts = listOf(pendingIntents, NotificationService(pendingIntents)),
+          parts = listOf(pendingIntents, NotificationService(pendingIntents), DeviceStateService()),
         )
         .connect(bus.port.toString())
     }
