@@ -1224,6 +1224,12 @@ class AndroidSimulatorCommand(
       )
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
       else null
+    // Where a sandboxed app reaches its device's bus: a Unix socket in its work directory, as it
+    // reaches the proxy, since a sandbox with a network namespace of its own has no host loopback.
+    // Null where the app reaches the bus's loopback port.
+    val busSocketOf: (String) -> File? = { device ->
+      if (sandboxed && desktopWork != null) File(desktopWork, "bus-$device.sock") else null
+    }
     val sandboxProperties =
       if (!sandboxed || desktopWork == null) emptyMap()
       else
@@ -2285,6 +2291,7 @@ class AndroidSimulatorCommand(
               input = input,
               output = output,
               appDir = appDir,
+              busSocketOf = busSocketOf,
             )
           }
         } else {
@@ -2298,6 +2305,7 @@ class AndroidSimulatorCommand(
             onNames = { first -> reloadable = first },
             onPrimary = { if (live != null && liveWatch) watch(live, it) },
             appDir = appDir,
+            busSocketOf = busSocketOf,
           )
         }
       live?.close()
@@ -2309,13 +2317,16 @@ class AndroidSimulatorCommand(
     // is its only node. An instrumented run keeps its device to itself.
     val loneWorld =
       if ("--no-world" in args || instrumentApk != null) null
-      else DeviceWorld.start(primaryDevice, DataLayerHub().start(), dataLayer = null)
+      else {
+        val bus = DataLayerHub().start()
+        busSocketOf(primaryDevice)?.let(bus::listenOn)
+        DeviceWorld.start(primaryDevice, bus, dataLayer = null)
+      }
     val loneOptions =
       loneWorld?.let {
+        val hub = busSocketOf(primaryDevice)?.path ?: it.bus.port.toString()
         options.copy(
-          properties =
-            options.properties +
-              LaunchManifest.Bus(it.bus.port.toString(), world = true).properties(),
+          properties = options.properties + LaunchManifest.Bus(hub, world = true).properties(),
         )
       } ?: options
 
@@ -2735,6 +2746,8 @@ class AndroidSimulatorCommand(
     output: (String) -> Unit = PairedLaunch::emit,
     /** `--apps`: the directory whose apps are [topology]'s lazy ones, and their index. */
     appDir: AppDirectory? = null,
+    /** Where a sandboxed app reaches its device's bus, if not at its loopback port. */
+    busSocketOf: (String) -> File? = { null },
   ): Int {
     val (names, aliases) =
       runCatching {
@@ -2773,6 +2786,7 @@ class AndroidSimulatorCommand(
             )
             .start()
         }
+        .onEach { (device, bus) -> busSocketOf(device)?.let(bus::listenOn) }
     // On the bus before any app joins: an app asks it for its services as it starts.
     val worlds =
       if (!withWorld) emptyList()
@@ -2831,7 +2845,7 @@ class AndroidSimulatorCommand(
             properties =
               own.properties +
                 LaunchManifest.Bus(
-                    hub = bus.port.toString(),
+                    hub = busSocketOf(app.device)?.path ?: bus.port.toString(),
                     peers = LaunchTopology.deviceMates(topology, app).map { it.apk },
                     sdcard = sdcards.getValue(app.device),
                     // Every app's components in its one simulator: another app's are reached there.
