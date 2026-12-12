@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.0](https://github.com/yschimke/android-simulator/compare/v1.1.0...v1.2.0) (2026-12-12)
+
+
+### Bug Fixes
+
+* **release:** create apt's cache in the sim guest before filling it ([#589](https://github.com/yschimke/android-simulator/issues/589)) ([29dc415](https://github.com/yschimke/android-simulator/commit/29dc4157cc3e26c75da0fd7b131946f508a677a0))
+* **release:** download the sim guest's packages on the runner ([#587](https://github.com/yschimke/android-simulator/issues/587)) ([aa42cf9](https://github.com/yschimke/android-simulator/commit/aa42cf9c703125681e6deaea8bbc3ae146f2dc15))
+* **release:** give the sim guest build a resolver its appliance can reach ([#585](https://github.com/yschimke/android-simulator/issues/585)) ([0f7d264](https://github.com/yschimke/android-simulator/commit/0f7d264c4936974c286e17ffe1e3d7ed95b56a9d))
+* **release:** use the archive keyring Debian 13 ships ([#588](https://github.com/yschimke/android-simulator/issues/588)) ([13ec90c](https://github.com/yschimke/android-simulator/commit/13ec90ca2689abfc0659cd933e4150cd42df87b2))
+
 ## [1.1.0](https://github.com/yschimke/android-simulator/compare/v1.0.0...v1.1.0) (2026-12-12)
 
 
