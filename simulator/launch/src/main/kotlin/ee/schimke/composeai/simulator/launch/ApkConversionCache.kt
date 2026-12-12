@@ -407,9 +407,9 @@ public class ApkConversionCache(
 
     /**
      * Digests what [jar] holds of the converter: its version ([CONVERTER_VERSION]) where the jar
-     * has one, else its classes' bytes, and the names of its shared-library classes (the converter
-     * drops an APK's copy of each by name, whatever the simulator's own holds). False when it holds
-     * none of these.
+     * has one, else its classes' bytes, and the shape of its shared-library classes ([classShape]):
+     * the converter drops an APK's copy of each by name, and reads its supertypes and methods for
+     * frames and method resolution, but never its code. False when it holds none of these.
      */
     private fun digestConverterClasses(jar: File, digest: MessageDigest): Boolean {
       val zip = runCatching { ZipFile(jar) }.getOrNull() ?: return false
@@ -432,13 +432,92 @@ public class ApkConversionCache(
         version?.let { digest.update("converter-version $it\n".toByteArray()) }
         for (entry in entries) {
           digest.update(entry.name.toByteArray())
-          if (entry.name.startsWith(CONVERTER_CLASSES)) {
-            zip.getInputStream(entry).use { digest.update(it) }
+          zip.getInputStream(entry).use { input ->
+            if (entry.name.startsWith(CONVERTER_CLASSES)) {
+              digest.update(input)
+            } else {
+              val bytes = input.readBytes()
+              digest.update((classShape(bytes) ?: sha256Of(bytes)).toByteArray())
+            }
           }
         }
         return version != null || entries.isNotEmpty()
       }
     }
+
+    /**
+     * What the converter reads of a class (`ApkClassConverter.ClassHierarchy.Header`): its
+     * superclass, whether it is an interface, its interfaces, and its instance methods by name and
+     * descriptor. Not its code, which a simulator stub changes without changing a conversion. Null
+     * when [bytes] is not a class file this reads.
+     */
+    internal fun classShape(bytes: ByteArray): String? = runCatching {
+      val input = java.io.DataInputStream(bytes.inputStream())
+      check(input.readInt() == 0xCAFEBABE.toInt())
+      input.readUnsignedShort() // minor
+      input.readUnsignedShort() // major
+      val count = input.readUnsignedShort()
+      val utf8 = arrayOfNulls<String>(count)
+      val classNames = IntArray(count)
+      var i = 1
+      while (i < count) {
+        when (val tag = input.readUnsignedByte()) {
+          1 -> utf8[i] = input.readUTF()
+          7 -> classNames[i] = input.readUnsignedShort()
+          8,
+          16,
+          19,
+          20 -> input.skipBytes(2)
+          15 -> input.skipBytes(3)
+          3,
+          4,
+          9,
+          10,
+          11,
+          12,
+          17,
+          18 -> input.skipBytes(4)
+          5,
+          6 -> {
+            input.skipBytes(8)
+            i++
+          }
+          else -> error("constant pool tag $tag")
+        }
+        i++
+      }
+      fun className(index: Int): String? =
+        if (index == 0) null else checkNotNull(utf8[classNames[index]])
+      val access = input.readUnsignedShort()
+      input.readUnsignedShort() // this class
+      val superName = className(input.readUnsignedShort())
+      val interfaces = List(input.readUnsignedShort()) { className(input.readUnsignedShort()) }
+      fun members(): List<Triple<Int, String, String>> =
+        List(input.readUnsignedShort()) {
+          val memberAccess = input.readUnsignedShort()
+          val name = checkNotNull(utf8[input.readUnsignedShort()])
+          val descriptor = checkNotNull(utf8[input.readUnsignedShort()])
+          repeat(input.readUnsignedShort()) {
+            input.readUnsignedShort()
+            input.skipBytes(input.readInt())
+          }
+          Triple(memberAccess, name, descriptor)
+        }
+      members() // fields
+      val methods =
+        members()
+          .filter { (memberAccess, name, _) ->
+            memberAccess and 0x0008 == 0 && !name.startsWith("<")
+          }
+          .map { (_, name, descriptor) -> name + descriptor }
+          .sorted()
+      "super=$superName interface=${access and 0x0200 != 0} " +
+        "interfaces=${interfaces.joinToString(",")} methods=${methods.joinToString(",")}"
+    }
+      .getOrNull()
+
+    private fun sha256Of(bytes: ByteArray): String =
+      MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
 
     /** `version=` of a [CONVERTER_VERSION] file; the whole file when it names none. */
     internal fun versionOf(text: String): String =

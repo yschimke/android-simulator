@@ -177,12 +177,12 @@ class ApkConversionCacheTest {
   fun `with a version file the stamp follows the version, not the converter's bytes`() {
     val platform = File(File(root, "android-36").apply { mkdirs() }, "android.jar")
     platform.writeText("platform")
+    val stub = "com/google/android/wearable/A.class"
     var n = 0
     fun stamp(
       version: String,
       converterBytes: String,
-      wearClasses: List<Pair<String, String>> =
-        listOf("com/google/android/wearable/A.class" to "stub"),
+      wearClasses: List<Pair<String, ByteArray>> = listOf(stub to classBytes<ShapeOne>()),
     ): String {
       val dir = "v${n++}"
       return ApkConversionCache.converterStamp(
@@ -193,7 +193,7 @@ class ApkConversionCacheTest {
             "${ApkConversionCache.CONVERTER_CLASSES}.class" to converterBytes,
             ApkConversionCache.CONVERTER_VERSION to "# comment\nversion=$version\nsource=abc\n",
           ),
-          jar(dir, "simulator-wear-0.$n.0.jar", *wearClasses.toTypedArray()),
+          binaryJar(dir, "simulator-wear-0.$n.0.jar", wearClasses),
         ),
         platform,
       )
@@ -202,12 +202,10 @@ class ApkConversionCacheTest {
     val before = stamp("1", "converter")
     // A refactor that keeps the output: the version stays, and so does every cache entry.
     assertEquals(before, stamp("1", "converter, refactored"))
-    // The simulator's own copy of a shared-library class changed; the converter drops an APK's by
-    // name, so nothing it writes did.
-    assertEquals(
-      before,
-      stamp("1", "converter", listOf("com/google/android/wearable/A.class" to "stub 2")),
-    )
+    // A shared-library stub's code changed, not its shape: nothing the converter reads did.
+    assertEquals(before, stamp("1", "converter", listOf(stub to classBytes<ShapeOneOtherCode>())))
+    // Its methods or supertypes changed: frames and method resolution read them.
+    assertTrue(before != stamp("1", "converter", listOf(stub to classBytes<ShapeTwo>())))
     // A bumped version reconverts.
     assertTrue(before != stamp("2", "converter"))
     // A new shared-library class: the converter now drops it from an APK.
@@ -217,16 +215,57 @@ class ApkConversionCacheTest {
           "1",
           "converter",
           listOf(
-            "com/google/android/wearable/A.class" to "stub",
-            "com/google/android/wearable/B.class" to "stub",
+            stub to classBytes<ShapeOne>(),
+            "com/google/wear/B.class" to classBytes<ShapeOne>(),
           ),
         ),
     )
   }
 
   @Test
+  fun `a class's shape is its supertypes and instance methods`() {
+    val one = ApkConversionCache.classShape(classBytes<ShapeOne>())!!
+    assertEquals(one, ApkConversionCache.classShape(classBytes<ShapeOneOtherCode>()))
+    assertTrue("super=java/lang/Object" in one, one)
+    assertTrue("value()I" in one, one)
+    val two = ApkConversionCache.classShape(classBytes<ShapeTwo>())!!
+    assertTrue("interfaces=java/lang/Runnable" in two, two)
+    assertTrue("run()V" in two, two)
+    assertEquals(null, ApkConversionCache.classShape("not a class".toByteArray()))
+  }
+
+  private inline fun <reified T> classBytes(): ByteArray =
+    T::class.java.getResourceAsStream("${T::class.java.simpleName}.class")!!.use { it.readBytes() }
+
+  private fun binaryJar(dir: String, name: String, entries: List<Pair<String, ByteArray>>): File =
+    File(File(root, dir).apply { mkdirs() }, name).also { file ->
+      java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+        for ((entry, bytes) in entries) {
+          zip.putNextEntry(java.util.zip.ZipEntry(entry))
+          zip.write(bytes)
+          zip.closeEntry()
+        }
+      }
+    }
+
+  @Test
   fun `a version file's version is its version line`() {
     assertEquals("3", ApkConversionCache.versionOf("# about\nversion=3\nsource=abc\n"))
     assertEquals("3", ApkConversionCache.versionOf("  version = 3 \n"))
   }
+}
+
+/** Shared-library stand-ins for the stamp tests: the same shape, other code, another shape. */
+class ShapeOne {
+  fun value(): Int = 1
+}
+
+class ShapeOneOtherCode {
+  fun value(): Int = 2
+}
+
+class ShapeTwo : Runnable {
+  fun value(): Int = 1
+
+  override fun run() {}
 }
