@@ -235,6 +235,12 @@ typedef struct Window {
   EGLint width;
   EGLint height;
   int alpha; /* whether the config has an alpha channel */
+  /* ANDROID_SIMULATOR_TRACE=frames: this window's swaps in the second being counted. */
+  struct {
+    pthread_mutex_t lock;
+    double windowStart, lastEnd, inApp, inSwap, worst;
+    int frames;
+  } stats;
 } Window;
 
 static pthread_mutex_t windowsLock = PTHREAD_MUTEX_INITIALIZER;
@@ -451,11 +457,13 @@ EXPORT EGLSurface eglCreateWindowSurface(EGLDisplay display, EGLConfig config,
   }
   Window* window = calloc(1, sizeof *window);
   if (window == NULL) return NULL;
+  pthread_mutex_init(&window->stats.lock, NULL);
   window->display = display;
   window->config = config;
   window->window = (ANativeWindow*)native;
   window->pbuffer = pbufferFor(window);
   if (window->pbuffer == NULL) {
+    pthread_mutex_destroy(&window->stats.lock);
     free(window);
     return NULL;
   }
@@ -515,6 +523,7 @@ EXPORT EGLBoolean eglDestroySurface(EGLDisplay display, EGLSurface surface) {
   /* The host defers destroying a pbuffer that is still current until it is not. */
   host.DestroySurface(display, window->pbuffer);
   ANativeWindow_release(window->window);
+  pthread_mutex_destroy(&window->stats.lock);
   free(window);
   return EGL_TRUE;
 }
@@ -638,26 +647,32 @@ static int trace_frames(void) {
   return tracing;
 }
 
-static void frame_swapped(double began, double ended, int width, int height) {
-  static double windowStart, lastEnd, inApp, inSwap, worst;
-  static int frames;
-  if (windowStart == 0) windowStart = began;
-  if (lastEnd != 0) inApp += began - lastEnd;
-  inSwap += ended - began;
-  if (lastEnd != 0 && ended - lastEnd > worst) worst = ended - lastEnd;
-  lastEnd = ended;
-  frames++;
-  double span = ended - windowStart;
-  if (span < 1000) return;
+/* Counts [window]'s swap from [began] to [ended]; each window keeps its own second, so renderers
+ * on several threads are traced apart (the line names the window). */
+static void frame_swapped(Window* window, double began, double ended) {
   char line[300];
-  int n = snprintf(line, sizeof line,
-                   "android-simulator: trace: frames: %d in %.0f ms (%.1f fps) %dx%d; app %.0f ms, "
-                   "swap %.0f ms, longest frame %.0f ms\n",
-                   frames, span, frames * 1000.0 / span, width, height, inApp, inSwap, worst);
+  int n = 0;
+  pthread_mutex_lock(&window->stats.lock);
+  typeof(window->stats)* st = &window->stats;
+  if (st->windowStart == 0) st->windowStart = began;
+  if (st->lastEnd != 0 && began > st->lastEnd) st->inApp += began - st->lastEnd;
+  st->inSwap += ended - began;
+  if (st->lastEnd != 0 && ended - st->lastEnd > st->worst) st->worst = ended - st->lastEnd;
+  st->lastEnd = ended;
+  st->frames++;
+  double span = ended - st->windowStart;
+  if (span >= 1000) {
+    n = snprintf(line, sizeof line,
+                 "android-simulator: trace: frames: %d in %.0f ms (%.1f fps) %dx%d window %p; "
+                 "app %.0f ms, swap %.0f ms, longest frame %.0f ms\n",
+                 st->frames, span, st->frames * 1000.0 / span, window->width, window->height,
+                 (void*)window, st->inApp, st->inSwap, st->worst);
+    st->windowStart = ended;
+    st->frames = 0;
+    st->inApp = st->inSwap = st->worst = 0;
+  }
+  pthread_mutex_unlock(&window->stats.lock);
   if (n > 0) write(2, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
-  windowStart = ended;
-  frames = 0;
-  inApp = inSwap = worst = 0;
 }
 
 EXPORT EGLBoolean eglSwapBuffers(EGLDisplay display, EGLSurface surface) {
@@ -676,7 +691,7 @@ EXPORT EGLBoolean eglSwapBuffers(EGLDisplay display, EGLSurface surface) {
   android_simulator_window_swap(window->window, window->width, window->height, window->alpha,
                                 current);
   if (swapRead) host.MakeCurrent(display, window->pbuffer, read, host.GetCurrentContext());
-  if (began != 0) frame_swapped(began, now_ms(), window->width, window->height);
+  if (began != 0) frame_swapped(window, began, now_ms());
   resize(window);
   return EGL_TRUE;
 }
