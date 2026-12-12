@@ -165,7 +165,6 @@ Signed-By: $1
 Check-Valid-Until: no
 EOF
 }
-sources /usr/share/keyrings/debian-archive-keyring.gpg > "$work/debian.sources"
 printf 'android-simulator %s\n' "$version" > "$work/sim-guest-release"
 
 # Grow the root partition and filesystem offline with the disk: the android-all jars plus the JDK
@@ -182,9 +181,15 @@ packages=(openjdk-21-jre-headless bubblewrap socat ffmpeg libegl1 libegl-mesa0 l
 mkdir -p "$work/guest" "$work/apt/etc/apt.conf.d" "$work/apt/etc/preferences.d" \
   "$work/apt/etc/sources.list.d" "$work/apt/state" "$work/sim-apt/lists/partial" \
   "$work/sim-apt/archives/partial"
-virt-copy-out -a "$work/root.qcow2" /var/lib/dpkg/status \
-  /usr/share/keyrings/debian-archive-keyring.gpg "$work/guest"
-sources "$work/guest/debian-archive-keyring.gpg" > "$work/apt/etc/sources.list.d/debian.sources"
+virt-copy-out -a "$work/root.qcow2" /var/lib/dpkg/status /usr/share/keyrings "$work/guest"
+# Debian 13 ships its archive keyring as .pgp; earlier releases as .gpg.
+keyring=
+for name in debian-archive-keyring.pgp debian-archive-keyring.gpg; do
+  [[ -f $work/guest/keyrings/$name && ! -L $work/guest/keyrings/$name ]] && { keyring=$name; break; }
+done
+[[ -n $keyring ]] || { echo "build-image: the base image has no Debian archive keyring" >&2; exit 1; }
+sources "$work/guest/keyrings/$keyring" > "$work/apt/etc/sources.list.d/debian.sources"
+sources "/usr/share/keyrings/$keyring" > "$work/debian.sources"
 # APT_CONFIG is read before the host's own apt.conf.d, and points apt-get away from all of it.
 cat > "$work/apt/apt.conf" <<EOF
 Dir::Etc "$work/apt/etc/";
