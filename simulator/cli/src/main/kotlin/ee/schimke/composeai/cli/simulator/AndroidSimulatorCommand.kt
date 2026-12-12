@@ -32,6 +32,7 @@ import ee.schimke.composeai.simulator.launch.ApkConverter
 import ee.schimke.composeai.simulator.launch.BionicLibraries
 import ee.schimke.composeai.simulator.launch.DataLayerHub
 import ee.schimke.composeai.simulator.launch.FileFacts
+import ee.schimke.composeai.simulator.launch.LaunchManifest
 import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import ee.schimke.composeai.simulator.launch.sandbox.RuntimeAssetCache
 import ee.schimke.composeai.simulator.launch.sandbox.Sandbox
@@ -2814,13 +2815,9 @@ class AndroidSimulatorCommand(
           own.copy(
             properties =
               own.properties +
-                mapOf(
-                  // Its default process first, as the manifest names it.
-                  "composeai.simulator.processes" to
-                    ApkFormFactor.processesOf(app.apk).joinToString(","),
-                  "composeai.simulator.process.data" to data.path,
-                ) +
-                (app.process?.let { mapOf("composeai.simulator.process" to it) } ?: emptyMap()),
+                // Its default process first, as the manifest names it.
+                LaunchManifest.Processes(ApkFormFactor.processesOf(app.apk), app.process, data)
+                  .properties(),
           )
         // Another process of the app: its components alone, no activity, nothing on screen.
         if (app.process != null) {
@@ -2844,19 +2841,15 @@ class AndroidSimulatorCommand(
           own.copy(
             properties =
               own.properties +
-                mapOf(
-                  "composeai.simulator.device.bus" to bus.port.toString(),
-                  "composeai.simulator.device.peers" to
-                    LaunchTopology.deviceMates(topology, app).joinToString(File.pathSeparator) {
-                      it.apk.path
-                    },
-                  "composeai.simulator.device.sdcard" to sdcards.getValue(app.device).path,
-                ) +
-                // Every app's components in its one simulator: another app's are reached there.
-                (if ("--one-process" in args)
-                  mapOf("composeai.simulator.device.oneProcess" to "true")
-                else emptyMap()) +
-                (if (withWorld) mapOf(WORLD_PROPERTY to "true") else emptyMap()) +
+                LaunchManifest.Bus(
+                    hub = bus.port.toString(),
+                    peers = LaunchTopology.deviceMates(topology, app).map { it.apk },
+                    sdcard = sdcards.getValue(app.device),
+                    // Every app's components in its one simulator: another app's are reached there.
+                    oneProcess = "--one-process" in args,
+                    world = withWorld,
+                  )
+                  .properties() +
                 // What the device's lazy apps told when they last ran: their labels and icons.
                 (if (appDir != null && topology.any { it.device == app.device && it.lazy })
                   mapOf(DEVICE_INDEX_PROPERTY to appDir.indexFile.path)
@@ -2964,10 +2957,7 @@ class AndroidSimulatorCommand(
           widgets = emptyList(),
           properties =
             options.properties - HOME_PROPERTY +
-              mapOf(
-                "composeai.simulator.device.bus" to hub.port.toString(),
-                "composeai.simulator.device.peers" to "",
-              ),
+              LaunchManifest.Bus(hub.port.toString()).properties(),
         )
       val supervisor = supervise(app.packageName, conversionOf(appDir.apk(app)), own) {}
       supervisor.start()
@@ -3645,9 +3635,6 @@ class AndroidSimulatorCommand(
 
     /** `--apps`'s index, from which a device's apps preload what its lazy apps last told. */
     const val DEVICE_INDEX_PROPERTY = "composeai.simulator.device.index"
-
-    /** `--world`: the simulator installs its device world's services (`WorldServices`). */
-    const val WORLD_PROPERTY = "composeai.simulator.world"
 
     /** How long `--index` waits for each app to tell its label and icons. */
     const val INDEX_TIMEOUT_S = 180L

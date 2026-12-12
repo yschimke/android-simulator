@@ -1635,16 +1635,8 @@ public object AppSimulatorLauncher {
     sdcard: File,
     background: Boolean,
     oneProcess: Boolean = false,
-  ): Map<String, String> = buildMap {
-    put(SimulatorJvm.PROPERTY_DEVICE_BUS, busAddress)
-    if (oneProcess) put(SimulatorJvm.PROPERTY_DEVICE_ONE_PROCESS, "true")
-    put(SimulatorJvm.PROPERTY_DEVICE_PEERS, peers.joinToString(File.pathSeparator) { it.path })
-    put(SimulatorJvm.PROPERTY_DEVICE_SDCARD, sdcard.path)
-    if (background) {
-      put(SimulatorJvm.PROPERTY_NO_LAUNCH, "true")
-      put(SimulatorJvm.PROPERTY_DEVICE_BACKGROUND, "true")
-    }
-  }
+  ): Map<String, String> =
+    LaunchManifest.Bus(busAddress, peers, sdcard, background, oneProcess).properties()
 
   /**
    * What makes a JVM one of an app's processes: all of them ([processes], its default one first),
@@ -1655,15 +1647,7 @@ public object AppSimulatorLauncher {
     processes: List<String>,
     process: String?,
     data: File,
-  ): Map<String, String> = buildMap {
-    put(SimulatorJvm.PROPERTY_PROCESSES, processes.joinToString(","))
-    put(SimulatorJvm.PROPERTY_PROCESS_DATA, data.path)
-    if (process != null) {
-      put(SimulatorJvm.PROPERTY_PROCESS, process)
-      put(SimulatorJvm.PROPERTY_NO_LAUNCH, "true")
-      put(SimulatorJvm.PROPERTY_DEVICE_BACKGROUND, "true")
-    }
-  }
+  ): Map<String, String> = LaunchManifest.Processes(processes, process, data).properties()
 
   /**
    * [apk]'s processes beyond its default one, each a JVM of its own; refused when it declares more

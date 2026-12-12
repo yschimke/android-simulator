@@ -3,7 +3,7 @@ no Android, no JVM. It is the conformance peer of docs/design/SIMULATOR_WIRE_CON
 non-Robolectric implementation of the contract, which joins a device's hub as an app process would,
 calls the world's and other nodes' binders, and exports binders of its own that they call back.
 
-    bus = DeviceBusNode(port, "com.example.peer")
+    bus = DeviceBusNode.from_manifest("node.json")  # or DeviceBusNode(port, "com.example.peer")
     services = bus.request("android", "worldServices", {})["services"]
     thermal = next(s["binder"] for s in services if s["name"] == "thermalservice")
     reply = bus.transact(thermal, 8, Parcel().interface_token("android.os.IThermalService"))
@@ -108,20 +108,38 @@ class Parcel:
 
 
 class DeviceBusNode:
-    """One node on the device bus at a hub's loopback [port]: [address] is `<package>` or
-    `<package>:<process>`. It says hello, answers every newcomer's first hello with its own, answers
+    """One node on the device bus at [hub], a loopback port or a Unix socket's path as sim-launch/1
+    writes it: [address] is `<package>` or `<package>:<process>`; [from_manifest] takes both from a
+    sim-launch/1 document. It says hello, answers every newcomer's first hello with its own, answers
     `ping` and calls into the binders it exported ([export]), and matches replies to [request]s.
     [frames] keeps every frame it sent and read, in order, for a test to check against the schema."""
 
-    def __init__(self, port, address, host="127.0.0.1", timeout=10.0):
+    @classmethod
+    def from_manifest(cls, manifest, timeout=10.0):
+        """The node a sim-launch/1 document describes: a path to one, or the parsed document."""
+        if not isinstance(manifest, dict):
+            with open(manifest, encoding="utf-8") as f:
+                manifest = json.load(f)
+        if manifest.get("protocol") != "sim-launch/1":
+            raise ValueError("not a sim-launch/1 manifest: %r" % manifest.get("protocol"))
+        if "bus" not in manifest:
+            raise ValueError("the manifest puts %s on no device bus" % manifest["address"])
+        return cls(manifest["bus"]["hub"], manifest["address"], timeout=timeout)
+
+    def __init__(self, hub, address, host="127.0.0.1", timeout=10.0):
         self.address = address
         self.package = address.split(":")[0]
         self.life = os.urandom(6).hex()
         self.timeout = timeout
         self.frames = []
         self.speaks = {}
-        self._socket = socket.create_connection((host, port))
-        self._socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        hub = str(hub).strip()
+        if hub.isdigit():
+            self._socket = socket.create_connection((host, int(hub)))
+            self._socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        else:
+            self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self._socket.connect(hub)
         self._lock = threading.Lock()
         self._ids = itertools.count(1)
         self._waiting = {}

@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.simulator.launch.DataLayerHub
+import ee.schimke.composeai.simulator.launch.LaunchManifest
 import ee.schimke.composeai.simulator.world.ThermalService
 import ee.schimke.composeai.simulator.world.World
 import java.io.File
@@ -37,12 +38,21 @@ class DeviceBusConformanceTest {
     val thermal = ThermalService()
     DataLayerHub().start().use { hub ->
       World(listOf(thermal)).connect(hub.port.toString()).use {
+        // The peer learns where to join as any host that is not a simulator JVM does: from its
+        // sim-launch/1 manifest.
+        val manifest = File.createTempFile("conformance", ".json").apply { deleteOnExit() }
+        LaunchManifest(
+            packageName = "com.example.conformance",
+            device = "phone",
+            bus = LaunchManifest.Bus(hub.port.toString()),
+          )
+          .writeTo(manifest)
         val peer =
           ProcessBuilder(
               python,
               "-I",
               File(repo, "clients/python/tests/conformance_peer.py").path,
-              hub.port.toString(),
+              manifest.path,
               File(repo, "clients/python").path,
               repo.path,
             )
