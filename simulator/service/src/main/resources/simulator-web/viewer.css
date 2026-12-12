@@ -23,7 +23,9 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .stage progress{width:100%;height:8px}
 .devices{display:flex;gap:24px;flex-wrap:wrap;justify-content:center;align-items:flex-start}
 .device{display:flex;flex-direction:column;align-items:center;gap:8px;outline:none}
-.screen{position:relative;background:#000;border:10px solid #23262b;border-radius:28px;overflow:hidden;touch-action:none;user-select:none}
+/* The screen's size is its picture's, the bezel outside it: a border-box screen drew a 540×960
+   display into 374×680, stretched (pictures) or letterboxed (the CMP player). */
+.screen{position:relative;box-sizing:content-box;background:#000;border:10px solid #23262b;border-radius:28px;overflow:hidden;touch-action:none;user-select:none}
 .device.watch .screen{border-radius:50%;border-width:14px}
 .device:focus-visible .screen{box-shadow:0 0 0 3px var(--accent)}
 .screen canvas,.screen img{display:block;width:100%;height:100%;-webkit-user-drag:none;pointer-events:none}

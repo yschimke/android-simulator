@@ -1456,15 +1456,26 @@
   // needs it.
   let rcPlayer = null;
   function loadRcPlayer() {
-    if (!rcPlayer) rcPlayer = new Promise((resolve, reject) => {
+    if (!rcPlayer) rcPlayer = Promise.all([new Promise((resolve, reject) => {
       if (window.RC && window.RC.RcdPlayer) { resolve(window.RC); return; }
       const script = document.createElement('script');
       script.src = '/rc-player/bundle.js';
       script.onload = () => (window.RC && window.RC.RcdPlayer ? resolve(window.RC) : reject(new Error('no player')));
       script.onerror = () => reject(new Error('the player did not load'));
       document.head.appendChild(script);
-    });
+    }), loadRoboto()]).then(([RC]) => RC);
     return rcPlayer;
+  }
+  // The TypeScript player draws Android's sans-serif as `Roboto, sans-serif`, which few computers
+  // other than Android and some Linux have: elsewhere a Medium (500) title fell back to a system
+  // face's Regular, and a SemiBold (600) one to its Bold. The Roboto Flex the CMP player ships
+  // (served beside it, where the build staged it) is named Roboto here, every weight one variable
+  // file, as the device's Roboto is. Only for `?render=rc` (the control panels draw their own
+  // text). Without it, or if it fails, the system's faces as before.
+  function loadRoboto() {
+    if (renderMode !== 'rc' || !cfg.cmpPlayer || typeof FontFace === 'undefined' || !document.fonts) return Promise.resolve();
+    const face = new FontFace('Roboto', 'url(/rc-player/cmp/fonts/RobotoFlex.ttf)', { weight: '100 1000' });
+    return face.load().then(() => { document.fonts.add(face); }, (e) => { log('Roboto for the RC player: ' + (e && e.message || e)); });
   }
   // An input's edit as the value `controls set` takes, or undefined while it is not one (a
   // half-typed number): the simulator checks the range again.
@@ -2517,9 +2528,13 @@
     const cmp = renderMode !== null;
     to.set('render', cmp ? 'pictures' : 'cmp');
     a.href = location.pathname + (to.toString() ? '?' + to : '') + location.hash;
-    a.textContent = cmp ? 'Pictures' : 'Wasm player';
-    a.title = cmp ? 'Show the device\'s own pictures again (the default)'
-      : 'Experimental: draw the screen with the Compose Multiplatform player, compiled to Wasm, from its RC stream';
+    // Says how the screen is drawn now, then where the link goes: a bare "Pictures" in an RC mode
+    // read as the mode in use.
+    a.textContent = renderMode === 'cmp' ? 'Wasm player · back to pictures'
+      : renderMode === 'rc' ? 'RC player · back to pictures' : 'Pictures · try the Wasm player';
+    a.title = cmp ? 'The screen is drawn from its RC stream by ' + (renderMode === 'cmp' ? 'the Compose Multiplatform (Wasm) player' : 'the TypeScript Remote Compose player')
+        + '. Show the device\'s own pictures again (the default)'
+      : 'The screen is the device\'s own pictures. Experimental: draw it with the Compose Multiplatform player, compiled to Wasm, from its RC stream';
     a.hidden = false;
   }
   renderLink();
