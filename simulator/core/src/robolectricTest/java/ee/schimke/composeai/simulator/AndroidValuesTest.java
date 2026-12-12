@@ -208,6 +208,37 @@ public class AndroidValuesTest {
   }
 
   @Test
+  public void sizesAndCharSequenceArraysCross() throws Exception {
+    Bundle extras = new Bundle();
+    extras.putSize("size", new android.util.Size(640, 480));
+    extras.putSizeF("sizeF", new android.util.SizeF(1.5f, 2.25f));
+    extras.putCharSequenceArray(
+        "texts", new CharSequence[] {new android.text.SpannableString("a"), null});
+    extras.putCharSequenceArrayList(
+        "list", new ArrayList<>(List.of(new android.text.SpannableString("b"))));
+    JSONObject json = new JSONObject(AndroidValues.intent(new Intent("go").putExtras(extras)).toString());
+    Bundle back = AndroidValues.intent(json).getExtras();
+    assertEquals(new android.util.Size(640, 480), back.getSize("size"));
+    assertEquals(1.5f, back.getSizeF("sizeF").getWidth(), 0f);
+    assertEquals(2.25f, back.getSizeF("sizeF").getHeight(), 0f);
+    assertEquals("a", back.getCharSequenceArray("texts")[0].toString());
+    assertNull(back.getCharSequenceArray("texts")[1]);
+    assertEquals("b", back.getCharSequenceArrayList("list").get(0).toString());
+  }
+
+  @Test
+  public void anUnknownParcelableIsLeftOutAndTheRestArrives() throws Exception {
+    JSONObject json =
+        new JSONObject(
+            "{\"action\":\"go\",\"extras\":{\"n\":[\"i\",3],"
+                + "\"theirs\":[\"parcelable\",{\"class\":\"com.example.Nope\",\"items\":[]}]}}");
+    Intent intent = AndroidValues.intent(json);
+    assertEquals("go", intent.getAction());
+    assertEquals(3, intent.getIntExtra("n", 0));
+    assertTrue(!intent.getExtras().containsKey("theirs"));
+  }
+
+  @Test
   public void anIntentKeepsItsSourceBounds() throws Exception {
     Intent intent = new Intent("go");
     intent.setSourceBounds(new android.graphics.Rect(1, 2, 30, 40));
