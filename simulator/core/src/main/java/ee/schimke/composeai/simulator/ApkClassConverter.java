@@ -2508,6 +2508,16 @@ public final class ApkClassConverter {
 
   private static final String APP_CLASSES = "ee/schimke/composeai/simulator/AppClasses";
 
+  private static final String APP_CLASS_LOADERS = "ee/schimke/composeai/simulator/AppClassLoaders";
+
+  /**
+   * The cast to ART's class loader type, which the simulator's own loader cannot pass ({@link
+   * AppClassLoaders}).
+   */
+  static boolean isBaseDexCast(int opcode, String type) {
+    return opcode == Opcodes.CHECKCAST && "dalvik/system/BaseDexClassLoader".equals(type);
+  }
+
   /**
    * {@code Class.forName}, which answers the name of a class ART's core library has and the JDK's
    * lacks with the simulator's stand-in ({@link AppClasses}).
@@ -2814,6 +2824,20 @@ public final class ApkClassConverter {
               public void visitInsn(int opcode) {
                 if (opcode == Opcodes.ARETURN) castToMissing(returnType);
                 super.visitInsn(opcode);
+              }
+
+              @Override
+              public void visitTypeInsn(int opcode, String type) {
+                if (isBaseDexCast(opcode, type)) {
+                  super.visitMethodInsn(
+                      Opcodes.INVOKESTATIC,
+                      APP_CLASS_LOADERS,
+                      "asBaseDex",
+                      "(Ljava/lang/Object;)Ldalvik/system/BaseDexClassLoader;",
+                      false);
+                  return;
+                }
+                super.visitTypeInsn(opcode, type);
               }
 
               @Override

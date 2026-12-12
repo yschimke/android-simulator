@@ -102,6 +102,11 @@ real player meets that `samples/native-gl` did not:
   "next vsync", which the main thread's always took, so that one never had a frame and the player
   waited forever after its first frames. `SimulatorShadowDisplayEventReceiver` gives a receiver on
   any other looper vsyncs of its own, on its looper at the simulator's frame delay.
+- **Unity 6.0's later players (6000.0.85f2).** Their `libunity.so` lists `libmediandk.so` as a
+  dependency, though it imports nothing from it, so the stand-ins include an empty one. Their
+  GameActivity (the Game Development Kit's 4.4) finds `libmain.so` with
+  `((BaseDexClassLoader) getClassLoader()).findLibrary("main")`; the converter rewrites that cast
+  to `AppClassLoaders.asBaseDex`, whose stand-in loader looks in the app's `nativeLibraryDir`.
 
 Still untested: GameActivity's `InputEnabledSurfaceView` and GameTextInput (Alto's uses
 `UnityPlayerActivity`), and speed (llvmpipe on a CPU, every frame read back). The
