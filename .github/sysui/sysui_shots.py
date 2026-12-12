@@ -73,9 +73,22 @@ def main() -> int:
     env = dict(os.environ)
     if args.faketime:
         env.update(faketime_env(args.faketime))
-    sim = Simulator(command, out / "simulator.stderr.log", env)
     shots: list[dict] = []
     only = set(args.only.split(",")) if args.only else None
+    try:
+        app_drawn_bar(Simulator(command, out / "simulator.stderr.log", env), out, shots, only)
+        if not only or any(s.startswith("sysui-host-bar") for s in only):
+            host_drawn_bar(
+                Simulator([*command, "--host-status-bar"], out / "simulator-host-bar.stderr.log", env),
+                out, shots, only)
+    finally:
+        (out / "index.json").write_text(json.dumps(shots, indent=2) + "\n")
+        print(f"{len(shots)} shots in {out}")
+    return 0
+
+
+def shooter(sim: Simulator, out: Path, shots: list[dict], only: set[str] | None):
+    """Takes a state's screenshot, unless [only] leaves it out."""
 
     def shot(state_id: str, title: str) -> None:
         if only and state_id not in only:
@@ -84,23 +97,29 @@ def main() -> int:
         sim.command("screenshot", path=str(out / f"{state_id}.png"))
         shots.append({"id": state_id, "title": title})
         print(f"shot {state_id}", flush=True)
+    return shot
 
-    def heads_up_gone() -> None:
-        """Waits for the heads-up card to time out. Whether it is still up when a shot is taken
-        would otherwise depend on how long the steps before it took on that machine."""
-        deadline = time.monotonic() + HEADS_UP_TIMEOUT_S
-        while sim.command("statusBar").get("headsUp") is not None:
-            if time.monotonic() > deadline:
-                raise SystemExit(f"the heads-up card was still up after {HEADS_UP_TIMEOUT_S}s")
-            time.sleep(0.25)
 
+def heads_up_gone(sim: Simulator) -> None:
+    """Waits for the heads-up card to time out. Whether it is still up when a shot is taken would
+    otherwise depend on how long the steps before it took on that machine."""
+    deadline = time.monotonic() + HEADS_UP_TIMEOUT_S
+    while sim.command("statusBar").get("headsUp") is not None:
+        if time.monotonic() > deadline:
+            raise SystemExit(f"the heads-up card was still up after {HEADS_UP_TIMEOUT_S}s")
+        time.sleep(0.25)
+
+
+def app_drawn_bar(sim: Simulator, out: Path, shots: list[dict], only: set[str] | None) -> None:
+    """Every system UI state, the status bar drawn by the app's simulator."""
+    shot = shooter(sim, out, shots, only)
     try:
         sim.wait_for(lambda o: o.get("event") == "ready", 300, "ready")
         # As a person allowing the app's notifications: then it posts them, opened again.
         sim.command("permissions", package=PKG, grant=["android.permission.POST_NOTIFICATIONS"])
         sim.command("startActivity", intent={"component": f"{PKG}/.MainActivity"})
         # Its notifications in the bar, once the heads-up card of the first has gone.
-        heads_up_gone()
+        heads_up_gone(sim)
         shot("sysui-app", "System UI: an app, its notifications in the status bar")
 
         # The app shares its list: the share sheet over it, then the app's own target picked.
@@ -108,7 +127,7 @@ def main() -> int:
             "component": f"{PKG}/.MainActivity",
             "extras": {"share": {"type": "boolean", "value": True}}})
         # The share sheet alone: the heads-up card of the notifications just posted has gone.
-        heads_up_gone()
+        heads_up_gone(sim)
         shot("sysui-share-sheet", "System UI: the share sheet")
         sim.command("share", answer="Add to Tasks")
         shot("sysui-share-picked", "System UI: the app's own share target, picked")
@@ -196,10 +215,27 @@ def main() -> int:
             "extras": {"heads_up": {"type": "boolean", "value": True}}})
         shot("sysui-heads-up", "System UI: a heads-up notification")
     finally:
-        (out / "index.json").write_text(json.dumps(shots, indent=2) + "\n")
-        code = sim.close()
-        print(f"simulator exited {code}; {len(shots)} shots in {out}")
-    return 0
+        print(f"simulator exited {sim.close()}", flush=True)
+
+
+def host_drawn_bar(sim: Simulator, out: Path, shots: list[dict], only: set[str] | None) -> None:
+    """`--host-status-bar`: the bar drawn by the host from the device's world, over an app, the
+    home screen and a cutout, with the battery charging."""
+    shot = shooter(sim, out, shots, only)
+    try:
+        sim.wait_for(lambda o: o.get("event") == "ready", 300, "ready")
+        sim.command("permissions", package=PKG, grant=["android.permission.POST_NOTIFICATIONS"])
+        sim.command("startActivity", intent={"component": f"{PKG}/.MainActivity"})
+        heads_up_gone(sim)
+        shot("sysui-host-bar-app", "System UI, host-drawn bar: an app, its notifications in the bar")
+        sim.command("battery", level=42, charging=True)
+        sim.command("home")
+        shot("sysui-host-bar-home", "System UI, host-drawn bar: the home screen, charging")
+        sim.command("display", cutout="punch-hole")
+        shot("sysui-host-bar-cutout", "System UI, host-drawn bar: around a punch-hole cutout")
+        sim.command("display", cutout="none")
+    finally:
+        print(f"simulator --host-status-bar exited {sim.close()}", flush=True)
 
 
 if __name__ == "__main__":

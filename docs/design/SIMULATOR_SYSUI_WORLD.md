@@ -230,11 +230,11 @@ What it costs, and must be designed before it starts:
 `--host-status-bar` (experimental) has the host draw a phone's status bar: `StatusBarDocument`
 (`:simulator-sysui-rc`) is one `.rc` document with named values (`bar.time`, `bar.battery`,
 `bar.charging`, `bar.wifi`, `bar.cellular`, `bar.airplane`, `bar.notifications`, `bar.dark`).
-`StatusBarValues` sets them from the world's `battery` and `clock` parts and its notification
-list. The clock format and the radios are taken from the app's `statusBar` answer: `is24Hour` (a
-forced format, else its locale's), and `wifi`, `cellular` and `airplane` as its network model
-resolved them (captive portals, Wi-Fi back on in airplane mode). Mirroring that model on the host
-would drift from it. `HostStatusBar` (`:simulator-cli`) plays the document headless
+`StatusBarValues` sets them from the world's battery level, `clock` part and notification list.
+The clock format, charging and the radios are taken from the app's `statusBar` answer: `is24Hour` (a
+forced format, else its locale's), `charging` as the app's `BatteryManager` has it, and `wifi`,
+`cellular` and `airplane` as its network model resolved them (captive portals, Wi-Fi back on in
+airplane mode). Mirroring those models on the host would drift from them. `HostStatusBar` (`:simulator-cli`) plays the document headless
 (`StatusBarRenderer`, rc-players' CMP player in an `ImageComposeScene`) and composites it over the
 app's `screenshot`. The app's `PhoneSystemUi` keeps the bar's window but paints only the app's status
 bar colour there (`composeai.simulator.hostStatusBar`, `statusBar` → `drawnBy`).

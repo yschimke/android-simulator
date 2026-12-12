@@ -33,13 +33,18 @@ class StatusBarRendererTest {
     put("powerSave", false)
   }
 
-  /** The radios of a `statusBar` answer, as the app's network model resolved them. */
-  private fun radios(wifi: Boolean = false, cellular: Boolean = false, airplane: Boolean = false) =
-    buildJsonObject {
-      put("wifi", wifi)
-      put("cellular", cellular)
-      put("airplane", airplane)
-    }
+  /** An app's `statusBar` answer: the radios its network model resolved, and whether it charges. */
+  private fun radios(
+    wifi: Boolean = false,
+    cellular: Boolean = false,
+    airplane: Boolean = false,
+    charging: Boolean = false,
+  ) = buildJsonObject {
+    put("wifi", wifi)
+    put("cellular", cellular)
+    put("airplane", airplane)
+    put("charging", charging)
+  }
 
   @Test
   fun theTimeIsTheDevicesClockRunningFromWhereItWasSet() {
@@ -50,7 +55,7 @@ class StatusBarRendererTest {
   }
 
   @Test
-  fun theRadiosAreTheAppsAndTheBatteryTheWorlds() {
+  fun theRadiosAndChargingAreTheAppsAndTheLevelTheWorlds() {
     fun flag(v: Map<String, RcNamedValue>, k: String) =
       (v.getValue(k) as RcNamedValue.BooleanValue).value
     val wifi = StatusBarValues.of(battery(80), radios(wifi = true), clock, 0, noon)
@@ -67,10 +72,15 @@ class StatusBarRendererTest {
     assertTrue(
       flag(flyingOnWifi, StatusBarDocument.AIRPLANE) && flag(flyingOnWifi, StatusBarDocument.WIFI),
     )
-    val charging = StatusBarValues.of(battery(40, "ac"), null, null, 0, noon)
+    val charging = StatusBarValues.of(battery(40, "ac"), radios(charging = true), null, 0, noon)
     assertTrue(flag(charging, StatusBarDocument.CHARGING))
-    val full = StatusBarValues.of(battery(100, "ac"), null, null, 0, noon)
-    assertTrue(flag(full, StatusBarDocument.CHARGING), "a full battery on its charger charges")
+    // Plugged in but not charging, as the app's BatteryManager has it: the host's bar agrees.
+    val held = StatusBarValues.of(battery(40, "ac"), radios(charging = false), null, 0, noon)
+    assertTrue(!flag(held, StatusBarDocument.CHARGING), "the app's charging, not the plug")
+    assertEquals(
+      40f,
+      (charging.getValue(StatusBarDocument.BATTERY) as RcNamedValue.FloatValue).value,
+    )
   }
 
   @Test
