@@ -158,8 +158,12 @@ What it says:
 
 ## Limits and next steps
 
-- **Text** uses the frontend's fonts. Next, send the typeface (or glyph runs with positions) for
-  exact text.
+- **Text** in a system face (`sans-serif`, `serif`, `monospace`, told apart by its widths) uses the
+  frontend's fonts. Text in an app's own font (Jetsnack's Karla and Montserrat) names that font's
+  file by digest (`font`), and the frame sends the file once per stream (`fonts`); the RC writer
+  embeds it in the document, so the player draws it as text in the app's face. A face whose bytes
+  can't be read (before API 31, or a collection) is its pixels. Emoji have no font in the CMP
+  player, in any face.
 - **`saveLayer`** records only alpha. A layer whose paint has a color filter or blend mode is one
   raster at its restore: its content drawn again through its paint. A blend mode then composites
   `srcOver`, as below.
@@ -294,8 +298,7 @@ Open items:
   Next: write the header's density behavior so a player scales the document to a HiDPI canvas.
 - **Player gaps (rc-players 4.5.2)**: URL bitmaps (taught by the page for now), a path's fill
   rule, two-point conical gradients, letter spacing (the converter places a spaced left-to-right
-  system-face text's clusters at its `advances`; right-to-left spaced text and an app's own fonts
-  are still drawn tight), and a
+  text's clusters at its `advances`; right-to-left spaced text is still drawn tight), and a
   fill-and-stroke drawn twice. Text
   decorations (underline, strike-through, fake bold) are not written yet.
 - **A `saveLayer`** is a save whose alpha multiplies its draws until the restore. That differs from

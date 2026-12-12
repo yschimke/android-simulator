@@ -195,6 +195,7 @@ class DeviceBusNode:
 
     def close(self):
         self._closed.set()
+        self._stop_oneways()
         try:
             # A reader blocked in recv only wakes, and the hub only sees this node go, once the
             # connection is shut down: close() alone leaves both waiting.
@@ -252,6 +253,7 @@ class DeviceBusNode:
         except (EOFError, OSError, ValueError):
             pass
         finally:
+            self._stop_oneways()
             for answer in list(self._waiting.values()):
                 answer.put({"error": {"code": DEAD_OBJECT, "message": "the hub went away"}})
 
@@ -293,10 +295,20 @@ class DeviceBusNode:
 
                 def run():
                     while True:
-                        self._answer(calls.get())
+                        frame = calls.get()
+                        if frame is None:  # the node closed, or its connection went
+                            return
+                        self._answer(frame)
 
                 threading.Thread(target=run, name="oneway-%s" % binder_id, daemon=True).start()
         return calls
+
+    def _stop_oneways(self):
+        """Ends each binder's oneway worker once it has run what it holds."""
+        with self._lock:
+            workers, self._oneways = list(self._oneways.values()), {}
+        for calls in workers:
+            calls.put(None)
 
     def _answer(self, frame):
         reply = {"type": "reply", "from": self.address, "to": frame["from"], "id": frame["id"]}

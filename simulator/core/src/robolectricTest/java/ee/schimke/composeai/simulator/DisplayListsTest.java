@@ -22,6 +22,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -68,19 +69,33 @@ public class DisplayListsTest {
   }
 
   @Test
-  public void anAppsOwnFaceIsRecordedAsItsGlyphsOutlines() throws Exception {
+  public void anAppsOwnFaceIsTextInItsFontSentOnce() throws Exception {
     Typeface own = Typeface.create("cursive", Typeface.NORMAL);
     org.junit.Assume.assumeTrue(
         "no face other than the system ones here", DisplayLists.systemFamily(own) == null);
-    DisplayListCanvas recorder = new DisplayListCanvas(200, 50, new DisplayLists.Images());
+    DisplayLists.Images images = new DisplayLists.Images();
+    DisplayListCanvas recorder = new DisplayListCanvas(200, 50, images);
     Paint paint = new Paint();
     paint.setTextSize(20);
     recorder.drawText("Plain", 10, 30, paint);
     paint.setTypeface(own);
+    paint.setUnderlineText(true);
     recorder.drawText("Own", 10, 30, paint);
+    recorder.drawText("Own again", 10, 30, paint);
     JSONArray ops = recorder.ops();
+    assertFalse(ops.getJSONArray(ops.length() - 3).getJSONObject(4).has("font"));
+    JSONObject own1 = ops.getJSONArray(ops.length() - 2).getJSONObject(4);
+    JSONObject own2 = ops.getJSONArray(ops.length() - 1).getJSONObject(4);
     assertEquals("text", ops.getJSONArray(ops.length() - 2).getString(0));
-    assertEquals("path", ops.getJSONArray(ops.length() - 1).getString(0));
+    assertTrue(own1.getBoolean("underline"));
+    String digest = own1.getString("font");
+    assertEquals(digest, own2.getString("font"));
+    // The file goes with the frame once: the next frame of the stream names it alone.
+    JSONObject fonts = images.drainFonts();
+    assertEquals(1, fonts.length());
+    assertTrue(Base64.getDecoder().decode(fonts.getString(digest)).length > 1000);
+    recorder.drawText("Own", 10, 30, paint);
+    assertEquals(0, images.drainFonts().length());
     assertEquals("sans-serif", DisplayLists.systemFamily(Typeface.DEFAULT));
     assertEquals("monospace", DisplayLists.systemFamily(Typeface.MONOSPACE));
   }
