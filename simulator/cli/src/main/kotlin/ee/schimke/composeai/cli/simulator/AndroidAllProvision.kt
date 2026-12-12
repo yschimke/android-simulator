@@ -5,16 +5,13 @@ import ee.schimke.composeai.simulator.launch.RobolectricAndroidAll
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.HttpURLConnection
 import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
-import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -270,27 +267,20 @@ internal object AndroidAllProvision {
     }
   }
 
+  /**
+   * `HttpURLConnection`, not `java.net.http`: its read timeout bounds every read of the body, so a
+   * repository that stalls mid-download fails (and is retried) instead of holding the lock forever.
+   */
   private object JdkHttp : Http {
-    private val client: HttpClient by lazy {
-      HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .connectTimeout(Duration.ofSeconds(30))
-        .build()
-    }
-
     override fun get(url: String): Response {
-      val request =
-        HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(60)).GET().build()
-      val response =
-        try {
-          client.send(request, HttpResponse.BodyHandlers.ofInputStream())
-        } catch (e: InterruptedException) {
-          Thread.currentThread().interrupt()
-          throw IOException("interrupted fetching $url", e)
-        }
-      val retryAfter =
-        response.headers().firstValue("Retry-After").map { it.trim().toLongOrNull() }.orElse(null)
-      return Response(response.statusCode(), retryAfter, response.body())
+      val connection = URI.create(url).toURL().openConnection() as HttpURLConnection
+      connection.connectTimeout = 30_000
+      connection.readTimeout = 60_000
+      connection.instanceFollowRedirects = true
+      val status = connection.responseCode
+      val retryAfter = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
+      val body = if (status == 200) connection.inputStream else connection.errorStream
+      return Response(status, retryAfter, body)
     }
   }
 }
