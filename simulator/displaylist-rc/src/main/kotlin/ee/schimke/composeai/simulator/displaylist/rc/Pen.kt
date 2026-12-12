@@ -100,8 +100,8 @@ internal class Pen(private val writer: RemoteComposeWriter) {
 }
 
 /**
- * A text paint's typeface, as Remote Compose names one: a generic family or an embedded font's id,
- * a weight, italic.
+ * A text paint's typeface, as Remote Compose names one: a generic family, an embedded font's id, or
+ * the id of a family's name (`google:<Family>`), a weight, italic.
  */
 internal data class Typeface(val type: Int, val weight: Int, val italic: Boolean) {
   fun applyTo(paint: RcPaint) {
@@ -110,12 +110,18 @@ internal data class Typeface(val type: Int, val weight: Int, val italic: Boolean
 
   companion object {
     /**
-     * [paint]'s typeface: the app's own font it names (`font`), embedded by [font], else the
-     * generic family it names.
+     * [paint]'s typeface: the Google Fonts family it names (`google`), by [google]'s id for its
+     * name, which a player fetches; the app's own font it names (`font`), embedded by [font]; else
+     * the generic family it names.
      */
-    fun of(paint: JsonObject, font: (String) -> Int? = { null }): Typeface =
+    fun of(
+      paint: JsonObject,
+      font: (String) -> Int? = { null },
+      google: (String) -> Int? = { null },
+    ): Typeface =
       Typeface(
-        paint["font"]?.jsonPrimitive?.content?.let(font)
+        paint["google"]?.jsonPrimitive?.content?.let(google)
+          ?: paint["font"]?.jsonPrimitive?.content?.let(font)
           ?: when (paint["family"]?.jsonPrimitive?.content) {
             "serif" -> RcPaint.FONT_TYPE_SERIF
             "monospace" -> RcPaint.FONT_TYPE_MONOSPACE

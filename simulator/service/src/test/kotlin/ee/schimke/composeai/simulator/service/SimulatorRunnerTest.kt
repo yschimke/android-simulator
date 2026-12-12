@@ -10,10 +10,12 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -102,6 +104,25 @@ class SimulatorRunnerTest {
     process.close()
     assertTrue(fake.processes.single().closed)
     assertFalse(process.alive)
+  }
+
+  @Test
+  fun `the runner's Google Fonts reach sim-web, a face larger than one frame in pieces`() {
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    val source = web.googleFonts()
+    assertNull(source.manifest("open sans"), "a runner with no cache has none")
+
+    val cache = dir.resolve("fonts").toFile()
+    val face = ByteArray((SimulatorRunner.FONT_CHUNK * 2 + 17).toInt()) { (it % 251).toByte() }
+    File(cache, "play").mkdirs()
+    File(cache, "play/open-sans-700.ttf").writeBytes(face)
+    fake.fonts = GoogleFontFaces(cache)
+
+    assertEquals(GoogleFontFaces(cache).manifest("Open Sans"), source.manifest("Open Sans"))
+    assertContentEquals(face, source.file("open sans", "open-sans-700.ttf"))
+    assertNull(source.file("open sans", "open-sans-400.ttf"))
+    assertNull(source.file("lato", "../play/open-sans-700.ttf"))
   }
 
   @Test

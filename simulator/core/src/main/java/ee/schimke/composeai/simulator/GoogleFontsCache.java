@@ -39,6 +39,48 @@ public final class GoogleFontsCache {
 
   private GoogleFontsCache() {}
 
+  /** Each font file this cache handed an app, by its display-list digest: its family's name. */
+  private static final java.util.Map<String, String> FAMILIES =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** The paths {@link #FAMILIES} has read, so a file handed out again is not read again. */
+  private static final java.util.Set<String> READ =
+      java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /**
+   * The Google Fonts family of the font file whose display-list digest ({@link
+   * FontDigest}) is {@code digest}, where this cache handed the app that file; else null.
+   * Text drawn in it names the family, which a frontend fetches from the host's cache, rather than
+   * sending the file.
+   */
+  static String family(String digest) {
+    return FAMILIES.get(digest);
+  }
+
+  /** Notes [font] as [family]'s, for {@link #family}; returns it. */
+  static File handed(File font, String family) {
+    if (font == null || family == null || !READ.add(font.getAbsolutePath())) return font;
+    try {
+      FAMILIES.put(FontDigest.of(Files.readAllBytes(font.toPath())), family);
+    } catch (IOException e) {
+      READ.remove(font.getAbsolutePath());
+    }
+    return font;
+  }
+
+  /** Forgets every file handed out: for a test that hands one out. */
+  static void forgetHanded() {
+    FAMILIES.clear();
+    READ.clear();
+  }
+
+  /** The family of a {@code google_fonts} cache name ({@code Lobster Two_regular}), or null. */
+  static String nameFamily(String name) {
+    return name == null || !NAME.matcher(name).matches()
+        ? null
+        : name.substring(0, name.lastIndexOf('_'));
+  }
+
   /** Where the host's events go: the session's control channel. */
   public static void attach(Protocol protocol) {
     GoogleFontsCache.protocol = protocol;
@@ -75,7 +117,8 @@ public final class GoogleFontsCache {
     } catch (JSONException e) {
       throw new IllegalStateException(e);
     }
-    return await("play/" + playName(family, weight, italic) + ".ttf", request, waitMillis);
+    return handed(
+        await("play/" + playName(family, weight, italic) + ".ttf", request, waitMillis), family);
   }
 
   /**
@@ -101,10 +144,10 @@ public final class GoogleFontsCache {
         // Kept, but not yet named: name it, and use it now.
         Protocol channel = protocol;
         if (channel != null && channel.enabled()) channel.event(EVENT, request);
-        return font;
+        return handed(font, nameFamily(name));
       }
     }
-    return await("gstatic/" + sha256 + ".ttf", request, waitMillis);
+    return handed(await("gstatic/" + sha256 + ".ttf", request, waitMillis), nameFamily(name));
   }
 
   /** A {@code google_fonts} cache name: its family, then its variant. */
@@ -139,7 +182,10 @@ public final class GoogleFontsCache {
       if (!NAME.matcher(name).matches()) continue;
       File font = new File(dir, "gstatic/" + sha256 + ".ttf");
       if (!font.isFile()) continue;
-      if (copy(font, new File(files, name + "_" + sha256 + ".ttf")) != null) seeded++;
+      if (copy(font, new File(files, name + "_" + sha256 + ".ttf")) != null) {
+        handed(font, nameFamily(name));
+        seeded++;
+      }
     }
     return seeded;
   }

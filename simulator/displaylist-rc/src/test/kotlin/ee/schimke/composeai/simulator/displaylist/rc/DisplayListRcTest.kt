@@ -99,6 +99,20 @@ class DisplayListRcTest {
   }
 
   @Test
+  fun aGoogleFontIsNamedOnceNotEmbedded() {
+    val f =
+      frame(
+        """{"format":"displaylist/1","width":100,"height":60,
+        "ops":[["text","One",5,20,{"c":-16777216,"size":12,"google":"Open Sans"}],
+        ["text","Two",5,40,{"c":-16777216,"size":12,"google":"Open Sans","weight":700}]]}""",
+      )
+    val document = String(DisplayListRc({ null }).document(f), Charsets.ISO_8859_1)
+    val first = document.indexOf("google:Open Sans")
+    assertTrue(first >= 0)
+    assertEquals(-1, document.indexOf("google:Open Sans", first + 1))
+  }
+
+  @Test
   fun aWholeFrameCarriesItsImages() {
     val png = ByteArray(64) { (it * 7).toByte() }
     val f =

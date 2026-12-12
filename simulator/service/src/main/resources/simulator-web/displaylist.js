@@ -75,9 +75,70 @@
     return createImageBitmap(new Blob([bytes], { type: 'image/png' }));
   }
 
+  /** The CSS family an app's own font is drawn in: its digest is URL-safe Base64, so it quotes. */
+  function fontFamily(digest) {
+    return `"dl-${digest}"`;
+  }
+
+  /**
+   * Adds the font file [data] (Base64) to the page's fonts as [digest]'s family. Any weight draws
+   * it as it is: a static file is already the weight the app drew in, and a variable one takes the
+   * weight on its axis; nothing is synthesized. A font the browser refuses leaves its text in the
+   * browser's default face.
+   */
+  async function loadFont(digest, data) {
+    const fonts = typeof document !== 'undefined' ? document.fonts : globalThis.fonts;
+    if (!fonts || typeof FontFace === 'undefined') return;
+    try {
+      const bytes = Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0));
+      const face = new FontFace(`dl-${digest}`, bytes, { weight: '1 1000' });
+      fonts.add(await face.load());
+    } catch (e) {
+      /* drawn in the default face */
+    }
+  }
+
+  /** The CSS family a Google Fonts family is drawn in, apart from any the page has by that name. */
+  function googleFamily(family) {
+    return `"gf-${family.replace(/["\\]/g, '')}"`;
+  }
+
+  /**
+   * Adds [family]'s faces, as the host's Google Fonts cache lists them, that are not in [loaded]
+   * (each `<weight>[i]`, added to it) to the page's fonts under {@link googleFamily}: each face at its own weight and style, so the browser picks the one the
+   * app drew in. A family the host has no faces for leaves its text in the default face. The files
+   * are kept by the browser's cache.
+   */
+  async function loadGoogleFamily(family, loaded) {
+    const fonts = typeof document !== 'undefined' ? document.fonts : globalThis.fonts;
+    if (!fonts || typeof FontFace === 'undefined' || typeof fetch === 'undefined') return;
+    const base = '/fonts/google/' + encodeURIComponent(family.toLowerCase()) + '/';
+    try {
+      const response = await fetch(base + 'fonts.json', { credentials: 'same-origin' });
+      if (!response.ok) return;
+      const manifest = await response.json();
+      const faces = ((manifest.families || [])[0] || {}).fonts || [];
+      await Promise.all(faces.map(async (face) => {
+        const key = (face.weight || 400) + (face.style === 'italic' ? 'i' : '');
+        if (loaded.has(key)) return;
+        loaded.add(key);
+        const font = new FontFace(googleFamily(family).slice(1, -1),
+          `url(${base}${encodeURIComponent(face.file)})`,
+          { weight: String(face.weight || 400), style: face.style === 'italic' ? 'italic' : 'normal' });
+        fonts.add(await font.load());
+      }));
+    } catch (e) {
+      /* drawn in the default face */
+    }
+  }
+
   class DisplayListRenderer {
     constructor() {
       this.images = new Map();
+      // An app's own fonts, by digest: each loaded once, from the frame that first carried it.
+      this.fonts = new Map();
+      // Google Fonts families text names, by name: each fetched once from the host's cache.
+      this.google = new Map();
       // The ids the last frame said no later frame uses.
       this.dropped = [];
     }
@@ -95,7 +156,29 @@
           }),
         );
       }
-      await Promise.all(work);
+      for (const [digest, data] of Object.entries(frame.fonts || {})) {
+        if (this.fonts.has(digest)) continue;
+        this.fonts.set(digest, loadFont(digest, data));
+      }
+      // A family's faces as the host listed them, fetched again when text needs a face the last
+      // listing lacked (the app downloaded its bold after its regular), once per face.
+      const loads = [];
+      for (const op of frame.ops || []) {
+        const paint = op[0] === 'text' && op[4];
+        if (!paint || !paint.google) continue;
+        const want = (paint.weight || 400) + (paint.italic ? 'i' : '');
+        let family = this.google.get(paint.google);
+        if (!family) {
+          family = { faces: new Set(), asked: new Set(), loading: null };
+          this.google.set(paint.google, family);
+        }
+        if (family.faces.has(want) || family.asked.has(want)) continue;
+        family.asked.add(want);
+        family.loading = (family.loading || Promise.resolve())
+          .then(() => loadGoogleFamily(paint.google, family.faces));
+        loads.push(family.loading);
+      }
+      await Promise.all(work.concat([...this.fonts.values()], loads));
     }
 
     forget(id) {
@@ -381,7 +464,11 @@
     // Text of size 0 draws nothing, as on Android (a canvas would take its default size).
     if (!(size > 0)) return;
     ctx.save();
-    ctx.font = `${paint.italic ? 'italic ' : ''}${paint.weight || 400} ${size}px ${paint.family || 'sans-serif'}`;
+    // An app's own font is its file, the style already in it; a system face is the browser's.
+    const family = paint.google ? `${googleFamily(paint.google)}, sans-serif`
+      : paint.font ? `${fontFamily(paint.font)}, sans-serif` : paint.family || 'sans-serif';
+    const italic = paint.italic && !paint.font ? 'italic ' : '';
+    ctx.font = `${italic}${paint.weight || 400} ${size}px ${family}`;
     ctx.textAlign = paint.align || 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.direction = rtl ? 'rtl' : 'ltr';
