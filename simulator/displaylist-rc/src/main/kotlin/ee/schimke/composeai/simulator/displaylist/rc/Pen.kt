@@ -99,21 +99,29 @@ internal class Pen(private val writer: RemoteComposeWriter) {
   }
 }
 
-/** A text paint's typeface, as Remote Compose names one: a generic family, a weight, italic. */
+/**
+ * A text paint's typeface, as Remote Compose names one: a generic family or an embedded font's id,
+ * a weight, italic.
+ */
 internal data class Typeface(val type: Int, val weight: Int, val italic: Boolean) {
   fun applyTo(paint: RcPaint) {
     paint.setTypeface(type, weight, italic)
   }
 
   companion object {
-    fun of(paint: JsonObject): Typeface =
+    /**
+     * [paint]'s typeface: the app's own font it names (`font`), embedded by [font], else the
+     * generic family it names.
+     */
+    fun of(paint: JsonObject, font: (String) -> Int? = { null }): Typeface =
       Typeface(
-        when (paint["family"]?.jsonPrimitive?.content) {
-          "serif" -> RcPaint.FONT_TYPE_SERIF
-          "monospace" -> RcPaint.FONT_TYPE_MONOSPACE
-          null -> RcPaint.FONT_TYPE_DEFAULT
-          else -> RcPaint.FONT_TYPE_SANS_SERIF
-        },
+        paint["font"]?.jsonPrimitive?.content?.let(font)
+          ?: when (paint["family"]?.jsonPrimitive?.content) {
+            "serif" -> RcPaint.FONT_TYPE_SERIF
+            "monospace" -> RcPaint.FONT_TYPE_MONOSPACE
+            null -> RcPaint.FONT_TYPE_DEFAULT
+            else -> RcPaint.FONT_TYPE_SANS_SERIF
+          },
         paint["weight"]?.jsonPrimitive?.doubleOrNull?.toInt() ?: 400,
         paint["italic"]?.jsonPrimitive?.booleanOrNull ?: false,
       )

@@ -49,7 +49,11 @@ import kotlinx.serialization.json.long
  * in right-to-left text, and anything the player itself lacks (the TypeScript player ignores a
  * path's fill rule and a two-point conical gradient).
  */
-class DisplayListRc(private val images: (String) -> RcImage?) {
+class DisplayListRc(
+  private val images: (String) -> RcImage?,
+  /** An app's own font file, by the digest a frame's text names it with (`font`). */
+  private val fonts: (String) -> ByteArray? = { null },
+) {
 
   /** [frame] (displaylist/1) as a Remote Compose document's bytes. */
   fun document(frame: JsonObject): ByteArray = Writing(frame).run()
@@ -69,6 +73,15 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
   }
 
   private inner class Writing(private val frame: JsonObject) {
+    /**
+     * Each app font this document embeds, by digest: its font id, which a paint's typeface names.
+     */
+    private val embeddedFonts = HashMap<String, Int?>()
+
+    /** The id of the embedded font a frame's text names [digest], embedding it the first time. */
+    fun font(digest: String): Int? =
+      embeddedFonts.getOrPut(digest) { fonts(digest)?.let { w.addFont(it) } }
+
     private val width = frame.getValue("width").jsonPrimitive.int
     private val height = frame.getValue("height").jsonPrimitive.int
     private val w =
@@ -354,7 +367,7 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
           blend = BLEND_SRC_OVER,
           gradient = (paint["shader"] as? JsonObject)?.let(Gradient::of),
           textSize = (paint.num("size") ?: 12.0).toFloat(),
-          typeface = Typeface.of(paint),
+          typeface = Typeface.of(paint, ::font),
         ),
       )
     }
