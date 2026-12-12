@@ -102,6 +102,7 @@ final class WorldNotifications {
       body = extra == null ? new JSONObject() : new JSONObject(extra.toString());
       body.put("package", item.foreign.pkg);
       body.put("key", item.foreign.key);
+      if (item.foreign.node != null) body.put("node", item.foreign.node);
       body.put("act", act);
     } catch (JSONException e) {
       throw new IllegalStateException(e);
@@ -126,11 +127,13 @@ final class WorldNotifications {
       case "tap":
         return started(stream.tap(item));
       case "action":
-        return started(stream.action(item, body.getInt("action"), null));
+        return started(
+            stream.action(item, body.getInt("action"), null, body.optBoolean("wearable")));
       case "reply":
         {
           String text = body.has("text") ? body.getString("text") : body.getString("choice");
-          return started(stream.action(item, body.getInt("action"), text));
+          return started(
+              stream.action(item, body.getInt("action"), text, body.optBoolean("wearable")));
         }
       case "click":
         {
@@ -303,6 +306,11 @@ final class WorldNotifications {
     List<Notification.Action> declared = NotificationStream.actions(n);
     for (int i = 0; i < actions.length() && i < declared.size(); i++) {
       reference(actions.getJSONObject(i), "intent", declared.get(i).actionIntent, intents);
+    }
+    JSONArray wearable = body.optJSONArray("wearableActions");
+    List<Notification.Action> wearableDeclared = NotificationStream.wearable(n);
+    for (int i = 0; wearable != null && i < wearable.length() && i < wearableDeclared.size(); i++) {
+      reference(wearable.getJSONObject(i), "intent", wearableDeclared.get(i).actionIntent, intents);
     }
     JSONObject small = icon(n.getSmallIcon(), 24);
     if (small != null) body.put("smallIcon", small);

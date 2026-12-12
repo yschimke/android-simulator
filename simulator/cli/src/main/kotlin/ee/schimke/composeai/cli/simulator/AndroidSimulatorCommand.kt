@@ -48,6 +48,7 @@ import ee.schimke.composeai.simulator.scenario.INPUT_MODE_TOUCH
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import ee.schimke.composeai.simulator.scenario.StoreLayout
 import ee.schimke.composeai.simulator.world.DeviceStateService
+import ee.schimke.composeai.simulator.world.NotificationBridge
 import ee.schimke.composeai.simulator.world.NotificationService
 import ee.schimke.composeai.simulator.world.PendingIntentService
 import ee.schimke.composeai.simulator.world.ThermalService
@@ -2750,14 +2751,32 @@ class AndroidSimulatorCommand(
             .start()
         }
     // On the bus before any app joins: an app asks it for its services as it starts.
+    val bridges = ArrayList<NotificationBridge>()
     val worlds = buses.map { (device, bus) ->
+      val log = { line: String ->
+        System.err.println("compose-preview android-simulator: [$device world] $line")
+      }
       val pendingIntents = PendingIntentService()
-      World(
-          listOf(ThermalService()),
-          log = { System.err.println("compose-preview android-simulator: [$device world] $it") },
-          parts = listOf(pendingIntents, NotificationService(pendingIntents), DeviceStateService()),
-        )
-        .connect(bus.port.toString())
+      val notifications = NotificationService(pendingIntents)
+      // A pair's worlds bridge the phone's notifications to the watch over its Data Layer hub.
+      val bridge = dataLayer?.let {
+        NotificationBridge(
+            notifications,
+            DataLayerNode(it.port, device).nodeId,
+            sends = !LaunchTopology.isWatch(device),
+            log,
+          )
+          .also(bridges::add)
+      }
+      val world =
+        World(
+            listOf(ThermalService()),
+            log = log,
+            parts = listOfNotNull(pendingIntents, notifications, DeviceStateService(), bridge),
+          )
+          .connect(bus.port.toString())
+      bridge?.connect(dataLayer!!.port)
+      world
     }
     // Each device of several apps has one /sdcard, which all of them see.
     val sdcards =
@@ -2887,6 +2906,7 @@ class AndroidSimulatorCommand(
     session = paired
     val exit = paired.run()
     dataLayer?.close()
+    bridges.forEach { it.close() }
     worlds.forEach { it.close() }
     buses.values.forEach { it.close() }
     sdcards.values.forEach { it.deleteRecursively() }

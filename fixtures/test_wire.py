@@ -54,7 +54,7 @@ class WearDataLayerTest(unittest.TestCase):
         listed = {entry["$ref"].rsplit("/", 1)[1] for entry in self.schema["oneOf"]}
         self.assertEqual(listed, set(self.frames))
         for name, frame in self.frames.items():
-            self.assertIn(frame.get("x-scope"), ("node", "app"), name)
+            self.assertIn(frame.get("x-scope"), ("node", "app", "world"), name)
             self.assertIn("description", frame, name)
 
     def test_the_scopes_are_the_ones_the_code_delivers_to_every_app(self):
@@ -65,6 +65,9 @@ class WearDataLayerTest(unittest.TestCase):
         body = code[code.index("static boolean forApp"):]
         body = body[: body.index("default:")]
         node_wide = set(re.findall(r'case "(\w+)":', body))
+        # A world's frames reach no app, whatever their type.
+        self.assertIn('WORLD_PACKAGE = "android"', code)
+        self.assertIn("if (framePackage.equals(WORLD_PACKAGE)) return false;", body)
         declared = {n for n, f in self.frames.items() if f["x-scope"] == "node"}
         self.assertEqual(node_wide, declared)
 
@@ -76,7 +79,8 @@ class WearDataLayerTest(unittest.TestCase):
         # Channel frames go to ChannelPipes before the switch.
         pipes = source(*WEARABLE, "ChannelPipes.java")
         read |= set(re.findall(r'case "(channel\w+)":', pipes))
-        self.assertEqual(read, set(self.types()), "the schema and DataLayer.receive disagree")
+        apps = {n for n, f in self.frames.items() if f["x-scope"] != "world"}
+        self.assertEqual(read, apps, "the schema and DataLayer.receive disagree")
 
     def test_it_lists_every_type_the_code_sends(self):
         sent = set()
@@ -88,6 +92,11 @@ class WearDataLayerTest(unittest.TestCase):
         hub = source("launch", "src", "main", "kotlin", "ee", "schimke", "composeai", "simulator",
                      "launch", "DataLayerHub.kt")
         sent |= set(re.findall(r'"type":"(\w+)"', hub.replace('\\"', '"')))
+        # The worlds' bridging: its frame types are the companion's constants.
+        bridge = source("world", "src", "main", "kotlin", "ee", "schimke", "composeai", "simulator",
+                        "world", "NotificationBridge.kt")
+        constants = dict(re.findall(r'const val (\w+): String = "(\w+)"', bridge))
+        sent |= {constants[name] for name in re.findall(r'frame\((\w+),', bridge)}
         self.assertLessEqual(sent, set(self.types()), "a frame the code sends is not in the schema")
         self.assertEqual(sent, set(self.types()), "a frame in the schema is never sent")
 
@@ -126,6 +135,22 @@ class WearDataLayerTest(unittest.TestCase):
             # DataLayer.onMessage answers only a requestId other than 0.
             "a request numbered 0": {
                 "type": "message", "from": "w", "to": "p", "path": "/p", "requestId": 0,
+            },
+            # The worlds' frames: always package android, an act always to its node.
+            "a world's list from an app": {
+                "type": "notifications", "from": "p", "package": "com.a", "notifications": [],
+            },
+            "a world's act for every node": {
+                "type": "notificationAct", "from": "w", "package": "android", "requestId": 1,
+                "body": {"package": "com.a", "key": "1", "act": "tap"},
+            },
+            "a world's act still naming its node": {
+                "type": "notificationAct", "from": "w", "to": "p", "package": "android",
+                "requestId": 1, "body": {"package": "com.a", "key": "1", "act": "tap", "node": "p"},
+            },
+            "a world's act answer without its request": {
+                "type": "notificationActResult", "from": "p", "to": "w", "package": "android",
+                "body": {},
             },
         }
         for why, frame in bad.items():
@@ -248,6 +273,8 @@ class SimSysuiTest(unittest.TestCase):
                     frame["body"][k] = v
             return frame
 
+        config = next(e["frame"] for e in self.entries
+                      if e["op"] == "bridgingConfig" and e["frame"]["type"] == "request")
         hidden = changed(post, shown=False)
         drawn = changed(post)
         drawn["body"]["views"]["collapsed"]["dropped"] = 3
@@ -300,6 +327,10 @@ class SimSysuiTest(unittest.TestCase):
                 dict(state_changed, body={k: v for k, v in state_changed["body"].items() if k != "by"}),
             "a device state change of nothing":
                 dict(state_changed, body={"by": post["from"], "version": 1}),
+            "a bridging config that does not say whether": changed(config, enabled=None),
+            "a bridging config of something else": changed(config, alarms=True),
+            "a bridging config to an app": dict(config, to=post["from"]),
+            "an act on a bridged notification of no node": changed(act, node=""),
             "a device state change without its version":
                 dict(state_changed, body={k: v for k, v in state_changed["body"].items() if k != "version"}),
         }
