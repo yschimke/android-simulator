@@ -33,13 +33,13 @@ class StatusBarRendererTest {
     put("powerSave", false)
   }
 
-  private fun network(mode: String, airplane: Boolean = false) = buildJsonObject {
-    put("mode", mode)
-    put("airplane", airplane)
-    put("wifi", true)
-    put("associated", true)
-    put("data", true)
-  }
+  /** The radios of a `statusBar` answer, as the app's network model resolved them. */
+  private fun radios(wifi: Boolean = false, cellular: Boolean = false, airplane: Boolean = false) =
+    buildJsonObject {
+      put("wifi", wifi)
+      put("cellular", cellular)
+      put("airplane", airplane)
+    }
 
   @Test
   fun theTimeIsTheDevicesClockRunningFromWhereItWasSet() {
@@ -50,17 +50,23 @@ class StatusBarRendererTest {
   }
 
   @Test
-  fun theRadiosFollowTheNetworkPart() {
+  fun theRadiosAreTheAppsAndTheBatteryTheWorlds() {
     fun flag(v: Map<String, RcNamedValue>, k: String) =
       (v.getValue(k) as RcNamedValue.BooleanValue).value
-    val wifi = StatusBarValues.of(battery(80), network("wifi"), clock, 0, noon)
+    val wifi = StatusBarValues.of(battery(80), radios(wifi = true), clock, 0, noon)
     assertTrue(flag(wifi, StatusBarDocument.WIFI))
     assertTrue(!flag(wifi, StatusBarDocument.CELLULAR), "on Wi-Fi, no mobile network")
-    val mobile = StatusBarValues.of(battery(80), network("cellular"), clock, 0, noon)
+    val mobile = StatusBarValues.of(battery(80), radios(cellular = true), clock, 0, noon)
     assertTrue(flag(mobile, StatusBarDocument.CELLULAR) && !flag(mobile, StatusBarDocument.WIFI))
-    val flying = StatusBarValues.of(battery(80), network("wifi", airplane = true), clock, 0, noon)
+    val flying = StatusBarValues.of(battery(80), radios(airplane = true), clock, 0, noon)
     assertTrue(flag(flying, StatusBarDocument.AIRPLANE))
     assertTrue(!flag(flying, StatusBarDocument.WIFI) && !flag(flying, StatusBarDocument.CELLULAR))
+    // Wi-Fi turned back on in airplane mode: the app's bar shows both, and so does the host's.
+    val flyingOnWifi =
+      StatusBarValues.of(battery(80), radios(wifi = true, airplane = true), clock, 0, noon)
+    assertTrue(
+      flag(flyingOnWifi, StatusBarDocument.AIRPLANE) && flag(flyingOnWifi, StatusBarDocument.WIFI),
+    )
     val charging = StatusBarValues.of(battery(40, "ac"), null, null, 0, noon)
     assertTrue(flag(charging, StatusBarDocument.CHARGING))
     val full = StatusBarValues.of(battery(100, "ac"), null, null, 0, noon)
@@ -70,18 +76,19 @@ class StatusBarRendererTest {
   @Test
   fun drawsTheBarAndRedrawsItAsTheWorldChanges() {
     StatusBarRenderer(width = 1080, height = 63, density = 2.625f).use { renderer ->
-      val calm = renderer.render(StatusBarValues.of(battery(80), network("wifi"), clock, 0, noon))
+      val calm =
+        renderer.render(StatusBarValues.of(battery(80), radios(wifi = true), clock, 0, noon))
       val calmPng = save(calm, "calm")
       assertTrue(drawn(calm) > 20, "the bar drew something")
       val busy =
         renderer.render(
-          StatusBarValues.of(battery(9), network("cellular", airplane = true), clock, 3, noon),
+          StatusBarValues.of(battery(9), radios(airplane = true), clock, 3, noon),
         )
       val busyPng = save(busy, "busy")
       assertNotEquals(calmPng.toList(), busyPng.toList(), "new values, a new bar")
       val dark =
         renderer.render(
-          StatusBarValues.of(battery(80), network("wifi"), clock, 0, noon, dark = true),
+          StatusBarValues.of(battery(80), radios(wifi = true), clock, 0, noon, dark = true),
         )
       save(dark, "dark")
     }
@@ -89,7 +96,7 @@ class StatusBarRendererTest {
 
   @Test
   fun aTallBarKeepsItsContentsSizeAndCentresIt() {
-    val values = StatusBarValues.of(battery(80), network("wifi"), clock, 0, noon)
+    val values = StatusBarValues.of(battery(80), radios(wifi = true), clock, 0, noon)
     val standard =
       StatusBarRenderer(width = 1080, height = 63, density = 2.625f).use { rows(it.render(values)) }
     val tall =
@@ -108,7 +115,7 @@ class StatusBarRendererTest {
 
   @Test
   fun theContentStaysClearOfACutout() {
-    val values = StatusBarValues.of(battery(80), network("wifi"), clock, 0, noon)
+    val values = StatusBarValues.of(battery(80), radios(wifi = true), clock, 0, noon)
     // A punch hole at the left, as `contentPx` reports it: the clock starts past it.
     StatusBarRenderer(width = 1080, height = 63, density = 2.625f, content = 300..1038).use {
       val columns = columns(it.render(values))

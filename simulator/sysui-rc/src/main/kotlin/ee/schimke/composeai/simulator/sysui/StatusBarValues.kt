@@ -12,29 +12,30 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 
 /**
- * The named values [StatusBarDocument] draws, from the device's world: its `battery`, `network` and
- * `clock` parts (`sim-sysui/1`'s `deviceState`, null before an app set one) and how many
- * notifications the bar marks. What each means is what each app's simulator makes of the same part
- * (`QuickSettings.state`, `DeviceClock`), so the bar the host draws and the one an app would have
- * drawn agree.
+ * The named values [StatusBarDocument] draws: from the device's world, its `battery` and `clock`
+ * parts (`sim-sysui/1`'s `deviceState`, null before an app set one) and how many notifications the
+ * bar marks; from the app's `statusBar` answer, the radios its network model resolved. The battery
+ * and clock mean what each app's simulator makes of the same part (`DeviceClock`), and the radios
+ * are the app's own, so the bar the host draws and the one the app would have drawn agree.
  */
 object StatusBarValues {
 
   /**
-   * The values, at the host's [nowMillis]. [is24Hour] is the device's clock format as its app
-   * resolves it (a forced one, else its locale's); [dark] asks for dark icons, for an app whose
-   * status bar is light.
+   * The values, at the host's [nowMillis]. [radios] is the app's `statusBar` answer, whose `wifi`,
+   * `cellular` and `airplane` are what its bar shows: the default network its network model
+   * resolved (Wi-Fi through a captive portal, or turned back on in airplane mode, included).
+   * [is24Hour] is the device's clock format as its app resolves it (a forced one, else its
+   * locale's); [dark] asks for dark icons, for an app whose status bar is light.
    */
   fun of(
     battery: JsonObject?,
-    network: JsonObject?,
+    radios: JsonObject?,
     clock: JsonObject?,
     notifications: Int,
     nowMillis: Long = System.currentTimeMillis(),
     is24Hour: Boolean = false,
     dark: Boolean = false,
   ): Map<String, RcNamedValue> {
-    val airplane = network.flag("airplane")
     val plugged = battery.string("plugged")?.let { it != "none" } ?: false
     // As BatteryManager.isCharging: a charger in, unless a forced status says otherwise.
     val charging =
@@ -49,20 +50,9 @@ object StatusBarValues {
       StatusBarDocument.TIME to RcNamedValue.Text(time(clock, nowMillis, is24Hour)),
       StatusBarDocument.BATTERY to RcNamedValue.FloatValue((battery.int("level") ?: 100).toFloat()),
       StatusBarDocument.CHARGING to RcNamedValue.BooleanValue(charging),
-      // The default network is Wi-Fi when the radio is on and associated, and Wi-Fi is the mode.
-      StatusBarDocument.WIFI to
-        RcNamedValue.BooleanValue(
-          !airplane &&
-            network.flag("wifi") &&
-            network.flag("associated") &&
-            network.string("mode") == "wifi",
-        ),
-      // The mobile network is up when it is what the device is connected through.
-      StatusBarDocument.CELLULAR to
-        RcNamedValue.BooleanValue(
-          !airplane && network.flag("data") && network.string("mode") == "cellular",
-        ),
-      StatusBarDocument.AIRPLANE to RcNamedValue.BooleanValue(airplane),
+      StatusBarDocument.WIFI to RcNamedValue.BooleanValue(radios.flag("wifi")),
+      StatusBarDocument.CELLULAR to RcNamedValue.BooleanValue(radios.flag("cellular")),
+      StatusBarDocument.AIRPLANE to RcNamedValue.BooleanValue(radios.flag("airplane")),
       StatusBarDocument.NOTIFICATIONS to RcNamedValue.FloatValue(notifications.toFloat()),
       StatusBarDocument.DARK to RcNamedValue.BooleanValue(dark),
     )

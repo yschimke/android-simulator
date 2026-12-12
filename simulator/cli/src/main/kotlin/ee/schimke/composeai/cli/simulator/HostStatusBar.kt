@@ -87,7 +87,7 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
       val values =
         StatusBarValues.of(
           world.deviceState.part(DeviceStateService.BATTERY),
-          world.deviceState.part(DeviceStateService.NETWORK),
+          radios = bar,
           world.deviceState.part(DeviceStateService.CLOCK),
           notifications = world.notifications.notifications().count { it.shown },
           is24Hour = bar.flag("is24Hour"),
