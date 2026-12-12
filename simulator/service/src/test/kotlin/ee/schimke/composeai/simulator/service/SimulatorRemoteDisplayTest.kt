@@ -138,4 +138,60 @@ class SimulatorRemoteDisplayTest {
     )
     display.locked { sender.close() }
   }
+
+  /**
+   * A screen written before any viewer's stream asks (the session just came up) is what a stream
+   * that opens after starts with, without asking the device; once written, it is not written again.
+   */
+  @Test
+  fun aPrewarmedScreenIsSentAsAStreamOpens() {
+    val image = png(1, 2, 3)
+    val screen =
+      Json.parseToJsonElement(
+          """{"format":"displaylist/1","width":10,"height":10,"stream":1,"seq":1,
+          "images":{"1":{"png":"$image","width":2,"height":2}},
+          "ops":[["image",1,null,[0,0,2,2],null]]}""",
+        )
+        .jsonObject
+    val display = SimulatorRemoteDisplay("/i/")
+    var reads = 0
+    assertTrue(
+      display.prewarm { _ ->
+        reads++
+        screen
+      },
+    )
+    assertTrue(
+      !display.prewarm { _ ->
+        reads++
+        screen
+      },
+      "a second prewarm writes nothing",
+    )
+    assertEquals(1, reads)
+
+    val sender = display.connect()
+    val player = RcStreamReceiver()
+    var shown: RcStreamReceiver.Update? = null
+    val received = ArrayList<RcStreamMessage.Downstream>()
+    var next = display.locked { sender.start() }
+    while (next.isNotEmpty()) {
+      val replies = ArrayList<RcStreamMessage.Downstream>()
+      for (message in next) {
+        received += message
+        val update = player.receive(message)
+        if (update.version != null) shown = update
+        for (up in update.upstream) replies += display.locked { sender.onUpstream(up) }
+        update.version
+          ?.let { player.ack(update) }
+          ?.let { ack -> replies += display.locked { sender.onUpstream(ack) } }
+      }
+      next = replies
+    }
+    assertEquals(1, reads, "the stream opened on the prewarmed screen, not a new one")
+    assertTrue(received.any { it is RcStreamMessage.Document }, "sent whole as the stream opens")
+    val written = SimulatorRemoteDisplay("/i/").document { screen }!!
+    assertEquals(written.toList(), shown!!.version!!.bytes.toList())
+    display.locked { sender.close() }
+  }
 }

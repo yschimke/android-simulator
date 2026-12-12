@@ -43,6 +43,8 @@ internal class SimulatorRemoteDisplay(private val prefix: String) {
   /** The last frame's `stream` and `seq`; null when it had none. */
   private var last: Pair<Long, Long>? = null
   private val source = RcStreamSource()
+  /** Whether [source] has a version yet, which a new viewer's sender starts with. */
+  private var published = false
 
   /** [block] with this display's stream, which no other thread uses meanwhile. */
   fun <T> locked(block: (RcStreamSource) -> T): T = synchronized(this) { block(source) }
@@ -62,7 +64,22 @@ internal class SimulatorRemoteDisplay(private val prefix: String) {
     synchronized(this) {
       val document = document(displayList) ?: return null
       source.update(RcWireIndex.of(document))
+      published = true
       sender.pending()
+    }
+
+  /**
+   * The device's screen now as the stream's first version, before any viewer's stream asks; false
+   * when there is one already or the device gave no frame. A viewer's sender starts with it, and
+   * the stream's own first publish follows with any change since.
+   */
+  fun prewarm(displayList: (reset: Boolean) -> JsonObject?): Boolean =
+    synchronized(this) {
+      if (published) return false
+      val document = document(displayList) ?: return false
+      source.update(RcWireIndex.of(document))
+      published = true
+      true
     }
 
   /** The device's screen now, as a document; null when the device gave no frame. */

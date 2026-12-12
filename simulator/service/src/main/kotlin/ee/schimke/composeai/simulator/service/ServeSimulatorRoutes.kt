@@ -26,6 +26,7 @@ import io.ktor.websocket.readText
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
@@ -1698,11 +1699,16 @@ internal fun Route.installSimulatorRoutes(
       for (message in messages) outgoing.send(Frame.Binary(true, message.encode()))
     }
     val frames = Channel<Unit>(Channel.CONFLATED)
+    val greeted = CompletableDeferred<Unit>()
     try {
       send(display.locked { sender.start() })
       frames.trySend(Unit)
       val renderer = launch {
         val displayList = liveDisplayList(sessions, session, device)
+        // The page's greeting first: publishing holds the display while it asks the device, and
+        // the greeting is what has the stream send the version it has (one written as the session
+        // came up), which would otherwise wait out that ask.
+        withTimeoutOrNull(STREAM_GREETING_WAIT_MILLIS) { greeted.await() }
         for (signal in frames) {
           val messages =
             withContext(Dispatchers.IO) {
@@ -1742,6 +1748,7 @@ internal fun Route.installSimulatorRoutes(
             val message =
               runCatching { RcStreamMessage.decodeUpstream(frame.data) }.getOrNull() ?: continue
             send(display.locked { sender.onUpstream(message) })
+            greeted.complete(Unit)
           }
           is Frame.Text ->
             if (frame.readText() == "frame") {
@@ -1967,6 +1974,12 @@ private const val STANDALONE_WAKE_MILLIS = 5 * 60_000L
 
 /** The shortest wait between two looks at a device's frame for its RC stream. */
 private const val MIN_STREAM_POLL_MILLIS = 16L
+
+/**
+ * How long an RC stream waits for its page's greeting before its first publish: a page that never
+ * greets is still sent the screen.
+ */
+private const val STREAM_GREETING_WAIT_MILLIS = 2_000L
 
 /**
  * The CMP player page's CSP: its import map is inline, the player is Wasm, its image loader decodes
@@ -2387,6 +2400,14 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
               send(Frame.Text(laneMessage(session, sessions.now())))
               wantFrame.set(true)
               audioWake.trySend(Unit)
+              // A page that draws the screen from its RC stream (`?render=rc`, `cmp`) opens that
+              // stream only once this first frame reaches it, and its player starts after: the
+              // first document is written meanwhile, for the stream to send as it opens.
+              if (!clientPictures.get()) {
+                for (device in session.devices) {
+                  launch(Dispatchers.IO) { prewarmRemoteDisplay(sessions, session, device) }
+                }
+              }
             }
             lastStage = stage
             sentAt = tickStart
@@ -3008,6 +3029,23 @@ internal fun readCapped(input: InputStream, max: Long): ByteArray? {
     out.write(buf, 0, n)
   }
   return out.toByteArray()
+}
+
+/**
+ * [device]'s screen written as the first version of its RC stream, before a stream asks: a viewer's
+ * stream then starts with it rather than waiting on the device. Nothing when a version is there.
+ */
+private fun prewarmRemoteDisplay(
+  sessions: SimulatorSessions,
+  session: SimulatorSessions.Session,
+  device: SimulatorDevice,
+) {
+  if (session.stage != SimulatorStage.LIVE) return
+  val display =
+    session.remoteDisplays.computeIfAbsent(device) {
+      SimulatorRemoteDisplay(SimulatorRemoteDisplay.imagePrefix(session, device))
+    }
+  runCatching { display.prewarm(liveDisplayList(sessions, session, device)) }
 }
 
 /**
