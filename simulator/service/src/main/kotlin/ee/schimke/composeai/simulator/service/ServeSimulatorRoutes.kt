@@ -1864,7 +1864,7 @@ internal fun Route.installSimulatorRoutes(
   // names one (`google:<Family>`): the device names such text rather than sending the file. Each
   // family's faces are a `fonts.json` (fresh each time: a face may arrive later) and the files
   // (kept a week by the browser: a face's file under its name does not change).
-  val googleFonts = sessions.runtime.googleFontsDir()?.let(::GoogleFontFaces)
+  val googleFonts = sessions.runtime.googleFonts()
   get("/fonts/google/{family}/{file}") {
     val family = call.parameters["family"].orEmpty()
     val name = call.parameters["file"].orEmpty()
@@ -1879,7 +1879,7 @@ internal fun Route.installSimulatorRoutes(
       return@get call.respondText(manifest, ContentType.Application.Json)
     }
     val bytes =
-      withContext(Dispatchers.IO) { googleFonts.file(family, name)?.readBytes() }
+      withContext(Dispatchers.IO) { googleFonts.file(family, name) }
         ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound)
     call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=604800")
     call.respondBytes(bytes, ContentType("font", "ttf"))

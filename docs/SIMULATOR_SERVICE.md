@@ -185,6 +185,11 @@ its URL names; a provider font comes from the CSS API's TrueType URL on `fonts.g
 kept only if it is a font file of at most 16 MB. A font that cannot be had is marked missing for a
 day. Without `SIM_FONTS_DIR`, apps have no Google Fonts and fall back, as offline.
 
+A device's display list names text in such a font (`google:<Family>`) rather than sending the
+file, and the cmp player fetches the family from `/fonts/google/<family>/fonts.json` and its faces.
+`sim-web` asks the runner for them (`googleFontManifest`, and `googleFontFile` in 4 MB pieces), so
+it needs no access to the cache; it serves only faces the cache holds for that family.
+
 | Before (no cache) / after | |
 |---|---|
 | Play services provider (the glimmer sample's Google Sans Flex) | ![](design/evidence/simulator-fonts/fonts-play-glimmer.png) |

@@ -161,10 +161,10 @@ interface SimulatorRuntime : AutoCloseable {
   fun hostRoots(): List<String> = emptyList()
 
   /**
-   * The Google Fonts cache this runtime's simulators fill and read, on this host, for a player to
-   * fetch a family a device names ([GoogleFontFaces]); null where there is none here.
+   * The Google Fonts this runtime's simulators were handed, for a player to fetch a family a device
+   * names ([GoogleFontSource]); null where there is no cache.
    */
-  fun googleFontsDir(): File? = null
+  fun googleFonts(): GoogleFontSource? = null
 
   /**
    * Whether [apk] is already converted for this runtime's simulator, so a [start] from it skips
@@ -345,7 +345,9 @@ class LauncherSimulatorRuntime(
     }
   }
 
-  override fun googleFontsDir(): File? = fontsDir
+  private val fontFaces: GoogleFontFaces? by lazy { fontsDir?.let(::GoogleFontFaces) }
+
+  override fun googleFonts(): GoogleFontSource? = fontFaces
 
   override fun hostRoots(): List<String> =
     listOfNotNull(

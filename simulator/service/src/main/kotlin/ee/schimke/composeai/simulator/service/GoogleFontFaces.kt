@@ -7,6 +7,18 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
 /**
+ * Where a player gets the Google Fonts a device named (`google:<Family>`): the host's cache
+ * ([GoogleFontFaces]), or, from `sim-web`, the runner that keeps it ([RemoteSimulatorRuntime]).
+ */
+interface GoogleFontSource {
+  /** [family]'s faces as rc-players' `fonts.json`, or null where there are none. */
+  fun manifest(family: String): String?
+
+  /** The bytes of [family]'s face [name], or null for a file that is not one of its faces. */
+  fun file(family: String, name: String): ByteArray?
+}
+
+/**
  * The Google Fonts a host's cache ([SimulatorServiceConfig.fontsDir]) keeps, by family, for a
  * player that meets a `google:<Family>` it does not have: the device names such text rather than
  * sending the file, as the app got it from this cache. A family's faces are the files its apps were
@@ -16,7 +28,7 @@ import kotlinx.serialization.json.putJsonArray
  * Read-only: what is not in the cache is not fetched here, as an app's own request already fetched
  * every face its text was drawn in.
  */
-internal class GoogleFontFaces(private val dir: File) {
+internal class GoogleFontFaces(private val dir: File) : GoogleFontSource {
   /** One face: its file under the family's path, weight and slant, and where it is kept. */
   data class Face(val name: String, val weight: Int, val italic: Boolean, val file: File)
 
@@ -55,7 +67,7 @@ internal class GoogleFontFaces(private val dir: File) {
    * [family]'s faces as rc-players' `fonts.json`, the family under the name it was asked by, or
    * null where the cache has none.
    */
-  fun manifest(family: String): String? {
+  override fun manifest(family: String): String? {
     val faces = faces(family).takeIf { it.isNotEmpty() } ?: return null
     return buildJsonObject {
       put("version", 1)
@@ -78,9 +90,11 @@ internal class GoogleFontFaces(private val dir: File) {
       .toString()
   }
 
-  /** The file of [family]'s face [name], or null for a file that is not one of its faces. */
-  fun file(family: String, name: String): File? =
-    faces(family).firstOrNull { it.name == name }?.file
+  override fun file(family: String, name: String): ByteArray? =
+    faces(family)
+      .firstOrNull { it.name == name }
+      ?.file
+      ?.let { runCatching { it.readBytes() }.getOrNull() }
 
   private companion object {
     val FAMILY = Regex("[a-z0-9][a-z0-9 -]{0,63}")

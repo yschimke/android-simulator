@@ -53,10 +53,7 @@ class GoogleFontFacesTest {
       ),
       faces,
     )
-    assertEquals(
-      File(dir, "play/open-sans-700i.ttf"),
-      fonts.file("open sans", "open-sans-700i.ttf"),
-    )
+    assertEquals("font", fonts.file("open sans", "open-sans-700i.ttf")?.decodeToString())
   }
 
   @Test
