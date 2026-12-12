@@ -810,6 +810,7 @@ object SimulatorControlPolicy {
                   "preferencesdatastore",
                   "proto",
                   "protodatastore",
+                  "mmkv",
                 ),
               ),
             "name" to STORE_NAME,

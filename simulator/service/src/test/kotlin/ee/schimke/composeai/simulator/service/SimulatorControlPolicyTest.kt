@@ -584,6 +584,12 @@ class SimulatorControlPolicyTest {
       ),
       set.command,
     )
+    assertIs<Decision.Allowed>(
+      check(
+        """{"cmd":"prefs","op":"get","store":"mmkv","name":"mmkv.default"}""",
+        tier = Tier.OPERATOR,
+      ),
+    )
     val stringSet =
       assertIs<Decision.Allowed>(
         check(

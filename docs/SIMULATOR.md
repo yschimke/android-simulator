@@ -2834,6 +2834,15 @@ line and no interactive shell.
 JSON, each key's `type` and `value`; `prefs` reads and edits them, SharedPreferences and Proto
 DataStore files too.
 
+A cross-platform framework's own stores are offered only for an app built with it: the simulator
+checks the app's classes for React Native's bridge (`com.facebook.react`) or Flutter's embedding
+(`io.flutter.embedding`), and `prefs list` names what it found (`framework`). For a React Native
+app it also lists the MMKV stores (`files/mmkv/<id>`, as `react-native-mmkv` and NitroMmkv write
+them) as `mmkv`, and `prefs get` with `store: "mmkv"` reads one. MMKV keeps no types, so each value
+is shown as what it most likely is (text, a boolean, a double as React Native writes every number,
+an integer, else bytes); MMKV's native code has the file mapped, so these stores are read-only, and
+an encrypted one reads as `unreadable`.
+
 ### USB devices and removable storage
 
 `usb attach` plugs in a USB device (`vendorId`, `productId`, as numbers or hex strings like
