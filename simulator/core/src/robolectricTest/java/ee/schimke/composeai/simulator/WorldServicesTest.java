@@ -289,6 +289,14 @@ public class WorldServicesTest {
             new org.json.JSONObject().put("clock", later));
         await(() -> clock.nowMillis() == noon + 500);
 
+        // A 24-hour clock set elsewhere is this app's setting too, which its bar's DateFormat reads.
+        peer.request(
+            WorldServices.SYSTEM,
+            WorldDeviceState.SET,
+            new org.json.JSONObject()
+                .put("clock", new org.json.JSONObject(later.toString()).put("is24Hour", true)));
+        await(() -> android.text.format.DateFormat.is24HourFormat(app));
+
         // The state asked for while joining, overtaken by a later change, is not followed.
         org.json.JSONObject stale =
             new org.json.JSONObject(battery.batteryPart().toString()).put("level", 7);

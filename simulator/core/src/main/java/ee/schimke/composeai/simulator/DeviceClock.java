@@ -298,6 +298,14 @@ public final class DeviceClock {
         }
       }
       is24HourOverride = part.isNull("is24Hour") ? null : part.getBoolean("is24Hour");
+      // The bar and the lock screen read DateFormat.is24HourFormat, which reads the setting: an app
+      // that joins after the one that set it has gone has only this to go by.
+      if (app != null && is24HourOverride != null) {
+        Settings.System.putString(
+            app.getContentResolver(),
+            Settings.System.TIME_12_24,
+            is24HourOverride.booleanValue() ? "24" : "12");
+      }
       if (part.getBoolean("autoTime") != autoTime) setAutoTimeSetting(part.getBoolean("autoTime"));
       if (navigator != null || app != null) {
         if (!java.util.Objects.equals(hourBefore, is24HourOverride) && is24HourOverride != null) {
