@@ -105,6 +105,7 @@
               "id": { "enum": ["notification_action", "notification_expand", "notification_click", "text"] },
               "action": { "type": "integer", "minimum": 0 },
               "click": { "type": "integer", "minimum": 0 },
+              "enabled": { "description": "False for a `notification_click` control the owner has disabled: it keeps its number, and a replaying shade draws its target disabled. A `click` on it is refused.", "const": false },
               "text": { "type": "string" },
               "bounds": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 }
             }

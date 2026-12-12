@@ -1461,7 +1461,9 @@ final class PhoneSystemUi {
   /**
    * The controls of [card]'s custom view that send a {@code PendingIntent} of their own (a
    * {@code setOnClickPendingIntent} that is not one of the notification's actions or its content
-   * intent), in the order the views nest: what {@code notification_click} hits number.
+   * intent), in the order the views nest: what {@code notification_click} hits number. A disabled
+   * control keeps its number, so the others' do not shift, but is exported disabled and cannot be
+   * clicked.
    */
   private List<View> clickTargets(View card, NotificationStream.Item item) {
     List<View> targets = new ArrayList<>();
@@ -1507,7 +1509,11 @@ final class PhoneSystemUi {
           item.key + "'s " + view + " card has " + targets.size() + " controls, no " + index);
     }
     int tag = Resources.getSystem().getIdentifier("pending_intent_tag", "id", "android");
-    PendingIntent pending = (PendingIntent) targets.get(index).getTag(tag);
+    View target = targets.get(index);
+    if (!target.isEnabled()) {
+      throw new IllegalStateException(item.key + "'s " + view + " control " + index + " is disabled");
+    }
+    PendingIntent pending = (PendingIntent) target.getTag(tag);
     return new Protocol.Json().put("key", item.key).put("sent", stream.send(pending, null)).object();
   }
 
@@ -1550,6 +1556,7 @@ final class PhoneSystemUi {
       hit = new Protocol.Json().put("id", "notification_expand");
     } else if (clicks.contains(view)) {
       hit = new Protocol.Json().put("id", "notification_click").put("click", clicks.indexOf(view));
+      if (!view.isEnabled()) hit.put("enabled", false);
       if (view instanceof TextView && ((TextView) view).getText() != null) {
         hit.put("text", ((TextView) view).getText().toString());
       }
@@ -1621,7 +1628,11 @@ final class PhoneSystemUi {
         int index = hit.optInt("click");
         simId(target, "notification_click");
         target.setContentDescription(item.key + "#" + index);
-        target.setOnClickListener(v -> run(() -> collapseFor(stream.click(item, which, index))));
+        target.setEnabled(hit.optBoolean("enabled", true));
+        target.setOnClickListener(
+            v -> {
+              if (v.isEnabled()) run(() -> collapseFor(stream.click(item, which, index)));
+            });
       } else if ("notification_expand".equals(hit.optString("id"))) {
         simId(target, "notification_expand");
         target.setContentDescription(item.key);
