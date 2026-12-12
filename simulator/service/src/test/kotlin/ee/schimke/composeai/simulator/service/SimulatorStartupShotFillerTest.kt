@@ -74,7 +74,7 @@ class SimulatorStartupShotFillerTest {
           "paired",
           null,
           SimulatorMode.PAIRED,
-          mapOf(SimulatorDevice.PHONE to "phone", SimulatorDevice.WATCH to "watch-large"),
+          mapOf(SimulatorDevice.PHONE to "phone-large", SimulatorDevice.WATCH to "watch-large"),
         ),
         SimulatorStartupShotFiller.Wanted(
           "watchonly",

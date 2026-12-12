@@ -55,7 +55,32 @@ data class SimulatorProjectConfig(
   val maxSessionMinutes: Int = 15,
   val fixture: JsonObject? = null,
   val responders: JsonArray? = null,
+  /**
+   * Branches whose builds may be published as **branch builds**: long-lived, reached at a stable
+   * link (`/p/{owner}/{repo}/{branch}`), replaced by the next push and ended when the branch is
+   * deleted. Exact names, or a prefix ending in `*`, such as `release/` then `*`. Empty: no branch
+   * builds. List only protected branches: a push to one runs that branch's copy of
+   * [publishWorkflow].
+   */
+  val branches: List<String> = emptyList(),
+  /** How long a branch build lives when no newer push replaces it: 1..[MAX_BRANCH_TTL_DAYS]. */
+  val branchTtlDays: Int = 30,
+  /**
+   * The environment a branch build's publish job runs in; null is [publishEnvironment]. A separate
+   * one lets pushes to the listed branches publish without the reviewers' click a PR build needs.
+   */
+  val branchPublishEnvironment: String? = null,
 ) {
+  /** Whether [branch] is one of [branches]. */
+  fun allowsBranch(branch: String): Boolean =
+    isBranchName(branch) &&
+      branches.any { pattern ->
+        if (pattern.endsWith("*")) branch.startsWith(pattern.dropLast(1)) else branch == pattern
+      }
+
+  /** The environment a branch build's OIDC token must come from. */
+  fun branchEnvironment(): String = branchPublishEnvironment ?: publishEnvironment
+
   fun problem(): String? {
     if (repositoryId <= 0) return "repositoryId must be a positive GitHub repository ID"
     if (ownerId <= 0) return "ownerId must be a positive GitHub owner ID"
@@ -99,10 +124,51 @@ data class SimulatorProjectConfig(
     responders?.let(SimulatorResponders::problem)?.let {
       return "responders: $it"
     }
+    if (branches.size > MAX_BRANCH_PATTERNS) {
+      return "branches lists more than $MAX_BRANCH_PATTERNS entries"
+    }
+    branches
+      .firstOrNull { pattern ->
+        val prefix = pattern.removeSuffix("*")
+        when {
+          prefix.contains('*') -> true
+          pattern.endsWith("*") -> !BRANCH.matches(prefix) || ".." in prefix
+          else -> !isBranchName(pattern)
+        }
+      }
+      ?.let {
+        return "branches entry '$it' is not a branch name (or a prefix ending in *)"
+      }
+    if (branchTtlDays !in 1..MAX_BRANCH_TTL_DAYS) {
+      return "branchTtlDays must be 1..$MAX_BRANCH_TTL_DAYS"
+    }
+    if (branchPublishEnvironment != null && branchPublishEnvironment.length > 100) {
+      return "branchPublishEnvironment is too long"
+    }
     return null
   }
 
   companion object {
+    const val MAX_BRANCH_PATTERNS = 20
+    const val MAX_BRANCH_TTL_DAYS = 90
+    private val BRANCH = Regex("[A-Za-z0-9._/-]{1,200}")
+    private val VARIANT = Regex("[A-Za-z][A-Za-z0-9_-]{0,39}")
+
+    /** A git branch name this service accepts: no `..`, `//`, leading `-` or `/`, or `.lock`. */
+    fun isBranchName(name: String): Boolean =
+      BRANCH.matches(name) &&
+        !name.startsWith("/") &&
+        !name.startsWith("-") &&
+        !name.endsWith("/") &&
+        !name.endsWith(".") &&
+        !name.endsWith(".lock") &&
+        ".." !in name &&
+        "//" !in name &&
+        "/." !in name
+
+    /** A build variant's name, as Gradle's (`debug`, `sduiDebug`): a letter, then up to 39 more. */
+    fun isVariantName(name: String): Boolean = VARIANT.matches(name)
+
     val PUBLISHER_ROLES = listOf("maintain", "admin")
     val VISIBILITIES = listOf("private", "write", "read", "link")
     private val VISIBILITY_RANK = mapOf("private" to 0, "write" to 1, "read" to 2, "link" to 3)
@@ -138,14 +204,31 @@ data class SimulatorBuildRecord(
   val expiredReason: String? = null,
   /** Where a session of it opens ([SimulatorStartLink]): a deep link into the app, or null. */
   val startLink: String? = null,
+  /** The branch a branch build is of ([SimulatorProjectConfig.branches]); null for a PR build. */
+  val branch: String? = null,
+  /** The build variant it is (`sduiDebug`), where the project publishes more than one. */
+  val variant: String? = null,
 ) {
   fun shortSha(): String? = headSha?.take(7)
 
   fun label(): String = buildString {
     append(project)
     pr?.let { append(" #$it") }
+    branch?.let { append(" @$it") }
+    variant?.let { append(" · $it") }
     shortSha()?.let { append(" ($it)") }
   }
+
+  /** The link that always opens the newest build of this branch and variant; null for a PR's. */
+  fun stablePath(): String? = branch?.let { b ->
+    "/p/$project/$b" + (variant?.let { "?variant=$it" } ?: "")
+  }
+
+  /** Whether [other] is an earlier build of the same PR or branch, and the same variant. */
+  fun sameLine(other: SimulatorBuildRecord): Boolean =
+    project.equals(other.project, ignoreCase = true) &&
+      variant == other.variant &&
+      ((pr != null && pr == other.pr) || (branch != null && branch == other.branch))
 }
 
 /** Single-use bearer token issued by `POST /api/sim/v1/token` for `POST /api/sim/v1/builds`. */
@@ -157,6 +240,8 @@ data class BuildUploadToken(
   val publisher: String,
   val runUrl: String?,
   val expiresAtEpochMillis: Long,
+  val branch: String? = null,
+  val variant: String? = null,
 )
 
 /**
@@ -213,7 +298,10 @@ class SimulatorBuildRegistry(
     )
     if (github != null) {
       exec.scheduleWithFixedDelay(
-        { runCatching { sweepClosedPrs() }.onFailure { onLog("sim-builds pr-sweep: $it") } },
+        {
+          runCatching { sweepClosedPrs() }.onFailure { onLog("sim-builds pr-sweep: $it") }
+          runCatching { sweepDeletedBranches() }.onFailure { onLog("sim-builds branch-sweep: $it") }
+        },
         prSweepIntervalMillis,
         prSweepIntervalMillis,
         TimeUnit.MILLISECONDS,
@@ -292,6 +380,8 @@ class SimulatorBuildRegistry(
     headSha: String?,
     publisher: String,
     runUrl: String?,
+    branch: String? = null,
+    variant: String? = null,
   ): BuildUploadToken {
     val now = clock()
     uploadTokens.entries.removeIf { (_, t) -> t.expiresAtEpochMillis <= now }
@@ -306,6 +396,8 @@ class SimulatorBuildRegistry(
         publisher = publisher,
         runUrl = runUrl,
         expiresAtEpochMillis = now + UPLOAD_TOKEN_TTL_MILLIS,
+        branch = branch,
+        variant = variant,
       )
     uploadTokens[token] = issued
     return issued
@@ -329,9 +421,28 @@ class SimulatorBuildRegistry(
     requestedVisibility: String?,
     body: InputStream,
     startLink: String? = null,
+    branch: String? = null,
+    variant: String? = null,
   ): CreateResult {
     sweep()
     val config = project.config
+    if (pr != null && branch != null) {
+      return CreateResult.Invalid(400, "sim_build_target_invalid", "a build is of a PR or a branch")
+    }
+    if (branch != null && !config.allowsBranch(branch)) {
+      return CreateResult.Invalid(
+        403,
+        "sim_branch_forbidden",
+        "branch '$branch' is not one of ${project.project}'s branches ${config.branches}",
+      )
+    }
+    if (variant != null && !SimulatorProjectConfig.isVariantName(variant)) {
+      return CreateResult.Invalid(
+        400,
+        "sim_build_variant_invalid",
+        "variant must be a letter then up to 39 letters, digits, '_' or '-'",
+      )
+    }
     val visibility = requestedVisibility?.trim()?.lowercase()?.ifEmpty { null } ?: config.viewers
     if (visibility !in SimulatorProjectConfig.VISIBILITIES) {
       return CreateResult.Invalid(
@@ -353,7 +464,24 @@ class SimulatorBuildRegistry(
         "visibility '$visibility' exceeds project ${project.project}'s policy ('${config.viewers}')",
       )
     }
-    val liveForProject = listLiveBuilds(project.project)
+    // A build that replaces one of the same PR or branch and variant does not add to the count:
+    // the one it replaces ends within the hour, so a long-lived branch always gets its new push.
+    // Nor do builds another line has already replaced, which are only finishing their hour.
+    val probe =
+      SimulatorBuildRecord(
+        buildId = "",
+        project = project.project,
+        pr = pr,
+        branch = branch,
+        variant = variant,
+        publisher = publisher,
+        visibility = visibility,
+        createdAtEpochMillis = 0,
+        expiresAtEpochMillis = 0,
+        archiveSha256 = "",
+      )
+    val liveForProject =
+      withoutReplaced(listLiveBuilds(project.project)).filterNot { probe.sameLine(it) }
     if (liveForProject.size >= config.maxLiveBuilds) {
       return CreateResult.Invalid(
         429,
@@ -392,7 +520,8 @@ class SimulatorBuildRegistry(
       val buildId = newBuildId()
       val buildDir = File(buildsDir, buildId).apply { mkdirs() }
       val now = clock()
-      val expiresAt = now + TimeUnit.DAYS.toMillis(config.hardTtlDays.toLong())
+      val ttlDays = if (branch != null) config.branchTtlDays else config.hardTtlDays
+      val expiresAt = now + TimeUnit.DAYS.toMillis(ttlDays.toLong())
 
       for ((device, tempApk) in extractedFiles) {
         moveAtomically(tempApk, File(buildDir, "${device.id}.apk"))
@@ -416,17 +545,21 @@ class SimulatorBuildRegistry(
           totalBytes = apks.sumOf { it.sizeBytes },
           archiveSha256 = archiveSha256,
           startLink = startLink,
+          branch = branch,
+          variant = variant,
         )
       writeBuildMeta(buildDir, record)
 
-      // Keep the newest 2 builds per PR; older builds expire in 1 hour.
-      if (pr != null) {
-        val samePr =
+      // Keep the newest 2 builds per PR and variant, and the newest of a branch and variant (its
+      // link moves to it at once); older builds expire in 1 hour, so open sessions can finish.
+      if (pr != null || branch != null) {
+        val sameLine =
           listLiveBuilds(project.project)
-            .filter { it.pr == pr }
+            .filter { record.sameLine(it) }
             .sortedByDescending { it.createdAtEpochMillis }
         val supersedeAt = now + PR_CLOSE_GRACE_MILLIS
-        for (older in samePr.drop(MAX_BUILDS_PER_PR)) {
+        val keep = if (branch != null) MAX_BUILDS_PER_BRANCH else MAX_BUILDS_PER_PR
+        for (older in sameLine.drop(keep)) {
           if (older.expiresAtEpochMillis > supersedeAt) {
             writeBuildMeta(
               File(buildsDir, older.buildId),
@@ -473,6 +606,32 @@ class SimulatorBuildRegistry(
       .filter { projectFilter == null || it.project.equals(projectFilter, ignoreCase = true) }
       .sortedByDescending { it.createdAtEpochMillis }
   }
+
+  /**
+   * [live] (newest first) without the builds a newer one of their PR or branch and variant has
+   * replaced: beyond the newest [MAX_BUILDS_PER_PR] of a PR, or the newest of a branch.
+   */
+  private fun withoutReplaced(live: List<SimulatorBuildRecord>): List<SimulatorBuildRecord> {
+    val kept = mutableListOf<SimulatorBuildRecord>()
+    for (build in live) {
+      val keep =
+        when {
+          build.branch != null -> MAX_BUILDS_PER_BRANCH
+          build.pr != null -> MAX_BUILDS_PER_PR
+          else -> Int.MAX_VALUE
+        }
+      if (kept.count { it.sameLine(build) } < keep) kept += build
+    }
+    return kept
+  }
+
+  /**
+   * The newest live build of [project]'s [branch] and [variant] (null: the build published with no
+   * variant): what its stable link opens.
+   */
+  @Synchronized
+  fun latestBranchBuild(project: String, branch: String, variant: String?): SimulatorBuildRecord? =
+    listLiveBuilds(project).firstOrNull { it.branch == branch && it.variant == variant }
 
   @Synchronized
   fun apkFile(buildId: String, device: SimulatorDevice): File? {
@@ -528,6 +687,31 @@ class SimulatorBuildRegistry(
     return updated
   }
 
+  /** Ends [project]'s builds of [branch] 1 hour after [deletedAtEpochMillis], as a PR's close. */
+  @Synchronized
+  fun markBranchDeleted(
+    project: String,
+    branch: String,
+    deletedAtEpochMillis: Long = clock(),
+  ): Int {
+    val deadline = deletedAtEpochMillis + PR_CLOSE_GRACE_MILLIS
+    val now = clock()
+    var updated = 0
+    for (build in listLiveBuilds(project).filter { it.branch == branch }) {
+      if (deadline <= now) {
+        expireBuild(build.buildId, "branch_deleted")
+        updated++
+      } else if (build.expiresAtEpochMillis > deadline) {
+        writeBuildMeta(
+          File(buildsDir, build.buildId),
+          build.copy(expiresAtEpochMillis = deadline),
+        )
+        updated++
+      }
+    }
+    return updated
+  }
+
   @Synchronized
   fun sweep() {
     val now = clock()
@@ -558,6 +742,18 @@ class SimulatorBuildRegistry(
       if (info.state.equals("closed", ignoreCase = true)) {
         markPrClosed(project, pr, info.closedAtEpochMillis ?: clock())
       }
+    }
+  }
+
+  /** Hourly fallback for a missed `delete` webhook: ends the builds of branches that are gone. */
+  fun sweepDeletedBranches() {
+    val client = github ?: return
+    val live = listLiveBuilds().mapNotNull { b -> b.branch?.let { b.project to it } }.distinct()
+    for ((project, branch) in live) {
+      val parts = project.split('/', limit = 2)
+      if (parts.size != 2) continue
+      val found = runCatching { client.branch(parts[0], parts[1], branch) }.getOrNull()
+      if (found == BranchLookup.Missing) markBranchDeleted(project, branch)
     }
   }
 
@@ -739,6 +935,7 @@ class SimulatorBuildRegistry(
     const val PR_CLOSE_GRACE_MILLIS = 60 * 60_000L
     const val TOMBSTONE_TTL_MILLIS = 30L * 24 * 60 * 60_000L
     const val MAX_BUILDS_PER_PR = 2
+    const val MAX_BUILDS_PER_BRANCH = 1
     const val MAX_ARCHIVE_ENTRIES = 8
     const val MAX_COMPRESSION_RATIO = 100L
     private const val META_FILE = "meta.json"

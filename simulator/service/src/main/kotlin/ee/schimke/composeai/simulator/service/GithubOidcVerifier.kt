@@ -85,7 +85,17 @@ class GithubOidcVerifier(
    * Does not mark `jti` as consumed until every check passes, except when all checks pass (in which
    * case a second call with the same `jti` is rejected as a replay).
    */
-  fun verify(jwt: String, project: SimulatorProjectConfig, projectName: String): Result {
+  fun verify(
+    jwt: String,
+    project: SimulatorProjectConfig,
+    projectName: String,
+    /**
+     * The branch a branch build is of, or null for a PR build. A branch build may also come from a
+     * `push` to that branch, running the workflow as that branch defines it (see
+     * [SimulatorProjectConfig.branches]), and from the project's branch environment.
+     */
+    branch: String? = null,
+  ): Result {
     val parts = jwt.trim().split('.')
     if (parts.size != 3) return Result.Rejected("OIDC token is not a three-part JWT")
     val headerJson =
@@ -145,9 +155,10 @@ class GithubOidcVerifier(
     }
 
     val eventName = payloadJson.string("event_name") ?: ""
-    if (eventName !in ALLOWED_EVENTS) {
+    val allowedEvents = if (branch == null) ALLOWED_EVENTS else ALLOWED_BRANCH_EVENTS
+    if (eventName !in allowedEvents) {
       return Result.Rejected(
-        "OIDC event_name '$eventName' is not allowed (must be one of $ALLOWED_EVENTS)",
+        "OIDC event_name '$eventName' is not allowed (must be one of $allowedEvents)",
       )
     }
 
@@ -163,18 +174,33 @@ class GithubOidcVerifier(
     }
 
     val environment = payloadJson.string("environment")
-    if (project.publishEnvironment.isNotBlank() && environment != project.publishEnvironment) {
+    val expectedEnvironment =
+      if (branch == null) project.publishEnvironment else project.branchEnvironment()
+    if (expectedEnvironment.isNotBlank() && environment != expectedEnvironment) {
       return Result.Rejected(
-        "OIDC environment '${environment ?: ""}' does not match '${project.publishEnvironment}'",
+        "OIDC environment '${environment ?: ""}' does not match '$expectedEnvironment'",
       )
     }
 
-    val expectedWorkflowSuffix = "/${project.publishWorkflow}@refs/heads/${project.defaultBranch}"
-    val expectedWorkflowRef = "$projectName$expectedWorkflowSuffix"
+    // The workflow as the default branch defines it; for a branch build pushed to, also as that
+    // branch defines it, and then only from a push of that very branch.
+    val defaultSuffix = "/${project.publishWorkflow}@refs/heads/${project.defaultBranch}"
+    val acceptedSuffixes = buildList {
+      add(defaultSuffix)
+      if (branch != null && eventName == "push") {
+        if (payloadJson.string("ref") != "refs/heads/$branch") {
+          return Result.Rejected(
+            "OIDC ref '${payloadJson.string("ref") ?: ""}' is not refs/heads/$branch",
+          )
+        }
+        add("/${project.publishWorkflow}@refs/heads/$branch")
+      }
+    }
+    val expectedWorkflowRef = "$projectName${acceptedSuffixes.last()}"
     val workflowRef = payloadJson.string("workflow_ref")
     if (
       workflowRef == null ||
-        !matchesProjectWorkflowRef(workflowRef, projectName, expectedWorkflowSuffix)
+        acceptedSuffixes.none { matchesProjectWorkflowRef(workflowRef, projectName, it) }
     ) {
       return Result.Rejected(
         "OIDC workflow_ref '${workflowRef ?: ""}' does not match '$expectedWorkflowRef'",
@@ -184,8 +210,9 @@ class GithubOidcVerifier(
     // An absent job_workflow_ref is read as workflow_ref (whose check above stays mandatory).
     val jobWorkflowRef = payloadJson.string("job_workflow_ref") ?: workflowRef
     val jobWorkflowSha = payloadJson.string("job_workflow_sha")
-    val usesOwnWorkflow =
-      matchesProjectWorkflowRef(jobWorkflowRef, projectName, expectedWorkflowSuffix)
+    val usesOwnWorkflow = acceptedSuffixes.any {
+      matchesProjectWorkflowRef(jobWorkflowRef, projectName, it)
+    }
     val usesAllowedReusable = allowedReusableWorkflowPrefixes.any { prefix ->
       jobWorkflowRef.startsWith(prefix)
     }
@@ -261,6 +288,9 @@ class GithubOidcVerifier(
     const val MIN_JWKS_REFRESH_MILLIS = 30_000L
 
     val ALLOWED_EVENTS = setOf("workflow_dispatch", "issue_comment")
+
+    /** A branch build's: dispatched from the default branch, or a push to the branch itself. */
+    val ALLOWED_BRANCH_EVENTS = setOf("workflow_dispatch", "push")
 
     val DEFAULT_REUSABLE_WORKFLOW_PREFIXES =
       listOf("yschimke/android-simulator/.github/workflows/sim-publish.yml@refs/tags/v")

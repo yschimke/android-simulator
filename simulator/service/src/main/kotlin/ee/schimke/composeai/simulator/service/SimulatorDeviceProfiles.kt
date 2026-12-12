@@ -29,7 +29,7 @@ data class SimulatorDeviceProfile(
     /** Every profile, each device's default first. */
     val ALL: List<SimulatorDeviceProfile> =
       listOf(
-        SimulatorDeviceProfile("phone", SimulatorDevice.PHONE, "Phone (360×640 dp)", 360, 640),
+        // The large phone leads: a phone session runs it unless another display is asked for.
         SimulatorDeviceProfile(
           "phone-large",
           SimulatorDevice.PHONE,
@@ -37,6 +37,14 @@ data class SimulatorDeviceProfile(
           411,
           891,
           preset = "phone",
+        ),
+        SimulatorDeviceProfile(
+          "phone-small",
+          SimulatorDevice.PHONE,
+          "Small phone (360×640 dp)",
+          360,
+          640,
+          qualifiers = "w360dp-h640dp-hdpi",
         ),
         SimulatorDeviceProfile(
           "foldable",
@@ -117,7 +125,13 @@ data class SimulatorDeviceProfile(
      * browser asks for to run the app full screen at its own size.
      */
     fun of(id: String?): SimulatorDeviceProfile? =
-      ALL.firstOrNull { it.id == id } ?: id?.let(::fitted)
+      ALL.firstOrNull { it.id == (ALIASES[id] ?: id) } ?: id?.let(::fitted)
+
+    /**
+     * Former ids: `phone` was the small phone while it was the default. It is `phone-small` now, so
+     * the default's startup shot, kept under the device's id `phone`, never shares a name with it.
+     */
+    private val ALIASES = mapOf("phone" to "phone-small")
 
     /** `fit-412x915-420`: a phone display [FIT_DP] wide and high, in dp, at [FIT_DPI] dpi. */
     private val FIT = Regex("fit-(\\d{3,4})x(\\d{3,4})-(\\d{3})")
@@ -167,6 +181,18 @@ data class SimulatorDeviceSetup(val profile: String? = null, val sdk: Int? = nul
   /** As the launcher takes it; null when nothing differs from the defaults. */
   internal fun launcherSetup(): AppSimulatorDeviceSetup? {
     val p = SimulatorDeviceProfile.of(profile)
+    return setupFor(p)
+  }
+
+  /**
+   * As the launcher takes it for [device], with no profile read as the device's default
+   * ([SimulatorDeviceProfile.default]): the launcher's own display is the small phone, so a phone
+   * that asks for nothing still gets the large one.
+   */
+  internal fun launcherSetup(device: SimulatorDevice): AppSimulatorDeviceSetup? =
+    setupFor(SimulatorDeviceProfile.of(profile) ?: SimulatorDeviceProfile.default(device))
+
+  private fun setupFor(p: SimulatorDeviceProfile?): AppSimulatorDeviceSetup? {
     if (p?.preset == null && p?.qualifiers == null && sdk == null) return null
     return AppSimulatorDeviceSetup(sdk = sdk, qualifiers = p?.qualifiers, preset = p?.preset)
   }

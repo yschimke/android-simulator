@@ -89,6 +89,27 @@ class SimulatorStartupShotsTest {
   }
 
   @Test
+  fun `a phone shot kept before the large phone was the default is retaken, not shown`() {
+    val root = File(dir.toFile(), "shots")
+    shots(root).store("demo", "v1", frame(SimulatorDevice.PHONE, 360, 640))
+    shots(root).store("demo", "v1", frame(SimulatorDevice.WATCH, 227, 227))
+    // As written before shots recorded their display: no profile.
+    for (name in listOf("phone", "watch")) {
+      val meta = File(root, "demo/$name.json")
+      meta.writeText(meta.readText().replace(Regex(""","profile":"[^"]*""""), ""))
+    }
+    val shots = shots(root)
+    assertNull(shots.png("demo", SimulatorDevice.PHONE), "the small phone's, not the default's")
+    assertTrue(shots.wants("demo", "v1", SimulatorDevice.PHONE))
+    assertEquals(setOf("watch"), shots.taken("demo").keys, "the watch's default never changed")
+    assertFalse(shots.wants("demo", "v1", SimulatorDevice.WATCH))
+
+    shots.store("demo", "v1", frame(SimulatorDevice.PHONE, 411, 891))
+    assertNotNull(shots.png("demo", SimulatorDevice.PHONE))
+    assertFalse(shots.wants("demo", "v1", SimulatorDevice.PHONE))
+  }
+
+  @Test
   fun `a shot's name is a device's default display or a profile`() {
     val watch = SimulatorDeviceProfile.default(SimulatorDevice.WATCH)
     assertEquals(SimulatorDevice.WATCH to watch, SimulatorStartupShots.named("watch"))

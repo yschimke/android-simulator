@@ -62,6 +62,17 @@ data class PullRequestInfo(
   val htmlUrl: String? = null,
 )
 
+/** A branch as GitHub reports it: its head, gone, or not known right now. */
+sealed interface BranchLookup {
+  data class Found(val headSha: String) : BranchLookup
+
+  /** GitHub answered 404: the branch (or the App's access to the repository) is gone. */
+  data object Missing : BranchLookup
+
+  /** GitHub could not be asked, or answered something else: decide nothing on it. */
+  data object Unknown : BranchLookup
+}
+
 /**
  * Live GitHub queries used by PR build publishing: checking who may publish or view a build,
  * confirming a PR's head SHA at token-exchange time, and sweeping closed/merged PRs.
@@ -72,6 +83,9 @@ interface SimulatorGithubClient {
 
   /** Returns live PR metadata for `owner/repo#number`, or null when missing/unreachable. */
   fun pullRequest(owner: String, repo: String, number: Int): PullRequestInfo?
+
+  /** [branch] of `owner/repo` and its head commit, for a branch build's token and sweep. */
+  fun branch(owner: String, repo: String, branch: String): BranchLookup = BranchLookup.Unknown
 }
 
 /**
@@ -160,6 +174,26 @@ class GithubAppClient(
       title = (obj["title"] as? JsonPrimitive)?.contentOrNull,
       htmlUrl = (obj["html_url"] as? JsonPrimitive)?.contentOrNull,
     )
+  }
+
+  override fun branch(owner: String, repo: String, branch: String): BranchLookup {
+    val token = installationToken(owner, repo) ?: return BranchLookup.Unknown
+    val encoded = URLEncoder.encode(branch, Charsets.UTF_8)
+    val response =
+      get("/repos/$owner/$repo/branches/$encoded", token) ?: return BranchLookup.Unknown
+    return when (response.statusCode()) {
+      200 -> {
+        val obj =
+          runCatching { Json.parseToJsonElement(response.body()).jsonObject }.getOrNull()
+            ?: return BranchLookup.Unknown
+        val sha =
+          ((obj["commit"] as? JsonObject)?.get("sha") as? JsonPrimitive)?.contentOrNull
+            ?: return BranchLookup.Unknown
+        BranchLookup.Found(sha)
+      }
+      404 -> BranchLookup.Missing
+      else -> BranchLookup.Unknown
+    }
   }
 
   private fun installationToken(owner: String, repo: String): String? {

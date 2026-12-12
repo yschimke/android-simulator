@@ -68,6 +68,7 @@ class WebPreviewShots {
     val registry = SimulatorAppRegistry(File(dir.toFile(), "apps"), onLog = {})
     val startupShots =
       SimulatorStartupShots(File(dir.toFile(), "shots"), clock = { 0L }, onLog = {})
+    val builds = SimulatorBuildRegistry(File(dir.toFile(), "sim-builds"), onLog = {})
     val sim =
       ServeSimulator(
         registry = registry,
@@ -84,6 +85,7 @@ class WebPreviewShots {
           ),
         embedTokens = SimulatorEmbedTokens("k".repeat(32).toByteArray()),
         startupShots = startupShots,
+        builds = builds,
       )
     registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk())
     registry.installApk("demo", SimulatorDevice.WATCH, SimulatorFixtures.watchApk())
@@ -135,6 +137,19 @@ class WebPreviewShots {
             signedInActor = { null },
             enabled = true,
           )
+          // For a branch's lasting link: no builds, so the operator is told there is none, and a
+          // visitor with no session is asked to sign in.
+          installSimulatorBuildRoutes(
+            simulator = sim,
+            builds = builds,
+            oidcVerifier = null,
+            github = null,
+            publicUrl = null,
+            webhookSecret = null,
+            isOperator = { it.request.headers[SIMULATOR_ADMIN_HEADER] == TOKEN },
+            signedInLogin = { null },
+            signIn = SimulatorSignIn(startPath = "/auth/github", logoutPath = "/auth/logout"),
+          )
         }
       }
     engine.start(wait = false)
@@ -154,7 +169,7 @@ class WebPreviewShots {
                   listOf("--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"),
                 ),
             )
-        walk(browser, "http://127.0.0.1:$port", out, registry)
+        walk(browser, "http://127.0.0.1:$port", out, registry, builds)
         browser.close()
       }
     } finally {
@@ -166,7 +181,13 @@ class WebPreviewShots {
     assertTrue(errors.isEmpty(), "the pages reported errors: $errors")
   }
 
-  private fun walk(browser: Browser, base: String, out: File, registry: SimulatorAppRegistry) {
+  private fun walk(
+    browser: Browser,
+    base: String,
+    out: File,
+    registry: SimulatorAppRegistry,
+    builds: SimulatorBuildRegistry,
+  ) {
     fun contextOptions() =
       Browser.NewContextOptions()
         .setViewportSize(1100, 820)
@@ -236,7 +257,7 @@ class WebPreviewShots {
 
     page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "foldable")
     shot("viewer-start-foldable", "Viewer: the phone switched to a foldable before it starts")
-    page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "phone")
+    page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "phone-large")
 
     runtime.bootEvents = false
     page.click(".device.pending.phone button.go")
@@ -635,6 +656,57 @@ class WebPreviewShots {
     )
     microphone.close()
 
+    // The version menu of an app with published builds: a pull request's, and a branch's lasting
+    // builds, each in two variants. Late, as the app's repository puts its builds on the index.
+    builds.putProject(
+      "example",
+      "demo",
+      SimulatorProjectConfig(
+        repositoryId = 1,
+        ownerId = 1,
+        branches = listOf("main"),
+        viewers = "link",
+        allowPublicLinks = true,
+      ),
+    )
+    val project = builds.getProject("example", "demo")!!
+    for ((n, line) in
+      listOf(
+          Triple(12, null, null),
+          Triple(12, null, "sduiDebug"),
+          Triple(null, "main", null),
+          Triple(null, "main", "sduiDebug"),
+        )
+        .withIndex()) {
+      val (pr, branch, variant) = line
+      val created =
+        builds.createBuild(
+          project,
+          pr = pr,
+          headSha = "${n + 1}".repeat(7) + "0".repeat(33),
+          publisher = "octocat",
+          runUrl = null,
+          requestedVisibility = "link",
+          body = SimulatorFixtures.phoneApk().inputStream(),
+          branch = branch,
+          variant = variant,
+        )
+      assertTrue(created is SimulatorBuildRegistry.CreateResult.Ok, "$created")
+    }
+    registry.putConfig("demo", SimulatorAppConfig(label = "Demo", repository = "example/demo"))
+    page = browser.newContext(contextOptions()).newPage()
+    watch(page)
+    page.navigate("$base/simulator/demo")
+    await("#sim-version-wrap:not([hidden])")
+    // A select's list is the browser's own, not the page's: drawn open as a list box instead.
+    page.evaluate(
+      "() => { const s = document.getElementById('sim-version'); s.size = s.options.length + s.querySelectorAll('optgroup').length }",
+    )
+    shot(
+      "viewer-version-builds",
+      "Viewer: the version menu, a pull request's and a branch's builds",
+    )
+
     // Last, as it changes the app's config: an embed anyone may start, seen by a visitor who is
     // neither signed in nor the operator, its phone switched to a foldable before it starts.
     registry.putConfig(
@@ -663,6 +735,18 @@ class WebPreviewShots {
     await(".device.pending.phone button.go")
     page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "foldable")
     shot("embed-start-foldable", "Embed: an anonymous embed's phone switched to a foldable")
+
+    // A branch's lasting link, for the same visitor: asked to sign in first. Its status is the
+    // answer, which the browser reports as an error, so it is checked here rather than watched.
+    page = page.context().newPage()
+    assertEquals(401, page.navigate("$base/p/example/app/main?variant=sduiDebug")?.status())
+    await("a.button.primary")
+    shot("branch-link-sign-in", "Branch link: a visitor is asked to sign in")
+    // And for the operator, a branch nothing has been published from.
+    page = browser.newContext(contextOptions()).newPage()
+    assertEquals(404, page.navigate("$base/p/example/app/main")?.status())
+    await("p.message")
+    shot("branch-link-no-build", "Branch link: no build of the branch to run")
   }
 
   private fun frame(device: SimulatorDevice, png: ByteArray): SimulatorSessions.Frame {
