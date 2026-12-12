@@ -36,6 +36,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "nativewindow.h"
 #include "report.h"
@@ -615,10 +617,54 @@ static void resize(Window* window) {
   host.DestroySurface(window->display, old);
 }
 
+/*
+ * ANDROID_SIMULATOR_TRACE=frames prints, once a second, how many window frames were swapped and
+ * where the second went: in the app between swaps (its game loop and GL calls), or in the swap
+ * (pacing, readback and posting the frame). A game that looks frozen may be drawing a frame a
+ * second; this says which.
+ */
+static double now_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+}
+
+static int trace_frames(void) {
+  static int tracing = -1;
+  if (tracing < 0) {
+    const char* trace = getenv("ANDROID_SIMULATOR_TRACE");
+    tracing = trace != NULL && strstr(trace, "frames") != NULL;
+  }
+  return tracing;
+}
+
+static void frame_swapped(double began, double ended, int width, int height) {
+  static double windowStart, lastEnd, inApp, inSwap, worst;
+  static int frames;
+  if (windowStart == 0) windowStart = began;
+  if (lastEnd != 0) inApp += began - lastEnd;
+  inSwap += ended - began;
+  if (lastEnd != 0 && ended - lastEnd > worst) worst = ended - lastEnd;
+  lastEnd = ended;
+  frames++;
+  double span = ended - windowStart;
+  if (span < 1000) return;
+  char line[300];
+  int n = snprintf(line, sizeof line,
+                   "android-simulator: trace: frames: %d in %.0f ms (%.1f fps) %dx%d; app %.0f ms, "
+                   "swap %.0f ms, longest frame %.0f ms\n",
+                   frames, span, frames * 1000.0 / span, width, height, inApp, inSwap, worst);
+  if (n > 0) write(2, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+  windowStart = ended;
+  frames = 0;
+  inApp = inSwap = worst = 0;
+}
+
 EXPORT EGLBoolean eglSwapBuffers(EGLDisplay display, EGLSurface surface) {
   if (!live()) return fail(EGL_NOT_INITIALIZED);
   Window* window = windowOf(surface);
   if (window == NULL) return host.SwapBuffers(display, surface);
+  double began = trace_frames() ? now_ms() : 0;
   /* Paced, read back and shown as every OpenGL ES frame is; only the pbuffer current for drawing
    * on this thread can be read. glReadPixels reads the current read surface, so where the app
    * made another one current for reading, the window's pbuffer is read for the swap's length. */
@@ -630,6 +676,7 @@ EXPORT EGLBoolean eglSwapBuffers(EGLDisplay display, EGLSurface surface) {
   android_simulator_window_swap(window->window, window->width, window->height, window->alpha,
                                 current);
   if (swapRead) host.MakeCurrent(display, window->pbuffer, read, host.GetCurrentContext());
+  if (began != 0) frame_swapped(began, now_ms(), window->width, window->height);
   resize(window);
   return EGL_TRUE;
 }
