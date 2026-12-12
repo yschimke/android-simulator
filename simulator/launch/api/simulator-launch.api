@@ -728,6 +728,7 @@ public final class ee/schimke/composeai/simulator/launch/sandbox/HostApprovals {
 	public fun <init> ()V
 	public fun <init> (Lkotlin/jvm/functions/Function1;J)V
 	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun answer (Ljava/lang/String;ZLjava/lang/String;)Z
 	public final fun await (Ljava/lang/String;I)Z
 	public final fun deny (Ljava/lang/String;Ljava/lang/String;)V
 	public static synthetic fun deny$default (Lee/schimke/composeai/simulator/launch/sandbox/HostApprovals;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V

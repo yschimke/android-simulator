@@ -57,6 +57,7 @@ public class HostApprovals(
    * Lets [host] through for the rest of the session (and its subdomains, as an allow-list entry
    * does), answering every connection waiting on it or a subdomain of it. [by] says who.
    */
+  @Synchronized
   public fun grant(host: String, by: String = "agent") {
     val h = normalize(host)
     decided[h] = Decision(State.GRANTED, by, ports[h])
@@ -65,13 +66,28 @@ public class HostApprovals(
   }
 
   /** Refuses [host] (exactly) for the rest of the session, answering what waits on it. */
+  @Synchronized
   public fun deny(host: String, by: String = "agent") {
     val h = normalize(host)
     decided[h] = Decision(State.DENIED, by, ports[h])
     waiting.remove(h)?.complete(false)
   }
 
+  /**
+   * [host]'s answer, given only while it is still pending: false, and nothing changed, once anyone
+   * has decided it. For an answer that must not overwrite an earlier one (a dialog the agent
+   * answered while it was open), where [grant] and [deny] always apply.
+   */
+  @Synchronized
+  public fun answer(host: String, allow: Boolean, by: String): Boolean {
+    val h = normalize(host)
+    if (waiting[h]?.isDone != false || decided.containsKey(h) || granted(h)) return false
+    if (allow) grant(h, by) else deny(h, by)
+    return true
+  }
+
   /** Forgets [host]'s decision: the app's next connection to it asks again. */
+  @Synchronized
   public fun forget(host: String) {
     val h = normalize(host)
     decided.remove(h)
