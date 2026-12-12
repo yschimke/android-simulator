@@ -105,6 +105,15 @@ final class NotificationStream {
       return post.optBoolean("headsUp");
     }
 
+    /**
+     * Whether this watch shows its {@code wearableActions} in place of its {@code actions}: a
+     * phone's post, bridged here, whose {@code WearableExtender} has actions of its own.
+     */
+    boolean wearable() {
+      JSONArray wearable = post.optJSONArray("wearableActions");
+      return FormFactor.current() == FormFactor.WEAR && wearable != null && wearable.length() > 0;
+    }
+
     /** One of its views ({@code collapsed}, {@code expanded}, {@code headsUp}), or null. */
     JSONObject view(String which) {
       JSONObject views = post.optJSONObject("views");
@@ -542,9 +551,14 @@ final class NotificationStream {
   }
 
   static boolean wearableActions(Notification notification) {
+    return !wearable(notification).isEmpty();
+  }
+
+  /** [notification]'s {@code WearableExtender} actions, which a watch shows in place of its own. */
+  static List<Notification.Action> wearable(Notification notification) {
     @SuppressWarnings("deprecation")
     List<Notification.Action> wearable = new Notification.WearableExtender(notification).getActions();
-    return wearable != null && !wearable.isEmpty();
+    return wearable == null ? new ArrayList<>() : wearable;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -652,7 +666,16 @@ final class NotificationStream {
    * the first action that takes input.
    */
   JSONObject action(Item item, int index, String reply) {
-    List<Notification.Action> actions = actions(item.notification);
+    return action(item, index, reply, false);
+  }
+
+  /**
+   * As {@link #action(Item, int, String)}; with [wearable], [index] is into the notification's
+   * {@code WearableExtender} actions, as a paired watch showed them.
+   */
+  JSONObject action(Item item, int index, String reply, boolean wearable) {
+    List<Notification.Action> actions =
+        wearable ? wearable(item.notification) : actions(item.notification);
     if (index < 0 && reply != null) {
       for (int i = 0; i < actions.size(); i++) {
         RemoteInput[] inputs = actions.get(i).getRemoteInputs();
@@ -671,6 +694,7 @@ final class NotificationStream {
     }
     if (item.foreign != null) {
       Protocol.Json extra = new Protocol.Json().put("action", index);
+      if (item.foreign.wearable()) extra.put("wearable", true);
       if (reply != null) extra.put("text", reply);
       return act(item, reply == null ? "action" : "reply", extra.object());
     }
@@ -888,7 +912,12 @@ final class NotificationStream {
     JSONArray actions = new JSONArray();
     for (Notification.Action action : actions(n)) actions.put(describe(action));
     json.put("actions", actions);
-    json.put("wearableActions", wearableActions(n));
+    // A watch shows these in place of the actions; on a watch, they are the actions already.
+    if (FormFactor.current() != FormFactor.WEAR && wearableActions(n)) {
+      JSONArray wearable = new JSONArray();
+      for (Notification.Action action : wearable(n)) wearable.put(describe(action));
+      json.put("wearableActions", wearable);
+    }
     // Whether a paired watch shows it (its world bridges it), and the tag a watch app's
     // BridgingManager excludes it by.
     json.put("localOnly", (n.flags & Notification.FLAG_LOCAL_ONLY) != 0);

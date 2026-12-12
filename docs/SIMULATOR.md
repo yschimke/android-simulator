@@ -5575,8 +5575,9 @@ then fire on its next cycle.
 A watch paired with `--pair` shows its phone's notifications, as the Wear OS app bridges them: the
 phone's world sends the watch's every one it shows that is neither `localOnly` nor ongoing, and the
 watch lists them after its own, each with `node` `phone-sim` (in `notifications`, its stream and its
-cards). A tap, action, reply or dismissal of one on the watch is done by the phone's app, as from the
-phone's shade (`notification` with that `node`), and what the phone's app changes the watch shows. A
+cards), with its `WearableExtender` actions in place of its own where it has any. A tap, action,
+reply or dismissal of one on the watch is done by the phone's app, as from the phone's shade
+(`notification` with that `node`), and what the phone's app changes the watch shows. A
 watch app's `BridgingManager.setConfig` keeps its phone app's notifications off the watch, or those
 of an excluded bridge tag.
 See

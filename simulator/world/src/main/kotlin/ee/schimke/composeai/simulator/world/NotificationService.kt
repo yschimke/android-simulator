@@ -234,8 +234,10 @@ public class NotificationService(
       }
       "action" -> {
         val index = (body["action"] as? JsonPrimitive)?.intOrNull ?: -1
+        // A paired watch's act names one of the actions it showed: the WearableExtender's.
+        val list = if (body.flag("wearable")) "wearableActions" else "actions"
         val action =
-          (post["actions"] as? JsonArray)?.getOrNull(index) as? JsonObject
+          (post[list] as? JsonArray)?.getOrNull(index) as? JsonObject
             ?: return World.busError("${item.key} has no action $index")
         sendRecord(action["intent"], item) ?: World.busError("action $index has no intent")
       }

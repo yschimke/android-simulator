@@ -57,7 +57,11 @@ final class ForeignNotifications {
     if (!post.isNull("contentIntent") && post.has("contentIntent")) {
       builder.setContentIntent(placeholder(app, key, -1));
     }
-    JSONArray actions = post.optJSONArray("actions");
+    // A phone's post bridged to a watch: the watch shows its WearableExtender actions instead.
+    JSONArray actions =
+        new NotificationStream.Foreign(post).wearable()
+            ? post.optJSONArray("wearableActions")
+            : post.optJSONArray("actions");
     if (actions != null) {
       for (int i = 0; i < actions.length(); i++) {
         JSONObject action = actions.optJSONObject(i);
