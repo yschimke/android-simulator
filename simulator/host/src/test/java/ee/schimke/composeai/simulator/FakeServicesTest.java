@@ -175,6 +175,26 @@ public class FakeServicesTest {
   }
 
   @Test
+  public void eachSchemeKeepsItsOwnUpstream() {
+    String[] keys = {"http.proxyHost", "http.proxyPort", "https.proxyHost", "https.proxyPort"};
+    String[] saved = new String[keys.length];
+    for (int i = 0; i < keys.length; i++) saved[i] = System.getProperty(keys[i]);
+    try {
+      System.setProperty("http.proxyHost", "plain-proxy");
+      System.setProperty("http.proxyPort", "3128");
+      System.setProperty("https.proxyHost", "tls-proxy");
+      System.setProperty("https.proxyPort", "8443");
+      assertEquals(new FakeServices.Upstream("plain-proxy", 3128), FakeServices.Upstream.current("http"));
+      assertEquals(new FakeServices.Upstream("tls-proxy", 8443), FakeServices.Upstream.current("https"));
+    } finally {
+      for (int i = 0; i < keys.length; i++) {
+        if (saved[i] == null) System.clearProperty(keys[i]);
+        else System.setProperty(keys[i], saved[i]);
+      }
+    }
+  }
+
+  @Test
   public void theUpstreamIsAnHttpProxyUrlOrHostAndPort() {
     assertEquals(
         new FakeServices.Upstream("127.0.0.1", 39115),

@@ -177,7 +177,8 @@ final class FakeServices {
           + String.join(", ", answers.keySet())
           + ", behind the sandbox's proxy relay";
     }
-    Upstream upstream = Upstream.current();
+    // Read before this proxy takes their place.
+    Upstreams upstream = new Upstreams(Upstream.current("http"), Upstream.current("https"));
     ServerSocket server;
     try {
       server = new ServerSocket(0, 50, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}));
@@ -220,8 +221,13 @@ final class FakeServices {
     return "fake services for "
         + String.join(", ", table.keySet())
         + ", the rest "
-        + (upstream == null ? "direct" : "via " + upstream.host + ":" + upstream.port);
+        + (upstream.https() == null
+            ? "direct"
+            : "via " + upstream.https().host() + ":" + upstream.https().port());
   }
+
+  /** Where plain HTTP requests and CONNECT tunnels not answered here go, each. */
+  record Upstreams(Upstream http, Upstream https) {}
 
   /** Where requests not answered here go: an HTTP proxy, or (null) straight out. */
   record Upstream(String host, int port, String authorization) {
@@ -230,13 +236,18 @@ final class FakeServices {
       this(host, port, null);
     }
 
-    /** The JVM's own HTTPS proxy setting, else the environment's {@code https_proxy}. */
-    static Upstream current() {
-      String host = System.getProperty("https.proxyHost", "").trim();
+    /**
+     * The JVM's own proxy setting for [scheme] ({@code http} or {@code https}), else the
+     * environment's ({@code http_proxy} / {@code https_proxy}), else null: each scheme keeps its
+     * own, as the JVM's clients would have used them.
+     */
+    static Upstream current(String scheme) {
+      String host = System.getProperty(scheme + ".proxyHost", "").trim();
       if (!host.isEmpty()) {
-        return new Upstream(host, Integer.getInteger("https.proxyPort", 443));
+        int port = scheme.equals("https") ? 443 : 80;
+        return new Upstream(host, Integer.getInteger(scheme + ".proxyPort", port));
       }
-      for (String name : new String[] {"https_proxy", "HTTPS_PROXY"}) {
+      for (String name : new String[] {scheme + "_proxy", scheme.toUpperCase(Locale.ROOT) + "_PROXY"}) {
         Upstream u = parse(System.getenv(name));
         if (u != null) return u;
       }
@@ -274,7 +285,7 @@ final class FakeServices {
   private static final Set<String> logged = ConcurrentHashMap.newKeySet();
 
   private static void handle(
-      Socket client, Map<String, Answer> table, SSLContext context, Upstream upstream) {
+      Socket client, Map<String, Answer> table, SSLContext context, Upstreams upstream) {
     try (client) {
       InputStream in = client.getInputStream();
       OutputStream out = client.getOutputStream();
@@ -294,7 +305,7 @@ final class FakeServices {
       Head head,
       Map<String, Answer> table,
       SSLContext context,
-      Upstream upstream)
+      Upstreams upstream)
       throws IOException {
     if (!online()) {
       out.write(status(502, "Network is unreachable").getBytes(StandardCharsets.ISO_8859_1));
@@ -315,7 +326,7 @@ final class FakeServices {
         tlsSocket.startHandshake();
         serve(tlsSocket.getInputStream(), tlsSocket.getOutputStream(), "https", answer, null);
       } else {
-        tunnel(client, in, out, head, target, upstream);
+        tunnel(client, in, out, head, target, upstream == null ? null : upstream.https());
       }
       return;
     }
@@ -325,7 +336,7 @@ final class FakeServices {
     if (answer != null) {
       serve(in, out, "http", answer, head);
     } else {
-      forward(client, in, out, head, uri, upstream);
+      forward(client, in, out, head, uri, upstream == null ? null : upstream.http());
     }
   }
 
