@@ -6,8 +6,8 @@
 #   simulator/service/guest/build-image.sh VERSION SIMULATOR_SERVICE_TGZ ANDROID_SIMULATOR_TGZ OUT.qcow2
 #
 # Every download is checked against its pin in versions.env before it is used, and the image is
-# assembled offline with virt-customize: the build has the network (to install Debian's packages),
-# the guest it makes never does. What goes in:
+# assembled offline with virt-customize: the build host downloads Debian's packages, and neither the
+# appliance that installs them nor the guest it makes has a network. What goes in:
 #   - Debian 13 genericcloud, with OpenJDK 21, bubblewrap, socat, ffmpeg (the simulator's audio
 #     codecs: MP3, AAC, FLAC, Opus, Vorbis) and Mesa's EGL and OpenGL ES (the host GL that apps'
 #     own native renderers, Unity's among them, draw through on llvmpipe) from snapshot.debian.org at
@@ -47,6 +47,8 @@ done
   { echo "build-image: ANDROID_ALL_SDKS is a comma-separated list of API levels" >&2; exit 2; }
 command -v virt-customize >/dev/null || { echo "build-image: needs libguestfs-tools" >&2; exit 2; }
 command -v virt-resize >/dev/null || { echo "build-image: needs libguestfs-tools" >&2; exit 2; }
+command -v virt-copy-out >/dev/null || { echo "build-image: needs libguestfs-tools" >&2; exit 2; }
+command -v apt-get >/dev/null || { echo "build-image: needs apt-get (Debian's packages are downloaded on the host)" >&2; exit 2; }
 command -v java >/dev/null || { echo "build-image: needs a JRE (simulator-service names the android-all jars)" >&2; exit 2; }
 
 work=$(mktemp -d)
@@ -146,21 +148,24 @@ fi
 # Every package from the pinned snapshot, signed by Debian's archive keys as on the mirrors. A
 # snapshot's Release files are past their Valid-Until by design; the pinned time is the point.
 snapshot=https://snapshot.debian.org/archive
-cat > "$work/debian.sources" <<EOF
+sources() { # sources KEYRING
+  cat <<EOF
 Types: deb
 URIs: $snapshot/debian/$DEBIAN_SNAPSHOT/
 Suites: trixie trixie-updates
 Components: main
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+Signed-By: $1
 Check-Valid-Until: no
 
 Types: deb
 URIs: $snapshot/debian-security/$DEBIAN_SNAPSHOT/
 Suites: trixie-security
 Components: main
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+Signed-By: $1
 Check-Valid-Until: no
 EOF
+}
+sources /usr/share/keyrings/debian-archive-keyring.gpg > "$work/debian.sources"
 printf 'android-simulator %s\n' "$version" > "$work/sim-guest-release"
 
 # Grow the root partition and filesystem offline with the disk: the android-all jars plus the JDK
@@ -168,9 +173,46 @@ printf 'android-simulator %s\n' "$version" > "$work/sim-guest-release"
 # on first boot. Debian's genericcloud root is partition 1.
 qemu-img create -q -f qcow2 "$work/root.qcow2" 8G
 virt-resize --quiet --expand /dev/sda1 "$work/base.qcow2" "$work/root.qcow2"
-virt-customize -a "$work/root.qcow2" \
+
+# Debian's packages, downloaded here by the host's apt-get against the guest's own package database
+# and keyring, then installed in the appliance from its apt cache with no network: an appliance on
+# GitHub's runners could not resolve snapshot.debian.org at all (v1.1.0's first two builds). The
+# guest gets the same package lists the download used, so its apt-get resolves the same set.
+packages=(openjdk-21-jre-headless bubblewrap socat ffmpeg libegl1 libegl-mesa0 libgles2)
+mkdir -p "$work/guest" "$work/apt/etc/apt.conf.d" "$work/apt/etc/preferences.d" \
+  "$work/apt/etc/sources.list.d" "$work/apt/state" "$work/sim-apt/lists/partial" \
+  "$work/sim-apt/archives/partial"
+virt-copy-out -a "$work/root.qcow2" /var/lib/dpkg/status \
+  /usr/share/keyrings/debian-archive-keyring.gpg "$work/guest"
+sources "$work/guest/debian-archive-keyring.gpg" > "$work/apt/etc/sources.list.d/debian.sources"
+# APT_CONFIG is read before the host's own apt.conf.d, and points apt-get away from all of it.
+cat > "$work/apt/apt.conf" <<EOF
+Dir::Etc "$work/apt/etc/";
+Dir::Etc::Parts "$work/apt/etc/apt.conf.d/";
+Dir::Etc::SourceList "/dev/null";
+Dir::Etc::SourceParts "$work/apt/etc/sources.list.d/";
+Dir::Etc::Preferences "/dev/null";
+Dir::Etc::PreferencesParts "$work/apt/etc/preferences.d/";
+Dir::State "$work/apt/state/";
+Dir::State::status "$work/guest/status";
+Dir::State::Lists "$work/sim-apt/lists/";
+Dir::Cache "$work/apt/state/";
+Dir::Cache::Archives "$work/sim-apt/archives/";
+APT::Architecture "amd64";
+APT::Architectures "amd64";
+APT::Install-Recommends "true";
+APT::Sandbox::User "root";
+Debug::NoLocking "true";
+Acquire::Retries "3";
+EOF
+APT_CONFIG=$work/apt/apt.conf apt-get -q update
+APT_CONFIG=$work/apt/apt.conf apt-get -q -y --download-only install "${packages[@]}"
+echo "build-image: $(find "$work/sim-apt/archives" -maxdepth 1 -name '*.deb' | wc -l) packages downloaded"
+
+virt-customize -a "$work/root.qcow2" --no-network \
   --upload "$work/debian.sources:/etc/apt/sources.list.d/debian.sources" \
-  --install openjdk-21-jre-headless,bubblewrap,socat,ffmpeg,libegl1,libegl-mesa0,libgles2 \
+  --copy-in "$work/sim-apt:/var/tmp" \
+  --run-command "find /var/tmp/sim-apt/lists -maxdepth 1 -type f -name '*_*' -exec cp -t /var/lib/apt/lists {} + && find /var/tmp/sim-apt/archives -maxdepth 1 -name '*.deb' -exec mv -t /var/cache/apt/archives {} + && rm -rf /var/tmp/sim-apt && DEBIAN_FRONTEND=noninteractive apt-get -q -y --no-download -o Dpkg::Options::=--force-confnew install ${packages[*]}" \
   --uninstall cloud-init,openssh-server,unattended-upgrades \
   --run-command 'systemctl mask systemd-networkd.service systemd-resolved.service networking.service ssh.service getty@tty1.service || true' \
   --run-command 'apt-get clean' \
