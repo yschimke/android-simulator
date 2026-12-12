@@ -410,6 +410,8 @@ final class NotificationStream {
     if (node != null && other == null) {
       throw new IllegalArgumentException("no notification " + key + " of " + pkg + " from " + node);
     }
+    // A node names the device that bridged it, never this one.
+    if (node != null) return other;
     // This process's own, else one another process of this app posted.
     if (pkg.equals(app.getPackageName()) && (other == null || active.containsKey(key))) {
       return own(key);

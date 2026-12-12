@@ -63,6 +63,40 @@ public class ForeignNotificationsTest {
     assertNull(NotificationStream.actions(n).get(0).getIcon());
   }
 
+  @Test
+  public void aNodeNamesTheBridgedNotificationOverThisAppsOwnOfThatKey() throws Exception {
+    Application app = RuntimeEnvironment.getApplication();
+    android.app.NotificationManager manager =
+        app.getSystemService(android.app.NotificationManager.class);
+    manager.createNotificationChannel(
+        new android.app.NotificationChannel(
+            "chat", "Chat", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+    manager.notify(
+        1,
+        new Notification.Builder(app, "chat")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Watch")
+            .build());
+    NotificationStream stream =
+        new NotificationStream(app, new Navigator(app, Protocol.create()), Protocol.create());
+    stream.cycle();
+    // The paired phone's app, of the same package, posted the same key.
+    stream.foreign(
+        new JSONArray()
+            .put(
+                new JSONObject()
+                    .put("package", app.getPackageName())
+                    .put("key", "1")
+                    .put("node", "phone-sim")
+                    .put("shown", true)
+                    .put("title", "Phone")));
+    JSONObject named = new JSONObject().put("key", "1");
+    assertNull(stream.item(named).foreign);
+    NotificationStream.Item bridged = stream.item(named.put("node", "phone-sim"));
+    assertNotNull(bridged.foreign);
+    assertEquals("phone-sim", bridged.foreign.post.getString("node"));
+  }
+
   private static JSONObject image() throws Exception {
     Bitmap bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
     bitmap.eraseColor(0xFF336699);
