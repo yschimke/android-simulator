@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.46.0](https://github.com/yschimke/android-simulator/compare/v0.45.0...v0.46.0) (2026-12-12)
+
+
+### Features
+
+* **service:** ready an app's own x86_64 libraries in the hosted simulator ([#526](https://github.com/yschimke/android-simulator/issues/526)) ([0c81193](https://github.com/yschimke/android-simulator/commit/0c81193a5cfa3d55f26dc32a656227996e958823))
+* **simulator:** leak detection, StrictMode and network logcat without them in the APK ([#528](https://github.com/yschimke/android-simulator/issues/528)) ([977ab3c](https://github.com/yschimke/android-simulator/commit/977ab3c9a4821b92840e762adfc96ef66a7bc991))
+
+
+### Bug Fixes
+
+* **service:** keep sign-in for a week and conversions across releases ([#527](https://github.com/yschimke/android-simulator/issues/527)) ([066caac](https://github.com/yschimke/android-simulator/commit/066caac84363b13b0d3371f0839d4ffefbe295a0))
+
 ## [0.45.0](https://github.com/yschimke/android-simulator/compare/v0.44.0...v0.45.0) (2026-12-11)
 
 
