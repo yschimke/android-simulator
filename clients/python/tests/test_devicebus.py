@@ -14,7 +14,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from android_simulator.devicebus import (  # noqa: E402
-    DEAD_OBJECT, UNKNOWN_TRANSACTION, BusError, DeviceBusNode, Parcel)
+    DEAD_OBJECT, FLAG_ONEWAY, UNKNOWN_TRANSACTION, BusError, DeviceBusNode, Parcel)
 
 
 class Hub:
@@ -168,6 +168,42 @@ class DeviceBusNodeTest(unittest.TestCase):
         caller.join(5)
         gate.set()
         self.assertEqual(result.get("code"), DEAD_OBJECT)
+
+    def test_oneway_calls_return_at_once_and_run_in_order(self):
+        files = self.node("com.example.files")
+        mail = self.node("com.example.mail")
+        mail.request("com.example.files", "ping", {})
+        gate = threading.Event()
+        seen = []
+        done = threading.Event()
+
+        def on_transact(code, data, flags):
+            if code == 1:
+                gate.wait(5)  # the first call holds the binder until the test lets it go
+            seen.append(data.read_int())
+            if len(seen) == 20:
+                done.set()
+
+        binder = files.export(on_transact)
+        for i in range(20):
+            # Each returns without waiting, though the first is still running.
+            self.assertEqual(mail.transact(binder, 1 if i == 0 else 2, Parcel().write_int(i),
+                                           FLAG_ONEWAY).items, [])
+        gate.set()
+        self.assertTrue(done.wait(5))
+        self.assertEqual(seen, list(range(20)))
+
+    def test_a_closed_node_is_gone_from_the_hub(self):
+        files = self.node("com.example.files")
+        mail = self.node("com.example.mail")
+        mail.request("com.example.files", "ping", {})
+        self.assertIn("com.example.mail", files.speaks)
+        mail.close()  # idle: its reader is blocked in recv
+        for _ in range(50):
+            if "com.example.mail" not in files.speaks:
+                break
+            threading.Event().wait(0.1)
+        self.assertNotIn("com.example.mail", files.speaks)
 
     def test_parcels_read_back_in_order_and_refuse_a_wrong_item(self):
         parcel = Parcel().write_int(7).write_long(1 << 40).write_string(None).write_bool(True)
