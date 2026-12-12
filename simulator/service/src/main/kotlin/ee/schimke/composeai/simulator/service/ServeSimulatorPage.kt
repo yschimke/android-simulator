@@ -142,6 +142,7 @@ internal fun simulatorViewerBody(
         <button type="button" role="tab" id="sim-tab-logcat" data-tab="logcat" aria-selected="false" aria-controls="sim-pane-logcat" hidden>Logcat</button>
         <button type="button" role="tab" id="sim-tab-inspect" data-tab="inspect" aria-selected="false" aria-controls="sim-pane-inspect" hidden>Inspect</button>
         <button type="button" role="tab" id="sim-tab-app" data-tab="app" aria-selected="false" aria-controls="sim-pane-app" hidden>App</button>
+        <button type="button" role="tab" id="sim-tab-storage" data-tab="storage" aria-selected="false" aria-controls="sim-pane-storage" hidden>Storage</button>
         $events
         <button type="button" class="side-close icon-btn" id="sim-side-close" title="Hide the side panel (Alt+B)" aria-label="Hide the side panel">✕</button>
       </div>
@@ -173,6 +174,10 @@ internal fun simulatorViewerBody(
       <section id="sim-pane-app" class="pane" role="tabpanel" aria-labelledby="sim-tab-app" hidden>
         <div class="inspect-bar"><select id="sim-app-device" aria-label="Device"></select></div>
         <div id="sim-app" class="app-tools"></div>
+      </section>
+      <section id="sim-pane-storage" class="pane" role="tabpanel" aria-labelledby="sim-tab-storage" hidden>
+        <div class="inspect-bar"><select id="sim-storage-device" aria-label="Device"></select><select id="sim-storage-store" aria-label="Store"></select><button id="sim-storage-refresh" type="button">Refresh</button><span id="sim-storage-status" class="muted note"></span></div>
+        <div id="sim-storage" class="storage"><p class="muted empty">The app's SharedPreferences, DataStore files and SQLite databases. Refresh to read them.</p></div>
       </section>
       <section id="sim-pane-events" class="pane" role="tabpanel" aria-labelledby="sim-tab-events" hidden>
         <ol id="sim-log" class="log"></ol>

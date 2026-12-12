@@ -4978,7 +4978,10 @@ Commands and screenshots still work then, but events do not arrive.
 The debug tools need no flags there: at the operator tier, `leaks` (`status`, `analyze`, `clear`;
 the dump stays on the service and is deleted), `strictMode` (with `op: enable`) and `http` (its
 `logcat` level, `record`, `clear`, `limit` and `exchange`; credential headers redacted, no HAR or
-NetLog paths) are allowed, and `logcat` reads what they write. See
+NetLog paths) are allowed, and `logcat` reads what they write. So are the app's storage commands, `prefs`,
+`datastore` and `db`, with stores named rather than given as paths (a `prefs set` names its value's type
+`valueType`, since a command's `type` is its envelope's); the service's page shows them
+in its **Storage** tab. See
 [Debug tools without them in the APK](#debug-tools-without-them-in-the-apk).
 
 **Running here.** `remote pull <app> [--device phone|watch] [--version <tag>] [-o <dir>]` downloads an

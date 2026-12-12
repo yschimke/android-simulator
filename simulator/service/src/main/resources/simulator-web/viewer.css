@@ -315,6 +315,22 @@ dialog::backdrop{background:rgba(10,12,16,.35)}
 .app-tools .note{font-size:12px;color:var(--muted);margin:4px 0 0}
 .app-tools .result{font:11px ui-monospace,monospace;color:var(--muted);white-space:pre-wrap;max-height:120px;overflow:auto;margin:6px 0 0}
 .log{margin:0;padding-left:20px;font:12px ui-monospace,monospace}
+/* Storage: the app's preferences, DataStore and databases. */
+.storage{display:flex;flex-direction:column;gap:10px;font-size:12px}
+.storage select,.storage input,.storage textarea{font:inherit;padding:4px 8px;border:1px solid var(--edge);border-radius:6px;background:var(--bg);color:var(--fg)}
+.storage textarea{font:12px ui-monospace,monospace;width:100%;box-sizing:border-box;min-height:54px;resize:vertical}
+.storage .row2{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.storage .grid{overflow:auto;max-height:calc(100vh - 330px);border:1px solid var(--edge);border-radius:8px}
+.storage table{border-collapse:collapse;width:100%;font:12px ui-monospace,monospace}
+.storage th,.storage td{text-align:left;padding:3px 8px;border-bottom:1px solid var(--edge);vertical-align:top;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis}
+.storage th{position:sticky;top:0;background:var(--panel);font-weight:600}
+.storage table.kv{table-layout:fixed}.storage table.kv col.k{width:38%}.storage table.kv col.t{width:72px}.storage table.kv col.x{width:26px}
+.storage table.kv td,.storage table.kv th{max-width:none}.storage table.kv td:last-child{padding:3px 2px;overflow:visible;text-overflow:clip;text-align:center}.storage table.kv select,.storage table.kv input{width:100%;box-sizing:border-box;min-width:0}
+.storage td.k{color:var(--fg)}.storage td.t{color:var(--muted)}.storage td.v input{font:12px ui-monospace,monospace}
+.storage td.null{color:var(--muted);font-style:italic}
+.storage .x{border:0;background:none;color:var(--muted);cursor:pointer;padding:0 4px}.storage .x:hover{color:var(--danger)}
+.storage pre{font:11px ui-monospace,monospace;white-space:pre-wrap;margin:0;max-height:calc(100vh - 300px);overflow:auto}
+.storage .err{color:var(--danger)}
 /* Full screen: the phone alone. */
 body.fs .topbar,body.fs .prompts:not(:has(:not([hidden]))),body.fs #sim-side,body.fs #sim-statusbar,body.fs #sim-add,body.fs .sim>.message.muted{display:none!important}
 body.fs .workspace{display:block}

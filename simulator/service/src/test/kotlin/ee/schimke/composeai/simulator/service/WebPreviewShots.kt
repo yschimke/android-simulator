@@ -439,6 +439,23 @@ class WebPreviewShots {
     await("#sim-app section")
     shot("viewer-app", "Viewer: App tools: links, lifecycle, permissions, network, locale")
 
+    // Storage: the app's preferences, edited in place, and a database's rows. One answer serves
+    // each command's list and its read.
+    runtime.answers["prefs"] = Json.parseToJsonElement(PREFS)
+    runtime.answers["db"] = Json.parseToJsonElement(DATABASES)
+    page.click("#sim-tab-storage")
+    page.click("#sim-storage-refresh")
+    await("#sim-storage input[aria-label=\"onboarding_done\"]")
+    shot(
+      "viewer-storage-prefs",
+      "Viewer: Storage, the app's SharedPreferences, each value editable",
+    )
+    page.selectOption("#sim-storage-store", "db:todo.db")
+    await("#sim-storage td:has-text(\"Call the bank\")")
+    shot("viewer-storage-db", "Viewer: Storage, a Room database's table and its rows")
+    runtime.answers.remove("prefs")
+    runtime.answers.remove("db")
+
     // The menus: the screen's right-click menu, a device's own, and the capture menu.
     page.click(
       ".device.live.phone .screen",
@@ -898,6 +915,36 @@ class WebPreviewShots {
         {"requestedFamily":"R.font.lexend_semibold","resolvedFamily":"R.font.lexend_semibold","weight":600,"style":"normal","sourceFile":"res/font/lexend_semibold.ttf","consumerNodeIds":[],"uses":2,"samples":["Tasks","Today"]},
         {"requestedFamily":"sans-serif","resolvedFamily":"sans-serif","weight":400,"style":"normal","consumerNodeIds":[],"uses":9,"samples":["Call the bank","Book a table","Water the plants"]},
         {"requestedFamily":"sans-serif","resolvedFamily":"sans-serif","weight":500,"style":"normal","consumerNodeIds":[],"uses":1,"samples":["Add a task"]}]}}
+      """
+
+    /** `prefs`, as both its `list` and its `get`: the stores, and one store's entries. */
+    const val PREFS =
+      """
+      {"sharedPreferences":["com.example.todo_preferences","FlutterSharedPreferences"],
+       "dataStores":["settings"],"protoDataStores":[],
+       "name":"com.example.todo_preferences",
+       "entries":{
+         "onboarding_done":{"type":"boolean","value":true},
+         "theme":{"type":"string","value":"system"},
+         "last_sync_millis":{"type":"long","value":1765526400000},
+         "reminder_hour":{"type":"int","value":9},
+         "lists":{"type":"stringset","value":["Home","Work"]}}}
+      """
+
+    /** `db`, as both its list and a query's answer: one Room database and a table's rows. */
+    const val DATABASES =
+      """
+      {"databases":[{"name":"todo.db","open":true,"size":24576,"version":3,"room":true,
+        "tables":[
+          {"name":"android_metadata","type":"table","internal":true},
+          {"name":"room_master_table","type":"table","internal":true},
+          {"name":"tasks","type":"table","internal":false},
+          {"name":"lists","type":"table","internal":false}]}],
+       "name":"todo.db","live":true,
+       "columns":["id","title","done","list_id","due"],
+       "rows":[[1,"Buy milk",0,1,null],[2,"Call the bank",0,2,1765612800000],
+               [3,"Book a table",1,1,null],[4,"Water the plants",0,1,1765699200000]],
+       "count":4}
       """
 
     /** A `logcat` `dump` answer: a few lines of each level, starting over each time. */
