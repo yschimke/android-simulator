@@ -96,14 +96,15 @@
         "draws": { "type": "integer" },
         "rasters": { "type": "integer" },
         "hits": {
-          "description": "Where the view's buttons are, in the frame's pixels: each action button (`notification_action`, its `action` index) and the expand button (`notification_expand`). A shade that replays the frame puts a target over each, so a tap on it presses the button.",
+          "description": "Where the view's buttons and text are, in the frame's pixels: each action button (`notification_action`, its `action` index), the expand button (`notification_expand`) and each piece of text (`text`, with the `text`). A shade that replays the frame puts a target over each button, so a tap on it presses the button, and a node over each text, so its hierarchy and text selectors find what the frame draws.",
           "type": "array",
           "items": {
             "type": "object",
             "required": ["id", "bounds"],
             "properties": {
-              "id": { "enum": ["notification_action", "notification_expand"] },
+              "id": { "enum": ["notification_action", "notification_expand", "text"] },
               "action": { "type": "integer", "minimum": 0 },
+              "text": { "type": "string" },
               "bounds": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 }
             }
           }

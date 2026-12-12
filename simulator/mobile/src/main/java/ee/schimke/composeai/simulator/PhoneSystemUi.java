@@ -1460,7 +1460,10 @@ final class PhoneSystemUi {
     return frame;
   }
 
-  /** The action buttons ({@code key/index}) and expand button under [view], in [card]'s space. */
+  /**
+   * The action buttons ({@code key/index}), the expand button and the text under [view], in
+   * [card]'s space: what another app's shade, replaying the card, puts targets and text over.
+   */
   private void hits(View view, View card, NotificationStream.Item item, JSONArray hits) {
     if (view.getVisibility() != View.VISIBLE) return;
     CharSequence description = view.getContentDescription();
@@ -1476,6 +1479,11 @@ final class PhoneSystemUi {
       }
     } else if (expand != 0 && view.getId() == expand) {
       hit = new Protocol.Json().put("id", "notification_expand");
+    } else if (view instanceof TextView && !(view instanceof android.widget.Button)) {
+      CharSequence text = ((TextView) view).getText();
+      if (text != null && text.length() > 0 && view.getWidth() > 0 && view.getHeight() > 0) {
+        hit = new Protocol.Json().put("id", "text").put("text", text.toString());
+      }
     }
     if (hit != null) {
       int left = 0;
@@ -1508,6 +1516,15 @@ final class PhoneSystemUi {
       JSONArray b = hit == null ? null : hit.optJSONArray("bounds");
       if (b == null || b.length() != 4) continue;
       String label = null;
+      if ("text".equals(hit.optString("id"))) {
+        // The card's text, only drawn: a node for hierarchy and the text selectors, which a tap
+        // passes through to the card.
+        View text = new ReplayedTarget(context, hit.optString("text"));
+        text.setTag(new int[] {b.optInt(0), b.optInt(1), b.optInt(2), b.optInt(3)});
+        text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        holder.addView(text);
+        continue;
+      }
       if ("notification_action".equals(hit.optString("id"))) {
         List<Notification.Action> actions = NotificationStream.actions(item.notification);
         int index = hit.optInt("action");

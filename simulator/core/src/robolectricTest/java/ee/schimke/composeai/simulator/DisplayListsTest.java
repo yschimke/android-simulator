@@ -1063,4 +1063,39 @@ public class DisplayListsTest {
     }
     return ids;
   }
+
+  @Test
+  public void aScrollBarIsRecorded() throws Exception {
+    // A list's scroll bar replays where the list draws it.
+    android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+    android.widget.ScrollView scroll = new android.widget.ScrollView(context);
+    scroll.setVerticalScrollBarEnabled(true);
+    scroll.setScrollbarFadingEnabled(false);
+    android.widget.LinearLayout column = new android.widget.LinearLayout(context);
+    column.setOrientation(android.widget.LinearLayout.VERTICAL);
+    for (int i = 0; i < 40; i++) {
+      android.widget.TextView row = new android.widget.TextView(context);
+      row.setText("row " + i);
+      row.setHeight(60);
+      column.addView(row);
+    }
+    scroll.addView(column);
+    scroll.measure(
+        android.view.View.MeasureSpec.makeMeasureSpec(400, android.view.View.MeasureSpec.EXACTLY),
+        android.view.View.MeasureSpec.makeMeasureSpec(600, android.view.View.MeasureSpec.EXACTLY));
+    scroll.layout(0, 0, 400, 600);
+    scroll.scrollTo(0, 300);
+    Bitmap direct = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888);
+    scroll.draw(new Canvas(direct));
+    JSONObject frame = DisplayLists.record(scroll);
+    Bitmap replayed = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888);
+    DisplayLists.replay(frame, new Canvas(replayed), new HashMap<>());
+    int differing = 0;
+    for (int y = 0; y < 600; y += 5) {
+      for (int x = 380; x < 400; x++) {
+        if (direct.getPixel(x, y) != replayed.getPixel(x, y)) differing++;
+      }
+    }
+    assertEquals(0, differing);
+  }
 }
