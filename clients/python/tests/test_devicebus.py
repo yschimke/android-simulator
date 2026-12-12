@@ -178,6 +178,21 @@ class DeviceBusNodeTest(unittest.TestCase):
         self.assertTrue(done.wait(5))
         self.assertEqual(seen, list(range(20)))
 
+    def test_a_closed_node_stops_its_oneway_workers(self):
+        files = self.node("com.example.files")
+        mail = self.node("com.example.mail")
+        mail.request("com.example.files", "ping", {})
+        ran = threading.Event()
+        binder = files.export(lambda code, data, flags: ran.set())
+        mail.transact(binder, 1, Parcel(), FLAG_ONEWAY)
+        self.assertTrue(ran.wait(5))
+        workers = [t for t in threading.enumerate() if t.name.startswith("oneway-")]
+        self.assertTrue(workers)
+        files.close()
+        for t in workers:
+            t.join(5)
+            self.assertFalse(t.is_alive(), t.name + " outlived its node")
+
     def test_a_closed_node_is_gone_from_the_hub(self):
         files = self.node("com.example.files")
         mail = self.node("com.example.mail")
