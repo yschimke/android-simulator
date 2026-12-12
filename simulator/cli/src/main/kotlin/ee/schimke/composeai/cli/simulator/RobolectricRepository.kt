@@ -1,18 +1,26 @@
 package ee.schimke.composeai.cli.simulator
 
 /**
- * Where Robolectric downloads `android-all` from, when it downloads it itself.
+ * Where `android-all` is downloaded from.
  *
- * Left alone, Robolectric 4.18 tries Maven Central and, when that fails, Google's mirror of it.
- * [ENV] (or Robolectric's own `-Drobolectric.dependency.repo.url` on the CLI's JVM) picks one
- * repository instead: `google` for the mirror, `central` for Maven Central alone, or any Maven
- * repository's URL. Robolectric then uses only that one, with no fallback.
+ * The CLI downloads it itself ([AndroidAllProvision]): from Google's mirror of Maven Central, then
+ * Maven Central, retrying a 429. When that cannot, Robolectric downloads it, trying Maven Central
+ * and, when that fails, the mirror. [ENV] (or Robolectric's own `-Drobolectric.dependency.repo.url`
+ * on the CLI's JVM) picks one repository instead: `google` for the mirror, `central` for Maven
+ * Central alone, or any Maven repository's URL. Both then use only that one.
  */
 internal object RobolectricRepository {
   const val ENV: String = "ANDROID_SIMULATOR_MAVEN_REPO"
   const val URL_PROPERTY: String = "robolectric.dependency.repo.url"
   const val GOOGLE_MIRROR: String = "https://maven-central.storage-download.googleapis.com/maven2"
   const val MAVEN_CENTRAL: String = "https://repo1.maven.org/maven2"
+
+  /** The repositories the CLI downloads `android-all` from, in order: the chosen one, else both. */
+  fun repositories(
+    env: (String) -> String? = System::getenv,
+    property: (String) -> String? = System::getProperty,
+  ): List<String> =
+    properties(env, property)[URL_PROPERTY]?.let(::listOf) ?: listOf(GOOGLE_MIRROR, MAVEN_CENTRAL)
 
   /** Robolectric's properties naming the chosen repository, or none to keep its default. */
   fun properties(

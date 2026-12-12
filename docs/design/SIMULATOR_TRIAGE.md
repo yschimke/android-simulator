@@ -67,6 +67,10 @@ The same summary prints at the end of every simulator run, so a CI log has it to
 - **`ANDROID_SIMULATOR_TRACE=dlopen`** prints every `dlopen` through bionic's `libc`, with the flags
   asked for and whether it loaded. This shows which optional libraries an engine probes for, and
   which it gives up on: `libaaudio.so`, `libvulkan.so`, `libOpenSLES.so`.
+- **`ANDROID_SIMULATOR_TRACE=frames`** prints, once a second, how many frames a native OpenGL ES
+  game swapped, at what size, and where the second went: in the game between swaps, or in the
+  swap's pacing and readback. It tells "frozen" from "slow": Alto's Odyssey looked stuck on a dark
+  screen while drawing 30–40 frames a second. Both switches go together: `dlopen,frames`.
 - **`android-simulator app.apk --blockers`** lists, before the app runs, what it uses that the
   simulator lacks, only degrades or only simulates: native libraries, Play services, ad SDKs.
 - **A debugger:** attach to the simulator JVM (find its PID with `jps -l` or `pgrep -f <apk>`),

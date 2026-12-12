@@ -102,6 +102,7 @@ has the whole loop:
 ./gradlew :simulator-cli:installDist -Pandroid-simulator.bionic=true   # native code needs bionic
 python3 scripts/apk_triage.py app.apk --seconds 120                    # build/triage/<apk>/report.md
 ANDROID_SIMULATOR_TRACE=dlopen python3 scripts/apk_triage.py app.apk   # what native code loads
+ANDROID_SIMULATOR_TRACE=frames python3 scripts/apk_triage.py app.apk   # its frame rate, each second
 scripts/run-at.sh HEAD~1 host-natives --with host-natives/test_bionic_libc.py -- \
   python3 -m unittest host-natives.test_bionic_libc                    # the new test fails before
 ```
