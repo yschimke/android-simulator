@@ -82,6 +82,12 @@ class DisplayListRc(
     fun font(digest: String): Int? =
       embeddedFonts.getOrPut(digest) { fonts(digest)?.let { w.addFont(it) } }
 
+    /** Each Google Fonts family's name in the document, written once: `google:<Family>`. */
+    private val googleFamilies = HashMap<String, Int>()
+
+    fun google(family: String): Int =
+      googleFamilies.getOrPut(family) { w.addText("google:$family") }
+
     private val width = frame.getValue("width").jsonPrimitive.int
     private val height = frame.getValue("height").jsonPrimitive.int
     private val w =
@@ -367,7 +373,7 @@ class DisplayListRc(
           blend = BLEND_SRC_OVER,
           gradient = (paint["shader"] as? JsonObject)?.let(Gradient::of),
           textSize = (paint.num("size") ?: 12.0).toFloat(),
-          typeface = Typeface.of(paint, ::font),
+          typeface = Typeface.of(paint, ::font, ::google),
         ),
       )
     }

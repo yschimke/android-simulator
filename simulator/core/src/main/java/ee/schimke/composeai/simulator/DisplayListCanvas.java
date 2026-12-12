@@ -872,8 +872,17 @@ public final class DisplayListCanvas extends Canvas {
         raster(pixels);
         return;
       }
+      // A Google Font the app downloaded through the host's cache is named, not sent: a frontend
+      // fetches the family from that cache, once, as the app did.
+      String google = GoogleFontsCache.family(file.digest);
       try {
-        p.put("font", images.font(file));
+        if (google != null) {
+          p.put("google", google);
+          DisplayLists.googleFace(
+              google, p.optInt("weight", 400), p.optBoolean("italic"), face);
+        } else {
+          p.put("font", images.font(file));
+        }
       } catch (org.json.JSONException e) {
         throw new IllegalStateException(e);
       }
@@ -916,6 +925,7 @@ public final class DisplayListCanvas extends Canvas {
     // Only for a face the frontend has: the app's own font sent with the frame, or the system face
     // its family names (another face's advances would not fit that face's glyphs).
     if (!p.has("font")
+        && !p.has("google")
         && !Arrays.equals(widths, systemWidths(text, paint, p.optString("family")))) {
       return;
     }

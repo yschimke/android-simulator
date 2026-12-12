@@ -161,6 +161,12 @@ interface SimulatorRuntime : AutoCloseable {
   fun hostRoots(): List<String> = emptyList()
 
   /**
+   * The Google Fonts cache this runtime's simulators fill and read, on this host, for a player to
+   * fetch a family a device names ([GoogleFontFaces]); null where there is none here.
+   */
+  fun googleFontsDir(): File? = null
+
+  /**
    * Whether [apk] is already converted for this runtime's simulator, so a [start] from it skips
    * straight to booting. False when it cannot tell.
    */
@@ -338,6 +344,8 @@ class LauncherSimulatorRuntime(
       GoogleFonts(dir, GoogleFonts.https(egress), log = { onLog("serve: $it") })
     }
   }
+
+  override fun googleFontsDir(): File? = fontsDir
 
   override fun hostRoots(): List<String> =
     listOfNotNull(

@@ -98,11 +98,44 @@
     }
   }
 
+  /** The CSS family a Google Fonts family is drawn in, apart from any the page has by that name. */
+  function googleFamily(family) {
+    return `"gf-${family.replace(/["\\]/g, '')}"`;
+  }
+
+  /**
+   * Adds [family]'s faces, as the host's Google Fonts cache lists them, to the page's fonts under
+   * {@link googleFamily}: each face at its own weight and style, so the browser picks the one the
+   * app drew in. A family the host has no faces for leaves its text in the default face. The files
+   * are kept by the browser's cache.
+   */
+  async function loadGoogleFamily(family) {
+    const fonts = typeof document !== 'undefined' ? document.fonts : globalThis.fonts;
+    if (!fonts || typeof FontFace === 'undefined' || typeof fetch === 'undefined') return;
+    const base = '/fonts/google/' + encodeURIComponent(family.toLowerCase()) + '/';
+    try {
+      const response = await fetch(base + 'fonts.json', { credentials: 'same-origin' });
+      if (!response.ok) return;
+      const manifest = await response.json();
+      const faces = ((manifest.families || [])[0] || {}).fonts || [];
+      await Promise.all(faces.map(async (face) => {
+        const font = new FontFace(googleFamily(family).slice(1, -1),
+          `url(${base}${encodeURIComponent(face.file)})`,
+          { weight: String(face.weight || 400), style: face.style === 'italic' ? 'italic' : 'normal' });
+        fonts.add(await font.load());
+      }));
+    } catch (e) {
+      /* drawn in the default face */
+    }
+  }
+
   class DisplayListRenderer {
     constructor() {
       this.images = new Map();
       // An app's own fonts, by digest: each loaded once, from the frame that first carried it.
       this.fonts = new Map();
+      // Google Fonts families text names, by name: each fetched once from the host's cache.
+      this.google = new Map();
       // The ids the last frame said no later frame uses.
       this.dropped = [];
     }
@@ -124,7 +157,11 @@
         if (this.fonts.has(digest)) continue;
         this.fonts.set(digest, loadFont(digest, data));
       }
-      await Promise.all(work.concat([...this.fonts.values()]));
+      for (const op of frame.ops || []) {
+        const family = op[0] === 'text' && op[4] && op[4].google;
+        if (family && !this.google.has(family)) this.google.set(family, loadGoogleFamily(family));
+      }
+      await Promise.all(work.concat([...this.fonts.values()], [...this.google.values()]));
     }
 
     forget(id) {
@@ -411,7 +448,8 @@
     if (!(size > 0)) return;
     ctx.save();
     // An app's own font is its file, the style already in it; a system face is the browser's.
-    const family = paint.font ? `${fontFamily(paint.font)}, sans-serif` : paint.family || 'sans-serif';
+    const family = paint.google ? `${googleFamily(paint.google)}, sans-serif`
+      : paint.font ? `${fontFamily(paint.font)}, sans-serif` : paint.family || 'sans-serif';
     const italic = paint.italic && !paint.font ? 'italic ' : '';
     ctx.font = `${italic}${paint.weight || 400} ${size}px ${family}`;
     ctx.textAlign = paint.align || 'left';
