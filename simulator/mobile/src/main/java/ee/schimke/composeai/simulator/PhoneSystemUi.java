@@ -476,6 +476,7 @@ final class PhoneSystemUi {
             .put("drawnBy", hostBar ? "host" : "app")
             .put("heightPx", height)
             .put("density", app.getResources().getDisplayMetrics().density)
+            .put("fontScale", app.getResources().getConfiguration().fontScale)
             .put("contentPx", content(height))
             .put("cutoutsPx", cutouts(height))
             .put("time", bar == null ? null : bar.time)

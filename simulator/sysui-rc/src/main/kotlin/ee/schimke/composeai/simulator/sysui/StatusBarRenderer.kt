@@ -27,6 +27,11 @@ class StatusBarRenderer(
   /** The device's density, as pixels per dp. */
   val density: Float,
   /**
+   * The device's font scale (`statusBar` → `fontScale`): the clock and battery percentage are sized
+   * in sp, as the app's bar sizes them.
+   */
+  val fontScale: Float = 1f,
+  /**
    * Where the bar's content may go, in pixels across it: the document's own 16dp from each side, or
    * further in, clear of a display cutout, as the app's bar lays out (`statusBar` → `contentPx`).
    */
@@ -34,7 +39,7 @@ class StatusBarRenderer(
 ) : AutoCloseable {
 
   private val named = mutableStateMapOf<String, RcNamedValue>()
-  private val scene = ImageComposeScene(width, height, Density(density))
+  private val scene = ImageComposeScene(width, height, Density(density, fontScale))
   private var time = 0L
 
   init {

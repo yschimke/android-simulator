@@ -8,6 +8,7 @@ import ee.schimke.composeai.rccreation.bridge.ExperimentalRcCreationApi
 import ee.schimke.composeai.rccreation.common.RcProfiles
 import ee.schimke.composeai.rccreation.compose.capture.Profile
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
+import ee.schimke.composeai.rccreation.compose.capture.RemoteDensity
 import ee.schimke.composeai.rccreation.compose.capture.RemoteDensityBehavior
 import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocument
 import ee.schimke.composeai.rccreation.compose.layout.RemoteAlignment
@@ -104,6 +105,11 @@ object StatusBarDocument {
         160,
         densityBehavior = RemoteDensityBehavior.Dp,
       ),
+      // Sizes in dp, which the player scales by the device's density. Text in sp is not: it is
+      // sized from the player's font size (14sp at its density and font scale, the device's
+      // accessibility text size), so the bar's text scales as the app's does.
+      remoteDensity =
+        RemoteDensity(1f.rf, RemoteDensity.Host.fontScale * RemoteDensity.Host.density),
       profile = PROFILE,
     ) {
       Bar()

@@ -71,6 +71,8 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
       val heightPx = (bar["heightPx"] as? JsonPrimitive)?.intOrNull ?: return png
       // The bar's own: a cutout's bar is taller than the standard one at the same density.
       val density = (bar["density"] as? JsonPrimitive)?.floatOrNull ?: return png
+      // The device's accessibility text size: the bar's text is in sp.
+      val fontScale = (bar["fontScale"] as? JsonPrimitive)?.floatOrNull ?: 1f
       // Clear of a cutout, as the app lays its bar out.
       val content = (bar["contentPx"] as? JsonArray)?.let { it.int(0)..it.int(1) } ?: return png
       val renderer =
@@ -78,9 +80,10 @@ internal class HostStatusBar(private val world: DeviceWorld) : AutoCloseable {
           it.width == frame.width &&
             it.height == heightPx &&
             it.density == density &&
+            it.fontScale == fontScale &&
             it.content == content
         }
-          ?: StatusBarRenderer(frame.width, heightPx, density, content).also {
+          ?: StatusBarRenderer(frame.width, heightPx, density, fontScale, content).also {
             renderer?.close()
             renderer = it
           }

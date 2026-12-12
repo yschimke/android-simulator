@@ -134,6 +134,19 @@ class StatusBarRendererTest {
     }
   }
 
+  @Test
+  fun theTextFollowsTheDevicesFontScale() {
+    val values = StatusBarValues.of(battery(80), radios(wifi = true), clock, 0, noon)
+    // The clock, alone in the bar's left half: its glyphs' height grows with the text.
+    fun clockHeight(fontScale: Float) =
+      StatusBarRenderer(width = 1080, height = 126, density = 2.625f, fontScale = fontScale).use {
+        val clock = rows(it.render(values), 0 until 540)
+        clock.last - clock.first
+      }
+    val ratio = clockHeight(1.5f).toDouble() / clockHeight(1f)
+    assertEquals(1.5, ratio, 0.1, "the clock grows with the font scale")
+  }
+
   /** The first and last columns that draw anything. */
   private fun columns(image: Image): IntRange {
     val bitmap = Bitmap.makeFromImage(image)
@@ -145,12 +158,12 @@ class StatusBarRendererTest {
     return drawn.first()..drawn.last()
   }
 
-  /** The first and last rows that draw anything. */
-  private fun rows(image: Image): IntRange {
+  /** The first and last rows that draw anything, [within] those columns. */
+  private fun rows(image: Image, within: IntRange? = null): IntRange {
     val bitmap = Bitmap.makeFromImage(image)
     val drawn =
       (0 until bitmap.height).filter { y ->
-        (0 until bitmap.width).any { x -> (bitmap.getColor(x, y) ushr 24) != 0 }
+        (within ?: 0 until bitmap.width).any { x -> (bitmap.getColor(x, y) ushr 24) != 0 }
       }
     image.close()
     return drawn.first()..drawn.last()
