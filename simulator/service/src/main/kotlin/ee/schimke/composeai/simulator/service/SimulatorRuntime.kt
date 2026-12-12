@@ -397,9 +397,13 @@ class LauncherSimulatorRuntime(
             properties = launchProperties,
             dwfRuntime = dwfRuntime,
             setups =
-              launch.setups
-                .mapNotNull { (device, setup) ->
-                  setup.launcherSetup()?.let { device.launcherDevice() to it }
+              // Every device, asked-for setup or not: one that names no display gets its device's
+              // default (the large phone), not the launcher's own.
+              (launch.apks.keys + launch.setups.keys)
+                .mapNotNull { device ->
+                  (launch.setups[device] ?: SimulatorDeviceSetup()).launcherSetup(device)?.let {
+                    device.launcherDevice() to it
+                  }
                 }
                 .toMap(),
             deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
@@ -595,7 +599,7 @@ class LauncherSimulatorRuntime(
       try {
         session.startDevice(
           device.launcherDevice(),
-          setup?.let { it.launcherSetup() ?: AppSimulatorDeviceSetup() },
+          setup?.let { it.launcherSetup(device) ?: AppSimulatorDeviceSetup() },
         )
       } catch (e: IllegalStateException) {
         throw SimulatorCommandException(e.message ?: "$e")

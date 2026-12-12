@@ -39,6 +39,16 @@ name: Publish simulator build
 #         build: ./gradlew :app:assembleDebug --stacktrace
 #         phone-apk: app/build/outputs/apk/debug/app-debug.apk
 #
+# Branch builds (long-lived, one stable link per branch): add `push: branches: [main]` to the
+# caller's `on:` (and `github.event_name == 'push'` to its `if:`), and list the branch in the
+# project's `branches` on the server. Each push publishes the branch's head; the link
+# `https://sim.coo.ee/p/{owner}/{repo}/{branch}` always opens the newest. `workflow_dispatch` with
+# a `branch` input (and no `pr`) publishes a branch by hand.
+#
+# Variants: pass `variant` (a Gradle variant name, e.g. `sduiDebug`) and call it once per variant
+# with a matrix. Each variant has its own builds, stable link (`?variant=`) and PR comment
+# (`<!-- sim-build:<variant> -->`); the publish checkbox is posted only by the call with no variant.
+#
 # Security boundary: never runs PR code beside an OIDC token:
 #   0. comment (pull_request opened, same-repo, issues: write only): posts the unchecked checkbox.
 #   1. resolve (default branch, read-only + sticky comment update): validates the checkbox edit (or
@@ -61,6 +71,18 @@ on:
         default: https://sim.coo.ee
       pr:
         description: Pull request number (auto-detected from workflow_dispatch inputs or issue_comment).
+        type: string
+        default: ''
+      branch:
+        description: >-
+          Branch to publish as a branch build on workflow_dispatch (auto-detected from
+          workflow_dispatch inputs; a push publishes its own branch). Ignored when a PR is given.
+        type: string
+        default: ''
+      variant:
+        description: >-
+          Build variant this call publishes (e.g. `sduiDebug`); empty for the project's default. Call
+          once per variant, with a matrix, to publish several.
         type: string
         default: ''
       build:
@@ -123,7 +145,8 @@ jobs:
       ${{
         github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        !startsWith(github.head_ref, 'release-please--')
+        !startsWith(github.head_ref, 'release-please--') &&
+        inputs.variant == ''
       }}
     runs-on: ubuntu-latest
     permissions:
@@ -158,6 +181,7 @@ jobs:
     if: >-
       ${{
         github.event_name == 'workflow_dispatch' ||
+        github.event_name == 'push' ||
         (
           github.event_name == 'issue_comment' &&
           github.event.issue.pull_request != null &&
@@ -192,6 +216,9 @@ jobs:
       actor: ${{ steps.resolve.outputs.actor }}
       comment_id: ${{ steps.resolve.outputs.comment_id }}
       start_link: ${{ steps.resolve.outputs.start_link }}
+      kind: ${{ steps.resolve.outputs.kind }}
+      branch: ${{ steps.resolve.outputs.branch }}
+      key: ${{ steps.resolve.outputs.key }}
     steps:
       - id: resolve
         env:
@@ -200,6 +227,10 @@ jobs:
           ACTION: ${{ github.event.action || '' }}
           ACTOR: ${{ github.actor }}
           INPUT_PR: ${{ inputs.pr || github.event.inputs.pr || '' }}
+          INPUT_BRANCH: ${{ inputs.branch || github.event.inputs.branch || '' }}
+          VARIANT: ${{ inputs.variant }}
+          REF: ${{ github.ref }}
+          PUSH_SHA: ${{ github.sha }}
           ISSUE_PR: ${{ github.event.issue.pull_request != null && github.event.issue.number || '' }}
           COMMENT_ID: ${{ github.event.comment.id || '' }}
           COMMENT_USER_LOGIN: ${{ github.event.comment.user.login || '' }}
@@ -214,6 +245,57 @@ jobs:
           if [ -z "$PHONE_APK" ] && [ -z "$WATCH_APK" ]; then
             echo "::error::Provide at least one of phone-apk or watch-apk"
             exit 1
+          fi
+          if [ -n "$VARIANT" ] && ! [[ "$VARIANT" =~ ^[A-Za-z][A-Za-z0-9_-]{0,39}$ ]]; then
+            echo "::error::Invalid variant '$VARIANT'"
+            exit 1
+          fi
+          variant_key=""
+          if [ -n "$VARIANT" ]; then variant_key="-$VARIANT"; fi
+
+          # A branch build: a push to a branch, or a dispatch naming a branch and no PR.
+          branch=""
+          if [ "$EVENT" = "push" ]; then
+            case "$REF" in
+              refs/heads/*) branch="${REF#refs/heads/}" ;;
+              *)
+                echo "Push of $REF is not a branch; skipping."
+                echo "proceed=false" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+            esac
+          elif [ "$EVENT" = "workflow_dispatch" ] && [ -z "$INPUT_PR" ] && [ -n "$INPUT_BRANCH" ]; then
+            branch="$INPUT_BRANCH"
+          fi
+          if [ -n "$branch" ]; then
+            perm_json="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" 2>/dev/null || echo '{}')"
+            role="$(printf '%s' "$perm_json" | jq -r '.role_name // .permission // "none"')"
+            case "$role" in
+              admin|maintain) ;;
+              *)
+                echo "@$ACTOR has role '$role' (need maintain or admin); not publishing $branch."
+                echo "proceed=false" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+            esac
+            if [ "$EVENT" = "push" ]; then
+              head_sha="$PUSH_SHA"
+            else
+              branch_enc="$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$branch")"
+              head_sha="$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch_enc" --jq '.commit.sha')"
+            fi
+            safe_branch="$(printf '%s' "$branch" | tr -c 'A-Za-z0-9._-' '-')"
+            {
+              echo "proceed=true"
+              echo "kind=branch"
+              echo "branch=$branch"
+              echo "head_sha=$head_sha"
+              echo "short_sha=${head_sha:0:7}"
+              echo "actor=$ACTOR"
+              echo "key=branch-$safe_branch$variant_key"
+            } >> "$GITHUB_OUTPUT"
+            echo "Resolved branch $branch at ${head_sha:0:7} for @$ACTOR${VARIANT:+ (variant $VARIANT)}"
+            exit 0
           fi
 
           pr="$INPUT_PR"
@@ -276,7 +358,7 @@ jobs:
               exit 0
             fi
           elif [ "$EVENT" != "workflow_dispatch" ]; then
-            echo "::error::Unsupported trigger '$EVENT' (only workflow_dispatch and issue_comment are allowed)"
+            echo "::error::Unsupported trigger '$EVENT' (only workflow_dispatch, issue_comment and push are allowed)"
             exit 1
           fi
 
@@ -322,16 +404,26 @@ jobs:
           # e.g. "Simulator: myapp://screen/settings" for the screen this PR changes.
           start_link="$(printf '%s' "$pr_json" | jq -r '.body // ""' | tr -d '\r' \
             | sed -nE 's/^[[:space:]]*Simulator:[[:space:]]*`?([^[:space:]`]+)`?[[:space:]]*$/\1/p' | head -n 1)"
+          # Each variant has a comment of its own; the default variant's carries the checkbox.
+          marker="<!-- sim-build -->"
+          checkbox="- [ ] Publish simulator build (maintainers only)"
+          title="**Simulator build**"
+          if [ -n "$VARIANT" ]; then
+            marker="<!-- sim-build:$VARIANT -->"
+            checkbox=""
+            title="**Simulator build** (\`$VARIANT\`)"
+            sticky_id=""
+          fi
           if [ -z "$sticky_id" ]; then
-            sticky_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --paginate \
-              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sim-build -->"))) | .id' \
+            sticky_id="$(MARKER="$marker" gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(env.MARKER))) | .id' \
               | head -n 1 || true)"
           fi
           building_body="$(cat <<EOF
-          <!-- sim-build -->
-          **Simulator build** — building \`$short_sha\` (requested by @$ACTOR · [workflow run]($RUN_URL))
+          $marker
+          $title — building \`$short_sha\` (requested by @$ACTOR · [workflow run]($RUN_URL))
 
-          - [ ] Publish simulator build (maintainers only)
+          $checkbox
           EOF
           )"
           if [ -n "$sticky_id" ]; then
@@ -341,6 +433,8 @@ jobs:
           fi
 
           echo "proceed=true" >> "$GITHUB_OUTPUT"
+          echo "kind=pr" >> "$GITHUB_OUTPUT"
+          echo "key=pr-$pr$variant_key" >> "$GITHUB_OUTPUT"
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
           echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
@@ -401,7 +495,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sim-build-apks-${{ needs.resolve.outputs.pr }}-${{ needs.resolve.outputs.short_sha }}
+          name: sim-build-apks-${{ needs.resolve.outputs.key }}-${{ needs.resolve.outputs.short_sha }}
           path: sim-publish-out/*.apk
           retention-days: 1
           if-no-files-found: error
@@ -419,7 +513,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sim-build-apks-${{ needs.resolve.outputs.pr }}-${{ needs.resolve.outputs.short_sha }}
+          name: sim-build-apks-${{ needs.resolve.outputs.key }}-${{ needs.resolve.outputs.short_sha }}
           path: sim-build-apks
 
       - name: Exchange OIDC token and upload build
@@ -432,6 +526,8 @@ jobs:
           SHORT_SHA: ${{ needs.resolve.outputs.short_sha }}
           ACTOR: ${{ needs.resolve.outputs.actor }}
           START_LINK: ${{ needs.resolve.outputs.start_link }}
+          BRANCH: ${{ needs.resolve.outputs.branch }}
+          VARIANT: ${{ inputs.variant }}
         run: |
           set -euo pipefail
           server="${SERVER%/}"
@@ -458,9 +554,17 @@ jobs:
           oidc_jwt="$(printf '%s' "$oidc_json" | jq -r '.value')"
           echo "::add-mask::$oidc_jwt"
 
-          # Exchange OIDC JWT for a single-use cpsim_ upload token bound to this PR + head SHA.
-          req_body="$(jq -cn --arg project "$GITHUB_REPOSITORY" --argjson pr "$PR" --arg headSha "$HEAD_SHA" \
-            '{project: $project, pr: $pr, headSha: $headSha}')"
+          # Exchange OIDC JWT for a single-use cpsim_ upload token bound to this PR (or branch),
+          # head SHA and variant.
+          if [ -n "$BRANCH" ]; then
+            req_body="$(jq -cn --arg project "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg headSha "$HEAD_SHA" \
+              --arg variant "$VARIANT" \
+              '{project: $project, branch: $branch, headSha: $headSha} + (if $variant == "" then {} else {variant: $variant} end)')"
+          else
+            req_body="$(jq -cn --arg project "$GITHUB_REPOSITORY" --argjson pr "$PR" --arg headSha "$HEAD_SHA" \
+              --arg variant "$VARIANT" \
+              '{project: $project, pr: $pr, headSha: $headSha} + (if $variant == "" then {} else {variant: $variant} end)')"
+          fi
           token_resp="$(curl -sS -w '\n%{http_code}' -X POST \
             -H "Authorization: Bearer $oidc_jwt" \
             -H "Content-Type: application/json" \
@@ -509,6 +613,7 @@ jobs:
           visibility="$(printf '%s' "$build_body" | jq -r '.visibility')"
           expires_at="$(printf '%s' "$build_body" | jq -r '.expiresAt')"
           start_link="$(printf '%s' "$build_body" | jq -r '.startLink // ""')"
+          stable_url="$(printf '%s' "$build_body" | jq -r '.stableUrl // ""')"
           mb="$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.1f} MB")' "$bytes")"
 
           {
@@ -520,6 +625,7 @@ jobs:
             echo "visibility=$visibility"
             echo "expires_at=$expires_at"
             echo "start_link=$start_link"
+            echo "stable_url=$stable_url"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -527,7 +633,13 @@ jobs:
             echo ""
             echo "▶ **Run on simulator:** $url"
             echo ""
-            echo "- Commit: \`$SHORT_SHA\` (PR #$PR)"
+            if [ -n "$BRANCH" ]; then
+              echo "- Commit: \`$SHORT_SHA\` (branch \`$BRANCH\`)"
+              if [ -n "$stable_url" ]; then echo "- Always the newest: $stable_url"; fi
+            else
+              echo "- Commit: \`$SHORT_SHA\` (PR #$PR)"
+            fi
+            if [ -n "$VARIANT" ]; then echo "- Variant: \`$VARIANT\`"; fi
             echo "- Modes: $modes · $mb · sha256 \`${sha256:0:12}\`"
             echo "- Visibility: \`$visibility\` · Expires: $expires_at"
             if [ -n "$start_link" ]; then echo "- Opens at: \`$start_link\`"; fi
@@ -567,7 +679,9 @@ jobs:
           done
 
       - name: Post or update sticky PR comment
+        if: ${{ needs.resolve.outputs.kind == 'pr' }}
         env:
+          VARIANT: ${{ inputs.variant }}
           GH_TOKEN: ${{ github.token }}
           PR: ${{ needs.resolve.outputs.pr }}
           COMMENT_ID: ${{ needs.resolve.outputs.comment_id }}
@@ -592,22 +706,30 @@ jobs:
           esac
           opens_text=""
           if [ -n "$START_LINK" ]; then opens_text=" · opens at \`$START_LINK\`"; fi
+          marker="<!-- sim-build -->"
+          checkbox="- [ ] Publish simulator build (maintainers only)"
+          title="**Simulator build**"
+          if [ -n "$VARIANT" ]; then
+            marker="<!-- sim-build:$VARIANT -->"
+            checkbox=""
+            title="**Simulator build** (\`$VARIANT\`)"
+          fi
 
           body="$(cat <<EOF
-          <!-- sim-build -->
-          **Simulator build** for \`$SHORT_SHA\` — published by @$ACTOR · [workflow run]($RUN_URL)
+          $marker
+          $title for \`$SHORT_SHA\` — published by @$ACTOR · [workflow run]($RUN_URL)
           ▶ Run on sim.coo.ee: $BUILD_URL · $MODES · $SIZE · sha256 \`$SHA256_SHORT\`${opens_text}
           Visible to: $vis_text
           Expires: 1 hour after this PR merges or closes (at the latest $EXPIRES_AT)
 
-          - [ ] Publish simulator build (maintainers only)
+          $checkbox
           EOF
           )"
 
           existing_id="$COMMENT_ID"
           if [ -z "$existing_id" ]; then
-            existing_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sim-build -->"))) | .id' \
+            existing_id="$(MARKER="$marker" gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(env.MARKER))) | .id' \
               | head -n 1 || true)"
           fi
           if [ -n "$existing_id" ]; then
@@ -633,6 +755,7 @@ jobs:
       ${{
         always() &&
         needs.resolve.outputs.proceed == 'true' &&
+        needs.resolve.outputs.kind == 'pr' &&
         (
           needs.build.result == 'failure' ||
           needs.build.result == 'cancelled' ||
@@ -655,24 +778,33 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           PUBLISH_RESULT: ${{ needs.publish.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          VARIANT: ${{ inputs.variant }}
         run: |
           set -euo pipefail
           outcome="failed"
           if [ "$BUILD_RESULT" = "cancelled" ] || [ "$PUBLISH_RESULT" = "cancelled" ]; then
             outcome="was cancelled"
           fi
+          marker="<!-- sim-build -->"
+          checkbox="- [ ] Publish simulator build (maintainers only)"
+          title="**Simulator build**"
+          if [ -n "$VARIANT" ]; then
+            marker="<!-- sim-build:$VARIANT -->"
+            checkbox=""
+            title="**Simulator build** (\`$VARIANT\`)"
+          fi
           body="$(cat <<EOF
-          <!-- sim-build -->
-          **Simulator build** $outcome for \`$SHORT_SHA\` (requested by @$ACTOR · [workflow run]($RUN_URL))
+          $marker
+          $title $outcome for \`$SHORT_SHA\` (requested by @$ACTOR · [workflow run]($RUN_URL))
 
-          - [ ] Publish simulator build (maintainers only)
+          $checkbox
           EOF
           )"
 
           existing_id="$COMMENT_ID"
           if [ -z "$existing_id" ]; then
-            existing_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sim-build -->"))) | .id' \
+            existing_id="$(MARKER="$marker" gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(env.MARKER))) | .id' \
               | head -n 1 || true)"
           fi
           if [ -n "$existing_id" ]; then

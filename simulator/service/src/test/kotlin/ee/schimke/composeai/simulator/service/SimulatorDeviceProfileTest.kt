@@ -39,5 +39,29 @@ class SimulatorDeviceProfileTest {
     }
   }
 
+  @Test
+  fun `a phone that names no display runs the large phone`() {
+    assertEquals("phone-large", SimulatorDeviceProfile.default(SimulatorDevice.PHONE).id)
+    assertEquals("phone", SimulatorDeviceSetup().launcherSetup(SimulatorDevice.PHONE)?.preset)
+    // The watch's default is the launcher's own display: nothing to pass.
+    assertEquals(null, SimulatorDeviceSetup().launcherSetup(SimulatorDevice.WATCH))
+  }
+
+  @Test
+  fun `the small phone is asked for by name, and phone still means it`() {
+    val small = SimulatorDeviceSetup(profile = "phone").launcherSetup(SimulatorDevice.PHONE)
+    assertEquals("w360dp-h640dp-hdpi", small?.qualifiers)
+    assertEquals("phone-small", SimulatorDeviceProfile.of("phone")?.id)
+    // Its startup shot never takes the default's name.
+    assertEquals(
+      "phone-small",
+      SimulatorStartupShots.name(SimulatorDevice.PHONE, SimulatorDeviceProfile.of("phone-small")!!),
+    )
+    assertEquals(
+      "phone",
+      SimulatorStartupShots.name(SimulatorDevice.PHONE, SimulatorDeviceProfile.of("phone-large")!!),
+    )
+  }
+
   private fun SimulatorDeviceProfile.setup() = SimulatorDeviceSetup(profile = id).launcherSetup()!!
 }

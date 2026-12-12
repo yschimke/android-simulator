@@ -229,7 +229,7 @@
   }
 
   function pendingCard(device, p) {
-    const prof = profileOf(p.profile) || { w: device === 'watch' ? 227 : 360, h: device === 'watch' ? 227 : 640, round: device === 'watch' };
+    const prof = profileOf(p.profile) || { w: device === 'watch' ? 227 : 411, h: device === 'watch' ? 227 : 891, round: device === 'watch' };
     const wrap = el('div', 'device pending ' + device);
     const screen = el('div', 'screen' + (device === 'watch' && !prof.round ? ' square' : ''));
     const scale = device === 'watch' ? Math.min(1.1, 240 / prof.w) : Math.min(440 / prof.h, 520 / prof.w);
@@ -459,7 +459,7 @@
     if (!versions.length && versionMenu.builds.length) option(sel, '', 'Current upload');
     if (versionMenu.builds.length) {
       const group = document.createElement('optgroup'); group.label = 'Pull requests';
-      versionMenu.builds.forEach((b) => option(group, 'build:' + b.buildId, (b.pr ? 'PR #' + b.pr : 'Build') + (b.sha ? ' (' + b.sha + ')' : '')));
+      versionMenu.builds.forEach((b) => option(group, 'build:' + b.buildId, (b.pr ? 'PR #' + b.pr : b.branch ? b.branch : 'Build') + (b.variant ? ' · ' + b.variant : '') + (b.sha ? ' (' + b.sha + ')' : '')));
       sel.appendChild(group);
     }
     const values = Array.from(sel.options).map((o) => o.value);

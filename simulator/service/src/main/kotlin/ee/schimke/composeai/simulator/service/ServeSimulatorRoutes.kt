@@ -345,6 +345,8 @@ internal data class SimulatorAppBuildV1(
   val pr: Int? = null,
   val sha: String? = null,
   val path: String,
+  val branch: String? = null,
+  val variant: String? = null,
 )
 
 @Serializable
@@ -2057,7 +2059,14 @@ private fun summary(
     downloadable = operator || app.config.download,
     builds =
       builds.map {
-        SimulatorAppBuildV1(it.buildId, pr = it.pr, sha = it.shortSha(), path = "/b/${it.buildId}")
+        SimulatorAppBuildV1(
+          it.buildId,
+          pr = it.pr,
+          sha = it.shortSha(),
+          path = "/b/${it.buildId}",
+          branch = it.branch,
+          variant = it.variant,
+        )
       },
     startupShots = startupShots,
     frameworks = frameworks,

@@ -6,6 +6,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveStream
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
@@ -42,8 +43,13 @@ internal data class SimInfoV1(
 @Serializable
 internal data class SimTokenRequestV1(
   val project: String,
-  val pr: Int,
+  /** The PR a PR build is of; or [branch], never both. */
+  val pr: Int? = null,
   val headSha: String,
+  /** The branch a branch build is of ([SimulatorProjectConfig.branches]). */
+  val branch: String? = null,
+  /** The build variant (`sduiDebug`), where the project publishes more than one. */
+  val variant: String? = null,
 )
 
 @Serializable
@@ -51,7 +57,9 @@ internal data class SimTokenResponseV1(
   val token: String,
   val expiresIn: Long,
   val project: String,
-  val pr: Int,
+  val pr: Int? = null,
+  val branch: String? = null,
+  val variant: String? = null,
 )
 
 @Serializable
@@ -70,6 +78,10 @@ internal data class SimBuildCreatedV1(
   val expiresAt: String,
   /** The deep link its sessions open at ([SimulatorStartLink]); absent for the launcher. */
   val startLink: String? = null,
+  val branch: String? = null,
+  val variant: String? = null,
+  /** A branch build's link that always opens the newest build of its branch and variant. */
+  val stableUrl: String? = null,
 )
 
 private val BUILD_JSON = Json {
@@ -89,8 +101,9 @@ private val BUILD_JSON = Json {
  * - `DELETE /api/sim/v1/builds/{buildId}` (operator, publisher, or project publisher)
  * - `POST /api/sim/v1/builds/{buildId}/sessions` (authorized viewer -> starts session in pool)
  * - `GET /b/{buildId}` (build viewer page, or 410 tombstone when expired)
+ * - `GET /p/{owner}/{repo}/{branch...}?variant=` (redirects to a branch's newest build)
  * - `GET/PUT/DELETE /admin/sim/projects/{owner}/{repo}` & `GET /admin/sim/projects`
- * - `POST /github/webhook` (HMAC-SHA256 verified `pull_request.closed` handler)
+ * - `POST /github/webhook` (HMAC-SHA256 verified `pull_request.closed` and branch `delete`)
  */
 internal fun Route.installSimulatorBuildRoutes(
   simulator: ServeSimulator,
@@ -143,6 +156,8 @@ internal fun Route.installSimulatorBuildRoutes(
 
   fun buildUrl(buildId: String): String =
     publicUrl?.trimEnd('/')?.let { "$it/b/$buildId" } ?: "/b/$buildId"
+
+  fun absolute(path: String): String = (publicUrl?.trimEnd('/') ?: "") + path
 
   // --- Admin: project registry ---------------------------------------------------------------
 
@@ -266,14 +281,35 @@ internal fun Route.installSimulatorBuildRoutes(
         return@post call.problem(
           HttpStatusCode.BadRequest,
           "sim_token_request_invalid",
-          "expected JSON {project, pr, headSha}: ${it.message}",
+          "expected JSON {project, pr or branch, headSha, variant?}: ${it.message}",
         )
       }
-    if (req.pr <= 0 || !SHA_HEX.matches(req.headSha)) {
+    if ((req.pr == null) == (req.branch == null)) {
+      return@post call.problem(
+        HttpStatusCode.BadRequest,
+        "sim_token_request_invalid",
+        "name the build's pr or its branch, not both",
+      )
+    }
+    if ((req.pr != null && req.pr <= 0) || !SHA_HEX.matches(req.headSha)) {
       return@post call.problem(
         HttpStatusCode.BadRequest,
         "sim_token_request_invalid",
         "pr must be positive and headSha must be a 40-char git commit SHA",
+      )
+    }
+    if (req.branch != null && !SimulatorProjectConfig.isBranchName(req.branch)) {
+      return@post call.problem(
+        HttpStatusCode.BadRequest,
+        "sim_token_request_invalid",
+        "branch '${req.branch}' is not a branch name",
+      )
+    }
+    if (req.variant != null && !SimulatorProjectConfig.isVariantName(req.variant)) {
+      return@post call.problem(
+        HttpStatusCode.BadRequest,
+        "sim_build_variant_invalid",
+        "variant must be a letter then up to 39 letters, digits, '_' or '-'",
       )
     }
     val parts = req.project.split('/', limit = 2)
@@ -287,10 +323,20 @@ internal fun Route.installSimulatorBuildRoutes(
         "project '${req.project}' is not registered on this server",
       )
     }
+    if (req.branch != null && !project.config.allowsBranch(req.branch)) {
+      return@post call.problem(
+        HttpStatusCode.Forbidden,
+        "sim_branch_forbidden",
+        "branch '${req.branch}' is not one of ${project.project}'s branches " +
+          "${project.config.branches}",
+      )
+    }
     val claims =
       when (
         val result =
-          withContext(Dispatchers.IO) { verifier.verify(bearer, project.config, project.project) }
+          withContext(Dispatchers.IO) {
+            verifier.verify(bearer, project.config, project.project, req.branch)
+          }
       ) {
         is GithubOidcVerifier.Result.Ok -> result.claims
         is GithubOidcVerifier.Result.Rejected ->
@@ -314,18 +360,68 @@ internal fun Route.installSimulatorBuildRoutes(
         "@${claims.actor} does not hold '${project.config.publishers}' permission on ${project.project}",
       )
     }
+    if (req.branch != null) {
+      // A branch build: the branch's head at exchange time must be the commit that was built.
+      when (val head = withContext(Dispatchers.IO) { gh.branch(parts[0], parts[1], req.branch) }) {
+        is BranchLookup.Found ->
+          if (!head.headSha.equals(req.headSha, ignoreCase = true)) {
+            return@post call.problem(
+              HttpStatusCode.Conflict,
+              "sim_branch_head_moved",
+              "${req.branch} moved from ${req.headSha.take(7)} to ${head.headSha.take(7)}; " +
+                "its newer push publishes in its place",
+            )
+          }
+        BranchLookup.Missing ->
+          return@post call.problem(
+            HttpStatusCode.NotFound,
+            "sim_branch_unknown",
+            "branch ${req.branch} was not found in ${project.project}",
+          )
+        BranchLookup.Unknown ->
+          return@post call.problem(
+            HttpStatusCode.ServiceUnavailable,
+            "sim_github_unavailable",
+            "GitHub could not confirm ${req.branch}'s head; try again",
+          )
+      }
+      val issued =
+        builds.issueUploadToken(
+          project = project.project,
+          pr = null,
+          headSha = req.headSha.lowercase(),
+          publisher = claims.actor,
+          runUrl = claims.runUrl,
+          branch = req.branch,
+          variant = req.variant,
+        )
+      return@post call.json(
+        HttpStatusCode.OK,
+        BUILD_JSON.encodeToString(
+          SimTokenResponseV1.serializer(),
+          SimTokenResponseV1(
+            token = issued.token,
+            expiresIn = SimulatorBuildRegistry.UPLOAD_TOKEN_TTL_MILLIS / 1000L,
+            project = project.project,
+            branch = req.branch,
+            variant = req.variant,
+          ),
+        ),
+      )
+    }
+    val prNumber = req.pr!!
     val prInfo =
-      withContext(Dispatchers.IO) { gh.pullRequest(parts[0], parts[1], req.pr) }
+      withContext(Dispatchers.IO) { gh.pullRequest(parts[0], parts[1], prNumber) }
         ?: return@post call.problem(
           HttpStatusCode.NotFound,
           "sim_pr_unknown",
-          "PR #${req.pr} was not found in ${project.project}",
+          "PR #${prNumber} was not found in ${project.project}",
         )
     if (!prInfo.state.equals("open", ignoreCase = true)) {
       return@post call.problem(
         HttpStatusCode.Conflict,
         "sim_pr_closed",
-        "PR #${req.pr} is ${prInfo.state}; only open PRs may be published",
+        "PR #${prNumber} is ${prInfo.state}; only open PRs may be published",
       )
     }
     if (prInfo.isFork && !project.config.allowForks) {
@@ -339,17 +435,18 @@ internal fun Route.installSimulatorBuildRoutes(
       return@post call.problem(
         HttpStatusCode.Conflict,
         "sim_pr_head_moved",
-        "PR #${req.pr} head moved from ${req.headSha.take(7)} to ${prInfo.headSha.take(7)}; ask again",
+        "PR #${prNumber} head moved from ${req.headSha.take(7)} to ${prInfo.headSha.take(7)}; ask again",
       )
     }
 
     val issued =
       builds.issueUploadToken(
         project = project.project,
-        pr = req.pr,
+        pr = prNumber,
         headSha = prInfo.headSha,
         publisher = claims.actor,
         runUrl = claims.runUrl,
+        variant = req.variant,
       )
     call.json(
       HttpStatusCode.OK,
@@ -359,7 +456,8 @@ internal fun Route.installSimulatorBuildRoutes(
           token = issued.token,
           expiresIn = SimulatorBuildRegistry.UPLOAD_TOKEN_TTL_MILLIS / 1000L,
           project = project.project,
-          pr = req.pr,
+          pr = prNumber,
+          variant = req.variant,
         ),
       ),
     )
@@ -380,7 +478,7 @@ internal fun Route.installSimulatorBuildRoutes(
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
 
-    val (project, pr, headSha, publisher, runUrl) =
+    val (project, pr, headSha, publisher, runUrl, branch, variant) =
       if (bearer != null && bearer.startsWith("cpsim_")) {
         val tok =
           builds.consumeUploadToken(bearer)
@@ -396,7 +494,7 @@ internal fun Route.installSimulatorBuildRoutes(
               "sim_project_unknown",
               "project ${tok.project} is no longer registered",
             )
-        UploadAuth(proj, tok.pr, tok.headSha, tok.publisher, tok.runUrl)
+        UploadAuth(proj, tok.pr, tok.headSha, tok.publisher, tok.runUrl, tok.branch, tok.variant)
       } else if (isOperator(call)) {
         val projParam = call.request.queryParameters["project"]?.trim().orEmpty()
         val parts = projParam.split('/', limit = 2)
@@ -416,6 +514,8 @@ internal fun Route.installSimulatorBuildRoutes(
           headSha = call.request.queryParameters["headSha"]?.takeIf { SHA_HEX.matches(it) },
           publisher = "operator",
           runUrl = null,
+          branch = call.request.queryParameters["branch"]?.trim()?.ifEmpty { null },
+          variant = call.request.queryParameters["variant"]?.trim()?.ifEmpty { null },
         )
       } else {
         return@post call.problem(
@@ -447,6 +547,8 @@ internal fun Route.installSimulatorBuildRoutes(
             requestedVisibility = requestedVisibility,
             body = stream,
             startLink = startLink,
+            branch = branch,
+            variant = variant,
           )
         }
       }
@@ -471,6 +573,9 @@ internal fun Route.installSimulatorBuildRoutes(
               expiresAtEpochMillis = b.expiresAtEpochMillis,
               expiresAt = Instant.ofEpochMilli(b.expiresAtEpochMillis).toString(),
               startLink = b.startLink,
+              branch = b.branch,
+              variant = b.variant,
+              stableUrl = b.stablePath()?.let(::absolute),
             ),
           ),
         )
@@ -490,10 +595,19 @@ internal fun Route.installSimulatorBuildRoutes(
         "sign in to list builds",
       )
     }
-    val projectFilter = call.request.queryParameters["project"]?.trim()?.takeIf { it.isNotEmpty() }
+    val query = call.request.queryParameters
+    val projectFilter = query["project"]?.trim()?.takeIf { it.isNotEmpty() }
+    val branchFilter = query["branch"]?.trim()?.takeIf { it.isNotEmpty() }
+    val variantFilter = query["variant"]?.trim()?.takeIf { it.isNotEmpty() }
+    val prFilter = query["pr"]?.trim()?.toIntOrNull()
     val visible =
       withContext(Dispatchers.IO) {
-        builds.listLiveBuilds(projectFilter).filter { builds.canList(it, login, operator) }
+        builds
+          .listLiveBuilds(projectFilter)
+          .filter { branchFilter == null || it.branch == branchFilter }
+          .filter { variantFilter == null || it.variant == variantFilter }
+          .filter { prFilter == null || it.pr == prFilter }
+          .filter { builds.canList(it, login, operator) }
       }
     call.json(
       HttpStatusCode.OK,
@@ -743,7 +857,7 @@ internal fun Route.installSimulatorBuildRoutes(
       call.respondText(
         page(
           "Sign in — ${build.label()}",
-          """<main class="sim page"><header class="bar"><a class="muted" href="/">All apps</a><strong>${build.label()}</strong></header><p class="message">Sign in with GitHub to run this pull request build.</p>$signInLink</main>""",
+          """<main class="sim page"><header class="bar"><a class="muted" href="/">All apps</a><strong>${build.label()}</strong></header><p class="message">Sign in with GitHub to run this build.</p>$signInLink</main>""",
         ),
         ContentType.Text.Html,
         HttpStatusCode.Unauthorized,
@@ -786,7 +900,69 @@ internal fun Route.installSimulatorBuildRoutes(
     )
   }
 
-  // --- GitHub webhook: pull_request.closed ---------------------------------------------------
+  // --- Stable link: /p/{owner}/{repo}/{branch...} ------------------------------------------
+
+  // A branch build's lasting address: it redirects to the newest live build of that branch (and
+  // `?variant=`), so a link in a README or a bookmark follows every push. It answers only those who
+  // may list the build, never a `link` build's secret id to someone without it, and says nothing
+  // else: an unknown project, branch or variant and a forbidden one look the same.
+  get("/p/{owner}/{repo}/{branch...}") {
+    call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+    val owner = call.parameters["owner"].orEmpty()
+    val repo = call.parameters["repo"].orEmpty()
+    val branch = call.parameters.getAll("branch").orEmpty().joinToString("/")
+    val variant = call.request.queryParameters["variant"]?.trim()?.ifEmpty { null }
+    val project = SimulatorBuildRegistry.normalizeProject(owner, repo)
+    val title = "$owner/$repo @$branch" + (variant?.let { " · $it" } ?: "")
+    val operator = isOperator(call)
+    val login = signedInLogin(call)
+    if (!operator && login == null) {
+      val here = call.request.local.uri
+      val returnPath = URLEncoder.encode(here, Charsets.UTF_8)
+      val signInLink =
+        signIn
+          ?.let {
+            """<p><a class="button primary" href="${it.startPath}?return=$returnPath">Sign in with GitHub</a></p>"""
+          }
+          .orEmpty()
+      call.respondText(
+        page(
+          "Sign in — $title",
+          """<main class="sim page"><header class="bar"><a class="muted" href="/">All apps</a><strong>${html(title)}</strong></header><p class="message">Sign in with GitHub to run this branch's newest build.</p>$signInLink</main>""",
+        ),
+        ContentType.Text.Html,
+        HttpStatusCode.Unauthorized,
+      )
+      return@get
+    }
+    val build =
+      if (project == null || !SimulatorProjectConfig.isBranchName(branch)) null
+      else
+        withContext(Dispatchers.IO) {
+          builds.latestBranchBuild(project, branch, variant)?.takeIf {
+            builds.canList(it, login, operator)
+          }
+        }
+    if (build == null) {
+      call.respondText(
+        page(
+          "No build — $title",
+          """<main class="sim page"><header class="bar"><a class="muted" href="/">All apps</a><strong>${html(title)}</strong></header><p class="message">There is no build of this branch you can run. A push to it publishes one, if the project publishes this branch.</p></main>""",
+        ),
+        ContentType.Text.Html,
+        HttpStatusCode.NotFound,
+      )
+      return@get
+    }
+    // `?start=` passes through, as on the build's own link.
+    val start =
+      call.request.queryParameters["start"]?.let {
+        "?start=" + URLEncoder.encode(it, Charsets.UTF_8)
+      }
+    call.respondRedirect("/b/${build.buildId}" + start.orEmpty(), permanent = false)
+  }
+
+  // --- GitHub webhook: pull_request.closed, delete -------------------------------------------
 
   post("/github/webhook") {
     val secret =
@@ -812,6 +988,26 @@ internal fun Route.installSimulatorBuildRoutes(
       )
     }
     val event = call.request.headers["X-GitHub-Event"].orEmpty()
+    if (event == "delete") {
+      // A branch deleted: its branch builds end an hour later, as a closed PR's do.
+      val payload =
+        runCatching { Json.parseToJsonElement(raw.decodeToString()).jsonObject }.getOrNull()
+          ?: return@post call.problem(
+            HttpStatusCode.BadRequest,
+            "sim_webhook_invalid",
+            "invalid json",
+          )
+      val refType = (payload["ref_type"] as? JsonPrimitive)?.contentOrNull
+      val ref = (payload["ref"] as? JsonPrimitive)?.contentOrNull
+      val repoFullName =
+        ((payload["repository"] as? JsonObject)?.get("full_name") as? JsonPrimitive)?.contentOrNull
+      val updated =
+        if (refType == "branch" && ref != null && repoFullName != null) {
+          withContext(Dispatchers.IO) { builds.markBranchDeleted(repoFullName.lowercase(), ref) }
+        } else 0
+      call.json(HttpStatusCode.OK, buildJsonObject { put("updated", updated) }.toString())
+      return@post
+    }
     if (event != "pull_request") {
       call.json(HttpStatusCode.OK, """{"ignored":true}""")
       return@post
@@ -850,6 +1046,8 @@ private data class UploadAuth(
   val headSha: String?,
   val publisher: String,
   val runUrl: String?,
+  val branch: String? = null,
+  val variant: String? = null,
 )
 
 private val SHA_HEX = Regex("[0-9a-fA-F]{40}")

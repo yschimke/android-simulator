@@ -276,7 +276,8 @@ An app's config may name where its APKs come from, instead of an upload:
 In place of `mode`, a start may name each device with its display and API level, and whether it
 starts now:
 `{"devices":[{"device":"phone","profile":"foldable"},{"device":"watch","profile":"watch-small","sdk":35,"start":false}]}`.
-The devices named make the mode. Profiles: `phone` (the default, 360×640 dp), `phone-large`,
+The devices named make the mode. Profiles: `phone-large` (the default, 411×891 dp), `phone-small` (360×640 dp; `phone` is its
+former name),
 `foldable`, `foldable-folded` and `tablet`; `watch-large` (the default, 227 dp round),
 `watch-small` (192 dp round) and `watch-square`; `tv` (960×540 dp), `glimmer` (450×394 dp),
 `xr` (1024×640 dp), `quest` (1024×640 dp) and `car` (1024×768 dp). A phone may also take `fit-WxH-DPI`, a display

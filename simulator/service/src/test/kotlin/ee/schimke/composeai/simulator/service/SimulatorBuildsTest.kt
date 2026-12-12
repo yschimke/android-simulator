@@ -696,6 +696,292 @@ class SimulatorBuildsTest {
     simulator.close()
   }
 
+  @Test
+  fun `oidc verifier takes a push to a listed branch only for that branch's build`() {
+    val now = 1_700_000_000_000L
+    val verifier =
+      GithubOidcVerifier(
+        expectedAudience = "https://sim.coo.ee",
+        jwksFetcher = { jwksJson("kid-1", keyPair.public as RSAPublicKey) },
+        clock = { now },
+      )
+    val config =
+      projectConfig.copy(
+        branches = listOf("main", "livery/*"),
+        branchPublishEnvironment = "sim-branch",
+      )
+    var n = 0
+
+    fun jwt(ref: String, event: String = "push", env: String = "sim-branch") =
+      signJwt("kid-1", now / 1000L) {
+        put("jti", "branch-jti-${n++}")
+        put("repository", "yschimke/confetti")
+        put("repository_id", "1216284989")
+        put("repository_owner_id", "231923")
+        put("actor", "yschimke")
+        put("event_name", event)
+        put("ref", ref)
+        put("workflow_ref", "yschimke/confetti/.github/workflows/sim-publish.yml@$ref")
+        put("environment", env)
+        put("runner_environment", "github-hosted")
+        put("run_attempt", "1")
+      }
+
+    fun verify(token: String, branch: String?) =
+      verifier.verify(token, config, "yschimke/confetti", branch)
+
+    assertIs<GithubOidcVerifier.Result.Ok>(verify(jwt("refs/heads/livery/wear"), "livery/wear"))
+    assertIs<GithubOidcVerifier.Result.Ok>(verify(jwt("refs/heads/main"), "main"))
+    // The push must be of the branch the build names.
+    val other = verify(jwt("refs/heads/livery/wear"), "main")
+    assertIs<GithubOidcVerifier.Result.Rejected>(other)
+    assertTrue(other.reason.contains("refs/heads/main"), other.reason)
+    // A push never makes a PR build, and a branch build needs the branch environment.
+    assertIs<GithubOidcVerifier.Result.Rejected>(verify(jwt("refs/heads/main"), null))
+    assertIs<GithubOidcVerifier.Result.Rejected>(
+      verify(jwt("refs/heads/main", env = "sim-publish"), "main"),
+    )
+    // Dispatched from the default branch for another branch: the default branch's workflow.
+    assertIs<GithubOidcVerifier.Result.Ok>(
+      verify(jwt("refs/heads/main", event = "workflow_dispatch"), "livery/wear"),
+    )
+    assertIs<GithubOidcVerifier.Result.Rejected>(
+      verify(jwt("refs/heads/livery/wear", event = "workflow_dispatch"), "livery/wear"),
+    )
+  }
+
+  @Test
+  fun `project branches accept exact names and star prefixes only`() {
+    val config = projectConfig.copy(branches = listOf("main", "release/*"))
+    assertEquals(null, config.problem())
+    assertTrue(config.allowsBranch("main"))
+    assertTrue(config.allowsBranch("release/1.2"))
+    assertTrue(!config.allowsBranch("mainline"))
+    assertTrue(!config.allowsBranch("release/../main"))
+    assertTrue(projectConfig.copy(branches = listOf("ma*in")).problem() != null)
+    assertTrue(projectConfig.copy(branches = listOf("../x")).problem() != null)
+    assertTrue(projectConfig.copy(branchTtlDays = 91).problem() != null)
+    assertTrue(SimulatorProjectConfig.isVariantName("sduiDebug"))
+    assertTrue(!SimulatorProjectConfig.isVariantName("sdui Debug"))
+  }
+
+  @Test
+  fun `branch builds keep a stable link, replace each other per variant, and end on delete`(
+    @TempDir dir: File,
+  ) = testApplication {
+    var now = 1_700_000_000_000L
+    val adminToken = "a".repeat(40)
+    val webhookSecret = "webhook-secret-value"
+    var mainHead = headSha
+    val fakeGithub =
+      object : SimulatorGithubClient {
+        var branchGone = false
+
+        override fun repositoryPermission(
+          owner: String,
+          repo: String,
+          login: String,
+        ): RepoPermission? =
+          mapOf("yschimke" to RepoPermission.ADMIN, "reviewer" to RepoPermission.WRITE)[login]
+            ?: RepoPermission.NONE
+
+        override fun pullRequest(owner: String, repo: String, number: Int): PullRequestInfo? = null
+
+        override fun branch(owner: String, repo: String, branch: String): BranchLookup =
+          if (branchGone) BranchLookup.Missing else BranchLookup.Found(mainHead)
+      }
+    val registry = SimulatorAppRegistry(File(dir, "apps"))
+    val sessions = SimulatorSessions(registry, FakeSimulatorRuntime(), clock = { now })
+    val builds =
+      SimulatorBuildRegistry(File(dir, "sim-builds"), github = fakeGithub, clock = { now })
+    val verifier =
+      GithubOidcVerifier(
+        expectedAudience = "https://sim.coo.ee",
+        jwksFetcher = { jwksJson("kid-1", keyPair.public as RSAPublicKey) },
+        clock = { now },
+      )
+    val simulator =
+      ServeSimulator(
+        registry = registry,
+        sessions = sessions,
+        embedTokens = SimulatorEmbedTokens.fromFile(File(dir, "embed-key")),
+        builds = builds,
+      )
+    application {
+      install(WebSockets)
+      routing {
+        val operator: (io.ktor.server.application.ApplicationCall) -> Boolean = { call ->
+          call.request.headers[SIMULATOR_ADMIN_HEADER] == adminToken
+        }
+        installSimulatorBuildRoutes(
+          simulator = simulator,
+          builds = builds,
+          oidcVerifier = verifier,
+          github = fakeGithub,
+          publicUrl = "https://sim.coo.ee",
+          webhookSecret = webhookSecret,
+          isOperator = operator,
+          signedInLogin = { call -> call.request.headers["X-Test-User"] },
+          signIn = SimulatorSignIn("/auth/github/start", "/auth/logout"),
+        )
+      }
+    }
+    val noRedirects = createClient { followRedirects = false }
+
+    val reg =
+      client.put("/admin/sim/projects/yschimke/confetti") {
+        header(SIMULATOR_ADMIN_HEADER, adminToken)
+        contentType(ContentType.Application.Json)
+        setBody(
+          """{"repositoryId":1216284989,"ownerId":231923,"branches":["main"],""" +
+            """"branchPublishEnvironment":"sim-branch","maxLiveBuilds":2}""",
+        )
+      }
+    assertEquals(HttpStatusCode.OK, reg.status, reg.bodyAsText())
+
+    var n = 0
+
+    suspend fun publish(
+      variant: String?,
+      sha: String = mainHead,
+    ): io.ktor.client.statement.HttpResponse {
+      val jwt =
+        signJwt("kid-1", now / 1000L) {
+          put("jti", "push-${n++}")
+          put("repository", "yschimke/confetti")
+          put("repository_id", "1216284989")
+          put("repository_owner_id", "231923")
+          put("actor", "yschimke")
+          put("event_name", "push")
+          put("ref", "refs/heads/main")
+          put("workflow_ref", "yschimke/confetti/.github/workflows/sim-publish.yml@refs/heads/main")
+          put("environment", "sim-branch")
+          put("runner_environment", "github-hosted")
+          put("run_attempt", "1")
+        }
+      val variantJson = variant?.let { ""","variant":"$it"""" } ?: ""
+      val tok =
+        client.post("/api/sim/v1/token") {
+          header(HttpHeaders.Authorization, "Bearer $jwt")
+          contentType(ContentType.Application.Json)
+          setBody(
+            """{"project":"yschimke/confetti","branch":"main","headSha":"$sha"$variantJson}""",
+          )
+        }
+      if (tok.status != HttpStatusCode.OK) return tok
+      val token =
+        Json.parseToJsonElement(tok.bodyAsText()).jsonObject["token"]!!.jsonPrimitive.content
+      return client.post("/api/sim/v1/builds") {
+        header(HttpHeaders.Authorization, "Bearer $token")
+        setBody(SimulatorFixtures.phoneApk("dev.johnoreilly.confetti"))
+      }
+    }
+
+    fun id(resp: String) =
+      Json.parseToJsonElement(resp).jsonObject["buildId"]!!.jsonPrimitive.content
+
+    val debug = publish(null)
+    assertEquals(HttpStatusCode.Created, debug.status, debug.bodyAsText())
+    val debugBody = Json.parseToJsonElement(debug.bodyAsText()).jsonObject
+    assertEquals(
+      "https://sim.coo.ee/p/yschimke/confetti/main",
+      debugBody["stableUrl"]!!.jsonPrimitive.content,
+    )
+    val sdui = publish("sduiDebug")
+    assertEquals(HttpStatusCode.Created, sdui.status, sdui.bodyAsText())
+    assertEquals(
+      "https://sim.coo.ee/p/yschimke/confetti/main?variant=sduiDebug",
+      Json.parseToJsonElement(sdui.bodyAsText()).jsonObject["stableUrl"]!!.jsonPrimitive.content,
+    )
+    val branchBuild = builds.getBuild(id(sdui.bodyAsText()))!!
+    assertEquals("yschimke/confetti @main · sduiDebug (a1b2c3d)", branchBuild.label())
+    // Branch builds live for branchTtlDays (30 by default), not a PR's hard ceiling.
+    assertEquals(now + 30L * 24 * 60 * 60_000L, branchBuild.expiresAtEpochMillis)
+
+    // A stale SHA is refused: the newer push publishes instead.
+    val stale = publish("sduiDebug", sha = "f".repeat(40))
+    assertEquals(HttpStatusCode.Conflict, stale.status)
+    assertTrue(stale.bodyAsText().contains("sim_branch_head_moved"))
+
+    // A branch outside the project's list is refused before the OIDC token is spent.
+    val notListed =
+      client.post("/api/sim/v1/token") {
+        header(HttpHeaders.Authorization, "Bearer x.y.z")
+        contentType(ContentType.Application.Json)
+        setBody("""{"project":"yschimke/confetti","branch":"feature","headSha":"$headSha"}""")
+      }
+    assertEquals(HttpStatusCode.Forbidden, notListed.status)
+
+    // The stable link: sign-in first, then the newest build of that variant, ?start= kept.
+    assertEquals(HttpStatusCode.Unauthorized, noRedirects.get("/p/yschimke/confetti/main").status)
+    val toDebug = noRedirects.get("/p/yschimke/confetti/main") { header("X-Test-User", "reviewer") }
+    assertEquals(HttpStatusCode.Found, toDebug.status)
+    assertEquals("/b/${id(debug.bodyAsText())}", toDebug.headers[HttpHeaders.Location])
+    assertEquals(
+      HttpStatusCode.NotFound,
+      noRedirects.get("/p/yschimke/confetti/main") { header("X-Test-User", "outsider") }.status,
+    )
+    assertEquals(
+      HttpStatusCode.NotFound,
+      noRedirects
+        .get("/p/yschimke/confetti/main?variant=release") { header("X-Test-User", "reviewer") }
+        .status,
+    )
+
+    // A new push replaces the variant's build, even at maxLiveBuilds; the old one has an hour left.
+    now += 60_000L
+    mainHead = "b".repeat(40)
+    val sdui2 = publish("sduiDebug")
+    assertEquals(HttpStatusCode.Created, sdui2.status, sdui2.bodyAsText())
+    assertEquals(now + 60 * 60_000L, builds.getBuild(id(sdui.bodyAsText()))!!.expiresAtEpochMillis)
+    val toSdui =
+      noRedirects.get("/p/yschimke/confetti/main?variant=sduiDebug&start=confetti%3A%2F%2Fs") {
+        header("X-Test-User", "reviewer")
+      }
+    assertEquals(
+      "/b/${id(sdui2.bodyAsText())}?start=confetti%3A%2F%2Fs",
+      toSdui.headers[HttpHeaders.Location],
+    )
+    // The debug build was not touched by the variant's push.
+    assertEquals(
+      now - 60_000L + 30L * 24 * 60 * 60_000L,
+      builds.getBuild(id(debug.bodyAsText()))!!.expiresAtEpochMillis,
+    )
+
+    // Listing filters by branch and variant.
+    val listed =
+      client.get("/api/sim/v1/builds?branch=main&variant=sduiDebug") {
+        header(SIMULATOR_ADMIN_HEADER, adminToken)
+      }
+    assertEquals(2, Json.parseToJsonElement(listed.bodyAsText()).jsonArray.size)
+
+    // Deleting the branch ends its builds an hour later.
+    val payload =
+      """{"ref":"main","ref_type":"branch","repository":{"full_name":"yschimke/confetti"}}"""
+        .toByteArray()
+    val hook =
+      client.post("/github/webhook") {
+        header("X-GitHub-Event", "delete")
+        header("X-Hub-Signature-256", hmacSha256(webhookSecret, payload))
+        setBody(payload)
+      }
+    assertEquals(HttpStatusCode.OK, hook.status)
+    assertEquals("""{"updated":2}""", hook.bodyAsText(), "the replaced build already ends sooner")
+    now += 61 * 60_000L
+    assertEquals(emptyList(), builds.listLiveBuilds("yschimke/confetti"))
+
+    // The hourly sweep does the same when the webhook was missed.
+    mainHead = "c".repeat(40)
+    now += 1_000L
+    assertEquals(HttpStatusCode.Created, publish(null).status)
+    fakeGithub.branchGone = true
+    builds.sweepDeletedBranches()
+    now += 61 * 60_000L
+    assertEquals(emptyList(), builds.listLiveBuilds("yschimke/confetti"))
+
+    simulator.close()
+  }
+
   private fun simbuildZip(vararg entries: Pair<String, ByteArray>): ByteArray {
     val out = ByteArrayOutputStream()
     ZipOutputStream(out).use { zip ->

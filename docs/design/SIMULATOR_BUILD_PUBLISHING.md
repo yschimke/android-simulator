@@ -137,7 +137,10 @@ PUT /admin/sim/projects/{owner}/{repo}
   "maxBuildBytes": 536870912,
   "localBuildTtlHours": 24,         // default; at most 168
   "hardTtlDays": 14,
-  "network": {"mode": "offline"}    // or {"mode":"proxy","allowHosts":["api.example.com"]}
+  "network": {"mode": "offline"},   // or {"mode":"proxy","allowHosts":["api.example.com"]}
+  "branches": ["main"],             // branch builds: exact names, or a prefix ending in *
+  "branchTtlDays": 30,              // a branch build's life without a newer push; at most 90
+  "branchPublishEnvironment": "sim-branch"  // default: publishEnvironment
 }
 ```
 
@@ -220,6 +223,45 @@ replays at most once. The bearer that comes back is good for one upload, for tha
 maintainer, still through the two-job split. It is off by default and not recommended for public
 repositories. Renovate PRs (author `renovate[bot]`) are never auto-published. Supply-chain updates
 are exactly what a maintainer should look at before running.
+
+### Branch builds: long-lived, one link per branch
+
+A project may also publish **branches** it lists in `branches` (`main`, or `release/` followed by
+`*`). A branch build is the same `.simbuild` with no PR: it is published on every push to the branch
+(or by `workflow_dispatch` with a `branch` input), lives `branchTtlDays` rather than until a PR
+closes, and has a **stable link**:
+
+```
+https://sim.coo.ee/p/{owner}/{repo}/{branch}[?variant=sduiDebug]
+```
+
+which redirects to the branch's newest live build, for anyone who may list it (and to sign-in
+first). A README, a bookmark or a design review can keep that link across every push.
+
+- **The token request names `branch` instead of `pr`:** `{"project","branch","headSha"}`. The
+  server checks the branch is listed, and with the App that the branch's head **at exchange time** is
+  `headSha` (`sim_branch_head_moved` otherwise: the newer push publishes in its place).
+- **OIDC:** besides `workflow_dispatch` from the default branch's workflow, a branch build accepts
+  `event_name: push` whose `ref` is `refs/heads/{branch}` and whose `workflow_ref` is the project's
+  workflow **at that branch**. That runs the branch's copy of the workflow, so list only branches
+  that branch protection guards as it guards the default branch. A push never mints a PR build.
+- **Environment:** `branchPublishEnvironment` (default `publishEnvironment`). A separate environment
+  whose deployment branch rule names the listed branches, without required reviewers, lets each
+  push publish without a click; the actor (the pusher) must still hold `publishers`, read live.
+- **Replacement:** a new build of a branch and variant replaces the previous one, which ends an
+  hour later so open sessions can finish. A replacing build is never refused by `maxLiveBuilds`.
+- **End:** `branchTtlDays` after its push, or an hour after the branch is deleted: the App's
+  `delete` webhook (subscribe the App to **Delete** events), with an hourly sweep for a missed one.
+
+### Variants
+
+A project that publishes more than one build variant (Confetti's `debug` and `sduiDebug`) names
+each with `variant` in the token request: a Gradle-style name, a letter then up to 39 letters,
+digits, `_` or `-`. Builds of different variants of one PR or branch live side by side: each
+variant keeps its own newest builds (two for a PR, one for a branch), its own stable link
+(`?variant=`), and its own label (`owner/repo @main · sduiDebug (abc1234)`). A build with no variant
+is the project's default variant. The reusable workflow takes `variant` as an input, so a caller
+publishes several with a matrix.
 
 ### Lane 2: a person's local build
 
@@ -390,6 +432,7 @@ taking, and that the operator can see in the build record who asked for the code
 | Build | Ends |
 | --- | --- |
 | PR build | **1 h after the PR merges or closes**; 1 h after a newer build of the same PR replaces it (the newest two are kept); or at `hardTtlDays` (default 14), whichever comes first |
+| Branch build | `branchTtlDays` after its push (default 30, at most 90); 1 h after a newer build of the same branch and variant replaces it; or 1 h after the branch is deleted |
 | Local or agent build | `localBuildTtlHours` after publishing (default 24, at most 168); the publisher may end it sooner |
 | Any build | when the project is deleted, or when the operator or a publisher deletes it |
 
@@ -444,15 +487,16 @@ goes live at the launcher.
 | Route | Credential | Does |
 | --- | --- | --- |
 | `GET /api/sim/v1/info` | none | simulator version, stamps, caps, OIDC audience |
-| `POST /api/sim/v1/token` | GitHub OIDC JWT | exchanges it for a one-upload `cpsim_` bearer |
+| `POST /api/sim/v1/token` | GitHub OIDC JWT | exchanges it for a one-upload `cpsim_` bearer, for a `pr` or a `branch`, and a `variant` |
 | `POST /api/sim/v1/builds?visibility=&start=` | `cpsim_` bearer, or a grant with `sim-publish` | uploads a `.simbuild` → `{buildId, url, expiresAt, visibility, sha256, startLink}` |
-| `GET /api/sim/v1/builds?project=` | signed in | the builds this account may see |
+| `GET /api/sim/v1/builds?project=&branch=&variant=&pr=` | signed in | the builds this account may see |
 | `GET /api/sim/v1/builds/{id}/ready` | anyone | `{ready}`: its APKs are converted, so a session boots at once. The publish workflow waits for it (`ready-timeout-minutes`, default 10) before posting the link |
 | `DELETE /api/sim/v1/builds/{id}` | the publisher, a project publisher, or the operator | ends it now |
 | `POST /api/sim/v1/builds/{id}/sessions` | may-see, plus `sim-run` for a grant | the existing session protocol; `start` overrides the build's start link |
 | `GET /b/{id}` | may-see | the viewer page, with **Run** |
+| `GET /p/{owner}/{repo}/{branch}?variant=` | may-list | redirects to the branch's newest live build (`?start=` kept) |
 | `PUT /admin/sim/projects/{owner}/{repo}` | admin token | registers a project and its policy |
-| `POST /github/webhook` | App webhook secret (HMAC) | `pull_request.closed`, App uninstalls |
+| `POST /github/webhook` | App webhook secret (HMAC) | `pull_request.closed`, branch `delete`, App uninstalls |
 
 Uploads are refused, without reading the body, when the project is at `maxLiveBuilds`, when the
 declared length is over `maxBuildBytes`, or when the host's free disk is under a floor.
