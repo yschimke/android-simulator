@@ -29,11 +29,6 @@ final class ParcelItems {
 
   private ParcelItems() {}
 
-  /** Whether [owner], a node on the device bus, speaks typed items rather than marshalled bytes. */
-  static boolean speaks(String owner) {
-    return WorldServices.SYSTEM.equals(owner);
-  }
-
   /** [parcel]'s items, from its start to its size; the parcel's position is left as it was. */
   static JSONArray encode(Parcel parcel) {
     Object[] items = BinderParcels.items(parcel);

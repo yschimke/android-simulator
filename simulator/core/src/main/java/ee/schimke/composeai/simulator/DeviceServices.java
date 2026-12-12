@@ -11,7 +11,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
 import android.os.RemoteException;
-import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -359,18 +358,10 @@ public final class DeviceServices {
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
         throws RemoteException {
       if (dead) throw new DeadObjectException(owner + " died");
+      Protocol.Json call = new Protocol.Json().put("id", id).put("code", code).put("flags", flags);
+      BinderParcels.put(call, data, owner);
       java.util.concurrent.CompletableFuture<JSONObject> answer =
-          DeviceBus.request(
-              owner,
-              TRANSACT,
-              new Protocol.Json()
-                  .put("id", id)
-                  .put("code", code)
-                  .put("flags", flags)
-                  .put(
-                      "data",
-                      Base64.getEncoder().encodeToString(BinderParcels.marshall(data)))
-                  .object());
+          DeviceBus.request(owner, TRANSACT, call.object());
       // A oneway call does not wait for the service, as on a device.
       if ((flags & IBinder.FLAG_ONEWAY) != 0) return true;
       return BinderParcels.answered(owner, answer, reply);

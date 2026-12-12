@@ -104,8 +104,8 @@ Built-in op: `ping` (answered as soon as a node serves; used to wait for on-dema
 
 | Area | Requests (`op`) | Broadcasts (`event`) | Body encoding |
 |---|---|---|---|
-| Binder | `binderTransact` (binder thread; oneway calls serialized per binder) | — | `data`/`reply`: base64 **jser** parcel, *or* `items`: `binder-wire/1` (to and from `android`) |
-| Services | `serviceStart`, `serviceStop`, `serviceBind`, `serviceUnbind`, `serviceTransact` | — | `intent`: base64 **jser** `Intent`; bind answers a binder token |
+| Binder | `binderTransact` (binder thread; oneway calls serialized per binder) | — | `items`: `binder-wire/1`, between every pair of nodes; `jser` only for an item with no binder-wire form, to a node that speaks `parcel-jser` |
+| Services | `serviceStart`, `serviceStop`, `serviceBind`, `serviceUnbind`, `serviceTransact` | — | `intent`: base64 **jser** `Intent`; bind answers a binder token; transact parcels as `binderTransact`'s |
 | Broadcasts | `orderedTargets`, `orderedDeliver`, `grantClaim` | `intent` | `intent`, `extras`: **jser** |
 | Providers | `provider` (query/insert/update/delete/getType/call/openFile) | `notifyChange` | `values`/`extras`: **jser**; cursor: typed rows `["i"|"f"|"s"|"b"|"n", v]` (portable) |
 | PendingIntents | `pendingSend`, `pendingCancel` (binder thread) | — | `fillIn`: **jser**; token `{id, life}` |
@@ -160,11 +160,12 @@ Ordered by how much they block another implementation.
 
 1. **`Parcel.marshall()` on the device bus.** `Parcels.encode` and `BinderParcels.marshall` send
    base64 of Robolectric's `marshall()`, which is `ObjectOutputStream` over `ShadowParcel`'s
-   item objects. Every `Intent`, `Bundle`, `ContentValues` and every app-to-app `binderTransact`
-   crosses this way. Nothing but a Robolectric JVM with compatible shadow classes can read it — not
-   a real device, not the world, not a different Robolectric version. `binder-wire/1` already
-   solves this and is chosen per *destination* (`ParcelItems.speaks(owner)` is
-   `owner == "android"`), not negotiated.
+   item objects. Every `Intent`, `Bundle` and `ContentValues` crosses this way. Nothing but a
+   Robolectric JVM with compatible shadow classes can read it — not a real device, not the world,
+   not a different Robolectric version. **Parcels are done**: every `binderTransact` and
+   `serviceTransact` parcel crosses as `binder-wire/1` items between every pair of nodes; one with
+   an item that has no binder-wire form crosses as `jser` only to a node whose `hello` speaks
+   `parcel-jser`, and fails with `IllegalArgumentException` to any other.
 2. **Two binder-reference forms.** Inside jser parcels a binder is the string
    `"\u0001composeai-binder\u0001<owner>\u0001<life>\u0001<id>"`; in `binder-wire/1` it is
    `{"owner","life","id"}`. The string form is an in-band sentinel that a real `String` extra could
@@ -172,9 +173,11 @@ Ordered by how much they block another implementation.
 3. **Intents over the Data Layer are lossy.** `Intents.toJson` writes extras as
    `String.valueOf(value)`, so a remote activity's `int`/`boolean`/`Bundle` extras arrive as strings,
    and `fromJson` cannot restore them. On a device `RemoteActivityHelper` keeps them typed.
-4. **No version or capability negotiation.** Neither `hello` says which protocol revision or payload
-   encodings it speaks, so adding `binder-wire/1` for app-to-app calls, or changing a frame, is a
-   flag day.
+4. **No version or capability negotiation.** Neither `hello` said which payload encodings it
+   speaks, so changing one was a flag day. **Done for the device bus**: its `hello` carries
+   `speaks` (`binder-wire/1` always, `parcel-jser` from a Robolectric JVM), and every running node
+   answers a newcomer's first `hello` with its own, `to` it, so the newcomer learns what the nodes
+   that joined before it speak. The Data Layer's `hello` has no `speaks` yet.
 5. **The two `hello`s disagree with each other.** `from` is an app address on one bus and a node id
    on the other. (The device bus said `pkg` where the Data Layer and hub say `package`, so the hub's
    `bye` on the device bus never named the app; both now say `package`.) Ids are a
@@ -222,7 +225,10 @@ Concretely:
 2. **One `hello`.** Both buses send
    `{"type":"hello","proto":"sim-device-bus/1"|"wear-datalayer/1","from","package","process"?,"pid"?,"speaks":["binder-wire/1","android-values/1","parcel-jser/robolectric-4.x"]}`.
    (`package` is done; there is no `pkg` to keep reading.) A sender picks the best encoding both sides list; the jser form
-   becomes a named, optional, deprecated encoding instead of the default.
+   becomes a named, optional, deprecated encoding instead of the default. **Done on the device
+   bus** for parcels: `speaks` is `["binder-wire/1", "parcel-jser"]` from an app and
+   `["binder-wire/1"]` from the world; `android-values/1` joins it as it replaces the other jser
+   bodies.
 3. **`android-values/1`.** A typed JSON value per Android type, reusing what exists. Intents and
    bundles are published ([`android-values.schema.json`](../schema/android-values.schema.json),
    `AndroidValues` in `:simulator-core`), first for the world's `PendingIntent` records; a value
@@ -319,7 +325,7 @@ simulator. The contracts let their *callers* be anything; they do not make the p
 | Step | Size |
 |---|---|
 | Transport doc + schema for both envelopes and all `wear-datalayer` frames; validating debug mode. `sim-transport/1`, `wear-datalayer/1` and `sim-device-bus/1` **done**; the debug mode is left | 1–2 days |
-| `hello.speaks` negotiation; app-to-app `binderTransact` over `binder-wire/1` when both speak it (World path generalised); jser kept as fallback | 2–3 days |
+| `hello.speaks` negotiation; app-to-app `binderTransact` over `binder-wire/1` when both speak it (World path generalised); jser kept as fallback. **Done**: binder-wire/1 is every node's default, jser a negotiated fallback for items with no binder-wire form | 2–3 days |
 | `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras). Intents and bundles **done**, for `PendingIntent` records (`SIMULATOR_SYSUI_WORLD.md`) | 3–4 days |
 | Unified error envelope; hub routes by `to`. Both **done** (`sim-transport/1`, above) | 1 day |
 | Per-op body schemas with semantic annotations. **Done** for `sim-device-bus/1` and `sim-sysui/1` (`x-thread`, `x-order`, `x-timeout-ms`, `x-errors`) | 2–3 days |
