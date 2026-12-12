@@ -267,7 +267,12 @@ Concretely:
    - the World already is one for `binderTransact` with items;
    - a small Python peer in `clients/python` that joins a device bus, exposes a bound service
      answering one AIDL method over `binder-wire/1`, and a Data Layer node that echoes messages —
-     run against a sample app in `robolectricTest`.
+     run against a sample app in `robolectricTest`. **Done for the device bus**:
+     `android_simulator.devicebus.DeviceBusNode`, plain Python, joins a real hub with the real
+     world in `DeviceBusConformanceTest` (`:simulator-cli`): it calls ThermalService, exports a
+     listener the world calls back (oneway), hears UNKNOWN_TRANSACTION for an op the world does not
+     handle, and checks every frame it sent and read with `scripts/wire_check.py`. The Data Layer
+     echo node is left.
    A schema-validating debug mode in `DeviceBus`/`DataLayer` (as `SIMULATOR_PROTOCOL.md` plans for
    `Session`) catches drift in every existing test. **Done, at the hub**: with `SIM_WIRE_LOG` set to
    a directory, each `DataLayerHub` records every frame it routes, its own `bye`s included, and
@@ -339,7 +344,7 @@ simulator. The contracts let their *callers* be anything; they do not make the p
 | `android-values/1` for `Intent`/`Bundle`/`ContentValues`; switch `Parcels` and the Data Layer's `activity` frame to it (fixes typed remote extras). **Done**: every device-bus body and the `activity` frame; no jser left but the negotiated parcel fallback and `parcel` values | 3–4 days |
 | Unified error envelope; hub routes by `to`. Both **done** (`sim-transport/1`, above) | 1 day |
 | Per-op body schemas with semantic annotations. **Done** for `sim-device-bus/1` and `sim-sysui/1` (`x-thread`, `x-order`, `x-timeout-ms`, `x-errors`) | 2–3 days |
-| Python conformance peer + recorded fixtures in CI | 2–3 days |
+| Python conformance peer + recorded fixtures in CI. **Done** for the device bus (`DeviceBusNode`, `DeviceBusConformanceTest`; recorded fixtures under `fixtures/wire/`, live recordings checked by `wire_check.py`) | 2–3 days |
 | Launch manifest; stream fallback for file descriptors | 2–4 days |
 
 The first win, publishing `wear-datalayer/1`, is done: the Data Layer was already portable apart

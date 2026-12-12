@@ -23,4 +23,10 @@ with JUnit XML. `android_simulator/report.py` turns the JUnit XML and the eviden
 summary. The reusable workflow `yschimke/android-simulator/.github/workflows/simulator-tests.yml`
 (from the release after 0.6.0) runs it all in CI.
 
+`DeviceBusNode` is a node on a device's bus in plain Python, no Android and no JVM: it joins a
+hub as an app process would (`sim-device-bus/1`), asks other nodes for ops, calls their binders and
+exports binders they call back, with parcels as `binder-wire/1` items (`Parcel`). It is the bus's
+conformance peer: `simulator/cli`'s `DeviceBusConformanceTest` runs it against a real hub and the
+real world (`tests/conformance_peer.py`).
+
 See [docs/TESTING.md](../../docs/TESTING.md). Tests: `python3 -m unittest discover -s tests`.
