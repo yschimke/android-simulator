@@ -125,6 +125,40 @@ final class WearCompanion {
     }
   }
 
+  /** {@code BridgingConfig}'s bundle keys. */
+  private static final String EXTRA_BRIDGING_ENABLED =
+      "android.support.wearable.notifications.extra.bridgingEnabled";
+
+  private static final String EXTRA_EXCLUDED_TAGS =
+      "android.support.wearable.notifications.extra.excludedTags";
+
+  /** The world's op for a watch app's bridging config ({@code NotificationBridge.CONFIG}). */
+  static final String BRIDGING_CONFIG = "bridgingConfig";
+
+  /**
+   * Tells the watch's world what [config] asks of the phone's notifications of this app's package:
+   * none at all, or none of the excluded bridge tags. Without a world, only reported.
+   */
+  static void bridgingConfig(Bundle config) {
+    if (config == null || !WorldServices.enabled()) return;
+    org.json.JSONArray tags = new org.json.JSONArray();
+    java.util.List<String> excluded = config.getStringArrayList(EXTRA_EXCLUDED_TAGS);
+    if (excluded != null) for (String tag : excluded) tags.put(tag);
+    org.json.JSONObject body =
+        new Protocol.Json()
+            .put("package", org.robolectric.RuntimeEnvironment.getApplication().getPackageName())
+            .put("enabled", config.getBoolean(EXTRA_BRIDGING_ENABLED, true))
+            .put("excludedTags", tags)
+            .object();
+    DeviceBus.request(WorldServices.SYSTEM, BRIDGING_CONFIG, body)
+        .whenComplete(
+            (answer, failure) -> {
+              String error =
+                  failure != null ? failure.toString() : Protocol.string(answer, "busError");
+              if (error != null) System.err.println("bridging: not configured: " + error);
+            });
+  }
+
   private static final class Bridging extends IBridgingManagerService.Stub {
     private final DataLayer node;
 
@@ -134,6 +168,7 @@ final class WearCompanion {
 
     @Override
     public void setBridgingConfig(Bundle config) {
+      WearCompanion.bridgingConfig(config);
       if (node == null) {
         System.err.println("bridging: " + config);
         return;

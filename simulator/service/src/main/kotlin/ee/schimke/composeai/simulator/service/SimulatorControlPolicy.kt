@@ -378,6 +378,9 @@ object SimulatorControlPolicy {
    */
   private val COMPONENT = Regex("[A-Za-z0-9_.$]+(/[A-Za-z0-9_.$]+)?")
 
+  /** A host name, or an IPv6 address in brackets or not: `hosts` checks it fully. */
+  private val HOST_NAME = Regex("\\[?[A-Za-z0-9.:-]+]?")
+
   /** A control panel's id and a control's key, as `ControlPanel` and `ControlSpec` define them. */
   private val CONTROL_PANEL = Arg.Matching(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}"), 40)
   private val CONTROL_KEY_PATTERN = Regex("[A-Za-z][A-Za-z0-9_]{0,39}")
@@ -686,6 +689,15 @@ object SimulatorControlPolicy {
             "text" to Arg.Text(2_000),
             "ms" to Arg.Whole(0, 86_400_000),
           ),
+        ),
+      // A sandboxed app's hosts off its allowHosts (SimulatorHostApprovals): the operator's only,
+      // since an allowed host is one the server then connects to for the app.
+      SimulatorHostApprovals.COMMAND to
+        Spec(
+          Tier.OPERATOR,
+          SimulatorHostApprovals.ARGUMENTS.associateWith {
+            Arg.OneOrMany(Arg.Matching(HOST_NAME, 253), 20)
+          },
         ),
       "permissions" to
         Spec(

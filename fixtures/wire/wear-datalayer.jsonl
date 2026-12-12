@@ -20,3 +20,8 @@
 {"note":"close its output","frame":{"type":"channelEof","from":"phone-sim","to":"watch-sim","package":"com.example.wearsample","token":"phone-sim/1"}}
 {"note":"the watch closes it","frame":{"type":"channelClose","from":"watch-sim","to":"phone-sim","package":"com.example.wearsample","token":"phone-sim/1","errorCode":0}}
 {"note":"the hub: the watch's app left","frame":{"type":"bye","from":"watch-sim","package":"com.example.wearsample"}}
+{"note":"the watch's world joins the pair's hub","frame":{"type":"hello","from":"watch-sim","package":"android"}}
+{"note":"the phone's world answers with what it bridges","frame":{"type":"notifications","from":"phone-sim","to":"watch-sim","package":"android","notifications":[{"package":"com.example.chat","key":"1","id":1,"tag":null,"user":0,"channel":"messages","title":"Ada","text":"Coffee?","postTime":1700000000000,"shown":true,"localOnly":false,"bridgeTag":null}]}}
+{"note":"a dismissal on the watch, for the phone to do","frame":{"type":"notificationAct","from":"watch-sim","to":"phone-sim","package":"android","requestId":1,"body":{"package":"com.example.chat","key":"1","act":"dismiss"}}}
+{"note":"the phone's world did it","frame":{"type":"notificationActResult","from":"phone-sim","to":"watch-sim","package":"android","requestId":1,"body":{}}}
+{"note":"the phone's world leaves: the hub says so","frame":{"type":"bye","from":"phone-sim","package":"android"}}

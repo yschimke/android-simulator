@@ -927,7 +927,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `settings` | `op` (`get` / `put` / `delete`), `namespace` (`system` / `secure` / `global`), `key`, `value`? | `Settings.*`; a put the system acts on is applied (below) |
 | `network` | `mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `bluetooth` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `lanHosts`? (name → address), `dataSaver`? | the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state |
 | `networkSecurity` | `host`? (a name, or a list), `enforce`?, `userCertificates`? (PEM or DER files) | the app's [network security config](#network-security-config) (`source`, `base`, `domainConfigs`, `debugOverrides`), the cleartext requests it refused (`enforcement`) and the handshakes its trust anchors and pins refused (`trust`); with `host`, which configuration each host gets and whether it may use cleartext; with `userCertificates`, the device's user-installed CAs |
-| `hosts` | `allow`? (a host, or a list), `deny`? (a host, or a list), `forget`? (a host, or a list) | answered by the CLI, with `--desktop --host-approval`: the hosts the sandboxed app asked for off `--allow-host` this session (`state` `pending` / `granted` / `denied`, `by`, `port`, the proxy's `connections` and `refused`); `allow` lets one through for the session (its subdomains too) and answers the connections waiting on it, `deny` refuses it, `forget` asks again next time ([below](#as-a-desktop-app)) |
+| `hosts` | `allow`? (a host, or a list), `deny`? (a host, or a list), `forget`? (a host, or a list) | answered by the CLI, with `--desktop --host-approval`: the hosts the sandboxed app asked for off `--allow-host` this session (`state` `pending` / `granted` / `denied`, `by`, `port`, the proxy's `connections` and `refused`); `allow` lets one through for the session (its subdomains too) and answers the connections waiting on it, `deny` refuses it, `forget` asks again next time ([below](#as-a-desktop-app)); on sim.coo.ee, the operator's, for an app whose config sets `hostApproval` ([SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md)) |
 | `wifi` | `op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`? | access points in range, the one associated with, and the app's peer-to-peer requests |
 | `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `rfcomm` / `rfcommClose` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `uuids`? / `rfcomm`?, `socket`?, `battery`? / `level`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each, classic audio devices (headphones) connecting over A2DP and HFP, and RFCOMM sockets to them ([below](#network-wi-fi-and-bluetooth)) |
 | `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
@@ -3371,7 +3371,10 @@ channel:
 
 `--scenario <file>` runs steps over the control channel with no client, writes `report.json` (and
 any snapshots) to `--report-dir` (default `build/compose-previews/scenario/<name>`), and exits 2
-when a step fails. The watch face steps are [below](#wear-system-ui);
+when a step fails. At the first failed step it also writes the simulator's threads beside them,
+`threads-step<N>.txt` (`threads-boot.txt` when the app never says it is ready), and that step's
+`threads` names the file: each JVM's Java threads and their locks (`jcmd Thread.print`), and their
+native frames (`gdb`, where it is installed and may attach), so a hang says where it is stuck. The watch face steps are [below](#wear-system-ui);
 a phone app's flow reads like the Python client's, and a fixture's peer plays the device:
 
 ```yaml
@@ -4178,7 +4181,7 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
 | `home` | | the watch face |
 | `launcher` | `index`? / `component`? / `label`? | without one, opens the launcher and lists its apps and ongoing activities; with one, launches it (bringing the app's task back when it is that task's root) |
 | `notifications` | `op`? (`open` / `close` / `clear`) | without `op`, every active notification with its `package`, key, channel, category, extras, actions, `ongoingActivity`, and `shown: false` plus `hiddenBecause` for one a watch would drop (blocked channel, `POST_NOTIFICATIONS` denied; a media session's player is shown without it, as Android 13 exempts it). With `--world`, the other apps' too, as their posts. `clear` reports this app's `cleared` keys and the others' it `sent` to their owners |
-| `notification` | `key`, `package`?, `op` (`tap` / `action` / `reply` / `dismiss` / `snooze`), `index`?, `text`?, `ms`? | with `--world` and another app's `package`, sends the act to that app, which answers with a `notificationAct` event (`started`, or a `busError`); snooze is the app's own. Otherwise sends its content intent (auto-cancel honored), presses action `index`, fills the action's `RemoteInput` with `text` (the first reply action without `index`), sends the delete intent and cancels (not when ongoing), or snoozes for `ms`. Activities land on the back stack, broadcasts reach manifest receivers, services start; an immutable `PendingIntent` drops a reply as on a device (`fillInDropped`) |
+| `notification` | `key`, `package`?, `node`?, `op` (`tap` / `action` / `reply` / `dismiss` / `snooze`), `index`?, `text`?, `ms`? | with `--world` and another app's `package`, sends the act to that app (with a bridged notification's `node`, to that paired device's app), which answers with a `notificationAct` event (`started`, or a `busError`); snooze is the app's own. Otherwise sends its content intent (auto-cancel honored), presses action `index`, fills the action's `RemoteInput` with `text` (the first reply action without `index`), sends the delete intent and cancels (not when ongoing), or snoozes for `ms`. Activities land on the back stack, broadcasts reach manifest receivers, services start; an immutable `PendingIntent` drops a reply as on a device (`fillInDropped`) |
 | `ongoing` | `op`? (`list` / `tap`), `index`? | the ongoing activities, or sends one's touch intent |
 | `tiles` | `op` (`list` / `add` / `remove` / `show` / `next` / `prev` / `refresh` / `layout`), `component`?, `index`?, `value`? | the carousel: its pages, what the app offers (a widget with its `container`), each tile's and widget's render state, and `widgetLayout`; `show` takes a page index or a component; `layout` takes `value` `list` (the widgets on one scrolling page) or `tiles` (a page each) |
 | `watchface` | `op` (`status` / `set` / `unset` / `render` / `config` / `complication` / `uncomplication` / `tap` / `theme` / `push` / `pushed` / `removePush`), `component`?, `watchface`?, `slot`?, `type`?, `config`?, `flavor`?, `apk`?, `token`?, `slotId`?, `themeFromWatchface`? | hosts androidx and Declarative / WFF watch faces, binds local or `--install` cross-app complication providers or inline fake complications (`text`, `title`, `value`, `min`, `max`), updates user style / `ColorConfiguration` / `BooleanConfiguration` options and flavors, triggers complication tap actions, toggles dynamic Material 3 theming from the face's palette, and manages Watch Face Push slots |
@@ -5572,6 +5575,14 @@ The device's battery, networks and wall clock are the world's too: a `battery`, 
 the same ones, and `TIME_TICK` comes on the same minute. An app's own HTTP replay and routes stay
 its own. Another app's `clock advance` moves this app's clock as a `set` does: its alarms due by
 then fire on its next cycle.
+A watch paired with `--pair` shows its phone's notifications, as the Wear OS app bridges them: the
+phone's world sends the watch's every one it shows that is neither `localOnly` nor ongoing, and the
+watch lists them after its own, each with `node` `phone-sim` (in `notifications`, its stream and its
+cards), with its `WearableExtender` actions in place of its own where it has any. A tap, action,
+reply or dismissal of one on the watch is done by the phone's app, as from the phone's shade
+(`notification` with that `node`), and what the phone's app changes the watch shows. A
+watch app's `BridgingManager.setConfig` keeps its phone app's notifications off the watch, or those
+of an excluded bridge tag.
 See
 [`design/SIMULATOR_WORLD.md`](design/SIMULATOR_WORLD.md) and
 [`design/SIMULATOR_SYSUI_WORLD.md`](design/SIMULATOR_SYSUI_WORLD.md).
@@ -6906,7 +6917,7 @@ What does not, or not yet:
   system colors derived from the active watch face; the interactive on-watch face editor UI itself
   is not drawn (`watchface op:config` sets configurations directly). A tile's `TileUpdateRequester` is not wired to the
   carousel (`tiles op:refresh` requests it again), widgets are drawn as their large container only,
-  and the paired phone's bridged notifications and launcher entries are not shown. Ambient mode
+  and the paired phone's launcher entries are not shown (its notifications are, with `--world`). Ambient mode
   reaches the app ([above](#screen-power-and-ambient-mode)), but nothing enforces it: the system
   does not dim, shift for burn-in or cap the frame rate of an ambient app's drawing, ambient
   offload (`setAmbientOffloadEnabled`) and auto-resume are accepted and ignored, and the Wear SDK's

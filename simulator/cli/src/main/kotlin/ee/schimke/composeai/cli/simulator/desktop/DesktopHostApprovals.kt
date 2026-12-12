@@ -70,16 +70,12 @@ internal class DesktopHostApprovals(
               )
             }
               .getOrNull() ?: return@execute
-          if (approvals.decisions[request.host]?.state != HostApprovals.State.PENDING) {
-            return@execute
-          }
-          if (yes) {
-            approvals.grant(request.host, by = "person")
-            host.notice("Allowed ${request.host} for this session")
-          } else {
-            approvals.deny(request.host, by = "person")
-            host.notice("Blocked ${request.host} for this session")
-          }
+          // Applied only while still pending: an answer the agent gave meanwhile stands.
+          if (!approvals.answer(request.host, yes, by = "person")) return@execute
+          host.notice(
+            if (yes) "Allowed ${request.host} for this session"
+            else "Blocked ${request.host} for this session",
+          )
         }
       AGENT -> host.notice("Waiting for the agent to allow ${request.host}")
     }

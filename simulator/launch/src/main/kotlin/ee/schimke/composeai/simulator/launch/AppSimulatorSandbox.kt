@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.launch
 
 import ee.schimke.composeai.simulator.launch.sandbox.Bubblewrap
+import ee.schimke.composeai.simulator.launch.sandbox.HostApprovals
 import ee.schimke.composeai.simulator.launch.sandbox.Sandbox
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
@@ -62,8 +63,32 @@ public sealed class AppSimulatorNetwork {
       this.upstream = upstream
     }
 
+    /**
+     * The session's hosts decided while it runs ([HostApprovals]): a host off [allowHosts] waits
+     * for an answer instead of being refused. With an empty [allowHosts], [anyHost] still says what
+     * is meant: every public host may be asked for, and none is reached unasked. Set only by the
+     * constructor that takes it, as [upstream] is.
+     */
+    public var approvals: HostApprovals? = null
+      private set
+
+    /** A network whose hosts off [allowHosts] are asked about ([approvals]). */
+    public constructor(
+      allowHosts: Set<String> = emptySet(),
+      blockPrivateNetworks: Boolean = true,
+      onRefused: (String) -> Unit = {},
+      ports: Set<Int> = WEB_PORTS,
+      anyHost: Boolean = false,
+      upstream: File? = null,
+      approvals: HostApprovals?,
+    ) : this(allowHosts, blockPrivateNetworks, onRefused, ports, anyHost) {
+      this.upstream = upstream
+      this.approvals = approvals
+    }
+
     override fun equals(other: Any?): Boolean =
       other is Proxy &&
+        approvals === other.approvals &&
         allowHosts == other.allowHosts &&
         blockPrivateNetworks == other.blockPrivateNetworks &&
         onRefused == other.onRefused &&
@@ -72,11 +97,12 @@ public sealed class AppSimulatorNetwork {
         upstream == other.upstream
 
     override fun hashCode(): Int =
-      listOf(allowHosts, blockPrivateNetworks, onRefused, ports, anyHost, upstream).hashCode()
+      listOf(allowHosts, blockPrivateNetworks, onRefused, ports, anyHost, upstream, approvals)
+        .hashCode()
 
     override fun toString(): String =
       "Proxy(allowHosts=$allowHosts, blockPrivateNetworks=$blockPrivateNetworks, ports=$ports, " +
-        "anyHost=$anyHost, upstream=$upstream)"
+        "anyHost=$anyHost, upstream=$upstream, approvals=${approvals != null})"
 
     init {
       require(allowHosts.isNotEmpty() || anyHost) {
@@ -222,6 +248,7 @@ public class AppSimulatorSandbox(
             blockPrivateNetworks = it.blockPrivateNetworks,
             ports = it.ports,
             upstream = it.upstream,
+            approvals = it.approvals,
           )
           .start()
       }
