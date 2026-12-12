@@ -36,7 +36,8 @@ class NotificationServiceTest {
     pendingIntents = PendingIntentService()
     notifications = NotificationService(pendingIntents)
     world =
-      World(emptyList(), parts = listOf(pendingIntents, notifications)).connect(hub.port.toString())
+      World(emptyList(), parts = listOf(pendingIntents, notifications, DeviceStateService()))
+        .connect(hub.port.toString())
     awaitConnected(1)
   }
 

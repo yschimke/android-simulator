@@ -802,6 +802,38 @@
   // no pointer), and the picture beneath it stays hidden. Where the service has no CMP player,
   // `?render=rc` instead. `window.rcPlayerStream` in the frame counts what came.
   let cmpProbe = null;
+  // The player's files fetched while the app launches, so the frame finds them in the browser's
+  // cache rather than starting its ~23 MB of Wasm and fonts only once the screen's stream exists.
+  // Low priority, read through and dropped: the cache keeps them (the service sends each an ETag
+  // and an hour's max-age). `window.cmpPrewarm` says when they were all in, for a test.
+  const CMP_FILES = ['rcPlayer.mjs', 'rcPlayer.import-object.mjs', 'rcPlayer.js-builtins.mjs',
+    'js-joda.esm.js', 'skiko.mjs', 'rcPlayer.wasm', 'skiko.wasm'];
+  function cmpPrewarm() {
+    const base = '/rc-player/cmp/';
+    const drain = (name) => fetch(base + name, { priority: 'low', credentials: 'same-origin' })
+      .then(async (r) => {
+        if (!r.ok || !r.body) return null;
+        const reader = r.body.getReader();
+        while (!(await reader.read()).done) { /* into the cache, not this page's memory */ }
+        return r;
+      })
+      .catch(() => null);
+    const fonts = fetch(base + 'fonts/fonts.json', { priority: 'low', credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((list) => {
+        const files = new Set();
+        for (const family of (list && list.families) || []) {
+          for (const font of family.fonts || []) if (font.file) files.add('fonts/' + font.file);
+        }
+        return Promise.all([...files].map(drain));
+      })
+      .catch(() => null);
+    window.cmpPrewarm = { done: false };
+    Promise.all(CMP_FILES.map(drain).concat([fonts])).then(() => {
+      window.cmpPrewarm = { done: true, at: performance.now() };
+    });
+  }
+  if (renderMode === 'cmp' && cfg.cmpPlayer) cmpPrewarm();
   function cmpShown(s) { return !!(s.rc && s.rc.cmp && s.rc.cmp.remove); }
   function cmpRecording(s) { return !!recorder && cmpShown(s); }
   // Frames carry pictures only for a page that draws them: an RC mode draws the screen itself and

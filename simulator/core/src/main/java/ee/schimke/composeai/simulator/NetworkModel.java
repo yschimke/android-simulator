@@ -79,7 +79,11 @@ public final class NetworkModel {
   /** Overrides each network's own metering; null leaves it (cellular metered, the rest not). */
   Boolean metered;
 
-  private boolean wifiBeforeAirplane = true;
+  /**
+   * Whether the Wi-Fi radio was on when airplane mode went on: turning it off restores it. The
+   * device's, so it travels with the rest of its networks ({@code NetworkSim.devicePart}).
+   */
+  boolean wifiBeforeAirplane = true;
 
   /** Whether a phone is connected over the Data Layer: the far end of {@link Mode#BLUETOOTH}. */
   boolean phoneConnected;

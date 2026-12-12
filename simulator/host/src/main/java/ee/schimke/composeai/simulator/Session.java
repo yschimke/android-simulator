@@ -117,6 +117,9 @@ public final class Session {
   private final SimulatorPluginHost plugins;
   private final AgentOverlay overlay = new AgentOverlay();
   private final TimeTick timeTick = new TimeTick();
+
+  /** The device's battery, networks and clock, when its world keeps them. */
+  private WorldDeviceState worldState;
   private final Queue<String> inbox = new ConcurrentLinkedQueue<>();
 
   /** Where a command's answer goes: the control channel, or the peer that sent it. */
@@ -478,6 +481,8 @@ public final class Session {
         System.err.println("world: not installed: " + e);
       }
     }
+    // The device's battery, networks and clock are the world's: follow them, and report changes.
+    worldState = WorldDeviceState.join(state, clock);
     // What this app set while starting goes out now, and the apps already there answer.
     DeviceClipboard.joined();
     DeviceSettings.joined();
@@ -600,6 +605,7 @@ public final class Session {
       wearStatusBar.cycle();
     }
     if (phoneUi != null) phoneUi.cycle();
+    if (worldState != null) worldState.cycle();
     // A clock that redraws on TIME_TICK (Wear Compose's TimeText) moves with the simulated clock.
     if (timeTick.due(clock.nowMillis())) {
       app.sendBroadcast(new Intent(Intent.ACTION_TIME_TICK));
