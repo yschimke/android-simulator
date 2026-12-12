@@ -1,0 +1,21 @@
+{"note": "the world connects", "open": "world"}
+{"note": "an app connects", "open": "chat"}
+{"note": "the app calls the world before the world's hello is read: held", "from": "chat", "frame": {"type": "request", "from": "com.example.chat", "to": "android", "id": 1, "op": "notificationList", "body": {}}, "delivered": []}
+{"note": "the world names itself: its hello reaches the app", "from": "world", "frame": {"type": "hello", "from": "android"}, "delivered": ["chat"]}
+{"note": "then what was held for it", "released": "world", "frame": {"type": "request", "from": "com.example.chat", "to": "android", "id": 1, "op": "notificationList", "body": {}}, "delivered": ["world"]}
+{"note": "the app names itself", "from": "chat", "frame": {"type": "hello", "from": "com.example.chat"}, "delivered": ["world"]}
+{"note": "the world answers the app alone", "from": "world", "frame": {"type": "reply", "from": "android", "to": "com.example.chat", "id": 1, "body": {"notifications": []}}, "delivered": ["chat"]}
+{"note": "another app connects", "open": "builds"}
+{"note": "another app names itself: both others hear it", "from": "builds", "frame": {"type": "hello", "from": "com.example.builds"}, "delivered": ["world", "chat"]}
+{"note": "a broadcast reaches every other connection", "from": "world", "frame": {"type": "broadcast", "from": "android", "event": "notificationsChanged", "body": {}}, "delivered": ["chat", "builds"]}
+{"note": "a request between apps reaches its app alone", "from": "builds", "frame": {"type": "request", "from": "com.example.builds", "to": "com.example.chat", "id": 7, "op": "binderTransact", "body": {}}, "delivered": ["chat"]}
+{"note": "the app leaves: the hub says so", "close": "chat", "frame": {"type": "bye", "from": "com.example.chat"}, "delivered": ["world", "builds"]}
+{"note": "a reply to the app that left goes nowhere, and is not held for the next to join as it", "from": "world", "frame": {"type": "reply", "from": "android", "to": "com.example.chat", "id": 2, "body": {}}, "delivered": []}
+{"note": "a pair's Data Layer hub: the phone's app joins", "hub": "pair", "open": "phone"}
+{"note": "two apps of the watch join", "hub": "pair", "open": "watchA"}
+{"note": "a third connection", "hub": "pair", "open": "watchB"}
+{"note": "the phone's app names itself", "hub": "pair", "from": "phone", "frame": {"type": "hello", "from": "phone-sim", "package": "com.example.wear"}, "delivered": ["watchA", "watchB"]}
+{"note": "the watch's apps name themselves: one node", "hub": "pair", "from": "watchA", "frame": {"type": "hello", "from": "watch-sim", "package": "com.example.wear"}, "delivered": ["phone", "watchB"]}
+{"note": "the watch's other app", "hub": "pair", "from": "watchB", "frame": {"type": "hello", "from": "watch-sim", "package": "com.example.other"}, "delivered": ["phone", "watchA"]}
+{"note": "a message to the watch reaches each of its apps' connections", "hub": "pair", "from": "phone", "frame": {"type": "message", "from": "phone-sim", "to": "watch-sim", "package": "com.example.wear", "path": "/ping", "data": "AQ=="}, "delivered": ["watchA", "watchB"]}
+{"note": "a watch app's other app leaves: the bye names its package", "hub": "pair", "close": "watchB", "frame": {"type": "bye", "from": "watch-sim", "package": "com.example.other"}, "delivered": ["phone", "watchA"]}

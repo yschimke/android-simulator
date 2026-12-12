@@ -23,14 +23,16 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * The simulated Wearable Data Layer's hub for `android-simulator --pair`: a localhost socket each
- * paired simulator's `DataLayer` connects to, relaying every frame (a big-endian length, then one
- * JSON object) to the others. A device pair's Play services do the same over Bluetooth; here both
- * apps run in their own simulator JVM, so the hub is the only shared piece.
+ * The hub of `sim-transport/1` (docs/schema/sim-transport.schema.json): a localhost socket (or a
+ * Unix socket) each simulator connects to, one per device bus and one for a pair's Data Layer.
+ * Frames are a big-endian length, then one JSON object. A frame with a `to` goes to the connections
+ * that said `hello` as that node, one without to every other connection: a device pair's Play
+ * services do the same over Bluetooth, and here each app runs in its own simulator JVM, so the hub
+ * is the only shared piece.
  *
- * The hub reads only a `hello`'s `from` and `package`, to tell the others with a `bye` when that
- * app's simulator goes away (a device of several apps, `--app`, is one node with an app per
- * simulator); everything else a frame means is the simulators' business.
+ * The hub reads a frame's `to`, and a `hello`'s `from` and `package`, to tell the others with a
+ * `bye` when that app's simulator goes away (a device of several apps, `--app`, is one node with an
+ * app per simulator); everything else a frame means is the simulators' business.
  *
  * A device bus whose apps start on demand (`--apps <dir>`) passes [startOnDemand]: a request to an
  * app that is not connected is held, the app is started, and what was held goes to it once it says
@@ -66,8 +68,8 @@ public class DataLayerHub(
   /** [HELLO_DEADLINE_MILLIS], shorter in tests. */
   internal var helloDeadlineMillis: Long = HELLO_DEADLINE_MILLIS
 
-  /** Requests held for apps being started, by package, and their bytes in all. */
-  private val held = HashMap<String, MutableList<ByteArray>>()
+  /** Frames held for nodes not joined yet, by node, and their bytes in all. */
+  private val held = HashMap<String, Held>()
   private var heldBytes = 0L
 
   /** The loopback listener, once [start] opened it; none for a hub that is [listenOn]'s only. */
@@ -220,24 +222,26 @@ public class DataLayerHub(
           val length = input.readInt()
           if (length < 0 || length > MAX_FRAME) throw IOException("bad frame length $length")
           val bytes = readFrame(input, length)
-          val parsed =
-            if (from.node == null || startOnDemand != null || onFrame != null) parse(bytes)
-            else null
+          // Read once here, for its `to`, rather than by every connection it would otherwise reach.
+          val parsed = parse(bytes)
           val type = (parsed?.get("type") as? JsonPrimitive)?.contentOrNull
+          val to = (parsed?.get("to") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
           var joined: String? = null
           if (from.node == null && type == "hello") {
             synchronized(held) {
               from.node = (parsed!!["from"] as? JsonPrimitive)?.contentOrNull
               from.pkg = (parsed["package"] as? JsonPrimitive)?.contentOrNull
+              // What waits for it is now its, at whatever deadline.
+              from.node?.let { held[it]?.draining = true }
             }
             joined = from.node
           }
           if (log !== NO_LOG) log(summary(bytes))
           parsed?.let { frame -> onFrame?.let { runCatching { it(frame) } } }
-          if (type == "request" && hold(parsed!!, bytes)) continue
-          for (to in connections) if (to !== from) to.send(bytes)
+          if (hold(from, type, to, bytes)) continue
+          route(from, to, bytes)
           // What was held for the app that just joined, after its hello reached the others.
-          joined?.let { node -> release(node)?.forEach(from::send) }
+          joined?.let { node -> drain(node, from) }
         }
       }
     } catch (_: EOFException) {
@@ -247,6 +251,15 @@ public class DataLayerHub(
     } finally {
       connections -= from
       from.close()
+      // What it sent that is still held goes nowhere, as frames in flight when it left: delivered
+      // later, they would reach their node after its bye, which forgets what they would act on.
+      synchronized(held) {
+        for (waiting in held.values) {
+          waiting.frames.removeAll { (sender, bytes) ->
+            (sender === from).also { if (it) heldBytes -= bytes.size }
+          }
+        }
+      }
       from.node?.let { node ->
         val pkg = from.pkg?.let { ""","package":${Json.encodeToString(it)}""" }.orEmpty()
         val bye = """{"type":"bye","from":${Json.encodeToString(node)}$pkg}""".toByteArray()
@@ -257,36 +270,110 @@ public class DataLayerHub(
   }
 
   /**
-   * Holds [bytes], a request, when its app is not connected and [startOnDemand] is starting it;
-   * false when it is to be relayed now.
+   * Sends [bytes] from [from] on: to each connection that said `hello` as [to], or with no [to] to
+   * every other connection.
    */
-  private fun hold(frame: JsonObject, bytes: ByteArray): Boolean {
-    val start = startOnDemand ?: return false
-    val to = (frame["to"] as? JsonPrimitive)?.contentOrNull ?: return false
-    val first: Boolean
+  private fun route(from: Connection, to: String?, bytes: ByteArray) {
+    var sent = false
+    for (connection in connections) {
+      if (connection === from || (to != null && connection.node != to)) continue
+      connection.send(bytes)
+      sent = true
+    }
+    // The node left between the hold's check and here.
+    if (!sent && to != null && log !== NO_LOG) log("dropped a frame to $to: not connected")
+  }
+
+  /**
+   * Holds [bytes], a frame for [to], when no connection has said `hello` as [to] yet: it goes to
+   * the first that does. A node connects before its hello is read, so a frame sent the moment it
+   * connects (to the world, whose address every app knows) would otherwise be lost. What is held
+   * for a node that does not join within [helloDeadlineMillis] is dropped. A request with
+   * [startOnDemand] starts its app, which joins when it has started, however long that takes. False
+   * when the frame is to be routed now.
+   */
+  private fun hold(from: Connection, type: String?, to: String?, bytes: ByteArray): Boolean {
+    if (to == null) return false
+    val waiting: Held
+    val fresh: Boolean
+    var start: ((String) -> Boolean)? = null
     synchronized(held) {
-      if (connections.any { it.node == to }) return false
-      // Held for an app the sender may itself keep from ever joining: bounded, and over that the
-      // request is dropped, as one to an app that never answers.
+      val joined = connections.any { it.node == to }
+      // Joined, it is sent frames as they come, once what was held for it has gone first.
+      if (joined && held[to] == null) return false
+      // A reply answers a node that joined to ask: not joined, it left, and the reply is not for
+      // whichever process joins as it next (whose ids start again).
+      if (!joined && type == "reply") {
+        if (log !== NO_LOG) log("dropped a reply to $to: it left")
+        return true
+      }
+      // Held for a node the sender may itself keep from ever joining: bounded, and over that the
+      // frame is dropped, as one to a node that never answers.
       if (heldBytes + bytes.size > MAX_HELD_BYTES) {
-        if (log !== NO_LOG) log("dropped a request to $to: $MAX_HELD_BYTES bytes held")
+        if (log !== NO_LOG) log("dropped a frame to $to: $MAX_HELD_BYTES bytes held")
         return true
       }
       heldBytes += bytes.size
-      val waiting = held[to]
-      if (waiting != null) {
-        waiting += bytes
-        return true
+      val existing = held[to]
+      fresh = existing == null
+      waiting = existing ?: Held().also { held[to] = it }
+      waiting.frames += from to bytes
+      // The first request starts the app, whatever else already waits for it.
+      if (type == "request" && !waiting.starting && startOnDemand != null) {
+        waiting.starting = true
+        start = startOnDemand
       }
-      first = true
-      held[to] = mutableListOf(bytes)
     }
-    if (first && !runCatching { start(to) }.getOrDefault(false)) {
-      // Not an app this device can start: the request goes out as before, and nobody answers.
-      val dropped = release(to).orEmpty()
-      for (each in dropped) for (connection in connections) connection.send(each)
+    start?.let { if (runCatching { it(to) }.getOrDefault(false)) return true }
+    if (start != null) synchronized(held) { waiting.starting = false }
+    // Not an app this device starts: it has until the hello deadline to join.
+    if (fresh || start != null) {
+      DEADLINES.schedule(
+        {
+          val dropped =
+            synchronized(held) {
+              if (held[to] !== waiting || waiting.starting || waiting.draining) return@schedule
+              release(to)
+            }
+          if (dropped != null && log !== NO_LOG) log("dropped ${dropped.size} frame(s) to $to")
+        },
+        helloDeadlineMillis,
+        java.util.concurrent.TimeUnit.MILLISECONDS,
+      )
     }
     return true
+  }
+
+  /**
+   * Sends [to], which just joined as [node], what was held for it, and what comes for it while that
+   * goes, in order: until it is all sent, frames for [node] join the queue rather than overtake it.
+   */
+  private fun drain(node: String, to: Connection) {
+    while (true) {
+      val batch =
+        synchronized(held) {
+          val waiting = held[node] ?: return
+          if (waiting.frames.isEmpty()) {
+            held.remove(node)
+            return
+          }
+          val frames = waiting.frames.map { it.second }
+          waiting.frames.clear()
+          heldBytes -= frames.sumOf { it.size.toLong() }
+          frames
+        }
+      batch.forEach(to::send)
+    }
+  }
+
+  /**
+   * Frames held for one node, with the connection each came from; [starting] once [startOnDemand]
+   * is starting its app, [draining] once it has joined and they are being sent to it.
+   */
+  private class Held {
+    val frames = mutableListOf<Pair<Connection, ByteArray>>()
+    var starting = false
+    var draining = false
   }
 
   /**
@@ -303,7 +390,11 @@ public class DataLayerHub(
   /** Takes what was held for [pkg], no longer counted against [MAX_HELD_BYTES]. */
   private fun release(pkg: String): List<ByteArray>? =
     synchronized(held) {
-      held.remove(pkg)?.also { list -> heldBytes -= list.sumOf { it.size.toLong() } }
+      held
+        .remove(pkg)
+        ?.frames
+        ?.map { it.second }
+        ?.also { list -> heldBytes -= list.sumOf { it.size.toLong() } }
     }
 
   override fun close() {
@@ -325,7 +416,7 @@ public class DataLayerHub(
     /** How long a connection has to say `hello`. */
     public const val HELLO_DEADLINE_MILLIS: Long = 30_000
 
-    /** The most bytes of requests held, in all, for apps being started. */
+    /** The most bytes of frames held, in all, for nodes not joined yet. */
     public const val MAX_HELD_BYTES: Long = 4L * 1024 * 1024
 
     private const val READ_CHUNK = 64 * 1024
