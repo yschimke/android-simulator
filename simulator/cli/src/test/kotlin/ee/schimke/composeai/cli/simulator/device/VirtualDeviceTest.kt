@@ -91,6 +91,25 @@ class VirtualDeviceTest {
   }
 
   @Test
+  fun `a mounted volume is at storage slash its uuid`() = temp { dir ->
+    val drive = File(dir, "drive").apply { mkdirs() }
+    var mounted = mapOf("1A2B-3C4D" to drive)
+    val storage = DeviceStorage(File(dir, "device")) { mounted }
+    assertEquals(drive, storage.resolve("/storage/1A2B-3C4D"))
+    assertEquals(File(drive, "Music/a.mp3"), storage.resolve("/storage/1a2b-3c4d/Music/./a.mp3"))
+    assertEquals(
+      File(dir, "device/sdcard/Music"),
+      storage.resolve("/storage/1A2B-3C4D/../emulated/0/Music"),
+    )
+    assertNull(storage.resolve("/storage/1A2B-3C4D/../../data/data/com.example"))
+    assertNull(storage.resolve("/storage/FFFF-0000/a.mp3"))
+    assertEquals(listOf("1A2B-3C4D", "emulated", "self"), storage.systemEntries("/storage/"))
+    mounted = emptyMap()
+    assertNull(storage.resolve("/storage/1A2B-3C4D/Music/a.mp3"))
+    assertEquals(listOf("emulated", "self"), storage.systemEntries("/storage"))
+  }
+
+  @Test
   fun `simulator answers print as a device's commands do`() {
     fun obj(vararg pairs: Pair<String, Any>) =
       JsonObject(

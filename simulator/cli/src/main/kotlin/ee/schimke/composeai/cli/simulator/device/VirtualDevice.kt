@@ -9,6 +9,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -71,7 +73,7 @@ internal class VirtualDevice(
   /** Completes with the exit code when the device should end: its simulator died, or `kill`. */
   val exit = CompletableFuture<Int>()
 
-  val storage = DeviceStorage(config.dir)
+  val storage = DeviceStorage(config.dir, ::mountedVolumes)
   val packages = PackageInstaller(this)
   val shell = DeviceShell(this)
   val logcat = LogcatHub()
@@ -210,6 +212,32 @@ internal class VirtualDevice(
 
   val booted: Boolean
     get() = link?.ready?.isDone == true && link?.ready?.isCompletedExceptionally == false
+
+  /**
+   * The removable volumes the running simulator has mounted (`usb attach` with `storage`), each
+   * host directory by its UUID: none while it boots, or when it has no USB.
+   */
+  private fun mountedVolumes(): Map<String, File> {
+    val current = link?.takeIf { booted } ?: return emptyMap()
+    val status =
+      try {
+        current.request(
+          JsonObject(mapOf("cmd" to JsonPrimitive("usb"), "op" to JsonPrimitive("status"))),
+          VOLUMES_TIMEOUT_MS,
+        )
+      } catch (_: SimulatorLink.SimulatorError) {
+        return emptyMap()
+      }
+    return (status["volumes"] as? JsonArray)
+      .orEmpty()
+      .mapNotNull { entry ->
+        val volume = entry as? JsonObject ?: return@mapNotNull null
+        val uuid = (volume["uuid"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+        val dir = (volume["dir"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+        uuid to File(dir)
+      }
+      .toMap()
+  }
 
   /** Installs [apk] (copied into the device first), restarting the simulator on it. */
   fun install(apk: File): Installed {
@@ -446,6 +474,9 @@ internal class VirtualDevice(
   companion object {
     /** The generated package the device boots with nothing installed ([SystemApk]). */
     const val SYSTEM_PACKAGE = SystemApk.PACKAGE
+
+    /** How long a path under `/storage` waits for the simulator to list its mounted volumes. */
+    private const val VOLUMES_TIMEOUT_MS = 5_000L
 
     /**
      * What `adb` may use: the v2 shell (exit codes, separate stderr), `exec:cmd` and `abb_exec:`
