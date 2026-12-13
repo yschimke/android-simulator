@@ -475,6 +475,10 @@
       });
       sel.appendChild(group);
     }
+    // This page's own build, where no menu lists it any more: a newer build replaced it.
+    if (thisBuild && !versionMenu.builds.some((b) => b.buildId === thisBuild)) {
+      option(sel, 'build:' + thisBuild, 'This build (replaced)');
+    }
     const values = Array.from(sel.options).map((o) => o.value);
     const wanted = thisBuild ? 'build:' + thisBuild : (was || params.get('version'));
     if (wanted && values.includes(wanted)) sel.value = wanted;
@@ -505,7 +509,10 @@
         try {
           const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
           const apps = r.ok ? await r.json() : [];
-          const app = apps.find((a) => (a.builds || []).some((b) => b.buildId === thisBuild));
+          // A build a newer one replaced is no longer listed: its app is the one of its repository.
+          const repo = (cfg.repository || '').toLowerCase();
+          const app = apps.find((a) => (a.builds || []).some((b) => b.buildId === thisBuild)) ||
+            (repo && apps.find((a) => (a.repository || '').toLowerCase() === repo));
           if (app && !session) setVersions(app.versions || [], app.builds, app.appId);
         } catch (_) {}
       }

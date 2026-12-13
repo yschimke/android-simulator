@@ -902,6 +902,7 @@ internal fun Route.installSimulatorBuildRoutes(
           signInPath = signIn?.startPath,
           startPath = "$SIM_BUILDS_API/builds/${build.buildId}/sessions",
           bannerHtml = simulatorBuildBanner(build, clock()),
+          repository = build.project,
         ),
       ),
       ContentType.Text.Html,

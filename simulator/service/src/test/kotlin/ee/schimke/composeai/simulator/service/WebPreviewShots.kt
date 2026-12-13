@@ -770,9 +770,9 @@ class WebPreviewShots {
         )
       assertTrue(created is SimulatorBuildRegistry.CreateResult.Ok, "$created")
     }
-    // The PR's first build published again at the same commit, a minute on: it replaces the
-    // first, which the menu no longer lists.
-    buildsNow += 60_000L
+    // The PR's first build published again at the same commit, half an hour ago: it replaces the
+    // first, which the menu no longer lists, and which ends in another half hour.
+    buildsNow = FIXED_TIME - 30 * 60_000L
     val republished =
       builds.createBuild(
         project,
@@ -806,6 +806,18 @@ class WebPreviewShots {
     page.navigate("$base/b/${republished.build.buildId}")
     await(".build-info")
     shot("viewer-build-pr", "Viewer: a pull request build, its PR, commit and workflow run")
+
+    // The build the republish replaced, in its last hour: still its app's menu, marked replaced.
+    val replaced =
+      builds.listLiveBuilds().first {
+        it.pr == 12 && it.variant == null && it.buildId != republished.build.buildId
+      }
+    page.navigate("$base/b/${replaced.buildId}")
+    await("#sim-version-wrap:not([hidden])")
+    page.evaluate(
+      "() => { const s = document.getElementById('sim-version'); s.size = s.options.length + s.querySelectorAll('optgroup').length }",
+    )
+    shot("viewer-build-replaced", "Viewer: a replaced build's page, its app's versions offered")
 
     // Last, as it changes the app's config: an embed anyone may start, seen by a visitor who is
     // neither signed in nor the operator, its phone switched to a foldable before it starts.
