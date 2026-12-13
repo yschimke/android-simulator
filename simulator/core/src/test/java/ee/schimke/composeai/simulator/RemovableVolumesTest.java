@@ -40,6 +40,25 @@ public class RemovableVolumesTest {
   }
 
   @Test
+  public void aVolumesDevicePathIsItsDirectory() throws Exception {
+    File dir = new File(temp.getRoot(), "swim");
+    RemovableVolumes.mount("1A2B-3C4D", "SWIM PRO", dir);
+    File canonical = dir.getCanonicalFile();
+    assertEquals(canonical, RemovableVolumes.devicePath("/storage/1A2B-3C4D"));
+    assertEquals(
+        new File(canonical, "Music/a.mp3"),
+        RemovableVolumes.devicePath("/storage/1a2b-3c4d/Music/a.mp3"));
+    assertNull(RemovableVolumes.devicePath("/storage/emulated/0/Music"));
+    assertNull(RemovableVolumes.devicePath("/storage/0000-0000/Music"));
+    assertNull(RemovableVolumes.devicePath("/sdcard/Music"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> RemovableVolumes.devicePath("/storage/1A2B-3C4D/../x"));
+    RemovableVolumes.unmount("1A2B-3C4D");
+    assertNull(RemovableVolumes.devicePath("/storage/1A2B-3C4D/Music"));
+  }
+
+  @Test
   public void uuidsAreStableFatStyle() {
     String uuid = RemovableVolumes.uuidFor("SIM00000001");
     assertTrue(uuid, uuid.matches("[0-9A-F]{4}-[0-9A-F]{4}"));

@@ -28,7 +28,8 @@ import org.json.JSONObject;
  * <p>Device paths map onto it: a relative path and {@code /data/data/<pkg>/…}, {@code
  * /data/user/0/<pkg>/…} or {@code /data/user_de/0/<pkg>/…} are the app's data directory ({@code
  * files/}, {@code shared_prefs/}, {@code databases/}, {@code cache/}); {@code /sdcard/…} and
- * {@code /storage/emulated/0/…} are the simulated external storage, and {@code
+ * {@code /storage/emulated/0/…} are the simulated external storage, {@code /storage/<uuid>/…} a
+ * mounted USB drive ({@link RemovableVolumes}), and {@code
  * /data/local/tmp/…} a scratch directory beside it, so {@code screencap /sdcard/s.png} then
  * {@code pull /sdcard/s.png} works.
  */
@@ -65,6 +66,8 @@ final class AppFiles {
         return inside(Environment.getExternalStorageDirectory(), path.substring(prefix.length()));
       }
     }
+    File removable = RemovableVolumes.devicePath(path);
+    if (removable != null) return removable;
     if (path.equals("/data/local/tmp") || path.startsWith("/data/local/tmp/")) {
       File tmp = new File(Environment.getExternalStorageDirectory().getParentFile(), "local-tmp");
       return inside(tmp, path.substring("/data/local/tmp".length()));
@@ -74,7 +77,7 @@ final class AppFiles {
           path
               + " is outside the app's storage (/data/data/"
               + pkg
-              + ", /sdcard, /data/local/tmp)");
+              + ", /sdcard, /storage/<uuid> of a mounted drive, /data/local/tmp)");
     }
     return inside(dataDir(), path);
   }
