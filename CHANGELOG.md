@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.0](https://github.com/yschimke/android-simulator/compare/v1.3.0...v1.4.0) (2026-12-13)
+
+
+### Features
+
+* **client:** pass the host's USB drive and Bluetooth device through to the simulated phone ([#595](https://github.com/yschimke/android-simulator/issues/595)) ([bd103ef](https://github.com/yschimke/android-simulator/commit/bd103efa25baf3308cc8f299322dfa7e0d86fcb3))
+* **cli:** reach a mounted USB volume at /storage/&lt;uuid&gt; from the virtual ADB device ([#596](https://github.com/yschimke/android-simulator/issues/596)) ([97eadc6](https://github.com/yschimke/android-simulator/commit/97eadc6cc19551951a0e35dc3531ad4cc37b4d3d))
+
+
+### Bug Fixes
+
+* **service:** list one build per commit, and show a PR build's title and links ([#593](https://github.com/yschimke/android-simulator/issues/593)) ([4f02e55](https://github.com/yschimke/android-simulator/commit/4f02e553ac84bd5d9588a7c7da3eb5015c182a7e))
+
 ## [1.3.0](https://github.com/yschimke/android-simulator/compare/v1.2.0...v1.3.0) (2026-12-13)
 
 
