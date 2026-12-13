@@ -65,6 +65,35 @@ class HostBluetoothTest(unittest.TestCase):
         name, args = self.sim.commands[0]
         self.assertEqual(("bluetooth", ADDRESS, 1), (name, args["address"], args["socket"]))
 
+    def test_a_write_while_the_queue_drains_waits_its_turn(self):
+        self.start()
+        draining = threading.Event()
+
+        class SlowFirstSend:
+            """The host socket, its first send (the queued write) slow: a new write comes meanwhile."""
+
+            def __init__(self, sock):
+                self.sock, self.first = sock, True
+
+            def sendall(self, data):
+                if self.first:
+                    self.first = False
+                    draining.set()
+                    time.sleep(0.3)
+                self.sock.sendall(data)
+
+            def __getattr__(self, name):
+                return getattr(self.sock, name)
+
+        connect = tcp_transport(self.headset.address)
+        self.relay.connect = lambda: SlowFirstSend(connect())
+        self.sim.emit(op="open", address=ADDRESS, socket=1)
+        self.sim.emit(op="write", address=ADDRESS, socket=1, value="01")  # queued: not connected yet
+        self.assertTrue(draining.wait(5))
+        self.sim.emit(op="write", address=ADDRESS, socket=1, value="02")  # during the drain
+        self.sim.wait_for(lambda c: len(b"".join(replies(c)).replace(b"ack:", b"")) >= 2)
+        self.assertEqual(b"\x01\x02", b"".join(self.headset.received))
+
     def test_each_socket_has_its_own_connection(self):
         self.start()
         self.sim.emit(op="open", address=ADDRESS, socket=1)

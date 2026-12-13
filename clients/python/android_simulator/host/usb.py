@@ -113,6 +113,16 @@ def _links(directory: Path) -> dict[str, str]:
     return out
 
 
+def _owner(path: Path, sysfs: Path) -> Path | None:
+    """The nearest USB device (a directory with `idVendor`) above [path] in sysfs."""
+    for parent in path.parents:
+        if (parent / "idVendor").is_file():
+            return parent
+        if parent == sysfs or parent == parent.parent:
+            return None
+    return None
+
+
 def find_drives(
     sys_root: str = "/sys",
     mounts: str = "/proc/self/mounts",
@@ -138,6 +148,8 @@ def find_drives(
             continue  # an interface, not a device
         real = device.resolve()
         for block in sorted(real.glob("**/block/*")):
+            if _owner(block, sysfs) != real:
+                continue  # a drive behind this hub (or controller): its own device lists it
             # The disk and its partitions: `sdb`, `sdb/sdb1`.
             for part in [block, *sorted(p for p in block.iterdir() if p.is_dir() and p.name.startswith(block.name))]:
                 if part.name not in mounted:

@@ -162,14 +162,19 @@ class RfcommPassthrough:
             print(f"bluetooth passthrough: {self.address} refused the connection: {e}", file=sys.stderr)
             self._close(link, from_app=False)
             return
-        with link.lock:
-            if link.closed:
-                host.close()
-                return
-            link.host = host
-            pending, link.pending = link.pending, []
-        for data in pending:
-            self._send(link, host, data)
+        # Drain what the app wrote meanwhile before publishing the connection: a write arriving
+        # during the drain is queued behind it, so the device gets the bytes in the app's order.
+        while True:
+            with link.lock:
+                if link.closed:
+                    host.close()
+                    return
+                if not link.pending:
+                    link.host = host
+                    break
+                pending, link.pending = link.pending, []
+            for data in pending:
+                self._send(link, host, data)
         self._read(link, host)
 
     def _send(self, link: _Link, host: socket.socket, data: bytes) -> None:

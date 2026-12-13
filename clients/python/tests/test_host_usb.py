@@ -121,6 +121,12 @@ class HostUsbTest(unittest.TestCase):
         DrivePassthrough(sim, "05E3", "0761", mine, **self.host.where()).sync()
         self.assertEqual(["attach"], [a["op"] for _, a in sim.commands])
 
+    def test_a_drive_behind_a_hub_is_the_drives_not_the_hubs(self):
+        host = FakeUsbHost(Path(self.tmp.name) / "hub", behind_hub=True)
+        host.plug_in()
+        drives = find_drives(**host.where())
+        self.assertEqual([("1-1.2", 0x0761, "SWIM PRO")], [(d.usb_path, d.product_id, d.product) for d in drives])
+
     def test_no_drive_is_asked_for_by_default(self):
         with self.assertRaises(ValueError):
             DrivePassthrough(RecordedSim(), None, None, self.allowed)

@@ -21,11 +21,15 @@ from typing import Callable
 
 class FakeUsbHost:
     """A Linux host with one USB drive (by default the OpenSwim Pro's, Genesys Logic 05E3:0761
-    "SWIM PRO") on port 1-2, partition sdb1, and a hub without storage beside it."""
+    "SWIM PRO") on port 1-2 (or behind a hub), partition sdb1, and a root hub without storage."""
 
     def __init__(self, root: Path | str, vendor: str = "05e3", product_id: str = "0761",
-                 manufacturer: str = "Genesys Logic", product: str = "SWIM PRO", serial: str = "000000001206") -> None:
+                 manufacturer: str = "Genesys Logic", product: str = "SWIM PRO", serial: str = "000000001206",
+                 behind_hub: bool = False) -> None:
+        """[behind_hub]: the drive is plugged into a hub (1-1, Genesys Logic's 05E3:0610) at 1-1.2,
+        so its sysfs directory is inside the hub's, as on a real host."""
         self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
         self.sys = self.root / "sys"
         self.mounts = self.root / "mounts"
         self.dev_disk = self.root / "dev-disk"
@@ -33,11 +37,19 @@ class FakeUsbHost:
         for d in ("by-uuid", "by-label"):
             (self.dev_disk / d).mkdir(parents=True)
         self._device("usb1", "1d6b", "0002", product="xHCI Host Controller")
-        self.device = self._device("1-2", vendor, product_id, manufacturer=manufacturer, product=product, serial=serial)
+        if behind_hub:
+            hub = self._device("1-1", "05e3", "0610", product="USB2.1 Hub")
+            self.port = "1-1.2"
+            self.device = self._device(self.port, vendor, product_id, under=hub, manufacturer=manufacturer,
+                                       product=product, serial=serial)
+        else:
+            self.port = "1-2"
+            self.device = self._device("1-2", vendor, product_id, manufacturer=manufacturer, product=product,
+                                       serial=serial)
         self.mount_dir = self.root / "media" / product
 
-    def _device(self, name: str, vendor: str, product_id: str, **attrs: str) -> Path:
-        real = self.sys / "devices" / "pci0000:00" / name
+    def _device(self, name: str, vendor: str, product_id: str, under: Path | None = None, **attrs: str) -> Path:
+        real = (under or self.sys / "devices" / "pci0000:00") / name
         real.mkdir(parents=True)
         (real / "idVendor").write_text(vendor + "\n")
         (real / "idProduct").write_text(product_id + "\n")
@@ -50,7 +62,7 @@ class FakeUsbHost:
 
     def plug_in(self, uuid: str = "1a2b-3c4d", label: str = "SWIM PRO") -> None:
         """The drive is plugged in and its FAT partition mounted at [mount_dir], as udisks does."""
-        block = self.device / "1-2:1.0" / "host6" / "target6:0:0" / "6:0:0:0" / "block" / "sdb"
+        block = self.device / f"{self.port}:1.0" / "host6" / "target6:0:0" / "6:0:0:0" / "block" / "sdb"
         (block / "sdb1").mkdir(parents=True, exist_ok=True)
         self.mount_dir.mkdir(parents=True, exist_ok=True)
         escaped = str(self.mount_dir).replace(" ", "\\040")
