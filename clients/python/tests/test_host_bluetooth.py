@@ -1,0 +1,135 @@
+"""`android_simulator.host.bluetooth`: the app's RFCOMM sockets relayed to a stand-in headset on TCP,
+as a real one would be over BlueZ, through a recorded simulator."""
+
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from android_simulator.host.fake import TcpDevice  # noqa: E402
+from android_simulator.host.bluetooth import Recorder, RfcommPassthrough, full_uuid, tcp_transport  # noqa: E402
+
+ADDRESS = "A4:C1:38:00:5A:02"
+
+
+class RecordedSim:
+    def __init__(self) -> None:
+        self.handlers = {}
+        self.commands = []
+        self.changed = threading.Condition()
+
+    def on(self, event, handler):
+        self.handlers[event] = handler
+
+    def emit(self, **event):
+        self.handlers["rfcomm"](event)
+
+    def cmd(self, name, **args):
+        with self.changed:
+            self.commands.append((name, args))
+            self.changed.notify_all()
+        return {}
+
+    def wait_for(self, predicate, timeout=5.0):
+        with self.changed:
+            if not self.changed.wait_for(lambda: predicate(self.commands), timeout):
+                raise AssertionError(f"timed out; commands: {self.commands}")
+
+
+def replies(commands):
+    return [bytes.fromhex(a["value"]) for n, a in commands if a.get("op") == "rfcomm"]
+
+
+class HostBluetoothTest(unittest.TestCase):
+    def start(self, delay=0.0, uuids=None, path=None):
+        self.headset = TcpDevice(lambda data: b"ack:" + data, accept_delay=delay)
+        self.addCleanup(self.headset.close)
+        self.sim = RecordedSim()
+        self.record = Recorder(path)
+        self.relay = RfcommPassthrough(self.sim, ADDRESS.lower(), tcp_transport(self.headset.address),
+                                       uuids, self.record).attach()
+
+    def test_writes_before_the_device_accepts_are_sent_in_order(self):
+        self.start(delay=0.3)
+        self.sim.emit(op="open", address=ADDRESS, socket=1, uuid="0000fef0" + "-0000-1000-8000-00805f9b34fb")
+        self.sim.emit(op="write", address=ADDRESS, socket=1, value="a55a01")
+        self.sim.emit(op="write", address=ADDRESS, socket=1, value="02")
+        self.sim.wait_for(lambda c: b"".join(replies(c)).replace(b"ack:", b"") == b"\xa5\x5a\x01\x02")
+        self.assertEqual(b"\xa5\x5a\x01\x02", b"".join(self.headset.received))
+        name, args = self.sim.commands[0]
+        self.assertEqual(("bluetooth", ADDRESS, 1), (name, args["address"], args["socket"]))
+
+    def test_each_socket_has_its_own_connection(self):
+        self.start()
+        self.sim.emit(op="open", address=ADDRESS, socket=1)
+        self.sim.emit(op="open", address=ADDRESS, socket=2)
+        self.sim.emit(op="write", address=ADDRESS, socket=1, value="01")
+        self.sim.emit(op="write", address=ADDRESS, socket=2, value="02")
+        self.sim.wait_for(lambda c: len(replies(c)) >= 2)
+        by_socket = {a["socket"]: bytes.fromhex(a["value"]) for _, a in self.sim.commands if a.get("op") == "rfcomm"}
+        self.assertEqual({1: b"ack:\x01", 2: b"ack:\x02"}, by_socket)
+
+    def test_the_app_closing_hangs_up_on_the_device(self):
+        self.start()
+        self.sim.emit(op="open", address=ADDRESS, socket=1)
+        self.sim.emit(op="write", address=ADDRESS, socket=1, value="01")
+        self.sim.wait_for(lambda c: replies(c))
+        self.sim.emit(op="close", address=ADDRESS, socket=1)
+        conn = self.headset.connections[0]
+        conn.settimeout(5)
+        self.assertEqual(b"", conn.recv(10))  # the relay's end is closed
+        self.assertNotIn("rfcommClose", [a.get("op") for _, a in self.sim.commands])
+
+    def test_the_device_hanging_up_closes_the_apps_socket(self):
+        self.start()
+        self.sim.emit(op="open", address=ADDRESS, socket=7)
+        self.assertTrue(self.headset.accepted.wait(5))
+        self.headset.hang_up()
+        self.sim.wait_for(lambda c: any(a.get("op") == "rfcommClose" for _, a in c))
+        self.assertEqual({"op": "rfcommClose", "address": ADDRESS, "socket": 7}, self.sim.commands[-1][1])
+        self.assertNotIn(7, self.relay.links)
+
+    def test_a_device_that_refuses_closes_the_apps_socket(self):
+        self.sim = RecordedSim()
+        with socket.socket() as unused:
+            unused.bind(("127.0.0.1", 0))
+            port = unused.getsockname()[1]  # bound, never listening: connecting is refused
+            RfcommPassthrough(self.sim, ADDRESS, tcp_transport(f"tcp:127.0.0.1:{port}")).attach()
+            self.sim.emit(op="open", address=ADDRESS, socket=3)
+            self.sim.wait_for(lambda c: c)
+        self.assertEqual("rfcommClose", self.sim.commands[0][1]["op"])
+
+    def test_other_devices_and_services_are_left_alone(self):
+        self.start(uuids=["fef0"])
+        self.sim.emit(op="open", address="00:11:22:33:44:55", socket=1)
+        self.sim.emit(op="open", address=ADDRESS, socket=2, uuid=full_uuid("110b"))
+        self.sim.emit(op="write", address=ADDRESS, socket=2, value="01")
+        time.sleep(0.3)
+        self.assertEqual({}, self.relay.links)
+        self.assertEqual([], self.headset.connections)
+
+    def test_the_recording_has_every_frame_both_ways(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "headset.jsonl")
+            self.start(uuids=["fef0"], path=path)
+            self.sim.emit(op="open", address=ADDRESS, socket=1, uuid="fef0")
+            self.sim.emit(op="write", address=ADDRESS, socket=1, value="a55a")
+            self.sim.wait_for(lambda c: replies(c))
+            self.sim.emit(op="close", address=ADDRESS, socket=1)
+            lines = [json.loads(l) for l in open(path)]
+        self.assertEqual(
+            [("app", "open", None), ("app", "data", "a55a"), ("device", "data", b"ack:\xa5\x5a".hex()),
+             ("app", "close", None)],
+            [(l["dir"], l["op"], l.get("hex")) for l in lines],
+        )
+        self.assertEqual({"fef0"}, {l["uuid"] for l in lines})
+
+
+if __name__ == "__main__":
+    unittest.main()
