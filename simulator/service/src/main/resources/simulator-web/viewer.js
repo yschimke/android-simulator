@@ -500,6 +500,19 @@
     return v || params.get('version') || undefined;
   }
 
+  // A build a newer one replaced is no longer listed: its app is the one of its repository that
+  // runs its packages (a repository's phone and Wear apps are told apart so), as the server's
+  // `buildsOf` assigns builds, or the repository's only app.
+  function replacedBuildApp(apps) {
+    const repo = (cfg.repository || '').toLowerCase();
+    if (!repo) return null;
+    const siblings = apps.filter((a) => (a.repository || '').toLowerCase() === repo);
+    const built = new Set(cfg.packages || []);
+    const claimed = siblings.filter((a) => Object.values(a.packages || {}).some((p) => built.has(p)));
+    if (claimed.length === 1) return claimed[0];
+    return claimed.length === 0 && siblings.length === 1 ? siblings[0] : null;
+  }
+
   async function discover() {
     if (cfg.modes.length) {
       if (cfg.startupShots) startupShots = cfg.startupShots;
@@ -509,10 +522,7 @@
         try {
           const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
           const apps = r.ok ? await r.json() : [];
-          // A build a newer one replaced is no longer listed: its app is the one of its repository.
-          const repo = (cfg.repository || '').toLowerCase();
-          const app = apps.find((a) => (a.builds || []).some((b) => b.buildId === thisBuild)) ||
-            (repo && apps.find((a) => (a.repository || '').toLowerCase() === repo));
+          const app = apps.find((a) => (a.builds || []).some((b) => b.buildId === thisBuild)) || replacedBuildApp(apps);
           if (app && !session) setVersions(app.versions || [], app.builds, app.appId);
         } catch (_) {}
       }

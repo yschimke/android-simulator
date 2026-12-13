@@ -903,6 +903,7 @@ internal fun Route.installSimulatorBuildRoutes(
           startPath = "$SIM_BUILDS_API/builds/${build.buildId}/sessions",
           bannerHtml = simulatorBuildBanner(build, clock()),
           repository = build.project,
+          packages = build.apks.map { it.packageName }.distinct(),
         ),
       ),
       ContentType.Text.Html,

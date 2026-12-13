@@ -38,8 +38,12 @@ internal fun simulatorViewerBody(
   banner: String? = null,
   /** Markup shown under the bar in place of [banner], already escaped: a build's details. */
   bannerHtml: String? = null,
-  /** A build's repository (`owner/repo`): how its page finds the app it is of. */
+  /**
+   * A build's repository (`owner/repo`) and its APKs' packages: how its page finds the app it is
+   * of, as [buildsOf] does, where no list names the build any more.
+   */
   repository: String? = null,
+  packages: List<String> = emptyList(),
   /** The API levels a device may run here, the default first ([SimulatorRuntime.sdks]). */
   sdks: List<Int> = emptyList(),
   /**
@@ -82,6 +86,7 @@ internal fun simulatorViewerBody(
     put("adminHeader", SIMULATOR_ADMIN_HEADER)
     startPath?.let { put("startPath", it) }
     repository?.let { put("repository", it) }
+    if (packages.isNotEmpty()) put("packages", JsonArray(packages.map(::JsonPrimitive)))
     signInPath?.takeUnless { embed }?.let { put("signIn", it) }
   }
     .toString()
