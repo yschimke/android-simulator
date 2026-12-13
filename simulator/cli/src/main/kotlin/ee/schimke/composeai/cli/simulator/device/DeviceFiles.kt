@@ -26,7 +26,10 @@ internal class DeviceFiles(private val device: VirtualDevice) {
             .sortedBy { it.name }
             .forEach { out.line(if (long) longEntry(it) else it.name) }
         file != null && file.isFile -> out.line(if (long) longEntry(file, path) else path)
-        storage.isSystemDirectory(path) -> Unit
+        storage.isSystemDirectory(path) ->
+          storage.systemEntries(path).forEach {
+            out.line(if (long) "drwxrwx--x 1 root root 4096 2026-01-01 00:00 $it" else it)
+          }
         else -> {
           out.err("ls: $path: No such file or directory")
           exit = 1
@@ -172,6 +175,13 @@ internal class SyncService(private val storage: DeviceStorage) : AdbService {
       val mode = if (file.isDirectory) DIRECTORY or 505 else FILE or 420
       out.write(le("DENT", mode, file.length().toInt(), seconds(file), name.size) + name)
     }
+    if (dir == null) {
+      val now = (System.currentTimeMillis() / 1000).toInt()
+      for (entry in storage.systemEntries(path)) {
+        val name = entry.toByteArray()
+        out.write(le("DENT", DIRECTORY or 505, 4096, now, name.size) + name)
+      }
+    }
     out.write(le("DONE", 0, 0, 0, 0))
   }
 
@@ -201,7 +211,10 @@ internal class SyncService(private val storage: DeviceStorage) : AdbService {
       }
     }
     if (file == null) {
-      fail(out, "$path: Read-only file system (the simulator takes /data/local/tmp and /sdcard)")
+      fail(
+        out,
+        "$path: Read-only file system (the simulator takes /data/local/tmp, /sdcard and a mounted /storage/<uuid>)",
+      )
     } else {
       out.write(le("OKAY", 0))
     }
