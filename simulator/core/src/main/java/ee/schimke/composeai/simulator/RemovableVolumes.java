@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -75,6 +76,29 @@ public final class RemovableVolumes {
       }
     }
     return null;
+  }
+
+  /**
+   * The host file behind a device path on a mounted volume, {@code /storage/<uuid>/…}, where
+   * Android mounts it: null when [path] is not on one. The app's own APIs ({@code
+   * StorageVolume.getDirectory()}) report the host directory, as they do for the shared storage;
+   * this is for the device paths the control channel's {@code files} and {@code shell} commands are
+   * given ({@code /storage/1A2B-3C4D/Music/a.mp3}). A {@code ..} that climbs out of the volume is
+   * refused.
+   */
+  public static File devicePath(String path) {
+    String prefix = "/storage/";
+    if (!path.startsWith(prefix)) return null;
+    String rest = path.substring(prefix.length());
+    int slash = rest.indexOf('/');
+    Volume volume = byUuid(slash < 0 ? rest : rest.substring(0, slash));
+    if (volume == null) return null;
+    Path base = volume.dir.toPath().toAbsolutePath().normalize();
+    Path resolved = slash < 0 ? base : base.resolve(rest.substring(slash + 1)).normalize();
+    if (!resolved.startsWith(base)) {
+      throw new IllegalArgumentException(path + " climbs out of " + base);
+    }
+    return resolved.toFile();
   }
 
   /** A fresh FAT-style UUID ({@code 1A2B-3C4D}) from [seed], stable for the same seed. */

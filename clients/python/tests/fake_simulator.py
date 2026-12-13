@@ -81,6 +81,14 @@ for line in sys.stdin:
             continue
         taps.append(found[c.get("index", 0)])
         out({"id": ident, "ok": True, "result": {"tapped": found[c.get("index", 0)]}})
+    elif name == "swipe":
+        # The content scrolls with the finger.
+        for node in screen:
+            b = node.get("bounds")
+            if b and "y1" in c:
+                dy = c["y2"] - c["y1"]
+                node["bounds"] = [b[0], b[1] + dy, b[2], b[3] + dy]
+        out({"id": ident, "ok": True, "result": {}})
     elif name == "touchpad":
         out({"id": ident, "ok": True, "result": c})
     elif name == "log":

@@ -18,4 +18,4 @@ dependencies = []
 "android_simulator.pytest_plugin" = "android_simulator.pytest_plugin"
 
 [tool.setuptools]
-packages = ["android_simulator"]
+packages = ["android_simulator", "android_simulator.host"]

@@ -2887,8 +2887,12 @@ it: a removable volume backed by the host directory (`dir`, default one in the s
 `uuid` defaults to one derived from the serial). `StorageManager.getStorageVolumes()` lists it
 (removable, not emulated, mounted, `getUuid()` the UUID, described by the label),
 `MEDIA_MOUNTED` announces it, and the external storage documents provider serves it as a root, as
-Android's does: document ids `1A2B-3C4D:Music/a.mp3`, a root titled by the label. A detach ejects
-and unmounts it first (`MEDIA_EJECT`, `MEDIA_UNMOUNTED`): it leaves the volume list, and its
+Android's does: document ids `1A2B-3C4D:Music/a.mp3`, a root titled by the label. Its device path
+is `/storage/1A2B-3C4D`, as on a phone, for the control channel's `files` and `shell` commands
+(the virtual ADB device's own `adb pull` and `adb shell ls` do not reach it yet); the app's own
+APIs (`StorageVolume.getDirectory()`) report the host directory, as they do for the shared storage.
+To pass a drive on the host through, see [the host's own devices](#the-hosts-own-devices).
+A detach ejects and unmounts it first (`MEDIA_EJECT`, `MEDIA_UNMOUNTED`): it leaves the volume list, and its
 documents, granted trees included, no longer open (`FileNotFoundException`). Each step is a `storage`
 event (`mounted` / `unmounted`).
 
@@ -3242,6 +3246,53 @@ if __name__ == "__main__":
     radio.attach(sim)
     sim.serve()                 # until the simulator ends it
 ```
+
+### The host's own devices
+
+`android_simulator.host` passes devices on the host through to the simulated phone, as peers, so
+an app talks to real hardware without a phone (Linux only):
+
+- **A USB drive** (`android_simulator.host.usb`): while a drive with the given ids is mounted on
+  the host, it is plugged into the phone (`usb attach`) with its own manufacturer, product and
+  serial, and a removable volume with the filesystem's UUID and label (a FAT serial upper-cased,
+  `1A2B-3C4D`, as Android reports it), backed by the host's mount point: what the app writes goes
+  to the drive. It is unplugged when the host unmounts it. `--list` shows the mounted drives.
+- **A paired Bluetooth device** (`android_simulator.host.bluetooth`): connected on the phone, and
+  each RFCOMM socket the app opens to it relayed over BlueZ to the RFCOMM channel the device
+  offers the service on (`sdptool browse <address>`). Either side closing closes the other. With
+  `--record`, every frame both ways is one JSON line, to compare with a scripted device.
+  `--transport tcp:HOST:PORT` relays to a TCP socket instead.
+
+```yaml
+peer:
+  - name: headset
+    command: [python3, -m, android_simulator.host.bluetooth, "A4:C1:38:00:5A:02", --uuid, fef0,
+              --channel, "3", --record, build/headset.jsonl]
+    addresses: ["A4:C1:38:00:5A:02"]
+  - name: drive
+    command: [python3, -m, android_simulator.host.usb, --vendor, "05E3", --product, "0761"]
+    events: [ready]
+```
+
+**Nothing on the host is passed through until you allow it there**, whatever a fixture asks for: a
+fixture can come from any repository, and the list of devices it may reach is yours, on this
+machine. A bridge asked for a device that is not on it says how to allow it and leaves it alone.
+
+```bash
+python3 -m android_simulator.host.allow usb 05E3:0761 [--serial 000000001206]
+python3 -m android_simulator.host.allow bluetooth A4:C1:38:00:5A:02
+python3 -m android_simulator.host.allow --list            # --revoke takes one off
+```
+
+The list is `~/.config/android-simulator/host-devices.json`, or the file
+`$ANDROID_SIMULATOR_HOST_DEVICES` names. A drive must also be asked for by its ids (`--vendor`,
+`--product`): there is no "any drive". A `--transport tcp:` stand-in is not the host's device and
+needs no opt-in.
+
+Quote the ids: YAML reads `05E3` as the number 5000. For tests without the hardware,
+`android_simulator.host.fake` has a `FakeUsbHost` (a drive in a fake sysfs, mount table and
+`/dev/disk`, plugged in and out by the test) and a `TcpDevice` (an RFCOMM service on a local port,
+answering each write), for the same bridges.
 
 ### Common checks (`check`)
 
