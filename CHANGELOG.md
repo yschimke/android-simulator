@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/yschimke/android-simulator/compare/v1.2.0...v1.3.0) (2026-12-13)
+
+
+### Bug Fixes
+
+* **cli:** add --version/-V, reject unknown options, and fix macOS bundle version ([#591](https://github.com/yschimke/android-simulator/issues/591)) ([6d288b0](https://github.com/yschimke/android-simulator/commit/6d288b028b65f5b038dc79617467daf9b292e087))
+
 ## [1.2.0](https://github.com/yschimke/android-simulator/compare/v1.1.0...v1.2.0) (2026-12-12)
 
 
