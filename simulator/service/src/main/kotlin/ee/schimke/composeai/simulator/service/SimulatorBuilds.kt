@@ -211,8 +211,16 @@ data class SimulatorBuildRecord(
   val branch: String? = null,
   /** The build variant it is (`sduiDebug`), where the project publishes more than one. */
   val variant: String? = null,
+  /** The PR's title when it was published, as GitHub gave it; null for a branch build. */
+  val prTitle: String? = null,
 ) {
   fun shortSha(): String? = headSha?.take(7)
+
+  /** The PR on GitHub; null for a branch build. */
+  fun prUrl(): String? = pr?.let { "https://github.com/$project/pull/$it" }
+
+  /** The commit it was built from on GitHub, where it is known. */
+  fun commitUrl(): String? = headSha?.let { "https://github.com/$project/commit/$it" }
 
   fun label(): String = buildString {
     append(project)
@@ -226,6 +234,16 @@ data class SimulatorBuildRecord(
   fun stablePath(): String? = branch?.let { b ->
     "/p/$project/$b" + (variant?.let { "?variant=$it" } ?: "")
   }
+
+  /**
+   * Whether [newer] republishes this build: the same PR or branch and variant at the same commit (a
+   * re-run or a second dispatch), so this one has nothing [newer] lacks.
+   */
+  fun republishedBy(newer: SimulatorBuildRecord): Boolean =
+    newer.createdAtEpochMillis > createdAtEpochMillis &&
+      headSha != null &&
+      headSha.equals(newer.headSha, ignoreCase = true) &&
+      sameLine(newer)
 
   /** Whether [other] is an earlier build of the same PR or branch, and the same variant. */
   fun sameLine(other: SimulatorBuildRecord): Boolean =
@@ -245,6 +263,7 @@ data class BuildUploadToken(
   val expiresAtEpochMillis: Long,
   val branch: String? = null,
   val variant: String? = null,
+  val prTitle: String? = null,
 )
 
 /**
@@ -385,6 +404,7 @@ class SimulatorBuildRegistry(
     runUrl: String?,
     branch: String? = null,
     variant: String? = null,
+    prTitle: String? = null,
   ): BuildUploadToken {
     val now = clock()
     uploadTokens.entries.removeIf { (_, t) -> t.expiresAtEpochMillis <= now }
@@ -401,6 +421,7 @@ class SimulatorBuildRegistry(
         expiresAtEpochMillis = now + UPLOAD_TOKEN_TTL_MILLIS,
         branch = branch,
         variant = variant,
+        prTitle = prTitle?.let(::cleanTitle),
       )
     uploadTokens[token] = issued
     return issued
@@ -426,6 +447,7 @@ class SimulatorBuildRegistry(
     startLink: String? = null,
     branch: String? = null,
     variant: String? = null,
+    prTitle: String? = null,
   ): CreateResult {
     sweep()
     val config = project.config
@@ -550,19 +572,21 @@ class SimulatorBuildRegistry(
           startLink = startLink,
           branch = branch,
           variant = variant,
+          prTitle = prTitle?.takeIf { pr != null }?.let(::cleanTitle),
         )
       writeBuildMeta(buildDir, record)
 
-      // Keep the newest 2 builds per PR and variant, and the newest of a branch and variant (its
-      // link moves to it at once); older builds expire in 1 hour, so open sessions can finish.
+      // Keep the newest 2 commits' builds per PR and variant, and the newest of a branch and
+      // variant (its link moves to it at once). A republish of a commit replaces that commit's
+      // earlier build. Replaced builds expire in 1 hour, so open sessions can finish.
       if (pr != null || branch != null) {
         val sameLine =
           listLiveBuilds(project.project)
             .filter { record.sameLine(it) }
             .sortedByDescending { it.createdAtEpochMillis }
         val supersedeAt = now + PR_CLOSE_GRACE_MILLIS
-        val keep = if (branch != null) MAX_BUILDS_PER_BRANCH else MAX_BUILDS_PER_PR
-        for (older in sameLine.drop(keep)) {
+        val replaced = sameLine.toSet() - withoutReplaced(sameLine).toSet()
+        for (older in replaced) {
           if (older.expiresAtEpochMillis > supersedeAt) {
             writeBuildMeta(
               File(buildsDir, older.buildId),
@@ -612,11 +636,13 @@ class SimulatorBuildRegistry(
 
   /**
    * [live] (newest first) without the builds a newer one of their PR or branch and variant has
-   * replaced: beyond the newest [MAX_BUILDS_PER_PR] of a PR, or the newest of a branch.
+   * replaced: a republish of the same commit, or beyond the newest [MAX_BUILDS_PER_PR] of a PR, or
+   * the newest of a branch.
    */
-  private fun withoutReplaced(live: List<SimulatorBuildRecord>): List<SimulatorBuildRecord> {
+  internal fun withoutReplaced(live: List<SimulatorBuildRecord>): List<SimulatorBuildRecord> {
     val kept = mutableListOf<SimulatorBuildRecord>()
-    for (build in live) {
+    for (build in live.sortedByDescending { it.createdAtEpochMillis }) {
+      if (kept.any { build.republishedBy(it) }) continue
       val keep =
         when {
           build.branch != null -> MAX_BUILDS_PER_BRANCH
@@ -938,6 +964,14 @@ class SimulatorBuildRegistry(
     const val PR_CLOSE_GRACE_MILLIS = 60 * 60_000L
     const val TOMBSTONE_TTL_MILLIS = 30L * 24 * 60 * 60_000L
     const val MAX_BUILDS_PER_PR = 2
+
+    /** The longest PR title a build keeps. */
+    const val MAX_PR_TITLE = 200
+
+    /** [title] on one line, without control characters, at most [MAX_PR_TITLE] long. */
+    internal fun cleanTitle(title: String): String? =
+      title.replace(Regex("\\p{Cntrl}+"), " ").trim().take(MAX_PR_TITLE).ifEmpty { null }
+
     const val MAX_BUILDS_PER_BRANCH = 1
     const val MAX_ARCHIVE_ENTRIES = 8
     const val MAX_COMPRESSION_RATIO = 100L

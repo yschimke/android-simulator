@@ -24,7 +24,9 @@ import kotlinx.serialization.json.longOrNull
  * ```
  * - **`on`** matches the event's fields exactly: `event` (`gatt` or `rfcomm`, required), `op`,
  *   `address`, `characteristic` (a GATT event's UUID), `uuid` (an RFCOMM socket's service), and
- *   `value` or `valuePrefix` as bytes in any form a command takes.
+ *   `value` or `valuePrefix` as bytes in any form a command takes. **`valueOffset`** compares them
+ *   with the event's bytes from that offset on, past a header that changes with each write (a
+ *   length or a checksum), so one rule answers a command word whatever surrounds it.
  * - **`device`**, optional, limits a rule to one device's events; its sends go to the device the
  *   event came from.
  * - **`send`** is up to [MAX_SENDS] fixture steps ([SimulatorFixture.COMMANDS] only), each checked
@@ -48,7 +50,7 @@ object SimulatorResponders {
   val EVENTS: Set<String> = setOf("gatt", "rfcomm")
 
   private val ON_KEYS =
-    setOf("event", "op", "address", "characteristic", "uuid", "value", "valuePrefix")
+    setOf("event", "op", "address", "characteristic", "uuid", "value", "valuePrefix", "valueOffset")
   private val RULE_KEYS = setOf("on", "device", "send", "delayMs", "once")
   private val OP = Regex("[A-Za-z]{1,32}")
   private val ADDRESS = Regex("[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
@@ -68,6 +70,8 @@ object SimulatorResponders {
     val uuid: String? = null,
     val value: String? = null,
     val prefix: Boolean = false,
+    /** Where in the event's bytes [value] is compared: a byte offset. */
+    val offset: Int = 0,
   ) {
     fun matches(device: SimulatorDevice, rule: Rule, e: JsonObject): Boolean {
       if (rule.device != null && rule.device != device) return false
@@ -76,7 +80,9 @@ object SimulatorResponders {
       if (address != null && e.string("address")?.uppercase() != address) return false
       if (uuid != null && e.string("uuid")?.let(::fullUuid) != uuid) return false
       if (value != null) {
-        val got = e.string("value")?.lowercase() ?: return false
+        val all = e.string("value")?.lowercase() ?: return false
+        if (all.length < offset * 2) return false
+        val got = all.substring(offset * 2)
         if (if (prefix) !got.startsWith(value) else got != value) return false
       }
       return true
@@ -207,6 +213,15 @@ object SimulatorResponders {
     require(uuid == null || event == "rfcomm") { "\"uuid\" is for rfcomm events (a service)" }
     require(!("value" in on && "valuePrefix" in on)) { "\"on\" has value or valuePrefix, not both" }
     val bytes = on["value"] ?: on["valuePrefix"]
+    val offset =
+      when (val o = on["valueOffset"]) {
+        null -> 0
+        else -> {
+          require(bytes != null) { "\"valueOffset\" needs value or valuePrefix" }
+          (o as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in 0..511 }
+            ?: error("\"on\".\"valueOffset\" is 0..511")
+        }
+      }
     Match(
       event = event!!,
       op = text("op", OP),
@@ -215,6 +230,7 @@ object SimulatorResponders {
       value =
         bytes?.let { hex(it) ?: error("\"on\" value is bytes: hex, {text}, {base64} or 0..255s") },
       prefix = "valuePrefix" in on,
+      offset = offset,
     )
   }
 

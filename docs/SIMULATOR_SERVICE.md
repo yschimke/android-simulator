@@ -643,7 +643,10 @@ declarative rules that sim-web evaluates against the session's events:
 - **`on`** matches an event's fields exactly. `event` is required and is `gatt` or `rfcomm`; the
   other fields are `op`, `address`, `characteristic` (a GATT event's UUID), `uuid` (an RFCOMM
   socket's service), and `value` or `valuePrefix` as bytes in any form a command takes (hex,
-  `{text}`, `{base64}`, 0–255s). UUIDs match in short or 128-bit form.
+  `{text}`, `{base64}`, 0–255s). UUIDs match in short or 128-bit form. `valueOffset` (0–511)
+  compares `value` or `valuePrefix` with the event's bytes from that offset on, past a header that
+  changes with every write: a framed protocol with a length or checksum before its command word
+  needs one rule per command, not one per frame.
 - **`device`**, optional, limits a rule to one device's events. Its sends go to the device the
   event came from.
 - **`send`** is 1–8 fixture-style steps (`{"cmd": "bluetooth", …}`, fixture commands only, no

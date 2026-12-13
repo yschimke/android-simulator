@@ -27,6 +27,7 @@ import java.util.Base64
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
@@ -57,6 +58,9 @@ class WebPreviewShots {
   private val shots = mutableListOf<Shot>()
   private val errors = mutableListOf<String>()
 
+  /** When builds are published: 3 hours before the page's fixed time, so their pages say so. */
+  private var buildsNow = FIXED_TIME - 3 * 3_600_000L
+
   @Test
   fun `walk the pages`() {
     val out =
@@ -68,7 +72,8 @@ class WebPreviewShots {
     val registry = SimulatorAppRegistry(File(dir.toFile(), "apps"), onLog = {})
     val startupShots =
       SimulatorStartupShots(File(dir.toFile(), "shots"), clock = { 0L }, onLog = {})
-    val builds = SimulatorBuildRegistry(File(dir.toFile(), "sim-builds"), onLog = {})
+    val builds =
+      SimulatorBuildRegistry(File(dir.toFile(), "sim-builds"), clock = { buildsNow }, onLog = {})
     val sim =
       ServeSimulator(
         registry = registry,
@@ -149,6 +154,7 @@ class WebPreviewShots {
             isOperator = { it.request.headers[SIMULATOR_ADMIN_HEADER] == TOKEN },
             signedInLogin = { null },
             signIn = SimulatorSignIn(startPath = "/auth/github", logoutPath = "/auth/logout"),
+            clock = { FIXED_TIME },
           )
         }
       }
@@ -760,9 +766,26 @@ class WebPreviewShots {
           body = SimulatorFixtures.phoneApk().inputStream(),
           branch = branch,
           variant = variant,
+          prTitle = pr?.let { "Add a loud banner for trying out simulator PR builds" },
         )
       assertTrue(created is SimulatorBuildRegistry.CreateResult.Ok, "$created")
     }
+    // The PR's first build published again at the same commit, a minute on: it replaces the
+    // first, which the menu no longer lists.
+    buildsNow += 60_000L
+    val republished =
+      builds.createBuild(
+        project,
+        pr = 12,
+        headSha = "1".repeat(7) + "0".repeat(33),
+        publisher = "octocat",
+        runUrl = "https://github.com/example/demo/actions/runs/42",
+        requestedVisibility = "link",
+        body = SimulatorFixtures.phoneApk().inputStream(),
+        prTitle = "Add a loud banner for trying out simulator PR builds",
+      )
+    assertIs<SimulatorBuildRegistry.CreateResult.Ok>(republished)
+    buildsNow = FIXED_TIME
     registry.putConfig("demo", SimulatorAppConfig(label = "Demo", repository = "example/demo"))
     page = browser.newContext(contextOptions()).newPage()
     watch(page)
@@ -776,6 +799,13 @@ class WebPreviewShots {
       "viewer-version-builds",
       "Viewer: the version menu, a pull request's and a branch's builds",
     )
+
+    // A pull request build's own page: the PR's title and links, the commit, who published it.
+    page = browser.newContext(contextOptions()).newPage()
+    watch(page)
+    page.navigate("$base/b/${republished.build.buildId}")
+    await(".build-info")
+    shot("viewer-build-pr", "Viewer: a pull request build, its PR, commit and workflow run")
 
     // Last, as it changes the app's config: an embed anyone may start, seen by a visitor who is
     // neither signed in nor the operator, its phone switched to a foldable before it starts.

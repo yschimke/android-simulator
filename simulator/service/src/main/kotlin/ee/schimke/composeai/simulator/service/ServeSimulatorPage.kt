@@ -36,6 +36,8 @@ internal fun simulatorViewerBody(
   versions: List<String> = emptyList(),
   startPath: String? = null,
   banner: String? = null,
+  /** Markup shown under the bar in place of [banner], already escaped: a build's details. */
+  bannerHtml: String? = null,
   /** The API levels a device may run here, the default first ([SimulatorRuntime.sdks]). */
   sdks: List<Int> = emptyList(),
   /**
@@ -85,7 +87,8 @@ internal fun simulatorViewerBody(
   val home =
     if (embed) ""
     else """<a class="muted crumb" href="/">All apps</a><span class="muted crumb-sep">/</span>"""
-  val bannerHtml = banner?.let { """<p class="message muted">${html(it)}</p>""" }.orEmpty()
+  val bannerBlock =
+    bannerHtml ?: banner?.let { """<p class="message muted">${html(it)}</p>""" }.orEmpty()
   val events =
     if (embed) ""
     else
@@ -119,7 +122,7 @@ internal fun simulatorViewerBody(
       <button id="sim-stop" class="danger" type="button" hidden title="End the session and shut the devices down">End session</button>
     </div>
   </header>
-  $bannerHtml
+  $bannerBlock
   <div id="sim-prompts" class="prompts" aria-live="polite">
     <span id="sim-camera" class="camera-ask" role="group" aria-label="Camera" hidden>$ICON_CAMERA<span id="sim-camera-text"></span> <button id="sim-camera-mine" type="button" class="primary">Use my camera</button> <button id="sim-camera-card" type="button">Test card</button></span>
     <span id="sim-hosts" class="camera-ask" role="group" aria-label="Network" hidden>$ICON_GLOBE<span id="sim-hosts-text"></span> <button id="sim-hosts-allow" type="button" class="primary">Allow</button> <button id="sim-hosts-block" type="button">Block</button></span>
@@ -210,6 +213,73 @@ private const val ICON_FULL =
   """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
 private const val ICON_MORE =
   """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" fill="currentColor"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/><circle cx="12.5" cy="8" r="1.3" fill="currentColor"/></svg>"""
+
+/**
+ * What a build is, under the bar on `/b/{id}`: its PR (title and link) or branch, the commit, who
+ * published it and when, its workflow run, and when it expires.
+ */
+internal fun simulatorBuildBanner(build: SimulatorBuildRecord, now: Long): String {
+  fun link(href: String, text: String) =
+    """<a href="${html(href)}" target="_blank" rel="noopener">${html(text)}</a>"""
+  val what =
+    when {
+      build.pr != null -> {
+        val pr = link(build.prUrl()!!, "${build.project}#${build.pr}")
+        val title = build.prTitle?.let { """ <span class="build-title">${html(it)}</span>""" }
+        "Pull request $pr" + title.orEmpty()
+      }
+      build.branch != null ->
+        "Branch " + link("https://github.com/${build.project}/tree/${build.branch}", build.branch)
+      else -> html(build.project)
+    }
+  val facts = buildList {
+    build.variant?.let { add("variant ${html(it)}") }
+    build.commitUrl()?.let { add("commit " + link(it, build.shortSha()!!)) }
+    add(
+      "published by " +
+        link("https://github.com/${build.publisher}", "@${build.publisher}") +
+        " " +
+        html(ago(now - build.createdAtEpochMillis)),
+    )
+    build.runUrl?.let { add(link(it, "workflow run")) }
+    add(html(build.modes.joinToString(" + ")))
+    add("%.1f MB".format(build.totalBytes / (1024.0 * 1024.0)))
+    add(
+      "sha256 <code>${html(build.archiveSha256.take(12))}</code>",
+    )
+    add(
+      """expires <time datetime="${java.time.Instant.ofEpochMilli(build.expiresAtEpochMillis)}">""" +
+        html(until(build.expiresAtEpochMillis - now)) +
+        "</time>",
+    )
+  }
+  return """<section class="build-info" aria-label="Build"><p class="build-what">$what</p>""" +
+    """<p class="muted build-facts">${facts.joinToString(" · ")}</p></section>"""
+}
+
+/** [millis] in the past, roughly: `just now`, `5 minutes ago`, `3 hours ago`, `2 days ago`. */
+internal fun ago(millis: Long): String {
+  val minutes = millis / 60_000L
+  return when {
+    minutes < 1 -> "just now"
+    minutes < 60 -> plural(minutes, "minute") + " ago"
+    minutes < 48 * 60 -> plural(minutes / 60, "hour") + " ago"
+    else -> plural(minutes / (24 * 60), "day") + " ago"
+  }
+}
+
+/** [millis] ahead, roughly: `in 40 minutes`, `in 5 hours`, `in 9 days`. */
+internal fun until(millis: Long): String {
+  val minutes = millis / 60_000L
+  return when {
+    minutes < 1 -> "now"
+    minutes < 60 -> "in " + plural(minutes, "minute")
+    minutes < 48 * 60 -> "in " + plural(minutes / 60, "hour")
+    else -> "in " + plural(minutes / (24 * 60), "day")
+  }
+}
+
+private fun plural(n: Long, unit: String) = if (n == 1L) "1 $unit" else "$n ${unit}s"
 
 /** Shown on `/b/{id}` for a build whose tombstone is still kept after expiry. */
 internal fun simulatorBuildExpiredBody(build: SimulatorBuildRecord): String {

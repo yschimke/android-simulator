@@ -449,6 +449,11 @@
   // request and branch builds the visitor may run, each of which opens its own page. On a build's page
   // (`cfg.appId` is `build:<id>`) that build is chosen, and a release opens the app's page.
   const thisBuild = cfg.appId.startsWith('build:') ? cfg.appId.slice(6) : null;
+  // `PR #782 · Add a loud banner… · sduiDebug (f13f094)`: the PR's title, cut to fit a menu.
+  function buildLabel(b) {
+    const title = b.title ? (b.title.length > 48 ? b.title.slice(0, 47) + '…' : b.title) : '';
+    return (b.pr ? 'PR #' + b.pr : b.branch ? b.branch : 'Build') + (title ? ' · ' + title : '') + (b.variant ? ' · ' + b.variant : '') + (b.sha ? ' (' + b.sha + ')' : '');
+  }
   let versionMenu = { versions: [], builds: [], appId: null };
   function setVersions(versions, builds, appId) {
     versionMenu = { versions, builds: builds || [], appId: appId || null };
@@ -462,7 +467,12 @@
       const builds = versionMenu.builds.filter(of);
       if (!builds.length) continue;
       const group = document.createElement('optgroup'); group.label = label;
-      builds.forEach((b) => option(group, 'build:' + b.buildId, (b.pr ? 'PR #' + b.pr : b.branch ? b.branch : 'Build') + (b.variant ? ' · ' + b.variant : '') + (b.sha ? ' (' + b.sha + ')' : '')));
+      builds.forEach((b) => {
+        option(group, 'build:' + b.buildId, buildLabel(b));
+        // The whole title, and when it was published, where the menu's label cuts it short.
+        const o = group.lastChild;
+        o.title = [b.title, b.publishedAtEpochMillis ? 'published ' + new Date(b.publishedAtEpochMillis).toLocaleString() : ''].filter(Boolean).join(' · ');
+      });
       sel.appendChild(group);
     }
     const values = Array.from(sel.options).map((o) => o.value);

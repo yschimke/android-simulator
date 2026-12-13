@@ -349,6 +349,9 @@ internal data class SimulatorAppBuildV1(
   val path: String,
   val branch: String? = null,
   val variant: String? = null,
+  /** The PR's title when it was published. */
+  val title: String? = null,
+  val publishedAtEpochMillis: Long? = null,
 )
 
 @Serializable
@@ -845,8 +848,10 @@ internal fun Route.installSimulatorRoutes(
   suspend fun listableBuilds(operator: Boolean, login: String?): List<SimulatorBuildRecord> {
     val store = simulator.builds
     if (!enabled || store == null || (!operator && login == null)) return emptyList()
+    // Builds a newer one replaced (a republish of the same commit, an older push) are only
+    // finishing their hour: their own links still open them, but no list offers them.
     return withContext(Dispatchers.IO) {
-      store.listLiveBuilds().filter {
+      store.withoutReplaced(store.listLiveBuilds()).filter {
         store.canList(it, login, operator) && store.canView(it, login, isOperator = false)
       }
     }
@@ -2157,6 +2162,8 @@ private fun summary(
           path = "/b/${it.buildId}",
           branch = it.branch,
           variant = it.variant,
+          title = it.prTitle,
+          publishedAtEpochMillis = it.createdAtEpochMillis,
         )
       },
     startupShots = startupShots,

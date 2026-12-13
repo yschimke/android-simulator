@@ -130,6 +130,8 @@ internal fun Route.installSimulatorBuildRoutes(
   buildReady: (String) -> Boolean? = { id ->
     builds.getBuild(id)?.takeIf { !it.expired }?.let { true }
   },
+  /** Now, for a build page's "published 3 hours ago" and "expires in 9 days". */
+  clock: () -> Long = System::currentTimeMillis,
 ) {
   val sessions = simulator.sessions
 
@@ -447,6 +449,7 @@ internal fun Route.installSimulatorBuildRoutes(
         publisher = claims.actor,
         runUrl = claims.runUrl,
         variant = req.variant,
+        prTitle = prInfo.title,
       )
     call.json(
       HttpStatusCode.OK,
@@ -478,7 +481,7 @@ internal fun Route.installSimulatorBuildRoutes(
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
 
-    val (project, pr, headSha, publisher, runUrl, branch, variant) =
+    val (project, pr, headSha, publisher, runUrl, branch, variant, prTitle) =
       if (bearer != null && bearer.startsWith("cpsim_")) {
         val tok =
           builds.consumeUploadToken(bearer)
@@ -494,7 +497,16 @@ internal fun Route.installSimulatorBuildRoutes(
               "sim_project_unknown",
               "project ${tok.project} is no longer registered",
             )
-        UploadAuth(proj, tok.pr, tok.headSha, tok.publisher, tok.runUrl, tok.branch, tok.variant)
+        UploadAuth(
+          proj,
+          tok.pr,
+          tok.headSha,
+          tok.publisher,
+          tok.runUrl,
+          tok.branch,
+          tok.variant,
+          tok.prTitle,
+        )
       } else if (isOperator(call)) {
         val projParam = call.request.queryParameters["project"]?.trim().orEmpty()
         val parts = projParam.split('/', limit = 2)
@@ -549,6 +561,7 @@ internal fun Route.installSimulatorBuildRoutes(
             startLink = startLink,
             branch = branch,
             variant = variant,
+            prTitle = prTitle,
           )
         }
       }
@@ -876,10 +889,6 @@ internal fun Route.installSimulatorBuildRoutes(
       )
       return@get
     }
-    val expires = Instant.ofEpochMilli(build.expiresAtEpochMillis).toString()
-    val mb = "%.1f MB".format(build.totalBytes / (1024.0 * 1024.0))
-    val banner =
-      "Published by @${build.publisher} · ${build.modes.joinToString(" + ")} · $mb · sha256 ${build.archiveSha256.take(12)} · expires $expires"
     call.respondText(
       page(
         build.label(),
@@ -892,7 +901,7 @@ internal fun Route.installSimulatorBuildRoutes(
           modes = build.modes,
           signInPath = signIn?.startPath,
           startPath = "$SIM_BUILDS_API/builds/${build.buildId}/sessions",
-          banner = banner,
+          bannerHtml = simulatorBuildBanner(build, clock()),
         ),
       ),
       ContentType.Text.Html,
@@ -1048,6 +1057,7 @@ private data class UploadAuth(
   val runUrl: String?,
   val branch: String? = null,
   val variant: String? = null,
+  val prTitle: String? = null,
 )
 
 private val SHA_HEX = Regex("[0-9a-fA-F]{40}")
