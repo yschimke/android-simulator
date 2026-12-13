@@ -3273,6 +3273,21 @@ peer:
     events: [ready]
 ```
 
+**Nothing on the host is passed through until you allow it there**, whatever a fixture asks for: a
+fixture can come from any repository, and the list of devices it may reach is yours, on this
+machine. A bridge asked for a device that is not on it says how to allow it and leaves it alone.
+
+```bash
+python3 -m android_simulator.host.allow usb 05E3:0761 [--serial 000000001206]
+python3 -m android_simulator.host.allow bluetooth A4:C1:38:00:5A:02
+python3 -m android_simulator.host.allow --list            # --revoke takes one off
+```
+
+The list is `~/.config/android-simulator/host-devices.json`, or the file
+`$ANDROID_SIMULATOR_HOST_DEVICES` names. A drive must also be asked for by its ids (`--vendor`,
+`--product`): there is no "any drive". A `--transport tcp:` stand-in is not the host's device and
+needs no opt-in.
+
 Quote the ids: YAML reads `05E3` as the number 5000. For tests without the hardware,
 `android_simulator.host.fake` has a `FakeUsbHost` (a drive in a fake sysfs, mount table and
 `/dev/disk`, plugged in and out by the test) and a `TcpDevice` (an RFCOMM service on a local port,

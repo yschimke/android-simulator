@@ -16,6 +16,9 @@ As a peer, from a fixture:
         command: [python3, -m, android_simulator.host.usb, --vendor, "05E3", --product, "0761"]  # quoted: YAML reads 05E3 as 5000
         events: [ready]
 
+Only a drive you have allowed on this host is passed through, whatever the fixture asks for:
+`python3 -m android_simulator.host.allow usb 05E3:0761` (see `android_simulator.host.allow`).
+
 Linux only: the drive is found under /sys/bus/usb/devices, its partitions' mounts in
 /proc/self/mounts, and its UUID and label under /dev/disk/by-uuid and /dev/disk/by-label.
 """
@@ -27,6 +30,8 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from .allow import Allowlist, how_to_allow
 
 
 @dataclass(frozen=True)
@@ -158,20 +163,36 @@ class DrivePassthrough:
     """Keeps the simulated phone's USB in step with the host's: [sync] plugs in a matching drive
     that has been mounted and unplugs one that has gone."""
 
-    def __init__(self, sim, vendor_id: int | str | None = None, product_id: int | str | None = None, **where) -> None:
-        """[vendor_id] and [product_id] as numbers or hex (`"05E3"`); None matches any."""
+    def __init__(self, sim, vendor_id: int | str, product_id: int | str, allow: Allowlist | None = None,
+                 **where) -> None:
+        """[vendor_id] and [product_id] as numbers or hex (`"05E3"`): the one drive the fixture asks
+        for. It is passed through only if [allow] (the user's list, by default) has it too."""
+        if vendor_id is None or product_id is None:
+            raise ValueError("a drive's vendor and product ids are needed: no host drive is passed through by default")
         self.sim = sim
         self.vendor_id = _hex(vendor_id) if isinstance(vendor_id, str) else vendor_id
         self.product_id = _hex(product_id) if isinstance(product_id, str) else product_id
+        self._allow = allow  # None: the user's list, read again at each sync (allowed while running)
+        self.allow = allow if allow is not None else Allowlist()
         self.where = where
         self.attached: HostDrive | None = None
+        self._refused: set = set()
 
     def wanted(self, drive: HostDrive) -> bool:
-        return (self.vendor_id is None or drive.vendor_id == self.vendor_id) and (
-            self.product_id is None or drive.product_id == self.product_id
-        )
+        if (drive.vendor_id, drive.product_id) != (self.vendor_id, self.product_id):
+            return False
+        if self.allow.allows_usb(drive.vendor_id, drive.product_id, drive.serial):
+            return True
+        key = (drive.vendor_id, drive.product_id, drive.serial)
+        if key not in self._refused:  # said once per drive, not every poll
+            self._refused.add(key)
+            print(f"{drive.product or drive.usb_path}: "
+                  + how_to_allow("usb", f"{drive.vendor_id:04X}:{drive.product_id:04X}"), file=sys.stderr)
+        return False
 
     def sync(self) -> None:
+        if self._allow is None:
+            self.allow = Allowlist()
         drive = next((d for d in find_drives(**self.where) if self.wanted(d)), None)
         if drive == self.attached:
             return
@@ -203,8 +224,8 @@ def _hex(text: str) -> int:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--vendor", type=_hex, help="USB vendor id, hex (05E3)")
-    parser.add_argument("--product", type=_hex, help="USB product id, hex (0761)")
+    parser.add_argument("--vendor", type=_hex, help="USB vendor id, hex (05E3); needed but for --list")
+    parser.add_argument("--product", type=_hex, help="USB product id, hex (0761); needed but for --list")
     parser.add_argument("--interval", type=float, default=1.0, help="seconds between looks")
     parser.add_argument("--list", action="store_true", help="list the host's mounted USB drives and exit")
     parser.add_argument("--sys-root", default="/sys", help=argparse.SUPPRESS)
@@ -217,6 +238,8 @@ def main(argv: list[str] | None = None) -> None:
             print(f"{d.vendor_id:04X}:{d.product_id:04X} {d.product or '?'} {d.label or '?'} "
                   f"{android_uuid(d.uuid) or '?'} {d.mount}")
         return
+    if args.vendor is None or args.product is None:
+        parser.error("--vendor and --product: the drive to pass through (see --list)")
     from android_simulator import Simulator
 
     sim = Simulator.peer()

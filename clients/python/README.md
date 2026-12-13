@@ -31,7 +31,8 @@ real world (`tests/conformance_peer.py`).
 
 `android_simulator.host` passes the host's own devices through to the simulated phone, as peers
 (Linux): a mounted USB drive (`host.usb`) and a paired Bluetooth device's RFCOMM services
-(`host.bluetooth`, over BlueZ). `host.fake` stands in for both in tests. See
+(`host.bluetooth`, over BlueZ), each only once allowed on the host (`host.allow`). `host.fake`
+stands in for both in tests. See
 [the host's own devices](../../docs/SIMULATOR.md#the-hosts-own-devices).
 
 See [docs/TESTING.md](../../docs/TESTING.md). Tests: `python3 -m unittest discover -s tests`.

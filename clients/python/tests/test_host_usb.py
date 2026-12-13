@@ -9,6 +9,12 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import json  # noqa: E402
+from unittest import mock  # noqa: E402
+
+from android_simulator.host.allow import Allowlist  # noqa: E402
 from android_simulator.host.fake import FakeUsbHost  # noqa: E402
 from android_simulator.host.usb import DrivePassthrough, android_uuid, find_drives  # noqa: E402
 
@@ -26,6 +32,12 @@ class HostUsbTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.host = FakeUsbHost(Path(self.tmp.name))
+        self.allowed = self.allow({"usb": [{"vendorId": "05E3", "productId": "0761"}]})
+
+    def allow(self, entries) -> Allowlist:
+        path = Path(self.tmp.name) / "host-devices.json"
+        path.write_text(json.dumps(entries))
+        return Allowlist(path)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -53,7 +65,7 @@ class HostUsbTest(unittest.TestCase):
 
     def test_plugging_and_unplugging_on_the_host_does_so_on_the_phone(self):
         sim = RecordedSim()
-        passthrough = DrivePassthrough(sim, 0x05E3, 0x0761, **self.host.where())
+        passthrough = DrivePassthrough(sim, 0x05E3, 0x0761, self.allowed, **self.host.where())
         passthrough.sync()
         self.assertEqual([], sim.commands)
         self.host.plug_in()
@@ -70,8 +82,48 @@ class HostUsbTest(unittest.TestCase):
     def test_another_drive_is_left_alone(self):
         self.host.plug_in()
         sim = RecordedSim()
-        DrivePassthrough(sim, 0x0781, 0x5581, **self.host.where()).sync()
+        DrivePassthrough(sim, 0x0781, 0x5581, self.allowed, **self.host.where()).sync()
         self.assertEqual([], sim.commands)
+
+    def test_a_drive_the_user_has_not_allowed_stays_on_the_host(self):
+        self.host.plug_in()
+        sim = RecordedSim()
+        passthrough = DrivePassthrough(sim, "05E3", "0761", self.allow({}), **self.host.where())
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            passthrough.sync()
+            passthrough.sync()
+        self.assertEqual([], sim.commands)
+        self.assertEqual(1, said.getvalue().count("android_simulator.host.allow usb 05E3:0761"), said.getvalue())
+
+    def test_allowing_a_drive_while_running_plugs_it_in(self):
+        self.host.plug_in()
+        path = Path(self.tmp.name) / "mine.json"
+        sim = RecordedSim()
+        with mock.patch.dict(os.environ, {"ANDROID_SIMULATOR_HOST_DEVICES": str(path)}):
+            passthrough = DrivePassthrough(sim, "05E3", "0761", **self.host.where())
+            with contextlib.redirect_stderr(io.StringIO()):
+                passthrough.sync()
+            self.assertEqual([], sim.commands)
+            path.write_text(json.dumps({"usb": [{"vendorId": "05E3", "productId": "0761"}]}))
+            with contextlib.redirect_stderr(io.StringIO()):
+                passthrough.sync()
+        self.assertEqual(["attach"], [a["op"] for _, a in sim.commands])
+
+    def test_an_allowed_serial_is_that_drive_only(self):
+        self.host.plug_in()
+        sim = RecordedSim()
+        other = self.allow({"usb": [{"vendorId": "05e3", "productId": "0761", "serial": "999"}]})
+        with contextlib.redirect_stderr(io.StringIO()):
+            DrivePassthrough(sim, "05E3", "0761", other, **self.host.where()).sync()
+        self.assertEqual([], sim.commands)
+        mine = self.allow({"usb": [{"vendorId": "05E3", "productId": "0761", "serial": "000000001206"}]})
+        DrivePassthrough(sim, "05E3", "0761", mine, **self.host.where()).sync()
+        self.assertEqual(["attach"], [a["op"] for _, a in sim.commands])
+
+    def test_no_drive_is_asked_for_by_default(self):
+        with self.assertRaises(ValueError):
+            DrivePassthrough(RecordedSim(), None, None, self.allowed)
 
 
 if __name__ == "__main__":

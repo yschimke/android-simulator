@@ -17,6 +17,9 @@ As a peer, from a fixture:
 `--channel` is the RFCOMM channel the device offers the service on (`sdptool browse <address>`).
 `--transport tcp:HOST:PORT` relays to a TCP socket instead: a stand-in for the device, in tests.
 
+Only a device you have allowed on this host is relayed, whatever the fixture asks for:
+`python3 -m android_simulator.host.allow bluetooth A4:C1:38:00:5A:02`.
+
 Linux only for the real device: BlueZ's RFCOMM sockets (Python's socket.AF_BLUETOOTH).
 """
 from __future__ import annotations
@@ -30,6 +33,8 @@ import threading
 import time
 from typing import Callable
 
+from .allow import Allowlist, how_to_allow
+
 BASE_UUID_TAIL = "-0000-1000-8000-00805f9b34fb"
 
 
@@ -42,8 +47,11 @@ def full_uuid(uuid: str) -> str:
     return u
 
 
-def rfcomm_transport(address: str, channel: int) -> Callable[[], socket.socket]:
-    """Connects to [address]'s RFCOMM [channel] through BlueZ."""
+def rfcomm_transport(address: str, channel: int, allow: Allowlist | None = None) -> Callable[[], socket.socket]:
+    """Connects to [address]'s RFCOMM [channel] through BlueZ: only a device [allow] (the user's
+    list, by default) has."""
+    if not (allow if allow is not None else Allowlist()).allows_bluetooth(address):
+        raise SystemExit(f"{address}: " + how_to_allow("bluetooth", address.upper()))
     if not hasattr(socket, "AF_BLUETOOTH"):
         raise SystemExit("this Python has no Bluetooth sockets (Linux with BlueZ is needed)")
 
@@ -226,7 +234,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--record", help="append every frame to this file, one JSON line each")
     args = parser.parse_args(argv)
     if args.transport:
-        connect = tcp_transport(args.transport)
+        connect = tcp_transport(args.transport)  # a stand-in, not the host's device: no opt-in needed
     elif args.channel is not None:
         connect = rfcomm_transport(args.address, args.channel)
     else:
