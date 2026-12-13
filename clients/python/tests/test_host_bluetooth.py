@@ -1,6 +1,8 @@
 """`android_simulator.host.bluetooth`: the app's RFCOMM sockets relayed to a stand-in headset on TCP,
 as a real one would be over BlueZ, through a recorded simulator."""
 
+import contextlib
+import io
 import json
 import os
 import socket
@@ -9,10 +11,12 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from android_simulator.host.fake import TcpDevice  # noqa: E402
+from android_simulator.host import bluetooth  # noqa: E402
 from android_simulator.host.bluetooth import Recorder, RfcommPassthrough, full_uuid, tcp_transport  # noqa: E402
 
 ADDRESS = "A4:C1:38:00:5A:02"
@@ -30,9 +34,9 @@ class RecordedSim:
     def emit(self, **event):
         self.handlers["rfcomm"](event)
 
-    def cmd(self, name, **args):
+    def cmd(self, _command, **args):
         with self.changed:
-            self.commands.append((name, args))
+            self.commands.append((_command, args))
             self.changed.notify_all()
         return {}
 
@@ -93,6 +97,26 @@ class HostBluetoothTest(unittest.TestCase):
         self.sim.emit(op="write", address=ADDRESS, socket=1, value="02")  # during the drain
         self.sim.wait_for(lambda c: len(b"".join(replies(c)).replace(b"ack:", b"")) >= 2)
         self.assertEqual(b"\x01\x02", b"".join(self.headset.received))
+
+    def test_the_bridge_listens_before_it_connects_the_device(self):
+        self.start()
+
+        class ConnectOpensASocket(RecordedSim):
+            """The app opens its socket on the connection's broadcast, while `connect` runs."""
+
+            def cmd(self, _command, **args):
+                if args.get("op") == "connect":
+                    self.emit(op="open", address=ADDRESS, socket=5)
+                return super().cmd(_command, **args)
+
+            def serve(self):
+                pass
+
+        sim = ConnectOpensASocket()
+        with mock.patch("android_simulator.Simulator.peer", return_value=sim), \
+                contextlib.redirect_stderr(io.StringIO()):
+            bluetooth.main([ADDRESS, "--uuid", "fef0", "--transport", self.headset.address])
+        self.assertTrue(self.headset.accepted.wait(5))  # the open was relayed
 
     def test_each_socket_has_its_own_connection(self):
         self.start()

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass
@@ -95,8 +96,14 @@ def _unescape_mount(field: str) -> str:
 
 
 def _unescape_udev(name: str) -> str:
-    """A /dev/disk/by-label name: udev writes a space as `\\x20`."""
-    return bytes(name, "latin-1").decode("unicode_escape") if "\\x" in name else name
+    """A /dev/disk/by-label name: udev writes each unsafe byte as `\\xNN` (a space as `\\x20`) and
+    keeps valid UTF-8 (`音楽\\x20Drive`), so the escapes are bytes of the UTF-8 label."""
+    if "\\x" not in name:
+        return name
+    out = bytearray()
+    for i, part in enumerate(re.split(r"\\x([0-9a-fA-F]{2})", name)):
+        out += bytes([int(part, 16)]) if i % 2 else part.encode("utf-8", "surrogateescape")
+    return out.decode("utf-8", "replace")
 
 
 def _links(directory: Path) -> dict[str, str]:

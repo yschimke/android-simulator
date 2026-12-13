@@ -127,6 +127,11 @@ class HostUsbTest(unittest.TestCase):
         drives = find_drives(**host.where())
         self.assertEqual([("1-1.2", 0x0761, "SWIM PRO")], [(d.usb_path, d.product_id, d.product) for d in drives])
 
+    def test_a_label_in_any_script_with_escapes(self):
+        host = FakeUsbHost(Path(self.tmp.name) / "unicode")
+        host.plug_in(label="音楽 Drive")  # udev: 音楽\\x20Drive
+        self.assertEqual("音楽 Drive", find_drives(**host.where())[0].label)
+
     def test_no_drive_is_asked_for_by_default(self):
         with self.assertRaises(ValueError):
             DrivePassthrough(RecordedSim(), None, None, self.allowed)

@@ -248,11 +248,13 @@ def main(argv: list[str] | None = None) -> None:
     from android_simulator import Simulator
 
     sim = Simulator.peer()
+    # Listening before connecting: an app that opens its socket on the connection's broadcast does
+    # so while `connect` runs, and an event with no handler yet is not replayed.
+    RfcommPassthrough(sim, args.address, connect, args.uuid or None, Recorder(args.record)).attach()
     if not args.no_connect:
         extra = {"battery": args.battery} if args.battery is not None else {}
         sim.cmd("bluetooth", op="connect", address=args.address.upper(), name=args.name or args.address.upper(),
                 uuids=[full_uuid(u) for u in args.uuid], **extra)
-    RfcommPassthrough(sim, args.address, connect, args.uuid or None, Recorder(args.record)).attach()
     print(f"relaying {args.address}'s RFCOMM to {args.transport or f'channel {args.channel}'}", file=sys.stderr)
     sim.serve()
 
