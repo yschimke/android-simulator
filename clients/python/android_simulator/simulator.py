@@ -456,16 +456,27 @@ class Simulator:
         display: int | None = None,
         **selector: Any,
     ) -> list[dict]:
-        """Swipes up (scrolling content down) until [label] is shown."""
+        """Swipes up (scrolling content down) until [label] is shown clear of the screen's bottom
+        edge: a node only peeking in there (under the gesture bar, its center within the bottom
+        tenth) is nudged up by a shorter swipe, as a tap on it would miss."""
         where = _target(device, display)
+        size = None
+        nodes: list[dict] = []
         for _ in range(max_swipes + 1):
             nodes = self.find(label, device=device, display=display, **selector)
-            if nodes:
+            if size is None:
+                info = self.info(device, display)
+                size = info.get("width", 540), info.get("height", 960)
+            w, h = size
+            if nodes and any(_clear_of_bottom(n, h) for n in nodes):
                 return nodes
-            info = self.info(device, display)
-            w, h = info.get("width", 540), info.get("height", 960)
-            self.cmd("swipe", x1=w // 2, y1=int(h * 0.8), x2=w // 2, y2=int(h * 0.3), **where)
+            if nodes:  # at the bottom edge: a short swipe, so it is not scrolled past the top
+                self.cmd("swipe", x1=w // 2, y1=int(h * 0.6), x2=w // 2, y2=int(h * 0.4), **where)
+            else:
+                self.cmd("swipe", x1=w // 2, y1=int(h * 0.8), x2=w // 2, y2=int(h * 0.3), **where)
             self.wait_still(1500, device=device, display=display)
+        if nodes:
+            return nodes  # it never left the edge (the end of the content): tap it there
         raise SimulatorError(f"{label or selector} is not shown after {max_swipes} swipes")
 
     def type_text(
@@ -780,6 +791,14 @@ def _selectors(label: str | None, selector: dict) -> list[dict]:
     if label is None:
         return [selector]
     return [{"text": label}, {"desc": label}, {"textContains": label}, {"descContains": label}]
+
+
+def _clear_of_bottom(node: dict, height: int) -> bool:
+    """Whether [node]'s center is above the screen's bottom tenth (no bounds: assume so)."""
+    bounds = node.get("bounds")
+    if not bounds or len(bounds) != 4:
+        return True
+    return (bounds[1] + bounds[3]) / 2 <= height * 0.9
 
 
 def _walk(node: Any, out: list[dict]) -> None:

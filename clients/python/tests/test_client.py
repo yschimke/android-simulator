@@ -110,6 +110,19 @@ class ClientTest(unittest.TestCase):
         self.assertIn({"cmd": "info", "display": 1}, sent)
         self.assertEqual({"cmd": "tap", "display": None}, sent[-1])
 
+    def test_scroll_to_nudges_a_node_off_the_bottom_edge_before_a_tap(self):
+        sim = start([{"text": "Vocal", "bounds": [243, 931, 298, 961]}, {"text": "Top", "bounds": [0, 0, 10, 10]}])
+        try:
+            sim.tap("Vocal", scroll=True, settle=False)
+            sent = [c["cmd"] for c in sim.cmd("sent")["sent"]]
+            self.assertEqual(1, sent.count("swipe"))
+            tapped = sim.cmd("taps")["taps"][0]["bounds"]
+            self.assertLessEqual((tapped[1] + tapped[3]) / 2, 960 * 0.9)
+            sim.tap("Top", scroll=True, settle=False)
+            self.assertEqual(1, [c["cmd"] for c in sim.cmd("sent")["sent"]].count("swipe"))
+        finally:
+            sim.close()
+
     def test_touchpad_sends_a_gesture_or_a_stroke(self):
         self.assertEqual(
             {"gesture": "swipe_forward", "display": 1},
