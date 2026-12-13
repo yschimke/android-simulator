@@ -156,4 +156,37 @@ class SimulatorRespondersTest {
       SimulatorResponders.fullUuid("2A37"),
     )
   }
+
+  @Test
+  fun `valueOffset matches a command word past a header that changes with each write`() {
+    val engine =
+      engine(
+        """[{"on": {"event": "rfcomm", "op": "write", "address": "A4:C1:38:00:5A:02",
+                    "valuePrefix": "0e000000", "valueOffset": 2},
+             "send": [{"cmd": "bluetooth", "op": "rfcomm", "address": "A4:C1:38:00:5A:02",
+                       "value": "a55a"}]}]""",
+      )
+    fun write(value: String) =
+      event("""{"event":"rfcomm","op":"write","address":"A4:C1:38:00:5A:02","value":"$value"}""")
+    // Two writes of the same command, each with its own checksum in front, and a value after.
+    assertEquals(1, engine.onEvent(SimulatorDevice.PHONE, write("12340e00000001")).size)
+    assertEquals(1, engine.onEvent(SimulatorDevice.PHONE, write("abcd0e00000002")).size)
+    // Another command, or a write too short to reach the offset, matches nothing.
+    assertEquals(0, engine.onEvent(SimulatorDevice.PHONE, write("12342500000001")).size)
+    assertEquals(0, engine.onEvent(SimulatorDevice.PHONE, write("1234")).size)
+  }
+
+  @Test
+  fun `valueOffset needs bytes to compare and stays in range`() {
+    val rule = { on: String ->
+      parse(
+        """[{"on": {"event": "rfcomm", $on},
+             "send": [{"cmd": "bluetooth", "op": "rfcommClose", "address": "A4:C1:38:00:5A:02"}]}]""",
+      )
+    }
+    assertIs<SimulatorResponders.Parsed.Invalid>(rule(""""valueOffset": 4"""))
+    assertIs<SimulatorResponders.Parsed.Invalid>(rule(""""value": "01", "valueOffset": 512"""))
+    assertIs<SimulatorResponders.Parsed.Invalid>(rule(""""value": "01", "valueOffset": "4""""))
+    assertIs<SimulatorResponders.Parsed.Ok>(rule(""""value": "01", "valueOffset": 511"""))
+  }
 }

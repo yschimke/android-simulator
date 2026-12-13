@@ -431,8 +431,12 @@ taking, and that the operator can see in the build record who asked for the code
 
 | Build | Ends |
 | --- | --- |
-| PR build | **1 h after the PR merges or closes**; 1 h after a newer build of the same PR replaces it (the newest two are kept); or at `hardTtlDays` (default 14), whichever comes first |
+| PR build | **1 h after the PR merges or closes**; 1 h after a newer build of the same PR replaces it (the newest two commits are kept, and a republish of a commit replaces that commit's earlier build); or at `hardTtlDays` (default 14), whichever comes first |
 | Branch build | `branchTtlDays` after its push (default 30, at most 90); 1 h after a newer build of the same branch and variant replaces it; or 1 h after the branch is deleted |
+
+A replaced build is finishing its hour: its own link still opens it, but the app's version menu no
+longer lists it. A PR build keeps its PR's title as GitHub gave it when the upload token was issued;
+the build's page shows it, with links to the PR, the commit and the workflow run.
 | Local or agent build | `localBuildTtlHours` after publishing (default 24, at most 168); the publisher may end it sooner |
 | Any build | when the project is deleted, or when the operator or a publisher deletes it |
 
