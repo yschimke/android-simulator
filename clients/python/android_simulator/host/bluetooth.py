@@ -31,6 +31,7 @@ import socket
 import sys
 import threading
 import time
+from collections import deque
 from typing import Callable
 
 from .allow import Allowlist, how_to_allow
@@ -70,23 +71,28 @@ def tcp_transport(spec: str) -> Callable[[], socket.socket]:
 
 
 class Recorder:
-    """Every frame, one JSON line each: `{"t", "dir": "app"|"device", "socket", "uuid", "hex"}`."""
+    """Every frame, one JSON line each, to [path]: `{"t", "dir": "app"|"device", "socket", "uuid",
+    "hex"}`. With [keep], also the last [keep] in `frames`, for a test; none by default, so a long
+    session's traffic is not held in memory."""
 
-    def __init__(self, path: str | None) -> None:
+    def __init__(self, path: str | None, keep: int = 0) -> None:
         if path and os.path.dirname(path):
             os.makedirs(os.path.dirname(path), exist_ok=True)
         self._file = open(path, "a", buffering=1) if path else None
         self._lock = threading.Lock()
-        self.frames: list[dict] = []
+        self.frames: deque[dict] = deque(maxlen=keep)
 
     def __call__(self, direction: str, sim_socket: int, uuid: str | None, data: bytes | None, op: str = "data") -> None:
         entry = {"t": round(time.time(), 3), "dir": direction, "socket": sim_socket, "op": op}
+        if not self._file and not self.frames.maxlen:
+            return
         if uuid:
             entry["uuid"] = uuid
         if data is not None:
             entry["hex"] = data.hex()
         with self._lock:
-            self.frames.append(entry)
+            if self.frames.maxlen:
+                self.frames.append(entry)
             if self._file:
                 self._file.write(json.dumps(entry) + "\n")
 

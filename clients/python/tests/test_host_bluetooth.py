@@ -118,6 +118,15 @@ class HostBluetoothTest(unittest.TestCase):
             bluetooth.main([ADDRESS, "--uuid", "fef0", "--transport", self.headset.address])
         self.assertTrue(self.headset.accepted.wait(5))  # the open was relayed
 
+    def test_frames_are_kept_in_memory_only_when_asked_and_then_the_last_few(self):
+        nothing = Recorder(None)
+        nothing("app", 1, None, b"\x01")
+        self.assertEqual(0, len(nothing.frames))
+        last = Recorder(None, keep=2)
+        for i in range(5):
+            last("app", 1, None, bytes([i]))
+        self.assertEqual(["03", "04"], [f["hex"] for f in last.frames])
+
     def test_each_socket_has_its_own_connection(self):
         self.start()
         self.sim.emit(op="open", address=ADDRESS, socket=1)
