@@ -109,7 +109,11 @@ class _Link:
         self.host: socket.socket | None = None
         self.out: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
         self.closed = False
+        self.app_closed = False  # the app closed its end: what it wrote before still goes out
         self.lock = threading.Lock()
+
+
+_CLOSE = b""  # queued by the app's close, after its writes (an empty write never is: see _on_rfcomm)
 
 
 class RfcommPassthrough:
@@ -129,6 +133,9 @@ class RfcommPassthrough:
         self.uuids = {full_uuid(u) for u in uuids} if uuids else None
         self.record = record or Recorder(None)
         self.links: dict[int, _Link] = {}
+        #: How long an app's close waits for its earlier writes to reach the device before the
+        #: connection is cut anyway (a device that stopped reading).
+        self.drain_timeout = 5.0
 
     def attach(self) -> "RfcommPassthrough":
         self.sim.on("rfcomm", self._on_rfcomm)
@@ -152,13 +159,20 @@ class RfcommPassthrough:
             if link is None:
                 return
             data = bytes.fromhex(event.get("value", ""))
+            if not data:
+                return
             self.record("app", sim_socket, link.uuid, data)
             link.out.put(data)
         elif op == "close":
             link = self.links.pop(sim_socket, None)
             if link is not None:
                 self.record("app", sim_socket, link.uuid, None, "close")
-                self._close(link, from_app=True)
+                # After the writes before it, on the link's writer; cut short if they don't drain.
+                link.app_closed = True
+                link.out.put(_CLOSE)
+                timer = threading.Timer(self.drain_timeout, self._close, args=(link, True))
+                timer.daemon = True
+                timer.start()
 
     def _write(self, link: _Link) -> None:
         """Connects, starts the reader, then sends the app's writes in order until the link closes."""
@@ -178,6 +192,9 @@ class RfcommPassthrough:
             data = link.out.get()
             if data is None or link.closed:
                 return
+            if data is _CLOSE:
+                self._close(link, from_app=True)
+                return
             try:
                 host.sendall(data)
             except OSError as e:
@@ -196,6 +213,8 @@ class RfcommPassthrough:
             if not data:
                 break
             self.record("device", link.sim_socket, link.uuid, data)
+            if link.app_closed:
+                continue  # nothing to give it to: the app's socket is gone
             try:
                 self.sim.cmd("bluetooth", op="rfcomm", address=self.address, socket=link.sim_socket, value=data.hex())
             except Exception as e:  # noqa: BLE001: the app closed its end meanwhile
@@ -220,7 +239,7 @@ class RfcommPassthrough:
                 host.close()
             except OSError:
                 pass
-        if not from_app:
+        if not from_app and not link.app_closed:
             # The device ended it: so does the app's socket.
             self.links.pop(link.sim_socket, None)
             self.record("device", link.sim_socket, link.uuid, None, "close")

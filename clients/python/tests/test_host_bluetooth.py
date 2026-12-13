@@ -133,6 +133,7 @@ class HostBluetoothTest(unittest.TestCase):
         self.addCleanup(stalled.close)
         stalled._talk = lambda conn: None  # never reads: its receive buffer, then the relay's send, fill
         self.relay.connect = tcp_transport(stalled.address)
+        self.relay.drain_timeout = 0.5  # the close gives up waiting for the writes to drain
         self.sim.emit(op="open", address=ADDRESS, socket=1)
         self.assertTrue(stalled.accepted.wait(5))
         done = threading.Event()
@@ -149,8 +150,30 @@ class HostBluetoothTest(unittest.TestCase):
         # The close woke the link's writer from its blocked send: its thread ends.
         writer = next((t for t in threading.enumerate() if t.name == "rfcomm-1"), None)
         if writer is not None:
-            writer.join(5)
+            writer.join(5)  # the drain timeout, then the shutdown wakes the blocked send
             self.assertFalse(writer.is_alive())
+
+    def test_a_write_just_before_the_apps_close_still_reaches_the_device(self):
+        self.start()
+        connect = tcp_transport(self.headset.address)
+
+        def slow_connect():
+            time.sleep(0.3)  # the app writes and closes before the device is connected
+            return connect()
+
+        self.relay.connect = slow_connect
+        self.sim.emit(op="open", address=ADDRESS, socket=1)
+        self.sim.emit(op="write", address=ADDRESS, socket=1, value="a55a")
+        self.sim.emit(op="close", address=ADDRESS, socket=1)
+        deadline = time.time() + 5
+        while not self.headset.received and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(b"\xa5\x5a", b"".join(self.headset.received))
+        conn = self.headset.connections[0]
+        conn.settimeout(5)
+        while conn.recv(10):  # then the relay hangs up
+            pass
+        self.assertNotIn("rfcommClose", [a.get("op") for _, a in self.sim.commands])  # the app closed first
 
     def test_each_socket_has_its_own_connection(self):
         self.start()
