@@ -669,12 +669,12 @@ tasks.register<PackageInstallerTask>("packageInstaller") {
       .orElse(providers.environmentVariable("JPACKAGE_JDK"))
       .orElse(providers.systemProperty("java.home")),
   )
-  // jpackage takes only numbers. On macOS it also rejects a major version of 0 in CFBundleVersion,
-  // so there every major is one more, as cadence does, keeping upgrades in order.
+  // jpackage takes only numbers. On macOS it rejects a major version of 0 in CFBundleVersion, so
+  // only pre-1.0 versions (including 0.0.0-head CI builds) clamp major to 1.
   appVersion.set(
     provider {
       val parts = project.version.toString().substringBefore('-').split('.').map { it.toInt() }
-      val major = if (currentOs == "mac") parts[0] + 1 else parts[0]
+      val major = if (currentOs == "mac") parts[0].coerceAtLeast(1) else parts[0]
       listOf(major, parts.getOrElse(1) { 0 }, parts.getOrElse(2) { 0 }).joinToString(".")
     },
   )

@@ -1230,4 +1230,13 @@ class LaunchCommandTest {
       )
     assertEquals(listOf("London"), flags["--location"])
   }
+
+  @Test
+  fun `cliVersion uses implementationVersion or falls back to dev and USAGE lists version flags`() {
+    assertEquals("1.2.0", AndroidSimulatorCommand.cliVersion("1.2.0"))
+    assertEquals("dev", AndroidSimulatorCommand.cliVersion(null))
+    assertEquals("dev", AndroidSimulatorCommand.cliVersion("  "))
+    assertTrue("--version, -V" in AndroidSimulatorCommand.USAGE)
+    assertTrue("android-simulator" in AndroidSimulatorCommand.USAGE_SYNOPSIS)
+  }
 }
