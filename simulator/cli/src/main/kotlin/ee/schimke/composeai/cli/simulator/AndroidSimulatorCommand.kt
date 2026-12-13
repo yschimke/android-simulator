@@ -201,8 +201,15 @@ class AndroidSimulatorCommand(
       SimulatorSession.runVerb(sessionVerb!!, commandLine.drop(1))
       return
     }
-    if ("--help" in args || "-h" in args) {
+    if ("--help" in commandLine || "-h" in commandLine) {
       println(USAGE)
+      return
+    }
+    findSimulatorOptionError(commandLine)?.let { error ->
+      fail("$error\n\n$USAGE_SYNOPSIS\n\nRun `android-simulator --help` for all options.")
+    }
+    if ("--version" in commandLine || "-V" in commandLine) {
+      println(cliVersion())
       return
     }
     if (invokedAs != NAME && "--verbose" in args) {
@@ -4691,9 +4698,18 @@ class AndroidSimulatorCommand(
         --prepare-runtime     Validate Java/SDK and provision the Android sidecar + android-all
                               runtime for --sdk without launching an APK, then exit.
         --verbose, -v         Print the cache entry and the launched command.
+        --version, -V         Print the version and exit.
         --help, -h            Show this help.
       """
         .trimIndent()
+
+    internal val USAGE_SYNOPSIS: String =
+      USAGE.lineSequence().takeWhile { it.isNotBlank() }.joinToString("\n")
+
+    internal fun cliVersion(
+      implementationVersion: String? =
+        AndroidSimulatorCommand::class.java.`package`?.implementationVersion,
+    ): String = implementationVersion?.takeIf { it.isNotBlank() } ?: "dev"
   }
 }
 

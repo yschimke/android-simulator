@@ -56,6 +56,7 @@ internal fun firstSimulatorPositional(args: List<String>): String? {
   while (i < args.size) {
     val arg = args[i]
     when {
+      arg == "--" -> return args.getOrNull(i + 1)
       arg in SIMULATOR_VALUE_FLAGS -> i += 2
       arg.startsWith("-") -> i++
       else -> return arg
@@ -64,15 +65,40 @@ internal fun firstSimulatorPositional(args: List<String>): String? {
   return null
 }
 
-private val SIMULATOR_VALUE_FLAGS: Set<String> =
+/**
+ * Validates [args] for [AndroidSimulatorCommand], returning the first unknown option or missing
+ * option value, or null when every option is recognized.
+ */
+internal fun findSimulatorOptionError(args: List<String>): String? {
+  var i = 0
+  while (i < args.size) {
+    val arg = args[i]
+    if (arg == "--") break
+    if (!arg.startsWith("-") || arg == "-") {
+      i++
+      continue
+    }
+    val eq = arg.indexOf('=')
+    val flag = if (eq >= 0) arg.substring(0, eq) else arg
+    when {
+      eq >= 0 && flag in LAUNCH_VALUE_FLAGS -> i++
+      eq < 0 && arg in LAUNCH_VALUE_FLAGS -> {
+        if (i + 1 >= args.size) return "option $arg requires a value"
+        i += 2
+      }
+      arg in LAUNCH_SWITCH_FLAGS -> i++
+      else -> return "unknown option: $arg"
+    }
+  }
+  return null
+}
+
+private val LAUNCH_VALUE_FLAGS: Set<String> =
   setOf(
-    "--adb-port",
     "--additional-test-output-dir",
     "--allow-host",
     "--allow-host-ports",
     "--ambient-after",
-    "--android-jar",
-    "--apk",
     "--app",
     "--apps",
     "--asset-links",
@@ -80,31 +106,27 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--audio",
     "--audio-record",
     "--browser",
-    "--webview",
-    "--build-dir",
     "--bundle-out",
     "--complication",
     "--control",
     "--coverage-out",
     "--cutout",
-    "--data-dir",
     "--data-layer",
     "--debug-port",
     "--device",
     "--disable-plugin",
-    "--from-snapshot",
     "--display",
-    "--dwf-renderer-apk",
     "--dwf-runtime",
-    "--fingerprint",
     "--fake-services",
+    "--findings",
+    "--findings-ignore",
+    "--fingerprint",
     "--firebase-emulator",
     "--firebase-project",
     "--flavor",
     "--font-scale",
-    "--findings",
-    "--findings-ignore",
     "--form-factor",
+    "--from-snapshot",
     "--gradle-arg",
     "--grpc-port",
     "--home",
@@ -118,6 +140,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--java",
     "--jvm-opt",
     "--links",
+    "--location",
     "--log-network",
     "--map-tiles",
     "--max-heap",
@@ -126,16 +149,15 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--network",
     "--network-replay",
     "--network-replay-miss",
-    "--output",
     "--pair",
     "--pair-module",
     "--pair-qualifiers",
+    "--pcap",
     "--play-services",
     "--plugin",
     "--profile",
     "--project",
     "--proxy-ca",
-    "--user-ca",
     "--qualifiers",
     "--record",
     "--report-dir",
@@ -144,7 +166,6 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--scenario",
     "--screen-size",
     "--sdk",
-    "--serial",
     "--shards",
     "--size",
     "--state",
@@ -162,11 +183,85 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--test-report",
     "--tests",
     "--tile",
+    "--user-ca",
     "--variant",
     "--watchface",
     "--wear-companion",
     "--weather",
+    "--webview",
     "--widget",
     "--window-shape",
-    "-o",
   )
+
+private val LAUNCH_SWITCH_FLAGS: Set<String> =
+  setOf(
+    "--adb",
+    "--android-test",
+    "--blockers",
+    "--debug",
+    "--desk-clock",
+    "--desktop",
+    "--detect-leaks",
+    "--dont-keep-activities",
+    "--global-status-bar",
+    "--headless",
+    "--help",
+    "--hide-agent",
+    "--host-status-bar",
+    "--index",
+    "--inspect-network",
+    "--launcher",
+    "--live",
+    "--no-auto-surfaces",
+    "--no-inspect-network",
+    "--no-on-top",
+    "--no-profile",
+    "--no-providers",
+    "--no-sandbox",
+    "--no-standby",
+    "--no-store-clean",
+    "--no-system-apps",
+    "--no-theme-from-watchface",
+    "--no-warm-compile",
+    "--no-world",
+    "--one-process",
+    "--pool",
+    "--pool-stop",
+    "--prepare",
+    "--prepare-runtime",
+    "--privacy-canaries",
+    "--screen-lock",
+    "--screen-reader",
+    "--screensaver",
+    "--standby",
+    "--still-ambient",
+    "--still-awake",
+    "--still-square",
+    "--store-clean",
+    "--strict-mode",
+    "--system-apps",
+    "--theme-from-watchface",
+    "--tray",
+    "--update-goldens",
+    "--verbose",
+    "--version",
+    "--wait-for-debugger",
+    "--window",
+    "-V",
+    "-h",
+    "-v",
+  )
+
+private val SIMULATOR_VALUE_FLAGS: Set<String> =
+  LAUNCH_VALUE_FLAGS +
+    setOf(
+      "--adb-port",
+      "--android-jar",
+      "--apk",
+      "--build-dir",
+      "--data-dir",
+      "--dwf-renderer-apk",
+      "--output",
+      "--serial",
+      "-o",
+    )
