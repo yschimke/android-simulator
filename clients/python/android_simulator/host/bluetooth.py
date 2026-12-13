@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import queue
 import socket
 import sys
 import threading
@@ -98,13 +99,15 @@ class Recorder:
 
 
 class _Link:
-    """One of the app's RFCOMM sockets and its host connection."""
+    """One of the app's RFCOMM sockets and its host connection. The app's writes go to [out], in
+    order, and one writer thread per link sends them, so a device that stops reading blocks only
+    that link's writer, never the simulator's event thread (the app's close still gets through)."""
 
     def __init__(self, sim_socket: int, uuid: str | None) -> None:
         self.sim_socket = sim_socket
         self.uuid = uuid
         self.host: socket.socket | None = None
-        self.pending: list[bytes] = []  # written before the host connection was up
+        self.out: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
         self.closed = False
         self.lock = threading.Lock()
 
@@ -132,6 +135,7 @@ class RfcommPassthrough:
         return self
 
     def _on_rfcomm(self, event: dict) -> None:
+        # The simulator's event thread: nothing here waits on the device.
         if str(event.get("address", "")).upper() != self.address:
             return
         op, sim_socket = event.get("op"), event.get("socket")
@@ -142,53 +146,45 @@ class RfcommPassthrough:
             link = _Link(sim_socket, uuid)
             self.links[sim_socket] = link
             self.record("app", sim_socket, uuid, None, "open")
-            threading.Thread(target=self._open, args=(link,), daemon=True).start()
+            threading.Thread(target=self._write, args=(link,), name=f"rfcomm-{sim_socket}", daemon=True).start()
         elif op == "write":
             link = self.links.get(sim_socket)
             if link is None:
                 return
             data = bytes.fromhex(event.get("value", ""))
             self.record("app", sim_socket, link.uuid, data)
-            with link.lock:
-                if link.host is None:
-                    link.pending.append(data)
-                    return
-                host = link.host
-            self._send(link, host, data)
+            link.out.put(data)
         elif op == "close":
             link = self.links.pop(sim_socket, None)
             if link is not None:
                 self.record("app", sim_socket, link.uuid, None, "close")
                 self._close(link, from_app=True)
 
-    def _open(self, link: _Link) -> None:
+    def _write(self, link: _Link) -> None:
+        """Connects, starts the reader, then sends the app's writes in order until the link closes."""
         try:
             host = self.connect()
         except OSError as e:
             print(f"bluetooth passthrough: {self.address} refused the connection: {e}", file=sys.stderr)
             self._close(link, from_app=False)
             return
-        # Drain what the app wrote meanwhile before publishing the connection: a write arriving
-        # during the drain is queued behind it, so the device gets the bytes in the app's order.
+        with link.lock:
+            if link.closed:
+                host.close()
+                return
+            link.host = host
+        threading.Thread(target=self._read, args=(link, host), daemon=True).start()
         while True:
-            with link.lock:
-                if link.closed:
-                    host.close()
-                    return
-                if not link.pending:
-                    link.host = host
-                    break
-                pending, link.pending = link.pending, []
-            for data in pending:
-                self._send(link, host, data)
-        self._read(link, host)
-
-    def _send(self, link: _Link, host: socket.socket, data: bytes) -> None:
-        try:
-            host.sendall(data)
-        except OSError as e:
-            print(f"bluetooth passthrough: write to {self.address} failed: {e}", file=sys.stderr)
-            self._close(link, from_app=False)
+            data = link.out.get()
+            if data is None or link.closed:
+                return
+            try:
+                host.sendall(data)
+            except OSError as e:
+                if not link.closed:
+                    print(f"bluetooth passthrough: write to {self.address} failed: {e}", file=sys.stderr)
+                    self._close(link, from_app=False)
+                return
 
     def _read(self, link: _Link, host: socket.socket) -> None:
         host.settimeout(None)
@@ -213,6 +209,7 @@ class RfcommPassthrough:
                 return
             link.closed = True
             host, link.host = link.host, None
+        link.out.put(None)  # wakes the writer
         if host is not None:
             try:
                 # shutdown, not only close: it wakes the reader blocked in recv, and the device sees the hang-up.

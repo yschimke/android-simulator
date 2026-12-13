@@ -127,6 +127,31 @@ class HostBluetoothTest(unittest.TestCase):
             last("app", 1, None, bytes([i]))
         self.assertEqual(["03", "04"], [f["hex"] for f in last.frames])
 
+    def test_a_device_that_stops_reading_does_not_hold_up_the_apps_close(self):
+        self.start()
+        stalled = TcpDevice(accept_delay=0)
+        self.addCleanup(stalled.close)
+        stalled._talk = lambda conn: None  # never reads: its receive buffer, then the relay's send, fill
+        self.relay.connect = tcp_transport(stalled.address)
+        self.sim.emit(op="open", address=ADDRESS, socket=1)
+        self.assertTrue(stalled.accepted.wait(5))
+        done = threading.Event()
+
+        def app():
+            for _ in range(64):  # 64 × 64 KiB: well past both buffers
+                self.sim.emit(op="write", address=ADDRESS, socket=1, value="00" * 65536)
+            self.sim.emit(op="close", address=ADDRESS, socket=1)
+            done.set()
+
+        threading.Thread(target=app, daemon=True).start()
+        self.assertTrue(done.wait(5), "the event thread was blocked by the device")
+        self.assertNotIn(1, self.relay.links)
+        # The close woke the link's writer from its blocked send: its thread ends.
+        writer = next((t for t in threading.enumerate() if t.name == "rfcomm-1"), None)
+        if writer is not None:
+            writer.join(5)
+            self.assertFalse(writer.is_alive())
+
     def test_each_socket_has_its_own_connection(self):
         self.start()
         self.sim.emit(op="open", address=ADDRESS, socket=1)

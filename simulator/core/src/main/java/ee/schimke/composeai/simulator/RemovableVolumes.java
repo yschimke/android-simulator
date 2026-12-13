@@ -82,8 +82,9 @@ public final class RemovableVolumes {
    * The host file behind a device path on a mounted volume, {@code /storage/<uuid>/…}, where
    * Android mounts it: null when [path] is not on one. The app's own APIs ({@code
    * StorageVolume.getDirectory()}) report the host directory, as they do for the shared storage;
-   * this is for the device paths adb and the control channel are given ({@code adb pull
-   * /storage/1A2B-3C4D/Music/a.mp3}). A {@code ..} that climbs out of the volume is refused.
+   * this is for the device paths the control channel's {@code files} and {@code shell} commands are
+   * given ({@code /storage/1A2B-3C4D/Music/a.mp3}). A {@code ..} that climbs out of the volume is
+   * refused.
    */
   public static File devicePath(String path) {
     String prefix = "/storage/";

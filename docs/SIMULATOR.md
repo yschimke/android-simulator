@@ -2888,7 +2888,8 @@ it: a removable volume backed by the host directory (`dir`, default one in the s
 (removable, not emulated, mounted, `getUuid()` the UUID, described by the label),
 `MEDIA_MOUNTED` announces it, and the external storage documents provider serves it as a root, as
 Android's does: document ids `1A2B-3C4D:Music/a.mp3`, a root titled by the label. Its device path
-is `/storage/1A2B-3C4D`, as on a phone, for `adb pull`, `adb shell ls` and `files`; the app's own
+is `/storage/1A2B-3C4D`, as on a phone, for the control channel's `files` and `shell` commands
+(the virtual ADB device's own `adb pull` and `adb shell ls` do not reach it yet); the app's own
 APIs (`StorageVolume.getDirectory()`) report the host directory, as they do for the shared storage.
 To pass a drive on the host through, see [the host's own devices](#the-hosts-own-devices).
 A detach ejects and unmounts it first (`MEDIA_EJECT`, `MEDIA_UNMOUNTED`): it leaves the volume list, and its
