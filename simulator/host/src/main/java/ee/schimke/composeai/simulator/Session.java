@@ -712,6 +712,11 @@ public final class Session {
             0);
         return;
       }
+      if (name.equals("capture")) {
+        // Answers when the capture ends (FrameCapture), as a `wait` does; commands wait behind it.
+        startCapture(replies, id, command);
+        return;
+      }
       if (name.equals("screenshot")
           && replies == channel()
           && shell == null
@@ -1686,6 +1691,107 @@ public final class Session {
    * <path>-display<id>.png} beside it for each other one.
    */
   /** The {@code screenshot} command, as the system takes one ({@link SystemWork}). */
+  /** The {@code capture} command running; null when none. */
+  private FrameCapture capturing;
+
+  /** {@code capture}: the frames that change from a start to an end ({@link FrameCapture}). */
+  private void startCapture(Replies replies, Object id, JSONObject c) throws Exception {
+    if (capturing != null) throw new IllegalStateException("a capture is already running");
+    int displayId = displays.target(c);
+    File dir =
+        c.has("path")
+            ? outputFile(c)
+            : new File(
+                System.getProperty("java.io.tmpdir"), "capture-" + System.currentTimeMillis());
+    JSONObject shotRequest =
+        new JSONObject().put("display", displayId).put("allowFailedWatchFace", true);
+    int[] logCursor = {org.robolectric.shadows.ShadowLog.getLogs().size()};
+    FrameCapture.Device device =
+        new FrameCapture.Device() {
+          @Override
+          public FrameCapture.Shot shot() {
+            try {
+              ScreenshotEncoder.CapturedFrame frame = captureInlineScreenshot(shotRequest);
+              return new FrameCapture.Shot(frame.pixels(), frame.width(), frame.height());
+            } catch (Exception e) {
+              return null;
+            }
+          }
+
+          @Override
+          public List<RedrawReport.UiNode> nodes() {
+            return UiNodes.collect(
+                Hierarchy.shownRoots(navigator.hiddenWindowTokens(), displayId));
+          }
+
+          @Override
+          public JSONObject act(String name, JSONObject payload) throws Exception {
+            if (changesUi(name, payload)) findings.input();
+            return run(name, payload);
+          }
+
+          @Override
+          public long uptimeMillis() {
+            return SystemClock.uptimeMillis();
+          }
+
+          @Override
+          public long wallNanos() {
+            return ee.schimke.composeai.simulator.net.HostClock.nanos();
+          }
+
+          @Override
+          public long wallEpochMillis() {
+            return ee.schimke.composeai.simulator.net.HostClock.millis();
+          }
+
+          @Override
+          public boolean uiBusy() {
+            return !org.robolectric.shadows.ShadowLooper.shadowMainLooper().isIdle()
+                || UiNodes.composePending(app.getClassLoader());
+          }
+
+          @Override
+          public List<String[]> newLogs() {
+            List<org.robolectric.shadows.ShadowLog.LogItem> logs = org.robolectric.shadows.ShadowLog.getLogs();
+            if (logs.size() < logCursor[0]) logCursor[0] = 0;
+            List<String[]> out = new ArrayList<>();
+            for (int i = logCursor[0]; i < logs.size(); i++) {
+              org.robolectric.shadows.ShadowLog.LogItem item = logs.get(i);
+              out.add(new String[] {item.tag, String.valueOf(item.msg)});
+            }
+            logCursor[0] = logs.size();
+            return out;
+          }
+        };
+    FrameCapture capture = FrameCapture.start(c, dir, device);
+    capturing = capture;
+    captureLater(replies, id, capture);
+  }
+
+  private void captureLater(Replies replies, Object id, FrameCapture capture) {
+    later(
+        capture.pollMs,
+        () -> {
+          try {
+            if (!capture.tick()) {
+              captureLater(replies, id, capture);
+              return;
+            }
+            capturing = null;
+            replies.ok(id, capture.finish());
+          } catch (Throwable t) {
+            capturing = null;
+            try {
+              capture.finish();
+            } catch (Throwable ignored) {
+              // The capture's own error is the one to report.
+            }
+            replies.error(id, describe(t));
+          }
+        });
+  }
+
   /** The {@code screenrecord} command's recording; null when none runs. */
   private ScreenRecording recording;
 
@@ -3178,7 +3284,7 @@ public final class Session {
     return frames;
   }
 
-  private static String describe(Throwable t) {
+  static String describe(Throwable t) {
     Throwable root = t;
     while (root.getCause() != null && root.getCause() != root) root = root.getCause();
     String message = t.toString();

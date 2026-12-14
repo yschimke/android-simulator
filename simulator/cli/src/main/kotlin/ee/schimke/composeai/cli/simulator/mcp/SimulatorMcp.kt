@@ -2018,7 +2018,10 @@ class SimulatorMcp(
           "destination, back stack, fragments and visited/unvisited screen coverage); pcap " +
           "{path? | stop?, summary?} (a Wireshark capture); screenrecord {op?: start|stop|" +
           "status, path?, format?: auto|mp4|gif, fps?, display?, maxSeconds?} (records the " +
-          "screen to an MP4 through the host's ffmpeg, else a GIF); inspector {open: network|layout} " +
+          "screen to an MP4 through the host's ffmpeg, else a GIF); capture {start?, until?: idle|" +
+          "{log}|{ms}|{then}, path?, quietMs?, maxMs?, threshold?, tolerance?, semantics?, trace?} " +
+          "(the frames that changed between an action and idle, with a contact sheet, both clocks, " +
+          "trace sections and which nodes swapped content in place); inspector {open: network|layout} " +
           "(opens the window's tool); localization {allowList?} (audits overflows, missing " +
           "translations, hard-coded strings). Phone system UI: statusBar; navigationBar {mode?: " +
           "gesture|buttons|none}; lockScreen {op?: status|lock|unlock|pin, pin?}; keyboard {op?: " +
@@ -2590,6 +2593,7 @@ class SimulatorMcp(
         "navigation",
         "pcap",
         "screenrecord",
+        "capture",
         "inspector",
         "controls",
         "plugins",

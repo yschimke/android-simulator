@@ -428,6 +428,15 @@ public final class SimulatorSandbox {
             String.class,
             SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowSystemClock"),
         ClassParameter.from(boolean.class, false));
+    // Trace sections, timed on both clocks, for the capture command's timeline.
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.os.Trace"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowTrace"),
+        ClassParameter.from(boolean.class, false));
     // PowerManager's thermal status from the device's world when it serves thermalservice.
     ReflectionHelpers.callInstanceMethod(
         shadows,

@@ -112,7 +112,7 @@ private fun Sessions(conference: String) {
       if (designed) {
         Column(
           Modifier.fillMaxWidth()
-            .height(96.dp)
+            .height(160.dp)
             .background(Color(0xFF3949AB))
             .padding(16.dp)
             .testTag("livery:section:bookmarks"),
