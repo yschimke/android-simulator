@@ -464,6 +464,41 @@ public class FrameCaptureTest {
     assertTrue(result.getJSONObject("clock").getLong("uptimeMs") >= 2000);
   }
 
+  @Test
+  public void thenBesideATimeStillRunsWhenIdle() throws Exception {
+    FakeDevice device = new FakeDevice();
+    JSONObject request =
+        new JSONObject()
+            .put("until", new JSONObject().put("then", new JSONArray().put("back")).put("ms", 5000))
+            .put("quietMs", 100)
+            .put("contactSheet", false);
+    FrameCapture capture = FrameCapture.start(request, tmp.newFolder("thenandms"), device);
+
+    JSONObject result = run(capture, device);
+
+    assertEquals("idle", result.getString("stoppedBy"));
+    assertEquals(1, device.acted.size());
+  }
+
+  @Test
+  public void theEarliestOfSeveralTimesEndsTheCapture() throws Exception {
+    FakeDevice device = new FakeDevice();
+    JSONObject request =
+        new JSONObject()
+            .put(
+                "until",
+                new JSONArray()
+                    .put(new JSONObject().put("ms", 50))
+                    .put(new JSONObject().put("ms", 5000)))
+            .put("contactSheet", false);
+    FrameCapture capture = FrameCapture.start(request, tmp.newFolder("twoms"), device);
+
+    JSONObject result = run(capture, device);
+
+    assertEquals("ms", result.getString("stoppedBy"));
+    assertTrue(result.getJSONObject("clock").getLong("uptimeMs") < 200);
+  }
+
   private static String pngText(File png) throws Exception {
     try (ImageInputStream in = ImageIO.createImageInputStream(png)) {
       ImageReader reader = ImageIO.getImageReaders(in).next();

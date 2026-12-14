@@ -1741,8 +1741,17 @@ public final class Session {
 
           @Override
           public JSONObject act(String name, JSONObject payload) throws Exception {
-            if (changesUi(name, payload)) findings.input();
-            return run(name, payload);
+            // An adb shell line runs as the command it translates to, as the control channel's do.
+            JSONObject command = name.equals("shell") ? shellCommand(payload) : payload;
+            String cmd = name.equals("shell") ? command.getString("cmd") : name;
+            if (cmd.equals("shell") || cmd.equals("capture")) {
+              throw new IllegalArgumentException(cmd + " inside capture");
+            }
+            if (Session.this.changesUi(cmd, command)) findings.input();
+            JSONObject ran = run(cmd, command);
+            return name.equals("shell")
+                ? new Protocol.Json().put("command", command).put("result", ran).object()
+                : ran;
           }
 
           @Override
@@ -1757,7 +1766,13 @@ public final class Session {
 
           @Override
           public boolean changesUi(String name, JSONObject payload) {
-            return Session.this.changesUi(name, payload);
+            if (!name.equals("shell")) return Session.this.changesUi(name, payload);
+            try {
+              JSONObject command = shellCommand(payload);
+              return Session.this.changesUi(command.getString("cmd"), command);
+            } catch (JSONException | RuntimeException e) {
+              return true;
+            }
           }
 
           @Override

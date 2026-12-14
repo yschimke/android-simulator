@@ -729,7 +729,8 @@ final class FrameCapture {
       return;
     }
     if (value instanceof Number) {
-      into.ms = ((Number) value).longValue();
+      long ms = ((Number) value).longValue();
+      into.ms = into.ms < 0 ? ms : Math.min(into.ms, ms);
       return;
     }
     if (value instanceof JSONArray) {
@@ -750,7 +751,9 @@ final class FrameCapture {
       any = true;
     }
     if (o.has("ms")) {
-      into.ms = o.getLong("ms");
+      // Whichever comes first: the earliest of several times.
+      long ms = o.getLong("ms");
+      into.ms = into.ms < 0 ? ms : Math.min(into.ms, ms);
       any = true;
     }
     if (o.has("log")) {
@@ -769,8 +772,9 @@ final class FrameCapture {
     }
     if (o.has("then")) {
       then.addAll(actions(o.get("then")));
-      // The actions run each time the capture is idle; the last one ends at idle too.
-      if (!o.has("ms") && !o.has("log")) into.idle = true;
+      // The actions run each time the capture is idle; the last one ends at idle too. A time or a
+      // log line beside them still ends the capture first.
+      into.idle = true;
       any = true;
     }
     if (!any) throw new IllegalArgumentException("until has none of idle, ms, log or then: " + o);
