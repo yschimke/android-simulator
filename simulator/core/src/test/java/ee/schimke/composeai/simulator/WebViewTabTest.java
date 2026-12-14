@@ -13,6 +13,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -491,9 +492,27 @@ public class WebViewTabTest {
     load(base + "/");
     assertEquals("a=1", tab.evaluateNow("document.cookie"));
     tab.evaluateNow("document.cookie = 'c=3; path=/'");
-    assertEquals(
-        "a=1; c=3", WebViewTab.cookieHeader(WebViewTab.cookies(chromium), base + "/x", now));
+    Set<String> both = Set.of("a=1", "c=3");
+    assertEquals(both, awaitCookies(base + "/x", now, both));
     WebViewTab.clearCookies(chromium);
     assertNull(WebViewTab.cookieHeader(WebViewTab.cookies(chromium), base + "/", now));
+  }
+
+  /**
+   * The cookies [target] would be sent, once they are [expected] or after 5 s. A page's {@code
+   * document.cookie} write reaches the cookie store ({@code Storage.getCookies}) from the renderer
+   * asynchronously, so a read straight after it can miss the cookie on a slow machine. Two cookies
+   * of one path come in the store's order, which nothing here sets (CDP gives no creation time to
+   * sort by), so they are compared as a set.
+   */
+  private static Set<String> awaitCookies(String target, long now, Set<String> expected)
+      throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (true) {
+      String header = WebViewTab.cookieHeader(WebViewTab.cookies(chromium), target, now);
+      Set<String> got = header == null ? Set.of() : Set.of(header.split("; "));
+      if (got.equals(expected) || System.nanoTime() > deadline) return got;
+      Thread.sleep(50);
+    }
   }
 }
