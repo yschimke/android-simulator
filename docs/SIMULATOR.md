@@ -1376,7 +1376,7 @@ subscription renewals/expiries). A `--state` `clock:` section applies before `Ap
 
 **The main looper's clock and real time.** Between `clock` commands the monotonic clock
 (`SystemClock.uptimeMillis()`, the main `Looper`, so `postDelayed`, a `delay` or `withTimeout` on
-`Dispatchers.Main`) keeps level with real time, however busy the main thread is, as on a device: a
+`Dispatchers.Main`) keeps to real time, however busy the main thread is, as on a device: a
 `withTimeoutOrNull(1_000)` on the main dispatcher around 0.9 s of real I/O on `Dispatchers.IO`
 gets its result. It never falls behind, and it runs ahead only where something moves it: a
 `clock` `advance`, or a `SystemClock.sleep` on the main thread, which moves the clock at once

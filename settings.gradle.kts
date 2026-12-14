@@ -254,6 +254,10 @@ include(":samples:rive")
 // simulator.
 include(":samples:adaptive")
 
+// A list whose section header swaps after a background load, for the `capture` command, not part
+// of the published simulator.
+include(":samples:redraw")
+
 // The desktop mode's test app (`--desktop`), not part of the published simulator.
 include(":samples:desktop")
 

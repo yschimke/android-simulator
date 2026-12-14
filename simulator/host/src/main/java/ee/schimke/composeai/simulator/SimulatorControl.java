@@ -40,33 +40,46 @@ public final class SimulatorControl implements RemoteControl {
 
   /**
    * Keeps the simulated clock up with real time, and no further. Robolectric's simulator loop moves
-   * the clock by the real time each turn takes (its wait for the next task, then the tasks it ran and
-   * this hook); a loop that only counted its waits fell behind while a busy main thread ran tasks
-   * and drew, three to four times slower while a Compose UI animated. Every other thread measures
-   * real time (an instrumentation test's waits, a UiAutomator long press, an app's I/O against its
-   * own timeout) while the app's timers ({@code postDelayed}, a {@code withTimeout} on the main
-   * dispatcher) run on the simulated clock, so the two have to agree.
+   * the clock by the real time each turn takes: its wait for the next task, then (after this hook)
+   * the tasks it ran and the hook itself. A loop that counted only its waits fell behind while a busy
+   * main thread ran tasks and drew, three to four times slower while a Compose UI animated. Every
+   * other thread measures real time (an instrumentation test's waits, a UiAutomator long press, an
+   * app's I/O against its own timeout) while the app's timers ({@code postDelayed}, a {@code
+   * withTimeout} on the main dispatcher) run on the simulated clock, so the two have to agree.
    *
-   * <p>The catch-up counts what the clock is behind since it started, not per turn: a turn longer
-   * than the last one is behind by its difference, but Robolectric's loop makes that up itself once
-   * the turn ends. Counting each turn on its own added it twice, and a main thread whose frames took
-   * 0 and 40 ms in turn ran the clock 1.6 times as fast as real time, so a 1 s timeout around 0.9 s
-   * of real I/O expired first. A clock already ahead (a {@code SystemClock.sleep} on the main
-   * thread, a {@code clock advance}) is left as it is, and counts as level again once it is more
-   * than {@link #MAX_AHEAD_NANOS} ahead, so a jump forward does not stop the catch-up for as long.
+   * <p>This hook runs after the turn's tasks and before the loop counts them, so a turn always looks
+   * behind here by the time its tasks took, a lag the loop then makes up itself. Making that up here
+   * as well counted it twice: the first composition of a new screen (0.9 s) moved the clock 0.9 s
+   * ahead of real time, and a main thread whose frames took 0 and 40 ms in turn ran it 1.6 times as
+   * fast, so a 1 s timeout around 0.9 s of real I/O expired first. A lag is made up only as far as
+   * it lasted for {@link #WINDOW_NANOS} of real time and {@link #WINDOW_TURNS} turns, every turn
+   * in that time behind by at least that much: time the loop misses only grows, while a turn's own
+   * tasks are behind for that turn alone.
+   * A clock ahead of real time (a {@code SystemClock.sleep} on the main thread, a {@code clock
+   * advance}) is left as it is, and counts as at most {@link #MAX_AHEAD_NANOS} ahead, so a jump
+   * forward does not stop the catch-up for as long as the jump.
    */
   static final class WallClock {
-    /** How far ahead of real time the clock may run before a lag is made up again. */
+    /** How long a lag must last before it is made up, in real time and in turns. */
+    static final long WINDOW_NANOS = 500_000_000L;
+
+    static final int WINDOW_TURNS = 10;
+
+    /** How far ahead of real time the clock counts as running, at most. */
     static final long MAX_AHEAD_NANOS = 250_000_000L;
 
     private final java.util.function.LongSupplier wallNanos;
     private final java.util.function.LongConsumer advance;
     private boolean started;
+    private long startWall;
     private long lastWall;
     private long lastUptime;
 
-    /** Real time less simulated time since the start: positive behind, negative ahead. */
-    private long behind;
+    /** Real time less simulated time at the last turn: positive behind, negative ahead. */
+    private long lag;
+
+    /** Each turn's real time and lag, within the window, oldest first. */
+    private final java.util.ArrayDeque<long[]> recent = new java.util.ArrayDeque<>();
 
     WallClock() {
       this(
@@ -81,19 +94,26 @@ public final class SimulatorControl implements RemoteControl {
 
     void keepUp(long uptimeNanos) {
       long wall = wallNanos.getAsLong();
-      if (started) {
-        behind += (wall - lastWall) - (uptimeNanos - lastUptime);
-        if (behind > 0) {
-          advance.accept(behind);
-          uptimeNanos += behind;
-          behind = 0;
-        } else if (behind < -MAX_AHEAD_NANOS) {
-          behind = -MAX_AHEAD_NANOS;
-        }
+      if (!started) {
+        started = true;
+        startWall = wall;
+      } else {
+        lag = Math.max(-MAX_AHEAD_NANOS, lag + (wall - lastWall) - (uptimeNanos - lastUptime));
       }
-      started = true;
       lastWall = wall;
       lastUptime = uptimeNanos;
+      recent.addLast(new long[] {wall, lag});
+      while (recent.size() > WINDOW_TURNS && wall - recent.peekFirst()[0] > WINDOW_NANOS) {
+        recent.pollFirst();
+      }
+      if (wall - startWall < WINDOW_NANOS || recent.size() < WINDOW_TURNS) return;
+      long behind = Long.MAX_VALUE;
+      for (long[] turn : recent) behind = Math.min(behind, turn[1]);
+      if (behind <= 0) return;
+      advance.accept(behind);
+      lastUptime += behind;
+      lag -= behind;
+      for (long[] turn : recent) turn[1] -= behind;
     }
   }
 
