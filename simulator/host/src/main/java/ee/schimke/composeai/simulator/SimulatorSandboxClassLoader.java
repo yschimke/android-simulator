@@ -330,7 +330,7 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
 
   @Override
   protected InputStream getClassBytesFromAlternateClassLoader(String classResName) {
-    if (HeadlessUi.wants(classResName)) return headlessUi(classResName);
+    if (SimulatorLoopClock.wants(classResName)) return simulator(classResName);
     InputStream app = appClassBytes(classResName);
     if (app == null) return null;
     boolean wantOkHttp = OkHttpHook.wants(classResName);
@@ -360,12 +360,17 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     }
   }
 
-  /** Robolectric's {@code Simulator}, rewritten by {@link HeadlessUi}; null to load it as is. */
-  private static InputStream headlessUi(String classResName) {
+  /**
+   * Robolectric's {@code Simulator}, its loop timed by the host's clock ({@link SimulatorLoopClock})
+   * and its Swing listener dropped when headless ({@link HeadlessUi}); null to load it as is.
+   */
+  private static InputStream simulator(String classResName) {
     try {
       ClassLoader runtime = SimulatorSandboxClassLoader.class.getClassLoader();
       byte[] bytes = readAll(runtime.getResourceAsStream(classResName));
-      return bytes == null ? null : new ByteArrayInputStream(HeadlessUi.rewrite(bytes));
+      if (bytes == null) return null;
+      if (HeadlessUi.wants(classResName)) bytes = HeadlessUi.rewrite(bytes);
+      return new ByteArrayInputStream(SimulatorLoopClock.rewrite(bytes));
     } catch (IOException e) {
       return null;
     }
