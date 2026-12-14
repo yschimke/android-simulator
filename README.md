@@ -2,6 +2,15 @@
 
 Auto-generated from `main`. Browse inline or compare against PR branches.
 
+## samples:redraw
+
+| Preview | Image |
+|---------|-------|
+| `MainActivity` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:redraw/activity__MainActivity.png" width="150" /> |
+| `ConferencesPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:redraw/ConferencesPreview_Conferences-408e2048.png" width="150" /> |
+| `SessionsDesignedPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:redraw/SessionsDesignedPreview_Sessions_design_loaded-c6e57fa1.png" width="150" /> |
+| `SessionsLoadingPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:redraw/SessionsLoadingPreview_Sessions_design_loading-162ac9e7.png" width="150" /> |
+
 ## samples:usb
 
 | Preview | Image |

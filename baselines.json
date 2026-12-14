@@ -1,4 +1,36 @@
 {
+  "samples:redraw/activity__MainActivity": {
+    "captureLabel": "",
+    "functionName": "MainActivity",
+    "module": "samples:redraw",
+    "renderBasename": "activity__MainActivity.png",
+    "sha256": "5c54ef4376553654b42ec1c9e3aeb499c074840de1843a8d38c436aac79937ca",
+    "sourceFile": null
+  },
+  "samples:redraw/ee.schimke.composeai.samples.redraw.MainActivityKt.ConferencesPreview_Conferences": {
+    "captureLabel": "",
+    "functionName": "ConferencesPreview",
+    "module": "samples:redraw",
+    "renderBasename": "ConferencesPreview_Conferences-408e2048.png",
+    "sha256": "bc90a24e71293495d3c90439bc10cabf9a78b97c431fd7994961bf32f1cfeb01",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/samples/redraw/MainActivity.kt"
+  },
+  "samples:redraw/ee.schimke.composeai.samples.redraw.MainActivityKt.SessionsDesignedPreview_Sessions, design loaded": {
+    "captureLabel": "",
+    "functionName": "SessionsDesignedPreview",
+    "module": "samples:redraw",
+    "renderBasename": "SessionsDesignedPreview_Sessions_design_loaded-c6e57fa1.png",
+    "sha256": "7053b39cef30e158ac7d1e98ec6780b861cf44df927d6585ba19ea02ebee3e3a",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/samples/redraw/MainActivity.kt"
+  },
+  "samples:redraw/ee.schimke.composeai.samples.redraw.MainActivityKt.SessionsLoadingPreview_Sessions, design loading": {
+    "captureLabel": "",
+    "functionName": "SessionsLoadingPreview",
+    "module": "samples:redraw",
+    "renderBasename": "SessionsLoadingPreview_Sessions_design_loading-162ac9e7.png",
+    "sha256": "e3130323de3237d1b2801ab36699801b90776d1f5f7545e3d4206377c71304f3",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/samples/redraw/MainActivity.kt"
+  },
   "samples:usb/activity__MainActivity": {
     "captureLabel": "",
     "functionName": "MainActivity",
