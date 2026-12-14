@@ -660,6 +660,18 @@ internal object SimulatorSession {
   ) : Closeable {
 
     private val closed = AtomicBoolean(false)
+
+    /**
+     * Set as a `stop` is accepted, before it is answered: from then on the session says it is
+     * stopping, even before [close] has begun, so a client's first look after the answer cannot
+     * take it for a session started in its place.
+     */
+    private val stopping = AtomicBoolean(false)
+
+    private fun isStopping() = stopping.get() || closed.get()
+
+    /** Runs between a `stop`'s answer and [close]: a test holds that moment open. */
+    internal var afterStopAnswered: () -> Unit = {}
     private val nextCommandId = AtomicLong(1)
     private val nextEventSeq = AtomicLong(1)
     private val pending = ConcurrentHashMap<String, CompletableFuture<JsonObject>>()
@@ -833,7 +845,7 @@ internal object SimulatorSession {
           return
         }
       val op = req["op"]?.jsonPrimitive?.contentOrNull
-      if (closed.get() && op != "status") {
+      if (isStopping() && op != "status") {
         writer.println(
           buildJsonObject {
             put("ok", false)
@@ -852,7 +864,9 @@ internal object SimulatorSession {
           "events" -> handleEvents(req)
           "logs" -> handleLogs(req)
           "stop" -> {
+            stopping.set(true)
             writer.println(buildJsonObject { put("ok", true) }.toString())
+            afterStopAnswered()
             close()
             return
           }
@@ -870,7 +884,7 @@ internal object SimulatorSession {
         buildJsonObject {
           put("ok", true)
           put("session", sessionName)
-          put("stopping", closed.get())
+          put("stopping", isStopping())
           put("pid", process?.pid() ?: -1L)
           put("running", process?.isAlive == true)
           put("ready", readyFuture.isDone && exitCode == null)

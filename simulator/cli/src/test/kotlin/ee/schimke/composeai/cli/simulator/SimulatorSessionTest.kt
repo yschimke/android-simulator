@@ -392,6 +392,56 @@ class SimulatorSessionTest {
   }
 
   @Test
+  fun aStopIsStoppingFromItsAnswerBeforeItCloses() {
+    val dir = Files.createTempDirectory("sim-session-answered").toFile()
+    val socket = File(dir, "answered.sock")
+    val script =
+      File(dir, "sim.py").apply {
+        writeText(
+          """
+          import json, sys
+          sys.stdout.write(json.dumps({"event": "ready"}) + "\n")
+          sys.stdout.flush()
+          sys.stdin.read()
+          """
+            .trimIndent(),
+        )
+      }
+    val daemon =
+      SimulatorSession.Daemon("answered", socket) {
+        ProcessBuilder("python3", "-u", script.absolutePath).start()
+      }
+    // The stop's thread, descheduled after its answer and before close() begins.
+    val answered = java.util.concurrent.CountDownLatch(1)
+    val release = java.util.concurrent.CountDownLatch(1)
+    daemon.afterStopAnswered = {
+      answered.countDown()
+      release.await(10, TimeUnit.SECONDS)
+    }
+    try {
+      daemon.start()
+      SimulatorSession.request(
+        socket,
+        buildJsonObject {
+          put("op", "waitReady")
+          put("timeoutMs", 10_000L)
+        },
+      )
+      SimulatorSession.request(socket, buildJsonObject { put("op", "stop") })
+      assertTrue(answered.await(5, TimeUnit.SECONDS))
+      val status = SimulatorSession.request(socket, buildJsonObject { put("op", "status") })
+      assertEquals(true, status["stopping"]?.jsonPrimitive?.boolean)
+      release.countDown()
+      assertTrue(SimulatorSession.awaitStopped(socket, SimulatorSession.STOP_TIMEOUT_MS))
+      assertFalse(socket.exists())
+    } finally {
+      release.countDown()
+      daemon.close()
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
   fun daemonMatchesQualifiedDeviceLogPrefixes() {
     val dir = Files.createTempDirectory("sim-session-qualified-logs").toFile()
     val socket = File(dir, "test.sock")
