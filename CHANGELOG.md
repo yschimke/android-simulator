@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/yschimke/android-simulator/compare/v1.4.0...v1.5.0) (2026-12-14)
+
+
+### Bug Fixes
+
+* **core:** stop reporting a short Compose text as overflowing its width ([#597](https://github.com/yschimke/android-simulator/issues/597)) ([a14986f](https://github.com/yschimke/android-simulator/commit/a14986f6f6779b74a59752f9e8b660f9b6133707))
+
 ## [1.4.0](https://github.com/yschimke/android-simulator/compare/v1.3.0...v1.4.0) (2026-12-13)
 
 
