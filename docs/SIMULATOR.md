@@ -3160,7 +3160,10 @@ The Google Play services and Play Store engines (`auth`, `ads`, `billing`, `bloc
 first read already sees it: owned purchases, Block Store entries and Health Connect records can be
 there from the start. Each treats its section as its baseline: its `clear` returns to it, not to
 the built-in defaults, so a section cannot itself contain a `clear` (nor, for `auth`, an `sms`).
-Every other section is applied as a command when the session starts. In a Robolectric test, call
+The `firebase` section's Remote Config entries (`remoteConfigSet`, `remoteConfigClear`) also apply
+before `Application.onCreate`, in order, so an app that reads a flag once in `onCreate` sees its
+launch value; its other entries apply when the session starts. Every other section is applied as a
+command when the session starts. In a Robolectric test, call
 `LaunchState.load(json)` before the engine installs, or send the engine's `command(json)`
 afterwards; `GmsAuth.current().configure(json)` sets the account directly.
 
@@ -6592,6 +6595,15 @@ emulation** for Firebase services that have no official emulator:
   - **Remote Config, Analytics, Crashlytics (local capture/override):** `remoteConfigSet`,
     `remoteConfigGet`, `remoteConfigClear`, `analyticsEvents`, `analyticsClear`, `crashlytics`,
     `crashlyticsClear`.
+  - In a `--state` file, the `firebase` section's Remote Config entries apply before
+    `Application.onCreate()`, so a flag read once at startup sees its launch value:
+
+    ```yaml
+    firebase:
+      action: remoteConfigSet
+      values:
+        livery_enabled: "true"
+    ```
 - **Sign in with Google into Firebase Auth.** An app that signs in with Google through Credential
   Manager and hands the ID token to `FirebaseAuth.signInWithCredential(GoogleAuthProvider…)` signs
   in end to end against the Auth emulator: the simulator answers [Sign in with
