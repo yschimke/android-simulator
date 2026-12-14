@@ -5750,7 +5750,11 @@ it joins the device's bus, goes to its process once it has. Each process:
   databases, another reads, with no more coordination than on a device;
 - runs only its own components. A service, provider or receiver of another process is reached over
   the device's bus, as the binder reaches it: its AIDL arguments are marshalled (an `in` argument
-  is a copy), `Stub.asInterface` gives a proxy, and `Binder.getCallingPid()` is the caller's.
+  is a copy), `Stub.asInterface` gives a proxy, and `Binder.getCallingPid()` is the caller's. A
+  call into a provider of another process (or app) runs there on a binder thread, as on a device,
+  not on that process's main thread. A provider declared `android:multiprocess="true"` is not
+  reached in its declared process: each of the app's processes that asks it creates its own, on
+  first use, as a device lets it.
 
 `ActivityManager.getRunningAppProcesses()` lists the app's processes running now.
 `Process.killProcess` of one of the app's other processes ends its JVM, as on a device: what was
@@ -5763,6 +5767,9 @@ other processes there directly (its exported service, provider or receiver), and
 runtime permissions, which the default process shares with the others. Each app on a device has its
 JVM's own `Process.myPid()`, the pid its calls carry. `samples/multiprocess` checks all of this,
 and with the interop pair, what another app reaches in its `:remote` process.
+`samples/multiprocess-libs` checks what the libraries that choose a process do: androidx.startup's
+initializers (and so WorkManager's and `ProcessLifecycleOwner`'s) only in the default process,
+multi-process DataStore, and a runtime receiver and a `ContentObserver` across the two.
 
 Each device has its world on its bus (`--no-world` drops it; a lone app's bus then goes too, and a
 device of several apps keeps a bus with no world on it): a process serving system services to every

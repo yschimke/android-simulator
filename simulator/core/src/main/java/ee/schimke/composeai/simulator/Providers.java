@@ -54,6 +54,8 @@ final class Providers {
       // Another of the app's processes creates it; this one reaches it there (DeviceProviders).
       String elsewhere = AppProcesses.elsewhere(provider);
       if (elsewhere != null) {
+        // android:multiprocess: created here when this process first asks it, as on a device.
+        if (provider.multiprocess) row.put("onDemand", true);
         result.put(row.put("installed", false).put("process", elsewhere).object());
         continue;
       }

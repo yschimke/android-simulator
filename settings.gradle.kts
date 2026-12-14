@@ -310,6 +310,10 @@ project(":samples:interop-client").projectDir = file("samples/interop/client")
 // One app of two processes (android:process=":remote"): the fixture for the multi-process test
 // (`AppSimulatorLauncherTest`), not part of the published simulator.
 include(":samples:multiprocess")
+
+// The same, with the libraries that decide what runs in which process (androidx.startup,
+// WorkManager, ProcessLifecycleOwner, multi-process DataStore). Not published.
+include(":samples:multiprocess-libs")
 // An androidTest suite over the simulator's accessibility surface (UiAutomation's node tree,
 // UiAutomator, ATF), not part of the published simulator.
 include(":samples:accessibility")
