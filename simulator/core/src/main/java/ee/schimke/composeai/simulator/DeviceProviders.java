@@ -60,8 +60,13 @@ public final class DeviceProviders {
 
   private static volatile Application self;
 
-  /** Set while another app's change is reported here, which is not sent on again. */
-  private static boolean receivingNotify;
+  /**
+   * Set while another app's change is reported here, which is not sent on again. Per thread: a
+   * provider call on a binder thread that notifies while the main thread delivers another app's
+   * change is no echo, and still reaches the other apps.
+   */
+  private static final ThreadLocal<Boolean> receivingNotify =
+      ThreadLocal.withInitial(() -> false);
 
   // ---------------------------------------------------------------------------------------------
   // URI grants, kept by the app whose provider they open
@@ -356,7 +361,7 @@ public final class DeviceProviders {
    * changes to this app's own providers.
    */
   public static void notified(java.util.Collection<Uri> uris, int flags) {
-    if (receivingNotify || self == null || !DeviceBus.enabled()) return;
+    if (receivingNotify.get() || self == null || !DeviceBus.enabled()) return;
     JSONArray own = new JSONArray();
     for (Uri uri : uris) if (own(uri)) own.put(uri.toString());
     if (own.length() == 0) return;
@@ -434,14 +439,14 @@ public final class DeviceProviders {
         (from, body) -> {
           JSONArray uris = body.optJSONArray("uris");
           if (uris == null) return;
-          receivingNotify = true;
+          receivingNotify.set(true);
           try {
             for (int i = 0; i < uris.length(); i++) {
               app.getContentResolver()
                   .notifyChange(Uri.parse(uris.getString(i)), null, body.optInt("flags"));
             }
           } finally {
-            receivingNotify = false;
+            receivingNotify.set(false);
           }
         });
     // On a binder thread, as a device runs a call into a provider of another process: a provider

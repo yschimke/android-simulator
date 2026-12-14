@@ -61,6 +61,9 @@ class ProcessInitializer : Initializer<String> {
   override fun create(context: Context): String {
     Statics.initializerRan++
     val process = Application.getProcessName()
+    // The default process's first code: a new run of the app, whose log starts empty, as the data
+    // directory outlives a launch on a device.
+    File(context.filesDir, "libs.log").delete()
     log(context, "ProcessInitializer $process")
     return process
   }
@@ -68,7 +71,8 @@ class ProcessInitializer : Initializer<String> {
   override fun dependencies(): List<Class<out Initializer<*>>> = emptyList()
 }
 
-/** Not in the manifest: initialized on demand, in whichever process asks. */
+/** Not in the manifest, on purpose: initialized on demand, in whichever process asks. */
+@android.annotation.SuppressLint("EnsureInitializerMetadata")
 class LazyInitializer : Initializer<String> {
   override fun create(context: Context): String = Application.getProcessName()
 
