@@ -28,6 +28,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +108,12 @@ private fun Sessions(conference: String) {
       }
     }
   }
+  SessionList(conference, designed)
+}
+
+/** A conference's sessions under the header: plain text and a spinner, or the loaded design. */
+@Composable
+private fun SessionList(conference: String, designed: Boolean) {
   LazyColumn(Modifier.fillMaxSize()) {
     item {
       if (designed) {
@@ -130,6 +137,24 @@ private fun Sessions(conference: String) {
       Text(session, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp))
     }
   }
+}
+
+@Preview(name = "Conferences", widthDp = 360, heightDp = 640, showBackground = true)
+@Composable
+private fun ConferencesPreview() {
+  MaterialTheme { Conferences {} }
+}
+
+@Preview(name = "Sessions, design loading", widthDp = 360, heightDp = 640, showBackground = true)
+@Composable
+private fun SessionsLoadingPreview() {
+  MaterialTheme { SessionList("droidcon London 2026", designed = false) }
+}
+
+@Preview(name = "Sessions, design loaded", widthDp = 360, heightDp = 640, showBackground = true)
+@Composable
+private fun SessionsDesignedPreview() {
+  MaterialTheme { SessionList("droidcon London 2026", designed = true) }
 }
 
 /** About a second of real work: writes and reads back a file, then sleeps out the rest. */
