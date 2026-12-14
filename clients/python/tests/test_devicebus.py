@@ -9,6 +9,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -75,6 +76,17 @@ class Hub:
             for other in others:
                 self.send(other, {"type": "bye", "from": node})
 
+    def joined(self, address, timeout=5):
+        """Waits until [address]'s hello has been read, so frames to it are routed."""
+        deadline = time.monotonic() + timeout
+        while True:
+            with self.lock:
+                if address in self.nodes:
+                    return
+            if time.monotonic() > deadline:
+                raise TimeoutError("%s never said hello" % address)
+            time.sleep(0.005)
+
     def close(self):
         self.server.close()
 
@@ -85,8 +97,11 @@ class DeviceBusNodeTest(unittest.TestCase):
         self.addCleanup(self.hub.close)
 
     def node(self, address):
+        """A node the hub routes to: its hello is read on the hub's own thread for the connection,
+        and a frame for a node it has not read yet goes nowhere."""
         node = DeviceBusNode(self.hub.port, address, timeout=5)
         self.addCleanup(node.close)
+        self.hub.joined(address)
         return node
 
     def test_a_binder_is_called_across_and_calls_back(self):
