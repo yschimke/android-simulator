@@ -10,6 +10,8 @@ import ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseCrashlytics
 import ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseFunctions;
 import ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseRemoteConfig;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import org.json.JSONObject;
 
@@ -22,6 +24,9 @@ public final class FirebasePlugin implements SimulatorPlugin {
 
   private static final String SHADOW_PKG = "ee.schimke.composeai.simulator.shadows.firebase.";
   private FirebaseServices services;
+
+  /** {@code --state} entries left for {@link #onSessionStart}, once the services are live. */
+  private List<JSONObject> deferred = List.of();
 
   @Override
   public String id() {
@@ -40,12 +45,44 @@ public final class FirebasePlugin implements SimulatorPlugin {
   @Override
   public void onBeforeApplicationCreate(PluginStartupContext context) {
     services = FirebaseServices.installEarly(context.application());
+    deferred = applyLaunchState(services, context.takeLaunchState(id()));
   }
 
   @Override
   public void onSessionStart(PluginSessionContext context) {
     services = FirebaseServices.forApp(context.application());
+    List<JSONObject> pending = deferred;
+    deferred = List.of();
+    for (JSONObject entry : pending) {
+      apply(services, entry);
+    }
     context.addControlPanel(new FirebaseControls(services));
+  }
+
+  /**
+   * Applies the {@code --state} file's Remote Config entries ({@code remoteConfigSet}, {@code
+   * remoteConfigClear}) now, in order, so an app that reads a flag once in {@code
+   * Application.onCreate()} sees its launch value. Returns the other entries, in order, for the
+   * session start.
+   */
+  static List<JSONObject> applyLaunchState(FirebaseServices services, List<JSONObject> entries) {
+    List<JSONObject> rest = new ArrayList<>();
+    for (JSONObject entry : entries) {
+      if (entry.optString("action", "").trim().startsWith("remoteConfig")) {
+        apply(services, entry);
+      } else {
+        rest.add(entry);
+      }
+    }
+    return rest;
+  }
+
+  private static void apply(FirebaseServices services, JSONObject entry) {
+    try {
+      services.handleCommand(entry);
+    } catch (Exception e) {
+      throw new IllegalArgumentException("state section 'firebase': " + e.getMessage(), e);
+    }
   }
 
   @Override
