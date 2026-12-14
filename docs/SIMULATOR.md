@@ -840,6 +840,10 @@ android-simulator logs --tail 100
 android-simulator stop
 ```
 
+`stop` returns once the simulator has exited and its socket is gone, so a `start` straight after it
+starts afresh; a `start` that finds a session still stopping (another client's `stop`) waits for it
+to go rather than calling it running.
+
 ```
 → {"id":1,"cmd":"tap","text":"Open Now Playing"}
 ← {"event":"activity","state":"resumed","activity":"com.example.NowPlayingActivity",...}
