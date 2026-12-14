@@ -1374,6 +1374,16 @@ chronologically through due alarms, `JobScheduler` jobs, WorkManager periodic wo
 maintenance windows, DST transitions (`ACTION_TIMEZONE_CHANGED`) and plugin timers (Play Billing
 subscription renewals/expiries). A `--state` `clock:` section applies before `Application.onCreate()`.
 
+**The main looper's clock and real time.** Between `clock` commands the monotonic clock
+(`SystemClock.uptimeMillis()`, the main `Looper`, so `postDelayed`, a `delay` or `withTimeout` on
+`Dispatchers.Main`) keeps level with real time, however busy the main thread is, as on a device: a
+`withTimeoutOrNull(1_000)` on the main dispatcher around 0.9 s of real I/O on `Dispatchers.IO`
+gets its result. It never falls behind, and it runs ahead only where something moves it: a
+`clock` `advance`, or a `SystemClock.sleep` on the main thread, which moves the clock at once
+rather than blocking (off the main thread a sleep is real). Compose's own frame clock dispatcher
+times a `delay` in a `LaunchedEffect` on the host's real clock. `wait` answers with both clocks
+(`waitedMs` and `wallMs`).
+
 **Alarms** go off when due on their own clock (`RTC*` on the wall clock, `ELAPSED_REALTIME*` on
 elapsed time): a `PendingIntent` is sent as the system sends it (a broadcast reaches manifest
 receivers, an activity the back stack), an `OnAlarmListener` runs on its handler or executor, and a

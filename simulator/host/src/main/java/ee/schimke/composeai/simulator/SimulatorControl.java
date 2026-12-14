@@ -39,21 +39,34 @@ public final class SimulatorControl implements RemoteControl {
   private final WallClock clock = new WallClock();
 
   /**
-   * Keeps the simulated clock up with real time. Robolectric's simulator loop advances it by the
-   * time it spent waiting for the next task, not the time it spent running tasks and drawing, so a
-   * busy main thread fell behind: three to four times slower while a Compose UI animated. Every
-   * other thread measures real time (an instrumentation test's waits, a UiAutomator long press, an
-   * app's network timeouts) while the app's own timers ({@code postDelayed}, {@code delay}, a
-   * long-press timeout) run on the simulated clock; a long press then ended before the app's own
-   * timeout had passed. Each cycle makes up what the last one lost; a clock already ahead (a
-   * {@code SystemClock.sleep} on the main thread) is left as it is.
+   * Keeps the simulated clock up with real time, and no further. Robolectric's simulator loop moves
+   * the clock by the real time each turn takes (its wait for the next task, then the tasks it ran and
+   * this hook); a loop that only counted its waits fell behind while a busy main thread ran tasks
+   * and drew, three to four times slower while a Compose UI animated. Every other thread measures
+   * real time (an instrumentation test's waits, a UiAutomator long press, an app's I/O against its
+   * own timeout) while the app's timers ({@code postDelayed}, a {@code withTimeout} on the main
+   * dispatcher) run on the simulated clock, so the two have to agree.
+   *
+   * <p>The catch-up counts what the clock is behind since it started, not per turn: a turn longer
+   * than the last one is behind by its difference, but Robolectric's loop makes that up itself once
+   * the turn ends. Counting each turn on its own added it twice, and a main thread whose frames took
+   * 0 and 40 ms in turn ran the clock 1.6 times as fast as real time, so a 1 s timeout around 0.9 s
+   * of real I/O expired first. A clock already ahead (a {@code SystemClock.sleep} on the main
+   * thread, a {@code clock advance}) is left as it is, and counts as level again once it is more
+   * than {@link #MAX_AHEAD_NANOS} ahead, so a jump forward does not stop the catch-up for as long.
    */
   static final class WallClock {
+    /** How far ahead of real time the clock may run before a lag is made up again. */
+    static final long MAX_AHEAD_NANOS = 250_000_000L;
+
     private final java.util.function.LongSupplier wallNanos;
     private final java.util.function.LongConsumer advance;
     private boolean started;
     private long lastWall;
     private long lastUptime;
+
+    /** Real time less simulated time since the start: positive behind, negative ahead. */
+    private long behind;
 
     WallClock() {
       this(
@@ -69,10 +82,13 @@ public final class SimulatorControl implements RemoteControl {
     void keepUp(long uptimeNanos) {
       long wall = wallNanos.getAsLong();
       if (started) {
-        long behind = (wall - lastWall) - (uptimeNanos - lastUptime);
+        behind += (wall - lastWall) - (uptimeNanos - lastUptime);
         if (behind > 0) {
           advance.accept(behind);
           uptimeNanos += behind;
+          behind = 0;
+        } else if (behind < -MAX_AHEAD_NANOS) {
+          behind = -MAX_AHEAD_NANOS;
         }
       }
       started = true;
