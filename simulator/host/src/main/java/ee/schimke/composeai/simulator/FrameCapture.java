@@ -69,6 +69,9 @@ final class FrameCapture {
     /** Runs a command, as the control channel would. */
     JSONObject act(String name, JSONObject payload) throws Exception;
 
+    /** Whether the command acts on the UI (a tap, a key), as against reading it (a screenshot). */
+    boolean changesUi(String name, JSONObject payload);
+
     /** The simulator's clock, {@code SystemClock.uptimeMillis()}. */
     long uptimeMillis();
 
@@ -77,6 +80,14 @@ final class FrameCapture {
 
     /** The host's wall clock, milliseconds since the epoch. */
     long wallEpochMillis();
+
+    /**
+     * The least the host's monotonic clock (ms) has stood ahead of the simulator's over the session.
+     * The simulator's clock stands still through a turn of its main loop and catches up after, so
+     * at any one reading it is behind by the turn so far: the least gap is the true one, and it
+     * falls only if the simulator's clock runs ahead of real time.
+     */
+    long clockFloorMillis();
 
     /** Whether the UI has work due: Compose has changes to apply, or the main looper a message. */
     boolean uiBusy();
@@ -91,8 +102,9 @@ final class FrameCapture {
   private static final class Until {
     boolean idle;
     long ms = -1;
-    String logTag;
-    Pattern logMessage;
+
+    /** Log lines that end the capture, any one of them: {@code {tag or null, message or null}}. */
+    final List<Object[]> logs = new ArrayList<>();
   }
 
   private final Device device;
@@ -111,6 +123,12 @@ final class FrameCapture {
   private final JSONObject request;
   private final Until until;
   private final Iterator<JSONObject> then;
+
+  /** Actions still to run, in order; a {@code wait} or a {@code settleMs} holds the next one. */
+  private final java.util.ArrayDeque<JSONObject> pending = new java.util.ArrayDeque<>();
+
+  /** The uptime before which the next pending action does not run. */
+  private long holdUntil;
 
   private final long startUptime;
   private final long startWall;
@@ -133,6 +151,8 @@ final class FrameCapture {
   private boolean inputPending;
   private long lastChangeUptime;
   private long lastActionUptime;
+  private final long startFloor;
+  private final long startLag;
   private int samples;
   private int changed;
   private int traceSeen;
@@ -167,6 +187,8 @@ final class FrameCapture {
     startWall = device.wallNanos();
     lastChangeUptime = startUptime;
     lastActionUptime = startUptime;
+    startFloor = device.clockFloorMillis();
+    startLag = lag(startUptime, startWall);
   }
 
   /**
@@ -182,7 +204,8 @@ final class FrameCapture {
     try {
       device.newLogs();
       capture.sample(true);
-      for (JSONObject action : actions(c.opt("start"))) capture.act(action);
+      capture.pending.addAll(actions(c.opt("start")));
+      capture.runDue();
     } catch (RuntimeException | JSONException e) {
       if (capture.traceFilter != null) TraceLog.stop();
       capture.writer.shutdownNow();
@@ -194,28 +217,44 @@ final class FrameCapture {
   /** One sample; true once an end condition holds (or the time limit has passed). */
   boolean tick() {
     sample(false);
+    runDue();
     long now = device.uptimeMillis();
     if (now - startUptime >= maxMs) {
       stoppedBy = "maxMs";
       return true;
     }
+    // The start (or a `then` step) is still playing out: no end condition counts before it ends.
+    if (!pending.isEmpty()) return false;
     String met = met(now);
     if (met == null) return false;
-    if (then.hasNext()) {
-      act(then.next());
+    // Idle runs the next `then` action; a time or a log line ends the capture whatever is left.
+    if (met.equals("idle") && then.hasNext()) {
+      pending.add(then.next());
+      runDue();
       return false;
     }
     stoppedBy = met;
     return true;
   }
 
+  /**
+   * Runs the pending actions whose time has come: each in turn, until a {@code wait} (its {@code
+   * ms}, or {@code settleMs}) or an action's {@code settleMs} holds the rest for that long on the
+   * simulator's clock, while the capture goes on sampling.
+   */
+  private void runDue() {
+    while (!pending.isEmpty() && device.uptimeMillis() >= holdUntil) {
+      JSONObject action = pending.poll();
+      long hold = act(action);
+      if (hold > 0) holdUntil = device.uptimeMillis() + hold;
+    }
+  }
+
   /** The end condition that holds now, or null. */
   private String met(long now) {
     for (String[] log : device.newLogs()) {
-      if (matchedLog != null || (until.logTag == null && until.logMessage == null)) continue;
-      boolean tag = until.logTag == null || until.logTag.equals(log[0]);
-      boolean message = until.logMessage == null || until.logMessage.matcher(log[1]).find();
-      if (tag && message) {
+      if (matchedLog != null || !matches(log)) continue;
+      {
         matchedLog =
             new Protocol.Json()
                 .put("tag", log[0])
@@ -242,7 +281,18 @@ final class FrameCapture {
 
   private JSONObject lastLog;
 
-  private void act(JSONObject action) {
+  /** Whether {@code log} ({@code {tag, message}}) is one of the lines that end the capture. */
+  private boolean matches(String[] log) {
+    for (Object[] want : until.logs) {
+      boolean tag = want[0] == null || want[0].equals(log[0]);
+      boolean message = want[1] == null || ((Pattern) want[1]).matcher(log[1]).find();
+      if (tag && message) return true;
+    }
+    return false;
+  }
+
+  /** Runs {@code action}; answers how long it holds the next one ({@code wait}, {@code settleMs}). */
+  private long act(JSONObject action) {
     String name;
     JSONObject payload;
     try {
@@ -263,6 +313,12 @@ final class FrameCapture {
     }
     if (name.equals("capture")) throw new IllegalArgumentException("capture inside capture");
     long uptime = device.uptimeMillis();
+    // A wait is the capture's own: it holds the next action, and the capture samples through it.
+    boolean wait = name.equals("wait");
+    long hold =
+        wait
+            ? Math.max(0, payload.optLong("ms", payload.optLong("settleMs", 0)))
+            : Math.max(0, payload.optLong("settleMs", 0));
     String label = name;
     try {
       JSONObject rest = new JSONObject(payload.toString());
@@ -279,6 +335,11 @@ final class FrameCapture {
             .put("sinceStartMs", uptime - startUptime)
             .put("wallMs", (device.wallNanos() - startWall) / 1_000_000)
             .put("afterFrame", changed);
+    if (wait) {
+      entry.put("waitMs", hold);
+      actions.put(entry.object());
+      return hold;
+    }
     long wallBefore = device.wallNanos();
     try {
       entry.put("result", device.act(name, payload));
@@ -293,8 +354,10 @@ final class FrameCapture {
     }
     actions.put(entry.object());
     lastAction = label;
-    inputPending = true;
+    // Only an action on the UI makes the next change one that answers input: a read does not.
+    if (device.changesUi(name, payload)) inputPending = true;
     lastActionUptime = device.uptimeMillis();
+    return hold;
   }
 
   /** Samples the screen; keeps the frame when its pixels changed (always the first). */
@@ -325,7 +388,8 @@ final class FrameCapture {
         .put("uptimeMs", uptime)
         .put("sinceStartMs", uptime - startUptime)
         .put("wallMs", (wall - startWall) / 1_000_000)
-        .put("wallTime", Instant.ofEpochMilli(device.wallEpochMillis()).toString());
+        .put("wallTime", Instant.ofEpochMilli(device.wallEpochMillis()).toString())
+        .put("clockLagMs", lag(uptime, wall));
     if (diff != null) {
       frame
           .put("changedPixels", diff[0])
@@ -454,6 +518,10 @@ final class FrameCapture {
     }
     long uptimeMs = uptime - startUptime;
     long wallMs = (wall - startWall) / 1_000_000;
+    // Drift is how far the simulator's clock ran ahead of real time over the capture (the floor
+    // falls), as against standing still through a turn at the start or the end (the lags).
+    long driftMs = startFloor - device.clockFloorMillis();
+    long endLag = lag(uptime, wall);
     Protocol.Json summary =
         new Protocol.Json()
             .put("schema", SCHEMA)
@@ -471,9 +539,12 @@ final class FrameCapture {
                 new Protocol.Json()
                     .put("uptimeMs", uptimeMs)
                     .put("wallMs", wallMs)
+                    .put("driftMs", driftMs)
+                    .put("lagStartMs", startLag)
+                    .put("lagEndMs", endLag)
                     .put(
                         "ratio",
-                        wallMs <= 0 ? null : Math.round(uptimeMs * 100.0 / wallMs) / 100.0)
+                        wallMs <= 0 ? null : Math.round((wallMs + driftMs) * 100.0 / wallMs) / 100.0)
                     .put("startUptimeMs", startUptime)
                     .object());
     if (lastLog != null) summary.put("log", lastLog);
@@ -522,6 +593,11 @@ final class FrameCapture {
     answer.put("path", new File(dir, "capture.json").getPath());
     answer.put("frameList", brief);
     return answer;
+  }
+
+  /** How far the simulator's clock stands behind real time now: through a turn, it stands still. */
+  private long lag(long uptime, long wallNanos) {
+    return Math.max(0, wallNanos / 1_000_000 - uptime - device.clockFloorMillis());
   }
 
   /** The index of the last frame kept at or before {@code uptime}, or -1 before the first. */
@@ -666,12 +742,14 @@ final class FrameCapture {
     if (o.has("log")) {
       Object log = o.get("log");
       if (log instanceof String) {
-        into.logMessage = Pattern.compile(Pattern.quote((String) log));
+        into.logs.add(new Object[] {null, Pattern.compile(Pattern.quote((String) log))});
       } else {
         JSONObject l = (JSONObject) log;
-        if (l.has("tag")) into.logTag = l.getString("tag");
-        if (l.has("message")) into.logMessage = Pattern.compile(Pattern.quote(l.getString("message")));
-        if (l.has("regex")) into.logMessage = Pattern.compile(l.getString("regex"));
+        Pattern message =
+            l.has("regex")
+                ? Pattern.compile(l.getString("regex"))
+                : l.has("message") ? Pattern.compile(Pattern.quote(l.getString("message"))) : null;
+        into.logs.add(new Object[] {l.has("tag") ? l.getString("tag") : null, message});
       }
       any = true;
     }

@@ -884,7 +884,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `wait` | `ms` (or `settleMs`), `until`?, `quietMs`?, `display`? | lets the app run; with `"until":"still"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled at once and then once per quiet period (two equal frames prove it, so a screen already at rest answers after one quiet period), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`?, `vision`?, `radius`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone; `vision` filters the image as a [colour-vision deficiency or blurred vision](#vision-deficiencies) sees it (`radius`: the blur's, in pixels) |
 | `screenrecord` | `op`? (`start`, `stop`, `status`), `path`?, `format`? (`auto`, `mp4`, `gif`), `fps`?, `maxSeconds`?, `display`? | records a display as `adb shell screenrecord` does: `start` writes an MP4 (through the host's `ffmpeg` with `libx264`) or else an animated GIF to `path` (a `.gif` path is a GIF; the extension is made to match the format), `fps` times a second (MP4 15, GIF 10, at most 60), until `stop` or `maxSeconds` (default 180, `0` for none) and a `screenrecord` event with `state` `stopped`; `status` (the default with no `path`) says whether one runs. One at a time; a quit finishes it. Answers `path`, `format`, `width`, `height`, `fps`, `elapsedMs` and `frames` (screens captured) |
-| `capture` | `start`?, `until`?, `path`?, `quietMs`?, `maxMs`?, `pollMs`?, `threshold`?, `tolerance`?, `maxFrames`?, `contactSheet`?, `columns`?, `thumbWidth`?, `semantics`?, `trace`? (`app`, `all`, a prefix, or `false`), `display`? | the frames that change between a start and an end, as [Capturing redraws](#capturing-redraws) describes: runs `start` (a command, `{"<cmd>":{…}}` or `{"cmd":…}`, a list of them, or `"now"`), samples the screen every `pollMs` (16) of the simulator's clock and keeps a frame when its pixels changed (a channel by more than `tolerance`, on more than `threshold` of the pixels), until `until`: `"idle"` (the default: nothing changed for `quietMs`, 1000, and neither the main looper nor Compose has work due), `{"log":{"tag":…,"message":…}}`, `{"ms":…}`, `{"then":[…]}` (each action in turn once idle, then idle) or a list of them, or `maxMs` (15000). Writes `frame-NNN.png` (each with its metadata as PNG text), `contact-sheet.png` and `capture.json` to `path` (a directory); answers `frames`, `stoppedBy`, `clock` (`uptimeMs`, `wallMs`, `ratio`), `actions`, `swaps`, `trace` and `frameList`: per frame `uptimeMs`, `sinceStartMs`, `wallMs`, `wallTime`, `changedPixels`, `region`, `after` (the action before it), `afterInput`, the app's `trace` sections, and the semantics `added`, `removed`, `changed`, `moved` and `swaps` (capture.json has the nodes). Further commands wait until it ends |
+| `capture` | `start`?, `until`?, `path`?, `quietMs`?, `maxMs`?, `pollMs`?, `threshold`?, `tolerance`?, `maxFrames`?, `contactSheet`?, `columns`?, `thumbWidth`?, `semantics`?, `trace`? (`app`, `all`, a prefix, or `false`), `display`? | the frames that change between a start and an end, as [Capturing redraws](#capturing-redraws) describes: runs `start` (a command, `{"<cmd>":{…}}` or `{"cmd":…}`, a list of them, or `"now"`; a `wait`'s `ms`, or an action's `settleMs`, holds the next one while the capture samples), samples the screen every `pollMs` (16) of the simulator's clock and keeps a frame when its pixels changed (a channel by more than `tolerance`, on more than `threshold` of the pixels), until `until`: `"idle"` (the default: nothing changed for `quietMs`, 1000, and neither the main looper nor Compose has work due), `{"log":{"tag":…,"message":…}}`, `{"ms":…}`, `{"then":[…]}` (each action in turn once idle, then idle) or a list of them (whichever comes first; a time or a log line ends it whatever `then` has left), or `maxMs` (15000). Writes `frame-NNN.png` (each with its metadata as PNG text), `contact-sheet.png` and `capture.json` to `path` (a directory); answers `frames`, `stoppedBy`, `clock` (`uptimeMs`, `wallMs`, `driftMs`, `lagStartMs`, `lagEndMs`, `ratio`), `actions`, `swaps`, `trace` and `frameList`: per frame `uptimeMs`, `sinceStartMs`, `wallMs`, `wallTime`, `clockLagMs`, `changedPixels`, `region`, `after` (the action before it), `afterInput`, the app's `trace` sections, and the semantics `added`, `removed`, `changed`, `moved` and `swaps` (capture.json has the nodes). Further commands wait until it ends |
 | `displayList` | `path`?, `display`?, `reset`?, `whole`? | the frame as drawing operations ([`displaylist/1`](design/SIMULATOR_DISPLAY_LISTS.md)), a frontend redraws at its own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A display's images are sent once; `reset` sends them all again. A frame's `stream` and `seq` number a display's frames: a gap is a frame another reader took. `whole` is a frame of its own, every image in it, leaving the display's images as they were |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `composition` | `count`? (true starts counting recompositions from zero, false stops), `display`? | the Compose tree (the Layout Inspector's): each Compose view's composables on screen, `name`, `file`, `line`, `package`, `lib` (a library's), `bounds`, `children`, and while counting `count`, the times each composed since counting began (per call site) |
@@ -3419,7 +3419,8 @@ pixels, so a font the simulator draws differently can move it. Each finding says
 `capture` records what the screen did between two events, as the frames that changed and what
 changed in them, so an agent can answer "did anything redraw after I did X?" without a video, a
 guessed `sleep` or an image tool. It runs `start` (any command: a `tap`, `swipe`, `key`, a list of
-them, or `"now"`), then samples the screen every frame of the simulator's clock and keeps a frame
+them, or `"now"`; in a list, `{"wait":{"ms":500}}` or an action's `settleMs` holds the next action
+while the capture samples on), then samples the screen every frame of the simulator's clock and keeps a frame
 only when its pixels changed, until `until`:
 
 - `"idle"` (the default): nothing changed for `quietMs` (1000), and neither the main looper nor a
@@ -3430,7 +3431,8 @@ only when its pixels changed, until `until`:
 - `{"ms":3000}`: a time on the simulator's clock.
 - `{"then":[{"tap":{"text":"Back"}}]}`: each action in turn whenever the capture is idle, then
   idle once more; frames after each are marked as following it.
-- a list of these, whichever comes first; `maxMs` (15000) ends it whatever happens.
+- a list of these, whichever comes first: with `then`, only idle runs the next action, and a
+  time or a log line ends the capture; `maxMs` (15000) ends it whatever happens.
 
 ```json
 {"cmd":"capture","start":{"tap":{"text":"droidcon London 2026"}},"until":"idle","path":"out/open"}
@@ -3445,7 +3447,9 @@ leave out small changes; `maxFrames` (200) caps the PNGs; `contactSheet: false`,
 `thumbWidth` shape the sheet. Further commands wait until the capture ends.
 
 Each frame has its time on both clocks (`uptimeMs` and `sinceStartMs` on the simulator's, `wallMs`
-since the start and `wallTime` on the host's), `changedPixels` and the changed `region`, `after`
+since the start and `wallTime` on the host's, and `clockLagMs`, how far the simulator's clock stood
+behind real time as the frame was taken: it stands still through a turn of the main loop, a long
+one such as a new screen's first composition included, and catches up after it), `changedPixels` and the changed `region`, `after`
 (the action that preceded it) and `afterInput`, and, from the app's semantics (Compose's unmerged
 tree with each `testTag`, whether or not the app exposes tags as resource ids, and views' text,
 descriptions and ids), what changed since the frame before: nodes `added`, `removed`, `changed`
@@ -3454,12 +3458,13 @@ that jumped). A **swap** is a region whose content changed with no input since t
 text replaced in place, or one node replaced by another over the same bounds, with `within` the
 smallest node with a test tag that holds the new one. A scroll is not a swap (nodes are matched by
 identity, then by content at an offset), nor is a new screen (most of the nodes at once), nor a
-change in the first frame whose semantics changed after an action.
+change in the first frame whose semantics changed after an action that acts on the UI (a read, such
+as a `screenshot`, is not input).
 
 ```json
 {
   "stoppedBy": "idle", "frames": 23,
-  "clock": {"uptimeMs": 2337, "wallMs": 2320, "ratio": 1.01},
+  "clock": {"uptimeMs": 3144, "wallMs": 2319, "driftMs": 1, "lagStartMs": 833, "lagEndMs": 9, "ratio": 1},
   "actions": [{"action": "tap {\"text\":\"droidcon London 2026\"}", "sinceStartMs": 0, "tookMs": 0, "tookWallMs": 113}],
   "swaps": [{"kind": "replaced", "frame": 22, "sinceStartMs": 1334,
     "before": {"text": "Bookmarked Sessions", "bounds": [24, 24, 272, 60]},
@@ -3478,9 +3483,12 @@ change in the first frame whose semantics changed after an action.
 `trace` holds the app's `android.os.Trace` sections (`androidx.tracing`'s too) that began during the
 capture, with the thread, both clocks and the frames each began and ended at; each frame lists the
 sections that began since the one before. The framework's and Compose's own sections are left out
-unless `trace:"all"`; a prefix keeps only the sections it starts, and `false` none. `clock.ratio`
-is the simulator's time over the host's for the whole capture: about 1, as
-[the main looper's clock](#alarms-jobs-and-downloads) keeps to real time. `screenrecord` records a
+unless `trace:"all"`; a prefix keeps only the sections it starts, and `false` none. `clock` compares
+the two over the whole capture: `uptimeMs` and `wallMs` differ by the lags at either end
+(`lagStartMs` here is a capture sent while the app was still busy launching), and `driftMs` is how
+far the simulator's clock ran ahead of real time besides, about 0 as
+[the main looper's clock](#alarms-jobs-and-downloads) keeps to real time; `ratio` is real time and
+drift over real time. `screenrecord` records a
 video at a steady rate for a person to watch; `capture` with `"until":{"ms":…}` and `"start":"now"`
 is its frames-that-changed counterpart. [`samples/redraw`](../samples/redraw/README.md) is an app to
 try it on.

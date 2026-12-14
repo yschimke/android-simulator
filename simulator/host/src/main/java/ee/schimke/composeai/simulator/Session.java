@@ -576,7 +576,22 @@ public final class Session {
     plugins.onShutdown();
   }
 
+  /** The least the host's clock has stood ahead of the simulator's, ms; see {@link #clockFloor}. */
+  private long clockFloor = Long.MAX_VALUE;
+
+  /**
+   * The least gap between the host's monotonic clock and the simulator's seen so far, updated now:
+   * the simulator's clock stands still through each turn of its loop, so the least is the gap at
+   * a turn's start. It falls only when the simulator's clock runs ahead of real time.
+   */
+  long clockFloor() {
+    long gap = ee.schimke.composeai.simulator.net.HostClock.nanos() / 1_000_000 - SystemClock.uptimeMillis();
+    if (gap < clockFloor) clockFloor = gap;
+    return clockFloor;
+  }
+
   void cycle() {
+    clockFloor();
     findings.turnStarted();
     try {
       runCycle();
@@ -1728,6 +1743,16 @@ public final class Session {
           public JSONObject act(String name, JSONObject payload) throws Exception {
             if (changesUi(name, payload)) findings.input();
             return run(name, payload);
+          }
+
+          @Override
+          public long clockFloorMillis() {
+            return clockFloor();
+          }
+
+          @Override
+          public boolean changesUi(String name, JSONObject payload) {
+            return Session.this.changesUi(name, payload);
           }
 
           @Override

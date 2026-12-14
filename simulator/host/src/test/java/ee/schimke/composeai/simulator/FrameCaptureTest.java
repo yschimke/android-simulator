@@ -54,6 +54,16 @@ public class FrameCaptureTest {
     }
 
     @Override
+    public long clockFloorMillis() {
+      return wall / 1_000_000 - uptime;
+    }
+
+    @Override
+    public boolean changesUi(String name, JSONObject payload) {
+      return !name.equals("ping");
+    }
+
+    @Override
     public long uptimeMillis() {
       return uptime;
     }
@@ -286,6 +296,102 @@ public class FrameCaptureTest {
                     .put(new JSONObject().put("tap", new JSONObject().put("text", "a")))
                     .put(new JSONObject().put("cmd", "back")))
             .size());
+  }
+
+  @Test
+  public void aWaitHoldsTheNextActionWhileTheCaptureSamples() throws Exception {
+    FakeDevice device = new FakeDevice();
+    device.onAct = () -> device.pixels[device.acted.size()] = 0xFF000000 | device.acted.size();
+    JSONObject request =
+        new JSONObject()
+            .put(
+                "start",
+                new JSONArray()
+                    .put(new JSONObject().put("cmd", "tap").put("x", 1).put("y", 1))
+                    .put(new JSONObject().put("wait", new JSONObject().put("ms", 100)))
+                    .put(new JSONObject().put("cmd", "key").put("key", "BACK")))
+            .put("until", new JSONObject().put("ms", 300))
+            .put("contactSheet", false);
+    FrameCapture capture = FrameCapture.start(request, tmp.newFolder("wait"), device);
+
+    // The tap runs at once; the key waits for the wait.
+    assertEquals(1, device.acted.size());
+    JSONObject result = run(capture, device);
+
+    assertEquals("ms", result.getString("stoppedBy"));
+    JSONArray actions = result.getJSONArray("actions");
+    assertEquals(3, actions.length());
+    assertEquals(100, actions.getJSONObject(1).getLong("waitMs"));
+    long tapAt = actions.getJSONObject(0).getLong("sinceStartMs");
+    long keyAt = actions.getJSONObject(2).getLong("sinceStartMs");
+    assertTrue("key at " + keyAt, keyAt - tapAt >= 100);
+    // The wait is not sent to the device.
+    assertEquals(2, device.acted.size());
+  }
+
+  @Test
+  public void aTimeLimitEndsTheCaptureBeforeAnyThenAction() throws Exception {
+    FakeDevice device = new FakeDevice();
+    JSONObject request =
+        new JSONObject()
+            .put(
+                "until",
+                new JSONArray()
+                    .put(new JSONObject().put("then", new JSONArray().put("back")))
+                    .put(new JSONObject().put("ms", 50)))
+            .put("contactSheet", false);
+    FrameCapture capture = FrameCapture.start(request, tmp.newFolder("thenms"), device);
+
+    JSONObject result = run(capture, device);
+
+    assertEquals("ms", result.getString("stoppedBy"));
+    assertEquals(List.of(), device.acted);
+  }
+
+  @Test
+  public void anyOfSeveralLogLinesEndsTheCapture() throws Exception {
+    FakeDevice device = new FakeDevice();
+    JSONObject request =
+        new JSONObject()
+            .put(
+                "until",
+                new JSONArray()
+                    .put(new JSONObject().put("log", new JSONObject().put("tag", "Ready")))
+                    .put(new JSONObject().put("log", new JSONObject().put("tag", "Error"))))
+            .put("contactSheet", false);
+    FrameCapture capture = FrameCapture.start(request, tmp.newFolder("logs"), device);
+
+    JSONObject result =
+        run(capture, device, () -> device.logs.add(new String[] {"Ready", "loaded"}));
+
+    assertEquals("log", result.getString("stoppedBy"));
+    assertEquals("Ready", result.getJSONObject("log").getString("tag"));
+  }
+
+  @Test
+  public void aReadOnlyActionIsNotInput() throws Exception {
+    FakeDevice device = new FakeDevice();
+    device.nodes.add(node("h1", "Bookmarked Sessions", null, 2));
+    JSONObject request =
+        new JSONObject()
+            .put("start", "ping")
+            .put("until", new JSONObject().put("ms", 64))
+            .put("contactSheet", false);
+    FrameCapture capture = FrameCapture.start(request, tmp.newFolder("ping"), device);
+
+    JSONObject result =
+        run(
+            capture,
+            device,
+            () -> {
+              device.pixels[0] = 0xFFFF0000;
+              device.nodes.clear();
+              device.nodes.add(node("h2", "Bookmarked", null, 2));
+            });
+
+    JSONObject frame = result.getJSONArray("frameList").getJSONObject(1);
+    assertFalse(frame.getBoolean("afterInput"));
+    assertEquals(1, frame.getInt("swaps"));
   }
 
   private static String pngText(File png) throws Exception {
