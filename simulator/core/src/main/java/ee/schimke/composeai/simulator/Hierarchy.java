@@ -468,14 +468,12 @@ final class Hierarchy {
           invoke.invoke(fn, results);
           for (Object tlr : results) {
             if (tlr == null) continue;
-            boolean visual =
-                Boolean.TRUE.equals(
-                    tlr.getClass().getMethod("getHasVisualOverflow").invoke(tlr));
             boolean width =
-                Boolean.TRUE.equals(tlr.getClass().getMethod("getDidOverflowWidth").invoke(tlr));
+                Boolean.TRUE.equals(tlr.getClass().getMethod("getDidOverflowWidth").invoke(tlr))
+                    && linesOverflow(tlr);
             boolean height =
                 Boolean.TRUE.equals(tlr.getClass().getMethod("getDidOverflowHeight").invoke(tlr));
-            if (visual || width || height) {
+            if (width || height) {
               List<String> flags = out.computeIfAbsent(id, k -> new ArrayList<>());
               if (!flags.contains("textOverflow")) flags.add("textOverflow");
               if (width && !flags.contains("overflowWidth")) flags.add("overflowWidth");
@@ -493,6 +491,47 @@ final class Hierarchy {
     } catch (ReflectiveOperationException | RuntimeException ignored) {
       // Skip nodes that cannot be inspected.
     }
+  }
+
+  /**
+   * Whether a Compose text's lines are wider than the text's own box. {@code didOverflowWidth} is
+   * the paragraph's width against the box, and the layout result semantics hand out for a {@code
+   * String} text is laid out again at the whole width it was offered: a short text in a row (235px
+   * of text, 372px offered) reports overflowing with nothing cut off. Its lines are what is drawn,
+   * so they decide. Without the accessors to measure them, Compose's flag stands.
+   */
+  private static boolean linesOverflow(Object layoutResult) {
+    try {
+      int boxWidth = -1;
+      for (Method m : layoutResult.getClass().getMethods()) {
+        if (m.getName().startsWith("getSize") && m.getParameterCount() == 0
+            && m.getReturnType() == long.class) {
+          boxWidth = (int) (((Long) m.invoke(layoutResult)) >> 32); // IntSize packs width high
+          break;
+        }
+      }
+      if (boxWidth < 0) return true;
+      Object paragraph = layoutResult.getClass().getMethod("getMultiParagraph").invoke(layoutResult);
+      Class<?> type = paragraph.getClass();
+      int lines = (int) type.getMethod("getLineCount").invoke(paragraph);
+      Method left = type.getMethod("getLineLeft", int.class);
+      Method right = type.getMethod("getLineRight", int.class);
+      float[] widths = new float[lines];
+      for (int i = 0; i < lines; i++) {
+        widths[i] = (float) right.invoke(paragraph, i) - (float) left.invoke(paragraph, i);
+      }
+      return widerThan(widths, boxWidth);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return true;
+    }
+  }
+
+  /** Whether any of the lines, [lineWidths] wide, is wider than [boxWidth] by a pixel or more. */
+  static boolean widerThan(float[] lineWidths, int boxWidth) {
+    for (float width : lineWidths) {
+      if (width >= boxWidth + 1f) return true;
+    }
+    return false;
   }
 
   /**
