@@ -236,7 +236,8 @@ final class FrameCapture {
     }
     runDue();
     // Idle waits for the start (or a `then` step) to play out, then runs the next `then` action.
-    if (!pending.isEmpty() || !idle(device.uptimeMillis())) return false;
+    long at = device.uptimeMillis();
+    if (!pending.isEmpty() || at < holdUntil || !idle(at)) return false;
     if (then.hasNext()) {
       pending.add(then.next());
       runDue();

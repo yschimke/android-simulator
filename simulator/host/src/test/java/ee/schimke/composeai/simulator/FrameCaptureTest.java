@@ -448,6 +448,22 @@ public class FrameCaptureTest {
     assertEquals(List.of(), device.acted);
   }
 
+  @Test
+  public void idleWaitsForTheLastActionsHold() throws Exception {
+    FakeDevice device = new FakeDevice();
+    JSONObject request =
+        new JSONObject()
+            .put("start", new JSONArray().put(new JSONObject().put("wait", new JSONObject().put("ms", 2000))))
+            .put("quietMs", 100)
+            .put("contactSheet", false);
+    FrameCapture capture = FrameCapture.start(request, tmp.newFolder("lasthold"), device);
+
+    JSONObject result = run(capture, device);
+
+    assertEquals("idle", result.getString("stoppedBy"));
+    assertTrue(result.getJSONObject("clock").getLong("uptimeMs") >= 2000);
+  }
+
   private static String pngText(File png) throws Exception {
     try (ImageInputStream in = ImageIO.createImageInputStream(png)) {
       ImageReader reader = ImageIO.getImageReaders(in).next();
