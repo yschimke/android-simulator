@@ -1,7 +1,67 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "1985d1ff79ded0354942d2e8d6c70b5a3adc5745",
+    "generatedFrom": "6bdb57b1289e6e7b86805675fca13d060c5f8723",
     "previews": {
+        "samples:redraw/activity__MainActivity": {
+            "path": "renders/samples:redraw/activity__MainActivity.png",
+            "versions": [
+                {
+                    "blob": "0948eb56cbb461304443431ede0281ccc89a63e4",
+                    "commit": "6bdb57b1289e6e7b86805675fca13d060c5f8723",
+                    "date": "2026-12-14T11:21:20Z",
+                    "sourceSha": "bc5bdcd2",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "samples:redraw/ee.schimke.composeai.samples.redraw.MainActivityKt.ConferencesPreview_Conferences": {
+            "path": "renders/samples:redraw/ConferencesPreview_Conferences-408e2048.png",
+            "versions": [
+                {
+                    "blob": "a87a564d2e999a05ebd09cacab4d62e4a3617fee",
+                    "commit": "6bdb57b1289e6e7b86805675fca13d060c5f8723",
+                    "date": "2026-12-14T11:21:20Z",
+                    "sourceSha": "bc5bdcd2",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "samples:redraw/ee.schimke.composeai.samples.redraw.MainActivityKt.SessionsDesignedPreview_Sessions, design loaded": {
+            "path": "renders/samples:redraw/SessionsDesignedPreview_Sessions_design_loaded-c6e57fa1.png",
+            "versions": [
+                {
+                    "blob": "bee987845e7f2d628ba15e819647dae6ce752853",
+                    "commit": "6bdb57b1289e6e7b86805675fca13d060c5f8723",
+                    "date": "2026-12-14T11:21:20Z",
+                    "sourceSha": "bc5bdcd2",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "samples:redraw/ee.schimke.composeai.samples.redraw.MainActivityKt.SessionsLoadingPreview_Sessions, design loading": {
+            "path": "renders/samples:redraw/SessionsLoadingPreview_Sessions_design_loading-162ac9e7.png",
+            "versions": [
+                {
+                    "blob": "2a97503bd38daae18810c35606bc6549914af475",
+                    "commit": "6bdb57b1289e6e7b86805675fca13d060c5f8723",
+                    "date": "2026-12-14T11:21:20Z",
+                    "sourceSha": "bc5bdcd2",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
             "versions": [
