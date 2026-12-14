@@ -25,3 +25,15 @@ $S cmd '{"cmd":"wait","ms":3000}'
 $S logs | grep RedrawSample
 $S stop
 ```
+
+## Capturing the swap
+
+`capture` records the frames that changed from the tap until the screen is idle, and reports the
+header the design replaced as a swap, the sessions below it as moved, and the `redraw:load-design`
+trace section on the same timeline (see
+[Capturing redraws](../../docs/SIMULATOR.md#capturing-redraws)):
+
+```sh
+$S cmd '{"cmd":"capture","start":{"tap":{"text":"droidcon London 2026"}},"until":"idle","path":"build/capture"}'
+# build/capture: frame-000.png … frame-022.png, contact-sheet.png, capture.json
+```

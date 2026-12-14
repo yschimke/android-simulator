@@ -157,6 +157,9 @@ class SimulatorCommandSchemaTest {
         """{"cmd":"xr","space":"full","yaw":-18,"pitch":-4,"distance":1.6}""",
         """{"cmd":"wearComplications"}""",
         """{"cmd":"telephony","phoneNumber":"+15550199","callState":"RINGING","incomingNumber":"555-0100"}""",
+        """{"cmd":"capture","start":{"tap":{"text":"Open"}},"until":"idle","path":"/tmp/c"}""",
+        """{"cmd":"capture","start":[{"tap":{"x":1,"y":2}},{"wait":{"ms":500}},"back"],"until":[{"log":{"tag":"Ready"}},{"ms":3000}],"threshold":0.001,"trace":"app"}""",
+        """{"cmd":"capture","start":"now","until":{"then":["back"]},"semantics":false,"contactSheet":false}""",
         """{"cmd":"plugins"}""",
         """{"cmd":"quit"}""",
         // A plugin the server does not know, with its own arguments.

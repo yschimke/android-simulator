@@ -181,6 +181,72 @@ class Commands:
             args,
         )
 
+    def capture(
+        self,
+        *,
+        start: Any = None,
+        until: Any = None,
+        path: Any = None,
+        quiet_ms: Any = None,
+        max_ms: Any = None,
+        poll_ms: Any = None,
+        threshold: Any = None,
+        tolerance: Any = None,
+        max_frames: Any = None,
+        contact_sheet: Any = None,
+        columns: Any = None,
+        thumb_width: Any = None,
+        semantics: Any = None,
+        trace: Any = None,
+        display: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`capture`: the frames that change between a start and an end, as Capturing redraws
+        describes: runs `start` (a command, `{"<cmd>":{…}}` or `{"cmd":…}`, a list of them, or
+        `"now"`; a `wait`'s `ms`, an action's `settleMs` or a gesture still under way holds the next
+        one while the capture samples), samples the screen every `pollMs` (16) of the simulator's
+        clock and keeps a frame when its pixels changed (a channel by more than `tolerance`, on more
+        than `threshold` of the pixels), until `until`: `"idle"` (the default: nothing changed for
+        `quietMs`, 1000, and neither the main looper nor Compose has work due),
+        `{"log":{"tag":…,"message":…}}`, `{"ms":…}`, `{"then":[…]}` (each action in turn once idle,
+        then idle) or a list of them (whichever comes first; a time or a log line ends it whatever
+        is left to run), or `maxMs` (15000). Writes `frame-NNN.png` (each with its metadata as PNG
+        text), `contact-sheet.png` and `capture.json` to `path` (a directory); answers `frames`,
+        `stoppedBy`, `clock` (`uptimeMs`, `wallMs`, `driftMs`, `lagStartMs`, `lagEndMs`, `ratio`),
+        `actions`, `swaps`, `trace` and `frameList`: per frame `uptimeMs`, `sinceStartMs`, `wallMs`,
+        `wallTime`, `clockLagMs`, `changedPixels`, `region`, `after` (the action before it),
+        `afterInput`, the app's `trace` sections, and the semantics `added`, `removed`, `changed`,
+        `moved` and `swaps` (capture.json has the nodes). Further commands wait until it ends
+          trace: `app`, `all`, a prefix, or `false`
+        """
+        return self._send(
+            "capture",
+            {
+                "start": start,
+                "until": until,
+                "path": path,
+                "quietMs": quiet_ms,
+                "maxMs": max_ms,
+                "pollMs": poll_ms,
+                "threshold": threshold,
+                "tolerance": tolerance,
+                "maxFrames": max_frames,
+                "contactSheet": contact_sheet,
+                "columns": columns,
+                "thumbWidth": thumb_width,
+                "semantics": semantics,
+                "trace": trace,
+                "display": display,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
     def display_list(
         self,
         *,

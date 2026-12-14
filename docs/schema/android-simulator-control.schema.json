@@ -188,6 +188,29 @@
           "display": {}
         }
       },
+      "capture": {
+        "description": "the frames that change between a start and an end, as [Capturing redraws](#capturing-redraws) describes: runs `start` (a command, `{\"<cmd>\":{…}}` or `{\"cmd\":…}`, a list of them, or `\"now\"`; a `wait`'s `ms`, an action's `settleMs` or a gesture still under way holds the next one while the capture samples), samples the screen every `pollMs` (16) of the simulator's clock and keeps a frame when its pixels changed (a channel by more than `tolerance`, on more than `threshold` of the pixels), until `until`: `\"idle\"` (the default: nothing changed for `quietMs`, 1000, and neither the main looper nor Compose has work due), `{\"log\":{\"tag\":…,\"message\":…}}`, `{\"ms\":…}`, `{\"then\":[…]}` (each action in turn once idle, then idle) or a list of them (whichever comes first; a time or a log line ends it whatever is left to run), or `maxMs` (15000). Writes `frame-NNN.png` (each with its metadata as PNG text), `contact-sheet.png` and `capture.json` to `path` (a directory); answers `frames`, `stoppedBy`, `clock` (`uptimeMs`, `wallMs`, `driftMs`, `lagStartMs`, `lagEndMs`, `ratio`), `actions`, `swaps`, `trace` and `frameList`: per frame `uptimeMs`, `sinceStartMs`, `wallMs`, `wallTime`, `clockLagMs`, `changedPixels`, `region`, `after` (the action before it), `afterInput`, the app's `trace` sections, and the semantics `added`, `removed`, `changed`, `moved` and `swaps` (capture.json has the nodes). Further commands wait until it ends",
+        "x-arguments": "`start`?, `until`?, `path`?, `quietMs`?, `maxMs`?, `pollMs`?, `threshold`?, `tolerance`?, `maxFrames`?, `contactSheet`?, `columns`?, `thumbWidth`?, `semantics`?, `trace`? (`app`, `all`, a prefix, or `false`), `display`?",
+        "properties": {
+          "start": {},
+          "until": {},
+          "path": {},
+          "quietMs": {},
+          "maxMs": {},
+          "pollMs": {},
+          "threshold": {},
+          "tolerance": {},
+          "maxFrames": {},
+          "contactSheet": {},
+          "columns": {},
+          "thumbWidth": {},
+          "semantics": {},
+          "trace": {
+            "description": "`app`, `all`, a prefix, or `false`"
+          },
+          "display": {}
+        }
+      },
       "displayList": {
         "description": "the frame as drawing operations ([`displaylist/1`](design/SIMULATOR_DISPLAY_LISTS.md)), a frontend redraws at its own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A display's images are sent once; `reset` sends them all again. A frame's `stream` and `seq` number a display's frames: a gap is a frame another reader took. `whole` is a frame of its own, every image in it, leaving the display's images as they were",
         "x-arguments": "`path`?, `display`?, `reset`?, `whole`?",
