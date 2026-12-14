@@ -54,6 +54,12 @@ internal object SimulatorSession {
 
   const val DEFAULT_SESSION = "default"
   private const val DEFAULT_START_TIMEOUT_MS = 180_000L
+
+  /**
+   * How long `stop` (and a `start` behind one) waits for a session to go: its daemon gives the
+   * simulator 3 s to exit, then 2 s after a destroy.
+   */
+  internal const val STOP_TIMEOUT_MS = 15_000L
   private const val DEFAULT_CMD_TIMEOUT_MS = 30_000L
   private const val MAX_EVENTS = 1_000
   private const val MAX_LOGS = 2_000
@@ -220,7 +226,16 @@ internal object SimulatorSession {
     ownerOnlyDir(dir)
     val socket = socketFile(sessionName, dir)
     if (socket.exists()) {
-      val alive = runCatching { request(socket, buildJsonObject { put("op", "status") }) }.isSuccess
+      val status = runCatching {
+        request(socket, buildJsonObject { put("op", "status") })
+      }
+        .getOrNull()
+      // A session still stopping (a `stop` just returned, or another client's) is waited out: its
+      // daemon deletes the socket when its simulator has gone, and would delete this one's.
+      val alive =
+        status != null &&
+          !(status["stopping"]?.jsonPrimitive?.booleanOrNull == true &&
+            awaitStopped(socket, STOP_TIMEOUT_MS))
       if (alive) {
         fail(
           "session '$sessionName' is already running; stop it with `android-simulator stop" +
@@ -390,6 +405,10 @@ internal object SimulatorSession {
       if (!socket.exists()) continue
       val ok = runCatching { request(socket, buildJsonObject { put("op", "stop") }) }.isSuccess
       if (ok) {
+        // The daemon answers before it has stopped its simulator; stopped is when it has gone.
+        if (!awaitStopped(socket, STOP_TIMEOUT_MS)) {
+          fail("session '$name' did not stop within ${STOP_TIMEOUT_MS / 1000} s")
+        }
         stopped += name
       } else {
         socket.delete()
@@ -597,6 +616,25 @@ internal object SimulatorSession {
     }
   }
 
+  /**
+   * Waits for the session on [socket] to finish stopping: its daemon deletes the socket once its
+   * simulator has exited, and a socket nothing answers on any more is a daemon that has gone (its
+   * file is deleted). False when it is still there after [timeoutMs].
+   */
+  internal fun awaitStopped(socket: File, timeoutMs: Long): Boolean {
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+    while (true) {
+      if (!socket.exists()) return true
+      val answered = runCatching { request(socket, buildJsonObject { put("op", "status") }) }
+      if (answered.isFailure) {
+        socket.delete()
+        return true
+      }
+      if (System.nanoTime() >= deadline) return false
+      Thread.sleep(100)
+    }
+  }
+
   private fun isWindows() = System.getProperty("os.name").orEmpty().startsWith("Windows")
 
   private fun fail(message: String): Nothing {
@@ -691,8 +729,10 @@ internal object SimulatorSession {
         }
       }
 
+      // Accepts until close() closes the server, the last thing it does: a client that connects
+      // while the session stops is answered that it is stopping, not left unread in the backlog.
       thread(name = "sim-session-accept-$sessionName", isDaemon = false) {
-        while (!closed.get()) {
+        while (true) {
           val client =
             try {
               server.accept()
@@ -786,6 +826,16 @@ internal object SimulatorSession {
           return
         }
       val op = req["op"]?.jsonPrimitive?.contentOrNull
+      if (closed.get() && op != "status") {
+        writer.println(
+          buildJsonObject {
+            put("ok", false)
+            put("error", "session '$sessionName' is stopping")
+          }
+            .toString(),
+        )
+        return
+      }
       val reply =
         when (op) {
           "status" -> handleStatus()
@@ -813,6 +863,7 @@ internal object SimulatorSession {
         buildJsonObject {
           put("ok", true)
           put("session", sessionName)
+          put("stopping", closed.get())
           put("pid", process?.pid() ?: -1L)
           put("running", process?.isAlive == true)
           put("ready", readyFuture.isDone && exitCode == null)
@@ -1008,7 +1059,8 @@ internal object SimulatorSession {
     """
     Usage: android-simulator stop [--session <name> | --all]
 
-    Stops a running simulator session (default: `default`) or all active sessions.
+    Stops a running simulator session (default: `default`) or all active sessions, and returns once
+    its simulator has exited (at most 15 s).
     """
       .trimIndent()
 }
