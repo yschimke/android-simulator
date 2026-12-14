@@ -20,7 +20,7 @@
     "functionName": "SessionsDesignedPreview",
     "module": "samples:redraw",
     "renderBasename": "SessionsDesignedPreview_Sessions_design_loaded-c6e57fa1.png",
-    "sha256": "7053b39cef30e158ac7d1e98ec6780b861cf44df927d6585ba19ea02ebee3e3a",
+    "sha256": "07b2cf98088fb298ebdca72ba315845d29bdfc611da6b7b785cb86d2ead3865f",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/samples/redraw/MainActivity.kt"
   },
   "samples:redraw/ee.schimke.composeai.samples.redraw.MainActivityKt.SessionsLoadingPreview_Sessions, design loading": {
