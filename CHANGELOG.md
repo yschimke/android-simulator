@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.6.0](https://github.com/yschimke/android-simulator/compare/v1.5.0...v1.6.0) (2026-12-14)
+
+
+### Features
+
+* **host:** capture the frames that change between two events ([#603](https://github.com/yschimke/android-simulator/issues/603)) ([46ebf66](https://github.com/yschimke/android-simulator/commit/46ebf66964a419754022d5160f5917f4d19ef615))
+
+
+### Bug Fixes
+
+* **cli:** stop waits for the session to go, and start waits out a stopping one ([#604](https://github.com/yschimke/android-simulator/issues/604)) ([ac881ad](https://github.com/yschimke/android-simulator/commit/ac881ad042d3f59a6d049403a0334c4a9ce0d04e))
+* **firebase:** apply --state Remote Config before Application.onCreate ([#600](https://github.com/yschimke/android-simulator/issues/600)) ([6106065](https://github.com/yschimke/android-simulator/commit/6106065e9caa530e6ebfb19e5d03c721cac879e1))
+* **host:** time Robolectric's simulator loop by the host's clock ([#601](https://github.com/yschimke/android-simulator/issues/601)) ([bc5bdcd](https://github.com/yschimke/android-simulator/commit/bc5bdcd2f41d732ce7c0d47ae39846332a8fe90c))
+
 ## [1.5.0](https://github.com/yschimke/android-simulator/compare/v1.4.0...v1.5.0) (2026-12-14)
 
 
