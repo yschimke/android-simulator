@@ -379,6 +379,10 @@ public final class DeviceProviders {
           for (ProviderInfo provider : own.providers) {
             String process = AppProcesses.elsewhere(provider);
             if (process == null || provider.authority == null) continue;
+            // android:multiprocess: a device lets each of the app's processes that asks create its
+            // own (ContentProviderRecord.canRunHere), so it is not forwarded; the resolver creates
+            // it here on first use.
+            if (provider.multiprocess) continue;
             for (String authority : provider.authority.split(";")) {
               Forwarding forwarding = new Forwarding(process, authority, provider);
               forwarding.attachInfo(app, provider);
@@ -440,13 +444,17 @@ public final class DeviceProviders {
             receivingNotify = false;
           }
         });
-    DeviceBus.on(
+    // On a binder thread, as a device runs a call into a provider of another process: a provider
+    // that waits on its own main thread (a Handler post, a main-thread-only API) does not wait on
+    // itself.
+    DeviceBus.onBinderThread(
         OP,
         (from, body, reply) -> {
           // A provider's SecurityException, IllegalArgumentException or FileNotFoundException is
           // the error, its code or class saying which, and the caller throws it again.
           reply.send(answer(app, from, body));
-        });
+        },
+        (from, body) -> null);
   }
 
   private static JSONObject answer(Application app, String from, JSONObject body)
