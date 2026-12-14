@@ -413,8 +413,9 @@ public final class Session {
     navigator.addSystemUi(
         (intent, requestCode, requester) ->
             DeviceHome.answer(app, navigator, protocol, intent, requestCode, requester));
-    // Back from the app's root: the home app comes on screen.
-    if (homeApp) navigator.onTaskEmptied(deviceApps::taskEmptied);
+    // Back from the app's root: the home app comes on screen, or the app's process that started
+    // this one's activity.
+    if (homeApp || AppProcesses.multi()) navigator.onTaskEmptied(deviceApps::taskEmptied);
     // As this app's screenshot draws it: black while its screen is off or dozing with nothing to
     // draw, as the panel shows.
     deviceApps.screenSource(

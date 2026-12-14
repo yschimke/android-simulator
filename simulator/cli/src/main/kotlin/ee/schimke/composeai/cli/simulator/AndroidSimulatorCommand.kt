@@ -2849,13 +2849,15 @@ class AndroidSimulatorCommand(
                 LaunchManifest.Processes(ApkFormFactor.processesOf(app.apk), app.process, data)
                   .properties(),
           )
-        // Another process of the app: its components alone, no activity, nothing on screen.
+        // Another process of the app: its components alone, nothing on screen until an activity
+        // declared there starts (`DeviceApps`), when it has a window as a background app does.
         if (app.process != null) {
+          val runsActivities = app.process in ApkFormFactor.activityProcessesOf(app.apk)
           own =
             own.copy(
               noLaunch = true,
               launcher = false,
-              headless = true,
+              headless = own.headless || !runsActivities,
               launchActivity = null,
               widgets = emptyList(),
               tiles = emptyList(),

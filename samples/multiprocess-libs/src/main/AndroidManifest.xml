@@ -39,6 +39,11 @@
             android:name=".RemoteActivity"
             android:exported="false"
             android:process=":remote" />
+        <!-- Stays on screen: what it draws, a screenshot of the phone shows. -->
+        <activity
+            android:name=".RemoteScreenActivity"
+            android:exported="false"
+            android:process=":remote" />
 
         <!-- In the default process, but android:multiprocess: a device creates one in each
              process of the app that asks it. -->

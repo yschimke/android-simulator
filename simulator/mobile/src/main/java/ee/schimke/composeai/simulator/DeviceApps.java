@@ -56,6 +56,12 @@ import org.robolectric.simulator.SimulatorPanelRegistry;
  * the task does on a device (each report is an {@code activityResult} event). The intent reaches
  * the other app marshalled ({@link Parcels}), its extras typed, and the activity started for a
  * result names the requester in {@code getCallingActivity()} and {@code getCallingPackage()}.
+ *
+ * <p>An app's other processes ({@code android:process}) take the screen the same way: an activity
+ * declared in one runs there, which comes on screen, and each is addressed by its bus address
+ * ({@code <package>:remote}) where another app is by its package. Started there without asking for
+ * a result, it is in the starting process's task, as on a device: when the process's last activity
+ * finishes, the process that started it comes back on screen.
  * Runs on the main thread.
  */
 final class DeviceApps {
@@ -110,6 +116,12 @@ final class DeviceApps {
   /** Whether the app's activities are in multi-window mode, new ones included. */
   private static volatile boolean multiWindow;
   private volatile boolean onScreen = !Boolean.getBoolean(BACKGROUND_PROPERTY);
+
+  /**
+   * Another of the app's processes, whose activity started the one on screen here: it comes back
+   * on screen when this process's task empties, as the task's activity below would.
+   */
+  private volatile String returnTo;
 
   /** An activity this app started in another app for a result, waiting for that result. */
   private static final class Pending {
@@ -438,15 +450,18 @@ final class DeviceApps {
    */
   private JSONObject show(String packageName, Intent intent, long resultId, ComponentName caller)
       throws JSONException {
-    if (packageName.equals(app.getPackageName())) {
+    if (packageName.equals(self())) {
       leaveSplit();
       JSONObject shown = comeForward(intent, null, null, 0);
       DeviceBus.broadcast(EVENT, new Protocol.Json().put("to", packageName).object());
       return shown;
     }
-    checkShowable(packageName, intent);
-    // The URIs the intent grants, the other app may now open (DeviceProviders).
-    DeviceProviders.grantFrom(intent, packageName);
+    boolean sibling = AppProcesses.isSibling(packageName);
+    if (!sibling) {
+      checkShowable(packageName, intent);
+      // The URIs the intent grants, the other app may now open (DeviceProviders).
+      DeviceProviders.grantFrom(intent, packageName);
+    }
     JSONObject window = windowBounds();
     JSONObject handOver =
         new Protocol.Json()
@@ -454,6 +469,8 @@ final class DeviceApps {
             .put("intent", AndroidValues.intentOrNull(intent))
             .put("result", resultId == 0 ? null : resultId)
             .put("caller", resultId == 0 || caller == null ? null : caller.flattenToString())
+            // Another of the app's processes, started into this one's task: back here after it.
+            .put("returnTo", sibling && intent != null && resultId == 0 ? self() : null)
             .put("window", window)
             .object();
     if (DeviceBus.isRunning(packageName)) {
@@ -581,11 +598,10 @@ final class DeviceApps {
   }
 
   private void heard(String from, JSONObject body) throws JSONException {
-    // The app's screen is its default process's; another of its processes runs no activity.
-    if (!AppProcesses.isMain()) return;
     String to = body.optString("to");
     JSONObject split = body.optJSONObject("split");
-    if (to.equals(app.getPackageName())) {
+    if (to.equals(self())) {
+      returnTo = Protocol.string(body, "returnTo");
       Intent sent = AndroidValues.intent(body, "intent");
       if (split != null) {
         enterSplit(
@@ -648,6 +664,19 @@ final class DeviceApps {
     boolean resultHandedBack = handedBack;
     handedBack = false;
     if (resultHandedBack) return;
+    // Started from another of the app's processes, in its task: that process comes back.
+    String back = returnTo;
+    returnTo = null;
+    if (back != null && onScreen && side == null) {
+      try {
+        show(back, null);
+      } catch (JSONException | RuntimeException e) {
+        protocol.event(
+            "error",
+            new Protocol.Json().put("kind", "process").put("message", String.valueOf(e)).object());
+      }
+      return;
+    }
     if (!DeviceHome.enabled() || !onScreen || side != null) return;
     try {
       goHome();
@@ -897,6 +926,8 @@ final class DeviceApps {
 
   /** The other app of the device [intent] starts an activity of, or null when it is this one's. */
   private String otherAppFor(Intent intent) {
+    String process = otherProcessFor(intent);
+    if (process != null) return process;
     if (intent.getComponent() != null) {
       String pkg = intent.getComponent().getPackageName();
       return isOtherApp(pkg) ? pkg : null;
@@ -913,6 +944,23 @@ final class DeviceApps {
       if (other == null && isOtherApp(pkg)) other = pkg;
     }
     return other;
+  }
+
+  /**
+   * The bus address of another of this app's processes, where the activity [intent] starts is
+   * declared to run ({@code android:process}); null when it runs here, or is not this app's.
+   */
+  private String otherProcessFor(Intent intent) {
+    if (!AppProcesses.multi()) return null;
+    ResolveInfo info = app.getPackageManager().resolveActivity(intent, 0);
+    if (info == null || info.activityInfo == null) return null;
+    if (!app.getPackageName().equals(info.activityInfo.packageName)) return null;
+    return AppProcesses.elsewhere(info.activityInfo);
+  }
+
+  /** This simulator's bus address: the package, or one of the app's other processes. */
+  private static String self() {
+    return AppProcesses.busAddress();
   }
 
   /**
@@ -974,6 +1022,7 @@ final class DeviceApps {
   private void goBackground() {
     // The app its result went to is on screen now: a later empty task goes home again.
     handedBack = false;
+    returnTo = null;
     if (!onScreen) return;
     leaveSplit();
     onScreen = false;

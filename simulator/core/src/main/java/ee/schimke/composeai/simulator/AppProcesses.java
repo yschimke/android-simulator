@@ -137,6 +137,11 @@ public final class AppProcesses {
     return process.equals(current()) || !all().contains(process) ? null : address(process);
   }
 
+  /** Whether [address] is the bus address of another of this app's running processes. */
+  public static boolean isSibling(String address) {
+    return address != null && others().contains(address);
+  }
+
   /** The bus addresses of the app's processes other than this one; none for an app of one. */
   static List<String> others() {
     List<String> out = new ArrayList<>();

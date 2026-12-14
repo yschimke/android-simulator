@@ -273,3 +273,17 @@ class RemoteActivity : Activity() {
     finish()
   }
 }
+
+/** Declared in `:remote`, and stays: it says where it runs. */
+class RemoteScreenActivity : Activity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    setContentView(
+      android.widget.TextView(this).apply {
+        text = "Drawn in ${Application.getProcessName()}"
+        textSize = 24f
+      },
+    )
+    log(this, "RemoteScreenActivity ${Application.getProcessName()}")
+  }
+}

@@ -5758,9 +5758,17 @@ it joins the device's bus, goes to its process once it has. Each process:
 
 `ActivityManager.getRunningAppProcesses()` lists the app's processes running now.
 `Process.killProcess` of one of the app's other processes ends its JVM, as on a device: what was
-bound to it hears it die ([above](#several-apps-on-one-device)), and the next call starts it again. Activities stay in
-the default process, whatever `android:process` they declare. With `--control stdio` each other
-process is a `device` of the channel, `phone/<package>:remote`. `--one-process` (or
+bound to it hears it die ([above](#several-apps-on-one-device)), and the next call starts it again.
+
+An activity declared in another process runs there, which takes the screen as another app does
+([several apps](#several-apps-on-one-device)): `startActivity` from the default process (or the
+`startActivity` command) starts that process if it is not running, and once its activity is on
+screen, the commands to `phone` (a screenshot, the hierarchy, a tap, Back) go to it. Started without
+asking for a result, it is in the starting process's task: when that process's last activity
+finishes, the process that started it comes back on screen with its activity resumed. Started for a
+result, the result comes back as from another app's activity. An activity it starts in the default
+process goes back there, in a task of its own, so Back from that one does not return to it. With
+`--control stdio` each other process is a `device` of the channel, `phone/<package>:remote`. `--one-process` (or
 `AppSimulatorLaunch.oneProcess`) runs every component in the app's one simulator, as before, and
 another app's components are then reached at that app. Another app calls a component of this app's
 other processes there directly (its exported service, provider or receiver), and sees this app's
@@ -5769,7 +5777,8 @@ JVM's own `Process.myPid()`, the pid its calls carry. `samples/multiprocess` che
 and with the interop pair, what another app reaches in its `:remote` process.
 `samples/multiprocess-libs` checks what the libraries that choose a process do: androidx.startup's
 initializers (and so WorkManager's and `ProcessLifecycleOwner`'s) only in the default process,
-multi-process DataStore, and a runtime receiver and a `ContentObserver` across the two.
+multi-process DataStore, a runtime receiver and a `ContentObserver` across the two, and an activity
+declared in `:remote`.
 
 Each device has its world on its bus (`--no-world` drops it; a lone app's bus then goes too, and a
 device of several apps keeps a bus with no world on it): a process serving system services to every
@@ -7051,8 +7060,10 @@ What does not, or not yet:
 - **Bindings across processes.** An app's binding to its own service connects; one to another
   package's (Play services) does not.
 - **Process and task model.** One task. Each other process an app declares runs in a JVM of its
-  own ([above](#an-apps-other-processes)), but activities stay in the default process (so `am kill`, `am force-stop` and `pm clear` are partial:
-  see [adb equivalents](#adb-equivalents)). A `NEW_TASK` start of the running root activity with
+  own ([above](#an-apps-other-processes)), its activities included, but the default process is
+  never killed (so `am kill`, `am force-stop` and `pm clear` are partial: see
+  [adb equivalents](#adb-equivalents)). An activity of another process started from one in the
+  default process returns to it on Back; one started the other way is in a task of its own. A `NEW_TASK` start of the running root activity with
   its launcher intent brings the task forward, as on a device, so `launch` (or another app's
   "open the app") does not stack a second instance; without `--launcher`, `HOME` does nothing,
   and there are no recents or task switching either way.

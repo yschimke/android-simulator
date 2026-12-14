@@ -126,6 +126,24 @@ internal enum class ApkFormFactor(
       .getOrNull()
       .orEmpty()
 
+    /**
+     * [apk]'s processes that run an activity declared there (`android:process` on an `<activity>`
+     * or `<activity-alias>`), each fully named; empty when the APK cannot be read.
+     */
+    fun activityProcessesOf(apk: File): Set<String> = runCatching {
+      ZipFile(apk).use { zip ->
+        zip.getEntry("AndroidManifest.xml")?.let {
+          val signals = ManifestSignals.read(zip.getInputStream(it).readBytes())
+          signals.components
+            .filter { c -> c.kind == "activity" || c.kind == "activity-alias" }
+            .mapNotNull { c -> signals.processName(c.process) }
+            .toSet()
+        }
+      }
+    }
+      .getOrNull()
+      .orEmpty()
+
     fun packageOf(apk: File): String? = runCatching {
       ZipFile(apk).use { zip ->
         zip.getEntry("AndroidManifest.xml")?.let {

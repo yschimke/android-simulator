@@ -268,6 +268,9 @@ public final class ApkAppLoader implements Runnable {
     info.name = NoAppActivity.class.getName();
     info.packageName = application.getPackageName();
     info.applicationInfo = application.getApplicationInfo();
+    // This process's own, whichever of the app's it is: never routed to another (DeviceApps).
+    String process = System.getProperty(AppProcesses.PROCESS_PROPERTY);
+    if (process != null && !process.isEmpty()) info.processName = process;
     info.exported = false;
     info.enabled = true;
     info.theme = android.R.style.Theme_DeviceDefault_NoActionBar;

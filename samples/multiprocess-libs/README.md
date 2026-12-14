@@ -20,9 +20,17 @@ checks, from the default process, what a device does, each logged as `PASS` or `
 | runtime receiver in :remote | a `RECEIVER_NOT_EXPORTED` receiver of `:remote`'s hears this process's broadcast to the package |
 | ContentObserver here | hears `:remote`'s provider's `notifyChange` |
 | DataStore | a `MultiProcessDataStoreFactory` store written in one process is read in the other |
+| an activity declared in :remote runs there | `RemoteActivity` reports `com.example.libs:remote` |
+| Back from it returns here | it finishes at once, and `MainActivity`, whose task it was in, resumes |
 
-It also logs, not counted, `GAP` or `MATCHES` for an activity declared in `:remote`: the simulator
-keeps every activity in the default process.
+`RemoteScreenActivity`, also in `:remote`, stays on screen and says where it runs. Started with the
+`startActivity` command, the screenshot, hierarchy and Back commands to `phone` go to `:remote`
+while it shows:
+
+```
+→ {"id":3,"cmd":"startActivity","intent":{"component":"com.example.libs/.RemoteScreenActivity"}}
+→ {"id":4,"cmd":"hierarchy","flat":true}     (once phone/com.example.libs:remote reports foreground)
+```
 
 ```
 ./gradlew :samples:multiprocess-libs:assembleDebug
