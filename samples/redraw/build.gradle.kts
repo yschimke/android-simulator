@@ -31,6 +31,8 @@ android {
 dependencies {
   implementation(platform(libs.compose.bom.stable))
   implementation(libs.compose.ui)
+  implementation(libs.compose.ui.tooling.preview)
+  debugImplementation(libs.compose.ui.tooling)
   implementation(libs.compose.foundation)
   implementation(libs.compose.material3)
   implementation(libs.activity.compose)
