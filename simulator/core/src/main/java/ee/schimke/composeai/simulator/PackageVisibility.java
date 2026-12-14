@@ -45,6 +45,18 @@ public final class PackageVisibility {
 
   /** Whether [pkg] is hidden from this call: another app this app's code may not see. */
   public static boolean hidden(String pkg) {
+    return hidden(pkg, true);
+  }
+
+  /**
+   * Whether [pkg] is hidden from this app, whoever asks: for what the simulator answers on the
+   * app's behalf, such as MediaStore's {@code OWNER_PACKAGE_NAME}.
+   */
+  static boolean hiddenFromApp(String pkg) {
+    return hidden(pkg, false);
+  }
+
+  private static boolean hidden(String pkg, boolean simulatorSeesAll) {
     if (pkg == null || !DeviceBus.enabled() || checking.get() || !DevicePeers.isPeer(pkg)) {
       return false;
     }
@@ -54,7 +66,7 @@ public final class PackageVisibility {
     // before Robolectric sets on the ApplicationInfo.
     if (Permissions.targetSdk(app) < 30) return false;
     if (interacted.contains(pkg)) return false;
-    if (calledBySimulator()) return false;
+    if (simulatorSeesAll && calledBySimulator()) return false;
     if (app.checkSelfPermission("android.permission.QUERY_ALL_PACKAGES")
         == PackageManager.PERMISSION_GRANTED) {
       return false;
