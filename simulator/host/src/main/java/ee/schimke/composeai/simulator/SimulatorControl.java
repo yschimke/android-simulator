@@ -32,16 +32,20 @@ public final class SimulatorControl implements RemoteControl {
 
   @Override
   public void onCycle(long uptimeNanos) {
-    clock.keepUp(uptimeNanos);
+    // A loop timed by the host's clock keeps up by itself (SimulatorLoopClock); the catch-up is
+    // for one that is not.
+    if (!SimulatorLoopClock.hooked()) clock.keepUp(uptimeNanos);
     if (session != null) session.cycle();
   }
 
   private final WallClock clock = new WallClock();
 
   /**
-   * Keeps the simulated clock up with real time. Robolectric's simulator loop advances it by the
-   * time it spent waiting for the next task, not the time it spent running tasks and drawing, so a
-   * busy main thread fell behind: three to four times slower while a Compose UI animated. Every
+   * Keeps the simulated clock up with real time, when Robolectric's simulator loop is not timed by
+   * the host's clock ({@link SimulatorLoopClock}: its rewrite skipped). Such a loop times itself by
+   * the simulated clock, so it moves the clock only as far as something else does in a turn (and
+   * then again): a busy main thread fell behind, three to four times slower while a Compose UI
+   * animated. Every
    * other thread measures real time (an instrumentation test's waits, a UiAutomator long press, an
    * app's network timeouts) while the app's own timers ({@code postDelayed}, {@code delay}, a
    * long-press timeout) run on the simulated clock; a long press then ended before the app's own
