@@ -338,13 +338,55 @@ class SimulatorSessionTest {
   }
 
   @Test
-  fun aSocketNothingAnswersOnIsStoppedAndRemoved() {
+  fun aSocketNothingAnswersOnIsStoppedAndLeftAlone() {
     val dir = Files.createTempDirectory("sim-session-stale").toFile()
     try {
+      // Left for a `start` to delete: a new daemon may be binding it.
       val stale = File(dir, "stale.sock").apply { writeText("") }
       assertTrue(SimulatorSession.awaitStopped(stale, 1_000L))
-      assertFalse(stale.exists())
+      assertTrue(stale.exists())
     } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun anotherSessionInTheStoppedOnesPlaceEndsTheWait() {
+    val dir = Files.createTempDirectory("sim-session-replaced").toFile()
+    val socket = File(dir, "replaced.sock")
+    val script =
+      File(dir, "sim.py").apply {
+        writeText(
+          """
+          import json, sys
+          sys.stdout.write(json.dumps({"event": "ready"}) + "\n")
+          sys.stdout.flush()
+          sys.stdin.read()
+          """
+            .trimIndent(),
+        )
+      }
+    // A running session, as another client's `start` leaves one on the socket a `stop` watches.
+    val daemon =
+      SimulatorSession.Daemon("replaced", socket) {
+        ProcessBuilder("python3", "-u", script.absolutePath).start()
+      }
+    try {
+      daemon.start()
+      SimulatorSession.request(
+        socket,
+        buildJsonObject {
+          put("op", "waitReady")
+          put("timeoutMs", 10_000L)
+        },
+      )
+      val started = System.nanoTime()
+      assertTrue(SimulatorSession.awaitStopped(socket, SimulatorSession.STOP_TIMEOUT_MS))
+      assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(2))
+      // Its socket is the new session's, and stays.
+      assertTrue(socket.exists())
+    } finally {
+      daemon.close()
       dir.deleteRecursively()
     }
   }

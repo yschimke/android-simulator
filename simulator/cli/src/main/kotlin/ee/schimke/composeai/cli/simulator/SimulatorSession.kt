@@ -226,16 +226,21 @@ internal object SimulatorSession {
     ownerOnlyDir(dir)
     val socket = socketFile(sessionName, dir)
     if (socket.exists()) {
-      val status = runCatching {
+      // A session still stopping (a `stop` just returned, or another client's) is waited out: its
+      // daemon deletes the socket when its simulator has gone, and would delete this one's. Then
+      // ask again: another client's `start` may have put a session there meanwhile.
+      fun probe() = runCatching {
         request(socket, buildJsonObject { put("op", "status") })
       }
         .getOrNull()
-      // A session still stopping (a `stop` just returned, or another client's) is waited out: its
-      // daemon deletes the socket when its simulator has gone, and would delete this one's.
-      val alive =
-        status != null &&
-          !(status["stopping"]?.jsonPrimitive?.booleanOrNull == true &&
-            awaitStopped(socket, STOP_TIMEOUT_MS))
+      var status = probe()
+      if (status?.get("stopping")?.jsonPrimitive?.booleanOrNull == true) {
+        if (!awaitStopped(socket, STOP_TIMEOUT_MS)) {
+          fail("session '$sessionName' is still stopping after ${STOP_TIMEOUT_MS / 1000} s")
+        }
+        status = if (socket.exists()) probe() else null
+      }
+      val alive = status != null
       if (alive) {
         fail(
           "session '$sessionName' is already running; stop it with `android-simulator stop" +
@@ -617,19 +622,21 @@ internal object SimulatorSession {
   }
 
   /**
-   * Waits for the session on [socket] to finish stopping: its daemon deletes the socket once its
-   * simulator has exited, and a socket nothing answers on any more is a daemon that has gone (its
-   * file is deleted). False when it is still there after [timeoutMs].
+   * Waits for the stopping session on [socket] to go: its daemon deletes the socket once its
+   * simulator has exited, and one that answers no more has gone. A daemon that answers but is not
+   * stopping is another session, started in its place (by another client): the one waited for has
+   * gone too. A socket that refuses connections is left as it is, as a new daemon may be binding it
+   * (a `start` deletes a stale one before it launches). False when it is still stopping after
+   * [timeoutMs].
    */
   internal fun awaitStopped(socket: File, timeoutMs: Long): Boolean {
     val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
     while (true) {
       if (!socket.exists()) return true
-      val answered = runCatching { request(socket, buildJsonObject { put("op", "status") }) }
-      if (answered.isFailure) {
-        socket.delete()
-        return true
-      }
+      val status =
+        runCatching { request(socket, buildJsonObject { put("op", "status") }) }.getOrNull()
+          ?: return true
+      if (status["stopping"]?.jsonPrimitive?.booleanOrNull != true) return true
       if (System.nanoTime() >= deadline) return false
       Thread.sleep(100)
     }
