@@ -118,8 +118,9 @@ final class DeviceApps {
   private volatile boolean onScreen = !Boolean.getBoolean(BACKGROUND_PROPERTY);
 
   /**
-   * Another of the app's processes, whose activity started the one on screen here: it comes back
-   * on screen when this process's task empties, as the task's activity below would.
+   * Another of the app's processes, whose activity started this process's task: it comes back on
+   * screen when that task empties, as the task's activity below would. Kept while this process is
+   * in the background, as the task is; cleared when the task empties.
    */
   private volatile String returnTo;
 
@@ -601,7 +602,14 @@ final class DeviceApps {
     String to = body.optString("to");
     JSONObject split = body.optJSONObject("split");
     if (to.equals(self())) {
-      returnTo = Protocol.string(body, "returnTo");
+      // A start from another of the app's processes links this task to it; a later handover (the
+      // screen coming back here) keeps the link, and a start of a new task of its own drops it.
+      String linkedTo = Protocol.string(body, "returnTo");
+      if (linkedTo != null) {
+        returnTo = linkedTo;
+      } else if (body.optJSONObject("intent") != null && taskIsEmpty()) {
+        returnTo = null;
+      }
       Intent sent = AndroidValues.intent(body, "intent");
       if (split != null) {
         enterSplit(
@@ -694,7 +702,7 @@ final class DeviceApps {
   void endSplitForHome() {
     if (side == null) return;
     leaveSplit();
-    DeviceBus.broadcast(EVENT, new Protocol.Json().put("to", app.getPackageName()).object());
+    DeviceBus.broadcast(EVENT, new Protocol.Json().put("to", self()).object());
     event();
   }
 
@@ -880,7 +888,7 @@ final class DeviceApps {
     boolean splitWith = side != null && from.equals(partner);
     if (body.optBoolean("onScreen") && !onScreen && !splitWith) {
       comeForward(null, body.optJSONObject("window"), null, 0);
-      DeviceBus.broadcast(EVENT, new Protocol.Json().put("to", app.getPackageName()).object());
+      DeviceBus.broadcast(EVENT, new Protocol.Json().put("to", self()).object());
     }
   }
 
@@ -958,6 +966,12 @@ final class DeviceApps {
     return AppProcesses.elsewhere(info.activityInfo);
   }
 
+  /** Whether this process has no activity of the app's on the default display. */
+  private boolean taskIsEmpty() {
+    Navigator.Entry top = navigator.top(Display.DEFAULT_DISPLAY);
+    return top == null || top.system;
+  }
+
   /** This simulator's bus address: the package, or one of the app's other processes. */
   private static String self() {
     return AppProcesses.busAddress();
@@ -1022,7 +1036,6 @@ final class DeviceApps {
   private void goBackground() {
     // The app its result went to is on screen now: a later empty task goes home again.
     handedBack = false;
-    returnTo = null;
     if (!onScreen) return;
     leaveSplit();
     onScreen = false;
