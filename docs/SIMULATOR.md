@@ -5718,8 +5718,8 @@ What the apps share:
   so an observer of `events` or `instances` hears it (Robolectric delivers a notification only to
   observers of that URI and its descendants, not of its ancestors).
 - **MediaStore.** The device has one media store, as it has one MediaProvider: an item one app
-  inserts has the same id and URI in every app. Each item records its `OWNER_PACKAGE_NAME` (null
-  to an app the owner is not visible to, by package visibility), and
+  inserts has the same id and URI in every app. Each item records its `OWNER_PACKAGE_NAME` (on API 34+,
+  null to an app the owner is not visible to, by package visibility), and
   the others see it as scoped storage lets them: an item `IS_PENDING` is its owner's alone (and a
   collection query leaves it out for every app); another app's images, video and audio are visible
   with `READ_MEDIA_IMAGES` / `_VIDEO` / `_AUDIO` (`READ_EXTERNAL_STORAGE` below a target of API
