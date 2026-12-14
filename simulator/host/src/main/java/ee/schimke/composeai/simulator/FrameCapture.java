@@ -89,6 +89,12 @@ final class FrameCapture {
      */
     long clockFloorMillis();
 
+    /**
+     * The simulator's uptime by which the commands it has run are done: a swipe's moves and a long
+     * press's up are delivered later, on its clock. Now, when nothing is outstanding.
+     */
+    long busyUntil();
+
     /** Whether the UI has work due: Compose has changes to apply, or the main looper a message. */
     boolean uiBusy();
 
@@ -217,23 +223,26 @@ final class FrameCapture {
   /** One sample; true once an end condition holds (or the time limit has passed). */
   boolean tick() {
     sample(false);
-    runDue();
     long now = device.uptimeMillis();
     if (now - startUptime >= maxMs) {
       stoppedBy = "maxMs";
       return true;
     }
-    // The start (or a `then` step) is still playing out: no end condition counts before it ends.
-    if (!pending.isEmpty()) return false;
-    String met = met(now);
-    if (met == null) return false;
-    // Idle runs the next `then` action; a time or a log line ends the capture whatever is left.
-    if (met.equals("idle") && then.hasNext()) {
+    // A time or a log line ends the capture whatever is still to run, before it runs.
+    String ended = ended(now);
+    if (ended != null) {
+      stoppedBy = ended;
+      return true;
+    }
+    runDue();
+    // Idle waits for the start (or a `then` step) to play out, then runs the next `then` action.
+    if (!pending.isEmpty() || !idle(device.uptimeMillis())) return false;
+    if (then.hasNext()) {
       pending.add(then.next());
       runDue();
       return false;
     }
-    stoppedBy = met;
+    stoppedBy = "idle";
     return true;
   }
 
@@ -246,12 +255,14 @@ final class FrameCapture {
     while (!pending.isEmpty() && device.uptimeMillis() >= holdUntil) {
       JSONObject action = pending.poll();
       long hold = act(action);
-      if (hold > 0) holdUntil = device.uptimeMillis() + hold;
+      // A gesture still under way (a swipe's moves, a long press's up) holds the next action too.
+      long now = device.uptimeMillis();
+      holdUntil = Math.max(now + hold, device.busyUntil());
     }
   }
 
-  /** The end condition that holds now, or null. */
-  private String met(long now) {
+  /** The time or log line that ends the capture now ({@code ms}, {@code log}), or null. */
+  private String ended(long now) {
     for (String[] log : device.newLogs()) {
       if (matchedLog != null || !matches(log)) continue;
       {
@@ -270,13 +281,15 @@ final class FrameCapture {
       return "log";
     }
     if (until.ms >= 0 && now - startUptime >= until.ms) return "ms";
-    if (until.idle
+    return null;
+  }
+
+  /** Whether the capture is idle: nothing changed for {@code quietMs} and no UI work is due. */
+  private boolean idle(long now) {
+    return until.idle
         && now - lastChangeUptime >= quietMs
         && now - lastActionUptime >= quietMs
-        && !device.uiBusy()) {
-      return "idle";
-    }
-    return null;
+        && !device.uiBusy();
   }
 
   private JSONObject lastLog;

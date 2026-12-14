@@ -35,6 +35,7 @@ public class FrameCaptureTest {
     final List<String> acted = new ArrayList<>();
     final List<String[]> logs = new ArrayList<>();
     Runnable onAct = () -> {};
+    long busyUntil;
 
     @Override
     public FrameCapture.Shot shot() {
@@ -51,6 +52,11 @@ public class FrameCaptureTest {
       acted.add(name + " " + payload);
       onAct.run();
       return new JSONObject().put("ok", true);
+    }
+
+    @Override
+    public long busyUntil() {
+      return Math.max(uptime, busyUntil);
     }
 
     @Override
@@ -392,6 +398,54 @@ public class FrameCaptureTest {
     JSONObject frame = result.getJSONArray("frameList").getJSONObject(1);
     assertFalse(frame.getBoolean("afterInput"));
     assertEquals(1, frame.getInt("swaps"));
+  }
+
+  @Test
+  public void aGestureUnderWayHoldsTheNextAction() throws Exception {
+    FakeDevice device = new FakeDevice();
+    // The swipe's moves and up come 300 ms after it starts.
+    device.onAct =
+        () -> {
+          if (device.acted.size() == 1) device.busyUntil = device.uptime + 300;
+        };
+    JSONObject request =
+        new JSONObject()
+            .put(
+                "start",
+                new JSONArray()
+                    .put(new JSONObject().put("cmd", "swipe").put("x1", 1))
+                    .put(new JSONObject().put("cmd", "tap").put("x", 1).put("y", 1)))
+            .put("until", new JSONObject().put("ms", 500))
+            .put("contactSheet", false);
+    FrameCapture capture = FrameCapture.start(request, tmp.newFolder("gesture"), device);
+    assertEquals(1, device.acted.size());
+
+    JSONObject result = run(capture, device);
+
+    JSONArray actions = result.getJSONArray("actions");
+    assertEquals(2, actions.length());
+    assertTrue(actions.getJSONObject(1).getLong("sinceStartMs") >= 300);
+  }
+
+  @Test
+  public void aTimeLimitEndsTheCaptureBeforePendingActions() throws Exception {
+    FakeDevice device = new FakeDevice();
+    JSONObject request =
+        new JSONObject()
+            .put(
+                "start",
+                new JSONArray()
+                    .put(new JSONObject().put("wait", new JSONObject().put("ms", 1000)))
+                    .put("back"))
+            .put("until", new JSONObject().put("ms", 50))
+            .put("contactSheet", false);
+    FrameCapture capture = FrameCapture.start(request, tmp.newFolder("pendingms"), device);
+
+    JSONObject result = run(capture, device);
+
+    assertEquals("ms", result.getString("stoppedBy"));
+    assertTrue(result.getJSONObject("clock").getLong("uptimeMs") < 200);
+    assertEquals(List.of(), device.acted);
   }
 
   private static String pngText(File png) throws Exception {

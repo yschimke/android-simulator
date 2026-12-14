@@ -1746,6 +1746,11 @@ public final class Session {
           }
 
           @Override
+          public long busyUntil() {
+            return Session.this.busyUntil();
+          }
+
+          @Override
           public long clockFloorMillis() {
             return clockFloor();
           }
