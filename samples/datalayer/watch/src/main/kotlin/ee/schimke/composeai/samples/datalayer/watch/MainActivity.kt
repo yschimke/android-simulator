@@ -7,9 +7,14 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 
-/** Shows each Data Layer message it hears, and counts its own taps. */
+/**
+ * Shows each Data Layer message it hears and the phone's `/count` data item as it changes, and
+ * counts its own taps.
+ */
 class MainActivity : Activity() {
   private var taps = 0
 
@@ -22,6 +27,13 @@ class MainActivity : Activity() {
         setTextColor(Color.WHITE)
         gravity = Gravity.CENTER
       }
+    val data =
+      TextView(this).apply {
+        text = "Data: none"
+        textSize = 16f
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+      }
     val button =
       Button(this).apply {
         text = "Tap me"
@@ -30,6 +42,13 @@ class MainActivity : Activity() {
           status.text = "Watch: $taps taps"
         }
       }
+    Wearable.getDataClient(this).addListener { events ->
+      for (event in events) {
+        if (event.type != DataEvent.TYPE_CHANGED || event.dataItem.uri.path != "/count") continue
+        val count = DataMapItem.fromDataItem(event.dataItem).dataMap.getInt("count")
+        runOnUiThread { data.text = "Data: count $count" }
+      }
+    }
     Wearable.getMessageClient(this).addListener { event ->
       runOnUiThread { status.text = "Watch got ${String(event.data)}" }
     }
@@ -39,6 +58,7 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER
         setBackgroundColor(Color.rgb(120, 40, 40))
         addView(status)
+        addView(data)
         addView(button)
       },
     )

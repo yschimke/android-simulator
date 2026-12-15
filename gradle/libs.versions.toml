@@ -133,6 +133,8 @@ shark-android = { module = "com.squareup.leakcanary:shark-android", version.ref 
 # of AndroidPbeProvider. Kept at the version Robolectric resolves.
 bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version = "1.86" }
 playwright = { module = "com.microsoft.playwright:playwright", version.ref = "playwright" }
+# What play-services-wearable 19.0.0 depends on: the apksim peer compiles against it.
+play-services-base = { module = "com.google.android.gms:play-services-base", version = "18.5.0" }
 play-services-basement = { module = "com.google.android.gms:play-services-basement", version.ref = "play-services-basement" }
 play-services-tasks = { module = "com.google.android.gms:play-services-tasks", version.ref = "play-services-tasks" }
 protobuf-java = { module = "com.google.protobuf:protobuf-java", version.ref = "protobuf-java" }

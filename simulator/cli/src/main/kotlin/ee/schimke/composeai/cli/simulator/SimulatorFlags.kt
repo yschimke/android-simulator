@@ -198,6 +198,7 @@ private val LAUNCH_SWITCH_FLAGS: Set<String> =
   setOf(
     "--adb",
     "--android-test",
+    "--experimental",
     "--blockers",
     "--debug",
     "--desk-clock",

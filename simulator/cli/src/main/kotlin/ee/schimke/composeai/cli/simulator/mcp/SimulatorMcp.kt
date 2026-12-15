@@ -471,6 +471,24 @@ class SimulatorMcp(
       }
     }
     val hasPair = pair != null || pairModule != null
+    val pairApksim =
+      when (val backend = args.string("pairBackend")) {
+        null,
+        "robolectric" -> false
+        "apksim" -> true
+        else ->
+          return error("simulator_launch: unknown pairBackend $backend (robolectric or apksim)")
+      }
+    if (pairApksim) {
+      if (pair == null)
+        return error("simulator_launch: pairBackend apksim needs `pair` (the watch APK).")
+      if (args.boolean("experimental") != true) {
+        return error(
+          "simulator_launch: pairBackend apksim pairs the watch only with `experimental: true` " +
+            "(it relies on undocumented apksim internals and may break on any `android update`).",
+        )
+      }
+    }
     val apksim =
       when (val backend = args.string("backend")) {
         null,
@@ -549,6 +567,8 @@ class SimulatorMcp(
           args.string("dataLayer")?.let { addAll(listOf("--data-layer", it)) }
           args.string("fingerprint")?.let { addAll(listOf("--fingerprint", it)) }
           pair?.let { addAll(listOf("--pair", it.path)) }
+          if (pairApksim) addAll(listOf("--backend", "watch=apksim"))
+          if (args.boolean("experimental") == true) add("--experimental")
           args.string("pairQualifiers")?.let { addAll(listOf("--pair-qualifiers", it)) }
           args.string("firebaseEmulator")?.let { addAll(listOf("--firebase-emulator", it)) }
           args.string("firebaseProject")?.let { addAll(listOf("--firebase-project", it)) }
@@ -1889,6 +1909,8 @@ class SimulatorMcp(
             "dataLayer":{"type":"string","enum":["agent"],"description":"Simulate the Wearable Data Layer with you as the peer: what the app sends arrives as datalayer events of kind send; simulator_command dataLayer {action} connects a peer, puts data items, sends messages and replies."},
             "fingerprint":{"type":"string","description":"Build.FINGERPRINT in place of Robolectric's 'robolectric', which some apps check to skip real work under tests."},
             "pair":{"type":"string","description":"Absolute path to a Wear OS APK to run as this phone app's paired watch."},
+            "pairBackend":{"type":"string","enum":["robolectric","apksim"],"description":"With pair: what runs the watch. robolectric (default): this simulator. apksim: the Android CLI's `android apksim`, paired with the phone through the Wearable Data Layer; needs experimental: true."},
+            "experimental":{"type":"boolean","description":"Allow experimental features that rely on undocumented internals and may break on any update: pairBackend apksim (an apksim watch on the Data Layer). Do not rely on them."},
             "pairModule":{"type":"string","description":"With project: the Wear OS app module to build and pair as the watch (e.g. :wearApp)."},
             "pairQualifiers":{"type":"string","description":"The paired watch's display qualifiers (default a large round watch)."},
             "firebaseEmulator":{"type":"string","description":"Connect Firebase SDKs to a Firebase Local Emulator Suite: 'auth', 'auth,firestore', 'auto', 'auth=9099,...', or a firebase.json path."},
