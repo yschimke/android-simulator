@@ -53,6 +53,7 @@ class SimulatorSupervisorTest {
     extra: ((SimulatorSupervisor, String, JsonObject) -> JsonObject?)? = null,
     standby: Boolean = false,
     failRestore: () -> Boolean = { false },
+    restores: Boolean = true,
   ) =
     SimulatorSupervisor(
       device = device,
@@ -74,6 +75,7 @@ class SimulatorSupervisorTest {
       control = true,
       extraCommand = extra,
       standby = standby,
+      restores = restores,
     )
 
   private fun next(): JsonObject = out.poll(20, TimeUnit.SECONDS) ?: error("no output")
@@ -107,6 +109,28 @@ class SimulatorSupervisorTest {
 
     supervisor.submit("""{"id":3,"cmd":"info"}""")
     assertEquals("true", nextWith("id", "3")["ok"]!!.jsonPrimitive.content)
+    supervisor.close()
+    assertEquals(0, supervisor.awaitExit())
+  }
+
+  @Test
+  fun `a backend that cannot restore refuses it before replacing the simulator`() {
+    val supervisor = supervisor(restores = false)
+    supervisor.start()
+    nextWith("event", "ready")
+    val backup = File(System.getProperty("java.io.tmpdir"), "backup-${System.nanoTime()}")
+    backup.mkdirs()
+    File(backup, "backup.json").writeText("{}")
+    supervisor.submit("""{"id":1,"cmd":"restore","from":"${backup.path}"}""")
+    val reply = nextWith("id", "1")
+    assertEquals("false", reply["ok"]!!.jsonPrimitive.content)
+    assertTrue(reply["error"]!!.jsonPrimitive.content.contains("cannot restore"))
+    supervisor.submit("""{"id":2,"cmd":"info"}""")
+    assertEquals(
+      "first.apk",
+      nextWith("id", "2")["result"]!!.jsonObject["apk"]!!.jsonPrimitive.content,
+    )
+    backup.deleteRecursively()
     supervisor.close()
     assertEquals(0, supervisor.awaitExit())
   }

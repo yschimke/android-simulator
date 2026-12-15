@@ -195,6 +195,93 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `backend apksim starts the apksim bridge with its profile and data flags`() {
+    val apk = apk()
+    val result =
+      call(
+        SimulatorMcp.LAUNCH,
+        buildJsonObject {
+          put("apk", apk.path)
+          put("backend", "apksim")
+          put("formFactor", "car")
+          put("fresh", true)
+          put("headless", true)
+        },
+      )
+    assertThat(result.isError).isNull()
+    assertThat(started.single())
+      .containsExactly("apksim-bridge", apk.path, "--profile", "auto", "--fresh")
+      .inOrder()
+  }
+
+  @Test
+  fun `backend apksim shows a window unless headless`() {
+    val apk = apk()
+    call(
+      SimulatorMcp.LAUNCH,
+      buildJsonObject {
+        put("apk", apk.path)
+        put("backend", "apksim")
+      },
+    )
+    assertThat(started.single()).containsExactly("apksim-bridge", apk.path, "--window").inOrder()
+  }
+
+  @Test
+  fun `backend apksim refuses what only the robolectric simulator does`() {
+    val result =
+      call(
+        SimulatorMcp.LAUNCH,
+        buildJsonObject {
+          put("apk", apk().path)
+          put("backend", "apksim")
+          put("launcher", true)
+          put("screenReader", true)
+        },
+      )
+    assertThat(result.isError).isTrue()
+    assertThat((result.content.single() as ContentBlock.Text).text)
+      .contains("backend apksim does not take launcher, screenReader")
+    assertThat(started).isEmpty()
+  }
+
+  @Test
+  fun `backend apksim needs an apk, and an unknown backend is an error`() {
+    val file = apk()
+    val noApk =
+      call(
+        SimulatorMcp.LAUNCH,
+        buildJsonObject {
+          put("formFactor", "phone")
+          put("backend", "apksim")
+        },
+      )
+    assertThat((noApk.content.single() as ContentBlock.Text).text).contains("needs `apk`")
+    val unknown =
+      call(
+        SimulatorMcp.LAUNCH,
+        buildJsonObject {
+          put("apk", file.path)
+          put("backend", "qemu")
+        },
+      )
+    assertThat((unknown.content.single() as ContentBlock.Text).text)
+      .contains("unknown backend qemu")
+    val xr =
+      call(
+        SimulatorMcp.LAUNCH,
+        buildJsonObject {
+          put("apk", file.path)
+          put("backend", "apksim")
+          put("formFactor", "xr")
+        },
+      )
+    assertThat(xr.isError).isTrue()
+    assertThat((xr.content.single() as ContentBlock.Text).text).contains("no xr profile")
+    assertThat(started).isEmpty()
+  }
+
+  @Test
   fun `a window is the default, with the agent overlay unless asked otherwise`() {
     val apk = apk()
     call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk.path) })

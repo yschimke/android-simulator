@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.mcp
 
+import ee.schimke.composeai.cli.simulator.LaunchTopology
 import ee.schimke.composeai.cli.simulator.desktop.DesktopCommand
 import ee.schimke.composeai.cli.simulator.mcp.protocol.CallToolResult
 import ee.schimke.composeai.cli.simulator.mcp.protocol.ContentBlock
@@ -470,79 +471,108 @@ class SimulatorMcp(
       }
     }
     val hasPair = pair != null || pairModule != null
-    val exposeAppFunctions = args.boolean("appFunctions") ?: appFunctions
-    val cliArgs = buildList {
-      file?.let { add(it.path) }
-      project?.let { addAll(listOf("--project", it.path)) }
-      args.string("module")?.let { addAll(listOf("--module", it)) }
-      pairModule?.let { addAll(listOf("--pair-module", it)) }
-      args.string("variant")?.let { addAll(listOf("--variant", it)) }
-      if (args.boolean("live") == true) add("--live")
-      when (args.boolean("standby")) {
-        true -> add("--standby")
-        false -> add("--no-standby")
-        null -> {}
+    val apksim =
+      when (val backend = args.string("backend")) {
+        null,
+        "robolectric" -> false
+        "apksim" -> true
+        else -> return error("simulator_launch: unknown backend $backend (robolectric or apksim)")
       }
-      (args["gradleArgs"] as? JsonArray)?.forEach { arg ->
-        (arg as? JsonPrimitive)?.contentOrNull?.let { addAll(listOf("--gradle-arg", it)) }
+    if (apksim) {
+      if (file == null) return error("simulator_launch: backend apksim needs `apk`.")
+      args.string("formFactor")?.let { form ->
+        if (form !in LaunchTopology.APKSIM_PROFILES) {
+          return error(
+            "simulator_launch: backend apksim has no $form profile; it runs " +
+              "${LaunchTopology.APKSIM_PROFILES.keys.joinToString()}.",
+          )
+        }
       }
-      if (adbDevice) add("--adb")
-      formFactor?.let { addAll(listOf("--form-factor", it)) }
-      add("--control")
-      add("stdio")
-      // The CLI gives an agent's control channel no window unless asked for one; these tools
-      // show one by default, so the person can watch, and the CLI still runs without one when
-      // there is no display. An adb device is shown by Android Studio instead.
-      when {
-        args.boolean("headless") == true -> add("--headless")
-        !adbDevice -> add("--window")
-      }
-      if (args.boolean("showAgent") == false) add("--hide-agent")
-      args.string("findings")?.let { addAll(listOf("--findings", it)) }
-      args.string("findingsIgnore")?.let { addAll(listOf("--findings-ignore", it)) }
-      if (args.boolean("screenReader") == true) add("--screen-reader")
-      if (args.boolean("dontKeepActivities") == true) add("--dont-keep-activities")
-      if (args.boolean("detectLeaks") == true) add("--detect-leaks")
-      if (args.boolean("strictMode") == true) add("--strict-mode")
-      args.string("logNetwork")?.let { addAll(listOf("--log-network", it)) }
-      args.string("qualifiers")?.let { addAll(listOf("--qualifiers", it)) }
-      args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
-      args.string("cutout")?.let { addAll(listOf("--cutout", it)) }
-      // App Functions are API 36's, which the default level (37) has.
-      args.int("sdk")?.let { addAll(listOf("--sdk", it.toString())) }
-      args.string("network")?.let { addAll(listOf("--network", it)) }
-      args.string("location")?.let { addAll(listOf("--location", it)) }
-      args.string("networkReplay")?.let { addAll(listOf("--network-replay", it)) }
-      args.string("networkReplayMiss")?.let { addAll(listOf("--network-replay-miss", it)) }
-      args.string("fromSnapshot")?.let { addAll(listOf("--from-snapshot", it)) }
-      args.string("java")?.let { addAll(listOf("--java", it)) }
-      args.string("dataLayer")?.let { addAll(listOf("--data-layer", it)) }
-      args.string("fingerprint")?.let { addAll(listOf("--fingerprint", it)) }
-      pair?.let { addAll(listOf("--pair", it.path)) }
-      args.string("pairQualifiers")?.let { addAll(listOf("--pair-qualifiers", it)) }
-      args.string("firebaseEmulator")?.let { addAll(listOf("--firebase-emulator", it)) }
-      args.string("firebaseProject")?.let { addAll(listOf("--firebase-project", it)) }
-      installs.forEach { addAll(listOf("--install", it.path)) }
-      watchfaceArg?.let { addAll(listOf("--watchface", it)) }
-      dwfRuntimeArg?.let { addAll(listOf("--dwf-runtime", it)) }
-      when (args.boolean("themeFromWatchface")) {
-        true -> add("--theme-from-watchface")
-        false -> add("--no-theme-from-watchface")
-        null -> {}
-      }
-      args.string("playServices")?.let { addAll(listOf("--play-services", it)) }
-      args.string("wearCompanion")?.let { addAll(listOf("--wear-companion", it)) }
-      if (args.boolean("launcher") == true) add("--launcher")
-      (args["widgets"] as? JsonArray)?.forEach { widget ->
-        (widget as? JsonPrimitive)?.contentOrNull?.let { addAll(listOf("--widget", it)) }
-      }
-      (args["tiles"] as? JsonArray)?.forEach { tile ->
-        (tile as? JsonPrimitive)?.contentOrNull?.let { addAll(listOf("--tile", it)) }
-      }
-      (args["displays"] as? JsonArray)?.forEach { display ->
-        (display as? JsonPrimitive)?.contentOrNull?.let { addAll(listOf("--display", it)) }
+      val unsupported = args.keys - APKSIM_LAUNCH_ARGS
+      if (unsupported.isNotEmpty()) {
+        return error(
+          "simulator_launch: backend apksim does not take ${unsupported.sorted().joinToString()}; " +
+            "it takes ${APKSIM_LAUNCH_ARGS.sorted().joinToString()}. Leave `backend` out to run " +
+            "the app in the Robolectric simulator instead.",
+        )
       }
     }
+    val exposeAppFunctions = !apksim && (args.boolean("appFunctions") ?: appFunctions)
+    val cliArgs =
+      if (apksim) apksimBridgeArgs(file!!, args)
+      else
+        buildList {
+          file?.let { add(it.path) }
+          project?.let { addAll(listOf("--project", it.path)) }
+          args.string("module")?.let { addAll(listOf("--module", it)) }
+          pairModule?.let { addAll(listOf("--pair-module", it)) }
+          args.string("variant")?.let { addAll(listOf("--variant", it)) }
+          if (args.boolean("live") == true) add("--live")
+          when (args.boolean("standby")) {
+            true -> add("--standby")
+            false -> add("--no-standby")
+            null -> {}
+          }
+          (args["gradleArgs"] as? JsonArray)?.forEach { arg ->
+            (arg as? JsonPrimitive)?.contentOrNull?.let { addAll(listOf("--gradle-arg", it)) }
+          }
+          if (adbDevice) add("--adb")
+          formFactor?.let { addAll(listOf("--form-factor", it)) }
+          add("--control")
+          add("stdio")
+          // The CLI gives an agent's control channel no window unless asked for one; these tools
+          // show one by default, so the person can watch, and the CLI still runs without one when
+          // there is no display. An adb device is shown by Android Studio instead.
+          when {
+            args.boolean("headless") == true -> add("--headless")
+            !adbDevice -> add("--window")
+          }
+          if (args.boolean("showAgent") == false) add("--hide-agent")
+          args.string("findings")?.let { addAll(listOf("--findings", it)) }
+          args.string("findingsIgnore")?.let { addAll(listOf("--findings-ignore", it)) }
+          if (args.boolean("screenReader") == true) add("--screen-reader")
+          if (args.boolean("dontKeepActivities") == true) add("--dont-keep-activities")
+          if (args.boolean("detectLeaks") == true) add("--detect-leaks")
+          if (args.boolean("strictMode") == true) add("--strict-mode")
+          args.string("logNetwork")?.let { addAll(listOf("--log-network", it)) }
+          args.string("qualifiers")?.let { addAll(listOf("--qualifiers", it)) }
+          args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
+          args.string("cutout")?.let { addAll(listOf("--cutout", it)) }
+          // App Functions are API 36's, which the default level (37) has.
+          args.int("sdk")?.let { addAll(listOf("--sdk", it.toString())) }
+          args.string("network")?.let { addAll(listOf("--network", it)) }
+          args.string("location")?.let { addAll(listOf("--location", it)) }
+          args.string("networkReplay")?.let { addAll(listOf("--network-replay", it)) }
+          args.string("networkReplayMiss")?.let { addAll(listOf("--network-replay-miss", it)) }
+          args.string("fromSnapshot")?.let { addAll(listOf("--from-snapshot", it)) }
+          args.string("java")?.let { addAll(listOf("--java", it)) }
+          args.string("dataLayer")?.let { addAll(listOf("--data-layer", it)) }
+          args.string("fingerprint")?.let { addAll(listOf("--fingerprint", it)) }
+          pair?.let { addAll(listOf("--pair", it.path)) }
+          args.string("pairQualifiers")?.let { addAll(listOf("--pair-qualifiers", it)) }
+          args.string("firebaseEmulator")?.let { addAll(listOf("--firebase-emulator", it)) }
+          args.string("firebaseProject")?.let { addAll(listOf("--firebase-project", it)) }
+          installs.forEach { addAll(listOf("--install", it.path)) }
+          watchfaceArg?.let { addAll(listOf("--watchface", it)) }
+          dwfRuntimeArg?.let { addAll(listOf("--dwf-runtime", it)) }
+          when (args.boolean("themeFromWatchface")) {
+            true -> add("--theme-from-watchface")
+            false -> add("--no-theme-from-watchface")
+            null -> {}
+          }
+          args.string("playServices")?.let { addAll(listOf("--play-services", it)) }
+          args.string("wearCompanion")?.let { addAll(listOf("--wear-companion", it)) }
+          if (args.boolean("launcher") == true) add("--launcher")
+          (args["widgets"] as? JsonArray)?.forEach { widget ->
+            (widget as? JsonPrimitive)?.contentOrNull?.let { addAll(listOf("--widget", it)) }
+          }
+          (args["tiles"] as? JsonArray)?.forEach { tile ->
+            (tile as? JsonPrimitive)?.contentOrNull?.let { addAll(listOf("--tile", it)) }
+          }
+          (args["displays"] as? JsonArray)?.forEach { display ->
+            (display as? JsonPrimitive)?.contentOrNull?.let { addAll(listOf("--display", it)) }
+          }
+        }
     val dirAnchor = file ?: watchfaceFile ?: installs.firstOrNull()
     val process =
       try {
@@ -679,6 +709,17 @@ class SimulatorMcp(
         screenshots = multiShots,
       ),
     )
+  }
+
+  /** The `apksim-bridge` command line for a `backend: apksim` launch. */
+  private fun apksimBridgeArgs(apk: File, args: JsonObject): List<String> = buildList {
+    add("apksim-bridge")
+    add(apk.path)
+    LaunchTopology.APKSIM_PROFILES[args.string("formFactor")]?.let {
+      addAll(listOf("--profile", it))
+    }
+    if (args.boolean("fresh") == true) add("--fresh")
+    if (args.boolean("headless") != true) add("--window")
   }
 
   private fun captureInitialScreenshots(simulator: Simulator): Map<String, String> {
@@ -1843,6 +1884,8 @@ class SimulatorMcp(
             "networkReplayMiss":{"type":"string","enum":["fail","pass","error"],"description":"What an unmatched request does under networkReplay: fail (default), pass, or error."},
             "fromSnapshot":{"type":"string","description":"Start from a saved snapshot: a name {\"cmd\":\"snapshot\",\"save\":…} gave for this app, or a snapshotData directory. Its data, external storage, Play services data and permissions are in place before Application.onCreate()."},
             "java":{"type":"string","description":"JDK 21+ home or java binary, when the default JDK is older."},
+            "backend":{"type":"string","enum":["robolectric","apksim"],"description":"What runs the app. robolectric (default): this simulator, with everything above. apksim (experimental): the Android CLI's `android apksim`, the real AOSP framework (API 37) on a host ART, macOS arm64 and Linux x86_64 only: starts in about a second with no dex conversion, but takes only `apk`, `headless`, `formFactor` (as its device profile) and `fresh`, has no Play services, and simulator_command maps only info, screenshot, hierarchy, find, tap, longPress, swipe, key, back, text, rotate, startActivity, broadcast, forceStop, logcat and apksim (any `android apksim` subcommand, as `args`)."},
+            "fresh":{"type":"boolean","description":"With backend apksim: wipe the app's data first."},
             "dataLayer":{"type":"string","enum":["agent"],"description":"Simulate the Wearable Data Layer with you as the peer: what the app sends arrives as datalayer events of kind send; simulator_command dataLayer {action} connects a peer, puts data items, sends messages and replies."},
             "fingerprint":{"type":"string","description":"Build.FINGERPRINT in place of Robolectric's 'robolectric', which some apps check to skip real work under tests."},
             "pair":{"type":"string","description":"Absolute path to a Wear OS APK to run as this phone app's paired watch."},
@@ -2810,6 +2853,10 @@ class SimulatorMcp(
         .start()
     }
 
+    /** The simulator_launch arguments `backend: apksim` takes; it refuses the others. */
+    private val APKSIM_LAUNCH_ARGS = setOf("backend", "apk", "headless", "formFactor", "fresh")
+
+    /** apksim's device profile for a form factor. */
     /** Names the `android-simulator` launcher the tools start, instead of this distribution's. */
     const val BINARY_ENV: String = "ANDROID_SIMULATOR_BINARY"
 

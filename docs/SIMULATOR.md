@@ -70,6 +70,65 @@ The simulator is not an emulator: it runs the app's classes on the host JVM over
 Android, with the system around them simulated. What that leaves out is in
 [Constraints](#constraints).
 
+### The apksim backend (experimental)
+
+The Android CLI (1.1 and later) carries an experimental `android apksim`: the real AOSP framework
+(API 37) on a host build of ART, with system services faked in one process, on macOS arm64 and
+Linux x86_64. It installs and runs an APK's own dex with no conversion, so a plain phone app is
+idle in under a second where the simulator's first launch converts its classes first. It has none
+of what this document describes beyond that: no Play services, form factors, system UI, scripted
+device state, findings or reload.
+
+`simulator_launch` with `backend: "apksim"` runs the app there, through `android-simulator
+apksim-bridge <apk>`, which speaks [the control channel](#the-control-channel) over apksim's own
+commands. It takes `apk`, `headless`, `formFactor` (as apksim's profile: phone, wear, tv, car as
+`auto`) and `fresh`, and refuses the other launch arguments. These commands are mapped: `info`,
+`ping`, `screenshot`, `hierarchy`, `find`, `tap` and `longPress` (by point or
+[selector](#the-control-channel)), `swipe`, `key`, `back`, `text`, `rotate`, `startActivity`,
+`broadcast`, `forceStop`, `logcat` (`dump`), `wait` (`until: still`) and `quit`; `{"cmd":"apksim","args":[...]}` runs any
+`android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). Any other command, and any field a
+mapped command cannot honour here (another display, `startActivity`'s `forceStop`, `screenshot`'s
+`vision`), answers an error naming the backend. The app's log is `simulator_logs`'.
+
+apksim checks APK signatures as a device does (a debug build is signed). Commands go over the
+control socket that apksim's engine serves for the app (`~/.apksim/run/<instance>/control.sock`,
+the one `android apksim` itself talks to): a tap or key takes about 2 ms, a hierarchy about 50 ms
+and a screenshot about 150 ms. The `ready` event and `info` say which `transport` is in use. That
+socket is undocumented, so when it is missing or a command cannot be sent the bridge falls back to
+one `android apksim` invocation per command, about 0.6 s each; `--transport cli` (or
+`ANDROID_SIMULATOR_APKSIM_TRANSPORT=cli`) always does. `android` is found on `PATH`, or
+`ANDROID_SIMULATOR_APKSIM_ANDROID` names it; the first launch downloads apksim's pack (about
+320 MB).
+
+**Mixing backends.** In a multi-device launch, `--backend <device>=apksim` runs that device on
+apksim while the others stay in this simulator, all on one control channel: commands carry
+`"device"` as for any other launch. The first device stays in this simulator, and an apksim device
+runs exactly one app, started at launch. It gets apksim's profile for its form factor, found as for any
+device (a `watch` is a watch, `tv` a TV, `car` a car, otherwise the APK's): phone, wear, tv or
+auto. apksim has no glasses or XR profile, so those devices are refused.
+An apksim device joins no bus: it does not see the other
+devices' broadcasts, providers or Data Layer, so a phone and watch pair on apksim is not yet a
+pair. `restart` works on an apksim device: by default the app keeps its data, which stays in its
+named apksim instance, and with `clearData` it starts fresh, as every launch does. `restore` from a
+backup set is refused on an apksim device. `wait` `until: still` compares screenshots, about
+0.25 s apart over the socket, so it settles more coarsely than the simulator's. A `swipe` with
+`holdMs` is a drag of `down`, a pause and five `move`s.
+
+```sh
+android-simulator --app phone:app.apk --app tablet:other.apk --backend tablet=apksim --control stdio
+```
+
+**Comparing backends.** `android-simulator compare <app.apk> [--steps steps.jsonl] [--out dir]`
+runs the APK on both backends at the same display: apksim first, and this simulator with
+qualifiers matching apksim's dp size and density. It sends each step (one control-channel command
+a line, as `{"cmd":"tap","text":"Photos"}`) to both, and after the launch and each step captures
+both screens and their UI text. `<out>/index.html` shows them side by side with a difference image,
+and `report.json` lists each capture's pixel difference, text on one screen only, and commands that
+failed on one backend only. It exits 1 when any capture differs by more than `--threshold` (2% of
+the pixels by default). A difference means one of them is wrong, most often a shadow here. Some
+differences are expected: apksim exits when its last activity finishes, so `back` from the first
+screen leaves it with no screenshot.
+
 ## What Robolectric already has
 
 Robolectric ships the window half itself: the `simulator` module (beta since 4.15, on both

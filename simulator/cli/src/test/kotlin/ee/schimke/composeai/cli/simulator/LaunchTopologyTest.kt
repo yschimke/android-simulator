@@ -120,4 +120,40 @@ class LaunchTopologyTest {
     screens.follow("""{"device":"phone/a","id":3,"ok":true,"result":{"onScreen":true}}""")
     assertEquals("phone/b", screens.aliases["phone"])
   }
+
+  @Test
+  fun `a backend runs a device other than the first on apksim`() {
+    val apps = listOf(app("phone", "a"), app("watch", "w"))
+    assertEquals(
+      mapOf("watch" to LaunchTopology.APKSIM),
+      LaunchTopology.backends(listOf("watch=apksim"), apps),
+    )
+    assertEquals(emptyMap(), LaunchTopology.backends(emptyList(), apps))
+    for (bad in listOf("watch", "watch=emulator", "tv=apksim", "phone=apksim")) {
+      assertFailsWith<IllegalArgumentException>(bad) { LaunchTopology.backends(listOf(bad), apps) }
+    }
+  }
+
+  @Test
+  fun `an apksim device runs exactly one app, started at launch`() {
+    val two = listOf(app("phone", "a"), app("watch", "w"), app("watch", "x"))
+    assertFailsWith<IllegalArgumentException> {
+      LaunchTopology.backends(listOf("watch=apksim"), two)
+    }
+    val lazy = listOf(app("phone", "a"), app("watch", "w").copy(lazy = true))
+    assertFailsWith<IllegalArgumentException> {
+      LaunchTopology.backends(listOf("watch=apksim"), lazy)
+    }
+  }
+
+  @Test
+  fun `apksim runs phones, watches, tvs and cars, and refuses the rest`() {
+    assertEquals("phone", LaunchTopology.apksimProfile(ApkFormFactor.PHONE))
+    assertEquals("wear", LaunchTopology.apksimProfile(ApkFormFactor.WEAR))
+    assertEquals("tv", LaunchTopology.apksimProfile(ApkFormFactor.TV))
+    assertEquals("auto", LaunchTopology.apksimProfile(ApkFormFactor.CAR))
+    for (form in listOf(ApkFormFactor.XR, ApkFormFactor.GLIMMER, ApkFormFactor.QUEST)) {
+      assertFailsWith<IllegalArgumentException> { LaunchTopology.apksimProfile(form) }
+    }
+  }
 }
