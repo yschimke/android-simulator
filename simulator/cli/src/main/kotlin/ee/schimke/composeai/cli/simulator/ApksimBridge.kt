@@ -60,6 +60,8 @@ internal class ApksimBridge(
   @Volatile private var idle = CompletableFuture<JsonObject>()
   /** Why the app is not running, once it ended by itself (with [keepAlive]). */
   @Volatile private var ended: String? = null
+  /** Guards [app] and [ended] together: an old app's exit must not touch its replacement's. */
+  private val lifecycle = Any()
   private val startup = linkedMapOf<String, JsonPrimitive>()
   private val profileInfo = linkedMapOf<String, JsonPrimitive>()
   private val control = controlSocket?.let(::ApksimControl)
@@ -128,8 +130,10 @@ internal class ApksimBridge(
     component = null
     startup.clear()
     val process = cli.start(listOf(apk.absolutePath, "--instance", instance) + flags)
-    app = process
-    ended = null
+    synchronized(lifecycle) {
+      app = process
+      ended = null
+    }
     thread(isDaemon = true, name = "apksim-$instance-output") {
       process.inputStream.bufferedReader().useLines { lines -> lines.forEach(::onAppLine) }
       val code = process.waitFor()
@@ -148,17 +152,23 @@ internal class ApksimBridge(
     // simulator's JVM ending does; with keepAlive it waits for a restart.
     thread(isDaemon = true, name = "apksim-$instance-exit") {
       val code = process.waitFor()
-      if (app !== process) return@thread // Replaced by a restart.
-      emit(
-        buildJsonObject {
-          put("event", "exit")
-          put("code", code)
-          put("reason", exitReason(code))
-        },
-      )
-      out.flush()
-      err.flush()
-      if (keepAlive) ended = "exit $code: ${exitReason(code)}" else onAppExit(code)
+      synchronized(lifecycle) {
+        if (app !== process) return@thread // Replaced by a restart.
+        emit(
+          buildJsonObject {
+            put("event", "exit")
+            put("code", code)
+            put("reason", exitReason(code))
+          },
+        )
+        out.flush()
+        err.flush()
+        if (keepAlive) {
+          ended = "exit $code: ${exitReason(code)}"
+          return@thread
+        }
+      }
+      onAppExit(code)
     }
     return info
   }
@@ -173,8 +183,14 @@ internal class ApksimBridge(
     val settle = request.boolean("settle") != false
     val start = System.nanoTime()
     fun since(t: Long) = (System.nanoTime() - t) / 1_000_000
-    val old = app
-    app = null // Its exit is this restart's, not the app's.
+    // Its exit is this restart's, not the app's: retired before it is stopped.
+    val old =
+      synchronized(lifecycle) {
+        app.also {
+          app = null
+          ended = null
+        }
+      }
     old?.let(::stop)
     control?.close()
     socketFailed = false
