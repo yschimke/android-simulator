@@ -181,6 +181,11 @@ final class CredentialProviders {
 
   /** Asks every enabled provider where it can save [request]: its create entries, on [done]. */
   static void beginCreate(Context app, CreateCredentialRequest request, Consumer<List<Entry>> done) {
+    if (request.isSystemProviderRequired()) {
+      // Only the system's provider may answer it: no third-party provider is asked.
+      new Handler(Looper.getMainLooper()).post(() -> done.accept(new ArrayList<>()));
+      return;
+    }
     BeginCreateCredentialRequest begin =
         new BeginCreateCredentialRequest(
             request.getType(), request.getCandidateQueryData(), callingAppInfo(app));
