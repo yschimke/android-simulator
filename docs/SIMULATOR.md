@@ -3566,9 +3566,13 @@ How it explores:
 | `--out <dir>` | `build/simulator-crawl` | where the sitemap goes |
 | `--max-actions <n>` | 150 | taps and swipes to spend, those that replay a path included |
 | `--max-depth <n>` | 4 | screens further than this from the first are recorded, not explored |
+| `--backend <b>` | `robolectric` | `apksim` runs the app on [apksim](#the-apksim-backend-experimental) instead |
 
 Every other option is a launch option, as for `check`: `--state` fixtures to start past a sign-in,
-`--form-factor`, `--browser`, ….
+`--form-factor`, `--browser`, …. With `--backend apksim` the app runs in a fresh, throwaway apksim
+instance through the bridge's `--keep-alive` mode, so a Back that finishes the app is followed by a
+`restart` (about 2 s rather than 7 s). The launch options there are the bridge's: `--profile`,
+`--window` and `--transport`; any other is refused.
 
 What it does not do:
 
@@ -3579,8 +3583,8 @@ What it does not do:
   state: `summary.lost` counts screens whose path stopped leading to them, which are left
   half-explored.
 - **Open what nothing links to.** An exported activity no screen starts is not found.
-- **Go fast.** A restart is a new simulator JVM (about 7 s), and an app where Back leaves needs
-  one for most taps: `summary.medianMs` and `secondsPerAction` say what a run cost.
+- **Go fast.** A restart is a new simulator JVM (about 7 s, or about 2 s on apksim), and an app
+  where Back leaves needs one for most taps: `summary.medianMs` and `secondsPerAction` say what a run cost.
 
 The crawler speaks only [the control channel](#the-control-channel) (`info`, `hierarchy`, `tap`,
 `swipe`, `back`, `screenshot`, `wait`, `restart`), so it explores whatever answers those commands.
