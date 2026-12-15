@@ -743,4 +743,17 @@ public class GmsAuthTest {
     auth.markSmsRetrieverActive(true);
     assertNull("No app hash without the app", auth.onIncomingSms("5551234", "<#> Your code is 123456"));
   }
+
+  @Test
+  public void clearEndsTheListenAndInjectionConsumesIt() throws Exception {
+    auth.command(new JSONObject().put("smsConsent", "deny"));
+    auth.startSmsUserConsent(null);
+    auth.reset();
+    assertNull("cleared", auth.onIncomingSms("5551234", "Your code is 654321"));
+    assertEquals("allow", auth.describe().optString("smsConsent", "allow"));
+
+    auth.startSmsUserConsent(null);
+    auth.injectSms("Your code is 654321", loader);
+    assertNull("the injected message completed it", auth.onIncomingSms("5551234", "Code 111222"));
+  }
 }

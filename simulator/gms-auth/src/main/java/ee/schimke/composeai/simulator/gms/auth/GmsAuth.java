@@ -173,6 +173,11 @@ public final class GmsAuth {
     fidoAvailable = true;
     smsRetrieverActive = false;
     lastSmsMessage = null;
+    // No listener, and any pending timeout of the old one ignored.
+    smsMode = null;
+    consentSender = null;
+    smsListen.incrementAndGet();
+    smsConsentAnswer = "allow";
     authorized = false;
     pickerPolicy = "auto";
     others.clear();
@@ -1399,6 +1404,10 @@ public final class GmsAuth {
   /** Broadcasts {@code SMS_RETRIEVED_ACTION} with the given OTP/SMS message. */
   public void injectSms(String message, ClassLoader loader) {
     this.lastSmsMessage = message;
+    // The message completes the listen, as one heard from SmsMessages does: no later TIMEOUT.
+    smsMode = null;
+    smsRetrieverActive = false;
+    smsListen.incrementAndGet();
     if (context == null) return;
     main.execute(
         () -> {
