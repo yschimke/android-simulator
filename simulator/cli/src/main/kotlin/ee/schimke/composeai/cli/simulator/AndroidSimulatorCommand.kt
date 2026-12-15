@@ -4340,6 +4340,7 @@ class AndroidSimulatorCommand(
       android-simulator cmd [--session <name>] [--device <dev>] <cmd> [--key value ...]
       android-simulator events|logs|stop|sessions [--session <name>]
       android-simulator mcp serve            the simulator_* MCP tools on stdio, for agent hosts
+      android-simulator shots <manifest>     golden screenshots of an app's screens
       android-simulator self-update [<ver>]  install the newest release over this one
 
       (`compose-preview launch` is the same command under its original name.)
