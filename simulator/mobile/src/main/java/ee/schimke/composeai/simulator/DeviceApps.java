@@ -260,6 +260,16 @@ final class DeviceApps {
         String png = png(info.loadIcon(pm));
         if (png != null) drawn.put(info.activityInfo.name, png);
       }
+      // Its credential providers' labels, which the system's Credential Manager sheets show in
+      // every other app (CredentialProviders.label).
+      Intent provider =
+          new Intent(CredentialProviders.SERVICE_INTERFACE).setPackage(app.getPackageName());
+      for (ResolveInfo info : pm.queryIntentServices(provider, 0)) {
+        int labelRes = info.serviceInfo.labelRes;
+        if (labelRes != 0) {
+          texts.put(Integer.toString(labelRes), String.valueOf(info.serviceInfo.loadLabel(pm)));
+        }
+      }
     } catch (JSONException e) {
       throw new IllegalStateException(e);
     }
