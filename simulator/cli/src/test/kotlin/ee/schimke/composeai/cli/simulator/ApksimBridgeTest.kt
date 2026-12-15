@@ -384,7 +384,11 @@ class ApksimBridgeTest {
    * A stand-in for apksim's control socket: each line it reads goes to [lines], and it answers as
    * the engine does, `OK <length>` and the payload or one `ERR` line. `quit` ends the fake app.
    */
-  private fun fakeSocket(state: File, lines: MutableList<String>): File {
+  private fun fakeSocket(
+    state: File,
+    lines: MutableList<String>,
+    times: MutableList<Long> = mutableListOf(),
+  ): File {
     val socket = File(tmp.newFolder(), "control.sock")
     val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
     server.bind(UnixDomainSocketAddress.of(socket.toPath()))
@@ -399,6 +403,7 @@ class ApksimBridgeTest {
             output.flush()
           }
           for (line in input.lineSequence()) {
+            times += System.nanoTime()
             lines += line
             when {
               line == "windows" ->
@@ -461,6 +466,30 @@ class ApksimBridgeTest {
         },
       )
       .isEmpty()
+  }
+
+  @Test
+  fun `a held swipe over the socket paces its moves over durationMs`() {
+    val state = tmp.newFolder()
+    val lines = Collections.synchronizedList(mutableListOf<String>())
+    val times = Collections.synchronizedList(mutableListOf<Long>())
+    val socket = fakeSocket(state, lines, times)
+    session(
+      socket,
+      state,
+      """{"id":1,"cmd":"swipe","x1":0,"y1":0,"x2":0,"y2":400,"steps":4,"durationMs":400}""",
+    )
+    val down = lines.indexOf("input down 0 0")
+    val up = lines.indexOf("input up 0 400")
+    assertThat(lines.subList(down + 1, up))
+      .containsExactly(
+        "input move 0 100",
+        "input move 0 200",
+        "input move 0 300",
+        "input move 0 400",
+      )
+      .inOrder()
+    assertThat((times[up] - times[down]) / 1_000_000).isAtLeast(400L)
   }
 
   @Test
