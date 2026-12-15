@@ -99,6 +99,15 @@ public final class GmsAuth {
   private volatile boolean authorized;
 
   /**
+   * The OAuth web clients registered for this app (its package and signing certificate) in their
+   * Google Cloud project, as Sign in with Google's {@code serverClientId} must name one; null for
+   * any (the default). Play services 26.48 answers an unregistered one with no credential ({@code
+   * GetGoogleIdOption}) or "[16] Account reauth failed." after the account chooser ({@code
+   * GetSignInWithGoogleOption}).
+   */
+  private volatile List<String> serverClientIds;
+
+  /**
    * The device's other Google accounts, after the current one (the fields above): each {@code
    * userId}, {@code email}, {@code displayName}, {@code givenName}, {@code familyName} and its own
    * {@code authorized}. The picker offers them all; the one picked becomes the current account.
@@ -215,6 +224,16 @@ public final class GmsAuth {
     if (c.has("errorCode")) errorCode = c.getInt("errorCode");
     if (c.has("fidoAvailable")) fidoAvailable = c.getBoolean("fidoAvailable");
     if (c.has("authorized")) authorized = c.getBoolean("authorized");
+    if (c.has("serverClientIds")) {
+      if (c.isNull("serverClientIds")) {
+        serverClientIds = null;
+      } else {
+        JSONArray array = c.getJSONArray("serverClientIds");
+        List<String> out = new java.util.ArrayList<>();
+        for (int i = 0; i < array.length(); i++) out.add(array.getString(i));
+        serverClientIds = Collections.unmodifiableList(out);
+      }
+    }
     if (c.has("signedIn") && !signedIn) authorized = false;
     if (c.has("accounts")) setAccounts(c.getJSONArray("accounts"));
     // A control panel sends its empty boxes back: nothing to add or remove.
@@ -419,6 +438,7 @@ public final class GmsAuth {
         }
         String audience = option == null ? null : option.getString(prefix + "BUNDLE_KEY_SERVER_CLIENT_ID");
         String nonce = option == null ? null : option.getString(prefix + "BUNDLE_KEY_NONCE");
+        if (!registered(audience)) return null;
         authorized = true;
         android.os.Bundle data = new android.os.Bundle();
         data.putString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_ID", email);
@@ -435,7 +455,22 @@ public final class GmsAuth {
       public String describe(android.os.Bundle credential) {
         return credential.getString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_ID");
       }
+
+      @Override
+      public String refusal(android.os.Bundle option) {
+        if (!signedIn || option == null) return null;
+        boolean siwg = option.containsKey(GOOGLE_ID_PREFIX + "BUNDLE_KEY_GOOGLE_ID_TOKEN_SUBTYPE");
+        String prefix = siwg ? GOOGLE_ID_PREFIX + "siwg." : GOOGLE_ID_PREFIX;
+        if (registered(option.getString(prefix + "BUNDLE_KEY_SERVER_CLIENT_ID"))) return null;
+        return siwg ? "reauth" : "unregistered";
+      }
     };
+  }
+
+  /** Whether [serverClientId] is one of the app's registered web clients (any, by default). */
+  private boolean registered(String serverClientId) {
+    List<String> known = serverClientIds;
+    return known == null || (serverClientId != null && known.contains(serverClientId));
   }
 
   static GmsAuth installForTest(Context context, Executor main) {
