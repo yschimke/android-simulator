@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -136,7 +137,7 @@ public class CredentialProvidersTest {
     assertEquals(app.getPackageName(), getForProvider.getCallingAppInfo().getPackageName());
 
     assertNotNull(
-        CredentialProviders.unlockFillIn(app, get)
+        CredentialProviders.unlockFillIn(app, get, VAULT)
             .getParcelableExtra(
                 CredentialProviderService.EXTRA_BEGIN_GET_CREDENTIAL_REQUEST,
                 android.service.credentials.BeginGetCredentialRequest.class));
@@ -155,5 +156,39 @@ public class CredentialProvidersTest {
     Application app = RuntimeEnvironment.getApplication();
     CredentialProviders.install(app);
     assertNotNull(app.getPackageManager().getPackageInfo(CredentialProviders.SYSTEM_UI_PACKAGE, 0));
+  }
+
+  @Test
+  public void aProviderIsAskedOnlyForTheOptionsItMayAnswer() {
+    Application app = RuntimeEnvironment.getApplication();
+    ComponentName other = new ComponentName("com.example.other", "com.example.other.Service");
+    CredentialOption anyone =
+        new CredentialOption.Builder(Credentials.PASSWORD, new Bundle(), new Bundle()).build();
+    CredentialOption onlyOther =
+        new CredentialOption.Builder(Credentials.PUBLIC_KEY, new Bundle(), new Bundle())
+            .addAllowedProvider(other)
+            .build();
+    CredentialOption system =
+        new CredentialOption.Builder(Credentials.PUBLIC_KEY, new Bundle(), new Bundle())
+            .setIsSystemProviderRequired(true)
+            .build();
+    GetCredentialRequest get =
+        new GetCredentialRequest.Builder(new Bundle())
+            .addCredentialOption(anyone)
+            .addCredentialOption(onlyOther)
+            .addCredentialOption(system)
+            .build();
+    android.service.credentials.BeginGetCredentialRequest forVault =
+        CredentialProviders.beginGetFor(app, get, VAULT);
+    assertEquals(1, forVault.getBeginGetCredentialOptions().size());
+    assertEquals("0", forVault.getBeginGetCredentialOptions().get(0).getId());
+    android.service.credentials.BeginGetCredentialRequest forOther =
+        CredentialProviders.beginGetFor(app, get, other);
+    assertEquals(2, forOther.getBeginGetCredentialOptions().size());
+    assertEquals("1", forOther.getBeginGetCredentialOptions().get(1).getId());
+
+    GetCredentialRequest systemOnly =
+        new GetCredentialRequest.Builder(new Bundle()).addCredentialOption(system).build();
+    assertNull(CredentialProviders.beginGetFor(app, systemOnly, VAULT));
   }
 }

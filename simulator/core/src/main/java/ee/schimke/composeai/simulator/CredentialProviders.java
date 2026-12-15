@@ -184,7 +184,8 @@ final class CredentialProviders {
     BeginCreateCredentialRequest begin =
         new BeginCreateCredentialRequest(
             request.getType(), request.getCandidateQueryData(), callingAppInfo(app));
-    ask(app, ON_BEGIN_CREATE, CREATE_CALLBACK, begin, BeginCreateCredentialResponse.CREATOR, done,
+    ask(app, ON_BEGIN_CREATE, CREATE_CALLBACK, component -> begin,
+        BeginCreateCredentialResponse.CREATOR, done,
         (component, label, response) -> {
           List<Entry> out = new ArrayList<>();
           for (CreateEntry entry : response.getCreateEntries()) {
@@ -202,17 +203,37 @@ final class CredentialProviders {
    * unlock actions (a locked vault's "Select to unlock"), on [done].
    */
   static void beginGet(Context app, GetCredentialRequest request, Consumer<List<Entry>> done) {
+    ask(app, ON_BEGIN_GET, GET_CALLBACK, component -> beginGetFor(app, request, component),
+        BeginGetCredentialResponse.CREATOR, done, CredentialProviders::entries);
+  }
+
+  /**
+   * [request]'s begin request for [component]: the options it may answer, as the framework filters
+   * them (none that needs a system provider, none whose allowed providers leave it out), each with
+   * its index in the request as its id. Null when it may answer none.
+   */
+  static BeginGetCredentialRequest beginGetFor(
+      Context app, GetCredentialRequest request, ComponentName component) {
     BeginGetCredentialRequest.Builder begin =
         new BeginGetCredentialRequest.Builder().setCallingAppInfo(callingAppInfo(app));
     List<CredentialOption> options = request.getCredentialOptions();
+    boolean any = false;
     for (int i = 0; i < options.size(); i++) {
       CredentialOption option = options.get(i);
+      if (!eligible(option, component)) continue;
       begin.addBeginGetCredentialOption(
           new BeginGetCredentialOption(
               Integer.toString(i), option.getType(), option.getCandidateQueryData()));
+      any = true;
     }
-    ask(app, ON_BEGIN_GET, GET_CALLBACK, begin.build(), BeginGetCredentialResponse.CREATOR, done,
-        CredentialProviders::entries);
+    return any ? begin.build() : null;
+  }
+
+  /** Whether a third-party provider [component] may answer [option]. */
+  static boolean eligible(CredentialOption option, ComponentName component) {
+    if (option.isSystemProviderRequired()) return false;
+    java.util.Set<ComponentName> allowed = option.getAllowedProviders();
+    return allowed == null || allowed.isEmpty() || allowed.contains(component);
   }
 
   /** A provider's begin-get answer (or an unlock's) as entries: its credentials, then its unlocks. */
@@ -272,18 +293,11 @@ final class CredentialProviders {
   }
 
   /** The fill-in for an unlock action: the begin request, so it can answer with entries. */
-  static Intent unlockFillIn(Context app, GetCredentialRequest request) {
-    BeginGetCredentialRequest.Builder begin =
-        new BeginGetCredentialRequest.Builder().setCallingAppInfo(callingAppInfo(app));
-    List<CredentialOption> options = request.getCredentialOptions();
-    for (int i = 0; i < options.size(); i++) {
-      CredentialOption option = options.get(i);
-      begin.addBeginGetCredentialOption(
-          new BeginGetCredentialOption(
-              Integer.toString(i), option.getType(), option.getCandidateQueryData()));
-    }
+  static Intent unlockFillIn(Context app, GetCredentialRequest request, ComponentName provider) {
     return new Intent()
-        .putExtra(CredentialProviderService.EXTRA_BEGIN_GET_CREDENTIAL_REQUEST, begin.build());
+        .putExtra(
+            CredentialProviderService.EXTRA_BEGIN_GET_CREDENTIAL_REQUEST,
+            beginGetFor(app, request, provider));
   }
 
   /** A provider's begin answer, as entries. */
@@ -300,7 +314,7 @@ final class CredentialProviders {
       Context app,
       int code,
       String callbackDescriptor,
-      Parcelable request,
+      java.util.function.Function<ComponentName, Parcelable> requests,
       Parcelable.Creator<R> creator,
       Consumer<List<Entry>> done,
       Reader<R> reader) {
@@ -323,9 +337,21 @@ final class CredentialProviders {
             main.post(() -> done.accept(copy));
           }
         };
-    main.postDelayed(finish, beginTimeoutMs);
+    // Each provider's release: on the timeout, any that has not answered is unbound too.
+    List<Runnable> releases = Collections.synchronizedList(new ArrayList<>());
+    main.postDelayed(
+        () -> {
+          List<Runnable> all;
+          synchronized (releases) {
+            all = new ArrayList<>(releases);
+          }
+          for (Runnable release : all) release.run();
+          finish.run();
+        },
+        beginTimeoutMs);
     for (ComponentName component : providers) {
       String label = label(app, component);
+      Parcelable request = requests.apply(component);
       AtomicBoolean answered = new AtomicBoolean();
       ServiceConnection[] holder = new ServiceConnection[1];
       Runnable oneDone =
@@ -344,6 +370,12 @@ final class CredentialProviders {
             }
             if (left.decrementAndGet() == 0) finish.run();
           };
+      releases.add(oneDone);
+      if (request == null) {
+        // Nothing in the request this provider may answer: it is not asked.
+        oneDone.run();
+        continue;
+      }
       Binder callback =
           new Binder() {
             @Override

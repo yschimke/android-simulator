@@ -704,6 +704,19 @@ public final class Credentials {
       anotherDevice(pending, false);
       return true;
     }
+    if (pending.create != null
+        && "saveTo".equals(name)
+        && ("continue".equals(answer) || "save".equals(answer))
+        && !c.has("data")) {
+      // "Save passkey to": continuing picks its first entry, which may be a third-party
+      // provider's (with no Play services, the only kind there is).
+      JSONArray entries = pending.sheet.optJSONArray("entries");
+      if (entries == null || entries.length() == 0) {
+        throw new IllegalArgumentException("the saveTo sheet has no entry to continue with");
+      }
+      return answerFlow(
+          pending, name, new JSONObject().put("provider", entries.getJSONObject(0).getString("provider")));
+    }
     if (pending.create != null) {
       if (("continue".equals(answer) || "save".equals(answer)) && !c.has("data")) {
         waiting.remove(pending);
@@ -943,7 +956,7 @@ public final class Credentials {
     CredentialProviders.start(
         entry.pendingIntent,
         unlock
-            ? CredentialProviders.unlockFillIn(app(), pending.get)
+            ? CredentialProviders.unlockFillIn(app(), pending.get, entry.provider)
             : CredentialProviders.getFillIn(app(), pending.get, entry.optionId),
         (code, data) -> {
           synchronized (Credentials.class) {

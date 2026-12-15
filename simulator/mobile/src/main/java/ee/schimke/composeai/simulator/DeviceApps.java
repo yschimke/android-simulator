@@ -536,6 +536,10 @@ final class DeviceApps {
    * PendingIntent holds, [fillIn] filled in, and when its activity finishes this app comes back
    * and [done] gets the result code and data (on this app's main thread).
    */
+  /** The system activity that starts a credential provider's PendingIntent. */
+  static final String CREDENTIAL_SELECTOR =
+      "com.android.credentialmanager/com.android.credentialmanager.CredentialSelectorActivity";
+
   void startPendingForResult(
       android.app.PendingIntent standIn,
       Intent fillIn,
@@ -559,6 +563,9 @@ final class DeviceApps {
                       .put("life", parts[2])
                       .object())
               .put("fillIn", AndroidValues.intentOrNull(fillIn))
+              // Credential Manager's selector starts it, so the provider's getCallingPackage()
+              // is the system's com.android.credentialmanager, as on a device.
+              .put("caller", CREDENTIAL_SELECTOR)
               .put("result", resultId)
               .put("window", windowBounds())
               .object();
