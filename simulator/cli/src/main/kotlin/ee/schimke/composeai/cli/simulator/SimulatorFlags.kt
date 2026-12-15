@@ -105,6 +105,7 @@ private val LAUNCH_VALUE_FLAGS: Set<String> =
     "--asset-links-file",
     "--audio",
     "--audio-record",
+    "--backend",
     "--browser",
     "--bundle-out",
     "--complication",

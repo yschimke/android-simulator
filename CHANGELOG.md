@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.0](https://github.com/yschimke/android-simulator/compare/v1.6.0...v1.7.0) (2026-12-15)
+
+
+### Features
+
+* **simulator:** Restore Credentials largeBlob, and Play services 26.48 ([#618](https://github.com/yschimke/android-simulator/issues/618)) ([7c63757](https://github.com/yschimke/android-simulator/commit/7c63757c1bcb0e942752ea4adf688139219da9df))
+* **simulator:** run an activity in the process it declares ([#608](https://github.com/yschimke/android-simulator/issues/608)) ([cdd3cf9](https://github.com/yschimke/android-simulator/commit/cdd3cf9ac9b54b6ef920384d16386f81261f61fc))
+
+
+### Bug Fixes
+
+* **simulator:** ordered broadcasts by priority across apps, MediaStore owner by visibility, and a provider's FileNotFoundException ([#607](https://github.com/yschimke/android-simulator/issues/607)) ([a290e32](https://github.com/yschimke/android-simulator/commit/a290e323c69f4fb5afdf3825e341363bcd162574))
+* **simulator:** run cross-process provider calls on a binder thread, and android:multiprocess providers in the caller ([#606](https://github.com/yschimke/android-simulator/issues/606)) ([9b2fb3a](https://github.com/yschimke/android-simulator/commit/9b2fb3a80b794fe0444e3e91fe978a00e6f23d11))
+
 ## [1.6.0](https://github.com/yschimke/android-simulator/compare/v1.5.0...v1.6.0) (2026-12-14)
 
 

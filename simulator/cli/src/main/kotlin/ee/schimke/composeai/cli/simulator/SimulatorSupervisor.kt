@@ -68,6 +68,11 @@ internal class SimulatorSupervisor(
    * Where a restart's snapshot of the app's data goes; the system's temporary directory if null.
    */
   private val scratch: File? = null,
+  /**
+   * Whether `restore` from a backup set is possible: the apksim backend keeps data only in its own
+   * instance, and refuses it.
+   */
+  private val restores: Boolean = true,
 ) {
 
   /**
@@ -207,7 +212,10 @@ internal class SimulatorSupervisor(
               reason = "restart",
               settle = json.boolean("settle") != false,
             )
-          "restore" -> restore(json)
+          "restore" -> {
+            require(restores) { "this device's backend (apksim) cannot restore a backup set" }
+            restore(json)
+          }
           else -> extraCommand?.invoke(this, cmd, json)
         }
       } catch (e: Exception) {

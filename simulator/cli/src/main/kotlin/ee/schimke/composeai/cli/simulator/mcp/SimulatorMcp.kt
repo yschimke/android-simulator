@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.mcp
 
+import ee.schimke.composeai.cli.simulator.LaunchTopology
 import ee.schimke.composeai.cli.simulator.desktop.DesktopCommand
 import ee.schimke.composeai.cli.simulator.mcp.protocol.CallToolResult
 import ee.schimke.composeai.cli.simulator.mcp.protocol.ContentBlock
@@ -479,6 +480,14 @@ class SimulatorMcp(
       }
     if (apksim) {
       if (file == null) return error("simulator_launch: backend apksim needs `apk`.")
+      args.string("formFactor")?.let { form ->
+        if (form !in LaunchTopology.APKSIM_PROFILES) {
+          return error(
+            "simulator_launch: backend apksim has no $form profile; it runs " +
+              "${LaunchTopology.APKSIM_PROFILES.keys.joinToString()}.",
+          )
+        }
+      }
       val unsupported = args.keys - APKSIM_LAUNCH_ARGS
       if (unsupported.isNotEmpty()) {
         return error(
@@ -706,7 +715,9 @@ class SimulatorMcp(
   private fun apksimBridgeArgs(apk: File, args: JsonObject): List<String> = buildList {
     add("apksim-bridge")
     add(apk.path)
-    APKSIM_PROFILES[args.string("formFactor")]?.let { addAll(listOf("--profile", it)) }
+    LaunchTopology.APKSIM_PROFILES[args.string("formFactor")]?.let {
+      addAll(listOf("--profile", it))
+    }
     if (args.boolean("fresh") == true) add("--fresh")
     if (args.boolean("headless") != true) add("--window")
   }
@@ -2846,9 +2857,6 @@ class SimulatorMcp(
     private val APKSIM_LAUNCH_ARGS = setOf("backend", "apk", "headless", "formFactor", "fresh")
 
     /** apksim's device profile for a form factor. */
-    private val APKSIM_PROFILES =
-      mapOf("phone" to "phone", "wear" to "wear", "tv" to "tv", "car" to "auto")
-
     /** Names the `android-simulator` launcher the tools start, instead of this distribution's. */
     const val BINARY_ENV: String = "ANDROID_SIMULATOR_BINARY"
 

@@ -247,6 +247,7 @@ class SimulatorMcpTest {
 
   @Test
   fun `backend apksim needs an apk, and an unknown backend is an error`() {
+    val file = apk()
     val noApk =
       call(
         SimulatorMcp.LAUNCH,
@@ -260,12 +261,23 @@ class SimulatorMcpTest {
       call(
         SimulatorMcp.LAUNCH,
         buildJsonObject {
-          put("apk", apk().path)
+          put("apk", file.path)
           put("backend", "qemu")
         },
       )
     assertThat((unknown.content.single() as ContentBlock.Text).text)
       .contains("unknown backend qemu")
+    val xr =
+      call(
+        SimulatorMcp.LAUNCH,
+        buildJsonObject {
+          put("apk", file.path)
+          put("backend", "apksim")
+          put("formFactor", "xr")
+        },
+      )
+    assertThat(xr.isError).isTrue()
+    assertThat((xr.content.single() as ContentBlock.Text).text).contains("no xr profile")
     assertThat(started).isEmpty()
   }
 

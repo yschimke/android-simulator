@@ -4,12 +4,21 @@ import com.google.common.truth.Truth.assertThat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.Channels
+import java.nio.channels.ServerSocketChannel
 import java.util.Base64
+import java.util.Collections
+import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -47,6 +56,7 @@ class ApksimBridgeTest {
           am) echo "Starting: ${'$'}*" ;;
           rotate) echo "rotation ${'$'}4"; exit 3 ;;
           *.apk)
+            echo "droidsim: com.example: profile phone: 1080x2400 @420dpi (411x914 dp)"
             echo "DROIDSIM-RUN entry component=com.example/.Main how=MAIN/LAUNCHER"
             echo "DROIDSIM-RUN bound pkg=com.example bind_ms=12 total_ms=34"
             echo "DROIDSIM-RUN idle component=com.example/.Main state=RESUMED idle_ms=56"
@@ -63,8 +73,9 @@ class ApksimBridgeTest {
     fun reply(id: Int): JsonObject = lines.single { it["id"]?.jsonPrimitive?.content == "$id" }
   }
 
-  private fun session(vararg requests: String): Session {
-    val state = tmp.newFolder()
+  private fun session(vararg requests: String): Session = session(null, tmp.newFolder(), *requests)
+
+  private fun session(socket: File?, state: File, vararg requests: String): Session {
     val out = ByteArrayOutputStream()
     val err = ByteArrayOutputStream()
     val bridge =
@@ -73,6 +84,7 @@ class ApksimBridgeTest {
         instance = "test",
         launchFlags = listOf("--headless"),
         cli = ApksimCli(fakeAndroid(state).path),
+        controlSocket = socket,
         out = PrintStream(out, true),
         err = PrintStream(err, true),
         onAppExit = {},
@@ -96,6 +108,11 @@ class ApksimBridgeTest {
     assertThat(ready["backend"]!!.jsonPrimitive.content).isEqualTo("apksim")
     assertThat(ready["package"]!!.jsonPrimitive.content).isEqualTo("com.example")
     assertThat(ready["width"]!!.jsonPrimitive.content).isEqualTo("1080")
+    val display = ready["display"]!!.jsonObject
+    assertThat(display["profile"]!!.jsonPrimitive.content).isEqualTo("phone")
+    assertThat(display["densityDpi"]!!.jsonPrimitive.content).isEqualTo("420")
+    assertThat(display["widthDp"]!!.jsonPrimitive.content).isEqualTo("411")
+    assertThat(display["heightDp"]!!.jsonPrimitive.content).isEqualTo("914")
     assertThat(ready["engine"]!!.jsonPrimitive.content).isEqualTo("droidsim 0.1.0-test")
     assertThat(ready["startup"]!!.jsonObject.keys).containsExactly("bindMs", "totalMs", "idleMs")
     // The app's own output is the simulator's log, and closing stdin quits the app.
@@ -192,6 +209,120 @@ class ApksimBridgeTest {
   }
 
   @Test
+  fun `extras keep the control channel's types, and what am cannot carry is refused`() {
+    fun args(json: String) = ApksimBridge.extraArgs("k", Json.parseToJsonElement(json))
+    assertThat(args("5000000000")).containsExactly("--el", "k", "5000000000").inOrder()
+    assertThat(args("1.5")).containsExactly("--ed", "k", "1.5").inOrder()
+    assertThat(args("""["a","b,c"]""")).containsExactly("--esa", "k", "a,b\\,c").inOrder()
+    assertThat(args("""{"type":"float","value":1.5}""")).containsExactly("--ef", "k", "1.5")
+    assertThat(args("""{"type":"uri","value":"app://x"}""")).containsExactly("--eu", "k", "app://x")
+    assertThat(args("""{"type":"int[]","value":[1,2]}""")).containsExactly("--eia", "k", "1,2")
+    assertThat(args("""{"type":"null"}""")).containsExactly("--esn", "k")
+    for (bad in listOf("null", "[1,2]", """{"a":1}""", """{"type":"bundle","value":{}}""")) {
+      assertThrows(IllegalArgumentException::class.java) { args(bad) }
+    }
+  }
+
+  @Test
+  fun `a keep-data restart marks the instance, and only its own mark keeps the data`() {
+    val to = tmp.newFolder("snapshot")
+    val session = session("""{"id":1,"cmd":"snapshotData","to":"${to.path}"}""")
+    assertThat(session.reply(1)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(ApksimBridge.keepsInstanceData(to, "test")).isTrue()
+    assertThat(ApksimBridge.keepsInstanceData(to, "other")).isFalse()
+    assertThat(ApksimBridge.keepsInstanceData(tmp.newFolder("backup"), "test")).isFalse()
+    assertThat(ApksimBridge.keepsInstanceData(null, "test")).isFalse()
+  }
+
+  @Test
+  fun `wait until still compares screenshots, within its time`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"wait","until":"still","quietMs":100,"ms":5000}""",
+        """{"id":2,"cmd":"wait","until":"idle"}""",
+      )
+    val result = session.reply(1)["result"]!!.jsonObject
+    assertThat(result["still"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.calls.count { it.startsWith("screenshot --instance test") }).isAtLeast(2)
+    assertThat(session.reply(2)["error"]!!.jsonPrimitive.content).contains("until: still")
+  }
+
+  @Test
+  fun `an intent keeps its type, package, categories and flags`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"startActivity","intent":{"component":".Main","flags":["CLEAR_TOP",268435456]}}""",
+        """{"id":2,"cmd":"broadcast","intent":{"action":"a.B","type":"text/plain","package":"com.example","categories":["c.D"],"flags":"RECEIVER_FOREGROUND"}}""",
+        """{"id":3,"cmd":"broadcast","intent":{"action":"a.B","selector":{}}}""",
+        """{"id":4,"cmd":"broadcast","intent":{"action":"a.B","flags":["NO_SUCH"]}}""",
+      )
+    assertThat(session.calls)
+      .containsAtLeast(
+        "am --instance test start -W -n com.example/.Main -f 335544320",
+        "am --instance test broadcast -a a.B -t text/plain -p com.example -c c.D -f 268435456",
+      )
+      .inOrder()
+    assertThat(session.reply(3)["error"]!!.jsonPrimitive.content).contains("selector")
+    assertThat(session.reply(4)["error"]!!.jsonPrimitive.content).contains("NO_SUCH")
+  }
+
+  @Test
+  fun `each session gets its own apksim instance`() {
+    val a = ApksimCli.uniqueInstance("android-simulator-watch")
+    val b = ApksimCli.uniqueInstance("android-simulator-watch")
+    assertThat(a).isNotEqualTo(b)
+    assertThat(a).startsWith("android-simulator-watch-${ProcessHandle.current().pid()}-")
+  }
+
+  @Test
+  fun `a swipe that holds first is a drag of down, moves and up`() {
+    val session =
+      session("""{"id":1,"cmd":"swipe","x1":100,"y1":200,"x2":600,"y2":700,"holdMs":50}""")
+    assertThat(session.reply(1)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.calls)
+      .containsAtLeast(
+        "input --instance test down 100 200",
+        "input --instance test move 200 300",
+        "input --instance test move 600 700",
+        "input --instance test up 600 700",
+      )
+      .inOrder()
+    assertThat(session.calls.none { it.startsWith("input --instance test swipe") }).isTrue()
+  }
+
+  @Test
+  fun `a long-pressed key is held, and fields the backend cannot honour are refused`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"key","key":"ENTER","longPress":true}""",
+        """{"id":2,"cmd":"screenshot","square":true}""",
+        """{"id":3,"cmd":"back","display":2}""",
+        """{"id":4,"cmd":"back","display":0}""",
+        """{"id":5,"cmd":"startActivity","intent":{"component":".Main"},"forceStop":true,"savedState":"x"}""",
+        """{"id":7,"cmd":"logcat","tail":3}""",
+      )
+    assertThat(session.calls)
+      .containsAtLeast("input --instance test keydown ENTER", "input --instance test keyup ENTER")
+      .inOrder()
+    assertThat(session.reply(2)["error"]!!.jsonPrimitive.content).contains("does not take square")
+    assertThat(session.reply(3)["error"]!!.jsonPrimitive.content).contains("one display")
+    assertThat(session.reply(4)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.reply(5)["error"]!!.jsonPrimitive.content)
+      .contains("does not take forceStop, savedState")
+    assertThat(session.calls).contains("logcat --instance test -t 3")
+  }
+
+  @Test
+  fun `every command the backend maps names the fields it takes`() {
+    for (cmd in ApksimBridge.SUPPORTED) {
+      ApksimBridge.checkFields(cmd, buildJsonObject { put("cmd", cmd) })
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      ApksimBridge.checkFields("tap", buildJsonObject { put("vision", true) })
+    }
+  }
+
+  @Test
   fun `a command that stalls with its output open still times out`() {
     val android =
       tmp.newFile("android-stall").apply {
@@ -237,6 +368,7 @@ class ApksimBridgeTest {
           "test",
           emptyList(),
           ApksimCli(android.path),
+          null,
           PrintStream(ByteArrayOutputStream(), true),
           PrintStream(err, true),
           onAppExit = {},
@@ -246,5 +378,184 @@ class ApksimBridgeTest {
     assertThat(err.toString()).contains("INSTALL_PARSE_FAILED_NO_CERTIFICATES")
     assertThat(err.toString()).contains("the app could not start")
     assertThat(state.list()).isEmpty()
+  }
+
+  /**
+   * A stand-in for apksim's control socket: each line it reads goes to [lines], and it answers as
+   * the engine does, `OK <length>` and the payload or one `ERR` line. `quit` ends the fake app.
+   */
+  private fun fakeSocket(
+    state: File,
+    lines: MutableList<String>,
+    times: MutableList<Long> = mutableListOf(),
+  ): File {
+    val socket = File(tmp.newFolder(), "control.sock")
+    val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+    server.bind(UnixDomainSocketAddress.of(socket.toPath()))
+    thread(isDaemon = true) {
+      while (true) {
+        val channel = runCatching { server.accept() }.getOrNull() ?: break
+        thread(isDaemon = true) {
+          val input = Channels.newInputStream(channel).bufferedReader()
+          val output = Channels.newOutputStream(channel)
+          fun ok(payload: ByteArray) {
+            output.write("OK ${payload.size}\n".toByteArray() + payload)
+            output.flush()
+          }
+          for (line in input.lineSequence()) {
+            times += System.nanoTime()
+            lines += line
+            when {
+              line == "windows" ->
+                ok("""{"display":"0 0 1080 2400","rotation":0,"windows":[]}""".toByteArray())
+              line == "dump-views" ->
+                ok(
+                  ("""{"windows":[{"title":"app/.Main","root":{"class":"V","bounds":[0,0,1080,2400],""" +
+                      """"shown":true,"children":[{"class":"T","bounds":[100,200,300,260],""" +
+                      """"shown":true,"text":"Sign in","clickable":true}]}}]}""")
+                    .toByteArray(),
+                )
+              line == "screenshot" -> ok(PNG)
+              line == "back" -> {
+                output.write("ERR no resumed activity\n".toByteArray())
+                output.flush()
+              }
+              line == "quit" -> {
+                ok("bye\n".toByteArray())
+                File(state, "quit").createNewFile()
+              }
+              else -> ok("$line handled\n".toByteArray())
+            }
+          }
+        }
+      }
+    }
+    return socket
+  }
+
+  @Test
+  fun `commands go over apksim's control socket when it is there`() {
+    val state = tmp.newFolder()
+    val lines = Collections.synchronizedList(mutableListOf<String>())
+    val socket = fakeSocket(state, lines)
+    val session =
+      session(
+        socket,
+        state,
+        """{"id":1,"cmd":"tap","text":"Sign in"}""",
+        """{"id":2,"cmd":"screenshot"}""",
+        """{"id":3,"cmd":"text","text":"say \"hi\" twice"}""",
+        """{"id":4,"cmd":"startActivity","intent":{"component":".Other","extras":{"k":"a b"}}}""",
+        """{"id":5,"cmd":"back"}""",
+        """{"id":6,"cmd":"rotate","value":"landscape"}""",
+      )
+    assertThat(session.lines.first()["transport"]!!.jsonPrimitive.content).isEqualTo("socket")
+    assertThat(lines).contains("input tap 200 230")
+    val png = session.reply(2)["result"]!!.jsonObject["png"]!!.jsonPrimitive.content
+    assertThat(Base64.getDecoder().decode(png)).isEqualTo(PNG)
+    // As `android apksim` writes them: text as a JSON string, `am`'s arguments as a JSON array.
+    assertThat(lines).contains("""input text "say \"hi\" twice"""")
+    assertThat(lines).contains("""am ["start","-W","-n","com.example/.Other","--es","k","a b"]""")
+    assertThat(session.reply(5)["error"]!!.jsonPrimitive.content).contains("no resumed activity")
+    assertThat(lines).contains("rotate 90")
+    assertThat(lines).contains("quit")
+    // Only the launch and `version` used the CLI.
+    assertThat(
+        session.calls.filterNot {
+          it == "version" || it.endsWith(".apk --instance test --headless")
+        },
+      )
+      .isEmpty()
+  }
+
+  @Test
+  fun `a nested selector with a condition apksim cannot test is refused, not weakened`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"tap","selector":{"text":"Sign in","enabled":true}}""",
+        """{"id":2,"cmd":"tap","selector":{"text":"Sign in"}}""",
+      )
+    assertThat(session.reply(1)["error"]!!.jsonPrimitive.content)
+      .contains("cannot select by enabled")
+    assertThat(session.calls.count { it.startsWith("input --instance test tap") }).isEqualTo(1)
+    assertThat(session.reply(2)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+  }
+
+  @Test
+  fun `a held swipe over the socket paces its moves over durationMs`() {
+    val state = tmp.newFolder()
+    val lines = Collections.synchronizedList(mutableListOf<String>())
+    val times = Collections.synchronizedList(mutableListOf<Long>())
+    val socket = fakeSocket(state, lines, times)
+    session(
+      socket,
+      state,
+      """{"id":1,"cmd":"swipe","x1":0,"y1":0,"x2":0,"y2":400,"steps":4,"durationMs":400}""",
+    )
+    val down = lines.indexOf("input down 0 0")
+    val up = lines.indexOf("input up 0 400")
+    assertThat(lines.subList(down + 1, up))
+      .containsExactly(
+        "input move 0 100",
+        "input move 0 200",
+        "input move 0 300",
+        "input move 0 400",
+      )
+      .inOrder()
+    assertThat((times[up] - times[down]) / 1_000_000).isAtLeast(400L)
+  }
+
+  @Test
+  fun `a socket that cannot be reached falls back to the CLI`() {
+    val state = tmp.newFolder()
+    // A socket file nobody listens on: as a crashed engine leaves it.
+    val socket = File(tmp.newFolder(), "control.sock")
+    ServerSocketChannel.open(StandardProtocolFamily.UNIX).use {
+      it.bind(UnixDomainSocketAddress.of(socket.toPath()))
+    }
+    assertThat(socket.exists()).isTrue()
+    val session = session(socket, state, """{"id":1,"cmd":"tap","x":5,"y":6}""")
+    assertThat(session.reply(1)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.calls).contains("input --instance test tap 5 6")
+    assertThat(session.logs).contains("using `android apksim` from now on")
+  }
+
+  @Test
+  fun `input that the socket line cannot carry goes through the CLI`() {
+    assertThat(ApksimControl.inputLine(listOf("tap", "1", "2"))).isEqualTo("input tap 1 2")
+    assertThat(ApksimControl.inputLine(listOf("text", "a\nb"))).isEqualTo("input text \"a\\nb\"")
+    assertThat(ApksimControl.inputLine(listOf("key", "A B"))).isNull()
+    assertThat(ApksimControl.amLine(listOf("start", "-n", "a/.B")))
+      .isEqualTo("""am ["start","-n","a/.B"]""")
+  }
+
+  private companion object {
+    val PNG =
+      byteArrayOf(
+        0x89.toByte(),
+        0x50,
+        0x4e,
+        0x47,
+        0x0d,
+        0x0a,
+        0x1a,
+        0x0a,
+        0,
+        0,
+        0,
+        0x0d,
+        0x49,
+        0x48,
+        0x44,
+        0x52,
+        0,
+        0,
+        0x04,
+        0x38,
+        0,
+        0,
+        0x09,
+        0x60,
+      )
   }
 }
