@@ -142,6 +142,7 @@ class Instance(threading.Thread):
         self.farm, self.index, self.name_ = farm, index, f"fuzz-{index}"
         self.sent = self.sessions = self.input_seconds = self.start_seconds = 0
         self.peak_rss_kb = 0
+        self.failure: BaseException | None = None
 
     def launch(self, log: Path) -> tuple[subprocess.Popen, float]:
         a = self.farm.args
@@ -176,6 +177,12 @@ class Instance(threading.Thread):
             return 0
 
     def run(self) -> None:
+        try:
+            self.fuzz()
+        except BaseException as e:  # a thread's exception is otherwise lost: the farm reports it
+            self.failure = e
+
+    def fuzz(self) -> None:
         farm, a = self.farm, self.farm.args
         while not farm.done():
             session = self.sessions
@@ -289,6 +296,7 @@ class Farm:
             i.start()
         for i in instances:
             i.join()
+        failed = [f"{i.name_}: {i.failure!r}" for i in instances if i.failure]
         wall = time.monotonic() - self.started
         sent = sum(i.sent for i in instances)
         sessions = sum(i.sessions for i in instances)
@@ -301,6 +309,7 @@ class Farm:
             "sessions": sessions,
             "mean_start_seconds": round(sum(i.start_seconds for i in instances) / max(sessions, 1), 3),
             "peak_rss_mb_per_instance": [round(i.peak_rss_kb / 1024) for i in instances],
+            "failed_instances": failed,
             "findings": sorted(self.findings.values(), key=lambda f: f["first_seconds"]),
         }
         (self.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -365,8 +374,9 @@ def main() -> int:
     args.apk = args.apk.resolve()
     if args.replay:
         return replay(args)
-    print(json.dumps(Farm(args).run(), indent=2))
-    return 0
+    summary = Farm(args).run()
+    print(json.dumps(summary, indent=2))
+    return 1 if summary["failed_instances"] else 0
 
 
 if __name__ == "__main__":
