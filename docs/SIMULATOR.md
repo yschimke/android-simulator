@@ -874,6 +874,22 @@ UI](#wear-system-ui)).
 Commands run in order. Those that change the UI answer after `settleMs` of simulated time (default
 250), so a `tap` followed by a `screenshot` sees the result; any command takes `settleMs`.
 
+A stream of input (a monkey, a fuzzer, a replay) sends `"settleMs": 0`: the command then answers
+as soon as it has run. A `tap` takes about 275 ms by default, 250 of it the settle. With
+`"settleMs": 0` it takes about 1 ms where nothing redraws and 20 to 50 ms on a button, which is the
+frames its ripple draws: the next command waits for the frame in progress, as input does on a
+device.
+
+An **ANR** is reported without a rule turned on: when app code keeps the main thread for five
+seconds, the simulator sends an `error` event with `kind: anr`, the app's frame (`frame`), what it
+waits on (`reason`: I/O, a sleep, a lock), how long (`ms`) and the main thread's `stack`, as a
+crash's `error` event has. The log has `ANR in <package>` with the stack, and the
+[`errors`](#the-control-channel) report lists it (area `anr`). The app is not ended: the event comes
+once for each stall, and commands answer again when the main thread is free. `--anr-timeout
+<seconds>` changes the five seconds; 0 turns the report off. Time spent while Robolectric
+instruments a class the app loads does not count. The [`anr.*` findings](#runtime-findings---findings)
+are the earlier, opt-in warnings (2 s, and any blocking call).
+
 Each command's arguments are in a JSON Schema,
 [`docs/schema/android-simulator-control.schema.json`](schema/android-simulator-control.schema.json),
 which this table and the Python client's `sim.commands` methods are generated from

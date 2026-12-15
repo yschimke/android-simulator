@@ -515,6 +515,59 @@ def check_debug_tools(sim: Simulator, out: Path) -> str:
     )
 
 
+def check_anr(sim: Simulator, out: Path) -> str:
+    """samples/fuzz-target: a tap answers without the settle, and its ANR button is reported.
+
+    The button's handler sleeps for a minute on the main thread. The simulator runs with
+    `--anr-timeout 2` (CHECK_ARGS), so the `error` event (`kind: anr`) is due two seconds later,
+    with the main thread's stack; when the handler returns, the app answers again.
+    """
+    started = time.monotonic()
+    for _ in range(20):
+        sim.command("tap", text="B0", settleMs=0)
+    per_tap_ms = (time.monotonic() - started) * 1000 / 20
+    # The default settle is 250 ms a tap: without it, twenty taps take far less than that each.
+    if per_tap_ms > 200:
+        raise SmokeFailure(f"a tap with settleMs 0 took {per_tap_ms:.0f} ms")
+    sim.command("tap", text="ANR", settleMs=0)
+    tapped = time.monotonic()
+    anr = None
+    while anr is None:
+        remaining = tapped + 30 - time.monotonic()
+        if remaining <= 0:
+            raise SmokeFailure("no ANR was reported within 30 s of the tap")
+        try:
+            event = sim.lines.get(timeout=remaining)
+        except queue.Empty:
+            continue
+        if event is None:
+            raise SmokeFailure(f"the simulator ended before the ANR (exit {sim.process.wait()})")
+        if event.get("event") == "error":
+            if event.get("kind") != "anr":
+                raise SmokeFailure(f"an error that is not the ANR: {json.dumps(event)}")
+            anr = event
+    after_s = time.monotonic() - tapped
+    stack = anr.get("stack") or []
+    if "MainActivity.onTap" not in anr.get("frame", ""):
+        raise SmokeFailure(f"the ANR does not name the app's frame: {json.dumps(anr)}")
+    if not any("Thread.sleep" in frame for frame in stack):
+        raise SmokeFailure(f"the ANR's stack is not the main thread's: {json.dumps(anr)}")
+    if not 1.5 <= after_s <= 10:
+        raise SmokeFailure(f"the ANR came {after_s:.1f} s after the tap; the threshold is 2 s")
+    if "ANR in ee.schimke.composeai.samples.fuzztarget" not in sim.log():
+        raise SmokeFailure("the log does not say `ANR in <package>`")
+    # The handler returns after a minute, and the app is back.
+    sim.command("ping", timeout=90)
+    errors = sim.command("errors")
+    listed = [e for e in errors.get("errors", []) if e.get("area") == "anr"]
+    if not listed:
+        raise SmokeFailure(f"the errors report does not list the ANR: {json.dumps(errors)[:600]}")
+    return (
+        f"a tap with settleMs 0 answers in {per_tap_ms:.0f} ms; the ANR was reported "
+        f"{after_s:.1f} s after the tap, in {anr.get('frame')}, with {len(stack)} frames"
+    )
+
+
 CHECKS = {
     "surface-view": check_surface_view,
     "host-natives": check_host_natives,
@@ -525,11 +578,13 @@ CHECKS = {
     "launch": check_launch,
     "leakcanary": check_leakcanary,
     "debug-tools": check_debug_tools,
+    "anr": check_anr,
 }
 
 # Options a check's run needs on the simulator's command line.
 CHECK_ARGS = {
     "debug-tools": ["--log-network", "basic"],
+    "anr": ["--anr-timeout", "2"],
 }
 
 

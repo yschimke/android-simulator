@@ -223,4 +223,105 @@ public class MainThreadWatchTest {
     assertEquals(1, found.size());
     assertEquals("anr.main-thread-blocking", found.get(0).getString("id"));
   }
+
+  private static final StackTraceElement[] APP_SLEEPING =
+      stack(
+          frame("java.lang.Thread", "sleep"),
+          frame("com.example.notes.NoteList", "onClick"),
+          frame("android.view.View", "performClick"));
+
+  private static final StackTraceElement[] IDLE_LOOP =
+      stack(frame("android.os.MessageQueue", "nativePollOnce"), frame("android.os.Looper", "loop"));
+
+  private static final StackTraceElement[] LOADING_CLASS =
+      stack(
+          frame("org.robolectric.internal.bytecode.SandboxClassLoader", "findClass"),
+          frame("com.example.notes.NoteList", "onClick"));
+
+  private static MainThreadWatch anrWatch(List<MainThreadWatch.Anr> anrs, long anrMs) {
+    return new MainThreadWatch(Thread.currentThread(), "com.example.notes", anrMs, anrs::add);
+  }
+
+  @Test
+  public void appCodeThatKeepsTheLoopFromTurningIsAnAnrReportedOnce() throws Exception {
+    List<MainThreadWatch.Anr> anrs = new CopyOnWriteArrayList<>();
+    MainThreadWatch watch = anrWatch(anrs, 5_000);
+    for (long now = 0; now < 4_950; now += 50) {
+      watch.anrSample(APP_SLEEPING, Thread.State.TIMED_WAITING, now, 7);
+    }
+    assertTrue("not yet: " + anrs, anrs.isEmpty());
+    for (long now = 4_950; now < 9_000; now += 50) {
+      watch.anrSample(APP_SLEEPING, Thread.State.TIMED_WAITING, now, 7);
+    }
+    assertEquals(1, anrs.size());
+    MainThreadWatch.Anr anr = anrs.get(0);
+    assertEquals(5_000, anr.ms);
+    assertEquals("onClick", anr.appFrame.getMethodName());
+    JSONObject event = anr.toJson("com.example.notes");
+    assertEquals("anr", event.getString("kind"));
+    assertEquals("main", event.getString("thread"));
+    assertEquals("waiting in java.lang.Thread.sleep", event.getString("reason"));
+    assertEquals(3, event.getJSONArray("stack").length());
+    assertTrue(
+        event.getString("message"),
+        event.getString("message").startsWith("ANR in com.example.notes: the main thread has not"));
+  }
+
+  @Test
+  public void aLoopThatTurnsIsNotAnAnrHoweverBusyTheAppIs() {
+    List<MainThreadWatch.Anr> anrs = new CopyOnWriteArrayList<>();
+    MainThreadWatch watch = anrWatch(anrs, 5_000);
+    // App code in every sample for 20 s, but the loop turns once a second.
+    for (long now = 0; now < 20_000; now += 50) {
+      watch.anrSample(APP_SLEEPING, Thread.State.RUNNABLE, now, now / 1_000);
+    }
+    assertTrue(anrs.toString(), anrs.isEmpty());
+  }
+
+  @Test
+  public void anIdleSampleEndsTheRunAndClassLoadingDoesNotCount() {
+    List<MainThreadWatch.Anr> anrs = new CopyOnWriteArrayList<>();
+    MainThreadWatch watch = anrWatch(anrs, 5_000);
+    for (long now = 0; now < 4_000; now += 50) {
+      watch.anrSample(APP_SLEEPING, Thread.State.TIMED_WAITING, now, 1);
+    }
+    watch.anrSample(IDLE_LOOP, Thread.State.WAITING, 4_000, 1);
+    for (long now = 4_050; now < 8_000; now += 50) {
+      watch.anrSample(APP_SLEEPING, Thread.State.TIMED_WAITING, now, 1);
+    }
+    assertTrue(anrs.toString(), anrs.isEmpty());
+    // Ten seconds of Robolectric instrumenting a class the app loads: slow here, not on a device.
+    for (long now = 8_000; now < 18_000; now += 50) {
+      watch.anrSample(LOADING_CLASS, Thread.State.RUNNABLE, now, 1);
+    }
+    assertTrue(anrs.toString(), anrs.isEmpty());
+  }
+
+  @Test
+  public void aThresholdOfZeroNeverReports() {
+    List<MainThreadWatch.Anr> anrs = new CopyOnWriteArrayList<>();
+    MainThreadWatch watch = anrWatch(anrs, 0);
+    for (long now = 0; now < 60_000; now += 50) {
+      watch.anrSample(APP_SLEEPING, Thread.State.TIMED_WAITING, now, 1);
+    }
+    assertTrue(anrs.isEmpty());
+  }
+
+  @Test
+  public void theThresholdIsTheProperty() {
+    String before = System.getProperty(MainThreadWatch.ANR_PROPERTY);
+    try {
+      System.clearProperty(MainThreadWatch.ANR_PROPERTY);
+      assertEquals(MainThreadWatch.DEFAULT_ANR_MS, MainThreadWatch.anrMs());
+      System.setProperty(MainThreadWatch.ANR_PROPERTY, "1500");
+      assertEquals(1_500, MainThreadWatch.anrMs());
+      System.setProperty(MainThreadWatch.ANR_PROPERTY, "0");
+      assertEquals(0, MainThreadWatch.anrMs());
+      System.setProperty(MainThreadWatch.ANR_PROPERTY, "soon");
+      assertEquals(MainThreadWatch.DEFAULT_ANR_MS, MainThreadWatch.anrMs());
+    } finally {
+      if (before == null) System.clearProperty(MainThreadWatch.ANR_PROPERTY);
+      else System.setProperty(MainThreadWatch.ANR_PROPERTY, before);
+    }
+  }
 }

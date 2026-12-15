@@ -99,6 +99,7 @@ private val LAUNCH_VALUE_FLAGS: Set<String> =
     "--allow-host",
     "--allow-host-ports",
     "--ambient-after",
+    "--anr-timeout",
     "--app",
     "--apps",
     "--asset-links",
