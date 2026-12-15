@@ -26,10 +26,13 @@ public final class PlayServices {
   static final String GMS_PACKAGE = "com.google.android.gms";
   static final String STORE_PACKAGE = "com.android.vending";
 
-  /** Play services 25.42.34, a release from late 2025: newer than any app's client library. */
-  static final int VERSION_CODE = 254_234_035;
+  /**
+   * Play services 26.48.32, a release from late 2026: newer than any app's client library, and new
+   * enough for Restore Credentials' {@code largeBlob} (26.43).
+   */
+  static final int VERSION_CODE = 264_832_035;
 
-  static final String VERSION_NAME = "25.42.34 (190400-822516034)";
+  static final String VERSION_NAME = "26.48.32 (190400-845210334)";
 
   /**
    * {@link State#OUTDATED}'s version: 11.9.75, older than the 12.4.51 every current client library

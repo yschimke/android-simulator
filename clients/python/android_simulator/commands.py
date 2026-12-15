@@ -2074,6 +2074,7 @@ class Commands:
         package: Any = None,
         asset_links: Any = None,
         asset_links_mode: Any = None,
+        large_blob: Any = None,
         device: str | None = None,
         timeout: float = 120,
         check: bool = True,
@@ -2082,10 +2083,12 @@ class Commands:
         """`restoreCredential`: Restore Credentials' restore keys, one per app, each with its create's
         Digital Asset Links result, the asset-links mode and copies, and the recent calls (below);
         `clear` deletes the app's key, as an uninstall does; `assetLinks` supplies `assetlinks.json`
-        copies read instead of the network
+        copies read instead of the network; `largeBlob: false` plays Play services older than 26.43,
+        which ignores the WebAuthn `largeBlob` extension (below)
           action: state / clear
           asset_links: `rp.id` → statement list, `null` removes
           asset_links_mode: report / enforce / off
+          large_blob: `true` / `false`
         """
         return self._send(
             "restoreCredential",
@@ -2094,6 +2097,7 @@ class Commands:
                 "package": package,
                 "assetLinks": asset_links,
                 "assetLinksMode": asset_links_mode,
+                "largeBlob": large_blob,
             },
             device,
             timeout,
