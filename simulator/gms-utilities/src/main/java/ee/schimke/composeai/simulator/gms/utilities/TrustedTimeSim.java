@@ -183,9 +183,10 @@ public final class TrustedTimeSim {
                     return acquired;
                   case "computeCurrentInstant":
                     {
+                      // Now on the simulator's clock (pinned, frozen or scaled), as the client's
+                      // own computeCurrentInstant is.
                       Object now = ticks.invoke(ticker);
-                      long elapsed = (Long) millisUntil.invoke(acquired, now);
-                      return computed.newInstance(self[0], acquiredMillis + elapsed, null, now);
+                      return computed.newInstance(self[0], clock.getAsLong(), null, now);
                     }
                   case "computeInstantAt":
                     {
