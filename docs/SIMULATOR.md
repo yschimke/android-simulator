@@ -86,8 +86,9 @@ commands. It takes `apk`, `headless`, `formFactor` (as apksim's profile: phone, 
 `ping`, `screenshot`, `hierarchy`, `find`, `tap` and `longPress` (by point or
 [selector](#the-control-channel)), `swipe`, `key`, `back`, `text`, `rotate`, `startActivity`,
 `broadcast`, `forceStop`, `logcat` (`dump`), `wait` (`until: still`) and `quit`; `{"cmd":"apksim","args":[...]}` runs any
-`android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). Any other command answers an
-error naming the backend. The app's log is `simulator_logs`'.
+`android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). Any other command, and any field a
+mapped command cannot honour here (another display, `startActivity`'s `forceStop`, `screenshot`'s
+`vision`), answers an error naming the backend. The app's log is `simulator_logs`'.
 
 apksim checks APK signatures as a device does (a debug build is signed), and each command is one
 `android apksim` invocation, about half a second. `android` is found on `PATH`, or

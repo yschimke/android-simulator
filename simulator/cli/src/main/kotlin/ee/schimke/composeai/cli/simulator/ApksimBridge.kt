@@ -146,6 +146,7 @@ internal class ApksimBridge(
 
   private fun handle(request: JsonObject): JsonObject {
     val cmd = request.string("cmd") ?: throw IllegalArgumentException("`cmd` is required")
+    checkFields(cmd, request)
     return when (cmd) {
       "ping" -> buildJsonObject { put("pong", true) }
       // A supervisor's restart that keeps the app's data asks for a copy first. apksim keeps the
@@ -214,7 +215,8 @@ internal class ApksimBridge(
   private fun waitStill(request: JsonObject): JsonObject {
     require(request.string("until") == "still") { "the apksim backend waits only `until: still`" }
     val quietMs = request.number("quietMs")?.toLong() ?: STILL_QUIET_MS
-    val timeoutMs = request.number("ms")?.toLong() ?: STILL_TIMEOUT_MS
+    val timeoutMs =
+      (request.number("ms") ?: request.number("settleMs"))?.toLong() ?: STILL_TIMEOUT_MS
     val start = System.nanoTime()
     fun elapsedMs() = (System.nanoTime() - start) / 1_000_000
     val target = Files.createTempFile("apksim-still-", ".png").toFile()
@@ -333,7 +335,9 @@ internal class ApksimBridge(
     val duration = request.int("durationMs") ?: SWIPE_MS
     val holdMs = request.number("holdMs")?.toLong() ?: 0L
     require(holdMs >= 0) { "swipe: `holdMs` is not negative" }
-    if (holdMs > 0) return drag(coords, holdMs, duration)
+    val steps = request.int("steps")
+    require(steps == null || steps > 0) { "swipe: `steps` is positive" }
+    if (holdMs > 0 || steps != null) return drag(coords, holdMs, duration, steps ?: DRAG_STEPS)
     val output =
       text(cli.input(instance, listOf("swipe") + coords.map(Int::toString) + "$duration"))
     return buildJsonObject {
@@ -344,17 +348,18 @@ internal class ApksimBridge(
 
   /**
    * A swipe that holds its first point for [holdMs] before moving, as `Session.swipe` does to start
-   * a drag: `down`, a pause, [DRAG_STEPS] `move`s and `up`, each an `android apksim input` call, so
-   * the move takes longer than [duration]. A step that fails cancels the gesture.
+   * a drag: `down`, a pause, `steps` `move`s ([DRAG_STEPS] by default) and `up`, each an `android
+   * apksim input` call, so the move takes longer than [duration]. A step that fails cancels the
+   * gesture.
    */
-  private fun drag(coords: List<Int>, holdMs: Long, duration: Int): JsonObject {
+  private fun drag(coords: List<Int>, holdMs: Long, duration: Int, steps: Int): JsonObject {
     val (x1, y1, x2, y2) = coords
     text(cli.input(instance, listOf("down", "$x1", "$y1")))
     try {
-      Thread.sleep(holdMs)
-      for (step in 1..DRAG_STEPS) {
-        val x = x1 + (x2 - x1) * step / DRAG_STEPS
-        val y = y1 + (y2 - y1) * step / DRAG_STEPS
+      if (holdMs > 0) Thread.sleep(holdMs)
+      for (step in 1..steps) {
+        val x = x1 + (x2 - x1) * step / steps
+        val y = y1 + (y2 - y1) * step / steps
         text(cli.input(instance, listOf("move", "$x", "$y")))
       }
       text(cli.input(instance, listOf("up", "$x2", "$y2")))
@@ -365,7 +370,7 @@ internal class ApksimBridge(
     return buildJsonObject {
       put("durationMs", duration)
       put("holdMs", holdMs)
-      put("steps", DRAG_STEPS)
+      put("steps", steps)
     }
   }
 
@@ -377,6 +382,21 @@ internal class ApksimBridge(
         else -> emptyList()
       }
     require(keys.isNotEmpty()) { "key: `key` is required" }
+    if (request.boolean("longPress") == true) {
+      // Held as a finger holds a key: down (repeating), the long-press timeout, then up.
+      for (key in keys.map(::keySpec)) {
+        checked(cli.input(instance, listOf("keydown", key)))
+        try {
+          Thread.sleep(LONG_PRESS_MS.toLong())
+        } finally {
+          checked(cli.input(instance, listOf("keyup", key)))
+        }
+      }
+      return buildJsonObject {
+        put("keys", JsonArray(keys.map(::JsonPrimitive)))
+        put("longPress", true)
+      }
+    }
     val output = text(cli.input(instance, listOf("key") + keys.map(::keySpec)))
     return buildJsonObject {
       put("keys", JsonArray(keys.map(::JsonPrimitive)))
@@ -405,7 +425,7 @@ internal class ApksimBridge(
   private fun logcat(request: JsonObject): JsonObject {
     val op = request.string("op") ?: "dump"
     require(op == "dump") { "logcat: the apksim backend supports op dump only (not $op)" }
-    val lines = request.int("lines") ?: LOGCAT_LINES
+    val lines = request.int("tail") ?: request.int("lines") ?: LOGCAT_LINES
     val run =
       checked(cli.run(listOf("logcat", "--instance", instance, "-t", "$lines"), COMMAND_TIMEOUT_MS))
     return buildJsonObject {
@@ -767,6 +787,69 @@ internal class ApksimBridge(
         "FLAG_RECEIVER_REPLACE_PENDING" to 0x20000000,
         "FLAG_RECEIVER_REGISTERED_ONLY" to 0x40000000,
       )
+
+    /** The selector's fields (`SELECTOR_KEYS`, declared later, so not usable here). */
+    private val SELECTOR_FIELDS =
+      setOf("text", "textContains", "desc", "descContains", "resourceId", "cls", "clickable")
+    private val INTENT_FIELDS =
+      setOf(
+        "intent",
+        "component",
+        "action",
+        "data",
+        "type",
+        "package",
+        "categories",
+        "flags",
+        "extras",
+      )
+    private val POINT_FIELDS = setOf("x", "y", "index", "selector") + SELECTOR_FIELDS
+
+    /**
+     * The request fields each command takes on this backend: the control schema's
+     * (`docs/schema/android-simulator-control.schema.json`) less what apksim cannot do. Any other
+     * field is refused by name rather than ignored, so a request never silently does less here than
+     * in the simulator (and `compare` never sends the backends different operations).
+     */
+    private val FIELDS: Map<String, Set<String>> =
+      mapOf(
+        "info" to setOf("display"),
+        "ping" to emptySet(),
+        "screenshot" to setOf("path", "display"),
+        "hierarchy" to setOf("path", "flat"),
+        "find" to setOf("selector") + SELECTOR_FIELDS,
+        "tap" to POINT_FIELDS,
+        "longPress" to POINT_FIELDS + "durationMs",
+        "swipe" to setOf("x1", "y1", "x2", "y2", "durationMs", "holdMs", "steps"),
+        "key" to setOf("key", "longPress"),
+        "back" to setOf("display"),
+        "text" to setOf("text", "replace"),
+        "rotate" to setOf("value"),
+        // Not `forceStop`: apksim's `am start -S` is refused (one app process, one task).
+        "startActivity" to INTENT_FIELDS + "display",
+        "broadcast" to INTENT_FIELDS,
+        "forceStop" to emptySet(),
+        "logcat" to setOf("op", "tail", "lines"),
+        "wait" to setOf("until", "ms", "settleMs", "quietMs", "display"),
+        "snapshotData" to setOf("to"),
+        "quit" to emptySet(),
+        "apksim" to setOf("args"),
+      )
+    private val ENVELOPE = setOf("cmd", "id", "device")
+
+    /** Refuses [request]'s fields that [cmd] does not take here, and any display but the first. */
+    internal fun checkFields(cmd: String, request: JsonObject) {
+      val allowed = FIELDS[cmd] ?: return // An unknown command is answered by name later.
+      val unsupported = request.keys - ENVELOPE - allowed
+      require(unsupported.isEmpty()) {
+        "$cmd: the apksim backend does not take ${unsupported.sorted().joinToString()}"
+      }
+      request["display"]?.let { display ->
+        require((display as? JsonPrimitive)?.contentOrNull == "0") {
+          "$cmd: the apksim backend has one display, 0 (not $display)"
+        }
+      }
+    }
 
     private const val DRAG_STEPS = 5
     private const val STILL_QUIET_MS = 400L // Stillness.DEFAULT_QUIET_MS

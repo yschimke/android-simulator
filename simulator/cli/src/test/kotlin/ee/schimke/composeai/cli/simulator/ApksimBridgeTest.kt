@@ -7,9 +7,11 @@ import java.io.PrintStream
 import java.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -278,6 +280,38 @@ class ApksimBridgeTest {
       )
       .inOrder()
     assertThat(session.calls.none { it.startsWith("input --instance test swipe") }).isTrue()
+  }
+
+  @Test
+  fun `a long-pressed key is held, and fields the backend cannot honour are refused`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"key","key":"ENTER","longPress":true}""",
+        """{"id":2,"cmd":"screenshot","square":true}""",
+        """{"id":3,"cmd":"back","display":2}""",
+        """{"id":4,"cmd":"back","display":0}""",
+        """{"id":5,"cmd":"startActivity","intent":{"component":".Main"},"forceStop":true,"savedState":"x"}""",
+        """{"id":7,"cmd":"logcat","tail":3}""",
+      )
+    assertThat(session.calls)
+      .containsAtLeast("input --instance test keydown ENTER", "input --instance test keyup ENTER")
+      .inOrder()
+    assertThat(session.reply(2)["error"]!!.jsonPrimitive.content).contains("does not take square")
+    assertThat(session.reply(3)["error"]!!.jsonPrimitive.content).contains("one display")
+    assertThat(session.reply(4)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.reply(5)["error"]!!.jsonPrimitive.content)
+      .contains("does not take forceStop, savedState")
+    assertThat(session.calls).contains("logcat --instance test -t 3")
+  }
+
+  @Test
+  fun `every command the backend maps names the fields it takes`() {
+    for (cmd in ApksimBridge.SUPPORTED) {
+      ApksimBridge.checkFields(cmd, buildJsonObject { put("cmd", cmd) })
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      ApksimBridge.checkFields("tap", buildJsonObject { put("vision", true) })
+    }
   }
 
   @Test
