@@ -3401,6 +3401,73 @@ on is a result of its own, `findings:<rule id>`. It fails when a `warn` or `erro
 something and lists what, with the skill that fixes it; an `info` rule passes and lists what it found.
 `--only findings` runs just those.
 
+### A sitemap of an app (`crawl`)
+
+`android-simulator crawl <app.apk>` explores an app with no test code and writes a sitemap of its
+screens to `--out` (default `build/simulator-crawl`):
+
+- `index.html`: a card a screen, with its screenshot, the taps that reach it and where its own
+  taps lead;
+- `graph.json`: the same as data (`screens`, `edges`, and a `summary` with the counts and what
+  each command cost);
+- a PNG a screen (`s0.png`, …), and the simulator's log.
+
+It prints a line a screen as it finds it, then the totals:
+
+```
+$ android-simulator crawl accessibility-debug.apk
+s0 ViewsActivity: Order · Name · Gift wrap
+s1 ViewsActivity: Order · Name · Gift wrap after "SUBMIT"
+s2 ComposeActivity: Settings · Wi-Fi · Volume down after "SETTINGS"
+3 screens, 2 links, 0 errors; 13 actions and 3 restarts in 46.1 s (3.5 s an action)
+```
+
+How it explores:
+
+- **Breadth first.** On each screen it taps each clickable node once (text fields are left
+  alone) and swipes up once, inside what scrolls. What a tap leads to is a new screen when its
+  fingerprint is new, and new screens are explored in the order they were found.
+- **A screen is its named nodes.** The fingerprint hashes the nodes that have text, a
+  description, a resource id or a click, in order, without bounds and with digits replaced. So a
+  counter ("3 items") is one screen and not one a value, and the layout boxes, ripples and tab
+  indicators that come and go on the same screen do not make a new one. Two list rows that differ
+  only in a number are one screen too. Screens of one template share a `layout` in `graph.json`.
+- **A screen is read when it is still.** The crawler waits for the screen to stop changing
+  (`wait` `until: still`), then reads the hierarchy until two reads agree: two equal reads alone
+  would take a crossfade, with both screens in the tree, for a screen.
+- **Coming back.** It presses Back, and when that does not lead back to the screen it was
+  exploring (or leaves the app) it starts the app afresh (`restart` with `keepData: false`) and
+  taps its way down the screen's path again. An app where Back has never led back stops being
+  asked after three tries.
+- **Errors.** An `error` event the app raised during an action is on that action's edge, and
+  marked on the sitemap. A tap that finishes the app is an edge to `exit`.
+
+| Option | Default | |
+| --- | --- | --- |
+| `--out <dir>` | `build/simulator-crawl` | where the sitemap goes |
+| `--max-actions <n>` | 150 | taps and swipes to spend, those that replay a path included |
+| `--max-depth <n>` | 4 | screens further than this from the first are recorded, not explored |
+
+Every other option is a launch option, as for `check`: `--state` fixtures to start past a sign-in,
+`--form-factor`, `--browser`, ….
+
+What it does not do:
+
+- **Type, long-press or swipe sideways.** A screen behind a form stays behind it; start past it
+  with `--state`.
+- **Tell a change of state from a change of screen.** A screen of toggles is a screen a
+  combination until the budget runs out, and a path of taps does not always lead back to the same
+  state: `summary.lost` counts screens whose path stopped leading to them, which are left
+  half-explored.
+- **Open what nothing links to.** An exported activity no screen starts is not found.
+- **Go fast.** A restart is a new simulator JVM (about 7 s), and an app where Back leaves needs
+  one for most taps: `summary.medianMs` and `secondsPerAction` say what a run cost.
+
+The crawler speaks only [the control channel](#the-control-channel) (`info`, `hierarchy`, `tap`,
+`swipe`, `back`, `screenshot`, `wait`, `restart`), so it explores whatever answers those commands.
+In a JVM test it is `Crawler(sim, outDir).run()` in `:simulator-testing`, which returns
+`graph.json`'s content.
+
 ### Runtime findings (`--findings`)
 
 Opt-in. `--findings <rules>` has the simulator watch the running app for problems and report each as
