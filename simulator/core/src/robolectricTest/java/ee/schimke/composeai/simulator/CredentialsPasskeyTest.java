@@ -123,13 +123,18 @@ public class CredentialsPasskeyTest {
   }
 
   private Result<CreateCredentialResponse, CreateCredentialException> create(String type, String json) {
+    return create(type, json, new CancellationSignal());
+  }
+
+  private Result<CreateCredentialResponse, CreateCredentialException> create(
+      String type, String json, CancellationSignal signal) {
     Bundle data = new Bundle();
     data.putString("androidx.credentials.BUNDLE_KEY_REQUEST_JSON", json);
     Result<CreateCredentialResponse, CreateCredentialException> result = new Result<>();
     cm.createCredential(
         RuntimeEnvironment.getApplication(),
         new CreateCredentialRequest.Builder(type, data, new Bundle()).build(),
-        new CancellationSignal(),
+        signal,
         Runnable::run,
         new OutcomeReceiver<>() {
           @Override
@@ -290,6 +295,22 @@ public class CredentialsPasskeyTest {
     ShadowLooper.idleMainLooper();
     assertNotNull(result.value.get());
     assertEquals(Credentials.PASSWORD, result.value.get().getCredential().getType());
+  }
+
+  @Test
+  public void aCreateTheAppCancelsWhileAssetLinksAreCheckedSavesNothing() {
+    List<Runnable> checks = new ArrayList<>();
+    Credentials.checks = checks::add;
+    CancellationSignal signal = new CancellationSignal();
+    Result<CreateCredentialResponse, CreateCredentialException> result =
+        create(Credentials.PUBLIC_KEY, CREATE_JSON, signal);
+    assertEquals("the asset-links check is pending", 1, checks.size());
+    signal.cancel();
+    checks.get(0).run();
+    ShadowLooper.idleMainLooper();
+    assertNull("No key saved", provider.registeredFor);
+    assertNull(result.value.get());
+    assertNull(result.error.get());
   }
 
   @Test

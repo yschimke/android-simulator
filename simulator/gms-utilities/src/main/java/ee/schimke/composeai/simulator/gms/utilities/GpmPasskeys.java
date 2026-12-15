@@ -39,9 +39,12 @@ import org.json.JSONObject;
  *       clientExtensionResults} is empty.
  * </ul>
  *
- * <p>Passkeys are the account's, not the app's: {@code pm clear} and an uninstall keep them, and
+ * <p>Passkeys are the Google account's, not the app's: each key belongs to the account that saved
+ * it, and only that account's keys are offered, excluded or used, so removing or switching the
+ * device's account takes its passkeys out of reach. {@code pm clear} and an uninstall keep them, and
  * every way an app's data moves takes them (a new phone signed in to the same account has them).
- * One key per {@code rp.id} and {@code user.id}: a new registration for the same user replaces it.
+ * One key per account, {@code rp.id} and {@code user.id}: a new registration for the same user
+ * replaces it.
  *
  * <p>Plain Java and org.json: the Android side (the calling app's certificate, asset links, the
  * sheets) is {@link PasskeySim}'s.
@@ -74,6 +77,8 @@ final class GpmPasskeys {
     final String publicKey;
     /** The app that created it. */
     final String creator;
+    /** The Google account it is saved to: "" for none. */
+    final String account;
 
     Passkey(
         String credentialId,
@@ -83,7 +88,8 @@ final class GpmPasskeys {
         String displayName,
         String privateKey,
         String publicKey,
-        String creator) {
+        String creator,
+        String account) {
       this.credentialId = credentialId;
       this.rpId = rpId;
       this.userId = userId;
@@ -92,6 +98,7 @@ final class GpmPasskeys {
       this.privateKey = privateKey;
       this.publicKey = publicKey;
       this.creator = creator;
+      this.account = account == null ? "" : account;
     }
 
     JSONObject toJson() throws JSONException {
@@ -103,7 +110,8 @@ final class GpmPasskeys {
           .put("displayName", displayName)
           .put("privateKey", privateKey)
           .put("publicKey", publicKey)
-          .put("creator", creator);
+          .put("creator", creator)
+          .put("account", account);
     }
 
     /** What the state and the sheets show: never the keys. */
@@ -113,7 +121,8 @@ final class GpmPasskeys {
           .put("rpId", rpId)
           .put("userName", userName)
           .put("displayName", displayName)
-          .put("creator", creator);
+          .put("creator", creator)
+          .put("account", account);
     }
 
     static Passkey fromJson(JSONObject json) throws JSONException {
@@ -125,7 +134,8 @@ final class GpmPasskeys {
           json.optString("displayName", ""),
           json.getString("privateKey"),
           json.getString("publicKey"),
-          json.optString("creator", ""));
+          json.optString("creator", ""),
+          json.optString("account", ""));
     }
   }
 
@@ -153,8 +163,11 @@ final class GpmPasskeys {
         .put("displayName", user == null ? "" : user.optString("displayName", ""));
   }
 
-  /** Whether a key the create request's {@code excludeCredentials} names is saved for its rp.id. */
-  synchronized boolean excluded(String requestJson) {
+  /**
+   * Whether a key the create request's {@code excludeCredentials} names is saved for its rp.id in
+   * [account].
+   */
+  synchronized boolean excluded(String requestJson, String account) {
     JSONObject request = RestoreKeys.parse(requestJson);
     String rpId = rpIdOfCreate(requestJson);
     JSONArray exclude = request.optJSONArray("excludeCredentials");
@@ -162,18 +175,18 @@ final class GpmPasskeys {
     for (int i = 0; i < exclude.length(); i++) {
       JSONObject entry = exclude.optJSONObject(i);
       Passkey key = entry == null ? null : keys.get(entry.optString("id"));
-      if (key != null && key.rpId.equals(rpId)) return true;
+      if (key != null && key.rpId.equals(rpId) && key.account.equals(nonNull(account))) return true;
     }
     return false;
   }
 
   /**
-   * Saves a passkey for [requestJson] (a WebAuthn creation options JSON) made by the app [pkg],
-   * whose origin is [origin]: the registration response JSON. Throws {@link
+   * Saves a passkey to [account] for [requestJson] (a WebAuthn creation options JSON) made by the
+   * app [pkg], whose origin is [origin]: the registration response JSON. Throws {@link
    * IllegalArgumentException} for a request with no {@code rp.id}, {@code user.id} or {@code
    * challenge}.
    */
-  synchronized String register(String pkg, String origin, String requestJson)
+  synchronized String register(String pkg, String origin, String requestJson, String account)
       throws GeneralSecurityException, JSONException {
     JSONObject request = RestoreKeys.parse(requestJson);
     String rpId = rpIdOfCreate(requestJson);
@@ -200,9 +213,15 @@ final class GpmPasskeys {
             user.optString("displayName", ""),
             Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded()),
             Base64.getEncoder().encodeToString(pair.getPublic().getEncoded()),
-            pkg);
-    // The same user on the same relying party: the new key replaces the old one.
-    keys.values().removeIf(old -> old.rpId.equals(rpId) && old.userId.equals(key.userId));
+            pkg,
+            account);
+    // The same user on the same relying party, in the same account: the new key replaces the old.
+    keys.values()
+        .removeIf(
+            old ->
+                old.rpId.equals(rpId)
+                    && old.userId.equals(key.userId)
+                    && old.account.equals(key.account));
     keys.put(key.credentialId, key);
 
     byte[] cose = RestoreKeys.coseKey((ECPublicKey) pair.getPublic());
@@ -244,10 +263,10 @@ final class GpmPasskeys {
   }
 
   /**
-   * The saved passkeys a get request may use: its {@code rpId}'s, narrowed to its {@code
-   * allowCredentials} when it names any.
+   * The saved passkeys a get request may use: [account]'s for its {@code rpId}, narrowed to its
+   * {@code allowCredentials} when it names any.
    */
-  synchronized List<Passkey> candidates(String requestJson) {
+  synchronized List<Passkey> candidates(String requestJson, String account) {
     JSONObject request = RestoreKeys.parse(requestJson);
     String rpId = rpIdOfGet(requestJson);
     List<Passkey> out = new ArrayList<>();
@@ -261,7 +280,7 @@ final class GpmPasskeys {
       }
     }
     for (Passkey key : keys.values()) {
-      if (!key.rpId.equals(rpId)) continue;
+      if (!key.rpId.equals(rpId) || !key.account.equals(nonNull(account))) continue;
       if (!allowed.isEmpty() && !allowed.contains(key.credentialId)) continue;
       out.add(key);
     }
@@ -340,6 +359,10 @@ final class GpmPasskeys {
       Passkey key = Passkey.fromJson(all.getJSONObject(i));
       keys.put(key.credentialId, key);
     }
+  }
+
+  private static String nonNull(String account) {
+    return account == null ? "" : account;
   }
 
   private static byte[] hex(String hex) {

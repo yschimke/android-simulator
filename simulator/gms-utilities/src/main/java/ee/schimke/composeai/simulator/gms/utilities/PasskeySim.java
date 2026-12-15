@@ -23,6 +23,10 @@ import org.json.JSONObject;
  * assetlinks.json} doesn't name the app with its certificate gets "RP ID cannot be validated." on a
  * create and no passkeys on a get.
  *
+ * <p>Each passkey is saved to the device's Google account at the time ({@code auth}), and only the
+ * current account's are offered or used: an {@code auth} {@code removeAccount}, a sign-out or a
+ * switch to another account takes them out of reach, and signing back in brings them back.
+ *
  * <p>The {@code passkeys} command: without arguments, the saved passkeys (never their keys) and
  * the asset-links copies; {@code assetLinks} (an {@code rp.id} → statement list map, {@code null}
  * removing one) supplies {@code assetlinks.json} copies read instead of the network, as
@@ -138,18 +142,18 @@ public final class PasskeySim implements Credentials.Passkeys {
 
   @Override
   public boolean excluded(String requestJson) {
-    return keys.excluded(requestJson);
+    return keys.excluded(requestJson, account());
   }
 
   @Override
   public String register(String pkg, String requestJson) throws Exception {
-    return keys.register(pkg, origin(pkg), requestJson);
+    return keys.register(pkg, origin(pkg), requestJson, account());
   }
 
   @Override
   public JSONArray candidates(String requestJson) throws JSONException {
     JSONArray out = new JSONArray();
-    List<GpmPasskeys.Passkey> found = keys.candidates(requestJson);
+    List<GpmPasskeys.Passkey> found = keys.candidates(requestJson, account());
     for (GpmPasskeys.Passkey key : found) out.put(key.describe());
     return out;
   }
@@ -157,7 +161,11 @@ public final class PasskeySim implements Credentials.Passkeys {
   @Override
   public String assertion(String pkg, String credentialId, String requestJson) throws Exception {
     GpmPasskeys.Passkey key = keys.key(credentialId);
-    if (key == null) throw new IllegalStateException("no passkey " + credentialId);
+    String account = account();
+    if (key == null || !key.account.equals(account == null ? "" : account)) {
+      // Removed, or another account's: the device's account doesn't hold it.
+      throw new IllegalStateException("no passkey " + credentialId + " in this account");
+    }
     return GpmPasskeys.assertion(key, pkg, origin(pkg), requestJson);
   }
 

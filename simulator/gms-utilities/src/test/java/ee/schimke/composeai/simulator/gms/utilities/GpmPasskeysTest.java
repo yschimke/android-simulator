@@ -25,6 +25,7 @@ import org.junit.Test;
 public class GpmPasskeysTest {
 
   private static final String PKG = "ee.schimke.probe";
+  private static final String ACCOUNT = "simulator@example.com";
   private static final String ORIGIN = "android:apk-key-hash:BqSnv_uYY9k5cE5cCL7UBsrulCsmBXmvx_3sDuoRFHM";
 
   private static String b64(byte[] bytes) {
@@ -73,7 +74,7 @@ public class GpmPasskeysTest {
   public void aRegistrationLooksAsGooglePasswordManagersDoes() throws Exception {
     GpmPasskeys keys = new GpmPasskeys();
     JSONObject registration =
-        new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString()));
+        new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString(), ACCOUNT));
     assertEquals("public-key", registration.getString("type"));
     assertEquals("platform", registration.getString("authenticatorAttachment"));
     assertEquals(16, unb64(registration.getString("id")).length);
@@ -102,7 +103,7 @@ public class GpmPasskeysTest {
   @Test
   public void credPropsReportsADiscoverableKey() throws Exception {
     JSONObject request = createRequest("alice").put("extensions", new JSONObject().put("credProps", true));
-    JSONObject registration = new JSONObject(new GpmPasskeys().register(PKG, ORIGIN, request.toString()));
+    JSONObject registration = new JSONObject(new GpmPasskeys().register(PKG, ORIGIN, request.toString(), ACCOUNT));
     assertEquals(
         "{\"credProps\":{\"rk\":true}}", registration.getJSONObject("clientExtensionResults").toString());
   }
@@ -111,7 +112,7 @@ public class GpmPasskeysTest {
   public void anAssertionVerifiesWithTheRegisteredKey() throws Exception {
     GpmPasskeys keys = new GpmPasskeys();
     JSONObject registration =
-        new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString()));
+        new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString(), ACCOUNT));
     PublicKey publicKey =
         KeyFactory.getInstance("EC")
             .generatePublic(
@@ -140,20 +141,20 @@ public class GpmPasskeysTest {
   @Test
   public void candidatesAreTheRpIdsNarrowedByAllowCredentials() throws Exception {
     GpmPasskeys keys = new GpmPasskeys();
-    String alice = new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString())).getString("id");
-    String bob = new JSONObject(keys.register(PKG, ORIGIN, createRequest("bob").toString())).getString("id");
+    String alice = new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString(), ACCOUNT)).getString("id");
+    String bob = new JSONObject(keys.register(PKG, ORIGIN, createRequest("bob").toString(), ACCOUNT)).getString("id");
     JSONObject other = createRequest("carol");
     other.getJSONObject("rp").put("id", "other.example");
-    keys.register(PKG, ORIGIN, other.toString());
+    keys.register(PKG, ORIGIN, other.toString(), ACCOUNT);
 
-    assertEquals(2, keys.candidates(getRequest().toString()).size());
+    assertEquals(2, keys.candidates(getRequest().toString(), ACCOUNT).size());
     JSONObject onlyBob =
         getRequest()
             .put(
                 "allowCredentials",
                 new JSONArray().put(new JSONObject().put("type", "public-key").put("id", bob)));
-    assertEquals(bob, keys.candidates(onlyBob.toString()).get(0).credentialId);
-    assertEquals(1, keys.candidates(onlyBob.toString()).size());
+    assertEquals(bob, keys.candidates(onlyBob.toString(), ACCOUNT).get(0).credentialId);
+    assertEquals(1, keys.candidates(onlyBob.toString(), ACCOUNT).size());
     assertTrue(GpmPasskeys.namesCredentials(onlyBob.toString()));
     assertFalse(GpmPasskeys.namesCredentials(getRequest().toString()));
 
@@ -162,18 +163,38 @@ public class GpmPasskeysTest {
             .put(
                 "excludeCredentials",
                 new JSONArray().put(new JSONObject().put("type", "public-key").put("id", alice)));
-    assertTrue(keys.excluded(excluding.toString()));
+    assertTrue(keys.excluded(excluding.toString(), ACCOUNT));
     excluding.getJSONObject("rp").put("id", "other.example");
-    assertFalse("Another relying party's key isn't excluded", keys.excluded(excluding.toString()));
+    assertFalse("Another relying party's key isn't excluded", keys.excluded(excluding.toString(), ACCOUNT));
+  }
+
+  @Test
+  public void onlyTheAccountThatSavedAKeyCanUseIt() throws Exception {
+    GpmPasskeys keys = new GpmPasskeys();
+    String alice = new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString(), ACCOUNT)).getString("id");
+    String other = "other@example.com";
+    assertEquals(0, keys.candidates(getRequest().toString(), other).size());
+    assertEquals("Signed out", 0, keys.candidates(getRequest().toString(), null).size());
+    JSONObject excluding =
+        createRequest("dave")
+            .put(
+                "excludeCredentials",
+                new JSONArray().put(new JSONObject().put("type", "public-key").put("id", alice)));
+    assertFalse(keys.excluded(excluding.toString(), other));
+    // The same user in another account is a key of its own, not a replacement.
+    keys.register(PKG, ORIGIN, createRequest("alice").toString(), other);
+    assertEquals(alice, keys.candidates(getRequest().toString(), ACCOUNT).get(0).credentialId);
+    assertEquals(1, keys.candidates(getRequest().toString(), other).size());
+    assertEquals(ACCOUNT, keys.key(alice).account);
   }
 
   @Test
   public void theSameUserIsReplacedAndKeysMoveWithTheAccount() throws Exception {
     GpmPasskeys keys = new GpmPasskeys();
-    String first = new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString())).getString("id");
-    String second = new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString())).getString("id");
+    String first = new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString(), ACCOUNT)).getString("id");
+    String second = new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString(), ACCOUNT)).getString("id");
     assertNull("Replaced", keys.key(first));
-    assertEquals(1, keys.candidates(getRequest().toString()).size());
+    assertEquals(1, keys.candidates(getRequest().toString(), ACCOUNT).size());
 
     GpmPasskeys restored = new GpmPasskeys();
     restored.load(keys.save());
@@ -182,6 +203,6 @@ public class GpmPasskeysTest {
     assertEquals(PKG, key.creator);
     assertFalse(restored.describe().toString().contains("privateKey"));
     assertTrue(restored.delete(second));
-    assertEquals(0, restored.candidates(getRequest().toString()).size());
+    assertEquals(0, restored.candidates(getRequest().toString(), ACCOUNT).size());
   }
 }

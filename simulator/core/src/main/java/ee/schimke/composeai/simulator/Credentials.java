@@ -148,8 +148,10 @@ public final class Credentials {
     JSONObject sheet;
     /** A passkey request's JSON. */
     String requestJson;
-    /** The app cancelled it: no answer reaches its callback. */
+    /** The app cancelled it: the flow stops, and no answer reaches its callback. */
     volatile boolean withdrawn;
+    /** Withdraws the screen-lock prompt shown for it, while one waits. */
+    Runnable dismissPrompt;
 
     Request(GetCredentialRequest get, CreateCredentialRequest create, Executor executor, Object callback) {
       this.id = nextId++;
@@ -258,6 +260,8 @@ public final class Credentials {
         () -> {
           synchronized (Credentials.class) {
             pending.withdrawn = true;
+            Runnable dismiss = pending.dismissPrompt;
+            if (dismiss != null) dismiss.run();
             if (waiting.remove(pending)) event(pending, "cancelled", null);
           }
         });
@@ -619,6 +623,8 @@ public final class Credentials {
 
   private static synchronized void afterCreateCheck(
       Request pending, Passkeys provider, String pkg, String json, String problem, boolean auto) {
+    // The app cancelled while asset links were checked: nothing more happens, nothing is saved.
+    if (pending.withdrawn) return;
     if (problem != null) {
       failCreate(pending, CREATE_DOM + "TYPE_DATA_ERROR", "RP ID cannot be validated.");
       return;
@@ -633,10 +639,13 @@ public final class Credentials {
       failCreate(pending, CREATE_DOM + "TYPE_CONSTRAINT_ERROR", "Screen lock is missing.");
       return;
     }
-    screenLock(
+    pending.dismissPrompt = screenLock(
         auto,
         ok -> {
           synchronized (Credentials.class) {
+            pending.dismissPrompt = null;
+            // Cancelled during the screen lock: the key isn't saved, and an old one isn't replaced.
+            if (pending.withdrawn) return;
             if (!ok) {
               failCreate(
                   pending,
@@ -663,9 +672,9 @@ public final class Credentials {
         });
   }
 
-  /** GPM's screen-lock prompt. */
-  private static void screenLock(boolean auto, java.util.function.Consumer<Boolean> done) {
-    SystemPrompts.screenLock(
+  /** GPM's screen-lock prompt: returns what withdraws it. */
+  private static Runnable screenLock(boolean auto, java.util.function.Consumer<Boolean> done) {
+    return SystemPrompts.screenLock(
         "Google Password Manager",
         "Use your screen lock",
         appLabel() + " needs to verify it's you.",
@@ -711,6 +720,7 @@ public final class Credentials {
   }
 
   private static synchronized void showPasskeySheet(Request pending, JSONArray keys) {
+    if (pending.withdrawn) return;
     try {
       JSONArray entries = new JSONArray();
       for (int i = 0; i < keys.length(); i++) {
@@ -787,10 +797,12 @@ public final class Credentials {
     }
     String credentialId = entry.optString("credentialId");
     event(pending, "answered", "passkey " + credentialId);
-    screenLock(
+    pending.dismissPrompt = screenLock(
         auto,
         ok -> {
           synchronized (Credentials.class) {
+            pending.dismissPrompt = null;
+            if (pending.withdrawn) return;
             if (!ok) {
               failGet(
                   pending,

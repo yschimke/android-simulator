@@ -1282,9 +1282,14 @@ does on an Android 37.2 Google Play emulator; each step and error below was chec
   create: `0x5d`, `0x1d` on a get), a sign counter of 0, `transports` `["internal","hybrid"]`,
   and a `clientDataJSON` with the app's `android:apk-key-hash:` origin and `androidPackageName`.
   `credProps: true` answers `{"rk":true}`. An assertion verifies with the registered public key.
-- **Where they live.** In the account, not the app: `pm clear` and an uninstall keep them, and
-  every `backup` / `restore` takes them, as a new phone signed in to the account has them. A new
-  passkey for the same `rp.id` and `user.id` replaces the old one.
+- **Where they live.** In the Google account that was signed in when each was saved, not the app:
+  only that account's passkeys are offered or used, so an `auth` `removeAccount`, a sign-out or a
+  switch to another account takes them out of reach until it is back. `pm clear` and an uninstall
+  keep them, and every `backup` / `restore` takes them, as a new phone signed in to the account
+  has them. A new passkey for the same account, `rp.id` and `user.id` replaces the old one.
+- **The app cancelling** (its `CancellationSignal`) stops the flow where it is: a passkey being
+  checked or waiting on the screen lock isn't saved (nor an old one replaced), and a waiting
+  screen-lock `prompt` is `cancelled`.
 
 Under `auto` each sheet continues with its first entry and the screen lock succeeds, as a person
 tapping through. Under `ask` each sheet is a `credentials` event with `sheet` (its name, `title`,

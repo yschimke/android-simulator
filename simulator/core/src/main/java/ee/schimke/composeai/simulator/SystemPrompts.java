@@ -104,9 +104,11 @@ final class SystemPrompts {
    * [title], [subtitle] and [description]. With [succeedAtOnce] it is answered {@code succeed} at
    * once; otherwise the {@code biometric} policy answers it ({@code ask} waits for the {@code
    * biometric} command's answer). [done] is told whether it succeeded, on the main thread. Without a
-   * session (a unit test) nobody can answer it, so it succeeds.
+   * session (a unit test) nobody can answer it, so it succeeds. Returns what withdraws it, when the
+   * caller no longer wants the answer: a waiting prompt goes away ({@code cancelled}) and [done] is
+   * not told.
    */
-  static void screenLock(
+  static Runnable screenLock(
       String title,
       String subtitle,
       String description,
@@ -115,12 +117,12 @@ final class SystemPrompts {
     SystemPrompts prompts = current;
     if (prompts == null) {
       done.accept(true);
-      return;
+      return () -> {};
     }
-    prompts.showScreenLock(title, subtitle, description, succeedAtOnce, done);
+    return prompts.showScreenLock(title, subtitle, description, succeedAtOnce, done);
   }
 
-  private synchronized void showScreenLock(
+  private synchronized Runnable showScreenLock(
       String title,
       String subtitle,
       String description,
@@ -144,6 +146,11 @@ final class SystemPrompts {
       report(request, "answered", ok ? "succeed" : "cancel");
       done.accept(ok);
     }
+    return () -> {
+      synchronized (SystemPrompts.this) {
+        if (waiting.remove(request)) report(request, "cancelled", null);
+      }
+    };
   }
 
   /** Before {@code Application.onCreate()}: voice input resolves, as with Google's app. */
