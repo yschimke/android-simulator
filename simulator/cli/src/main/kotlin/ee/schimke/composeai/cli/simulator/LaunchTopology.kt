@@ -47,6 +47,45 @@ internal object LaunchTopology {
     it.device == app.device && it.apk == app.apk
   }
 
+  /** What runs a device's app: this simulator, or the Android CLI's `android apksim`. */
+  const val ROBOLECTRIC = "robolectric"
+  const val APKSIM = "apksim"
+
+  /**
+   * `--backend <device>=<backend>` (repeatable): each device's backend, [ROBOLECTRIC] for any not
+   * named. An [APKSIM] device runs its one app through `android-simulator apksim-bridge`: on the
+   * control channel as any device is, but on neither the device bus nor the Data Layer, which
+   * apksim cannot join; the first device stays [ROBOLECTRIC].
+   */
+  fun backends(specs: List<String>, apps: List<App>): Map<String, String> {
+    val backends = specs.associate { spec ->
+      val (device, backend) =
+        spec.split('=', limit = 2).takeIf { it.size == 2 }
+          ?: throw IllegalArgumentException(
+            "--backend takes <device>=<backend>, as watch=apksim; not $spec",
+          )
+      require(backend == ROBOLECTRIC || backend == APKSIM) {
+        "--backend: unknown backend $backend ($ROBOLECTRIC or $APKSIM)"
+      }
+      device to backend
+    }
+    val devices = devices(apps)
+    for ((device, backend) in backends) {
+      require(device in devices) {
+        "--backend names $device, which is not a device of this launch (${devices.joinToString()})"
+      }
+      if (backend != APKSIM) continue
+      require(device != apps.first().device) {
+        "--backend: the first device ($device) runs in this simulator; apksim takes another device"
+      }
+      val own = apps.filter { it.device == device && it.process == null }
+      require(own.size == 1 && !own.single().lazy) {
+        "--backend: an apksim device runs one app, started at launch; $device has ${own.size}"
+      }
+    }
+    return backends
+  }
+
   /** A device name: lower case, a letter first; `watch` or `watch-…` is a Wear OS watch. */
   private val DEVICE = Regex("[a-z][a-z0-9-]*")
 

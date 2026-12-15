@@ -47,6 +47,7 @@ class ApksimBridgeTest {
           am) echo "Starting: ${'$'}*" ;;
           rotate) echo "rotation ${'$'}4"; exit 3 ;;
           *.apk)
+            echo "droidsim: com.example: profile phone: 1080x2400 @420dpi (411x914 dp)"
             echo "DROIDSIM-RUN entry component=com.example/.Main how=MAIN/LAUNCHER"
             echo "DROIDSIM-RUN bound pkg=com.example bind_ms=12 total_ms=34"
             echo "DROIDSIM-RUN idle component=com.example/.Main state=RESUMED idle_ms=56"
@@ -96,6 +97,11 @@ class ApksimBridgeTest {
     assertThat(ready["backend"]!!.jsonPrimitive.content).isEqualTo("apksim")
     assertThat(ready["package"]!!.jsonPrimitive.content).isEqualTo("com.example")
     assertThat(ready["width"]!!.jsonPrimitive.content).isEqualTo("1080")
+    val display = ready["display"]!!.jsonObject
+    assertThat(display["profile"]!!.jsonPrimitive.content).isEqualTo("phone")
+    assertThat(display["densityDpi"]!!.jsonPrimitive.content).isEqualTo("420")
+    assertThat(display["widthDp"]!!.jsonPrimitive.content).isEqualTo("411")
+    assertThat(display["heightDp"]!!.jsonPrimitive.content).isEqualTo("914")
     assertThat(ready["engine"]!!.jsonPrimitive.content).isEqualTo("droidsim 0.1.0-test")
     assertThat(ready["startup"]!!.jsonObject.keys).containsExactly("bindMs", "totalMs", "idleMs")
     // The app's own output is the simulator's log, and closing stdin quits the app.

@@ -29,6 +29,7 @@ fun main(args: Array<String>) {
     "dwf-runtime" -> DwfRuntimeCommand(list.drop(1)).run()
     "mcp" -> SimulatorMcpCommand(list.drop(1)).run()
     "apksim-bridge" -> ApksimBridge.main(list.drop(1))
+    "compare" -> CompareCommand(list.drop(1)).run()
     "scenario" -> ScenarioCommand(list.drop(1)).run()
     "store" -> StoreCommand(list.drop(1)).run()
     "self-update" -> SelfUpdateCommand(list.drop(1)).run()

@@ -94,6 +94,28 @@ apksim checks APK signatures as a device does (a debug build is signed), and eac
 `ANDROID_SIMULATOR_APKSIM_ANDROID` names it; the first launch downloads apksim's pack (about
 320 MB).
 
+**Mixing backends.** In a multi-device launch, `--backend <device>=apksim` runs that device on
+apksim while the others stay in this simulator, all on one control channel: commands carry
+`"device"` as for any other launch. The first device stays in this simulator, and an apksim device
+runs exactly one app, started at launch. An apksim device joins no bus: it does not see the other
+devices' broadcasts, providers or Data Layer, so a phone and watch pair on apksim is not yet a
+pair.
+
+```sh
+android-simulator --app phone:app.apk --app tablet:other.apk --backend tablet=apksim --control stdio
+```
+
+**Comparing backends.** `android-simulator compare <app.apk> [--steps steps.jsonl] [--out dir]`
+runs the APK on both backends at the same display: apksim first, and this simulator with
+qualifiers matching apksim's dp size and density. It sends each step (one control-channel command
+a line, as `{"cmd":"tap","text":"Photos"}`) to both, and after the launch and each step captures
+both screens and their UI text. `<out>/index.html` shows them side by side with a difference image,
+and `report.json` lists each capture's pixel difference, text on one screen only, and commands that
+failed on one backend only. It exits 1 when any capture differs by more than `--threshold` (2% of
+the pixels by default). A difference means one of them is wrong, most often a shadow here. Some
+differences are expected: apksim exits when its last activity finishes, so `back` from the first
+screen leaves it with no screenshot.
+
 ## What Robolectric already has
 
 Robolectric ships the window half itself: the `simulator` module (beta since 4.15, on both

@@ -51,6 +51,7 @@ internal class ApksimBridge(
   @Volatile private var component: String? = null
   private val idle = CompletableFuture<JsonObject>()
   private val startup = linkedMapOf<String, JsonPrimitive>()
+  private val profileInfo = linkedMapOf<String, JsonPrimitive>()
 
   /** Runs until stdin closes or the app exits; returns the exit status for the process. */
   fun run(input: BufferedReader): Int {
@@ -400,6 +401,14 @@ internal class ApksimBridge(
 
   private fun onAppLine(line: String) {
     err.println(line)
+    // "droidsim: <package>: profile phone: 1080x2400 @420dpi (411x914 dp), en-US, light, ..."
+    PROFILE_LINE.find(line)?.let { match ->
+      val (profile, dpi, widthDp, heightDp) = match.destructured
+      profileInfo["profile"] = JsonPrimitive(profile)
+      profileInfo["densityDpi"] = JsonPrimitive(dpi.toInt())
+      profileInfo["widthDp"] = JsonPrimitive(widthDp.toInt())
+      profileInfo["heightDp"] = JsonPrimitive(heightDp.toInt())
+    }
     val run = line.substringAfter("DROIDSIM-RUN ", missingDelimiterValue = "")
     if (run.isEmpty()) return
     val fields =
@@ -449,6 +458,7 @@ internal class ApksimBridge(
     return buildJsonObject {
       put("width", parts[2] - parts[0])
       put("height", parts[3] - parts[1])
+      profileInfo.forEach { (key, value) -> put(key, value) }
       windows["rotation"]?.let { put("rotation", it) }
       windows["refreshRate"]?.let { put("refreshRate", it) }
     }
@@ -555,6 +565,8 @@ internal class ApksimBridge(
     private const val LONG_PRESS_MS = 600
     private const val SWIPE_MS = 300
     private const val LOGCAT_LINES = 200
+
+    private val PROFILE_LINE = Regex("""profile (\S+): \d+x\d+ @(\d+)dpi \((\d+)x(\d+) dp\)""")
 
     val SUPPORTED =
       listOf(
