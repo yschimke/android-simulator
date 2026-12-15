@@ -43,8 +43,9 @@ import org.json.JSONObject;
  * records the result and creates the key anyway, {@code enforce} fails the create as Play services
  * fails a request it cannot validate, and {@code off} does not check.
  *
- * <p>A key created with {@code extensions.largeBlob.support} holds a {@code largeBlob} (up to 16 KiB)
- * that a get writes and reads ({@link RestoreKeys}), as Play services 26.43 and later does. The
+ * <p>Every key holds a {@code largeBlob} (up to 16 KiB) that a get writes and reads ({@link
+ * RestoreKeys}), as Play services 26.48.32 does on an emulator; a create reports {@code supported}
+ * when it asks. The
  * command's {@code largeBlob: false} plays an older Play services, which ignores the extension.
  */
 public final class RestoreCredentialSim {
@@ -67,6 +68,12 @@ public final class RestoreCredentialSim {
   static final int STATUS_INTERNAL_FAILURE = 40201;
   static final int STATUS_FIDO_FAILURE = 40202;
   static final int STATUS_E2EE_UNAVAILABLE = 40203;
+  /** {@code CommonStatusCodes.CONNECTION_SUSPENDED_DURING_CALL}: Play services dropped the call. */
+  static final int STATUS_CONNECTION_SUSPENDED = 20;
+
+  static final String FIDO_FAILURE = "RESTORE_CREDENTIAL_FIDO_FAILURE";
+  static final String CONNECTION_SUSPENDED =
+      "The connection to Google Play services was lost due to service disconnection.";
 
   private static final String FALLBACK_PACKAGE = "default";
 
@@ -376,9 +383,13 @@ public final class RestoreCredentialSim {
           (cloud ? "created (cloud)" : "created (device transfer only)")
               + (created.key.largeBlobSupported ? ", largeBlob supported" : ""));
       return Outcome.ok(created.responseJson);
+    } catch (RestoreKeys.Disconnected e) {
+      record("create", pkg, "DISCONNECTED: " + e.getMessage());
+      return Outcome.error(STATUS_CONNECTION_SUSPENDED, CONNECTION_SUSPENDED);
     } catch (IllegalArgumentException e) {
+      // The app sees only the status's name, as from Play services; the history says what failed.
       record("create", pkg, "FIDO_FAILURE: " + e.getMessage());
-      return Outcome.error(STATUS_FIDO_FAILURE, e.getMessage());
+      return Outcome.error(STATUS_FIDO_FAILURE, FIDO_FAILURE);
     } catch (Exception e) {
       record("create", pkg, "INTERNAL_FAILURE: " + e);
       return Outcome.error(STATUS_INTERNAL_FAILURE, String.valueOf(e));
@@ -465,11 +476,15 @@ public final class RestoreCredentialSim {
     }
     try {
       String json = RestoreKeys.assert_(key, requestJson, origin, largeBlob);
-      record("get", pkg, json == null ? "no restore credential for that rpId" : returned(json));
+      record("get", pkg, returned(json));
       return Outcome.ok(json);
+    } catch (RestoreKeys.Disconnected e) {
+      record("get", pkg, "DISCONNECTED: " + e.getMessage());
+      return Outcome.error(STATUS_CONNECTION_SUSPENDED, CONNECTION_SUSPENDED);
     } catch (IllegalArgumentException e) {
+      // The app sees only the status's name, as from Play services; the history says what failed.
       record("get", pkg, "FIDO_FAILURE: " + e.getMessage());
-      return Outcome.error(STATUS_FIDO_FAILURE, e.getMessage());
+      return Outcome.error(STATUS_FIDO_FAILURE, FIDO_FAILURE);
     } catch (Exception e) {
       record("get", pkg, "INTERNAL_FAILURE: " + e);
       return Outcome.error(STATUS_INTERNAL_FAILURE, String.valueOf(e));
@@ -489,12 +504,10 @@ public final class RestoreCredentialSim {
             ? "returned, largeBlob written"
             : "returned, largeBlob not written (no largeBlob support)";
       }
-      String blob = result.optString("blob", "");
-      return blob.isEmpty()
-          ? "returned, no largeBlob"
-          : "returned, largeBlob read ("
-              + java.util.Base64.getUrlDecoder().decode(blob).length
-              + " bytes)";
+      if (!result.has("blob")) return "returned, no largeBlob";
+      return "returned, largeBlob read ("
+          + java.util.Base64.getUrlDecoder().decode(result.optString("blob")).length
+          + " bytes)";
     } catch (JSONException e) {
       return "returned";
     }
