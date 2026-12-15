@@ -42,6 +42,10 @@ import org.json.JSONObject;
  * package and signing certificate, as {@code --asset-links} says: {@code report} (the default)
  * records the result and creates the key anyway, {@code enforce} fails the create as Play services
  * fails a request it cannot validate, and {@code off} does not check.
+ *
+ * <p>A key created with {@code extensions.largeBlob.support} holds a {@code largeBlob} (up to 16 KiB)
+ * that a get writes and reads ({@link RestoreKeys}), as Play services 26.43 and later does. The
+ * command's {@code largeBlob: false} plays an older Play services, which ignores the extension.
  */
 public final class RestoreCredentialSim {
 
@@ -90,6 +94,12 @@ public final class RestoreCredentialSim {
 
   /** {@code --asset-links}: {@code report}, {@code enforce} or {@code off}. */
   private volatile String assetLinksMode = AssetLinks.MODE_REPORT;
+
+  /**
+   * Whether Play services answers the {@code largeBlob} extension (26.43 and later): the command's
+   * {@code largeBlob}. Off, a create's {@code largeBlob} is ignored and a get's has no result.
+   */
+  private volatile boolean largeBlob = true;
 
   /** {@code rp.id} → the statement list a fixture supplied, read instead of the network. */
   private final Map<String, JSONArray> assetLinksFixtures = new LinkedHashMap<>();
@@ -358,9 +368,13 @@ public final class RestoreCredentialSim {
       return Outcome.error(STATUS_FIDO_FAILURE, NOT_VALIDATED);
     }
     try {
-      RestoreKeys.Created created = RestoreKeys.create(requestJson, cloud, origin);
+      RestoreKeys.Created created = RestoreKeys.create(requestJson, cloud, origin, largeBlob);
       keys.put(pkg, created.key);
-      record("create", pkg, cloud ? "created (cloud)" : "created (device transfer only)");
+      record(
+          "create",
+          pkg,
+          (cloud ? "created (cloud)" : "created (device transfer only)")
+              + (created.key.largeBlobSupported ? ", largeBlob supported" : ""));
       return Outcome.ok(created.responseJson);
     } catch (IllegalArgumentException e) {
       record("create", pkg, "FIDO_FAILURE: " + e.getMessage());
@@ -450,8 +464,8 @@ public final class RestoreCredentialSim {
       return Outcome.ok(null);
     }
     try {
-      String json = RestoreKeys.assert_(key, requestJson, origin);
-      record("get", pkg, json == null ? "no restore credential for that rpId" : "returned");
+      String json = RestoreKeys.assert_(key, requestJson, origin, largeBlob);
+      record("get", pkg, json == null ? "no restore credential for that rpId" : returned(json));
       return Outcome.ok(json);
     } catch (IllegalArgumentException e) {
       record("get", pkg, "FIDO_FAILURE: " + e.getMessage());
@@ -459,6 +473,30 @@ public final class RestoreCredentialSim {
     } catch (Exception e) {
       record("get", pkg, "INTERNAL_FAILURE: " + e);
       return Outcome.error(STATUS_INTERNAL_FAILURE, String.valueOf(e));
+    }
+  }
+
+  /** A returned assertion's history outcome: {@code returned}, and what its largeBlob did. */
+  private static String returned(String assertionJson) {
+    try {
+      JSONObject result =
+          new JSONObject(assertionJson)
+              .getJSONObject("clientExtensionResults")
+              .optJSONObject("largeBlob");
+      if (result == null) return "returned";
+      if (result.has("written")) {
+        return result.optBoolean("written")
+            ? "returned, largeBlob written"
+            : "returned, largeBlob not written (no largeBlob support)";
+      }
+      String blob = result.optString("blob", "");
+      return blob.isEmpty()
+          ? "returned, no largeBlob"
+          : "returned, largeBlob read ("
+              + java.util.Base64.getUrlDecoder().decode(blob).length
+              + " bytes)";
+    } catch (JSONException e) {
+      return "returned";
     }
   }
 
@@ -728,8 +766,9 @@ public final class RestoreCredentialSim {
    * The {@code restoreCredential} command: without {@code action} (or {@code state}), each
    * package's key and the recent calls; {@code clear} deletes the app's key ({@code package}
    * another's), as an uninstall does. {@code assetLinks} (an {@code rp.id} → statement list map, a
-   * null removing one) supplies asset-links copies read instead of the network, and {@code
-   * assetLinksMode} changes {@code --asset-links}'s mode.
+   * null removing one) supplies asset-links copies read instead of the network, {@code
+   * assetLinksMode} changes {@code --asset-links}'s mode, and {@code largeBlob} whether Play
+   * services answers the {@code largeBlob} extension.
    */
   public JSONObject command(JSONObject c) throws JSONException {
     // A clear takes effect at once, cancelling a create still checking asset links as the app's
@@ -749,6 +788,13 @@ public final class RestoreCredentialSim {
             "assetLinksMode is report, enforce or off, not " + c.opt("assetLinksMode"));
       }
       assetLinksMode = mode;
+    }
+    if (c.has("largeBlob")) {
+      Object value = c.get("largeBlob");
+      if (!(value instanceof Boolean)) {
+        throw new IllegalArgumentException("largeBlob is true or false, not " + value);
+      }
+      largeBlob = (Boolean) value;
     }
     JSONObject documents = c.optJSONObject("assetLinks");
     if (c.has("assetLinks") && documents == null) {
@@ -808,6 +854,8 @@ public final class RestoreCredentialSim {
               .put("userName", key.userName)
               .put("cloudBackup", key.cloudBackup)
               .put("signCount", key.signCount)
+              .put("largeBlobSupported", key.largeBlobSupported)
+              .put("largeBlobBytes", key.largeBlobBytes())
               .put("assetLinks", checkOf(entry.getKey())));
     }
     JSONObject last = new JSONObject();
@@ -817,6 +865,7 @@ public final class RestoreCredentialSim {
     return new JSONObject()
         .put("e2eeAvailable", e2eeAvailable())
         .put("screenLock", screenLock())
+        .put("largeBlob", largeBlob)
         .put(
             "assetLinks",
             new JSONObject()

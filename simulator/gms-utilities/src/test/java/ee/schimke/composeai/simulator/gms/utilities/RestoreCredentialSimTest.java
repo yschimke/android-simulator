@@ -168,6 +168,213 @@ public class RestoreCredentialSimTest {
     assertNotNull(sim.command(new JSONObject()).getJSONObject("packages"));
   }
 
+  private static String createWithLargeBlobJson(String support) throws Exception {
+    JSONObject json = new JSONObject(createJson());
+    json.put(
+        "extensions",
+        new JSONObject().put("largeBlob", new JSONObject().put("support", support)));
+    return json.toString();
+  }
+
+  private static String writeJson(Object blob) throws Exception {
+    return new JSONObject(getJson())
+        .put("extensions", new JSONObject().put("largeBlob", new JSONObject().put("write", blob)))
+        .toString();
+  }
+
+  private static String readJson() throws Exception {
+    return new JSONObject(getJson())
+        .put("extensions", new JSONObject().put("largeBlob", new JSONObject().put("read", true)))
+        .toString();
+  }
+
+  private static JSONObject largeBlobResult(RestoreCredentialSim.Outcome outcome) throws Exception {
+    assertEquals(outcome.message, 0, outcome.status);
+    return new JSONObject(outcome.json)
+        .getJSONObject("clientExtensionResults")
+        .optJSONObject("largeBlob");
+  }
+
+  private static JSONObject lastCall(RestoreCredentialSim sim) throws Exception {
+    org.json.JSONArray history = sim.command(new JSONObject()).getJSONArray("history");
+    return history.getJSONObject(history.length() - 1);
+  }
+
+  @Test
+  public void aLargeBlobIsWrittenThenReadBack() throws Exception {
+    RestoreCredentialSim.Outcome created =
+        sim.create("com.example", createWithLargeBlobJson("preferred"), true, ORIGIN);
+    assertEquals(0, created.status);
+    assertTrue(
+        new JSONObject(created.json)
+            .getJSONObject("clientExtensionResults")
+            .getJSONObject("largeBlob")
+            .getBoolean("supported"));
+    assertEquals("created (cloud), largeBlob supported", lastCall(sim).getString("outcome"));
+
+    assertEquals("Nothing written yet", "{}", largeBlobResult(sim.get("com.example", readJson(), ORIGIN)).toString());
+    assertEquals("returned, no largeBlob", lastCall(sim).getString("outcome"));
+
+    byte[] payload = "{\"tokens\":{\"home\":\"refresh\"}}".getBytes(StandardCharsets.UTF_8);
+    assertTrue(largeBlobResult(sim.get("com.example", writeJson(b64(payload)), ORIGIN)).getBoolean("written"));
+    assertEquals("returned, largeBlob written", lastCall(sim).getString("outcome"));
+
+    JSONObject read = largeBlobResult(sim.get("com.example", readJson(), ORIGIN));
+    assertArrayEquals(payload, Base64.getUrlDecoder().decode(read.getString("blob")));
+    assertEquals(
+        "returned, largeBlob read (" + payload.length + " bytes)",
+        lastCall(sim).getString("outcome"));
+    JSONObject key = sim.command(new JSONObject()).getJSONObject("packages").getJSONObject("com.example");
+    assertTrue(key.getBoolean("largeBlobSupported"));
+    assertEquals(payload.length, key.getInt("largeBlobBytes"));
+
+    // A plain get, as before largeBlob: no extension result, and the userHandle is unchanged.
+    JSONObject plain = new JSONObject(sim.get("com.example", getJson(), ORIGIN).json);
+    assertEquals(0, plain.getJSONObject("clientExtensionResults").length());
+    assertArrayEquals(
+        USER_ID,
+        Base64.getUrlDecoder().decode(plain.getJSONObject("response").getString("userHandle")));
+  }
+
+  @Test
+  public void aWriteReplacesTheBlobAndAnEmptyWriteRemovesIt() throws Exception {
+    sim.create("com.example", createWithLargeBlobJson("required"), false, ORIGIN);
+    sim.get("com.example", writeJson(b64(new byte[] {1, 2, 3})), ORIGIN);
+    sim.get("com.example", writeJson(b64(new byte[] {4})), ORIGIN);
+    assertEquals(b64(new byte[] {4}), largeBlobResult(sim.get("com.example", readJson(), ORIGIN)).getString("blob"));
+    sim.get("com.example", writeJson(""), ORIGIN);
+    assertFalse(largeBlobResult(sim.get("com.example", readJson(), ORIGIN)).has("blob"));
+  }
+
+  @Test
+  public void aKeyCreatedWithoutSupportWritesNothing() throws Exception {
+    sim.create("com.example", createJson(), true, ORIGIN);
+    assertFalse(largeBlobResult(sim.get("com.example", writeJson(b64(new byte[] {1})), ORIGIN)).getBoolean("written"));
+    assertEquals(
+        "returned, largeBlob not written (no largeBlob support)", lastCall(sim).getString("outcome"));
+    assertFalse(largeBlobResult(sim.get("com.example", readJson(), ORIGIN)).has("blob"));
+  }
+
+  @Test
+  public void aCreateOnlyNegotiatesSupport() throws Exception {
+    JSONObject json = new JSONObject(createJson());
+    json.put(
+        "extensions",
+        new JSONObject().put("largeBlob", new JSONObject().put("write", b64(new byte[] {1}))));
+    assertEquals(
+        RestoreCredentialSim.STATUS_FIDO_FAILURE,
+        sim.create("com.example", json.toString(), true, ORIGIN).status);
+    json.put("extensions", new JSONObject().put("largeBlob", new JSONObject().put("read", true)));
+    assertEquals(
+        RestoreCredentialSim.STATUS_FIDO_FAILURE,
+        sim.create("com.example", json.toString(), true, ORIGIN).status);
+  }
+
+  @Test
+  public void writesPlayServicesRejects() throws Exception {
+    sim.create("com.example", createWithLargeBlobJson("preferred"), true, ORIGIN);
+    sim.get("com.example", writeJson(b64(new byte[] {9})), ORIGIN);
+
+    String[] rejected = {
+      writeJson("ab+/"), // standard base64
+      writeJson("AQ=="), // padded
+      writeJson(JSONObject.NULL),
+      writeJson(42),
+      writeJson(b64(new byte[RestoreKeys.MAX_LARGE_BLOB_BYTES + 1])),
+      new JSONObject(writeJson(b64(new byte[] {1})))
+          .put(
+              "allowCredentials",
+              new org.json.JSONArray()
+                  .put(new JSONObject().put("type", "public-key").put("id", "a"))
+                  .put(new JSONObject().put("type", "public-key").put("id", "b")))
+          .toString(),
+      new JSONObject(getJson())
+          .put(
+              "extensions",
+              new JSONObject()
+                  .put(
+                      "largeBlob",
+                      new JSONObject().put("read", true).put("write", b64(new byte[] {1}))))
+          .toString(),
+    };
+    for (String request : rejected) {
+      assertEquals(
+          request, RestoreCredentialSim.STATUS_FIDO_FAILURE, sim.get("com.example", request, ORIGIN).status);
+    }
+    assertEquals(
+        "A rejected write leaves the blob as it was",
+        b64(new byte[] {9}),
+        largeBlobResult(sim.get("com.example", readJson(), ORIGIN)).getString("blob"));
+
+    assertTrue(
+        "16 KiB exactly fits",
+        largeBlobResult(
+                sim.get(
+                    "com.example",
+                    writeJson(b64(new byte[RestoreKeys.MAX_LARGE_BLOB_BYTES])),
+                    ORIGIN))
+            .getBoolean("written"));
+  }
+
+  @Test
+  public void theBlobMovesAndIsClearedWithItsKey() throws Exception {
+    byte[] payload = {7, 7, 7};
+    sim.create("com.cloud", createWithLargeBlobJson("preferred"), true, ORIGIN);
+    sim.get("com.cloud", writeJson(b64(payload)), ORIGIN);
+    sim.create("com.local", createWithLargeBlobJson("preferred"), false, ORIGIN);
+    sim.get("com.local", writeJson(b64(payload)), ORIGIN);
+
+    RestoreCredentialSim restored = RestoreCredentialSim.installForTest(Runnable::run);
+    restored.load(sim.save(PlayServicesData.Move.CLOUD));
+    assertArrayEquals(
+        payload,
+        Base64.getUrlDecoder()
+            .decode(largeBlobResult(restored.get("com.cloud", readJson(), ORIGIN)).getString("blob")));
+    assertNull("Not backed up to the cloud", restored.get("com.local", readJson(), ORIGIN).json);
+    restored.load(sim.save(PlayServicesData.Move.DEVICE_TRANSFER));
+    assertTrue(largeBlobResult(restored.get("com.local", readJson(), ORIGIN)).has("blob"));
+
+    assertTrue(restored.clear("com.cloud"));
+    assertNull(restored.get("com.cloud", readJson(), ORIGIN).json);
+    restored.create("com.cloud", createWithLargeBlobJson("preferred"), true, ORIGIN);
+    assertFalse(
+        "A new key starts with no blob",
+        largeBlobResult(restored.get("com.cloud", readJson(), ORIGIN)).has("blob"));
+  }
+
+  @Test
+  public void anOlderPlayServicesIgnoresTheExtension() throws Exception {
+    assertTrue(sim.command(new JSONObject()).getBoolean("largeBlob"));
+    assertFalse(sim.command(new JSONObject().put("largeBlob", false)).getBoolean("largeBlob"));
+
+    RestoreCredentialSim.Outcome created =
+        sim.create("com.example", createWithLargeBlobJson("required"), true, ORIGIN);
+    assertEquals(0, created.status);
+    assertNull(
+        new JSONObject(created.json).getJSONObject("clientExtensionResults").optJSONObject("largeBlob"));
+    assertNull(largeBlobResult(sim.get("com.example", writeJson(b64(new byte[] {1})), ORIGIN)));
+    assertNull(largeBlobResult(sim.get("com.example", readJson(), ORIGIN)));
+    assertEquals(
+        "Not even validated", 0, sim.get("com.example", writeJson("not base64!"), ORIGIN).status);
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void theLargeBlobSwitchIsABoolean() throws Exception {
+    sim.command(new JSONObject().put("largeBlob", "no"));
+  }
+
+  @Test
+  public void aKeySavedBeforeLargeBlobLoads() throws Exception {
+    sim.create("com.example", createJson(), true, ORIGIN);
+    JSONObject saved = sim.save(PlayServicesData.Move.DEVICE);
+    JSONObject key = saved.getJSONObject("com.example");
+    key.remove("largeBlobSupported");
+    key.remove("largeBlob");
+    RestoreCredentialSim restored = RestoreCredentialSim.installForTest(Runnable::run);
+    restored.load(saved);
+    assertFalse(largeBlobResult(restored.get("com.example", readJson(), ORIGIN)).has("blob"));
+  }
+
   @Test
   public void blockStoreKeepsOnlyCloudEntriesForACloudRestore() throws Exception {
     BlockStoreSim blockStore = BlockStoreSim.current();

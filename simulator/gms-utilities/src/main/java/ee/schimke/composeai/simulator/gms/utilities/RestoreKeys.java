@@ -27,6 +27,13 @@ import org.json.JSONObject;
  * from a {@code PublicKeyCredentialCreationOptions} JSON and signs assertions with. The responses
  * are real: a server can verify the attestation's public key and each assertion's signature, and
  * the assertion's {@code userHandle} is the {@code user.id} the app created it with.
+ *
+ * <p>The WebAuthn Level 3 {@code largeBlob} extension, as Play services 26.43 and later answers it
+ * for a restore key: a create with {@code extensions.largeBlob.support} ({@code preferred} or
+ * {@code required}) makes a key that holds up to {@value #MAX_LARGE_BLOB_BYTES} bytes, reported as
+ * {@code clientExtensionResults.largeBlob.supported}; a get with {@code largeBlob.write} (unpadded
+ * base64url) stores them ({@code written}), and one with {@code largeBlob.read} returns them
+ * ({@code blob}). The blob lives in the key, so it moves, and is deleted, with it.
  */
 final class RestoreKeys {
 
@@ -45,6 +52,10 @@ final class RestoreKeys {
     final String privateKey;
     final String publicKey;
     int signCount;
+    /** Whether the create asked for {@code largeBlob} support, and got it. */
+    final boolean largeBlobSupported;
+    /** The {@code largeBlob} written last, unpadded base64url; null for none. */
+    String largeBlob;
 
     Key(
         String credentialId,
@@ -55,7 +66,9 @@ final class RestoreKeys {
         boolean cloudBackup,
         String privateKey,
         String publicKey,
-        int signCount) {
+        int signCount,
+        boolean largeBlobSupported,
+        String largeBlob) {
       this.credentialId = credentialId;
       this.rpId = rpId;
       this.userId = userId;
@@ -65,6 +78,13 @@ final class RestoreKeys {
       this.privateKey = privateKey;
       this.publicKey = publicKey;
       this.signCount = signCount;
+      this.largeBlobSupported = largeBlobSupported;
+      this.largeBlob = largeBlob;
+    }
+
+    /** The {@code largeBlob}'s size in bytes, 0 for none. */
+    int largeBlobBytes() {
+      return largeBlob == null ? 0 : B64URL_DECODE.decode(largeBlob).length;
     }
 
     JSONObject toJson() throws JSONException {
@@ -77,7 +97,9 @@ final class RestoreKeys {
           .put("cloudBackup", cloudBackup)
           .put("privateKey", privateKey)
           .put("publicKey", publicKey)
-          .put("signCount", signCount);
+          .put("signCount", signCount)
+          .put("largeBlobSupported", largeBlobSupported)
+          .put("largeBlob", largeBlob == null ? JSONObject.NULL : largeBlob);
     }
 
     static Key fromJson(JSONObject json) throws JSONException {
@@ -90,7 +112,9 @@ final class RestoreKeys {
           json.optBoolean("cloudBackup", false),
           json.getString("privateKey"),
           json.getString("publicKey"),
-          json.optInt("signCount", 0));
+          json.optInt("signCount", 0),
+          json.optBoolean("largeBlobSupported", false),
+          json.isNull("largeBlob") ? null : json.optString("largeBlob", null));
     }
   }
 
@@ -110,11 +134,20 @@ final class RestoreKeys {
    * CreateRestoreCredentialRequest} carries it). [origin] is the app's {@code
    * android:apk-key-hash:} origin. Throws {@link IllegalArgumentException} for a request that does
    * not follow the spec (no {@code user.id}, no {@code challenge}, no {@code rp.id}), which Play
-   * services reports as {@code RESTORE_CREDENTIAL_FIDO_FAILURE}.
+   * services reports as {@code RESTORE_CREDENTIAL_FIDO_FAILURE}, as it does a {@code largeBlob}
+   * {@code read} or {@code write} (an assertion's, not a create's). [largeBlob] is whether Play
+   * services answers the {@code largeBlob} extension (26.43 and later); an older one ignores it.
    */
-  static Created create(String requestJson, boolean cloudBackup, String origin)
+  static Created create(String requestJson, boolean cloudBackup, String origin, boolean largeBlob)
       throws GeneralSecurityException, JSONException {
     JSONObject request = parse(requestJson);
+    JSONObject largeBlobInput = largeBlob ? largeBlobInput(request) : null;
+    if (largeBlobInput != null && (largeBlobInput.has("read") || largeBlobInput.has("write"))) {
+      throw new IllegalArgumentException(
+          "largeBlob read and write are not allowed in a create, only support");
+    }
+    String support = largeBlobInput == null ? "" : largeBlobInput.optString("support", "");
+    boolean largeBlobSupported = "preferred".equals(support) || "required".equals(support);
     JSONObject rp = request.optJSONObject("rp");
     JSONObject user = request.optJSONObject("user");
     String challenge = request.optString("challenge", "");
@@ -146,7 +179,9 @@ final class RestoreKeys {
             cloudBackup,
             Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded()),
             Base64.getEncoder().encodeToString(pair.getPublic().getEncoded()),
-            0);
+            0,
+            largeBlobSupported,
+            null);
 
     byte[] cose = coseKey((ECPublicKey) pair.getPublic());
     ByteArrayOutputStream attested = new ByteArrayOutputStream();
@@ -178,7 +213,11 @@ final class RestoreKeys {
             .put("type", "public-key")
             .put("authenticatorAttachment", "platform")
             .put("response", response)
-            .put("clientExtensionResults", new JSONObject())
+            .put(
+                "clientExtensionResults",
+                largeBlobSupported
+                    ? new JSONObject().put("largeBlob", new JSONObject().put("supported", true))
+                    : new JSONObject())
             .toString();
     return new Created(key, json);
   }
@@ -189,14 +228,47 @@ final class RestoreKeys {
    * userHandle} the key's {@code user.id}. Advances the key's signature counter. Null when the
    * request names another relying party ({@code rpId}): WebAuthn scopes a credential to the RP it
    * was created for, so there is no credential for it.
+   *
+   * <p>With [largeBlob] (Play services 26.43 and later), a {@code largeBlob.write} stores its bytes
+   * in a key created with support ({@code written: true}; {@code false} for one without), and a
+   * {@code largeBlob.read} returns them ({@code blob}, absent when none was written). A request Play
+   * services rejects throws {@link IllegalArgumentException}: {@code read} with {@code write}, a
+   * {@code write} that is not unpadded base64url of at most {@value #MAX_LARGE_BLOB_BYTES} bytes, or
+   * a {@code write} naming more than one credential in {@code allowCredentials}.
    */
-  static String assert_(Key key, String requestJson, String origin)
+  static String assert_(Key key, String requestJson, String origin, boolean largeBlob)
       throws GeneralSecurityException, JSONException {
     JSONObject request = parse(requestJson);
     String challenge = request.optString("challenge", "");
     if (challenge.isEmpty()) throw new IllegalArgumentException("challenge must be defined");
+    JSONObject largeBlobInput = largeBlob ? largeBlobInput(request) : null;
+    String write = null;
+    boolean read = false;
+    if (largeBlobInput != null) {
+      read = largeBlobInput.optBoolean("read", false);
+      if (largeBlobInput.has("write")) {
+        if (read) throw new IllegalArgumentException("largeBlob read and write in one request");
+        write = largeBlobWrite(largeBlobInput.opt("write"));
+        JSONArray allowCredentials = request.optJSONArray("allowCredentials");
+        if (allowCredentials != null && allowCredentials.length() > 1) {
+          throw new IllegalArgumentException(
+              "a largeBlob write names at most one credential in allowCredentials, not "
+                  + allowCredentials.length());
+        }
+      }
+    }
     String rpId = request.optString("rpId", "");
     if (!rpId.isEmpty() && !rpId.equals(key.rpId)) return null;
+    JSONObject largeBlobOutput = null;
+    if (write != null) {
+      if (key.largeBlobSupported) key.largeBlob = write.isEmpty() ? null : write;
+      largeBlobOutput = new JSONObject().put("written", key.largeBlobSupported);
+    } else if (read) {
+      largeBlobOutput = new JSONObject();
+      if (key.largeBlobSupported && key.largeBlob != null) {
+        largeBlobOutput.put("blob", key.largeBlob);
+      }
+    }
     key.signCount++;
     byte[] authData =
         authenticatorData(key.rpId, backupFlags(key.cloudBackup), key.signCount, null);
@@ -216,14 +288,47 @@ final class RestoreKeys {
             .put("authenticatorData", B64URL.encodeToString(authData))
             .put("signature", B64URL.encodeToString(signature.sign()))
             .put("userHandle", key.userId);
+    JSONObject extensionResults = new JSONObject();
+    if (largeBlobOutput != null) extensionResults.put("largeBlob", largeBlobOutput);
     return new JSONObject()
         .put("id", key.credentialId)
         .put("rawId", key.credentialId)
         .put("type", "public-key")
         .put("authenticatorAttachment", "platform")
         .put("response", response)
-        .put("clientExtensionResults", new JSONObject())
+        .put("clientExtensionResults", extensionResults)
         .toString();
+  }
+
+  /** The most a {@code largeBlob} holds: 16 KiB, as Play services allows a restore key. */
+  static final int MAX_LARGE_BLOB_BYTES = 16 * 1024;
+
+  /** Unpadded base64url: no {@code +}, {@code /}, {@code =} or line breaks. */
+  private static final java.util.regex.Pattern BASE64URL =
+      java.util.regex.Pattern.compile("[A-Za-z0-9_-]*");
+
+  /** A request's {@code extensions.largeBlob}, or null without one. */
+  private static JSONObject largeBlobInput(JSONObject request) {
+    JSONObject extensions = request.optJSONObject("extensions");
+    return extensions == null ? null : extensions.optJSONObject("largeBlob");
+  }
+
+  /** A {@code largeBlob.write} value, checked as Play services checks it. */
+  private static String largeBlobWrite(Object value) {
+    if (!(value instanceof String)) {
+      throw new IllegalArgumentException("largeBlob write is an unpadded base64url string");
+    }
+    String text = (String) value;
+    // A length of 1 mod 4 is no whole number of bytes.
+    if (!BASE64URL.matcher(text).matches() || text.length() % 4 == 1) {
+      throw new IllegalArgumentException("largeBlob write is not unpadded base64url");
+    }
+    int bytes = B64URL_DECODE.decode(text).length;
+    if (bytes > MAX_LARGE_BLOB_BYTES) {
+      throw new IllegalArgumentException(
+          "largeBlob write is " + bytes + " bytes, more than " + MAX_LARGE_BLOB_BYTES);
+    }
+    return text;
   }
 
   /** WebAuthn's origin for an Android app: its signing certificate's SHA-256, base64url. */

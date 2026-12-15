@@ -4495,7 +4495,7 @@ class AndroidSimulatorCommand(
                               are fetched through the device's network, cached on disk
                               under the simulator cache, and credited on the map.
         --play-services <s>   Google Play services as availability checks report it:
-                              installed (default; SUCCESS, version 25.42.34), none
+                              installed (default; SUCCESS, version 26.48.32), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
                               app's error paths. With --pair, both devices.
         --wear-companion <c>  The phone's Wear OS companion app, which the Wearable Data

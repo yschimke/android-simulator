@@ -955,7 +955,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
 | `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |
-| `restoreCredential` | `action`? (`state` / `clear`), `package`?, `assetLinks`? (`rp.id` → statement list, `null` removes), `assetLinksMode`? (`report` / `enforce` / `off`) | Restore Credentials' restore keys, one per app, each with its create's Digital Asset Links result, the asset-links mode and copies, and the recent calls ([below](#digital-asset-links---asset-links)); `clear` deletes the app's key, as an uninstall does; `assetLinks` supplies `assetlinks.json` copies read instead of the network |
+| `restoreCredential` | `action`? (`state` / `clear`), `package`?, `assetLinks`? (`rp.id` → statement list, `null` removes), `assetLinksMode`? (`report` / `enforce` / `off`), `largeBlob`? (`true` / `false`) | Restore Credentials' restore keys, one per app, each with its create's Digital Asset Links result, the asset-links mode and copies, and the recent calls ([below](#digital-asset-links---asset-links)); `clear` deletes the app's key, as an uninstall does; `assetLinks` supplies `assetlinks.json` copies read instead of the network; `largeBlob: false` plays Play services older than 26.43, which ignores the WebAuthn `largeBlob` extension ([below](#restore-credentials-largeblob)) |
 | `blockstore` | `action`? (`state` / `put` / `delete` / `e2ee` / `clear`), `key`?, `value`? / `base64`?, `cloud`?, `available`? | Block Store's entries; `put` `cloud: true` stores one as `setShouldBackupToCloud(true)`; `e2ee` is end-to-end encrypted backup's availability, which Restore Credentials shares |
 | `backup` | `to`, `transport`? (`cloud` / `d2d` / `reinstall`) | the app's backup set, as `bmgr backupnow` makes it, by the manifest's rules, into the empty directory `to` ([below](#backup-restore-and-restore-credentials)) |
 | `clipboard` | `text`?, `label`?, `clear`? | the primary clip: sets it, or reads it back |
@@ -1257,6 +1257,45 @@ restores from it. A `restart` keeps Play services' data too, as the same device 
 → {"id":3,"cmd":"restore","from":"/tmp/set"}
 ← {"id":3,"ok":true,"result":{"reason":"restore","startup":{"restoredFiles":4,…},…}}
 ```
+
+#### Restore Credentials `largeBlob`
+
+The [Restore Credentials guide](https://developer.android.com/identity/sign-in/restore-credentials-implementation#store-metadata-largeblob)
+lets an app attach up to 16 KiB to its restore key with the WebAuthn Level 3 `largeBlob`
+extension (Play services 26.43 and later): a sign-in token or account metadata that moves to the new
+phone with the key, end-to-end encrypted, with no WebAuthn server. The simulated Play services
+(26.48) answers it:
+
+- **Create.** `"extensions":{"largeBlob":{"support":"preferred"}}` (or `"required"`) in
+  `CreateRestoreCredentialRequest`'s JSON makes a key that holds a blob, and the response's
+  `clientExtensionResults.largeBlob.supported` is `true`. `read` or `write` in a create fails as Play
+  services' FIDO check does (`CreateRestoreCredentialDomException`).
+- **Write.** A `GetRestoreCredentialOption` with `"extensions":{"largeBlob":{"write":"<base64url>"}}`
+  stores the bytes in the key and returns `clientExtensionResults.largeBlob.written: true`
+  (`false` for a key created without support). Each write replaces the last. These fail, as
+  `GetCredentialUnknownException`: a value that is not an unpadded base64url string (`+`, `/`, `=`,
+  `null`, a number), more than 16,384 bytes, more than one `allowCredentials` entry, and `read` with
+  `write`.
+- **Read.** `"extensions":{"largeBlob":{"read":true}}` returns the bytes as
+  `clientExtensionResults.largeBlob.blob`, absent when none was written; the assertion is returned
+  either way.
+- **Where it goes.** The blob is part of the key: it moves with it on `backup` / `restore` (cloud
+  only for a key created with `isCloudBackupEnabled`), it keeps the key's backup setting, and a
+  `clearCredentialState(TYPE_CLEAR_RESTORE_CREDENTIAL)`, `pm clear`, an uninstall or the command's
+  `clear` deletes it with the key.
+- **An older Play services.** `{"cmd":"restoreCredential","largeBlob":false}` (or a `--state`
+  fixture's `restoreCredential` section) plays one older than 26.43: the extension is ignored, so a
+  create succeeds without `supported` and a read has no `blob`, which is the fallback the guide
+  asks apps to handle.
+
+`restoreCredential`'s state has `largeBlob` (whether the extension is answered) and, per key,
+`largeBlobSupported` and `largeBlobBytes`, the size of the blob held (not its contents). The history
+says what each call did: `created (cloud), largeBlob supported`, `returned, largeBlob written`,
+`returned, largeBlob read (312 bytes)`, `returned, no largeBlob`.
+
+How a real phone answers these is not yet checked against an emulator with the latest Play services,
+so the details above (the strict base64url check, what a write to a key without support returns)
+follow the guide and the WebAuthn spec.
 
 #### Digital Asset Links (`--asset-links`)
 
@@ -2969,7 +3008,7 @@ availability is answered as follows:
 | Check | Answer (`installed`, the default) |
 | --- | --- |
 | `GoogleApiAvailability` / `GoogleApiAvailabilityLight` / `GooglePlayServicesUtil(Light)` `.isGooglePlayServicesAvailable` | `SUCCESS`; `SERVICE_VERSION_UPDATE_REQUIRED` for a minimum newer than the installed version |
-| `getApkVersion` | 254234035 (Play services 25.42.34) |
+| `getApkVersion` | 264832035 (Play services 26.48.32) |
 | `verifyGooglePlayServicesIsAvailable`, `makeGooglePlayServicesAvailable` | succeed |
 | `PackageManager` | `com.google.android.gms` and `com.android.vending` installed, system, enabled, with no components |
 | `checkApiAvailability` (the `GoogleApi`, `HasApiKey` and `Executor` overloads) | the Wearable `DataClient`, `MessageClient`, `NodeClient`, `CapabilityClient` and `ChannelClient` are available on a watch, and on a phone with a Wear OS companion app ([below](#no-companion-app-on-the-phone): by default under `--pair` or `--data-layer agent`, not on a phone launched alone), with or without a peer connected; any other API (and every Wearable client of a phone without a companion app) fails at once with an `AvailabilityException` of `API_UNAVAILABLE` |
