@@ -136,6 +136,33 @@ public final class PeerBoot {
         .invoke(null, binder);
   }
 
+  /**
+   * Starts the app's Data Layer node now, as the Robolectric simulator does at boot, not at the
+   * app's first {@code Wearable.get*Client()}: an app that only receives (a manifest {@code
+   * WearableListenerService}) is on the hub and in its peers' node lists all the same. The node is
+   * the shim's, loaded by the app's class loader; an app without play-services-wearable has none.
+   */
+  static void startNode(android.app.Application app, ClassLoader loader) {
+    try {
+      java.lang.reflect.Method start =
+          loader
+              .loadClass("ee.schimke.composeai.simulator.DataLayer")
+              .getDeclaredMethod("start", android.app.Application.class);
+      start.setAccessible(true);
+      start.invoke(null, app);
+    } catch (LinkageError | ClassNotFoundException e) {
+      Log.i(TAG, "apksim peer: " + app.getPackageName() + " has no Wearable API: " + e);
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      if (e.getCause() instanceof LinkageError) {
+        Log.i(TAG, "apksim peer: " + app.getPackageName() + " has no Wearable API: " + e.getCause());
+      } else {
+        Log.e(TAG, "apksim peer: cannot start the Data Layer node", e.getCause());
+      }
+    } catch (ReflectiveOperationException e) {
+      Log.e(TAG, "apksim peer: cannot start the Data Layer node", e);
+    }
+  }
+
   /** Puts [jar]'s dex elements ahead of the running app's class loader's own. */
   static void prepend(String jar) {
     try {
@@ -157,6 +184,7 @@ public final class PeerBoot {
       System.arraycopy(own, 0, both, peer.length, own.length);
       elements.set(appList, both);
       Log.i(TAG, "apksim peer: Data Layer shim ahead of " + app.getPackageName() + "'s classes");
+      startNode(app, loader);
     } catch (ReflectiveOperationException | RuntimeException e) {
       Log.e(TAG, "apksim peer: cannot put the Data Layer shim in the app's class loader", e);
     }
