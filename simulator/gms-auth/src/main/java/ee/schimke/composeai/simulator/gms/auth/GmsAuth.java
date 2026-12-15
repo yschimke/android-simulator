@@ -114,6 +114,9 @@ public final class GmsAuth {
   /** Each {@code authorize} resolution's scopes, by its request id, granted when it is consented. */
   private final java.util.Map<Integer, List<String>> pendingGrants = new java.util.HashMap<>();
 
+  /** The account (user id) that consented to each resolution, when the picker completed it. */
+  private final java.util.Map<Integer, String> grantUsers = new java.util.HashMap<>();
+
   private int nextGrantRequest = 1;
 
   /** The resolution's request id, on its intent and on the picker's result. */
@@ -178,6 +181,7 @@ public final class GmsAuth {
     synchronized (this) {
       grants.clear();
       pendingGrants.clear();
+      grantUsers.clear();
     }
     fidoAvailable = true;
     smsRetrieverActive = false;
@@ -388,7 +392,10 @@ public final class GmsAuth {
               Intent data = new Intent(ACTION_GOOGLE_SIGN_IN);
               data.putExtra(EXTRA_SIGN_IN_STATUS, status);
               if (intent.hasExtra(EXTRA_GRANT_REQUEST)) {
-                data.putExtra(EXTRA_GRANT_REQUEST, intent.getIntExtra(EXTRA_GRANT_REQUEST, -1));
+                int grantRequest = intent.getIntExtra(EXTRA_GRANT_REQUEST, -1);
+                data.putExtra(EXTRA_GRANT_REQUEST, grantRequest);
+                // The account picked consents, whichever is current when the app reads it.
+                if (status == 0) consentedBy(grantRequest);
               }
               int resultCode =
                   status == 0
@@ -1478,9 +1485,17 @@ public final class GmsAuth {
    */
   synchronized void finishGrant(int status, int requestId) {
     List<String> scopes = pendingGrants.remove(requestId);
+    String user = grantUsers.remove(requestId);
     if (status == 0 && scopes != null) {
-      grants.computeIfAbsent(userId, k -> new java.util.LinkedHashSet<>()).addAll(scopes);
+      grants
+          .computeIfAbsent(user != null ? user : userId, k -> new java.util.LinkedHashSet<>())
+          .addAll(scopes);
     }
+  }
+
+  /** The picker completed resolution [requestId] with the account now current. */
+  synchronized void consentedBy(int requestId) {
+    if (pendingGrants.containsKey(requestId)) grantUsers.put(requestId, userId);
   }
 
   /** The newest resolution still waiting, or -1: for tests. */

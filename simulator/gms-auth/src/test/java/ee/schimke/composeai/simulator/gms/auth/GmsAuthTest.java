@@ -166,6 +166,15 @@ public class GmsAuthTest {
     auth.command(new JSONObject().put("selectAccount", first));
     assertTrue(auth.hasGrant(java.util.List.of("email")));
 
+    // Consented by one account, read after switching to another: the consenting account's.
+    int later = auth.awaitGrant(java.util.List.of("calendar"));
+    auth.consentedBy(later);
+    auth.command(new JSONObject().put("selectAccount", "bob@example.com"));
+    auth.finishGrant(0, later);
+    assertFalse(auth.hasGrant(java.util.List.of("calendar")));
+    auth.command(new JSONObject().put("selectAccount", first));
+    assertTrue(auth.hasGrant(java.util.List.of("calendar")));
+
     // A restart on the same device keeps them.
     JSONObject saved = auth.saveAccount();
     GmsAuth restarted = GmsAuth.installForTest(null, queue::add);
