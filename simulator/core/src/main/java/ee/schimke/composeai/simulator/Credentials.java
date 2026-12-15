@@ -269,15 +269,8 @@ public final class Credentials {
           answerPassword(pending, first.getKey(), first.getValue());
         } else if ((google = google(request)) != null) {
           answerGoogle(pending, google);
-        } else if ("reauth".equals(googleRefusal(request))) {
-          // The account chooser, then Play services refuses the unregistered client.
-          event(pending, "answered", "google reauth");
-          failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "[16] Account reauth failed.");
-        } else if (asksFor(request, GOOGLE_ID) && !asksFor(request, PASSWORD)) {
-          // Play services' own wording for Sign in with Google, without the framework's period.
-          failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available");
         } else {
-          failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available.");
+          failWithoutCredential(pending);
         }
     }
   }
@@ -470,6 +463,24 @@ public final class Credentials {
       if (data != null) return data;
     }
     return null;
+  }
+
+  /**
+   * Nothing to answer [pending] with: an unregistered Sign in with Google client fails as Play
+   * services refuses it (the account chooser, then "[16] Account reauth failed."); a Google-only
+   * request with Play services' wording, without the framework's period; anything else with the
+   * framework's "No credentials available.".
+   */
+  private static void failWithoutCredential(Request pending) {
+    GetCredentialRequest request = pending.get;
+    if ("reauth".equals(googleRefusal(request))) {
+      event(pending, "answered", "google reauth");
+      failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "[16] Account reauth failed.");
+    } else if (asksFor(request, GOOGLE_ID) && !asksFor(request, PASSWORD)) {
+      failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available");
+    } else {
+      failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available.");
+    }
   }
 
   /** The first Google ID option's refusal ({@link GoogleAccounts#refusal}), or null. */
@@ -1450,8 +1461,9 @@ public final class Credentials {
           return;
         }
         if (!asksFor(pending.get, PUBLIC_KEY)) {
-          // Passwords only, none saved anywhere: no sheet, as on a device.
-          failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available.");
+          // Passwords or Google only, nothing anywhere: no sheet, as on a device, and the same
+          // failure as without a provider sheet.
+          failWithoutCredential(pending);
           return;
         }
         // A person with their phone nearby signs in with it: the QR code, scanned. Only for a
