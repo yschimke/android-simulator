@@ -34,7 +34,7 @@ public final class SimulatedSmsRetrieverClient extends SmsRetrieverClient {
   @Override
   @SuppressWarnings("unchecked")
   public Task<Void> startSmsUserConsent(String senderPhoneNumber) {
-    return (Task<Void>) GmsAuthClients.startSmsRetriever(context, loader());
+    return (Task<Void>) GmsAuthClients.startSmsUserConsent(context, loader(), senderPhoneNumber);
   }
 
   private ClassLoader loader() {

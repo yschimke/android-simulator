@@ -723,4 +723,24 @@ public class GmsAuthTest {
     reply = auth.command(new JSONObject().put("id", 8).put("userId", "u-42"));
     assertEquals("u-42", reply.getString("userId"));
   }
+
+  /** SMS Retriever and User Consent, as Play services 26.48.32 answers them on an emulator. */
+  @Test
+  public void userConsentListensOnceForACodeFromItsSender() {
+    auth.startSmsUserConsent("5551234");
+    assertNull("Another sender", auth.onIncomingSms("5559999", "Your code is 654321"));
+    assertNull("No code in it", auth.onIncomingSms("5551234", "Hello there"));
+    assertEquals("smsUserConsent", auth.onIncomingSms("5551234", "Your verification code is 654321"));
+    assertNull("Once", auth.onIncomingSms("5551234", "Your verification code is 111222"));
+
+    auth.startSmsUserConsent(null);
+    assertEquals("Any sender, a code of letters and digits", "smsUserConsent",
+        auth.onIncomingSms("5559999", "Use AB12CD to sign in"));
+  }
+
+  @Test
+  public void theRetrieverNeedsTheAppsHash() {
+    auth.markSmsRetrieverActive(true);
+    assertNull("No app hash without the app", auth.onIncomingSms("5551234", "<#> Your code is 123456"));
+  }
 }

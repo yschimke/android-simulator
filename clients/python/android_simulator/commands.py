@@ -2570,6 +2570,7 @@ class Commands:
         error_code: Any = None,
         fido_available: Any = None,
         authorized: Any = None,
+        sms_consent: Any = None,
         message: Any = None,
         full: Any = None,
         device: str | None = None,
@@ -2590,6 +2591,7 @@ class Commands:
           app_signed_in: a boolean or an account's email
           picker: auto / ask / cancel
           answer: `account` / `continue` / `cancel` / a status
+          sms_consent: allow / deny
         """
         return self._send(
             "auth",
@@ -2617,6 +2619,7 @@ class Commands:
                 "errorCode": error_code,
                 "fidoAvailable": fido_available,
                 "authorized": authorized,
+                "smsConsent": sms_consent,
                 "message": message,
                 "full": full,
             },
