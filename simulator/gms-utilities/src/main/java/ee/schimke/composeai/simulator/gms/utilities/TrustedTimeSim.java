@@ -163,6 +163,11 @@ public final class TrustedTimeSim {
       if (ticker == null) return null;
       java.lang.reflect.Method ticks =
           Class.forName("com.google.android.gms.time.Ticker", false, loader).getMethod("ticks");
+      java.lang.reflect.Method millisUntil = ticksType.getMethod("millisUntil", ticksType);
+      // The signal's acquisition: its ticks and the time then, fixed for the signal's life, so an
+      // app can age it and compute the instant of an earlier event's ticks.
+      Object acquired = ticks.invoke(ticker);
+      long acquiredMillis = clock.getAsLong();
       Object[] self = new Object[1];
       self[0] =
           Proxy.newProxyInstance(
@@ -175,11 +180,20 @@ public final class TrustedTimeSim {
                   case "getAcquisitionEstimatedError":
                     return java.time.Duration.ofMillis(ACQUISITION_ERROR_MS);
                   case "getAcquisitionTicks":
+                    return acquired;
                   case "computeCurrentInstant":
+                    {
+                      Object now = ticks.invoke(ticker);
+                      long elapsed = (Long) millisUntil.invoke(acquired, now);
+                      return computed.newInstance(self[0], acquiredMillis + elapsed, null, now);
+                    }
                   case "computeInstantAt":
-                    Object now = ticks.invoke(ticker);
-                    if (method.getName().equals("getAcquisitionTicks")) return now;
-                    return computed.newInstance(self[0], clock.getAsLong(), null, now);
+                    {
+                      // The instant at the given ticks: the acquisition time plus their offset.
+                      Object at = args[0];
+                      long elapsed = (Long) millisUntil.invoke(acquired, at);
+                      return computed.newInstance(self[0], acquiredMillis + elapsed, null, at);
+                    }
                   case "toString":
                     return "SimulatedTimeSignal";
                   case "hashCode":
