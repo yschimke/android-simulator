@@ -401,6 +401,22 @@ public final class GmsLocation {
     return locationAvailable;
   }
 
+  /** Whether the app has asked for a location yet: getCurrentLocation or requestLocationUpdates. */
+  private volatile boolean requested;
+
+  void markRequested() {
+    requested = true;
+  }
+
+  /**
+   * {@code getLocationAvailability}: false until the app has asked for a location (a current
+   * location or updates), as Play services 26.48.32 answers on an emulator even with a fix set, and
+   * then whether a location is available.
+   */
+  boolean isAvailableToQuery() {
+    return requested && locationAvailable;
+  }
+
   boolean isSettingsEnabled() {
     return settingsEnabled;
   }
