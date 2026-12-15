@@ -130,11 +130,21 @@ final class DeviceApps {
     /** The requester's entry's intent, which finds it again once re-created. */
     final Intent request;
     final int requestCode;
+    /** For the system's own request (a credential provider's activity): told the result. */
+    final java.util.function.BiConsumer<Integer, Intent> callback;
 
     Pending(Activity requester, Intent request, int requestCode) {
       this.requester = requester;
       this.request = request;
       this.requestCode = requestCode;
+      this.callback = null;
+    }
+
+    Pending(java.util.function.BiConsumer<Integer, Intent> callback) {
+      this.requester = null;
+      this.request = null;
+      this.requestCode = -1;
+      this.callback = callback;
     }
   }
 
@@ -186,6 +196,7 @@ final class DeviceApps {
           public void onActivityDestroyed(Activity activity) {}
         });
     navigator.addSystemUi(this::handle);
+    Credentials.providerUi = this::startPendingForResult;
     preloadIndex();
     DeviceBus.onBroadcast(EVENT, this::heard);
     DeviceBus.onBroadcast(LABEL, this::heardLabel);
@@ -510,6 +521,58 @@ final class DeviceApps {
   }
 
   /**
+   * Starts [standIn]'s activity, another app's PendingIntent, in that app for a result, as the
+   * system starts a credential provider's: that app comes on screen with the intent the
+   * PendingIntent holds, [fillIn] filled in, and when its activity finishes this app comes back
+   * and [done] gets the result code and data (on this app's main thread).
+   */
+  void startPendingForResult(
+      android.app.PendingIntent standIn,
+      Intent fillIn,
+      java.util.function.BiConsumer<Integer, Intent> done) {
+    String[] parts = PendingIntentTokens.parts(standIn);
+    if (parts == null) {
+      done.accept(Activity.RESULT_CANCELED, null);
+      return;
+    }
+    String owner = parts[0];
+    long resultId = nextResult.getAndIncrement();
+    pending.put(resultId, new Pending(done));
+    try {
+      JSONObject handOver =
+          new Protocol.Json()
+              .put("to", owner)
+              .put(
+                  "pendingIntent",
+                  new Protocol.Json()
+                      .put("id", Long.parseLong(parts[1]))
+                      .put("life", parts[2])
+                      .object())
+              .put("fillIn", AndroidValues.intentOrNull(fillIn))
+              .put("result", resultId)
+              .put("window", windowBounds())
+              .object();
+      android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+      DeviceBus.whenRunning(owner)
+          .whenComplete(
+              (answer, failure) ->
+                  main.post(
+                      () -> {
+                        if (failure != null) {
+                          Pending gone = pending.remove(resultId);
+                          if (gone != null) done.accept(Activity.RESULT_CANCELED, null);
+                          return;
+                        }
+                        goBackground();
+                        DeviceBus.broadcast(EVENT, handOver);
+                      }));
+    } catch (JSONException e) {
+      pending.remove(resultId);
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
    * Refuses, before this app leaves the screen, to show another app that could not come forward:
    * one not on the device, or, with no [intent] to start, one with no launcher activity (a
    * service-only app).
@@ -611,6 +674,20 @@ final class DeviceApps {
         returnTo = null;
       }
       Intent sent = AndroidValues.intent(body, "intent");
+      JSONObject pendingIntent = body.optJSONObject("pendingIntent");
+      if (pendingIntent != null) {
+        // The system starts one of this app's PendingIntents for a result (a credential
+        // provider's activity): the intent it holds, with the system's fill-in.
+        sent =
+            PendingIntentTokens.savedIntent(
+                pendingIntent.getLong("id"), pendingIntent.optString("life"));
+        if (sent == null) {
+          sendResult(from, body.optLong("result"), Activity.RESULT_CANCELED, null);
+          return;
+        }
+        Intent fillIn = AndroidValues.intent(body, "fillIn");
+        if (fillIn != null) sent.fillIn(fillIn, 0);
+      }
       if (split != null) {
         enterSplit(
             split.getString("side"),
@@ -869,6 +946,16 @@ final class DeviceApps {
     if (request == null) return;
     int resultCode = body.optInt("resultCode", Activity.RESULT_CANCELED);
     Intent data = AndroidValues.intent(body, "data");
+    if (request.callback != null) {
+      // The system's own request: this app comes back on screen, and the system has the result.
+      boolean splitWith = side != null && from.equals(partner);
+      if (body.optBoolean("onScreen") && !onScreen && !splitWith) {
+        comeForward(null, body.optJSONObject("window"), null, 0);
+        DeviceBus.broadcast(EVENT, new Protocol.Json().put("to", self()).object());
+      }
+      request.callback.accept(resultCode, data);
+      return;
+    }
     // The requester, or the instance that replaced it when it was re-created meanwhile.
     Activity requester =
         navigator.isRunning(request.requester)

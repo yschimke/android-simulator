@@ -1122,8 +1122,8 @@
         }
       },
       "credentials": {
-        "description": "Credential Manager's sign-in and save requests (API 34+), and the saved passwords; with Play services, passkeys go to Google Password Manager's sheets ([below](#passkeys-google-password-manager))",
-        "x-arguments": "`policy`? (`auto` / `ask` / `cancel`), `answer`? (`continue`, `{\"credentialId\"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{\"provider\"}`, `reset`, `{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{\"id\",\"password\"}`), `forget`?",
+        "description": "Credential Manager's sign-in and save requests (API 34+), and the saved passwords; with Play services, passkeys go to Google Password Manager's sheets ([below](#passkeys-google-password-manager)), and enabled third-party providers' entries join them ([below](#third-party-credential-providers))",
+        "x-arguments": "`policy`? (`auto` / `ask` / `cancel`), `answer`? (`continue`, `{\"credentialId\"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{\"provider\"}`, `{\"entry\"}`, `reset`, `{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{\"id\",\"password\"}`), `forget`?",
         "properties": {
           "policy": {
             "enum": [
@@ -1133,7 +1133,7 @@
             ]
           },
           "answer": {
-            "description": "`continue`, `{\"credentialId\"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{\"provider\"}`, `reset`, `{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`"
+            "description": "`continue`, `{\"credentialId\"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{\"provider\"}`, `{\"entry\"}`, `reset`, `{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`"
           },
           "requestId": {},
           "save": {
