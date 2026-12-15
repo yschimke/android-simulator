@@ -30,15 +30,40 @@ internal class CrawlCommand(private val args: List<String>) {
     val maxDepth = count("--max-depth", 4)
     // Everything else is a launch option, passed on as given.
     val launch = rest.toMutableList().apply { remove(apkArg) }
-    val cli =
-      DesktopCommand.launcherScript()?.let { listOf(it.path) }
+    val launcher =
+      DesktopCommand.launcherScript()?.path
         ?: fail("cannot find this install's android-simulator launcher to start the app with")
+    val backend = args.flagValue("--backend") ?: LaunchTopology.ROBOLECTRIC
+    if (backend != LaunchTopology.ROBOLECTRIC && backend != LaunchTopology.APKSIM) {
+      fail("--backend is ${LaunchTopology.ROBOLECTRIC} or ${LaunchTopology.APKSIM}, not $backend")
+    }
+    // On apksim the app runs in `apksim-bridge`, kept alive when Back finishes its last activity
+    // so the crawler can `restart` it, in an instance of its own that is removed afterwards.
+    val instance =
+      if (backend == LaunchTopology.APKSIM)
+        ApksimCli.uniqueInstance("crawl-${apk.nameWithoutExtension}")
+      else null
+    val cli = listOf(launcher) + if (instance != null) listOf("apksim-bridge") else emptyList()
+    val launchArgs =
+      if (instance != null) {
+        runCatching { apksimArgs(launch) }.getOrElse { fail(it.message.orEmpty()) } +
+          listOf("--instance", instance)
+      } else launch
 
     out.mkdirs()
-    System.err.println("android-simulator crawl: ${apk.name}, sitemap in $out")
+    System.err.println("android-simulator crawl: ${apk.name} on $backend, sitemap in $out")
     val graph =
-      Simulator.startCli(listOf(apk), args = launch, cli = cli, stderr = File(out, "simulator.log"))
-        .use { sim -> Crawler(sim, out, maxActions, maxDepth, log = ::println).run() }
+      try {
+        Simulator.startCli(
+            listOf(apk),
+            args = launchArgs,
+            cli = cli,
+            stderr = File(out, "simulator.log"),
+          )
+          .use { sim -> Crawler(sim, out, maxActions, maxDepth, log = ::println).run() }
+      } finally {
+        instance?.let { runCatching { ApksimCli.removeInstance(it) } }
+      }
     println(summaryLine(graph["summary"] as JsonObject))
     println("sitemap: ${File(out, "index.html")}")
   }
@@ -55,7 +80,35 @@ internal class CrawlCommand(private val args: List<String>) {
   }
 
   companion object {
-    internal val OWN_OPTIONS = setOf("--out", "--max-actions", "--max-depth")
+    internal val OWN_OPTIONS = setOf("--out", "--max-actions", "--max-depth", "--backend")
+
+    /**
+     * `apksim-bridge`'s arguments for a crawl: a fresh start, kept alive, and the launch options it
+     * understands (`--profile`, `--window`, `--transport`); any other is refused, not ignored.
+     */
+    internal fun apksimArgs(launch: List<String>): List<String> {
+      val args = mutableListOf("--fresh", "--keep-alive")
+      var i = 0
+      while (i < launch.size) {
+        when (val flag = launch[i]) {
+          "--profile",
+          "--transport" -> {
+            val value =
+              launch.getOrNull(i + 1) ?: throw IllegalArgumentException("$flag takes a value")
+            args += listOf(flag, value)
+            i++
+          }
+          "--window" -> args += flag
+          else ->
+            throw IllegalArgumentException(
+              "the apksim backend takes --profile, --window and --transport as launch options, " +
+                "not $flag",
+            )
+        }
+        i++
+      }
+      return args
+    }
 
     /** The crawl in a line: what it found, what it cost. */
     internal fun summaryLine(summary: JsonObject): String {
@@ -68,7 +121,8 @@ internal class CrawlCommand(private val args: List<String>) {
 
     val USAGE =
       """
-      android-simulator crawl <app.apk> [--out <dir>] [--max-actions <n>] [--max-depth <n>] [launch options]
+      android-simulator crawl <app.apk> [--out <dir>] [--max-actions <n>] [--max-depth <n>]
+                              [--backend robolectric|apksim] [launch options]
 
       Explores the app with no test code and writes a sitemap of its screens. From the first screen
       it taps each thing there is to tap and swipes up once, names each screen it reaches by its
@@ -82,8 +136,12 @@ internal class CrawlCommand(private val args: List<String>) {
 
       --max-actions <n>  taps and swipes to spend, replays included (default 150)
       --max-depth <n>    explore screens up to this many actions from the start (default 4)
+      --backend <b>      robolectric (default), or apksim: the Android CLI's experimental
+                         `android apksim` (the real framework), through `apksim-bridge
+                         --keep-alive`, in a fresh instance removed afterwards
 
-      Launch options (--state, --form-factor, --browser, …) apply to the app's launch.
+      Launch options (--state, --form-factor, --browser, …) apply to the app's launch. On apksim
+      only --profile (phone, tablet, wear, tv, auto, …), --window and --transport apply.
       """
         .trimIndent()
   }
