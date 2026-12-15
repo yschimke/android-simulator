@@ -46,6 +46,7 @@ public class SimulatorPluginsTest {
           "gms-location",
           "gms-maps",
           "gms-nearby",
+          "gms-passkeys",
           "gms-pay",
           "gms-provider-installer",
           "gms-restore-credential",
