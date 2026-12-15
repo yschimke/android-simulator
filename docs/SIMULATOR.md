@@ -100,7 +100,9 @@ apksim while the others stay in this simulator, all on one control channel: comm
 runs exactly one app, started at launch. An apksim device joins no bus: it does not see the other
 devices' broadcasts, providers or Data Layer, so a phone and watch pair on apksim is not yet a
 pair. `restart` works on an apksim device: by default the app keeps its data, which stays in its
-named apksim instance, and with `clearData` it starts fresh, as every launch does.
+named apksim instance, and with `clearData` it starts fresh, as every launch does. `restore` from a
+backup set is refused on an apksim device. `wait` `until: still` compares screenshots, each about
+half a second apart, so it settles more coarsely than the simulator's.
 
 ```sh
 android-simulator --app phone:app.apk --app tablet:other.apk --backend tablet=apksim --control stdio

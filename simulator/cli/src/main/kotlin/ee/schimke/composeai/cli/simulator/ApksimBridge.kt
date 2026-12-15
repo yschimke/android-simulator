@@ -151,15 +151,8 @@ internal class ApksimBridge(
       // A supervisor's restart that keeps the app's data asks for a copy first. apksim keeps the
       // data in its named instance across a restart, so there is nothing to copy: saying so lets
       // the restart go on without `--fresh` (see AndroidSimulatorCommand.superviseApksim).
-      // `wait until still`, as a restart settles: apksim's ready already waited for the app's
-      // main thread to go idle (DROIDSIM-RUN idle). Other conditions are not mapped.
-      "wait" -> {
-        require(request.string("until") == "still") {
-          "the apksim backend waits only `until: still`"
-        }
-        buildJsonObject { put("still", true) }
-      }
-      "snapshotData" -> buildJsonObject { put("files", "kept in apksim instance $instance") }
+      "wait" -> waitStill(request)
+      "snapshotData" -> snapshotData(request)
       "info" -> info()
       "screenshot" -> screenshot(request)
       "hierarchy" -> hierarchy(request)
@@ -211,6 +204,59 @@ internal class ApksimBridge(
       }
       put("windows", windows["windows"] ?: JsonArray(emptyList()))
     }
+  }
+
+  /**
+   * `wait until still`: screenshots until the screen has not changed for `quietMs` (and at least
+   * two in a row match), or `ms` passes, with the simulator's defaults. Each screenshot is an
+   * `android apksim` call, about half a second, so this settles more coarsely than the simulator's.
+   */
+  private fun waitStill(request: JsonObject): JsonObject {
+    require(request.string("until") == "still") { "the apksim backend waits only `until: still`" }
+    val quietMs = request.number("quietMs")?.toLong() ?: STILL_QUIET_MS
+    val timeoutMs = request.number("ms")?.toLong() ?: STILL_TIMEOUT_MS
+    val start = System.nanoTime()
+    fun elapsedMs() = (System.nanoTime() - start) / 1_000_000
+    val target = Files.createTempFile("apksim-still-", ".png").toFile()
+    try {
+      fun shot(): ByteArray {
+        checked(
+          cli.run(listOf("screenshot", "--instance", instance, target.path), COMMAND_TIMEOUT_MS),
+        )
+        return target.readBytes()
+      }
+      var last = shot()
+      var changedAt = elapsedMs()
+      var still = false
+      while (elapsedMs() < timeoutMs) {
+        Thread.sleep(STILL_POLL_MS)
+        val next = shot()
+        if (!next.contentEquals(last)) {
+          last = next
+          changedAt = elapsedMs()
+        } else if (elapsedMs() - changedAt >= quietMs) {
+          still = true
+          break
+        }
+      }
+      return buildJsonObject {
+        put("still", still)
+        put("waitedMs", elapsedMs())
+      }
+    } finally {
+      target.delete()
+    }
+  }
+
+  /**
+   * A supervisor's keep-data restart asks for a copy of the app's data first. apksim keeps it in
+   * the named instance across a restart, so nothing is copied: a marker naming the instance goes
+   * into `to`, and the next start reuses the instance only when it finds it (see
+   * [keepsInstanceData]).
+   */
+  private fun snapshotData(request: JsonObject): JsonObject {
+    request.string("to")?.let { File(it, KEPT_MARKER).writeText(instance) }
+    return buildJsonObject { put("files", "kept in apksim instance $instance") }
   }
 
   private fun screenshot(request: JsonObject): JsonObject {
@@ -691,6 +737,19 @@ internal class ApksimBridge(
         "FLAG_RECEIVER_REPLACE_PENDING" to 0x20000000,
         "FLAG_RECEIVER_REGISTERED_ONLY" to 0x40000000,
       )
+
+    private const val STILL_QUIET_MS = 400L // Stillness.DEFAULT_QUIET_MS
+    private const val STILL_TIMEOUT_MS = 3_000L // Stillness.DEFAULT_TIMEOUT_MS
+    private const val STILL_POLL_MS = 100L
+    private const val KEPT_MARKER = "apksim-instance"
+
+    /**
+     * Whether a start with the supervisor's restore directory [dir] reuses [instance]'s data: only
+     * when this bridge's own `snapshotData` marked it so. Any other restore is not one apksim can
+     * do.
+     */
+    fun keepsInstanceData(dir: File?, instance: String): Boolean =
+      dir != null && File(dir, KEPT_MARKER).let { it.isFile && it.readText() == instance }
 
     /** The API level apksim's framework is (android-17.0.0_r1). */
     const val APKSIM_SDK = 37

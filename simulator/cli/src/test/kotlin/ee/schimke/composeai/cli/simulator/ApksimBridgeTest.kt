@@ -214,15 +214,27 @@ class ApksimBridgeTest {
   }
 
   @Test
-  fun `a restart that keeps data finds nothing to copy and settles at once`() {
+  fun `a keep-data restart marks the instance, and only its own mark keeps the data`() {
+    val to = tmp.newFolder("snapshot")
+    val session = session("""{"id":1,"cmd":"snapshotData","to":"${to.path}"}""")
+    assertThat(session.reply(1)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(ApksimBridge.keepsInstanceData(to, "test")).isTrue()
+    assertThat(ApksimBridge.keepsInstanceData(to, "other")).isFalse()
+    assertThat(ApksimBridge.keepsInstanceData(tmp.newFolder("backup"), "test")).isFalse()
+    assertThat(ApksimBridge.keepsInstanceData(null, "test")).isFalse()
+  }
+
+  @Test
+  fun `wait until still compares screenshots, within its time`() {
     val session =
       session(
-        """{"id":1,"cmd":"snapshotData","to":"/tmp/x"}""",
-        """{"id":2,"cmd":"wait","until":"still","ms":5000}""",
+        """{"id":1,"cmd":"wait","until":"still","quietMs":100,"ms":5000}""",
+        """{"id":2,"cmd":"wait","until":"idle"}""",
       )
-    assertThat(session.reply(1)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
-    assertThat(session.reply(2)["result"]!!.jsonObject["still"]!!.jsonPrimitive.content)
-      .isEqualTo("true")
+    val result = session.reply(1)["result"]!!.jsonObject
+    assertThat(result["still"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.calls.count { it.startsWith("screenshot --instance test") }).isAtLeast(2)
+    assertThat(session.reply(2)["error"]!!.jsonPrimitive.content).contains("until: still")
   }
 
   @Test

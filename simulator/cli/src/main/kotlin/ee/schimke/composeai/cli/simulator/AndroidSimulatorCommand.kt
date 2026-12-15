@@ -2986,7 +2986,8 @@ class AndroidSimulatorCommand(
         addAll(listOf(launcher, "apksim-bridge", app.apk.absolutePath))
         addAll(listOf("--instance", instance))
         if (LaunchTopology.isWatch(app.device)) addAll(listOf("--profile", "wear"))
-        if (SimulatorSupervisor.RESTORE_PROPERTY !in launch.properties) add("--fresh")
+        val restoring = launch.properties[SimulatorSupervisor.RESTORE_PROPERTY]?.let(::File)
+        if (!ApksimBridge.keepsInstanceData(restoring, instance)) add("--fresh")
         if (!options.headless) add("--window")
       }
     }
@@ -3001,6 +3002,7 @@ class AndroidSimulatorCommand(
       emit = emit,
       log = PairedLaunch::log,
       control = options.control,
+      restores = false,
     )
   }
 
