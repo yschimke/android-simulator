@@ -85,7 +85,8 @@ public class RestoreCredentialSimTest {
     assertArrayEquals(
         MessageDigest.getInstance("SHA-256").digest("example.com".getBytes(StandardCharsets.UTF_8)),
         Arrays.copyOf(authData, 32));
-    assertEquals("Backed up to the cloud: BE and BS", 0x19, authData[32] & 0xff);
+    assertEquals("UP and BE, as Play services 26.48 sets them", 0x09, authData[32] & 0xff);
+    assertArrayEquals("The sign counter stays 0", new byte[4], Arrays.copyOfRange(authData, 33, 37));
     JSONObject client = new JSONObject(new String(clientData, StandardCharsets.UTF_8));
     assertEquals("webauthn.get", client.getString("type"));
     assertEquals(ORIGIN, client.getString("origin"));
@@ -95,6 +96,27 @@ public class RestoreCredentialSimTest {
     verify.update(authData);
     verify.update(MessageDigest.getInstance("SHA-256").digest(clientData));
     assertTrue(verify.verify(Base64.getUrlDecoder().decode(response.getString("signature"))));
+  }
+
+  @Test
+  public void theFlagsAndCounterAreTheSameForEveryKeyAndCall() throws Exception {
+    for (boolean cloud : new boolean[] {true, false}) {
+      JSONObject registration =
+          new JSONObject(sim.create("com.example", createJson(), cloud, ORIGIN).json);
+      assertFalse(
+          "The create response has no top-level authenticatorData",
+          registration.getJSONObject("response").has("authenticatorData"));
+      for (int i = 0; i < 3; i++) {
+        byte[] authData =
+            Base64.getUrlDecoder()
+                .decode(
+                    new JSONObject(sim.get("com.example", getJson(), ORIGIN).json)
+                        .getJSONObject("response")
+                        .getString("authenticatorData"));
+        assertEquals("cloud=" + cloud, 0x09, authData[32] & 0xff);
+        assertArrayEquals(new byte[4], Arrays.copyOfRange(authData, 33, 37));
+      }
+    }
   }
 
   @Test
@@ -110,12 +132,12 @@ public class RestoreCredentialSimTest {
   }
 
   @Test
-  public void aRequestForAnotherRelyingPartyFindsNoCredential() throws Exception {
+  public void aRequestForAnotherRelyingPartyStillGetsTheAppsKey() throws Exception {
     sim.create("com.example", createJson(), true, ORIGIN);
     String other = new JSONObject(getJson()).put("rpId", "staging.example.com").toString();
     RestoreCredentialSim.Outcome got = sim.get("com.example", other, ORIGIN);
     assertEquals(0, got.status);
-    assertNull(got.json);
+    assertNotNull("Play services 26.48 doesn't scope the key to its rp.id", got.json);
     JSONObject unscoped = new JSONObject(getJson());
     unscoped.remove("rpId");
     assertNotNull("No rpId: the app's one key", sim.get("com.example", unscoped.toString(), ORIGIN).json);
@@ -133,7 +155,28 @@ public class RestoreCredentialSimTest {
   @Test
   public void aRequestWithoutAUserIdIsAFidoFailure() throws Exception {
     String json = new JSONObject(createJson()).put("user", new JSONObject().put("name", "x")).toString();
-    assertEquals(RestoreCredentialSim.STATUS_FIDO_FAILURE, sim.create("com.example", json, false, ORIGIN).status);
+    RestoreCredentialSim.Outcome outcome = sim.create("com.example", json, false, ORIGIN);
+    assertEquals(RestoreCredentialSim.STATUS_FIDO_FAILURE, outcome.status);
+    assertEquals("As Play services names it", "RESTORE_CREDENTIAL_FIDO_FAILURE", outcome.message);
+    assertEquals("FIDO_FAILURE: user.id must be defined in requestJson", lastCall(sim).getString("outcome"));
+  }
+
+  @Test
+  public void aRequestWithoutAChallengeOrRpIdDropsTheConnection() throws Exception {
+    JSONObject noRpId = new JSONObject(createJson());
+    noRpId.getJSONObject("rp").remove("id");
+    JSONObject noChallenge = new JSONObject(createJson());
+    noChallenge.remove("challenge");
+    for (JSONObject json : new JSONObject[] {noRpId, noChallenge}) {
+      RestoreCredentialSim.Outcome outcome = sim.create("com.example", json.toString(), false, ORIGIN);
+      assertEquals(json.toString(), RestoreCredentialSim.STATUS_CONNECTION_SUSPENDED, outcome.status);
+    }
+    sim.create("com.example", createJson(), false, ORIGIN);
+    JSONObject get = new JSONObject(getJson());
+    get.remove("challenge");
+    assertEquals(
+        RestoreCredentialSim.STATUS_CONNECTION_SUSPENDED,
+        sim.get("com.example", get.toString(), ORIGIN).status);
   }
 
   @Test
@@ -221,6 +264,7 @@ public class RestoreCredentialSimTest {
 
     JSONObject read = largeBlobResult(sim.get("com.example", readJson(), ORIGIN));
     assertArrayEquals(payload, Base64.getUrlDecoder().decode(read.getString("blob")));
+    assertEquals("Play services repeats it under read", read.getString("blob"), read.getString("read"));
     assertEquals(
         "returned, largeBlob read (" + payload.length + " bytes)",
         lastCall(sim).getString("outcome"));
@@ -237,22 +281,72 @@ public class RestoreCredentialSimTest {
   }
 
   @Test
-  public void aWriteReplacesTheBlobAndAnEmptyWriteRemovesIt() throws Exception {
+  public void aWriteReplacesTheBlobAndAnEmptyWriteStoresAnEmptyOne() throws Exception {
     sim.create("com.example", createWithLargeBlobJson("required"), false, ORIGIN);
     sim.get("com.example", writeJson(b64(new byte[] {1, 2, 3})), ORIGIN);
     sim.get("com.example", writeJson(b64(new byte[] {4})), ORIGIN);
     assertEquals(b64(new byte[] {4}), largeBlobResult(sim.get("com.example", readJson(), ORIGIN)).getString("blob"));
-    sim.get("com.example", writeJson(""), ORIGIN);
-    assertFalse(largeBlobResult(sim.get("com.example", readJson(), ORIGIN)).has("blob"));
+    assertTrue(largeBlobResult(sim.get("com.example", writeJson(""), ORIGIN)).getBoolean("written"));
+    JSONObject read = largeBlobResult(sim.get("com.example", readJson(), ORIGIN));
+    assertEquals("", read.getString("blob"));
+    assertEquals("", read.getString("read"));
+    assertEquals("returned, largeBlob read (0 bytes)", lastCall(sim).getString("outcome"));
   }
 
   @Test
-  public void aKeyCreatedWithoutSupportWritesNothing() throws Exception {
-    sim.create("com.example", createJson(), true, ORIGIN);
-    assertFalse(largeBlobResult(sim.get("com.example", writeJson(b64(new byte[] {1})), ORIGIN)).getBoolean("written"));
-    assertEquals(
-        "returned, largeBlob not written (no largeBlob support)", lastCall(sim).getString("outcome"));
-    assertFalse(largeBlobResult(sim.get("com.example", readJson(), ORIGIN)).has("blob"));
+  public void anyKeyHoldsABlobWhateverItsCreateAsked() throws Exception {
+    JSONObject bogus = new JSONObject(createJson());
+    bogus.put("extensions", new JSONObject().put("largeBlob", new JSONObject().put("support", "bogus")));
+    JSONObject notAString = new JSONObject(createJson());
+    notAString.put("extensions", new JSONObject().put("largeBlob", new JSONObject().put("support", true)));
+    for (String create : new String[] {createJson(), bogus.toString(), notAString.toString()}) {
+      RestoreCredentialSim.Outcome created = sim.create("com.example", create, true, ORIGIN);
+      assertNull(
+          create,
+          new JSONObject(created.json).getJSONObject("clientExtensionResults").optJSONObject("largeBlob"));
+      assertTrue(largeBlobResult(sim.get("com.example", writeJson(b64(new byte[] {1})), ORIGIN)).getBoolean("written"));
+      assertEquals("returned, largeBlob written", lastCall(sim).getString("outcome"));
+      assertEquals(b64(new byte[] {1}), largeBlobResult(sim.get("com.example", readJson(), ORIGIN)).getString("blob"));
+    }
+  }
+
+  @Test
+  public void anEmptyLargeBlobInACreateReadsAsSupported() throws Exception {
+    JSONObject json = new JSONObject(createJson());
+    json.put("extensions", new JSONObject().put("largeBlob", new JSONObject()));
+    assertTrue(
+        new JSONObject(sim.create("com.example", json.toString(), true, ORIGIN).json)
+            .getJSONObject("clientExtensionResults")
+            .getJSONObject("largeBlob")
+            .getBoolean("supported"));
+  }
+
+  @Test
+  public void aReadThatIsNotTrueHasNoResult() throws Exception {
+    sim.create("com.example", createWithLargeBlobJson("preferred"), true, ORIGIN);
+    sim.get("com.example", writeJson(b64(new byte[] {1})), ORIGIN);
+    for (Object read : new Object[] {false, "yes", 1}) {
+      String request =
+          new JSONObject(getJson())
+              .put("extensions", new JSONObject().put("largeBlob", new JSONObject().put("read", read)))
+              .toString();
+      assertEquals(
+          String.valueOf(read),
+          0,
+          new JSONObject(sim.get("com.example", request, ORIGIN).json)
+              .getJSONObject("clientExtensionResults")
+              .length());
+    }
+  }
+
+  @Test
+  public void paddedAndWrappedWritesAreStoredUnpadded() throws Exception {
+    sim.create("com.example", createWithLargeBlobJson("preferred"), true, ORIGIN);
+    String[][] cases = {{"AQ==", "AQ"}, {"AAE=", "AAE"}, {"QUJD\n", "QUJD"}, {"QU JD", "QUJD"}};
+    for (String[] c : cases) {
+      assertTrue(c[0], largeBlobResult(sim.get("com.example", writeJson(c[0]), ORIGIN)).getBoolean("written"));
+      assertEquals(c[0], c[1], largeBlobResult(sim.get("com.example", readJson(), ORIGIN)).getString("blob"));
+    }
   }
 
   @Test
@@ -277,7 +371,9 @@ public class RestoreCredentialSimTest {
 
     String[] rejected = {
       writeJson("ab+/"), // standard base64
-      writeJson("AQ=="), // padded
+      writeJson("AQ="), // padding short of a whole quantum
+      writeJson("A"), // no whole byte
+      writeJson("AQ==AQ"), // padding in the middle
       writeJson(JSONObject.NULL),
       writeJson(42),
       writeJson(b64(new byte[RestoreKeys.MAX_LARGE_BLOB_BYTES + 1])),
@@ -298,8 +394,9 @@ public class RestoreCredentialSimTest {
           .toString(),
     };
     for (String request : rejected) {
-      assertEquals(
-          request, RestoreCredentialSim.STATUS_FIDO_FAILURE, sim.get("com.example", request, ORIGIN).status);
+      RestoreCredentialSim.Outcome outcome = sim.get("com.example", request, ORIGIN);
+      assertEquals(request, RestoreCredentialSim.STATUS_FIDO_FAILURE, outcome.status);
+      assertEquals(request, "RESTORE_CREDENTIAL_FIDO_FAILURE", outcome.message);
     }
     assertEquals(
         "A rejected write leaves the blob as it was",

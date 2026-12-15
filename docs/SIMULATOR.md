@@ -70,6 +70,65 @@ The simulator is not an emulator: it runs the app's classes on the host JVM over
 Android, with the system around them simulated. What that leaves out is in
 [Constraints](#constraints).
 
+### The apksim backend (experimental)
+
+The Android CLI (1.1 and later) carries an experimental `android apksim`: the real AOSP framework
+(API 37) on a host build of ART, with system services faked in one process, on macOS arm64 and
+Linux x86_64. It installs and runs an APK's own dex with no conversion, so a plain phone app is
+idle in under a second where the simulator's first launch converts its classes first. It has none
+of what this document describes beyond that: no Play services, form factors, system UI, scripted
+device state, findings or reload.
+
+`simulator_launch` with `backend: "apksim"` runs the app there, through `android-simulator
+apksim-bridge <apk>`, which speaks [the control channel](#the-control-channel) over apksim's own
+commands. It takes `apk`, `headless`, `formFactor` (as apksim's profile: phone, wear, tv, car as
+`auto`) and `fresh`, and refuses the other launch arguments. These commands are mapped: `info`,
+`ping`, `screenshot`, `hierarchy`, `find`, `tap` and `longPress` (by point or
+[selector](#the-control-channel)), `swipe`, `key`, `back`, `text`, `rotate`, `startActivity`,
+`broadcast`, `forceStop`, `logcat` (`dump`), `wait` (`until: still`) and `quit`; `{"cmd":"apksim","args":[...]}` runs any
+`android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). Any other command, and any field a
+mapped command cannot honour here (another display, `startActivity`'s `forceStop`, `screenshot`'s
+`vision`), answers an error naming the backend. The app's log is `simulator_logs`'.
+
+apksim checks APK signatures as a device does (a debug build is signed). Commands go over the
+control socket that apksim's engine serves for the app (`~/.apksim/run/<instance>/control.sock`,
+the one `android apksim` itself talks to): a tap or key takes about 2 ms, a hierarchy about 50 ms
+and a screenshot about 150 ms. The `ready` event and `info` say which `transport` is in use. That
+socket is undocumented, so when it is missing or a command cannot be sent the bridge falls back to
+one `android apksim` invocation per command, about 0.6 s each; `--transport cli` (or
+`ANDROID_SIMULATOR_APKSIM_TRANSPORT=cli`) always does. `android` is found on `PATH`, or
+`ANDROID_SIMULATOR_APKSIM_ANDROID` names it; the first launch downloads apksim's pack (about
+320 MB).
+
+**Mixing backends.** In a multi-device launch, `--backend <device>=apksim` runs that device on
+apksim while the others stay in this simulator, all on one control channel: commands carry
+`"device"` as for any other launch. The first device stays in this simulator, and an apksim device
+runs exactly one app, started at launch. It gets apksim's profile for its form factor, found as for any
+device (a `watch` is a watch, `tv` a TV, `car` a car, otherwise the APK's): phone, wear, tv or
+auto. apksim has no glasses or XR profile, so those devices are refused.
+An apksim device joins no bus: it does not see the other
+devices' broadcasts, providers or Data Layer, so a phone and watch pair on apksim is not yet a
+pair. `restart` works on an apksim device: by default the app keeps its data, which stays in its
+named apksim instance, and with `clearData` it starts fresh, as every launch does. `restore` from a
+backup set is refused on an apksim device. `wait` `until: still` compares screenshots, about
+0.25 s apart over the socket, so it settles more coarsely than the simulator's. A `swipe` with
+`holdMs` is a drag of `down`, a pause and five `move`s.
+
+```sh
+android-simulator --app phone:app.apk --app tablet:other.apk --backend tablet=apksim --control stdio
+```
+
+**Comparing backends.** `android-simulator compare <app.apk> [--steps steps.jsonl] [--out dir]`
+runs the APK on both backends at the same display: apksim first, and this simulator with
+qualifiers matching apksim's dp size and density. It sends each step (one control-channel command
+a line, as `{"cmd":"tap","text":"Photos"}`) to both, and after the launch and each step captures
+both screens and their UI text. `<out>/index.html` shows them side by side with a difference image,
+and `report.json` lists each capture's pixel difference, text on one screen only, and commands that
+failed on one backend only. It exits 1 when any capture differs by more than `--threshold` (2% of
+the pixels by default). A difference means one of them is wrong, most often a shadow here. Some
+differences are expected: apksim exits when its last activity finishes, so `back` from the first
+screen leaves it with no screenshot.
+
 ## What Robolectric already has
 
 Robolectric ships the window half itself: the `simulator` module (beta since 4.15, on both
@@ -1221,8 +1280,13 @@ verify (the assertion's `userHandle` is the `user.id` it was created with, its o
 `E2eeUnavailableException` for `isCloudBackupEnabled = true` on a device without a screen lock or
 while `blockstore` `e2ee` is off. A launch has no screen lock: `--screen-lock` starts with one (the
 way to give an `--instrument` or `--android-test` run one), and `{"cmd":"biometric","secure":true}`
-sets one while the app runs. A request
-without `rp.id`, `user.id` or `challenge` fails as Play services' FIDO check does. `pm clear`
+sets one while the app runs. As Play services 26.48.32 answers them on an emulator: a create without
+`rp.id` or `challenge`, or a get without `challenge`, drops the call (status 20,
+`CreateCredentialUnknownException` / `GetCredentialUnknownException`); a `user.id` that is not 1 to
+64 bytes fails Play services' FIDO check (`RESTORE_CREDENTIAL_FIDO_FAILURE`, 40202, with no more
+detail for the app; the `restoreCredential` history says what failed); a get returns the app's key
+whatever `rpId` it names; and every key's authenticator data has the UP and BE flags (never UV or BS,
+cloud or not) and a sign counter that stays 0. `pm clear`
 (`clearData`) deletes the app's key, as on a device. Each create checks the `rp.id`'s Digital Asset
 Links, reported by default ([below](#digital-asset-links---asset-links)).
 
@@ -1282,36 +1346,42 @@ extension (Play services 26.43 and later): a sign-in token or account metadata t
 phone with the key, end-to-end encrypted, with no WebAuthn server. The simulated Play services
 (26.48) answers it:
 
-- **Create.** `"extensions":{"largeBlob":{"support":"preferred"}}` (or `"required"`) in
-  `CreateRestoreCredentialRequest`'s JSON makes a key that holds a blob, and the response's
-  `clientExtensionResults.largeBlob.supported` is `true`. `read` or `write` in a create fails as Play
-  services' FIDO check does (`CreateRestoreCredentialDomException`).
+- **Create.** `"extensions":{"largeBlob":{"support":"preferred"}}` (or `"required"`, or
+  `"largeBlob":{}` with no `support`) in `CreateRestoreCredentialRequest`'s JSON answers
+  `clientExtensionResults.largeBlob.supported: true`. Any other `support` value (`"bogus"`, `true`)
+  gets no `largeBlob` result. `read` or `write` in a create fails Play services' FIDO check
+  (`CreateRestoreCredentialDomException`).
 - **Write.** A `GetRestoreCredentialOption` with `"extensions":{"largeBlob":{"write":"<base64url>"}}`
-  stores the bytes in the key and returns `clientExtensionResults.largeBlob.written: true`
-  (`false` for a key created without support). Each write replaces the last. These fail, as
-  `GetCredentialUnknownException`: a value that is not an unpadded base64url string (`+`, `/`, `=`,
-  `null`, a number), more than 16,384 bytes, more than one `allowCredentials` entry, and `read` with
-  `write`.
-- **Read.** `"extensions":{"largeBlob":{"read":true}}` returns the bytes as
-  `clientExtensionResults.largeBlob.blob`, absent when none was written; the assertion is returned
-  either way.
+  stores the bytes in the key and returns `clientExtensionResults.largeBlob.written: true`. Every key
+  holds a blob, whatever its create asked. Each write replaces the last, and `""` stores an empty
+  blob. The value is decoded as `android.util.Base64.decode(…, URL_SAFE)` does: padding (`AQ==`),
+  spaces and line breaks are accepted, and the blob is kept unpadded. These fail, as
+  `GetCredentialUnknownException` (40202, `RESTORE_CREDENTIAL_FIDO_FAILURE`), leaving the blob as it
+  was: `+` or `/`, padding that doesn't end a whole quantum (`AQ=`, `AQ==AQ`), a length of 1 mod 4,
+  `null`, a number, more than 16,384 bytes, more than one `allowCredentials` entry, and `read: true`
+  with `write`. One `allowCredentials` entry, even naming another credential, writes to the app's key.
+- **Read.** `"extensions":{"largeBlob":{"read":true}}` returns the bytes twice, as
+  `clientExtensionResults.largeBlob.blob` and `.read`, or `largeBlob: {}` when none was written. The
+  assertion is returned either way. A `read` that isn't `true` (`false`, `"yes"`, `1`) and an empty
+  `largeBlob: {}` in a get have no result.
 - **Where it goes.** The blob is part of the key: it moves with it on `backup` / `restore` (cloud
   only for a key created with `isCloudBackupEnabled`), it keeps the key's backup setting, and a
   `clearCredentialState(TYPE_CLEAR_RESTORE_CREDENTIAL)`, `pm clear`, an uninstall or the command's
-  `clear` deletes it with the key.
+  `clear` deletes it with the key. A new key starts with none.
 - **An older Play services.** `{"cmd":"restoreCredential","largeBlob":false}` (or a `--state`
   fixture's `restoreCredential` section) plays one older than 26.43: the extension is ignored, so a
   create succeeds without `supported` and a read has no `blob`, which is the fallback the guide
   asks apps to handle.
 
 `restoreCredential`'s state has `largeBlob` (whether the extension is answered) and, per key,
-`largeBlobSupported` and `largeBlobBytes`, the size of the blob held (not its contents). The history
-says what each call did: `created (cloud), largeBlob supported`, `returned, largeBlob written`,
-`returned, largeBlob read (312 bytes)`, `returned, no largeBlob`.
+`largeBlobSupported` (what its create answered) and `largeBlobBytes`, the size of the blob held (not
+its contents). The history says what each call did: `created (cloud), largeBlob supported`,
+`returned, largeBlob written`, `returned, largeBlob read (312 bytes)`, `returned, no largeBlob`.
 
-How a real phone answers these is not yet checked against an emulator with the latest Play services,
-so the details above (the strict base64url check, what a write to a key without support returns)
-follow the guide and the WebAuthn spec.
+All of the above was checked against Google Play services 26.48.32 (260800-1038320082) on an Android
+37.2 Google Play emulator, with cloud and device-transfer-only keys, which answered alike. Not yet
+checked: an actual cloud restore or device transfer of the blob to a second phone, and a Play services
+older than 26.43.
 
 #### Digital Asset Links (`--asset-links`)
 

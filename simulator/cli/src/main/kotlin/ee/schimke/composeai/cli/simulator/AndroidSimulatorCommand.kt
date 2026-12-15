@@ -2777,6 +2777,21 @@ class AndroidSimulatorCommand(
     /** Where a sandboxed app reaches its device's bus, if not at its loopback port. */
     busSocketOf: (String) -> File? = { null },
   ): Int {
+    val backends = runCatching {
+      LaunchTopology.backends(args.flagValuesAll("--backend"), topology)
+    }
+      .getOrElse { fail(it.message ?: "$it") }
+    val apksimDevices = backends.filterValues { it == LaunchTopology.APKSIM }.keys
+    // Before anything starts: a device apksim has no profile for is refused, not run as a phone.
+    runCatching {
+      topology
+        .filter { it.device in apksimDevices && it.process == null }
+        .forEach(::apksimProfileOf)
+    }
+      .onFailure { fail(it.message ?: "$it") }
+    // apksim runs every component of an app in its one process: no simulator per process.
+    @Suppress("NAME_SHADOWING")
+    val topology = topology.filter { it.device !in apksimDevices || it.process == null }
     val (names, aliases) =
       runCatching {
         LaunchTopology.names(topology) { ApkFormFactor.packageOf(it) ?: it.nameWithoutExtension }
@@ -2799,6 +2814,7 @@ class AndroidSimulatorCommand(
     val withWorld = "--no-world" !in args
     val buses =
       devices
+        .filter { it !in apksimDevices }
         .filter { device -> withWorld || topology.count { it.device == device } > 1 }
         .associateWith { device ->
           val lazy = topology.indices.filter { topology[it].device == device && topology[it].lazy }
@@ -2906,12 +2922,16 @@ class AndroidSimulatorCommand(
         .filter { !topology[it].lazy }
         .map { i ->
           names[i] to
-            supervise(
-              names[i],
-              if (i == 0) first else conversionOf(topology[i].apk),
-              optionsOf(topology[i]),
-              emit,
-            )
+            if (topology[i].device in apksimDevices) {
+              superviseApksim(names[i], topology[i], options, emit)
+            } else {
+              supervise(
+                names[i],
+                if (i == 0) first else conversionOf(topology[i].apk),
+                optionsOf(topology[i]),
+                emit,
+              )
+            }
         }
     val onDemand =
       topology.indices
@@ -2953,6 +2973,62 @@ class AndroidSimulatorCommand(
     sdcards.values.forEach { it.deleteRecursively() }
     processData.values.forEach { it.deleteRecursively() }
     return exit
+  }
+
+  /**
+   * [app]'s device on `--backend <device>=apksim`: `android-simulator apksim-bridge`, which runs
+   * the APK in the Android CLI's `android apksim` and speaks the control channel, under a
+   * supervisor as a simulator JVM is. Its data lives in a named apksim instance: a launch starts it
+   * `--fresh`, as a simulator starts with no data, and so does a `restart` that clears data; one
+   * that keeps it (the supervisor's restore property is set once the bridge answered its
+   * `snapshotData`) starts the same instance as it was.
+   */
+  /**
+   * [app]'s apksim profile, from its device's form factor as a simulator device gets it
+   * (`deviceOptions`): a watch is a watch, else the device name's hint, else the APK's. One apksim
+   * has no profile for is refused.
+   */
+  private fun apksimProfileOf(app: LaunchTopology.App): String =
+    LaunchTopology.apksimProfile(
+      if (LaunchTopology.isWatch(app.device)) ApkFormFactor.WEAR
+      else LaunchTopology.formFactorHint(app.device) ?: ApkFormFactor.detect(app.apk),
+    )
+
+  private fun superviseApksim(
+    name: String,
+    app: LaunchTopology.App,
+    options: Options,
+    emit: (String) -> Unit,
+  ): SimulatorSupervisor {
+    val launcher = DesktopCommand.launcherScript()?.path ?: "android-simulator"
+    // This session's own: another session's device of the same name has its own data. Kept
+    // across restarts, and removed when this JVM ends.
+    val profile = apksimProfileOf(app)
+    val instance = ApksimCli.uniqueInstance("android-simulator-$name")
+    Runtime.getRuntime().addShutdownHook(Thread { ApksimCli.removeInstance(instance) })
+    val command = { launch: SimulatorSupervisor.Launch ->
+      buildList {
+        addAll(listOf(launcher, "apksim-bridge", app.apk.absolutePath))
+        addAll(listOf("--instance", instance))
+        addAll(listOf("--profile", profile))
+        val restoring = launch.properties[SimulatorSupervisor.RESTORE_PROPERTY]?.let(::File)
+        if (!ApksimBridge.keepsInstanceData(restoring, instance)) add("--fresh")
+        if (!options.headless) add("--window")
+      }
+    }
+    val initial = SimulatorSupervisor.Launch(app.apk, emptyList())
+    System.err.println(
+      "compose-preview android-simulator: $name: ${command(initial).joinToString(" ")}",
+    )
+    return SimulatorSupervisor(
+      device = name,
+      initial = initial,
+      command = command,
+      emit = emit,
+      log = PairedLaunch::log,
+      control = options.control,
+      restores = false,
+    )
   }
 
   /**
@@ -4657,6 +4733,12 @@ class AndroidSimulatorCommand(
                               composites it into screenshots; the app's simulator keeps
                               the bar's window (its inset, swipe and node) but not its
                               icons. Needs the world.
+        --backend <device>=apksim
+                              Experimental: run that device's app in the Android CLI's
+                              `android apksim` (the real AOSP framework on a host ART) via
+                              `android-simulator apksim-bridge`, as `--pair w.apk --backend
+                              watch=apksim`. On the control channel as any device, but on no
+                              device bus or Data Layer; not the first device (repeatable).
         --one-process         Run all of an app's components in its one simulator, whatever
                               android:process they declare. By default each other process
                               (":remote") is a simulator of its own, started when something
