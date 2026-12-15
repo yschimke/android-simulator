@@ -616,6 +616,19 @@ public final class Credentials {
       else failCreate(pending, CreateCredentialException.TYPE_USER_CANCELED, "cancelled");
     } else if ("google".equals(answer) && pending.get != null) {
       Bundle google = google(pending.get);
+      String refusal = google == null ? googleRefusal(pending.get) : null;
+      if (refusal != null) {
+        // An unregistered server client id: Play services refuses it, as the automatic path does.
+        waiting.remove(pending);
+        if ("reauth".equals(refusal)) {
+          event(pending, "answered", "google reauth");
+          failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "[16] Account reauth failed.");
+        } else {
+          event(pending, "answered", "google " + refusal);
+          failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available");
+        }
+        return describe(pending).put("answered", true).object();
+      }
       if (google == null) {
         throw new IllegalArgumentException(
             "no Google account to answer with: sign one in with {\"cmd\":\"auth\",\"action\":\"signIn\"}");

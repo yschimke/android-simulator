@@ -161,4 +161,28 @@ public class CredentialsPrepareAndGoogleTest {
     assertEquals(GetCredentialException.TYPE_USER_CANCELED, error.getType());
     assertEquals("[16] Account reauth failed.", error.getMessage());
   }
+
+  @Test
+  public void anAskedForGoogleAnswerIsRefusedForAnUnregisteredClient() throws Exception {
+    Credentials.command(new JSONObject().put("policy", "ask"));
+    FakeGoogle google = new FakeGoogle();
+    google.refusal = "reauth";
+    Credentials.googleAccounts = google;
+    GetCredentialRequest request =
+        new GetCredentialRequest.Builder(new Bundle())
+            .addCredentialOption(
+                new CredentialOption.Builder(Credentials.GOOGLE_ID, new Bundle(), new Bundle()).build())
+            .build();
+    AtomicReference<GetCredentialResponse> got = new AtomicReference<>();
+    AtomicReference<GetCredentialException> error = new AtomicReference<>();
+    cm.getCredential(RuntimeEnvironment.getApplication(), request, new CancellationSignal(), Runnable::run, into(got, error));
+    ShadowLooper.idleMainLooper();
+    assertNull(error.get());
+
+    Credentials.command(new JSONObject().put("answer", "google"));
+    ShadowLooper.idleMainLooper();
+    assertNull(got.get());
+    assertEquals(GetCredentialException.TYPE_USER_CANCELED, error.get().getType());
+    assertEquals("[16] Account reauth failed.", error.get().getMessage());
+  }
 }

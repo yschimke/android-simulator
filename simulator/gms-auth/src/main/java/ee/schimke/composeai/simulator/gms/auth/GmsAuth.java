@@ -158,6 +158,7 @@ public final class GmsAuth {
     accessToken = DEFAULT_ACCESS_TOKEN;
     serverAuthCode = DEFAULT_SERVER_AUTH_CODE;
     scopes = DEFAULT_SCOPES;
+    serverClientIds = null; // every client registered, as on a fresh launch
     errorCode = 0;
     fidoAvailable = true;
     smsRetrieverActive = false;
