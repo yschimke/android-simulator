@@ -1104,7 +1104,12 @@ public final class Credentials {
                     .object();
       } else {
         String title;
-        if (entries.length() > 1) title = "Choose an account for " + label;
+        boolean passkeysOnly = true;
+        for (int i = 0; i < entries.length(); i++) {
+          if (!"passkey".equals(entries.getJSONObject(i).getString("kind"))) passkeysOnly = false;
+        }
+        if (entries.length() > 1 && passkeysOnly) title = "Choose a saved passkey for " + label;
+        else if (entries.length() > 1) title = "Choose an account for " + label;
         else if ("passkey".equals(entries.getJSONObject(0).getString("kind"))) {
           title = "Use your saved passkey for " + label;
         } else {
@@ -1142,6 +1147,18 @@ public final class Credentials {
       return;
     }
     String credentialId = entry.optString("credentialId");
+    if (!deviceSecure()) {
+      // GPM can't verify the user, so it won't sign: it asks for a screen lock, and backing out of
+      // that is the app's error.
+      pending.sheet =
+          new Protocol.Json()
+              .put("sheet", "setUpScreenLock")
+              .put("title", "Set up screen lock to use passkeys")
+              .object();
+      event(pending, "answered", "cancel");
+      failGet(pending, GET_DOM + "TYPE_CONSTRAINT_ERROR", "Screen lock is missing.");
+      return;
+    }
     int option = entry.optInt("option", 0);
     String requestJson =
         option < pending.options.size() ? pending.options.get(option) : pending.requestJson;

@@ -150,6 +150,11 @@ public class CredentialsPasskeyTest {
 
   @After
   public void tearDown() throws Exception {
+    // Nothing left waiting for the next test's answers.
+    while (Credentials.command(new JSONObject()).getJSONArray("waiting").length() > 0) {
+      Credentials.command(new JSONObject().put("answer", "cancel"));
+    }
+    ShadowLooper.idleMainLooper();
     Credentials.command(new JSONObject().put("policy", "auto").put("forget", true));
     Credentials.protocol = null;
     Credentials.passkeys = null;
@@ -568,5 +573,24 @@ public class CredentialsPasskeyTest {
     CreateCredentialException error = create(Credentials.PUBLIC_KEY, CREATE_JSON).error.get();
     assertEquals(Credentials.CREATE_DOM + "TYPE_INVALID_STATE_ERROR", error.getType());
     assertNull("Not replaced", provider.registeredOnOtherDevice);
+  }
+
+  @Test
+  public void aGetWithoutAScreenLockIsAConstraintError() throws Exception {
+    secure(false);
+    provider.keys.put(new JSONObject().put("credentialId", "k1"));
+    GetCredentialException error = get(GET_JSON, false).error.get();
+    assertEquals(Credentials.GET_DOM + "TYPE_CONSTRAINT_ERROR", error.getType());
+    assertEquals("Screen lock is missing.", error.getMessage());
+    assertEquals("setUpScreenLock", lastSheet().optString("sheet"));
+  }
+
+  @Test
+  public void severalPasskeysAloneAreChooseASavedPasskey() throws Exception {
+    provider.keys.put(new JSONObject().put("credentialId", "k1"));
+    provider.keys.put(new JSONObject().put("credentialId", "k2"));
+    Credentials.command(new JSONObject().put("policy", "ask"));
+    get(GET_JSON, false);
+    assertTrue(lastSheet().optString("title").startsWith("Choose a saved passkey for "));
   }
 }

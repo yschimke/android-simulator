@@ -1273,9 +1273,11 @@ does on an Android 37.2 Google Play emulator; each step and error below was chec
   and the registration returned.
 - **Get** (`GetPublicKeyCredentialOption`, with `GetPasswordOption` too if asked). The `rpId`'s
   passkeys, if its asset links name the app, narrowed to `allowCredentials`, and the saved
-  passwords: one is "Use your saved passkey for <app>" (or password), more "Choose an account
-  for <app>". Every passkey option is searched, each with its own `rpId`, `allowCredentials` and
-  challenge. A passkey is returned after the screen lock, a password without it. With nothing
+  passwords: one is "Use your saved passkey for <app>" (or password), several passkeys "Choose a
+  saved passkey for <app>", passkeys and passwords "Choose an account for <app>". Every passkey option is searched, each with its own `rpId`, `allowCredentials` and
+  challenge. A passkey is returned after the screen lock, a password without it; on a device
+  without a screen lock, picking a passkey shows "Set up screen lock to use passkeys", which ends
+  in `GetPublicKeyCredentialDomException` (`ConstraintError`) "Screen lock is missing.". With nothing
   to offer, the "Sign in another way" sheet is dismissed: `GetCredentialCancellationException`
   "User cancelled the selector" (an `rpId` that isn't verified looks the same). With
   `allowCredentials` naming no saved passkey, "Choose which device has your passkey" is
