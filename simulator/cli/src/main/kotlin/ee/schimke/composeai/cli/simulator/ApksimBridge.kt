@@ -48,11 +48,18 @@ internal class ApksimBridge(
   private val err: PrintStream = System.err,
   /** What the app exiting does: the bridge exits with it, as the simulator's JVM would. */
   private val onAppExit: (Int) -> Unit = { exitProcess(it) },
+  /**
+   * The app ending (its last activity finished, a crash) leaves the bridge running, as a supervised
+   * simulator does, so `restart` can start it again; `quit` ends the bridge.
+   */
+  private val keepAlive: Boolean = false,
 ) {
   private val json = Json { ignoreUnknownKeys = true }
   @Volatile private var app: Process? = null
   @Volatile private var component: String? = null
-  private val idle = CompletableFuture<JsonObject>()
+  @Volatile private var idle = CompletableFuture<JsonObject>()
+  /** Why the app is not running, once it ended by itself (with [keepAlive]). */
+  @Volatile private var ended: String? = null
   private val startup = linkedMapOf<String, JsonPrimitive>()
   private val profileInfo = linkedMapOf<String, JsonPrimitive>()
   private val control = controlSocket?.let(::ApksimControl)
@@ -69,20 +76,11 @@ internal class ApksimBridge(
       return EXIT_NOT_STARTED
     }
     val engine = version.stdoutText().lineSequence().firstOrNull { it.isNotBlank() }?.trim()
-    val process =
-      cli.start(listOf(apk.absolutePath, "--instance", instance) + launchFlags).also { app = it }
-    thread(isDaemon = true, name = "apksim-$instance-output") {
-      process.inputStream.bufferedReader().useLines { lines -> lines.forEach(::onAppLine) }
-      val code = process.waitFor()
-      idle.completeExceptionally(IllegalStateException("apksim exited ($code)"))
-    }
     val ready =
       try {
-        idle.get(READY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        launch(fresh = "--fresh" in launchFlags)
       } catch (e: Exception) {
-        val code = if (process.waitFor(2, TimeUnit.SECONDS)) process.exitValue() else null
-        err.println("apksim-bridge: the app did not become idle: ${exitReason(code)}")
-        stop(process)
+        err.println("apksim-bridge: ${e.message}")
         return EXIT_NOT_STARTED
       }
     emit(
@@ -98,10 +96,59 @@ internal class ApksimBridge(
             .toMap(),
       ),
     )
+    input.lineSequence().forEach { line ->
+      if (line.isBlank()) return@forEach
+      val request = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull()
+      if (request == null) {
+        err.println("apksim-bridge: not a JSON object: $line")
+        return@forEach
+      }
+      emit(reply(request))
+      // With the app gone, `quit` has nothing to quit but the bridge.
+      if (keepAlive && request.string("cmd") == "quit") return finish()
+    }
+    return finish()
+  }
+
+  private fun finish(): Int {
+    app?.let(::stop)
+    control?.close()
+    return 0
+  }
+
+  /**
+   * Starts the app in [instance] (`--fresh` wipes its data first) and waits for apksim to say it is
+   * idle: the `ready` information. Its ending is reported as an `exit` event and, without
+   * [keepAlive], ends the bridge, unless a `restart` replaced it first.
+   */
+  private fun launch(fresh: Boolean): JsonObject {
+    val flags = launchFlags.filter { it != "--fresh" } + if (fresh) listOf("--fresh") else listOf()
+    val ready = CompletableFuture<JsonObject>()
+    idle = ready
+    component = null
+    startup.clear()
+    val process = cli.start(listOf(apk.absolutePath, "--instance", instance) + flags)
+    app = process
+    ended = null
+    thread(isDaemon = true, name = "apksim-$instance-output") {
+      process.inputStream.bufferedReader().useLines { lines -> lines.forEach(::onAppLine) }
+      val code = process.waitFor()
+      ready.completeExceptionally(IllegalStateException("apksim exited ($code)"))
+    }
+    val info =
+      try {
+        ready.get(READY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+      } catch (e: Exception) {
+        val code = if (process.waitFor(2, TimeUnit.SECONDS)) process.exitValue() else null
+        app = null
+        stop(process)
+        throw IllegalStateException("the app did not become idle: ${exitReason(code)}")
+      }
     // The app ending (its last activity finished, a crash, an ANR) ends the bridge, as the
-    // simulator's JVM ending does.
+    // simulator's JVM ending does; with keepAlive it waits for a restart.
     thread(isDaemon = true, name = "apksim-$instance-exit") {
       val code = process.waitFor()
+      if (app !== process) return@thread // Replaced by a restart.
       emit(
         buildJsonObject {
           put("event", "exit")
@@ -111,20 +158,57 @@ internal class ApksimBridge(
       )
       out.flush()
       err.flush()
-      onAppExit(code)
+      if (keepAlive) ended = "exit $code: ${exitReason(code)}" else onAppExit(code)
     }
-    input.lineSequence().forEach { line ->
-      if (line.isBlank()) return@forEach
-      val request = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull()
-      if (request == null) {
-        err.println("apksim-bridge: not a JSON object: $line")
-        return@forEach
-      }
-      emit(reply(request))
-    }
-    stop(process)
+    return info
+  }
+
+  /**
+   * `restart`: the app again in the same apksim instance, keeping its data unless `keepData` is
+   * false (or `clearData` true), then, unless `settle` is false, waiting for its screen to come to
+   * rest. The answer has the shape of the supervisor's ([SimulatorSupervisor.restart]).
+   */
+  private fun restart(request: JsonObject): JsonObject {
+    val keepData = request.boolean("keepData") ?: (request.boolean("clearData") != true)
+    val settle = request.boolean("settle") != false
+    val start = System.nanoTime()
+    fun since(t: Long) = (System.nanoTime() - t) / 1_000_000
+    val old = app
+    app = null // Its exit is this restart's, not the app's.
+    old?.let(::stop)
     control?.close()
-    return 0
+    socketFailed = false
+    val stopMs = since(start)
+    val spawn = System.nanoTime()
+    val ready = launch(fresh = !keepData)
+    val startMs = since(spawn)
+    val settled =
+      if (settle) {
+        runCatching { waitStill(buildJsonObject { put("until", "still") }) }
+          .getOrElse {
+            buildJsonObject {
+              put("still", false)
+              put("error", it.message ?: "$it")
+            }
+          }
+      } else null
+    emit(
+      buildJsonObject {
+        put("event", "restarted")
+        put("reason", "restart")
+        put("totalMs", since(start))
+      },
+    )
+    return buildJsonObject {
+      put("reason", "restart")
+      put("keptData", keepData)
+      put("stopMs", stopMs)
+      put("startMs", startMs)
+      settled?.let { put("settle", it) }
+      put("totalMs", since(start))
+      ready["startup"]?.let { put("startup", it) }
+      put("info", JsonObject(ready.filterKeys { it != "startup" }))
+    }
   }
 
   /** The reply to one request: `{"id", "ok": true, "result"}` or `{"id", "ok": false, "error"}`. */
@@ -153,6 +237,11 @@ internal class ApksimBridge(
   private fun handle(request: JsonObject): JsonObject {
     val cmd = request.string("cmd") ?: throw IllegalArgumentException("`cmd` is required")
     checkFields(cmd, request)
+    ended?.let { why ->
+      if (cmd != "restart" && cmd != "ping" && cmd != "quit") {
+        throw IllegalStateException("the app is not running ($why); restart it")
+      }
+    }
     return when (cmd) {
       "ping" -> buildJsonObject { put("pong", true) }
       // A supervisor's restart that keeps the app's data asks for a copy first. apksim keeps the
@@ -175,7 +264,10 @@ internal class ApksimBridge(
       "broadcast" -> am(listOf("broadcast") + intentArgs(request))
       "forceStop" -> am(listOf("force-stop", packageName()))
       "logcat" -> logcat(request)
-      "quit" -> text(ctl("quit")).let { buildJsonObject { put("quit", it) } }
+      "quit" ->
+        if (ended != null) buildJsonObject { put("quit", "the app had ended; the bridge ends") }
+        else text(ctl("quit")).let { buildJsonObject { put("quit", it) } }
+      "restart" -> restart(request)
       // An escape hatch for what is not mapped yet: `{"cmd":"apksim","args":["dumpsys","window"]}`.
       "apksim" -> {
         val args =
@@ -678,7 +770,8 @@ internal class ApksimBridge(
     } catch (e: ApksimControl.TimedOut) {
       ApksimCli.Run(124, ByteArray(0), e.message ?: "timed out")
     } catch (e: java.io.IOException) {
-      val gone = app?.isAlive == false
+      // The socket closing is usually the app ending: give its process a moment to say so.
+      val gone = app?.waitFor(EXIT_GRACE_MS, TimeUnit.MILLISECONDS) == true
       ApksimCli.Run(if (gone) 3 else 1, ByteArray(0), "control socket: ${e.message}")
     }
   }
@@ -895,6 +988,7 @@ internal class ApksimBridge(
         "wait" to setOf("until", "ms", "settleMs", "quietMs", "display"),
         "snapshotData" to setOf("to"),
         "quit" to emptySet(),
+        "restart" to setOf("keepData", "clearData", "settle"),
         "apksim" to setOf("args"),
       )
     private val ENVELOPE = setOf("cmd", "id", "device")
@@ -934,6 +1028,7 @@ internal class ApksimBridge(
     private const val READY_TIMEOUT_MS = 2 * 60_000L
     private const val COMMAND_TIMEOUT_MS = 30_000L
     private const val QUIT_WAIT_MS = 3_000L
+    private const val EXIT_GRACE_MS = 500L
     private const val LONG_PRESS_MS = 600
     private const val SWIPE_MS = 300
     private const val LOGCAT_LINES = 200
@@ -961,6 +1056,7 @@ internal class ApksimBridge(
         "wait",
         "snapshotData",
         "quit",
+        "restart",
         "apksim",
       )
 
@@ -1054,7 +1150,14 @@ internal class ApksimBridge(
       }
       val socket = if (transport == "cli") null else ApksimControl.socketOf(instance)
       val code =
-        ApksimBridge(apk, instance, flags, controlSocket = socket).run(System.`in`.bufferedReader())
+        ApksimBridge(
+            apk,
+            instance,
+            flags,
+            controlSocket = socket,
+            keepAlive = "--keep-alive" in rest,
+          )
+          .run(System.`in`.bufferedReader())
       exitProcess(code)
     }
 
@@ -1084,12 +1187,13 @@ internal class ApksimBridge(
     private const val USAGE =
       """usage: android-simulator apksim-bridge <app.apk> [--profile NAME] [--instance NAME] [--fresh]
                                        [--headless | --window] [--transport socket|cli]
+                                       [--keep-alive]
 
 Run the APK in the Android CLI's experimental `android apksim` (the real AOSP framework on a host
 ART; macOS arm64 and Linux x86_64) and speak the simulator's JSON-lines control protocol on stdio:
 a `ready` event, then one reply per request. The commands mapped: info, ping, screenshot,
 hierarchy, find, tap, longPress, swipe, key, back, text, rotate, startActivity, broadcast,
-forceStop, logcat (dump), quit; {"cmd":"apksim","args":[...]} runs any `android apksim` subcommand.
+forceStop, logcat (dump), wait (until still), restart (keepData, settle), quit; {"cmd":"apksim","args":[...]} runs any `android apksim` subcommand.
 The app's log goes to stderr. simulator_launch with `backend: "apksim"` starts this.
 
 --profile NAME   apksim's device profile: phone (default), phone-small, foldable, tablet, tv, wear,
@@ -1097,6 +1201,8 @@ The app's log goes to stderr. simulator_launch with `backend: "apksim"` starts t
 --instance NAME  apksim's data sandbox (~/.apksim/run/NAME); default: one per bridge
 --fresh          wipe the app's data first
 --window         show apksim's window (default headless)
+--keep-alive     when the app ends (its last activity finished, a crash), report it and keep the
+                 bridge running for `restart` (`quit` ends it); by default the bridge ends with it
 --transport T    socket (default): commands go over the engine's control socket, falling back to
                  `android apksim` when it is missing; cli: always `android apksim` (about 0.6 s a
                  command). Also ANDROID_SIMULATOR_APKSIM_TRANSPORT.

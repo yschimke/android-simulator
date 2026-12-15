@@ -86,7 +86,10 @@ commands. It takes `apk`, `headless`, `formFactor` (as apksim's profile: phone, 
 `ping`, `screenshot`, `hierarchy`, `find`, `tap` and `longPress` (by point or
 [selector](#the-control-channel)), `swipe`, `key`, `back`, `text`, `rotate`, `startActivity`,
 `broadcast`, `forceStop`, `logcat` (`dump`), `wait` (`until: still`) and `quit`; `{"cmd":"apksim","args":[...]}` runs any
-`android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). Any other command, and any field a
+`android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). `restart` starts the app again
+in its instance, keeping its data unless `keepData` is false, about 2 s. The bridge ends when the app
+does, unless it was started with `--keep-alive`: then it reports the `exit` and waits for a `restart`
+(or `quit`), as `crawl` needs when Back finishes the last activity. Any other command, and any field a
 mapped command cannot honour here (another display, `startActivity`'s `forceStop`, `screenshot`'s
 `vision`), answers an error naming the backend. The app's log is `simulator_logs`'.
 
