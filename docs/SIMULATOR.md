@@ -109,9 +109,10 @@ apksim while the others stay in this simulator, all on one control channel: comm
 runs exactly one app, started at launch. It gets apksim's profile for its form factor, found as for any
 device (a `watch` is a watch, `tv` a TV, `car` a car, otherwise the APK's): phone, wear, tv or
 auto. apksim has no glasses or XR profile, so those devices are refused.
-An apksim device joins no bus: it does not see the other
-devices' broadcasts, providers or Data Layer, so a phone and watch pair on apksim is not yet a
-pair. `restart` works on an apksim device: by default the app keeps its data, which stays in its
+An apksim device joins no device bus: it does not see the other
+devices' broadcasts or providers. In a Wear pairing (a watch and another device) it can join the
+Wearable Data Layer, but only with `--experimental`; without it such a launch is refused (see
+[Pairing across backends](#pairing-across-backends-experimental)). `restart` works on an apksim device: by default the app keeps its data, which stays in its
 named apksim instance, and with `clearData` it starts fresh, as every launch does. `restore` from a
 backup set is refused on an apksim device. `wait` `until: still` compares screenshots, about
 0.25 s apart over the socket, so it settles more coarsely than the simulator's. A `swipe` with
@@ -120,6 +121,45 @@ backup set is refused on an apksim device. `wait` `until: still` compares screen
 ```sh
 android-simulator --app phone:app.apk --app tablet:other.apk --backend tablet=apksim --control stdio
 ```
+
+**Pairing across backends (experimental).** `--experimental` lets an apksim device join the
+launch's Wearable Data Layer as a Robolectric device does, so a phone and a watch pair across the
+two backends: messages, data items and the rest of `wear-datalayer/1` go through the launch's own
+`DataLayerHub`.
+
+> **Experimental: do not rely on it.** It works through undocumented apksim internals, and may
+> break on any `android update`. Those internals are the launcher's `--set` keys `classpath`,
+> `main_class` and `sysprop`, droidsim's `com.droidsim.Bootstrap.main`, and the framework's
+> `ActivityManager` singleton and `DexPathList`. The launch prints a warning saying so.
+
+```sh
+# A Robolectric phone and an apksim watch
+android-simulator phone.apk --pair watch.apk --backend watch=apksim --experimental --control stdio
+# An apksim phone and a Robolectric watch (the first device stays in this simulator)
+android-simulator watch.apk --app phone:phone.apk --backend phone=apksim --experimental --control stdio
+```
+
+Without `--experimental`, a launch that pairs an apksim device with a watch, or puts an apksim
+watch beside another device, fails with an error naming the flag. `simulator_launch` takes the same
+choice as `pairBackend: "apksim"` (the `pair` APK's watch on apksim) with `experimental: true`.
+`scripts/apksim_pair_e2e.py` runs the datalayer sample pair either way round and checks that the
+phone's message and data item reach the watch.
+
+How it works:
+
+- **The shim.** `apksim-bridge` runs the app with `lib-apksim/apksim-peer.jar`
+  (`:simulator-apksim-peer`) as droidsim's `main_class`. Before droidsim boots, the jar puts a proxy
+  into the app's `ActivityManager`.
+- **The app's Play services.** When the app attaches, the proxy puts the jar's dex ahead of the
+  app's own classes. The app's `com.google.android.gms.wearable.Wearable` is then the simulator's.
+  It hands out the same `DataLayer` clients as the Robolectric simulator's `ShadowWearable`, built
+  from the same sources, and those link against the app's own Play services.
+- **What it doesn't do yet.** The app's other cross-app calls (services, providers, broadcasts,
+  activities of other packages) are still droidsim's, which refuses them. `GoogleApiAvailability`
+  is the app's own, and so reports no Play services. The watch's companion flows (remote auth,
+  phone-side activities) are not on apksim.
+- **Early loads.** An app that loads `Wearable` before its first activity, from its `Application`
+  for example, keeps Play services' own and pairs with nothing.
 
 **Comparing backends.** `android-simulator compare <app.apk> [--steps steps.jsonl] [--out dir]`
 runs the APK on both backends at the same display: apksim first, and this simulator with

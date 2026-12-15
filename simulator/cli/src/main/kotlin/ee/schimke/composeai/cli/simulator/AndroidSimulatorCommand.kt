@@ -2788,6 +2788,21 @@ class AndroidSimulatorCommand(
         .forEach(::apksimProfileOf)
     }
       .onFailure { fail(it.message ?: "$it") }
+    // An apksim device in a Wear pairing joins the Data Layer hub through undocumented apksim
+    // internals: only with --experimental (ApksimPeer). Elsewhere it runs on no hub.
+    val experimental = ApksimPeer.FLAG in args
+    val watches =
+      topology
+        .filter { app ->
+          LaunchTopology.isWatch(app.device) ||
+            (LaunchTopology.formFactorHint(app.device) == null &&
+              ApkFormFactor.detect(app.apk) == ApkFormFactor.WEAR)
+        }
+        .map { it.device }
+    val topologyDevices = LaunchTopology.devices(topology)
+    ApksimPeer.refusal(apksimDevices, topologyDevices, watches, experimental)?.let(::fail)
+    val apksimOnHub = experimental && apksimDevices.isNotEmpty() && topologyDevices.size > 1
+    if (apksimOnHub) System.err.println(ApksimPeer.WARNING)
     // apksim runs every component of an app in its one process: no simulator per process.
     @Suppress("NAME_SHADOWING")
     val topology = topology.filter { it.device !in apksimDevices || it.process == null }
@@ -2922,7 +2937,16 @@ class AndroidSimulatorCommand(
         .map { i ->
           names[i] to
             if (topology[i].device in apksimDevices) {
-              superviseApksim(names[i], topology[i], options, emit)
+              superviseApksim(
+                names[i],
+                topology[i],
+                options,
+                emit,
+                dataLayer =
+                  dataLayer
+                    ?.takeIf { apksimOnHub }
+                    ?.let { DataLayerNode(it.port, topology[i].device) },
+              )
             } else {
               supervise(
                 names[i],
@@ -2998,6 +3022,8 @@ class AndroidSimulatorCommand(
     app: LaunchTopology.App,
     options: Options,
     emit: (String) -> Unit,
+    /** The device's node on the launch's Data Layer hub (`--experimental`; ApksimPeer). */
+    dataLayer: DataLayerNode? = null,
   ): SimulatorSupervisor {
     val launcher = DesktopCommand.launcherScript()?.path ?: "android-simulator"
     // This session's own: another session's device of the same name has its own data. Kept
@@ -3013,6 +3039,9 @@ class AndroidSimulatorCommand(
         val restoring = launch.properties[SimulatorSupervisor.RESTORE_PROPERTY]?.let(::File)
         if (!ApksimBridge.keepsInstanceData(restoring, instance)) add("--fresh")
         if (!options.headless) add("--window")
+        dataLayer?.let {
+          addAll(ApksimPeer.bridgeFlags(it.hubPort.toString(), it.nodeId, it.displayName))
+        }
       }
     }
     val initial = SimulatorSupervisor.Launch(app.apk, emptyList())
@@ -4729,7 +4758,12 @@ class AndroidSimulatorCommand(
                               `android apksim` (the real AOSP framework on a host ART) via
                               `android-simulator apksim-bridge`, as `--pair w.apk --backend
                               watch=apksim`. On the control channel as any device, but on no
-                              device bus or Data Layer; not the first device (repeatable).
+                              device bus; not the first device (repeatable). Beside another
+                              device it is paired with it, so it needs --experimental.
+        --experimental        Let a --backend apksim device join the launch's Wearable Data
+                              Layer, as a Robolectric device does: phone and watch pair across
+                              backends. Relies on undocumented apksim internals and may break
+                              on any `android update`; do not rely on it.
         --one-process         Run all of an app's components in its one simulator, whatever
                               android:process they declare. By default each other process
                               (":remote") is a simulator of its own, started when something

@@ -81,6 +81,12 @@ include(":simulator-wearable")
 
 project(":simulator-wearable").projectDir = file("simulator/wearable")
 
+// The Wearable Data Layer for an experimental apksim device (`--experimental`), as a dex jar for the
+// Android CLI's `android apksim`: the distribution's `lib-apksim/`.
+include(":simulator-apksim-peer")
+
+project(":simulator-apksim-peer").projectDir = file("simulator/apksim-peer")
+
 include(":simulator-mobile")
 
 project(":simulator-mobile").projectDir = file("simulator/mobile")

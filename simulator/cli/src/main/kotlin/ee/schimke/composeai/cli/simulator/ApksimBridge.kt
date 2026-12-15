@@ -1162,6 +1162,13 @@ internal class ApksimBridge(
         // apksim fails (exit 2) with no display unless headless; with none, run without a window.
         val window = "--window" in rest && hasDisplay()
         add(if (window) "--window" else "--headless")
+        // `--data-layer-hub`: an `--experimental` device on the launch's Data Layer (ApksimPeer).
+        val peer = runCatching { ApksimPeer.runFlags(rest) }
+        peer.exceptionOrNull()?.let {
+          System.err.println("apksim-bridge: ${it.message}")
+          exitProcess(EXIT_NOT_STARTED)
+        }
+        addAll(peer.getOrThrow())
       }
       // The control socket is undocumented: `--transport cli` (or the environment) sends every
       // command through `android apksim` instead, should an Android CLI update change it.
@@ -1211,6 +1218,7 @@ internal class ApksimBridge(
       """usage: android-simulator apksim-bridge <app.apk> [--profile NAME] [--instance NAME] [--fresh]
                                        [--headless | --window] [--transport socket|cli]
                                        [--keep-alive]
+                                       [--data-layer-hub PORT|PATH --data-layer-node ID]
 
 Run the APK in the Android CLI's experimental `android apksim` (the real AOSP framework on a host
 ART; macOS arm64 and Linux x86_64) and speak the simulator's JSON-lines control protocol on stdio:
@@ -1223,6 +1231,9 @@ The app's log goes to stderr. simulator_launch with `backend: "apksim"` starts t
                  auto
 --instance NAME  apksim's data sandbox (~/.apksim/run/NAME); default: one per bridge
 --fresh          wipe the app's data first
+--data-layer-hub PORT|PATH  experimental: join the Wearable Data Layer hub there, as
+                 --data-layer-node ID (named --data-layer-name NAME), through lib-apksim/'s peer;
+                 relies on undocumented apksim internals
 --window         show apksim's window (default headless)
 --keep-alive     when the app ends (its last activity finished, a crash), report it and keep the
                  bridge running for `restart` (`quit` ends it); by default the bridge ends with it
