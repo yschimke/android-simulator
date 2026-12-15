@@ -171,6 +171,11 @@ class AndroidSimulatorCommand(
       CheckCommand(commandLine.drop(1)).run()
       return
     }
+    // `android-simulator crawl <apk>`: a sitemap of the app's screens, with no test code.
+    if (commandLine.firstOrNull() == "crawl") {
+      CrawlCommand(commandLine.drop(1)).run()
+      return
+    }
     // `android-simulator privacy <apk>`: privacy and Data Safety audit with canary egress scan.
     if (commandLine.firstOrNull() == "privacy") {
       PrivacyCommand(commandLine.drop(1)).run()

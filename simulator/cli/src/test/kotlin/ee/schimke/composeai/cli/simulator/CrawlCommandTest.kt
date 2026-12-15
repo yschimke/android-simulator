@@ -1,0 +1,34 @@
+package ee.schimke.composeai.cli.simulator
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+class CrawlCommandTest {
+  @Test
+  fun theSummaryLineSaysWhatWasFoundAndWhatItCost() {
+    val summary = buildJsonObject {
+      put("screens", 10)
+      put("edgesToAnotherScreen", 37)
+      put("errors", 1)
+      put("actions", 75)
+      put("restarts", 29)
+      put("seconds", 439.487)
+      put("secondsPerAction", 5.8598)
+    }
+    assertEquals(
+      "10 screens, 37 links, 1 errors; 75 actions and 29 restarts in 439.5 s (5.9 s an action)",
+      CrawlCommand.summaryLine(summary),
+    )
+  }
+
+  @Test
+  fun crawlsOwnOptionsAreNotLaunchOptionsAndTheUsageNamesEachOfThem() {
+    val args = listOf("--max-actions", "20", "app.apk", "--state", "pool.yaml", "--out=map")
+    val rest = CheckCommand.withoutOptions(args, CrawlCommand.OWN_OPTIONS)
+    assertEquals(listOf("app.apk", "--state", "pool.yaml"), rest)
+    for (option in CrawlCommand.OWN_OPTIONS) assertTrue(option in CrawlCommand.USAGE, option)
+  }
+}
