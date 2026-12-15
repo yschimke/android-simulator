@@ -1122,8 +1122,8 @@
         }
       },
       "credentials": {
-        "description": "Credential Manager's sign-in and save requests (API 34+), and the saved passwords",
-        "x-arguments": "`policy`? (`auto` / `ask` / `cancel`), `answer`? (`{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{\"id\",\"password\"}`), `forget`?",
+        "description": "Credential Manager's sign-in and save requests (API 34+), and the saved passwords; with Play services, passkeys go to Google Password Manager's sheets ([below](#passkeys-google-password-manager))",
+        "x-arguments": "`policy`? (`auto` / `ask` / `cancel`), `answer`? (`continue`, `{\"credentialId\"}`, `{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{\"id\",\"password\"}`), `forget`?",
         "properties": {
           "policy": {
             "enum": [
@@ -1133,7 +1133,7 @@
             ]
           },
           "answer": {
-            "description": "`{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`"
+            "description": "`continue`, `{\"credentialId\"}`, `{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`"
           },
           "requestId": {},
           "save": {
@@ -1166,6 +1166,19 @@
           "largeBlob": {
             "description": "`true` / `false`"
           }
+        }
+      },
+      "passkeys": {
+        "description": "Google Password Manager's passkeys, the device account's (never their keys), and the `assetlinks.json` copies read instead of the network ([below](#passkeys-google-password-manager)); `delete` removes one, `clear` all",
+        "x-arguments": "`assetLinks`? (`rp.id` → statement list, `null` removes), `delete`? (a credential id), `clear`?",
+        "properties": {
+          "assetLinks": {
+            "description": "`rp.id` → statement list, `null` removes"
+          },
+          "delete": {
+            "description": "a credential id"
+          },
+          "clear": {}
         }
       },
       "blockstore": {

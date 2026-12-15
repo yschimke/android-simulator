@@ -2047,9 +2047,10 @@ class Commands:
         **args: Any,
     ) -> Any:
         """`credentials`: Credential Manager's sign-in and save requests (API 34+), and the saved
-        passwords
+        passwords; with Play services, passkeys go to Google Password Manager's sheets (below)
           policy: auto / ask / cancel
-          answer: `{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`
+          answer: `continue`, `{"credentialId"}`, `{"id","password"}`, `{"type","data"}`, `google`,
+            `save`, `none`, `cancel`
           save: `{"id","password"}`
         """
         return self._send(
@@ -2098,6 +2099,36 @@ class Commands:
                 "assetLinks": asset_links,
                 "assetLinksMode": asset_links_mode,
                 "largeBlob": large_blob,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
+    def passkeys(
+        self,
+        *,
+        asset_links: Any = None,
+        delete: Any = None,
+        clear: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`passkeys`: Google Password Manager's passkeys, the device account's (never their keys), and
+        the `assetlinks.json` copies read instead of the network (below); `delete` removes one,
+        `clear` all
+          asset_links: `rp.id` → statement list, `null` removes
+          delete: a credential id
+        """
+        return self._send(
+            "passkeys",
+            {
+                "assetLinks": asset_links,
+                "delete": delete,
+                "clear": clear,
             },
             device,
             timeout,

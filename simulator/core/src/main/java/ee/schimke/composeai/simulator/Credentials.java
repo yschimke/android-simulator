@@ -37,6 +37,15 @@ import org.json.JSONObject;
  * answer: a {@code password} ({@code {"id","password"}}), any {@code credential} ({@code
  * {"type","data"}}, the data a provider would return, e.g. a passkey's {@code
  * androidx.credentials.BUNDLE_KEY_AUTHENTICATION_RESPONSE_JSON}), {@code none} or {@code cancel}.
+ *
+ * <p>With the simulated Play services, passkeys go to Google Password Manager ({@link Passkeys}),
+ * as on a phone with Play services 26.48.32 (checked on an emulator): a create shows GPM's sheet,
+ * checks the {@code rp.id}'s Digital Asset Links, asks for the screen lock and saves the key; a get
+ * offers the {@code rpId}'s passkeys (and saved passwords) and asks for the screen lock before it
+ * signs. Each sheet is a {@code credentials} event naming it ({@code sheet}); under {@code auto} it
+ * continues with the first entry and the screen lock succeeds, as a person tapping through; under
+ * {@code ask} it waits for {@code answer} ({@code continue}, a {@code credentialId}, a password,
+ * or {@code cancel}) and the screen lock is a {@code prompt} the {@code biometric} policy answers.
  */
 public final class Credentials {
 
@@ -62,9 +71,63 @@ public final class Credentials {
 
     /** Who [credential] (from {@link #credential}) is, for the event. */
     String describe(Bundle credential);
+
+    /** The device's signed-in Google account's email, or null when signed out. */
+    default String account() {
+      return null;
+    }
   }
 
   public static volatile GoogleAccounts googleAccounts;
+
+  /** A passkey's credential type, as androidx.credentials sends it to the platform. */
+  public static final String PUBLIC_KEY = "androidx.credentials.TYPE_PUBLIC_KEY_CREDENTIAL";
+
+  static final String KEY_REQUEST_JSON = "androidx.credentials.BUNDLE_KEY_REQUEST_JSON";
+  static final String KEY_REGISTRATION_RESPONSE =
+      "androidx.credentials.BUNDLE_KEY_REGISTRATION_RESPONSE_JSON";
+  static final String KEY_AUTHENTICATION_RESPONSE =
+      "androidx.credentials.BUNDLE_KEY_AUTHENTICATION_RESPONSE_JSON";
+
+  /** androidx.credentials' {@code CreatePublicKeyCredentialDomException} type, before its error. */
+  static final String CREATE_DOM =
+      "androidx.credentials.TYPE_CREATE_PUBLIC_KEY_CREDENTIAL_DOM_EXCEPTION/androidx.credentials.";
+
+  /** androidx.credentials' {@code GetPublicKeyCredentialDomException} type, before its error. */
+  static final String GET_DOM =
+      "androidx.credentials.TYPE_GET_PUBLIC_KEY_CREDENTIAL_DOM_EXCEPTION/androidx.credentials.";
+
+  /**
+   * Google Password Manager's passkeys, installed by the simulated Play services: the WebAuthn side
+   * of a passkey create or get. The sheets, the screen lock and the errors are this class's.
+   */
+  public interface Passkeys {
+    /** The Google account passkeys are saved to, for the sheets; null for none. */
+    String account();
+
+    /**
+     * Null when the app [pkg] may use [rpId]'s credentials (its Digital Asset Links name the app);
+     * else why not. May fetch {@code assetlinks.json}: never called on the main thread.
+     */
+    String verify(String pkg, String rpId);
+
+    /** Whether a passkey the create request's {@code excludeCredentials} names is saved. */
+    boolean excluded(String requestJson);
+
+    /** Saves a passkey for the create request [requestJson] by [pkg]: the registration JSON. */
+    String register(String pkg, String requestJson) throws Exception;
+
+    /**
+     * The saved passkeys the get request [requestJson] may use, each {@code {credentialId,
+     * userName, displayName}}.
+     */
+    JSONArray candidates(String requestJson) throws JSONException;
+
+    /** An assertion of the passkey [credentialId] for the get request [requestJson] by [pkg]. */
+    String assertion(String pkg, String credentialId, String requestJson) throws Exception;
+  }
+
+  public static volatile Passkeys passkeys;
 
   private static String policy = "auto";
 
@@ -81,6 +144,12 @@ public final class Credentials {
     final CreateCredentialRequest create;
     final Executor executor;
     final Object callback;
+    /** The sheet shown for it, for the event and an {@code ask} answer; null for none. */
+    JSONObject sheet;
+    /** A passkey request's JSON. */
+    String requestJson;
+    /** The app cancelled it: no answer reaches its callback. */
+    volatile boolean withdrawn;
 
     Request(GetCredentialRequest get, CreateCredentialRequest create, Executor executor, Object callback) {
       this.id = nextId++;
@@ -103,18 +172,26 @@ public final class Credentials {
         failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "cancelled");
         break;
       case "ask":
+        if (asksFor(request, PUBLIC_KEY) && passkeys != null) {
+          offerPasskeys(pending);
+          break;
+        }
         waiting.add(pending);
         event(pending, "waiting", null);
         break;
       default:
         Bundle google;
+        if (asksFor(request, PUBLIC_KEY) && passkeys != null) {
+          offerPasskeys(pending);
+          break;
+        }
         if (asksFor(request, PASSWORD) && !passwords.isEmpty()) {
           Map.Entry<String, String> first = passwords.entrySet().iterator().next();
           answerPassword(pending, first.getKey(), first.getValue());
         } else if ((google = google(request)) != null) {
           answerGoogle(pending, google);
         } else {
-          failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "no credentials saved");
+          failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available.");
         }
     }
   }
@@ -126,6 +203,11 @@ public final class Credentials {
       OutcomeReceiver<CreateCredentialResponse, CreateCredentialException> callback) {
     Request pending = new Request(null, request, executor, callback);
     withdrawOnCancel(pending, signal);
+    boolean passkey = PUBLIC_KEY.equals(request.getType()) && passkeys != null;
+    if (passkey) {
+      pending.requestJson = request.getCredentialData().getString(KEY_REQUEST_JSON);
+      pending.sheet = createSheet(pending.requestJson);
+    }
     switch (policy) {
       case "ask":
         waiting.add(pending);
@@ -136,7 +218,12 @@ public final class Credentials {
           savePassword(pending);
           break;
         }
-        // Fall through: nothing holds a passkey here.
+        if (passkey) {
+          event(pending, "answered", "continue");
+          createPasskey(pending, true);
+          break;
+        }
+        // Fall through: nothing holds a passkey without Play services.
       default:
         failCreate(pending, CreateCredentialException.TYPE_USER_CANCELED, "cancelled");
     }
@@ -170,6 +257,7 @@ public final class Credentials {
     signal.setOnCancelListener(
         () -> {
           synchronized (Credentials.class) {
+            pending.withdrawn = true;
             if (waiting.remove(pending)) event(pending, "cancelled", null);
           }
         });
@@ -221,6 +309,7 @@ public final class Credentials {
   private static void respondGet(Request pending, GetCredentialResponse response) {
     OutcomeReceiver<GetCredentialResponse, GetCredentialException> callback =
         (OutcomeReceiver<GetCredentialResponse, GetCredentialException>) pending.callback;
+    if (pending.withdrawn) return;
     pending.executor.execute(() -> callback.onResult(response));
   }
 
@@ -229,6 +318,7 @@ public final class Credentials {
     OutcomeReceiver<GetCredentialResponse, GetCredentialException> callback =
         (OutcomeReceiver<GetCredentialResponse, GetCredentialException>) pending.callback;
     GetCredentialException error = new GetCredentialException(type, message);
+    if (pending.withdrawn) return;
     pending.executor.execute(() -> callback.onError(error));
     event(pending, "answered", type);
   }
@@ -237,6 +327,7 @@ public final class Credentials {
   private static void respondCreate(Request pending, CreateCredentialResponse response) {
     OutcomeReceiver<CreateCredentialResponse, CreateCredentialException> callback =
         (OutcomeReceiver<CreateCredentialResponse, CreateCredentialException>) pending.callback;
+    if (pending.withdrawn) return;
     pending.executor.execute(() -> callback.onResult(response));
   }
 
@@ -245,6 +336,7 @@ public final class Credentials {
     OutcomeReceiver<CreateCredentialResponse, CreateCredentialException> callback =
         (OutcomeReceiver<CreateCredentialResponse, CreateCredentialException>) pending.callback;
     CreateCredentialException error = new CreateCredentialException(type, message);
+    if (pending.withdrawn) return;
     pending.executor.execute(() -> callback.onError(error));
     event(pending, "answered", type);
   }
@@ -257,6 +349,7 @@ public final class Credentials {
 
   private static Protocol.Json describe(Request pending) {
     Protocol.Json json = new Protocol.Json().put("requestId", pending.id);
+    if (pending.sheet != null) json.put("sheet", copy(pending.sheet));
     if (pending.get != null) {
       JSONArray types = new JSONArray();
       for (CredentialOption option : pending.get.getCredentialOptions()) types.put(option.getType());
@@ -305,6 +398,9 @@ public final class Credentials {
     }
     if (pending == null) throw new IllegalArgumentException("no credential request is waiting");
     Object answer = c.get("answer");
+    if (pending.sheet != null && answerSheet(pending, answer, c)) {
+      return describe(pending).put("answered", true).object();
+    }
     if ("cancel".equals(answer)) {
       waiting.remove(pending);
       if (pending.get != null) failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "cancelled");
@@ -354,6 +450,365 @@ public final class Credentials {
                   : "save (and data), none or cancel"));
     }
     return describe(pending).put("answered", true).object();
+  }
+
+  // --- Passkeys: Google Password Manager's sheets -------------------------------------------
+
+  /**
+   * An {@code ask} answer to a GPM sheet: {@code continue} (the first entry, or Continue on the
+   * create sheet), a {@code {"credentialId"}} or {@code {"id"}} entry, or {@code cancel}. False for
+   * an answer the old protocol handles (a create's {@code save} with {@code data}, a get's {@code
+   * {"type","data"}}).
+   */
+  private static boolean answerSheet(Request pending, Object answer, JSONObject c)
+      throws JSONException {
+    String name = pending.sheet.optString("sheet");
+    if ("cancel".equals(answer)) {
+      waiting.remove(pending);
+      event(pending, "answered", "cancel");
+      cancelSheet(pending, name);
+      return true;
+    }
+    if (pending.create != null) {
+      if (("continue".equals(answer) || "save".equals(answer)) && !c.has("data")) {
+        waiting.remove(pending);
+        event(pending, "answered", "continue");
+        createPasskey(pending, false);
+        return true;
+      }
+      return false;
+    }
+    JSONArray entries = pending.sheet.optJSONArray("entries");
+    JSONObject chosen = null;
+    if ("continue".equals(answer) && entries != null && entries.length() > 0) {
+      chosen = entries.getJSONObject(0);
+    } else if ("continue".equals(answer)) {
+      waiting.remove(pending);
+      event(pending, "answered", "dismiss");
+      cancelSheet(pending, name);
+      return true;
+    } else if (answer instanceof JSONObject && entries != null) {
+      JSONObject wanted = (JSONObject) answer;
+      for (int i = 0; i < entries.length(); i++) {
+        JSONObject entry = entries.getJSONObject(i);
+        if (wanted.has("credentialId")
+            && wanted.getString("credentialId").equals(entry.optString("credentialId"))) {
+          chosen = entry;
+        } else if (wanted.has("id")
+            && !wanted.has("password")
+            && wanted.getString("id").equals(entry.optString("id"))) {
+          chosen = entry;
+        }
+      }
+      if (chosen == null && (wanted.has("credentialId") || !wanted.has("password"))) {
+        if (wanted.has("type")) return false;
+        throw new IllegalArgumentException("no such entry on the sheet: " + wanted);
+      }
+    }
+    if (chosen == null) return false;
+    waiting.remove(pending);
+    choose(pending, chosen, false);
+    return true;
+  }
+
+  /** The person backed out of [sheet]: the error the app gets for it. */
+  private static void cancelSheet(Request pending, String sheet) {
+    if (pending.create != null) {
+      failCreate(pending, CreateCredentialException.TYPE_USER_CANCELED, "User cancelled the selector");
+    } else if ("chooseDevice".equals(sheet)) {
+      failGet(pending, GET_DOM + "TYPE_NOT_ALLOWED_ERROR", "User canceled the request");
+    } else {
+      failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "User cancelled the selector");
+    }
+  }
+
+  private static android.app.Application app() {
+    return org.robolectric.RuntimeEnvironment.getApplication();
+  }
+
+  private static String appLabel() {
+    android.app.Application app = app();
+    CharSequence label = app.getApplicationInfo().loadLabel(app.getPackageManager());
+    return label == null ? app.getPackageName() : label.toString();
+  }
+
+  private static boolean deviceSecure() {
+    android.app.KeyguardManager keyguard =
+        app().getSystemService(android.app.KeyguardManager.class);
+    return keyguard != null && keyguard.isDeviceSecure();
+  }
+
+  /** GPM's display of an app's passwords: its package reversed ({@code probe.schimke.ee}). */
+  private static String packageDomain() {
+    String[] parts = app().getPackageName().split("\\.");
+    StringBuilder out = new StringBuilder();
+    for (int i = parts.length - 1; i >= 0; i--) {
+      if (out.length() > 0) out.append('.');
+      out.append(parts[i]);
+    }
+    return out.toString();
+  }
+
+  private static void onMain(Runnable runnable) {
+    new android.os.Handler(android.os.Looper.getMainLooper()).post(runnable);
+  }
+
+  /** Where asset links are checked: off the main thread, as they may be fetched. Tests run inline. */
+  static volatile java.util.concurrent.Executor checks =
+      runnable -> {
+        Thread thread = new Thread(runnable, "passkey-asset-links");
+        thread.setDaemon(true);
+        thread.start();
+      };
+
+  private static void offMain(String name, Runnable runnable) {
+    checks.execute(runnable);
+  }
+
+  private static JSONObject parse(String json) {
+    try {
+      return json == null ? new JSONObject() : new JSONObject(json);
+    } catch (JSONException e) {
+      return new JSONObject();
+    }
+  }
+
+  private static JSONObject copy(JSONObject json) {
+    try {
+      return new JSONObject(json.toString());
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static String account() {
+    Passkeys provider = passkeys;
+    String account = provider == null ? null : provider.account();
+    return account == null ? "" : account;
+  }
+
+  /** GPM's first sheet for a passkey create, shown before anything is checked. */
+  private static JSONObject createSheet(String requestJson) {
+    JSONObject user = parse(requestJson).optJSONObject("user");
+    return new Protocol.Json()
+        .put("sheet", "createPasskey")
+        .put("title", "Create passkey to sign in to " + appLabel() + "?")
+        .put("account", account())
+        .put("displayName", user == null ? "" : user.optString("displayName", ""))
+        .put("userName", user == null ? "" : user.optString("name", ""))
+        .object();
+  }
+
+  /**
+   * After the create sheet's Continue: asset links, the screen lock, then the key, in the order
+   * Google Password Manager checks them. [auto]: the screen lock succeeds at once.
+   */
+  private static void createPasskey(Request pending, boolean auto) {
+    Passkeys provider = passkeys;
+    String json = pending.requestJson;
+    String pkg = app().getPackageName();
+    JSONObject rp = parse(json).optJSONObject("rp");
+    String rpId = rp == null ? "" : rp.optString("id", "");
+    offMain(
+        "passkey-asset-links",
+        () -> {
+          String problem = rpId.isEmpty() ? "no rp.id" : provider.verify(pkg, rpId);
+          onMain(() -> afterCreateCheck(pending, provider, pkg, json, problem, auto));
+        });
+  }
+
+  private static synchronized void afterCreateCheck(
+      Request pending, Passkeys provider, String pkg, String json, String problem, boolean auto) {
+    if (problem != null) {
+      failCreate(pending, CREATE_DOM + "TYPE_DATA_ERROR", "RP ID cannot be validated.");
+      return;
+    }
+    if (!deviceSecure()) {
+      pending.sheet =
+          new Protocol.Json()
+              .put("sheet", "setUpScreenLock")
+              .put("title", "Set up screen lock to create passkeys")
+              .object();
+      event(pending, "answered", "cancel");
+      failCreate(pending, CREATE_DOM + "TYPE_CONSTRAINT_ERROR", "Screen lock is missing.");
+      return;
+    }
+    screenLock(
+        auto,
+        ok -> {
+          synchronized (Credentials.class) {
+            if (!ok) {
+              failCreate(
+                  pending,
+                  CreateCredentialException.TYPE_USER_CANCELED,
+                  "[16] Canceled on BiometricPromptFragment.");
+              return;
+            }
+            if (provider.excluded(json)) {
+              failCreate(
+                  pending,
+                  CREATE_DOM + "TYPE_INVALID_STATE_ERROR",
+                  "One of the excluded credentials exists on the local device.");
+              return;
+            }
+            try {
+              Bundle data = new Bundle();
+              data.putString(KEY_REGISTRATION_RESPONSE, provider.register(pkg, json));
+              respondCreate(pending, new CreateCredentialResponse(data));
+              event(pending, "saved", "passkey");
+            } catch (Exception e) {
+              failCreate(pending, CREATE_DOM + "TYPE_DATA_ERROR", String.valueOf(e.getMessage()));
+            }
+          }
+        });
+  }
+
+  /** GPM's screen-lock prompt. */
+  private static void screenLock(boolean auto, java.util.function.Consumer<Boolean> done) {
+    SystemPrompts.screenLock(
+        "Google Password Manager",
+        "Use your screen lock",
+        appLabel() + " needs to verify it's you.",
+        auto,
+        done);
+  }
+
+  /** The first passkey option's request JSON. */
+  private static String passkeyRequest(GetCredentialRequest request) {
+    for (CredentialOption option : request.getCredentialOptions()) {
+      if (PUBLIC_KEY.equals(option.getType())) {
+        return option.getCredentialRetrievalData().getString(KEY_REQUEST_JSON);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * A get with a passkey option: the {@code rpId}'s passkeys this app may use (asset links checked
+   * off the main thread), and saved passwords if it asks for them, on GPM's sheet.
+   */
+  private static void offerPasskeys(Request pending) {
+    Passkeys provider = passkeys;
+    String json = passkeyRequest(pending.get);
+    pending.requestJson = json;
+    String pkg = app().getPackageName();
+    String rpId = parse(json).optString("rpId", "");
+    offMain(
+        "passkey-asset-links",
+        () -> {
+          JSONArray keys = new JSONArray();
+          String problem = rpId.isEmpty() ? "no rpId" : provider.verify(pkg, rpId);
+          if (problem == null) {
+            try {
+              keys = provider.candidates(json);
+            } catch (JSONException e) {
+              keys = new JSONArray();
+            }
+          }
+          JSONArray found = keys;
+          onMain(() -> showPasskeySheet(pending, found));
+        });
+  }
+
+  private static synchronized void showPasskeySheet(Request pending, JSONArray keys) {
+    try {
+      JSONArray entries = new JSONArray();
+      for (int i = 0; i < keys.length(); i++) {
+        JSONObject key = keys.getJSONObject(i);
+        entries.put(
+            new JSONObject()
+                .put("kind", "passkey")
+                .put("credentialId", key.getString("credentialId"))
+                .put("displayName", key.optString("displayName"))
+                .put("userName", key.optString("userName")));
+      }
+      if (asksFor(pending.get, PASSWORD)) {
+        for (String id : passwords.keySet()) {
+          entries.put(
+              new JSONObject().put("kind", "password").put("id", id).put("domain", packageDomain()));
+        }
+      }
+      String label = appLabel();
+      if (entries.length() == 0) {
+        Bundle google = "auto".equals(policy) ? google(pending.get) : null;
+        if (google != null) {
+          answerGoogle(pending, google);
+          return;
+        }
+        JSONArray allow = parse(pending.requestJson).optJSONArray("allowCredentials");
+        pending.sheet =
+            allow != null && allow.length() > 0
+                ? new Protocol.Json()
+                    .put("sheet", "chooseDevice")
+                    .put("title", "Choose which device has your passkey")
+                    .object()
+                : new Protocol.Json()
+                    .put("sheet", "noCredentials")
+                    .put("title", "Sign in another way")
+                    .object();
+      } else {
+        String title;
+        if (entries.length() > 1) title = "Choose an account for " + label;
+        else if ("passkey".equals(entries.getJSONObject(0).getString("kind"))) {
+          title = "Use your saved passkey for " + label;
+        } else {
+          title = "Use your saved password for " + label;
+        }
+        pending.sheet =
+            new Protocol.Json()
+                .put("sheet", entries.length() > 1 ? "chooseAccount" : "useCredential")
+                .put("title", title)
+                .put("account", account())
+                .put("entries", entries)
+                .object();
+      }
+      if ("ask".equals(policy)) {
+        waiting.add(pending);
+        event(pending, "waiting", null);
+        return;
+      }
+      if (entries.length() == 0) {
+        event(pending, "answered", "dismiss");
+        cancelSheet(pending, pending.sheet.optString("sheet"));
+        return;
+      }
+      choose(pending, entries.getJSONObject(0), true);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** The person picked [entry]: a password is returned, a passkey after the screen lock. */
+  private static void choose(Request pending, JSONObject entry, boolean auto) {
+    if ("password".equals(entry.optString("kind"))) {
+      String id = entry.optString("id");
+      answerPassword(pending, id, passwords.get(id));
+      return;
+    }
+    String credentialId = entry.optString("credentialId");
+    event(pending, "answered", "passkey " + credentialId);
+    screenLock(
+        auto,
+        ok -> {
+          synchronized (Credentials.class) {
+            if (!ok) {
+              failGet(
+                  pending,
+                  GetCredentialException.TYPE_USER_CANCELED,
+                  "[16] Canceled on BiometricPromptFragment.");
+              return;
+            }
+            try {
+              Bundle data = new Bundle();
+              data.putString(
+                  KEY_AUTHENTICATION_RESPONSE,
+                  passkeys.assertion(app().getPackageName(), credentialId, pending.requestJson));
+              respondGet(pending, new GetCredentialResponse(new Credential(PUBLIC_KEY, data)));
+            } catch (Exception e) {
+              failGet(pending, GET_DOM + "TYPE_UNKNOWN_ERROR", String.valueOf(e.getMessage()));
+            }
+          }
+        });
   }
 
   private static Bundle bundle(JSONObject data) throws JSONException {

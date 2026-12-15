@@ -401,6 +401,11 @@ public final class GmsAuth {
   ee.schimke.composeai.simulator.Credentials.GoogleAccounts googleAccounts() {
     return new ee.schimke.composeai.simulator.Credentials.GoogleAccounts() {
       @Override
+      public String account() {
+        return signedIn ? email : null;
+      }
+
+      @Override
       public android.os.Bundle credential(android.os.Bundle option) {
         used = true;
         if (!signedIn) return null;

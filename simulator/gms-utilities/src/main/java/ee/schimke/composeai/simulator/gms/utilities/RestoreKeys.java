@@ -371,7 +371,7 @@ final class RestoreKeys {
     }
   }
 
-  private static byte[] authenticatorData(
+  static byte[] authenticatorData(
       String rpId, int flags, int signCount, ByteArrayOutputStream attested)
       throws GeneralSecurityException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -389,7 +389,22 @@ final class RestoreKeys {
     return out.toByteArray();
   }
 
-  private static byte[] clientData(String type, String challenge, String origin)
+  /**
+   * A passkey's {@code clientDataJSON}: as {@link #clientData}, plus {@code androidPackageName},
+   * which Google Password Manager adds for an app's call.
+   */
+  static byte[] clientData(String type, String challenge, String origin, String packageName)
+      throws JSONException {
+    return new JSONObject()
+        .put("type", type)
+        .put("challenge", challenge)
+        .put("origin", origin)
+        .put("androidPackageName", packageName)
+        .toString()
+        .getBytes(StandardCharsets.UTF_8);
+  }
+
+  static byte[] clientData(String type, String challenge, String origin)
       throws JSONException {
     return new JSONObject()
         .put("type", type)
@@ -400,7 +415,7 @@ final class RestoreKeys {
   }
 
   /** The COSE_Key of a P-256 public key: kty EC2, alg ES256, crv P-256, x, y. */
-  private static byte[] coseKey(ECPublicKey key) {
+  static byte[] coseKey(ECPublicKey key) {
     Map<Object, Object> cose = new LinkedHashMap<>();
     cose.put(1, 2);
     cose.put(3, -7);
@@ -422,7 +437,7 @@ final class RestoreKeys {
     return MessageDigest.getInstance("SHA-256").digest(bytes);
   }
 
-  private static JSONObject parse(String json) {
+  static JSONObject parse(String json) {
     if (json == null || json.trim().isEmpty()) {
       throw new IllegalArgumentException("requestJson must not be empty");
     }
@@ -433,7 +448,7 @@ final class RestoreKeys {
     }
   }
 
-  private static byte[] decode(String base64url, String what) {
+  static byte[] decode(String base64url, String what) {
     try {
       return B64URL_DECODE.decode(base64url);
     } catch (IllegalArgumentException e) {
