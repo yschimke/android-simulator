@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/yschimke/android-simulator/compare/v1.7.0...v1.8.0) (2026-12-15)
+
+
+### Bug Fixes
+
+* **simulator:** match Restore Credentials to Play services 26.48.32 ([#619](https://github.com/yschimke/android-simulator/issues/619)) ([c068123](https://github.com/yschimke/android-simulator/commit/c06812321701709d9c8590c9a1fa13fefa974ec8))
+
 ## [1.7.0](https://github.com/yschimke/android-simulator/compare/v1.6.0...v1.7.0) (2026-12-15)
 
 
