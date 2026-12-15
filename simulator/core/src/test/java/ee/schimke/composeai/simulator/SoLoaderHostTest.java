@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import com.facebook.react.soloader.OpenSourceMergedSoMapping;
 import com.facebook.soloader.ExternalSoMapping;
 import com.facebook.soloader.SoLoader;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -168,6 +169,98 @@ public class SoLoaderHostTest {
     assertEquals(
         List.of("react_featureflagsjni", "reactnativejni", "yoga"), mapping.initialized);
     assertFalse(SoLoaderHost.loadLibrary("yoga", 0));
+  }
+
+  @Test
+  public void aLinkedDependencyRunsItsJniOnLoadOnlyWhenAskedForByName() throws Exception {
+    // libworklets.so's JNI_OnLoad, run as libgesturehandler.so's dependency on React Native's JS
+    // thread, initialized WorkletsModule there before it had registered AndroidUIScheduler's
+    // natives: the native-modules thread, waiting on that class, called initHybrid() unlinked.
+    // Android's linker loads a DT_NEEDED library without its JNI_OnLoad; so does this.
+    File dir = java.nio.file.Files.createTempDirectory("soloader-dependency").toFile();
+    File linked = testLibrary(dir, "linked");
+    File unlinked = testLibrary(dir, "unlinked");
+    File user = new File(dir, "libsimulator_test_user.so");
+    org.junit.Assume.assumeTrue(
+        compile(
+            "int simulator_test_user(void) { return 0; }\n",
+            "-L" + dir,
+            "-Wl,--no-as-needed",
+            "-lsimulator_test_linked",
+            "-lsimulator_test_unlinked",
+            "-o",
+            user.getPath()));
+    assertTrue(SoLoaderHost.neededLibraries(user).contains(linked.getName()));
+
+    String path = System.getProperty("java.library.path");
+    System.setProperty("java.library.path", dir.getPath());
+    synchronized (SoLoaderHost.LOADED) {
+      try {
+        // As the bionic route's deepBind leaves it: linked, its JNI_OnLoad not run.
+        SoLoaderHost.BOUND.add(linked.getCanonicalPath());
+        SoLoaderHost.loadDependencies(user, new java.util.HashSet<>());
+      } finally {
+        SoLoaderHost.BOUND.remove(linked.getCanonicalPath());
+        System.setProperty("java.library.path", path);
+      }
+    }
+    assertEquals("linked: loaded as a dependency, no JNI_OnLoad", 0, OnLoadCount.linked);
+    // A host build that is not linked yet is still loaded, for the linker to find by name.
+    assertEquals(1, OnLoadCount.unlinked);
+    // Asked for by name, it runs then, once.
+    System.load(linked.getPath());
+    assertEquals(1, OnLoadCount.linked);
+  }
+
+  /** lib<name>.so in [dir], whose JNI_OnLoad counts its runs in OnLoadCount.<name>. */
+  private static File testLibrary(File dir, String name) throws Exception {
+    File library = new File(dir, "libsimulator_test_" + name + ".so");
+    String javaHome = System.getProperty("java.home");
+    org.junit.Assume.assumeTrue(
+        compile(
+            "#include <jni.h>\n"
+                + "JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {\n"
+                + "  JNIEnv* env;\n"
+                + "  (*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6);\n"
+                + "  jclass c = (*env)->FindClass(env, \""
+                + OnLoadCount.class.getName().replace('.', '/')
+                + "\");\n"
+                + "  jfieldID f = (*env)->GetStaticFieldID(env, c, \""
+                + name
+                + "\", \"I\");\n"
+                + "  (*env)->SetStaticIntField(\n"
+                + "      env, c, f, (*env)->GetStaticIntField(env, c, f) + 1);\n"
+                + "  return JNI_VERSION_1_6;\n"
+                + "}\n",
+            "-I" + javaHome + "/include",
+            "-I" + javaHome + "/include/linux",
+            "-o",
+            library.getPath()));
+    return library;
+  }
+
+  /** What the test library's JNI_OnLoad counts its runs in. */
+  public static final class OnLoadCount {
+    public static int linked;
+    public static int unlinked;
+  }
+
+  /** Compiles [source] into a shared library with the host's C compiler; false if there is none. */
+  private static boolean compile(String source, String... args) throws Exception {
+    File c = File.createTempFile("simulator-test", ".c");
+    c.deleteOnExit();
+    java.nio.file.Files.writeString(c.toPath(), source);
+    List<String> command = new ArrayList<>(List.of("cc", "-shared", "-fPIC", c.getPath()));
+    command.addAll(List.of(args));
+    Process process;
+    try {
+      process = new ProcessBuilder(command).redirectErrorStream(true).start();
+    } catch (java.io.IOException e) {
+      return false;
+    }
+    String output = new String(process.getInputStream().readAllBytes());
+    assertEquals(output, 0, process.waitFor());
+    return true;
   }
 
   @Test

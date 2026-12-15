@@ -29,7 +29,9 @@ import java.util.function.Function;
  * name, as SoLoader runs it on a device. And as SoLoader does there, a library's dependencies load
  * first: each {@code DT_NEEDED} found on {@code java.library.path} ({@link #loadDependencies}),
  * so host builds provisioned into different directories (React Native's own, once per version;
- * an app's own, per app) find each other.
+ * an app's own, per app) find each other. The APK's own libraries, on the bionic route, are all
+ * linked before the first is asked for, so none is loaded again as a dependency: each one's {@code
+ * JNI_OnLoad} runs when it is asked for by name, as on Android ({@link #BOUND} says why).
  *
  * <p>Two routes reach it. {@link ApkClassConverter} replaces the body of SoLoader's public static
  * {@code (String)boolean} and {@code (String, int)boolean} methods with a call to {@link
@@ -300,6 +302,37 @@ public final class SoLoaderHost {
     String error = deepBind(library.getAbsolutePath());
     if (error != null) {
       ee.schimke.composeai.simulator.errors.ErrorReport.simulator("native library", error);
+    } else {
+      BOUND.add(canonicalPath(library));
+    }
+  }
+
+  /**
+   * The APK's libraries {@link #deepBindBionic} linked, by canonical path: loaded, and their own
+   * dependencies with them, but not yet through the JVM, so no {@code JNI_OnLoad} has run. Guarded
+   * by {@link #LOADED}; package-private for tests.
+   *
+   * <p>{@link #loadDependencies} leaves these alone, as Android's linker loads a {@code DT_NEEDED}
+   * library without its {@code JNI_OnLoad}: a {@link System#load} of one only ran that early, on
+   * the thread that asked for the library needing it. HotSpot's JNI {@code FindClass} initializes
+   * the class it finds, where ART's does not, so a {@code JNI_OnLoad} that finds the class whose
+   * {@code <clinit>} loads the library (react-native-worklets' {@code WorkletsModule}, which loads
+   * {@code libworklets.so}) runs that initializer itself, on the loading thread. Its load of the
+   * library is then that thread's own, so it returns at once, and the class is initialized while
+   * {@code JNI_OnLoad} has not yet registered the rest of its natives. React Native's JS thread
+   * loading {@code libgesturehandler.so}, which needs {@code libworklets.so}, did that, and its
+   * native-modules thread, waiting on {@code WorkletsModule}, went on to call {@code
+   * AndroidUIScheduler.initHybrid()} before it was registered. Asked for by its own class, the
+   * library's {@code JNI_OnLoad} runs on the thread initializing that class, which no other thread
+   * can use until it is done.
+   */
+  static final Set<String> BOUND = new HashSet<>();
+
+  private static String canonicalPath(File file) {
+    try {
+      return file.getCanonicalPath();
+    } catch (IOException e) {
+      return file.getAbsolutePath();
     }
   }
 
@@ -310,7 +343,7 @@ public final class SoLoaderHost {
    * Loads [library]'s {@code DT_NEEDED} libraries that are on {@code java.library.path}, theirs
    * first. The dynamic linker searches neither {@code java.library.path} nor another provisioned
    * directory, but takes a needed library that is already loaded by its name; one that is not on
-   * the path (libc, libm) is left to it.
+   * the path (libc, libm) is left to it, and so is one already linked ({@link #BOUND}).
    */
   static void loadDependencies(File library, Set<String> visiting) {
     if (!visiting.add(library.getAbsolutePath())) return;
@@ -318,7 +351,7 @@ public final class SoLoaderHost {
       File dependency = onLibraryPath(needed);
       if (dependency == null) continue;
       String path = dependency.getAbsolutePath();
-      if (DEPENDENCIES.contains(path)) continue;
+      if (DEPENDENCIES.contains(path) || BOUND.contains(canonicalPath(dependency))) continue;
       loadDependencies(dependency, visiting);
       System.load(path);
       DEPENDENCIES.add(path);
