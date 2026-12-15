@@ -114,11 +114,16 @@ final class GpmPasskeys {
           .put("account", account);
     }
 
-    /** What the state and the sheets show: never the keys. */
+    /**
+     * What the state and the sheets show: the public key (SPKI, base64url, for a test server to
+     * check assertions with), never the private one.
+     */
     JSONObject describe() throws JSONException {
       return new JSONObject()
           .put("credentialId", credentialId)
           .put("rpId", rpId)
+          .put("userId", userId)
+          .put("publicKey", B64URL.encodeToString(Base64.getDecoder().decode(publicKey)))
           .put("userName", userName)
           .put("displayName", displayName)
           .put("creator", creator)
@@ -188,6 +193,16 @@ final class GpmPasskeys {
    */
   synchronized String register(String pkg, String origin, String requestJson, String account)
       throws GeneralSecurityException, JSONException {
+    return register(pkg, origin, requestJson, account, false);
+  }
+
+  /**
+   * As {@link #register(String, String, String, String)}; [hybrid] answers as a phone reached
+   * through the QR code: {@code authenticatorAttachment} {@code cross-platform}.
+   */
+  synchronized String register(
+      String pkg, String origin, String requestJson, String account, boolean hybrid)
+      throws GeneralSecurityException, JSONException {
     JSONObject request = RestoreKeys.parse(requestJson);
     String rpId = rpIdOfCreate(requestJson);
     JSONObject user = request.optJSONObject("user");
@@ -254,7 +269,7 @@ final class GpmPasskeys {
     }
     return new JSONObject()
         .put("rawId", key.credentialId)
-        .put("authenticatorAttachment", "platform")
+        .put("authenticatorAttachment", hybrid ? "cross-platform" : "platform")
         .put("type", "public-key")
         .put("id", key.credentialId)
         .put("response", response)
@@ -303,6 +318,13 @@ final class GpmPasskeys {
    */
   static String assertion(Passkey key, String pkg, String origin, String requestJson)
       throws GeneralSecurityException, JSONException {
+    return assertion(key, pkg, origin, requestJson, false);
+  }
+
+  /** As {@link #assertion(Passkey, String, String, String)}; [hybrid]: through the QR code. */
+  static String assertion(
+      Passkey key, String pkg, String origin, String requestJson, boolean hybrid)
+      throws GeneralSecurityException, JSONException {
     String challenge = RestoreKeys.parse(requestJson).optString("challenge", "");
     if (challenge.isEmpty()) throw new IllegalArgumentException("challenge must be defined");
     byte[] authData = RestoreKeys.authenticatorData(key.rpId, FLAGS_GET, 0, null);
@@ -322,12 +344,58 @@ final class GpmPasskeys {
             .put("userHandle", key.userId);
     return new JSONObject()
         .put("rawId", key.credentialId)
-        .put("authenticatorAttachment", "platform")
+        .put("authenticatorAttachment", hybrid ? "cross-platform" : "platform")
         .put("type", "public-key")
         .put("id", key.credentialId)
         .put("response", response)
         .put("clientExtensionResults", new JSONObject())
         .toString();
+  }
+
+  /**
+   * Saves a passkey for [rpId] and the user [userId] (base64url; random when null) to [account],
+   * as if made on another device signed in to it: the {@code passkeys} command's {@code add}.
+   * Returns it.
+   */
+  synchronized Passkey seed(
+      String rpId, String userId, String userName, String displayName, String account)
+      throws GeneralSecurityException {
+    if (rpId == null || rpId.isEmpty()) throw new IllegalArgumentException("a passkey needs an rpId");
+    KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+    generator.initialize(new ECGenParameterSpec("secp256r1"), random);
+    KeyPair pair = generator.generateKeyPair();
+    byte[] credentialId = new byte[16];
+    random.nextBytes(credentialId);
+    String user = userId;
+    if (user == null || user.isEmpty()) {
+      byte[] bytes = new byte[16];
+      random.nextBytes(bytes);
+      user = B64URL.encodeToString(bytes);
+    }
+    String id = user;
+    Passkey key =
+        new Passkey(
+            B64URL.encodeToString(credentialId),
+            rpId,
+            id,
+            userName == null ? "" : userName,
+            displayName == null ? (userName == null ? "" : userName) : displayName,
+            Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded()),
+            Base64.getEncoder().encodeToString(pair.getPublic().getEncoded()),
+            "",
+            account);
+    keys.values()
+        .removeIf(
+            old -> old.rpId.equals(rpId) && old.userId.equals(id) && old.account.equals(key.account));
+    keys.put(key.credentialId, key);
+    return key;
+  }
+
+  /** Deletes [account]'s passkeys, as GPM's "Reset passkeys" does. Returns how many. */
+  synchronized int reset(String account) {
+    int before = keys.size();
+    keys.values().removeIf(key -> key.account.equals(nonNull(account)));
+    return before - keys.size();
   }
 
   synchronized boolean delete(String credentialId) {

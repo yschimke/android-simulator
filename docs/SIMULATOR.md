@@ -1013,9 +1013,9 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `toasts` | `clear`? | the toasts the app showed, oldest first, each with its `text` (null for a custom view), `duration` (`short` / `long`) and `time`; the last 50 are kept. Each is also a `toast` event as it shows. Robolectric draws no toast window, so neither a screenshot nor the hierarchy has one |
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
-| `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`continue`, `{"credentialId"}`, `{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords; with Play services, passkeys go to Google Password Manager's sheets ([below](#passkeys-google-password-manager)) |
+| `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`continue`, `{"credentialId"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{"provider"}`, `reset`, `{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords; with Play services, passkeys go to Google Password Manager's sheets ([below](#passkeys-google-password-manager)) |
 | `restoreCredential` | `action`? (`state` / `clear`), `package`?, `assetLinks`? (`rp.id` → statement list, `null` removes), `assetLinksMode`? (`report` / `enforce` / `off`), `largeBlob`? (`true` / `false`) | Restore Credentials' restore keys, one per app, each with its create's Digital Asset Links result, the asset-links mode and copies, and the recent calls ([below](#digital-asset-links---asset-links)); `clear` deletes the app's key, as an uninstall does; `assetLinks` supplies `assetlinks.json` copies read instead of the network; `largeBlob: false` plays Play services older than 26.43, which ignores the WebAuthn `largeBlob` extension ([below](#restore-credentials-largeblob)) |
-| `passkeys` | `assetLinks`? (`rp.id` → statement list, `null` removes), `delete`? (a credential id), `clear`? | Google Password Manager's passkeys, the device account's (never their keys), and the `assetlinks.json` copies read instead of the network ([below](#passkeys-google-password-manager)); `delete` removes one, `clear` all |
+| `passkeys` | `assetLinks`? (`rp.id` → statement list, `null` removes), `add`? (`{rpId, userId?, userName?, displayName?, account?, otherDevice?}`), `delete`? (a credential id), `clear`?, `otherDevice`? (`true` / `false`), `locked`? (`true` / `false`), `timeout`? (`true`: the next create) | Google Password Manager's passkeys (never their private keys), a nearby phone's for the QR code, and the `assetlinks.json` copies read instead of the network ([below](#passkeys-google-password-manager)); `add` seeds one as if made on another phone, `delete` removes one, `clear` all; `otherDevice` puts a phone nearby to scan the QR code; `locked` and `timeout` give GPM's own failures |
 | `blockstore` | `action`? (`state` / `put` / `delete` / `e2ee` / `clear`), `key`?, `value`? / `base64`?, `cloud`?, `available`? | Block Store's entries; `put` `cloud: true` stores one as `setShouldBackupToCloud(true)`; `e2ee` is end-to-end encrypted backup's availability, which Restore Credentials shares |
 | `backup` | `to`, `transport`? (`cloud` / `d2d` / `reinstall`) | the app's backup set, as `bmgr backupnow` makes it, by the manifest's rules, into the empty directory `to` ([below](#backup-restore-and-restore-credentials)) |
 | `clipboard` | `text`?, `label`?, `clear`? | the primary clip: sets it, or reads it back |
@@ -1299,10 +1299,52 @@ screen lock is a `prompt` event (`kind: deviceCredential`) that the `biometric` 
 `cancel` failing the call with `CreateCredentialCancellationException` / 
 `GetCredentialCancellationException` "[16] Canceled on BiometricPromptFragment.".
 
-The `passkeys` command lists the saved passkeys (never their keys), `delete`s one or `clear`s
-them, and takes `assetLinks` (`rp.id` → statement list) read instead of the network, as
-`--asset-links-file` and a `--state` fixture's `passkeys` section do. Without a copy, the
-simulator fetches `https://<rp.id>/.well-known/assetlinks.json` through the app's network.
+**Other flows**, each as on the emulator:
+
+- **No Google account** (`{"cmd":"auth","signedIn":false}`): a create's sheet is "Create passkey on
+  another device?", then the QR code; backing out of it is `NotAllowedError` "User canceled the
+  request". A get finds nothing ("Sign in another way").
+- **Another device** (hybrid, the QR code): "Save another way" lists Google Password Manager and
+  "Another device" ("Save passkey to"); a get's sheets offer "Use another device". Either shows a
+  QR code (`sheet: qrCode`, with a `FIDO:/` `uri`) for a phone to scan. Cancelling it is
+  `NotAllowedError` "User canceled the request".
+- **Your passkeys aren't unlocked** (the account's passkeys were made with another device's
+  screen lock): after Continue, GPM offers only "Reset passkeys", which deletes them; the call
+  ends with GPM's own `CreateCredentialCustomException` (type `Google Password Manager`) "[15] Flow
+  has timed out.", as it does when the sheets are left too long.
+
+The `passkeys` command controls them:
+
+| Knob | What it plays |
+| --- | --- |
+| `add: {rpId, userId?, userName?, displayName?, account?}` | a passkey the account already has, as if made on another phone; the reply's `added` has its `credentialId`, `userId` and `publicKey` (SPKI, base64url) for a test server |
+| `otherDevice: true` | a phone nearby that scans the QR code; under `auto` a get with nothing on this phone signs in with the nearby phone's passkey for the `rpId`, and a signed-out create saves there |
+| `add: {…, otherDevice: true}` | a passkey on that nearby phone |
+| `locked: true` | the account's passkeys aren't unlocked: each create shows the reset screen, until `reset` (or `locked: false`) |
+| `timeout: true` | the next create fails with "[15] Flow has timed out." |
+| `delete`, `clear` | remove one passkey, or all of both phones' |
+| `assetLinks` | `assetlinks.json` copies (`rp.id` → statement list) read instead of the network, as `--asset-links-file` and a `--state` fixture's `passkeys` section do; without one the simulator fetches `https://<rp.id>/.well-known/assetlinks.json` through the app's network |
+
+Under `ask` the sheets wait, and `credentials` `answer` drives each: `saveAnotherWay` opens "Save
+passkey to", `{"provider":"gpm"}` or `{"provider":"anotherDevice"}` picks one, `anotherDevice`
+opens the QR code from any sheet, `scanned` (or `{"credentialId":…}`, one of the nearby phone's)
+is the phone scanning it (which needs `otherDevice: true`), `reset` taps "Reset passkeys", and
+`cancel` backs out with the error that sheet gives.
+
+```
+→ {"id":1,"cmd":"passkeys","otherDevice":true,"add":{"rpId":"example.com","userName":"alice","otherDevice":true}}
+→ {"id":2,"cmd":"credentials","policy":"ask"}
+  (the app signs in: nothing on this phone)
+← {"event":"credentials","op":"get","sheet":{"sheet":"noCredentials",…},"state":"waiting"}
+→ {"id":3,"cmd":"credentials","answer":"anotherDevice"}
+← {"event":"credentials","op":"get","sheet":{"sheet":"qrCode","uri":"FIDO:/0123…","otherDevice":true},"state":"waiting"}
+→ {"id":4,"cmd":"credentials","answer":"scanned"}
+```
+
+What a phone that scans the QR code returns could not be checked on an emulator: the simulator
+answers as Google Password Manager on that phone does locally, with `authenticatorAttachment`
+`cross-platform`. The nearby phone's passkeys are not part of this phone's data: a `restart`
+starts without them.
 
 ```
 → {"id":1,"cmd":"passkeys","assetLinks":{"example.com":[{"relation":["delegate_permission/common.get_login_creds"],"target":{"namespace":"android_app","package_name":"com.example","sha256_cert_fingerprints":["06:A4:…:14:73"]}}]}}

@@ -125,7 +125,46 @@ public final class Credentials {
 
     /** An assertion of the passkey [credentialId] for the get request [requestJson] by [pkg]. */
     String assertion(String pkg, String credentialId, String requestJson) throws Exception;
+
+    /**
+     * What Google Password Manager is set to fail a create with: {@code timeout} (its "[15] Flow
+     * has timed out.", once), {@code locked} (the account's passkeys aren't unlocked on this
+     * device, until reset), or null.
+     */
+    default String failure() {
+      return null;
+    }
+
+    /** "Reset passkeys": deletes the account's passkeys, which unlocks it. */
+    default void reset() {}
+
+    /** Whether a phone is nearby to scan the QR code of "Use another device" (hybrid). */
+    default boolean otherDevice() {
+      return false;
+    }
+
+    /** The nearby phone's passkeys the get request may use, as {@link #candidates}. */
+    default JSONArray otherDeviceCandidates(String requestJson) throws JSONException {
+      return new JSONArray();
+    }
+
+    /** Saves a passkey on the nearby phone, through the QR code: the registration JSON. */
+    default String registerOnOtherDevice(String pkg, String requestJson) throws Exception {
+      throw new IllegalStateException("no other device");
+    }
+
+    /** An assertion of the nearby phone's passkey [credentialId], through the QR code. */
+    default String otherDeviceAssertion(String pkg, String credentialId, String requestJson)
+        throws Exception {
+      throw new IllegalStateException("no other device");
+    }
   }
+
+  /** GPM's failure for a create that ran out of time. */
+  static final String GPM = "Google Password Manager";
+
+  static final String TIMED_OUT = "[15] Flow has timed out.";
+  static final String NOT_ALLOWED = "User canceled the request";
 
   public static volatile Passkeys passkeys;
 
@@ -208,7 +247,10 @@ public final class Credentials {
     boolean passkey = PUBLIC_KEY.equals(request.getType()) && passkeys != null;
     if (passkey) {
       pending.requestJson = request.getCredentialData().getString(KEY_REQUEST_JSON);
-      pending.sheet = createSheet(pending.requestJson);
+      pending.sheet =
+          passkeys.account() == null
+              ? anotherDeviceCreateSheet(pending.requestJson)
+              : createSheet(pending.requestJson);
     }
     switch (policy) {
       case "ask":
@@ -222,7 +264,11 @@ public final class Credentials {
         }
         if (passkey) {
           event(pending, "answered", "continue");
-          createPasskey(pending, true);
+          if ("createOnAnotherDevice".equals(pending.sheet.optString("sheet"))) {
+            anotherDevice(pending, true);
+          } else {
+            createPasskey(pending, true);
+          }
           break;
         }
         // Fall through: nothing holds a passkey without Play services.
@@ -473,6 +519,19 @@ public final class Credentials {
       cancelSheet(pending, name);
       return true;
     }
+    if ("anotherDevice".equals(answer) || "scanned".equals(answer) || "reset".equals(answer)
+        || "saveAnotherWay".equals(answer)
+        || (answer instanceof JSONObject && ((JSONObject) answer).has("provider"))) {
+      return answerFlow(pending, name, answer);
+    }
+    if ("qrCode".equals(name) && answer instanceof JSONObject) return answerFlow(pending, name, answer);
+    if ("passkeysLocked".equals(name)) return answerFlow(pending, name, answer);
+    if (pending.create != null && "createOnAnotherDevice".equals(name) && "continue".equals(answer)) {
+      waiting.remove(pending);
+      event(pending, "answered", "continue");
+      anotherDevice(pending, false);
+      return true;
+    }
     if (pending.create != null) {
       if (("continue".equals(answer) || "save".equals(answer)) && !c.has("data")) {
         waiting.remove(pending);
@@ -515,12 +574,166 @@ public final class Credentials {
     return true;
   }
 
+  /**
+   * The answers of the flows past GPM's first sheet: {@code saveAnotherWay} ("Save passkey to"),
+   * {@code {"provider"}} on it, {@code anotherDevice} (the QR code), {@code scanned} or a {@code
+   * {"credentialId"}} on the QR code (the nearby phone answers), and {@code reset} on "Your
+   * passkeys aren't unlocked".
+   */
+  private static boolean answerFlow(Request pending, String sheet, Object answer)
+      throws JSONException {
+    waiting.remove(pending);
+    if ("passkeysLocked".equals(sheet)) {
+      // GPM's reset screen ends the call however it is left, as on the emulator.
+      if ("reset".equals(answer)) passkeys.reset();
+      event(pending, "answered", "reset".equals(answer) ? "reset" : "dismiss");
+      failCreate(pending, GPM, TIMED_OUT);
+      return true;
+    }
+    if ("saveAnotherWay".equals(answer)) {
+      pending.sheet =
+          new Protocol.Json()
+              .put("sheet", "saveTo")
+              .put("title", "Save passkey to")
+              .put(
+                  "entries",
+                  new JSONArray()
+                      .put(
+                          new JSONObject()
+                              .put("kind", "provider")
+                              .put("provider", "gpm")
+                              .put("title", GPM)
+                              .put("account", account()))
+                      .put(
+                          new JSONObject()
+                              .put("kind", "anotherDevice")
+                              .put("provider", "anotherDevice")
+                              .put("title", "Another device")))
+              .object();
+      waiting.add(pending);
+      event(pending, "waiting", null);
+      return true;
+    }
+    if (answer instanceof JSONObject && ((JSONObject) answer).has("provider")) {
+      String provider = ((JSONObject) answer).getString("provider");
+      if ("anotherDevice".equals(provider)) {
+        anotherDevice(pending, false);
+      } else if ("gpm".equals(provider) && pending.create != null) {
+        pending.sheet = createSheet(pending.requestJson);
+        waiting.add(pending);
+        event(pending, "waiting", null);
+      } else {
+        throw new IllegalArgumentException("no provider " + provider + ": gpm or anotherDevice");
+      }
+      return true;
+    }
+    if ("anotherDevice".equals(answer)) {
+      anotherDevice(pending, false);
+      return true;
+    }
+    // On the QR code: the nearby phone scanned it.
+    if (!passkeys.otherDevice()) {
+      waiting.add(pending);
+      throw new IllegalArgumentException(
+          "no phone is nearby to scan the QR code: {\"cmd\":\"passkeys\",\"otherDevice\":true}");
+    }
+    String credentialId =
+        answer instanceof JSONObject ? ((JSONObject) answer).optString("credentialId", null) : null;
+    scanned(pending, credentialId);
+    return true;
+  }
+
+  /**
+   * "Use another device" / "Another device": GPM's QR code, which a nearby phone scans to create or
+   * use a passkey there (hybrid). [auto]: scanned at once if a phone is nearby, else backed out of.
+   */
+  private static void anotherDevice(Request pending, boolean auto) {
+    String uri = "FIDO:/" + qrDigits();
+    pending.sheet =
+        new Protocol.Json()
+            .put("sheet", "qrCode")
+            .put(
+                "title",
+                pending.create != null
+                    ? "Choose a device for your passkey"
+                    : "Choose which device has your passkey")
+            .put("uri", uri)
+            .put("otherDevice", passkeys.otherDevice())
+            .object();
+    if (!auto) {
+      waiting.add(pending);
+      event(pending, "waiting", null);
+      return;
+    }
+    if (!passkeys.otherDevice()) {
+      event(pending, "answered", "cancel");
+      cancelSheet(pending, "qrCode");
+      return;
+    }
+    event(pending, "answered", "scanned");
+    scanned(pending, null);
+  }
+
+  /** The nearby phone scanned the QR code: it creates the passkey, or signs with one of its own. */
+  private static void scanned(Request pending, String credentialId) {
+    String pkg = app().getPackageName();
+    try {
+      if (pending.create != null) {
+        Bundle data = new Bundle();
+        data.putString(KEY_REGISTRATION_RESPONSE, passkeys.registerOnOtherDevice(pkg, pending.requestJson));
+        respondCreate(pending, new CreateCredentialResponse(data));
+        event(pending, "saved", "passkey on another device");
+        return;
+      }
+      JSONArray keys = passkeys.otherDeviceCandidates(pending.requestJson);
+      String chosen = credentialId;
+      if (chosen == null && keys.length() > 0) chosen = keys.getJSONObject(0).getString("credentialId");
+      if (chosen == null) {
+        // The phone has none for this rpId: the person backs out.
+        cancelSheet(pending, "qrCode");
+        return;
+      }
+      Bundle data = new Bundle();
+      data.putString(
+          KEY_AUTHENTICATION_RESPONSE, passkeys.otherDeviceAssertion(pkg, chosen, pending.requestJson));
+      respondGet(pending, new GetCredentialResponse(new Credential(PUBLIC_KEY, data)));
+      event(pending, "answered", "passkey " + chosen + " on another device");
+    } catch (Exception e) {
+      if (pending.create != null) {
+        failCreate(pending, CREATE_DOM + "TYPE_UNKNOWN_ERROR", String.valueOf(e.getMessage()));
+      } else {
+        failGet(pending, GET_DOM + "TYPE_UNKNOWN_ERROR", String.valueOf(e.getMessage()));
+      }
+    }
+  }
+
+  private static String qrDigits() {
+    StringBuilder out = new StringBuilder();
+    java.util.Random random = new java.security.SecureRandom();
+    for (int i = 0; i < 40; i++) out.append((char) ('0' + random.nextInt(10)));
+    return out.toString();
+  }
+
+  /** GPM's first sheet on a device with no Google account: the passkey can only go to a phone. */
+  private static JSONObject anotherDeviceCreateSheet(String requestJson) {
+    JSONObject user = parse(requestJson).optJSONObject("user");
+    return new Protocol.Json()
+        .put("sheet", "createOnAnotherDevice")
+        .put("title", "Create passkey on another device?")
+        .put("displayName", user == null ? "" : user.optString("displayName", ""))
+        .put("userName", user == null ? "" : user.optString("name", ""))
+        .object();
+  }
+
   /** The person backed out of [sheet]: the error the app gets for it. */
   private static void cancelSheet(Request pending, String sheet) {
-    if (pending.create != null) {
+    boolean hybrid = "chooseDevice".equals(sheet) || "qrCode".equals(sheet);
+    if (pending.create != null && hybrid) {
+      failCreate(pending, CREATE_DOM + "TYPE_NOT_ALLOWED_ERROR", NOT_ALLOWED);
+    } else if (pending.create != null) {
       failCreate(pending, CreateCredentialException.TYPE_USER_CANCELED, "User cancelled the selector");
-    } else if ("chooseDevice".equals(sheet)) {
-      failGet(pending, GET_DOM + "TYPE_NOT_ALLOWED_ERROR", "User canceled the request");
+    } else if (hybrid) {
+      failGet(pending, GET_DOM + "TYPE_NOT_ALLOWED_ERROR", NOT_ALLOWED);
     } else {
       failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "User cancelled the selector");
     }
@@ -609,6 +822,27 @@ public final class Credentials {
    */
   private static void createPasskey(Request pending, boolean auto) {
     Passkeys provider = passkeys;
+    String failure = provider.failure();
+    if ("timeout".equals(failure)) {
+      failCreate(pending, GPM, TIMED_OUT);
+      return;
+    }
+    if ("locked".equals(failure)) {
+      pending.sheet =
+          new Protocol.Json()
+              .put("sheet", "passkeysLocked")
+              .put("title", "Your passkeys aren't unlocked")
+              .put("account", account())
+              .object();
+      if (auto) {
+        event(pending, "answered", "dismiss");
+        failCreate(pending, GPM, TIMED_OUT);
+      } else {
+        waiting.add(pending);
+        event(pending, "waiting", null);
+      }
+      return;
+    }
     String json = pending.requestJson;
     String pkg = app().getPackageName();
     JSONObject rp = parse(json).optJSONObject("rp");
@@ -743,6 +977,13 @@ public final class Credentials {
         Bundle google = "auto".equals(policy) ? google(pending.get) : null;
         if (google != null) {
           answerGoogle(pending, google);
+          return;
+        }
+        // A person with their phone nearby signs in with it: the QR code, scanned.
+        if ("auto".equals(policy)
+            && passkeys.otherDevice()
+            && passkeys.otherDeviceCandidates(pending.requestJson).length() > 0) {
+          anotherDevice(pending, true);
           return;
         }
         JSONArray allow = parse(pending.requestJson).optJSONArray("allowCredentials");

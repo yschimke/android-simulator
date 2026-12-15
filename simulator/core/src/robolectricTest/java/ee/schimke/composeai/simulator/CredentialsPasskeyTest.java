@@ -53,10 +53,48 @@ public class CredentialsPasskeyTest {
     boolean excluded;
     JSONArray keys = new JSONArray();
     String registeredFor;
+    String account = "simulator@example.com";
+    String failure;
+    boolean reset;
+    boolean otherDevice;
+    JSONArray otherDeviceKeys = new JSONArray();
+    String registeredOnOtherDevice;
 
     @Override
     public String account() {
-      return "simulator@example.com";
+      return account;
+    }
+
+    @Override
+    public String failure() {
+      return failure;
+    }
+
+    @Override
+    public void reset() {
+      reset = true;
+      failure = null;
+    }
+
+    @Override
+    public boolean otherDevice() {
+      return otherDevice;
+    }
+
+    @Override
+    public JSONArray otherDeviceCandidates(String requestJson) {
+      return otherDeviceKeys;
+    }
+
+    @Override
+    public String registerOnOtherDevice(String pkg, String requestJson) {
+      registeredOnOtherDevice = pkg;
+      return "{\"id\":\"phone\"}";
+    }
+
+    @Override
+    public String otherDeviceAssertion(String pkg, String credentialId, String requestJson) {
+      return "{\"id\":\"" + credentialId + "\",\"authenticatorAttachment\":\"cross-platform\"}";
     }
 
     @Override
@@ -330,5 +368,131 @@ public class CredentialsPasskeyTest {
     Credentials.command(new JSONObject().put("answer", "continue"));
     ShadowLooper.idleMainLooper();
     assertNotNull(again.value.get());
+  }
+
+  private static String registration(Result<CreateCredentialResponse, CreateCredentialException> result) {
+    assertNull(result.error.get());
+    return result.value.get().getData().getString("androidx.credentials.BUNDLE_KEY_REGISTRATION_RESPONSE_JSON");
+  }
+
+  private static String authentication(Result<GetCredentialResponse, GetCredentialException> result) {
+    assertNull(result.error.get());
+    return result
+        .value
+        .get()
+        .getCredential()
+        .getData()
+        .getString("androidx.credentials.BUNDLE_KEY_AUTHENTICATION_RESPONSE_JSON");
+  }
+
+  @Test
+  public void aTimeoutIsGooglePasswordManagersOwnError() {
+    provider.failure = "timeout";
+    CreateCredentialException error = create(Credentials.PUBLIC_KEY, CREATE_JSON).error.get();
+    assertEquals("Google Password Manager", error.getType());
+    assertEquals("[15] Flow has timed out.", error.getMessage());
+  }
+
+  @Test
+  public void lockedPasskeysShowTheResetScreen() throws Exception {
+    provider.failure = "locked";
+    CreateCredentialException error = create(Credentials.PUBLIC_KEY, CREATE_JSON).error.get();
+    assertEquals("[15] Flow has timed out.", error.getMessage());
+    assertEquals("passkeysLocked", lastSheet().optString("sheet"));
+
+    Credentials.command(new JSONObject().put("policy", "ask"));
+    Result<CreateCredentialResponse, CreateCredentialException> result =
+        create(Credentials.PUBLIC_KEY, CREATE_JSON);
+    Credentials.command(new JSONObject().put("answer", "continue"));
+    ShadowLooper.idleMainLooper();
+    assertEquals("passkeysLocked", lastSheet().optString("sheet"));
+    Credentials.command(new JSONObject().put("answer", "reset"));
+    ShadowLooper.idleMainLooper();
+    assertTrue("Reset passkeys", provider.reset);
+    assertEquals("[15] Flow has timed out.", result.error.get().getMessage());
+    assertEquals(
+        "Unlocked: the next create saves", "{\"id\":\"new\"}",
+        registration(createAnswering("continue")));
+  }
+
+  private Result<CreateCredentialResponse, CreateCredentialException> createAnswering(String answer)
+      throws Exception {
+    Result<CreateCredentialResponse, CreateCredentialException> result =
+        create(Credentials.PUBLIC_KEY, CREATE_JSON);
+    Credentials.command(new JSONObject().put("answer", answer));
+    ShadowLooper.idleMainLooper();
+    return result;
+  }
+
+  @Test
+  public void signedOutACreateCanOnlyGoToAnotherDevice() {
+    provider.account = null;
+    CreateCredentialException error = create(Credentials.PUBLIC_KEY, CREATE_JSON).error.get();
+    assertEquals(Credentials.CREATE_DOM + "TYPE_NOT_ALLOWED_ERROR", error.getType());
+    assertEquals("User canceled the request", error.getMessage());
+    assertEquals("qrCode", lastSheet().optString("sheet"));
+    assertTrue(lastSheet().optString("uri").startsWith("FIDO:/"));
+
+    provider.otherDevice = true;
+    assertEquals("{\"id\":\"phone\"}", registration(create(Credentials.PUBLIC_KEY, CREATE_JSON)));
+    assertNull("Nothing saved here", provider.registeredFor);
+    assertNotNull(provider.registeredOnOtherDevice);
+  }
+
+  @Test
+  public void aPhoneNearbySignsInThroughTheQrCode() throws Exception {
+    provider.otherDevice = true;
+    provider.otherDeviceKeys.put(new JSONObject().put("credentialId", "p1"));
+    assertTrue(authentication(get(GET_JSON, false)).contains("cross-platform"));
+    assertEquals("qrCode", lastSheet().optString("sheet"));
+  }
+
+  @Test
+  public void askControlsTheQrCode() throws Exception {
+    provider.otherDeviceKeys.put(new JSONObject().put("credentialId", "p1"));
+    Credentials.command(new JSONObject().put("policy", "ask"));
+    Result<GetCredentialResponse, GetCredentialException> result = get(GET_JSON, false);
+    assertEquals("noCredentials", lastSheet().optString("sheet"));
+    Credentials.command(new JSONObject().put("answer", "anotherDevice"));
+    ShadowLooper.idleMainLooper();
+    assertEquals("qrCode", lastSheet().optString("sheet"));
+    assertEquals(false, lastSheet().optBoolean("otherDevice"));
+    try {
+      Credentials.command(new JSONObject().put("answer", "scanned"));
+      throw new AssertionError("no phone nearby");
+    } catch (IllegalArgumentException expected) {
+      // The QR code waits on: nothing can scan it.
+    }
+    provider.otherDevice = true;
+    Credentials.command(new JSONObject().put("answer", new JSONObject().put("credentialId", "p1")));
+    ShadowLooper.idleMainLooper();
+    assertEquals("{\"id\":\"p1\",\"authenticatorAttachment\":\"cross-platform\"}", authentication(result));
+  }
+
+  @Test
+  public void saveAnotherWayListsTheProvidersAndAnotherDevice() throws Exception {
+    provider.otherDevice = true;
+    Credentials.command(new JSONObject().put("policy", "ask"));
+    Result<CreateCredentialResponse, CreateCredentialException> result =
+        create(Credentials.PUBLIC_KEY, CREATE_JSON);
+    Credentials.command(new JSONObject().put("answer", "saveAnotherWay"));
+    JSONObject sheet = lastSheet();
+    assertEquals("saveTo", sheet.optString("sheet"));
+    assertEquals("gpm", sheet.optJSONArray("entries").optJSONObject(0).optString("provider"));
+    assertEquals("anotherDevice", sheet.optJSONArray("entries").optJSONObject(1).optString("provider"));
+    Credentials.command(new JSONObject().put("answer", new JSONObject().put("provider", "anotherDevice")));
+    Credentials.command(new JSONObject().put("answer", "scanned"));
+    ShadowLooper.idleMainLooper();
+    assertEquals("{\"id\":\"phone\"}", registration(result));
+  }
+
+  @Test
+  public void cancellingTheQrCodeIsNotAllowed() throws Exception {
+    Credentials.command(new JSONObject().put("policy", "ask"));
+    Result<GetCredentialResponse, GetCredentialException> result = get(GET_JSON, false);
+    Credentials.command(new JSONObject().put("answer", "anotherDevice"));
+    Credentials.command(new JSONObject().put("answer", "cancel"));
+    ShadowLooper.idleMainLooper();
+    assertEquals(Credentials.GET_DOM + "TYPE_NOT_ALLOWED_ERROR", result.error.get().getType());
   }
 }

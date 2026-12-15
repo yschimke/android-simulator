@@ -42,6 +42,11 @@ public final class PasskeySim implements Credentials.Passkeys {
 
   private final Application app;
   private final GpmPasskeys keys = new GpmPasskeys();
+  /** The phone nearby, reached through the QR code: its own passkeys. */
+  private final GpmPasskeys otherDeviceKeys = new GpmPasskeys();
+  private volatile boolean otherDevice;
+  private volatile boolean locked;
+  private volatile boolean timeoutNext;
   private final Map<String, JSONArray> assetLinksFixtures = new HashMap<>();
   private volatile AssetLinks.Fetcher fetcher = AssetLinks.HTTP;
 
@@ -169,6 +174,52 @@ public final class PasskeySim implements Credentials.Passkeys {
     return GpmPasskeys.assertion(key, pkg, origin(pkg), requestJson);
   }
 
+  @Override
+  public String failure() {
+    if (locked) return "locked";
+    if (timeoutNext) {
+      timeoutNext = false;
+      return "timeout";
+    }
+    return null;
+  }
+
+  @Override
+  public void reset() {
+    keys.reset(account());
+    locked = false;
+  }
+
+  @Override
+  public boolean otherDevice() {
+    return otherDevice;
+  }
+
+  @Override
+  public JSONArray otherDeviceCandidates(String requestJson) throws JSONException {
+    JSONArray out = new JSONArray();
+    for (GpmPasskeys.Passkey key : otherDeviceKeys.candidates(requestJson, OTHER_DEVICE)) {
+      out.put(key.describe());
+    }
+    return out;
+  }
+
+  @Override
+  public String registerOnOtherDevice(String pkg, String requestJson) throws Exception {
+    return otherDeviceKeys.register(pkg, origin(pkg), requestJson, OTHER_DEVICE, true);
+  }
+
+  @Override
+  public String otherDeviceAssertion(String pkg, String credentialId, String requestJson)
+      throws Exception {
+    GpmPasskeys.Passkey key = otherDeviceKeys.key(credentialId);
+    if (key == null) throw new IllegalStateException("no passkey " + credentialId + " on the other device");
+    return GpmPasskeys.assertion(key, pkg, origin(pkg), requestJson, true);
+  }
+
+  /** The nearby phone's passkeys' account, a name of its own. */
+  static final String OTHER_DEVICE = "other-device";
+
   /** The {@code passkeys} command. */
   public synchronized JSONObject command(JSONObject c) throws JSONException {
     JSONObject documents = c.optJSONObject("assetLinks");
@@ -189,14 +240,50 @@ public final class PasskeySim implements Credentials.Passkeys {
         }
       }
     }
-    if (c.has("delete") && !keys.delete(c.getString("delete"))) {
+    if (c.has("delete") && !keys.delete(c.getString("delete")) && !otherDeviceKeys.delete(c.getString("delete"))) {
       throw new IllegalArgumentException("no passkey " + c.getString("delete"));
     }
-    if (c.optBoolean("clear", false)) keys.clear();
-    return new JSONObject()
-        .put("account", account() == null ? JSONObject.NULL : account())
-        .put("passkeys", keys.describe())
-        .put("assetLinks", new JSONArray(assetLinksFixtures.keySet()));
+    if (c.optBoolean("clear", false)) {
+      keys.clear();
+      otherDeviceKeys.clear();
+    }
+    if (c.has("otherDevice")) otherDevice = c.getBoolean("otherDevice");
+    if (c.has("locked")) locked = c.getBoolean("locked");
+    if (c.has("timeout")) timeoutNext = c.getBoolean("timeout");
+    JSONObject added = null;
+    if (c.has("add")) {
+      JSONObject add = c.getJSONObject("add");
+      boolean there = add.optBoolean("otherDevice", false);
+      String account = there ? OTHER_DEVICE : add.optString("account", account());
+      if (!there && account == null) {
+        throw new IllegalArgumentException(
+            "no Google account to add a passkey to: sign one in with auth, or name an account");
+      }
+      try {
+        GpmPasskeys.Passkey key =
+            (there ? otherDeviceKeys : keys)
+                .seed(
+                    add.getString("rpId"),
+                    add.optString("userId", null),
+                    add.optString("userName", null),
+                    add.optString("displayName", null),
+                    account);
+        added = key.describe();
+      } catch (java.security.GeneralSecurityException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+    JSONObject state =
+        new JSONObject()
+            .put("account", account() == null ? JSONObject.NULL : account())
+            .put("passkeys", keys.describe())
+            .put("otherDevice", otherDevice)
+            .put("otherDevicePasskeys", otherDeviceKeys.describe())
+            .put("locked", locked)
+            .put("timeout", timeoutNext)
+            .put("assetLinks", new JSONArray(assetLinksFixtures.keySet()));
+    if (added != null) state.put("added", added);
+    return state;
   }
 
   private String origin(String pkg) {
