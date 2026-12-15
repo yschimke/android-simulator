@@ -41,6 +41,7 @@ final class FindingWatch {
   private final Findings findings;
   private final Supplier<Bitmap> screenshot;
   private MainThreadWatch main;
+  private java.util.function.Consumer<org.json.JSONObject> onAnr = anr -> {};
 
   private volatile long lastInput = now();
   private long lastScan;
@@ -67,6 +68,7 @@ final class FindingWatch {
     FindingWatch watch = new FindingWatch(app, navigator, findings, screenshot);
     findings.context(watch::topActivity);
     protocol.addListener(watch::onEvent);
+    watch.onAnr = anr -> protocol.event("error", anr);
     watch.catchUncaught();
     app.registerActivityLifecycleCallbacks(watch.new Resumes());
     return watch;
@@ -94,10 +96,27 @@ final class FindingWatch {
   /** At the start of each loop turn, before the session's own work. */
   void turnStarted() {
     if (main == null) {
-      main = new MainThreadWatch(Thread.currentThread(), app.getPackageName());
+      String packageName = app.getPackageName();
+      main =
+          new MainThreadWatch(
+              Thread.currentThread(),
+              packageName,
+              MainThreadWatch.anrMs(),
+              anr -> {
+                org.json.JSONObject event = anr.toJson(packageName);
+                String message = event.optString("message");
+                // As a device's log has it, with the stack a person reads first.
+                StringBuilder log = new StringBuilder("simulator: ").append(message);
+                for (StackTraceElement frame : anr.stack) log.append("\n    at ").append(frame);
+                System.err.println(log);
+                ee.schimke.composeai.simulator.errors.ErrorReport.app("anr", message);
+                onAnr.accept(event);
+              });
       main.start();
     }
+    main.turned();
   }
+
 
   /** At the end of each loop turn, when the app's messages run next. */
   void turnEnded() {

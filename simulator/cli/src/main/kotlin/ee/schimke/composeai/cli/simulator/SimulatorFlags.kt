@@ -99,6 +99,7 @@ private val LAUNCH_VALUE_FLAGS: Set<String> =
     "--allow-host",
     "--allow-host-ports",
     "--ambient-after",
+    "--anr-timeout",
     "--app",
     "--apps",
     "--asset-links",
@@ -198,6 +199,7 @@ private val LAUNCH_SWITCH_FLAGS: Set<String> =
   setOf(
     "--adb",
     "--android-test",
+    "--experimental",
     "--blockers",
     "--debug",
     "--desk-clock",

@@ -112,6 +112,12 @@ public final class ee/schimke/composeai/simulator/testing/CommonChecksKt {
 	public static final fun writeJUnitXml (Ljava/lang/String;Ljava/util/List;Ljava/io/File;)V
 }
 
+public final class ee/schimke/composeai/simulator/testing/Crawler {
+	public fun <init> (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/io/File;IILkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/io/File;IILkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun run ()Lkotlinx/serialization/json/JsonObject;
+}
+
 public final class ee/schimke/composeai/simulator/testing/EventLog {
 	public fun <init> ()V
 	public final fun add (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Lkotlinx/serialization/json/JsonObject;)V

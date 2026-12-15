@@ -307,6 +307,11 @@ theme, 2× font, right to left, offline, notifications, unhandled intents and de
 ([SIMULATOR.md](SIMULATOR.md#common-checks-check)). It writes JUnit XML for CI. From Kotlin,
 `CommonChecks(Simulator.startCli(listOf(apk)), outDir).run()`.
 
+`android-simulator crawl app.apk --out build/simulator-crawl` goes further than the navigation
+sweep, also with no test code: it explores the app breadth first and writes a sitemap of its
+screens (`index.html`, `graph.json`, a PNG a screen), with the errors the app raised on the way
+([SIMULATOR.md](SIMULATOR.md#a-sitemap-of-an-app-crawl)). From Kotlin, `Crawler(sim, outDir).run()`.
+
 ## Laying out an app's simulator tests
 
 ```

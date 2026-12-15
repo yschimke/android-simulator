@@ -171,6 +171,11 @@ class AndroidSimulatorCommand(
       CheckCommand(commandLine.drop(1)).run()
       return
     }
+    // `android-simulator crawl <apk>`: a sitemap of the app's screens, with no test code.
+    if (commandLine.firstOrNull() == "crawl") {
+      CrawlCommand(commandLine.drop(1)).run()
+      return
+    }
     // `android-simulator privacy <apk>`: privacy and Data Safety audit with canary egress scan.
     if (commandLine.firstOrNull() == "privacy") {
       PrivacyCommand(commandLine.drop(1)).run()
@@ -1438,6 +1443,12 @@ class AndroidSimulatorCommand(
         showAgent = "--hide-agent" !in args,
         findings = args.flagValuesAll("--findings").joinToString(",").ifEmpty { null },
         findingsIgnore = args.flagValuesAll("--findings-ignore").joinToString(",").ifEmpty { null },
+        anrTimeoutMs =
+          args.flagValue("--anr-timeout")?.let {
+            val seconds = it.toDoubleOrNull()
+            if (seconds == null || seconds < 0) fail("--anr-timeout takes seconds, or 0 for off")
+            (seconds * 1000).toLong()
+          },
         screenReader =
           "--screen-reader" in args ||
             scenarioInputMode == INPUT_MODE_SCREEN_READER ||
@@ -2783,6 +2794,21 @@ class AndroidSimulatorCommand(
         .forEach(::apksimProfileOf)
     }
       .onFailure { fail(it.message ?: "$it") }
+    // An apksim device in a Wear pairing joins the Data Layer hub through undocumented apksim
+    // internals: only with --experimental (ApksimPeer). Elsewhere it runs on no hub.
+    val experimental = ApksimPeer.FLAG in args
+    val watches =
+      topology
+        .filter { app ->
+          LaunchTopology.isWatch(app.device) ||
+            (LaunchTopology.formFactorHint(app.device) == null &&
+              ApkFormFactor.detect(app.apk) == ApkFormFactor.WEAR)
+        }
+        .map { it.device }
+    val topologyDevices = LaunchTopology.devices(topology)
+    ApksimPeer.refusal(apksimDevices, topologyDevices, watches, experimental)?.let(::fail)
+    val apksimOnHub = experimental && apksimDevices.isNotEmpty() && topologyDevices.size > 1
+    if (apksimOnHub) System.err.println(ApksimPeer.WARNING)
     // apksim runs every component of an app in its one process: no simulator per process.
     @Suppress("NAME_SHADOWING")
     val topology = topology.filter { it.device !in apksimDevices || it.process == null }
@@ -2917,7 +2943,16 @@ class AndroidSimulatorCommand(
         .map { i ->
           names[i] to
             if (topology[i].device in apksimDevices) {
-              superviseApksim(names[i], topology[i], options, emit)
+              superviseApksim(
+                names[i],
+                topology[i],
+                options,
+                emit,
+                dataLayer =
+                  dataLayer
+                    ?.takeIf { apksimOnHub }
+                    ?.let { DataLayerNode(it.port, topology[i].device) },
+              )
             } else {
               supervise(
                 names[i],
@@ -2993,6 +3028,8 @@ class AndroidSimulatorCommand(
     app: LaunchTopology.App,
     options: Options,
     emit: (String) -> Unit,
+    /** The device's node on the launch's Data Layer hub (`--experimental`; ApksimPeer). */
+    dataLayer: DataLayerNode? = null,
   ): SimulatorSupervisor {
     val launcher = DesktopCommand.launcherScript()?.path ?: "android-simulator"
     // This session's own: another session's device of the same name has its own data. Kept
@@ -3008,6 +3045,9 @@ class AndroidSimulatorCommand(
         val restoring = launch.properties[SimulatorSupervisor.RESTORE_PROPERTY]?.let(::File)
         if (!ApksimBridge.keepsInstanceData(restoring, instance)) add("--fresh")
         if (!options.headless) add("--window")
+        dataLayer?.let {
+          addAll(ApksimPeer.bridgeFlags(it.hubPort.toString(), it.nodeId, it.displayName))
+        }
       }
     }
     val initial = SimulatorSupervisor.Launch(app.apk, emptyList())
@@ -3247,6 +3287,11 @@ class AndroidSimulatorCommand(
     val findings: String? = null,
     /** Findings rules to leave off even when [findings] selects them (`--findings-ignore`). */
     val findingsIgnore: String? = null,
+    /**
+     * How long app code may keep the main loop from turning before an ANR is reported
+     * (`--anr-timeout`, here in milliseconds); 0 never reports one, null is the simulator's 5 s.
+     */
+    val anrTimeoutMs: Long? = null,
     /** Start with the simulated screen reader enabled (`--screen-reader`). */
     val screenReader: Boolean = false,
     /** Seed marked canary data and enable privacy/egress auditing (`--privacy-canaries`). */
@@ -4156,6 +4201,7 @@ class AndroidSimulatorCommand(
       if (!options.showAgent) properties["composeai.simulator.showAgent"] = "false"
       options.findings?.let { properties["composeai.simulator.findings"] = it }
       options.findingsIgnore?.let { properties["composeai.simulator.findingsIgnore"] = it }
+      options.anrTimeoutMs?.let { properties["composeai.simulator.anrMs"] = it.toString() }
       if (options.screenReader) properties["composeai.simulator.screenReader"] = "true"
       if (options.privacyCanaries) properties["composeai.simulator.privacyCanaries"] = "true"
       if (options.dontKeepActivities) {
@@ -4340,6 +4386,7 @@ class AndroidSimulatorCommand(
       android-simulator cmd [--session <name>] [--device <dev>] <cmd> [--key value ...]
       android-simulator events|logs|stop|sessions [--session <name>]
       android-simulator mcp serve            the simulator_* MCP tools on stdio, for agent hosts
+      android-simulator shots <manifest>     golden screenshots of an app's screens
       android-simulator self-update [<ver>]  install the newest release over this one
 
       (`compose-preview launch` is the same command under its original name.)
@@ -4440,6 +4487,9 @@ class AndroidSimulatorCommand(
                               `findings` events, and the `findings` command, list them.
         --findings-ignore <sel>
                               Rules to leave off, as for --findings (e.g. a11y.contrast).
+        --anr-timeout <sec>   Report an ANR (an `error` event, kind `anr`, with the main thread's
+                              stack) when app code keeps the main thread for this long.
+                              Default 5, as a device waits; 0 never reports one.
         --screen-reader       Start with the simulated screen reader enabled (TalkBack-style
                               linear traversal, announcements, accessibility actions only).
         --input-mode <mode>   How label `tap` steps in a --scenario run: touch (default),
@@ -4723,7 +4773,12 @@ class AndroidSimulatorCommand(
                               `android apksim` (the real AOSP framework on a host ART) via
                               `android-simulator apksim-bridge`, as `--pair w.apk --backend
                               watch=apksim`. On the control channel as any device, but on no
-                              device bus or Data Layer; not the first device (repeatable).
+                              device bus; not the first device (repeatable). Beside another
+                              device it is paired with it, so it needs --experimental.
+        --experimental        Let a --backend apksim device join the launch's Wearable Data
+                              Layer, as a Robolectric device does: phone and watch pair across
+                              backends. Relies on undocumented apksim internals and may break
+                              on any `android update`; do not rely on it.
         --one-process         Run all of an app's components in its one simulator, whatever
                               android:process they declare. By default each other process
                               (":remote") is a simulator of its own, started when something

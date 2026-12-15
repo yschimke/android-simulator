@@ -5,7 +5,8 @@ import java.util.List;
 import org.json.JSONArray;
 
 /**
- * Watches the main thread for {@code anr.main-stall} and {@code anr.main-thread-blocking}. A
+ * Watches the main thread for an ANR, and for {@code anr.main-stall} and {@code
+ * anr.main-thread-blocking}. A
  * watchdog thread samples its stack every {@link #SAMPLE_EVERY_MS}, whatever it is running: the
  * app's messages, or the simulator's own turn, which calls into the app too (an activity's {@code
  * onCreate} as it starts, a tap's click handler). Each sample is judged by {@link #classify}: app
@@ -15,11 +16,69 @@ import org.json.JSONArray;
  * <p>Wall time, not the simulated clock: the simulated clock is held in step with it ({@link
  * SimulatorControl}), and a stall is a stall either way. Times are not a device's, so the threshold
  * is generous and the stack, not the number, is the finding.
+ *
+ * <p>The ANR needs no rule turned on: app code that keeps the main loop from turning for {@link
+ * #anrMs} is reported once, with the main thread's stack, as a device declares an ANR when input
+ * waits five seconds ({@link Anr}).
  */
 final class MainThreadWatch {
 
   static final long SAMPLE_EVERY_MS = 50;
   static final long STALL_MS = 2_000;
+
+  /** What a device waits before it declares an app not responding to input. */
+  static final long DEFAULT_ANR_MS = 5_000;
+
+  /** {@code --anr-timeout}, in milliseconds; 0 turns the ANR report off. */
+  static final String ANR_PROPERTY = "composeai.simulator.anrMs";
+
+  /** {@link #ANR_PROPERTY}'s value, or {@link #DEFAULT_ANR_MS} when it is unset or not a number. */
+  static long anrMs() {
+    try {
+      return Math.max(0, Long.parseLong(System.getProperty(ANR_PROPERTY, "")));
+    } catch (NumberFormatException e) {
+      return DEFAULT_ANR_MS;
+    }
+  }
+
+  /** An ANR: how long the main loop has not turned, where the app is, and the thread's stack. */
+  static final class Anr {
+    final long ms;
+    final StackTraceElement appFrame;
+
+    /** What the app waits on (I/O, a sleep, a lock), or null when it is running. */
+    final String reason;
+
+    final StackTraceElement[] stack;
+
+    Anr(long ms, StackTraceElement appFrame, String reason, StackTraceElement[] stack) {
+      this.ms = ms;
+      this.appFrame = appFrame;
+      this.reason = reason;
+      this.stack = stack;
+    }
+
+    /** The {@code error} event's body, in the shape a crash's has ({@code kind: anr}). */
+    org.json.JSONObject toJson(String packageName) {
+      return new Protocol.Json()
+          .put("kind", "anr")
+          .put(
+              "message",
+              "ANR in "
+                  + packageName
+                  + ": the main thread has not answered for "
+                  + ms
+                  + " ms, in "
+                  + appFrame
+                  + (reason == null ? "" : " (" + reason + ")"))
+          .put("thread", "main")
+          .put("ms", ms)
+          .put("frame", appFrame.toString())
+          .put("reason", reason)
+          .put("stack", frames(stack, 64))
+          .object();
+    }
+  }
 
   enum Kind {
     /** Not the app's doing: idle, the framework drawing, the simulator's own work. */
@@ -152,7 +211,19 @@ final class MainThreadWatch {
 
   private final Thread main;
   private final List<String> appPrefixes;
+  private final long anrMs;
+  private final java.util.function.Consumer<Anr> onAnr;
   private Thread watchdog;
+
+  /** Turns of the main loop so far: the main thread counts, the watchdog reads. */
+  private volatile long turns;
+
+  // The current run of samples in app code with the loop not turning: the watchdog's.
+  private long anrHeldMs = -1;
+  private long anrTurn;
+  private long anrLastAt;
+  private boolean anrLastWasApp;
+  private boolean anrReported;
 
   // The current run of samples in app code: only the watchdog thread touches these.
   private long runMs = -1;
@@ -163,8 +234,52 @@ final class MainThreadWatch {
   private StackTraceElement lastBlocking;
 
   MainThreadWatch(Thread main, String packageName) {
+    this(main, packageName, 0, anr -> {});
+  }
+
+  /** Also reports an ANR to [onAnr], on the watchdog's thread, after [anrMs] (0: never). */
+  MainThreadWatch(
+      Thread main, String packageName, long anrMs, java.util.function.Consumer<Anr> onAnr) {
     this.main = main;
     this.appPrefixes = appPrefixes(packageName);
+    this.anrMs = anrMs;
+    this.onAnr = onAnr;
+  }
+
+  /** The main loop turned: whatever the app was doing, it gave the thread back. */
+  void turned() {
+    turns++;
+  }
+
+  /**
+   * Judges one sample taken at [nowMs] for an ANR: app code on the main thread in every sample
+   * since the loop's turn [turn], for {@link #anrMs} in all. Reported once per run. Class loading
+   * neither breaks a run nor adds to it, as for a stall.
+   */
+  void anrSample(StackTraceElement[] stack, Thread.State state, long nowMs, long turn) {
+    if (anrMs <= 0) return;
+    Verdict verdict = classify(stack, state, appPrefixes);
+    if (verdict.kind == Kind.LOADING) {
+      anrLastWasApp = false;
+      return;
+    }
+    if (verdict.kind == Kind.OTHER) {
+      anrHeldMs = -1;
+      return;
+    }
+    if (anrHeldMs < 0 || turn != anrTurn) {
+      anrHeldMs = SAMPLE_EVERY_MS;
+      anrTurn = turn;
+      anrReported = false;
+    } else {
+      anrHeldMs += anrLastWasApp ? nowMs - anrLastAt : SAMPLE_EVERY_MS;
+    }
+    anrLastAt = nowMs;
+    anrLastWasApp = true;
+    if (!anrReported && anrHeldMs >= anrMs) {
+      anrReported = true;
+      onAnr.accept(new Anr(anrHeldMs, verdict.appFrame, verdict.reason, stack));
+    }
   }
 
   /** Starts sampling the main thread, once. */
@@ -180,14 +295,25 @@ final class MainThreadWatch {
                   return;
                 }
                 Findings findings = Findings.current();
-                if (findings == null
-                    || !(findings.on("anr.main-stall")
-                        || findings.on("anr.main-thread-blocking"))) {
+                boolean rules =
+                    findings != null
+                        && (findings.on("anr.main-stall")
+                            || findings.on("anr.main-thread-blocking"));
+                if (!rules) {
                   runMs = -1;
                   lastBlocking = null;
-                  continue;
+                  if (anrMs <= 0) continue;
                 }
-                sample(main.getStackTrace(), main.getState(), System.nanoTime() / 1_000_000);
+                StackTraceElement[] stack = main.getStackTrace();
+                Thread.State state = main.getState();
+                long now = System.nanoTime() / 1_000_000;
+                try {
+                  anrSample(stack, state, now, turns);
+                } catch (Throwable t) {
+                  // A report that fails must not end the watch.
+                  System.err.println("simulator: could not report an ANR: " + t);
+                }
+                if (rules) sample(stack, state, now);
               }
             },
             "simulator-findings-watchdog");

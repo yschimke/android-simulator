@@ -204,6 +204,8 @@ public final class SimulatorSandbox {
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowDebug.class,
                 // The volume list from the device's storage service (DeviceStorage).
                 SimulatorShadowStorageManager.class,
+                // The services an empty proxy answers, recorded as they are handed out.
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowServiceManager.class,
                 // No managed configuration reads as an empty bundle, not null.
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowRestrictionsManager.class,
                 // Content changes tell the device's other apps (DeviceProviders).

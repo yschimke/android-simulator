@@ -137,6 +137,13 @@ jobs:
               python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
                 --apk samples/debug-tools/build/outputs/apk/release/debug-tools-release-unsigned.apk \
                 --check debug-tools --sdk 36 --java "$JAVA_HOME_21_X64" --out build/debug-tools-smoke
+          # samples/fuzz-target's ANR button, reported with the main thread's stack.
+          - name: anr
+            build: :simulator-cli:installDist :samples:fuzz-target:assembleDebug
+            run: |
+              python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
+                --apk samples/fuzz-target/build/outputs/apk/debug/fuzz-target-debug.apk \
+                --check anr --sdk 36 --java "$JAVA_HOME_21_X64" --out build/anr-smoke
     env:
       CLI: simulator/cli/build/install/android-simulator/bin/android-simulator
     steps:
@@ -293,7 +300,8 @@ jobs:
             simulator/service/build/reports/tests/test
           if-no-files-found: ignore
 
-  # `android-simulator check` (plan T5): the common checks on a sample app, with no configuration.
+  # `android-simulator check` (plan T5): the common checks on a sample app, with no configuration,
+  # then `android-simulator crawl` on the same app.
   # Apart from Build & Test, so a check that finds something doesn't block the build's own result.
   common-checks:
     name: Common checks (samples/adaptive)
@@ -340,12 +348,37 @@ jobs:
             samples/adaptive/build/outputs/apk/debug/adaptive-debug.apk \
             --out build/simulator-check
 
+      # `android-simulator crawl`: the sample's first screen opens its three destinations and its
+      # messages, so a short crawl that finds fewer than five screens has stopped finding its way.
+      - name: android-simulator crawl
+        run: |
+          COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" \
+            simulator/cli/build/install/android-simulator/bin/android-simulator crawl \
+            samples/adaptive/build/outputs/apk/debug/adaptive-debug.apk \
+            --out build/simulator-crawl --max-actions 20
+          test -s build/simulator-crawl/index.html
+          python3 - <<'PY'
+          import json
+          summary = json.load(open("build/simulator-crawl/graph.json"))["summary"]
+          print(summary)
+          assert summary["screens"] >= 5, summary
+          assert summary["errors"] == 0, summary
+          PY
+
       - name: Upload the check report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: simulator-check-adaptive
           path: build/simulator-check
+          if-no-files-found: ignore
+
+      - name: Upload the sitemap
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-crawl-adaptive
+          path: build/simulator-crawl
           if-no-files-found: ignore
 
   # A React Native release APK on its own x86_64 native libraries (docs/design/SIMULATOR_BIONIC.md):
