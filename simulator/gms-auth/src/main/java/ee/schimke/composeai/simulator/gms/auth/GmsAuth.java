@@ -105,11 +105,19 @@ public final class GmsAuth {
   /** How the phone number hint is answered: {@code pick} (the device's number) or {@code cancel}. */
   private volatile String phoneHintAnswer = "pick";
 
-  /** The scopes the app was granted through {@code AuthorizationClient}, after its consent. */
-  private final java.util.Set<String> grantedScopes = new java.util.LinkedHashSet<>();
+  /**
+   * The scopes each account (by user id) granted the app through {@code AuthorizationClient}, after
+   * its consent: another account has its own, and they move with the device's account.
+   */
+  private final java.util.Map<String, java.util.Set<String>> grants = new java.util.HashMap<>();
 
-  /** The scopes of the {@code authorize} whose consent is on screen, granted when it is given. */
-  private volatile List<String> pendingScopes = List.of();
+  /** Each {@code authorize} resolution's scopes, by its request id, granted when it is consented. */
+  private final java.util.Map<Integer, List<String>> pendingGrants = new java.util.HashMap<>();
+
+  private int nextGrantRequest = 1;
+
+  /** The resolution's request id, on its intent and on the picker's result. */
+  static final String EXTRA_GRANT_REQUEST = "ee.schimke.composeai.simulator.gms.auth.GRANT_REQUEST";
 
   /** The account has signed in to this app with Google before: {@code filterByAuthorizedAccounts}. */
   private volatile boolean authorized;
@@ -168,9 +176,9 @@ public final class GmsAuth {
     errorCode = 0;
     phoneHintAnswer = "pick";
     synchronized (this) {
-      grantedScopes.clear();
+      grants.clear();
+      pendingGrants.clear();
     }
-    pendingScopes = List.of();
     fidoAvailable = true;
     smsRetrieverActive = false;
     lastSmsMessage = null;
@@ -379,6 +387,9 @@ public final class GmsAuth {
               if (activity == null) return;
               Intent data = new Intent(ACTION_GOOGLE_SIGN_IN);
               data.putExtra(EXTRA_SIGN_IN_STATUS, status);
+              if (intent.hasExtra(EXTRA_GRANT_REQUEST)) {
+                data.putExtra(EXTRA_GRANT_REQUEST, intent.getIntExtra(EXTRA_GRANT_REQUEST, -1));
+              }
               int resultCode =
                   status == 0
                       ? android.app.Activity.RESULT_OK
@@ -550,6 +561,13 @@ public final class GmsAuth {
             .put("serverAuthCode", serverAuthCode)
             .put("scopes", new JSONArray(scopes))
             .put("authorized", authorized);
+    if (!grants.isEmpty()) {
+      JSONObject saved = new JSONObject();
+      for (java.util.Map.Entry<String, java.util.Set<String>> e : grants.entrySet()) {
+        saved.put(e.getKey(), new JSONArray(e.getValue()));
+      }
+      out.put("grants", saved);
+    }
     if (idToken != null) out.put("idToken", idToken);
     if (!others.isEmpty()) out.put("others", new JSONArray(others));
     return out;
@@ -562,7 +580,18 @@ public final class GmsAuth {
     boolean savedSignedIn = account.optBoolean("signedIn", true);
     account.remove("signedIn");
     JSONArray savedOthers = (JSONArray) account.remove("others");
+    JSONObject savedGrants = (JSONObject) account.remove("grants");
     configure(account);
+    grants.clear();
+    if (savedGrants != null) {
+      for (java.util.Iterator<String> it = savedGrants.keys(); it.hasNext(); ) {
+        String user = it.next();
+        JSONArray scopesArray = savedGrants.getJSONArray(user);
+        java.util.Set<String> set = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < scopesArray.length(); i++) set.add(scopesArray.getString(i));
+        grants.put(user, set);
+      }
+    }
     others.clear();
     if (savedOthers != null) {
       for (int i = 0; i < savedOthers.length(); i++) others.add(savedOthers.getJSONObject(i));
@@ -608,8 +637,8 @@ public final class GmsAuth {
    * it signed in with (the current account's, when it is signed out).
    */
   public synchronized void revokeAccess() {
-    grantedScopes.clear();
     JSONObject app = appAccount();
+    grants.remove(app == null ? userId : app.optString("userId", userId));
     clearAppSignIn();
     if (app == null || app.optString("userId").equals(userId)) {
       this.authorized = false;
@@ -1429,18 +1458,34 @@ public final class GmsAuth {
    * scope instead resolves through Play services' "Choose an account" screen, as on a device.
    */
   synchronized boolean hasGrant(List<String> requested) {
-    return signedIn && grantedScopes.containsAll(requested);
+    java.util.Set<String> mine = grants.get(userId);
+    return signedIn && (requested.isEmpty() || (mine != null && mine.containsAll(requested)));
   }
 
-  /** The consent screen for [requested] is about to show: granted when the person picks. */
-  void awaitGrant(List<String> requested) {
-    pendingScopes = List.copyOf(requested);
+  /**
+   * The consent screen for [requested] is about to show: its request id, which the resolution's
+   * intent and the picker's result carry, so each resolution grants its own scopes.
+   */
+  synchronized int awaitGrant(List<String> requested) {
+    int id = nextGrantRequest++;
+    pendingGrants.put(id, List.copyOf(requested));
+    return id;
   }
 
-  /** The consent screen ended with [status]: 0 grants the scopes it asked for. */
-  synchronized void finishGrant(int status) {
-    if (status == 0) grantedScopes.addAll(pendingScopes);
-    pendingScopes = List.of();
+  /**
+   * Resolution [requestId] ended with [status]: 0 grants its scopes to the account picked (the
+   * current one by then).
+   */
+  synchronized void finishGrant(int status, int requestId) {
+    List<String> scopes = pendingGrants.remove(requestId);
+    if (status == 0 && scopes != null) {
+      grants.computeIfAbsent(userId, k -> new java.util.LinkedHashSet<>()).addAll(scopes);
+    }
+  }
+
+  /** The newest resolution still waiting, or -1: for tests. */
+  synchronized int lastPendingGrant() {
+    return pendingGrants.keySet().stream().mapToInt(Integer::intValue).max().orElse(-1);
   }
 
   /** An {@code AuthorizationResult} that needs the app to start [resolution] first. */
@@ -1604,7 +1649,7 @@ public final class GmsAuth {
         signedIn = false;
         authorized = false;
         synchronized (this) {
-          grantedScopes.clear();
+          grants.clear();
         }
         others.clear();
         break;
@@ -1658,7 +1703,8 @@ public final class GmsAuth {
     out.put("picker", pickerPolicy);
     out.put("phoneHint", phoneHintAnswer);
     synchronized (this) {
-      out.put("grantedScopes", new JSONArray(grantedScopes));
+      java.util.Set<String> mine = grants.get(userId);
+      out.put("grantedScopes", new JSONArray(mine == null ? List.of() : mine));
     }
     if (!waiting.isEmpty()) out.put("waiting", waitingJson());
     if (full) {

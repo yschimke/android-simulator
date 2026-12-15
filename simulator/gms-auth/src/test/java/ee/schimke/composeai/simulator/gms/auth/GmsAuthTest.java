@@ -128,7 +128,7 @@ public class GmsAuthTest {
     assertNull(call(again.getResult(), "getAccessToken", new Class<?>[0]));
 
     // The person picks the account: the scope is granted, and the next request is answered at once.
-    auth.finishGrant(0);
+    auth.finishGrant(0, auth.lastPendingGrant());
     Task<?> granted = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, request);
     drain();
     assertNotNull(call(granted.getResult(), "getAccessToken", new Class<?>[0]));
@@ -144,6 +144,33 @@ public class GmsAuthTest {
     Task<?> revoked = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, request);
     drain();
     assertNull(call(revoked.getResult(), "getAccessToken", new Class<?>[0]));
+  }
+
+  @Test
+  public void grantsAreEachAccountsAndEachResolutionsAndSurviveARestart() throws Exception {
+    auth.command(
+        new JSONObject().put("addAccount", new JSONObject().put("email", "bob@example.com")));
+    int email = auth.awaitGrant(java.util.List.of("email"));
+    int drive = auth.awaitGrant(java.util.List.of("drive"));
+    // The first resolution, consented after the second started, grants its own scope only.
+    auth.finishGrant(0, email);
+    assertTrue(auth.hasGrant(java.util.List.of("email")));
+    assertFalse(auth.hasGrant(java.util.List.of("drive")));
+    auth.finishGrant(0, drive);
+    assertTrue(auth.hasGrant(java.util.List.of("drive")));
+
+    // Another account has none of them; switching back finds them again.
+    String first = auth.describe().getString("email");
+    auth.command(new JSONObject().put("selectAccount", "bob@example.com"));
+    assertFalse(auth.hasGrant(java.util.List.of("email")));
+    auth.command(new JSONObject().put("selectAccount", first));
+    assertTrue(auth.hasGrant(java.util.List.of("email")));
+
+    // A restart on the same device keeps them.
+    JSONObject saved = auth.saveAccount();
+    GmsAuth restarted = GmsAuth.installForTest(null, queue::add);
+    restarted.loadAccount(saved);
+    assertTrue(restarted.hasGrant(java.util.List.of("email", "drive")));
   }
 
   @Test

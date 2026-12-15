@@ -328,13 +328,15 @@ public final class GmsAuthClients {
             if (engine.hasGrant(requested)) return ok(engine.buildAuthorizationResult(loader));
             // The first request for these scopes: Play services' "Choose an account" screen,
             // which the app starts from the result's PendingIntent.
-            engine.awaitGrant(requested);
+            int grantRequest = engine.awaitGrant(requested);
+            // Its own request code, so each resolution is a distinct PendingIntent with its id.
             PendingIntent resolution =
                 engine.context() != null
                     ? PendingIntent.getActivity(
                         engine.context(),
-                        0,
-                        new Intent(GmsAuth.ACTION_GOOGLE_SIGN_IN),
+                        grantRequest,
+                        new Intent(GmsAuth.ACTION_GOOGLE_SIGN_IN)
+                            .putExtra(GmsAuth.EXTRA_GRANT_REQUEST, grantRequest),
                         PendingIntent.FLAG_IMMUTABLE)
                     : null;
             return ok(engine.buildAuthorizationResolution(loader, resolution));
@@ -348,7 +350,8 @@ public final class GmsAuthClients {
                 data == null
                     ? GmsAuth.STATUS_CANCELED
                     : data.getIntExtra(GmsAuth.EXTRA_SIGN_IN_STATUS, 0);
-            engine.finishGrant(status);
+            engine.finishGrant(
+                status, data == null ? -1 : data.getIntExtra(GmsAuth.EXTRA_GRANT_REQUEST, -1));
             if (status == GmsAuth.STATUS_SIGN_IN_CANCELLED) status = GmsAuth.STATUS_CANCELED;
             if (status != 0) {
               throw GmsAuthTasks.apiException(
