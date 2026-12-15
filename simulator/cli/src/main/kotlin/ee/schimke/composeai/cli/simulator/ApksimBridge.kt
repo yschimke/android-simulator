@@ -352,8 +352,34 @@ internal class ApksimBridge(
     intent.string("component")?.let { addAll(listOf("-n", componentSpec(it))) }
     intent.string("action")?.let { addAll(listOf("-a", it)) }
     intent.string("data")?.let { addAll(listOf("-d", it)) }
+    intent.string("type")?.let { addAll(listOf("-t", it)) }
+    intent.string("package")?.let { addAll(listOf("-p", it)) }
+    intent["categories"]?.let { categories ->
+      val names =
+        (categories as? JsonArray)?.map {
+          (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+            ?: throw IllegalArgumentException("intent categories are strings: $categories")
+        } ?: throw IllegalArgumentException("intent categories are an array: $categories")
+      names.forEach { addAll(listOf("-c", it)) }
+    }
+    intent["flags"]?.let { addAll(listOf("-f", "${intentFlags(it)}")) }
+    require(isNotEmpty()) { "an intent needs a component, action, data, type, package or category" }
     (intent["extras"] as? JsonObject)?.forEach { (key, value) -> addAll(extraArgs(key, value)) }
-    require(isNotEmpty()) { "an intent needs `component`, `action` or `data`" }
+    val known =
+      setOf(
+        "component",
+        "action",
+        "data",
+        "type",
+        "package",
+        "categories",
+        "flags",
+        "extras",
+      )
+    if (request["intent"] is JsonObject) {
+      val unknown = intent.keys - known
+      require(unknown.isEmpty()) { "the apksim backend cannot carry intent fields $unknown" }
+    }
   }
 
   /** The point a tap aims at: `x`,`y`, or the center of the `index`th node a selector matches. */
@@ -601,6 +627,71 @@ internal class ApksimBridge(
       }
     }
 
+    /**
+     * An intent's `flags` as the control channel takes them (`Intents.flags`): an int, a name or an
+     * array of both. A name is `FLAG_…`, or short for `FLAG_ACTIVITY_…` or else `FLAG_…`, as
+     * `NEW_TASK` or `RECEIVER_FOREGROUND`. The CLI has no `android.content.Intent` to read them
+     * from, hence [INTENT_FLAGS].
+     */
+    internal fun intentFlags(value: JsonElement): Int {
+      val items = value as? JsonArray ?: JsonArray(listOf(value))
+      return items.fold(0) { flags, item ->
+        val primitive =
+          item as? JsonPrimitive ?: throw IllegalArgumentException("bad intent flag: $item")
+        val number = if (primitive.isString) null else primitive.intOrNull
+        flags or
+          (number
+            ?: primitive.content.let { name ->
+              val full = if (name.startsWith("FLAG_")) name else "FLAG_ACTIVITY_$name"
+              INTENT_FLAGS[full]
+                ?: INTENT_FLAGS["FLAG_$name"]
+                ?: throw IllegalArgumentException("unknown intent flag: $name")
+            })
+      }
+    }
+
+    /** `android.content.Intent`'s public `FLAG_*` constants. */
+    private val INTENT_FLAGS =
+      mapOf(
+        "FLAG_GRANT_READ_URI_PERMISSION" to 0x1,
+        "FLAG_GRANT_WRITE_URI_PERMISSION" to 0x2,
+        "FLAG_FROM_BACKGROUND" to 0x4,
+        "FLAG_DEBUG_LOG_RESOLUTION" to 0x8,
+        "FLAG_EXCLUDE_STOPPED_PACKAGES" to 0x10,
+        "FLAG_INCLUDE_STOPPED_PACKAGES" to 0x20,
+        "FLAG_GRANT_PERSISTABLE_URI_PERMISSION" to 0x40,
+        "FLAG_GRANT_PREFIX_URI_PERMISSION" to 0x80,
+        "FLAG_DIRECT_BOOT_AUTO" to 0x100,
+        "FLAG_ACTIVITY_REQUIRE_DEFAULT" to 0x200,
+        "FLAG_ACTIVITY_REQUIRE_NON_BROWSER" to 0x400,
+        "FLAG_ACTIVITY_MATCH_EXTERNAL" to 0x800,
+        "FLAG_ACTIVITY_LAUNCH_ADJACENT" to 0x1000,
+        "FLAG_ACTIVITY_RETAIN_IN_RECENTS" to 0x2000,
+        "FLAG_ACTIVITY_TASK_ON_HOME" to 0x4000,
+        "FLAG_ACTIVITY_CLEAR_TASK" to 0x8000,
+        "FLAG_ACTIVITY_NO_ANIMATION" to 0x10000,
+        "FLAG_ACTIVITY_REORDER_TO_FRONT" to 0x20000,
+        "FLAG_ACTIVITY_NO_USER_ACTION" to 0x40000,
+        "FLAG_ACTIVITY_CLEAR_WHEN_TASK_RESET" to 0x80000,
+        "FLAG_ACTIVITY_NEW_DOCUMENT" to 0x80000,
+        "FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY" to 0x100000,
+        "FLAG_ACTIVITY_RESET_TASK_IF_NEEDED" to 0x200000,
+        "FLAG_ACTIVITY_BROUGHT_TO_FRONT" to 0x400000,
+        "FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS" to 0x800000,
+        "FLAG_ACTIVITY_PREVIOUS_IS_TOP" to 0x1000000,
+        "FLAG_ACTIVITY_FORWARD_RESULT" to 0x2000000,
+        "FLAG_ACTIVITY_CLEAR_TOP" to 0x4000000,
+        "FLAG_ACTIVITY_MULTIPLE_TASK" to 0x8000000,
+        "FLAG_ACTIVITY_NEW_TASK" to 0x10000000,
+        "FLAG_ACTIVITY_SINGLE_TOP" to 0x20000000,
+        "FLAG_ACTIVITY_NO_HISTORY" to 0x40000000,
+        "FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS" to 0x200000,
+        "FLAG_RECEIVER_NO_ABORT" to 0x8000000,
+        "FLAG_RECEIVER_FOREGROUND" to 0x10000000,
+        "FLAG_RECEIVER_REPLACE_PENDING" to 0x20000000,
+        "FLAG_RECEIVER_REGISTERED_ONLY" to 0x40000000,
+      )
+
     /** The API level apksim's framework is (android-17.0.0_r1). */
     const val APKSIM_SDK = 37
     const val EXIT_NOT_STARTED = 2
@@ -797,5 +888,24 @@ internal class ApksimCli(private val android: String) {
 
     fun fromEnvironment(env: Map<String, String> = System.getenv()): ApksimCli =
       ApksimCli(env[ANDROID_ENV]?.takeIf { it.isNotBlank() } ?: "android")
+
+    /**
+     * An apksim instance name no other session on this host uses: [base], this JVM's pid and a
+     * counter. apksim keeps an instance's data until it is removed ([removeInstance]).
+     */
+    fun uniqueInstance(base: String): String =
+      "$base-${ProcessHandle.current().pid()}-${instances.incrementAndGet()}"
+
+    private val instances = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * Deletes [instance]'s data (`~/.apksim/run/<instance>`), which apksim has no command for, once
+     * its engine is gone. Best effort: the directory is apksim's own, undocumented.
+     */
+    fun removeInstance(instance: String) {
+      require(instance.isNotBlank() && '/' !in instance && !instance.startsWith('.'))
+      val dir = File(System.getProperty("user.home"), ".apksim/run/$instance")
+      if (dir.isDirectory) dir.deleteRecursively()
+    }
   }
 }

@@ -226,6 +226,33 @@ class ApksimBridgeTest {
   }
 
   @Test
+  fun `an intent keeps its type, package, categories and flags`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"startActivity","intent":{"component":".Main","flags":["CLEAR_TOP",268435456]}}""",
+        """{"id":2,"cmd":"broadcast","intent":{"action":"a.B","type":"text/plain","package":"com.example","categories":["c.D"],"flags":"RECEIVER_FOREGROUND"}}""",
+        """{"id":3,"cmd":"broadcast","intent":{"action":"a.B","selector":{}}}""",
+        """{"id":4,"cmd":"broadcast","intent":{"action":"a.B","flags":["NO_SUCH"]}}""",
+      )
+    assertThat(session.calls)
+      .containsAtLeast(
+        "am --instance test start -W -n com.example/.Main -f 335544320",
+        "am --instance test broadcast -a a.B -t text/plain -p com.example -c c.D -f 268435456",
+      )
+      .inOrder()
+    assertThat(session.reply(3)["error"]!!.jsonPrimitive.content).contains("selector")
+    assertThat(session.reply(4)["error"]!!.jsonPrimitive.content).contains("NO_SUCH")
+  }
+
+  @Test
+  fun `each session gets its own apksim instance`() {
+    val a = ApksimCli.uniqueInstance("android-simulator-watch")
+    val b = ApksimCli.uniqueInstance("android-simulator-watch")
+    assertThat(a).isNotEqualTo(b)
+    assertThat(a).startsWith("android-simulator-watch-${ProcessHandle.current().pid()}-")
+  }
+
+  @Test
   fun `a command that stalls with its output open still times out`() {
     val android =
       tmp.newFile("android-stall").apply {

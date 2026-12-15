@@ -2977,10 +2977,14 @@ class AndroidSimulatorCommand(
     emit: (String) -> Unit,
   ): SimulatorSupervisor {
     val launcher = DesktopCommand.launcherScript()?.path ?: "android-simulator"
+    // This session's own: another session's device of the same name has its own data. Kept
+    // across restarts, and removed when this JVM ends.
+    val instance = ApksimCli.uniqueInstance("android-simulator-$name")
+    Runtime.getRuntime().addShutdownHook(Thread { ApksimCli.removeInstance(instance) })
     val command = { launch: SimulatorSupervisor.Launch ->
       buildList {
         addAll(listOf(launcher, "apksim-bridge", app.apk.absolutePath))
-        addAll(listOf("--instance", "android-simulator-$name"))
+        addAll(listOf("--instance", instance))
         if (LaunchTopology.isWatch(app.device)) addAll(listOf("--profile", "wear"))
         if (SimulatorSupervisor.RESTORE_PROPERTY !in launch.properties) add("--fresh")
         if (!options.headless) add("--window")

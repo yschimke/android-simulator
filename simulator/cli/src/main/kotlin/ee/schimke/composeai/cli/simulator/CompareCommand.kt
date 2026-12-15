@@ -63,6 +63,7 @@ internal class CompareCommand(private val args: List<String>) {
           }
       } ?: emptyList()
     val launcher = DesktopCommand.launcherScript()?.path ?: "android-simulator"
+    val instance = ApksimCli.uniqueInstance("compare-${apk.nameWithoutExtension}")
 
     // apksim first: it starts in about a second, and its display decides the simulator's.
     val apksim =
@@ -73,12 +74,16 @@ internal class CompareCommand(private val args: List<String>) {
           "apksim-bridge",
           apk.path,
           "--instance",
-          "compare-${apk.nameWithoutExtension}",
+          instance,
           "--fresh",
         ),
         File(out, "apksim.log"),
       )
-    val apksimReady = apksim.ready.awaitOr("apksim") { apksim.close() }
+    val apksimReady =
+      apksim.ready.awaitOr("apksim") {
+        apksim.close()
+        ApksimCli.removeInstance(instance)
+      }
     val qualifiers = qualifiersFor(apksimReady)
     System.err.println("compare: apksim ready; the simulator gets $qualifiers")
     val robolectric =
@@ -94,6 +99,7 @@ internal class CompareCommand(private val args: List<String>) {
     robolectric.ready.awaitOr("the simulator") {
       robolectric.close()
       apksim.close()
+      ApksimCli.removeInstance(instance)
     }
     val children = listOf(robolectric, apksim)
     val results = mutableListOf<JsonObject>()
@@ -104,6 +110,7 @@ internal class CompareCommand(private val args: List<String>) {
       }
     } finally {
       children.forEach(Child::close)
+      ApksimCli.removeInstance(instance)
     }
     val differing = results.count {
       it["differs"]?.let { d -> (d as JsonPrimitive).booleanOrNull } == true
