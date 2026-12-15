@@ -145,4 +145,15 @@ class LaunchTopologyTest {
       LaunchTopology.backends(listOf("watch=apksim"), lazy)
     }
   }
+
+  @Test
+  fun `apksim runs phones, watches, tvs and cars, and refuses the rest`() {
+    assertEquals("phone", LaunchTopology.apksimProfile(ApkFormFactor.PHONE))
+    assertEquals("wear", LaunchTopology.apksimProfile(ApkFormFactor.WEAR))
+    assertEquals("tv", LaunchTopology.apksimProfile(ApkFormFactor.TV))
+    assertEquals("auto", LaunchTopology.apksimProfile(ApkFormFactor.CAR))
+    for (form in listOf(ApkFormFactor.XR, ApkFormFactor.GLIMMER, ApkFormFactor.QUEST)) {
+      assertFailsWith<IllegalArgumentException> { LaunchTopology.apksimProfile(form) }
+    }
+  }
 }

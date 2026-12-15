@@ -2776,6 +2776,13 @@ class AndroidSimulatorCommand(
     }
       .getOrElse { fail(it.message ?: "$it") }
     val apksimDevices = backends.filterValues { it == LaunchTopology.APKSIM }.keys
+    // Before anything starts: a device apksim has no profile for is refused, not run as a phone.
+    runCatching {
+      topology
+        .filter { it.device in apksimDevices && it.process == null }
+        .forEach(::apksimProfileOf)
+    }
+      .onFailure { fail(it.message ?: "$it") }
     // apksim runs every component of an app in its one process: no simulator per process.
     @Suppress("NAME_SHADOWING")
     val topology = topology.filter { it.device !in apksimDevices || it.process == null }
@@ -2970,6 +2977,17 @@ class AndroidSimulatorCommand(
    * that keeps it (the supervisor's restore property is set once the bridge answered its
    * `snapshotData`) starts the same instance as it was.
    */
+  /**
+   * [app]'s apksim profile, from its device's form factor as a simulator device gets it
+   * (`deviceOptions`): a watch is a watch, else the device name's hint, else the APK's. One apksim
+   * has no profile for is refused.
+   */
+  private fun apksimProfileOf(app: LaunchTopology.App): String =
+    LaunchTopology.apksimProfile(
+      if (LaunchTopology.isWatch(app.device)) ApkFormFactor.WEAR
+      else LaunchTopology.formFactorHint(app.device) ?: ApkFormFactor.detect(app.apk),
+    )
+
   private fun superviseApksim(
     name: String,
     app: LaunchTopology.App,
@@ -2979,13 +2997,14 @@ class AndroidSimulatorCommand(
     val launcher = DesktopCommand.launcherScript()?.path ?: "android-simulator"
     // This session's own: another session's device of the same name has its own data. Kept
     // across restarts, and removed when this JVM ends.
+    val profile = apksimProfileOf(app)
     val instance = ApksimCli.uniqueInstance("android-simulator-$name")
     Runtime.getRuntime().addShutdownHook(Thread { ApksimCli.removeInstance(instance) })
     val command = { launch: SimulatorSupervisor.Launch ->
       buildList {
         addAll(listOf(launcher, "apksim-bridge", app.apk.absolutePath))
         addAll(listOf("--instance", instance))
-        if (LaunchTopology.isWatch(app.device)) addAll(listOf("--profile", "wear"))
+        addAll(listOf("--profile", profile))
         val restoring = launch.properties[SimulatorSupervisor.RESTORE_PROPERTY]?.let(::File)
         if (!ApksimBridge.keepsInstanceData(restoring, instance)) add("--fresh")
         if (!options.headless) add("--window")

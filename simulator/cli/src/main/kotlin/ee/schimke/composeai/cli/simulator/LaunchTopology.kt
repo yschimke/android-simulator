@@ -102,6 +102,23 @@ internal object LaunchTopology {
     return App(device, File(spec.substring(colon + 1)).absoluteFile, named = true)
   }
 
+  /** apksim's `--profile` for each form factor it has one for; the others it cannot run. */
+  val APKSIM_PROFILES: Map<String, String> =
+    mapOf(
+      ApkFormFactor.PHONE.id to "phone",
+      ApkFormFactor.WEAR.id to "wear",
+      ApkFormFactor.TV.id to "tv",
+      ApkFormFactor.CAR.id to "auto",
+    )
+
+  /** [form]'s apksim profile, or why apksim cannot run it. */
+  fun apksimProfile(form: ApkFormFactor): String =
+    APKSIM_PROFILES[form.id]
+      ?: throw IllegalArgumentException(
+        "apksim has no ${form.id} profile (it runs ${APKSIM_PROFILES.keys.joinToString()}); " +
+          "run this device in the simulator instead",
+      )
+
   /**
    * The form factor implied by a `--app` device name (`watch`, `tv`, `glimmer`, `glasses`, `xr`,
    * `quest`, `car`, `phone`, or `<name>-…`); null for a custom name so APK detection decides.

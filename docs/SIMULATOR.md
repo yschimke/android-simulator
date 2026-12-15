@@ -97,7 +97,10 @@ apksim checks APK signatures as a device does (a debug build is signed), and eac
 **Mixing backends.** In a multi-device launch, `--backend <device>=apksim` runs that device on
 apksim while the others stay in this simulator, all on one control channel: commands carry
 `"device"` as for any other launch. The first device stays in this simulator, and an apksim device
-runs exactly one app, started at launch. An apksim device joins no bus: it does not see the other
+runs exactly one app, started at launch. It gets apksim's profile for its form factor, found as for any
+device (a `watch` is a watch, `tv` a TV, `car` a car, otherwise the APK's): phone, wear, tv or
+auto. apksim has no glasses or XR profile, so those devices are refused.
+An apksim device joins no bus: it does not see the other
 devices' broadcasts, providers or Data Layer, so a phone and watch pair on apksim is not yet a
 pair. `restart` works on an apksim device: by default the app keeps its data, which stays in its
 named apksim instance, and with `clearData` it starts fresh, as every launch does. `restore` from a
