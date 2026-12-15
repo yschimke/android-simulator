@@ -3813,8 +3813,12 @@ android-simulator shots shots.yaml --repeat 3         # and fail a frame that di
   the annotation's `widthDp`, `showBackground`, `uiMode`, `locale` and `fontScale` are not read, so
   the frame is the whole display in the shot's configuration.
 - **A configuration** has `widthDp`, `heightDp`, `densityDpi`, `locale` (a BCP-47 tag), `night`
-  and `fontScale`, each optional. `qualifiers` gives the launch's `--qualifiers` as they are, in
-  place of all but `fontScale`. The app is started once per configuration, in that configuration.
+  and `fontScale`, each optional. The app is started once per configuration. One with a size or
+  density is a display of its own, in place of the form factor's. One with only a `locale`, `night`
+  or `fontScale` keeps the form factor's display and changes that: a watch app's German
+  configuration is still the round watch. `qualifiers` gives the launch's `--qualifiers` as they
+  are, for a display the fields cannot say (`w227dp-h227dp-round-watch-xhdpi`); `locale`, `night`
+  and `fontScale` apply over it.
 - **Goldens** are `<goldens>/<backend>/<config>/<shot>.png` (`goldens`: the manifest's, default
   `goldens/` beside it, or `--goldens`). They are compared as a scenario's are: a shot takes
   `tolerance`, `maxDiffRatio`, `maxDiffPixels` and `mask`, a missing golden is recorded and the

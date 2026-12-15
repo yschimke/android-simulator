@@ -155,8 +155,13 @@ internal class ShotsCommand(private val args: List<String>) {
 
 /**
  * Runs the app in this simulator, one `android-simulator <apk> --control stdio --headless` process
- * per configuration. The configuration is the launch's `--qualifiers` and `--font-scale`, and the
- * clock a `--state` file's `clock:` section, which applies before `Application.onCreate()`.
+ * per configuration.
+ *
+ * A configuration with a size or density is a display of its own: the launch's `--qualifiers`
+ * ([launchQualifiers]), which replace the form factor's. One with only a locale or night starts on
+ * the form factor's display (a watch's is round) and changes that ([overrides]), so it keeps the
+ * rest. The clock is a `--state` file's `clock:` section, which applies before
+ * `Application.onCreate()`.
  */
 internal class RobolectricShotsBackend(
   private val launcher: File,
@@ -176,7 +181,7 @@ internal class RobolectricShotsBackend(
       add(launcher.path)
       add(apk.path)
       addAll(listOf("--control", "stdio", "--headless"))
-      qualifiers(config)?.let { addAll(listOf("--qualifiers", it)) }
+      launchQualifiers(config)?.let { addAll(listOf("--qualifiers", it)) }
       config.fontScale?.let { addAll(listOf("--font-scale", it.toString())) }
       if (clock != null) addAll(listOf("--state", stateFile(clock, timeZone).path))
       addAll(extraFlags)
@@ -189,6 +194,9 @@ internal class RobolectricShotsBackend(
     val device = ProcessShotsDevice(process)
     try {
       device.command("info", timeoutMs = LAUNCH_TIMEOUT_MS)
+      overrides(config).forEach { value ->
+        device.command("qualifiers", JsonObject(mapOf("value" to JsonPrimitive(value))))
+      }
     } catch (e: Exception) {
       device.close()
       throw IllegalStateException("${e.message} (log: ${File(logDir, "${config.name}.log")})")
@@ -209,19 +217,41 @@ internal class RobolectricShotsBackend(
     const val NAME = "robolectric"
     const val LAUNCH_TIMEOUT_MS = 600_000L
 
-    /** [config] as Robolectric display qualifiers, in the order the platform lists them. */
-    fun qualifiers(config: ShotConfig): String? {
+    private fun sized(config: ShotConfig) =
+      config.widthDp != null || config.heightDp != null || config.densityDpi != null
+
+    /**
+     * The display the app starts on, as `--qualifiers` in the order the platform lists them: the
+     * configuration's own, else one made of its fields when it has a size or density, else null for
+     * the form factor's.
+     */
+    fun launchQualifiers(config: ShotConfig): String? {
       config.qualifiers?.let {
         return it
       }
-      val parts = buildList {
-        config.locale?.let { add(localeQualifier(it)) }
-        config.widthDp?.let { add("w${it}dp") }
-        config.heightDp?.let { add("h${it}dp") }
-        config.night?.let { add(if (it) "night" else "notnight") }
-        config.densityDpi?.let { add("${it}dpi") }
-      }
-      return parts.takeIf { it.isNotEmpty() }?.joinToString("-")
+      if (!sized(config)) return null
+      return listOfNotNull(
+          config.locale?.let(::localeQualifier),
+          config.widthDp?.let { "w${it}dp" },
+          config.heightDp?.let { "h${it}dp" },
+          config.night?.let { if (it) "night" else "notnight" },
+          config.densityDpi?.let { "${it}dpi" },
+        )
+        .joinToString("-")
+    }
+
+    /**
+     * The locale and night of a [config] that starts on a display it did not make, as `qualifiers`
+     * commands that change it (`+`). Each goes alone: the simulator cannot parse a locale together
+     * with a qualifier that sorts after the layout direction. A size is never changed this way: a
+     * display resized after launch is drawn without elevation shadows.
+     */
+    fun overrides(config: ShotConfig): List<String> {
+      if (config.qualifiers == null && sized(config)) return emptyList()
+      return listOfNotNull(
+        config.locale?.let { "+" + localeQualifier(it) },
+        config.night?.let { if (it) "+night" else "+notnight" },
+      )
     }
 
     /** `de` as `de`, `de-DE` as `de-rDE`, and a tag with a script as `b+sr+Latn+RS`. */

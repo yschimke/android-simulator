@@ -225,7 +225,7 @@ internal data class ShotConfig(
   val locale: String? = null,
   val night: Boolean? = null,
   val fontScale: Double? = null,
-  /** The backend's own display qualifiers, in place of the fields above but [fontScale]. */
+  /** The backend's own display qualifiers, in place of a size and density from the fields above. */
   val qualifiers: String? = null,
   /** Whether animations run. Off, an animation is at its end in every frame. */
   val animations: Boolean = false,

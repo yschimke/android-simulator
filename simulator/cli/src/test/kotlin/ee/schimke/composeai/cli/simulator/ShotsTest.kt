@@ -371,17 +371,29 @@ class ShotsTest {
   }
 
   @Test
-  fun `a configuration is the simulator's qualifiers`() {
-    fun q(config: ShotConfig) = RobolectricShotsBackend.qualifiers(config)
+  fun `a sized configuration is a display of its own, and another changes the form factor's`() {
+    fun launch(config: ShotConfig) = RobolectricShotsBackend.launchQualifiers(config)
+    fun over(config: ShotConfig) = RobolectricShotsBackend.overrides(config)
 
-    assertNull(q(ShotConfig("default")))
-    assertEquals("w411dp-h914dp-420dpi", q(ShotConfig("p", 411, 914, 420)))
-    assertEquals(
-      "de-rDE-w360dp-h640dp-night-320dpi",
-      q(ShotConfig("p", 360, 640, 320, locale = "de-DE", night = true)),
-    )
-    assertEquals("fr-notnight", q(ShotConfig("p", locale = "fr", night = false)))
-    assertEquals("b+sr+Latn+RS", q(ShotConfig("p", locale = "sr-Latn-RS")))
-    assertEquals("sw600dp-land", q(ShotConfig("p", widthDp = 1, qualifiers = "sw600dp-land")))
+    val default = ShotConfig("default")
+    assertNull(launch(default))
+    assertEquals(emptyList(), over(default))
+
+    val sized = ShotConfig("p", 360, 640, 320, locale = "de-DE", night = true)
+    assertEquals("de-rDE-w360dp-h640dp-night-320dpi", launch(sized))
+    assertEquals(emptyList(), over(sized))
+    assertEquals("w411dp-h914dp-420dpi", launch(ShotConfig("p", 411, 914, 420)))
+
+    // A locale or night alone leaves the size, density and shape (a watch's) as they were.
+    val german = ShotConfig("p", locale = "de-DE", night = true)
+    assertNull(launch(german))
+    assertEquals(listOf("+de-rDE", "+night"), over(german))
+    assertEquals(listOf("+fr", "+notnight"), over(ShotConfig("p", locale = "fr", night = false)))
+    assertEquals(listOf("+b+sr+Latn+RS"), over(ShotConfig("p", locale = "sr-Latn-RS")))
+
+    // The configuration's own qualifiers are the display; locale and night apply over them.
+    val own = ShotConfig("p", widthDp = 1, night = true, qualifiers = "w227dp-h227dp-round-watch")
+    assertEquals("w227dp-h227dp-round-watch", launch(own))
+    assertEquals(listOf("+night"), over(own))
   }
 }
