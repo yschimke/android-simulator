@@ -265,6 +265,22 @@ class ApksimBridgeTest {
   }
 
   @Test
+  fun `a swipe that holds first is a drag of down, moves and up`() {
+    val session =
+      session("""{"id":1,"cmd":"swipe","x1":100,"y1":200,"x2":600,"y2":700,"holdMs":50}""")
+    assertThat(session.reply(1)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.calls)
+      .containsAtLeast(
+        "input --instance test down 100 200",
+        "input --instance test move 200 300",
+        "input --instance test move 600 700",
+        "input --instance test up 600 700",
+      )
+      .inOrder()
+    assertThat(session.calls.none { it.startsWith("input --instance test swipe") }).isTrue()
+  }
+
+  @Test
   fun `a command that stalls with its output open still times out`() {
     val android =
       tmp.newFile("android-stall").apply {

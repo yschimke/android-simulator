@@ -331,11 +331,41 @@ internal class ApksimBridge(
         request.number(key)?.toInt() ?: throw IllegalArgumentException("swipe: `$key` is required")
       }
     val duration = request.int("durationMs") ?: SWIPE_MS
+    val holdMs = request.number("holdMs")?.toLong() ?: 0L
+    require(holdMs >= 0) { "swipe: `holdMs` is not negative" }
+    if (holdMs > 0) return drag(coords, holdMs, duration)
     val output =
       text(cli.input(instance, listOf("swipe") + coords.map(Int::toString) + "$duration"))
     return buildJsonObject {
       put("durationMs", duration)
       put("input", output)
+    }
+  }
+
+  /**
+   * A swipe that holds its first point for [holdMs] before moving, as `Session.swipe` does to start
+   * a drag: `down`, a pause, [DRAG_STEPS] `move`s and `up`, each an `android apksim input` call, so
+   * the move takes longer than [duration]. A step that fails cancels the gesture.
+   */
+  private fun drag(coords: List<Int>, holdMs: Long, duration: Int): JsonObject {
+    val (x1, y1, x2, y2) = coords
+    text(cli.input(instance, listOf("down", "$x1", "$y1")))
+    try {
+      Thread.sleep(holdMs)
+      for (step in 1..DRAG_STEPS) {
+        val x = x1 + (x2 - x1) * step / DRAG_STEPS
+        val y = y1 + (y2 - y1) * step / DRAG_STEPS
+        text(cli.input(instance, listOf("move", "$x", "$y")))
+      }
+      text(cli.input(instance, listOf("up", "$x2", "$y2")))
+    } catch (e: Exception) {
+      runCatching { cli.input(instance, listOf("cancel", "$x1", "$y1")) }
+      throw e
+    }
+    return buildJsonObject {
+      put("durationMs", duration)
+      put("holdMs", holdMs)
+      put("steps", DRAG_STEPS)
     }
   }
 
@@ -738,6 +768,7 @@ internal class ApksimBridge(
         "FLAG_RECEIVER_REGISTERED_ONLY" to 0x40000000,
       )
 
+    private const val DRAG_STEPS = 5
     private const val STILL_QUIET_MS = 400L // Stillness.DEFAULT_QUIET_MS
     private const val STILL_TIMEOUT_MS = 3_000L // Stillness.DEFAULT_TIMEOUT_MS
     private const val STILL_POLL_MS = 100L

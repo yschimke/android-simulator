@@ -105,7 +105,8 @@ devices' broadcasts, providers or Data Layer, so a phone and watch pair on apksi
 pair. `restart` works on an apksim device: by default the app keeps its data, which stays in its
 named apksim instance, and with `clearData` it starts fresh, as every launch does. `restore` from a
 backup set is refused on an apksim device. `wait` `until: still` compares screenshots, each about
-half a second apart, so it settles more coarsely than the simulator's.
+half a second apart, so it settles more coarsely than the simulator's. A `swipe` with `holdMs` is a drag of `down`, a pause and
+five `move`s, each one such call, so it moves more slowly than its `durationMs`.
 
 ```sh
 android-simulator --app phone:app.apk --app tablet:other.apk --backend tablet=apksim --control stdio
