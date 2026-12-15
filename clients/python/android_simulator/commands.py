@@ -2067,9 +2067,11 @@ class Commands:
         **args: Any,
     ) -> Any:
         """`credentials`: Credential Manager's sign-in and save requests (API 34+), and the saved
-        passwords
+        passwords; with Play services, passkeys go to Google Password Manager's sheets (below)
           policy: auto / ask / cancel
-          answer: `{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`
+          answer: `continue`, `{"credentialId"}`, `anotherDevice`, `scanned`, `saveAnotherWay`,
+            `{"provider"}`, `reset`, `{"id","password"}`, `{"type","data"}`, `google`, `save`,
+            `none`, `cancel`
           save: `{"id","password"}`
         """
         return self._send(
@@ -2118,6 +2120,49 @@ class Commands:
                 "assetLinks": asset_links,
                 "assetLinksMode": asset_links_mode,
                 "largeBlob": large_blob,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
+    def passkeys(
+        self,
+        *,
+        add: Any = None,
+        other_device: Any = None,
+        locked: Any = None,
+        timeout_: Any = None,
+        asset_links: Any = None,
+        delete: Any = None,
+        clear: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`passkeys`: Google Password Manager's passkeys (never their private keys), a nearby phone's
+        for the QR code, and the `assetlinks.json` copies read instead of the network (below); `add`
+        seeds one as if made on another phone, `delete` removes one, `clear` all; `otherDevice` puts
+        a phone nearby to scan the QR code; `locked` and `timeout` give GPM's own failures
+          add: `{rpId, userId?, userName?, displayName?, account?, otherDevice?}`
+          other_device: `true` / `false`
+          locked: `true` / `false`
+          timeout_: `true`: the next create
+          asset_links: `rp.id` → statement list, `null` removes
+          delete: a credential id
+        """
+        return self._send(
+            "passkeys",
+            {
+                "add": add,
+                "otherDevice": other_device,
+                "locked": locked,
+                "timeout": timeout_,
+                "assetLinks": asset_links,
+                "delete": delete,
+                "clear": clear,
             },
             device,
             timeout,

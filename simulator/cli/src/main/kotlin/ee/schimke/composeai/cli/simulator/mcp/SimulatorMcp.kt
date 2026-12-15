@@ -2107,7 +2107,7 @@ class SimulatorMcp(
           "simulator). Bundled " +
           "plugins, each with an action or op and the arguments docs/SIMULATOR.md lists: auth " +
           "(Google sign-in and accounts), blockstore, restoreCredential (Block Store and Restore " +
-          "Credentials), gmsLocation (fused location), gmsHome (Matter and Thread), maps, billing, " +
+          "Credentials), passkeys (Google Password Manager's passkeys), gmsLocation (fused location), gmsHome (Matter and Thread), maps, billing, " +
           "playCore (in-app updates and reviews), cast, nearby, pay, ads, scanner " +
           "(code and document scanners), referrer (install referrer), healthConnect, firebase, " +
           "splash {op?: state|show|hide} (the splash screen), glasses (AI glasses state), " +
@@ -2675,6 +2675,7 @@ class SimulatorMcp(
         "auth",
         "blockstore",
         "restoreCredential",
+        "passkeys",
         "gmsLocation",
         "gmsHome",
         "maps",

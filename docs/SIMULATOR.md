@@ -1073,8 +1073,9 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `toasts` | `clear`? | the toasts the app showed, oldest first, each with its `text` (null for a custom view), `duration` (`short` / `long`) and `time`; the last 50 are kept. Each is also a `toast` event as it shows. Robolectric draws no toast window, so neither a screenshot nor the hierarchy has one |
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
-| `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |
+| `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`continue`, `{"credentialId"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{"provider"}`, `reset`, `{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords; with Play services, passkeys go to Google Password Manager's sheets ([below](#passkeys-google-password-manager)) |
 | `restoreCredential` | `action`? (`state` / `clear`), `package`?, `assetLinks`? (`rp.id` → statement list, `null` removes), `assetLinksMode`? (`report` / `enforce` / `off`), `largeBlob`? (`true` / `false`) | Restore Credentials' restore keys, one per app, each with its create's Digital Asset Links result, the asset-links mode and copies, and the recent calls ([below](#digital-asset-links---asset-links)); `clear` deletes the app's key, as an uninstall does; `assetLinks` supplies `assetlinks.json` copies read instead of the network; `largeBlob: false` plays Play services older than 26.43, which ignores the WebAuthn `largeBlob` extension ([below](#restore-credentials-largeblob)) |
+| `passkeys` | `assetLinks`? (`rp.id` → statement list, `null` removes), `add`? (`{rpId, userId?, userName?, displayName?, account?, otherDevice?}`), `delete`? (a credential id), `clear`?, `otherDevice`? (`true` / `false`), `locked`? (`true` / `false`), `timeout`? (`true`: the next create) | Google Password Manager's passkeys (never their private keys), a nearby phone's for the QR code, and the `assetlinks.json` copies read instead of the network ([below](#passkeys-google-password-manager)); `add` seeds one as if made on another phone, `delete` removes one, `clear` all; `otherDevice` puts a phone nearby to scan the QR code; `locked` and `timeout` give GPM's own failures |
 | `blockstore` | `action`? (`state` / `put` / `delete` / `e2ee` / `clear`), `key`?, `value`? / `base64`?, `cloud`?, `available`? | Block Store's entries; `put` `cloud: true` stores one as `setShouldBackupToCloud(true)`; `e2ee` is end-to-end encrypted backup's availability, which Restore Credentials shares |
 | `backup` | `to`, `transport`? (`cloud` / `d2d` / `reinstall`) | the app's backup set, as `bmgr backupnow` makes it, by the manifest's rules, into the empty directory `to` ([below](#backup-restore-and-restore-credentials)) |
 | `clipboard` | `text`?, `label`?, `clear`? | the primary clip: sets it, or reads it back |
@@ -1229,8 +1230,10 @@ each `speak` is a `speak` event, with the utterance's `onStart` and `onDone`; no
 
 **Credential Manager** (API 34+, androidx.credentials' platform path): under the `auto` policy (the
 default) a request for passwords gets the saved one, as one-tap sign-in does, and anything else
-`TYPE_NO_CREDENTIAL`; a `CreatePasswordRequest` saves the password for the next request, and
-other creates (passkeys) are cancelled. `credentials` `save` adds a password beforehand. Under `ask`
+`TYPE_NO_CREDENTIAL` ("No credentials available."); a `CreatePasswordRequest` saves the password
+for the next request. Passkeys go to Google Password Manager when the app has Play services
+([below](#passkeys-google-password-manager)); without it, a passkey create is cancelled.
+`credentials` `save` adds a password beforehand. Under `ask`
 each request is a `credentials` event that waits for `answer`: `{"id","password"}`, any credential
 as `{"type","data"}` (the bundle a provider returns, such as a passkey's
 `androidx.credentials.BUNDLE_KEY_AUTHENTICATION_RESPONSE_JSON`), `save`, `none` or `cancel`.
@@ -1308,6 +1311,115 @@ certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKe
 `EncryptedSharedPreferences` and Tink's Android keysets start. The keys are software keys in memory:
 the spec's purposes, user-authentication requirement and attestation are not enforced, and a
 `restart` starts with an empty keystore.
+
+#### Passkeys (Google Password Manager)
+
+With Play services, Credential Manager's passkeys go to Google Password Manager, the device's
+Google account's (`auth`), as they do on a phone. The simulator does what Play services 26.48.32
+does on an Android 37.2 Google Play emulator; each step and error below was checked there:
+
+- **Create** (`CreatePublicKeyCredentialRequest`). GPM's sheet comes first ("Create passkey to sign
+  in to <app>?", with the user's `displayName` and `name`), before anything is checked. Then the
+  `rp.id`'s [Digital Asset Links](#digital-asset-links---asset-links): `assetlinks.json` must name
+  the app's package and signing certificate (`get_login_creds` or `handle_all_urls`), or the app
+  gets `CreatePublicKeyCredentialDomException` (`DataError`) "RP ID cannot be validated.". GPM makes
+  only ES256 keys: `pubKeyCredParams` without `-7` is `NotSupportedError` "None of the algorithms
+  are supported to generate keys", before anything is saved. A
+  device without a screen lock shows "Set up screen lock to create passkeys" and fails with
+  `ConstraintError` "Screen lock is missing.". Then the screen lock ("Google Password Manager",
+  "Use your screen lock", "<app> needs to verify it's you."), whatever `userVerification` asked.
+  A key the request's `excludeCredentials` names is `InvalidStateError` "One of the excluded
+  credentials exists on the local device.", after the screen lock. Otherwise the key is saved
+  and the registration returned.
+- **Get** (`GetPublicKeyCredentialOption`, with `GetPasswordOption` too if asked). The `rpId`'s
+  passkeys, if its asset links name the app, narrowed to `allowCredentials`, and the saved
+  passwords: one is "Use your saved passkey for <app>" (or password), several passkeys "Choose a
+  saved passkey for <app>", passkeys and passwords "Choose an account for <app>". Every passkey option is searched, each with its own `rpId`, `allowCredentials` and
+  challenge. A passkey is returned after the screen lock, a password without it; on a device
+  without a screen lock, picking a passkey shows "Set up screen lock to use passkeys", which ends
+  in `GetPublicKeyCredentialDomException` (`ConstraintError`) "Screen lock is missing.". With nothing
+  to offer, the "Sign in another way" sheet is dismissed: `GetCredentialCancellationException`
+  "User cancelled the selector" (an `rpId` that isn't verified looks the same). With
+  `allowCredentials` naming no saved passkey, "Choose which device has your passkey" is
+  cancelled: `GetPublicKeyCredentialDomException` (`NotAllowedError`) "User canceled the request".
+- **The responses.** A 16-byte credential id, a P-256 key (ES256), `none` attestation with GPM's
+  AAGUID `ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4`, authenticator flags UP UV BE BS (and AT on a
+  create: `0x5d`, `0x1d` on a get), a sign counter of 0, `transports` `["internal","hybrid"]`,
+  and a `clientDataJSON` with the app's `android:apk-key-hash:` origin and `androidPackageName`.
+  `credProps: true` answers `{"rk":true}`. An assertion verifies with the registered public key.
+- **Where they live.** In the Google account that was signed in when each was saved, not the app:
+  only that account's passkeys are offered or used, so an `auth` `removeAccount`, a sign-out or a
+  switch to another account takes them out of reach until it is back. `pm clear` and an uninstall
+  keep them, and every `backup` / `restore` takes them, as a new phone signed in to the account
+  has them. A new passkey for the same account, `rp.id` and `user.id` replaces the old one.
+- **The app cancelling** (its `CancellationSignal`) stops the flow where it is: a passkey being
+  checked or waiting on the screen lock isn't saved (nor an old one replaced), and a waiting
+  screen-lock `prompt` is `cancelled`.
+
+Under `auto` each sheet continues with its first entry and the screen lock succeeds, as a person
+tapping through. Under `ask` each sheet is a `credentials` event with `sheet` (its name, `title`,
+and for a get its `entries`) that waits for `answer`: `continue` (Continue, or the first entry),
+`{"credentialId":…}` or `{"id":…}` (an entry), or `cancel` (the error the sheet gives); and the
+screen lock is a `prompt` event (`kind: deviceCredential`) that the `biometric` policy answers,
+`cancel` failing the call with `CreateCredentialCancellationException` / 
+`GetCredentialCancellationException` "[16] Canceled on BiometricPromptFragment.".
+
+**Other flows**, each as on the emulator:
+
+- **No Google account** (`{"cmd":"auth","signedIn":false}`): a create's sheet is "Create passkey on
+  another device?", then the QR code; backing out of it is `NotAllowedError` "User canceled the
+  request". A get finds nothing ("Sign in another way").
+- **Another device** (hybrid, the QR code): "Save another way" lists Google Password Manager and
+  "Another device" ("Save passkey to"); a get's sheets offer "Use another device". Either shows a
+  QR code (`sheet: qrCode`, with a `FIDO:/` `uri`) for a phone to scan. Cancelling it is
+  `NotAllowedError` "User canceled the request". The phone is held to the same rules as this one:
+  the `rpId`'s asset links must name the app, `excludeCredentials` and ES256 are checked on it.
+- **Your passkeys aren't unlocked** (the account's passkeys were made with another device's
+  screen lock): after Continue, GPM offers only "Reset passkeys", which deletes them; the call
+  ends with GPM's own `CreateCredentialCustomException` (type `Google Password Manager`) "[15] Flow
+  has timed out.", as it does when the sheets are left too long.
+
+The `passkeys` command controls them:
+
+| Knob | What it plays |
+| --- | --- |
+| `add: {rpId, userId?, userName?, displayName?, account?}` | a passkey the account already has, as if made on another phone; the reply's `added` has its `credentialId`, `userId` and `publicKey` (SPKI, base64url) for a test server |
+| `otherDevice: true` | a phone nearby that scans the QR code; under `auto` a get with nothing on this phone signs in with the nearby phone's passkey for the `rpId`, and a signed-out create saves there |
+| `add: {…, otherDevice: true}` | a passkey on that nearby phone |
+| `locked: true` | the account's passkeys aren't unlocked: each create shows the reset screen, until `reset` (or `locked: false`) |
+| `timeout: true` | the next create fails with "[15] Flow has timed out." |
+| `delete`, `clear` | remove one passkey, or all of both phones' |
+| `assetLinks` | `assetlinks.json` copies (`rp.id` → statement list) read instead of the network, as `--asset-links-file` and a `--state` fixture's `passkeys` section do; without one the simulator fetches `https://<rp.id>/.well-known/assetlinks.json` through the app's network |
+
+Under `ask` the sheets wait, and `credentials` `answer` drives each: `saveAnotherWay` opens "Save
+passkey to", `{"provider":"gpm"}` or `{"provider":"anotherDevice"}` picks one, `anotherDevice`
+opens the QR code from any sheet, `scanned` (or `{"credentialId":…}`, one of the nearby phone's)
+is the phone scanning it (which needs `otherDevice: true`), `reset` taps "Reset passkeys", and
+`cancel` backs out with the error that sheet gives.
+
+```
+→ {"id":1,"cmd":"passkeys","otherDevice":true,"add":{"rpId":"example.com","userName":"alice","otherDevice":true}}
+→ {"id":2,"cmd":"credentials","policy":"ask"}
+  (the app signs in: nothing on this phone)
+← {"event":"credentials","op":"get","sheet":{"sheet":"noCredentials",…},"state":"waiting"}
+→ {"id":3,"cmd":"credentials","answer":"anotherDevice"}
+← {"event":"credentials","op":"get","sheet":{"sheet":"qrCode","uri":"FIDO:/0123…","otherDevice":true},"state":"waiting"}
+→ {"id":4,"cmd":"credentials","answer":"scanned"}
+```
+
+What a phone that scans the QR code returns could not be checked on an emulator: the simulator
+answers as Google Password Manager on that phone does locally, with `authenticatorAttachment`
+`cross-platform`. The nearby phone's passkeys are not part of this phone's data: a `restart`
+starts without them.
+
+```
+→ {"id":1,"cmd":"passkeys","assetLinks":{"example.com":[{"relation":["delegate_permission/common.get_login_creds"],"target":{"namespace":"android_app","package_name":"com.example","sha256_cert_fingerprints":["06:A4:…:14:73"]}}]}}
+→ {"id":2,"cmd":"biometric","secure":true}
+  (the app creates a passkey for example.com)
+← {"event":"credentials","op":"create","sheet":{"sheet":"createPasskey","title":"Create passkey to sign in to Example?",…},"state":"answered","answer":"continue"}
+← {"event":"prompt","kind":"deviceCredential","title":"Google Password Manager","state":"answered","answer":"succeed",…}
+← {"event":"credentials","op":"create","state":"saved","answer":"passkey"}
+```
 
 ### Backup, restore and Restore Credentials
 
@@ -1431,9 +1543,11 @@ older than 26.43.
 
 Credential Manager ties a WebAuthn credential to a domain, its `rp.id`, through that domain's
 `https://<rp.id>/.well-known/assetlinks.json`: the file must name the app's package and its signing
-certificate's SHA-256. It is required for passkeys. Whether Play services also checks it for a
-Restore Credential is not confirmed, so the simulator checks it on every `create` and, by default,
-only reports the result. `--asset-links <mode>` picks what a failed check does:
+certificate's SHA-256. It is required for passkeys ([above](#passkeys-google-password-manager)).
+Play services 26.48.32 doesn't check it for a Restore Credential (a create for an `rp.id` whose
+`assetlinks.json` is a 404 succeeds on an emulator), so the simulator checks it on every `create`
+and, by default, only reports the result, which says whether a later passkey for that `rp.id` would
+work. `--asset-links <mode>` picks what a failed check does:
 
 | Mode | On `create` |
 | --- | --- |

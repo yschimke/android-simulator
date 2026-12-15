@@ -1130,8 +1130,8 @@
         }
       },
       "credentials": {
-        "description": "Credential Manager's sign-in and save requests (API 34+), and the saved passwords",
-        "x-arguments": "`policy`? (`auto` / `ask` / `cancel`), `answer`? (`{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{\"id\",\"password\"}`), `forget`?",
+        "description": "Credential Manager's sign-in and save requests (API 34+), and the saved passwords; with Play services, passkeys go to Google Password Manager's sheets ([below](#passkeys-google-password-manager))",
+        "x-arguments": "`policy`? (`auto` / `ask` / `cancel`), `answer`? (`continue`, `{\"credentialId\"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{\"provider\"}`, `reset`, `{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{\"id\",\"password\"}`), `forget`?",
         "properties": {
           "policy": {
             "enum": [
@@ -1141,7 +1141,7 @@
             ]
           },
           "answer": {
-            "description": "`{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`"
+            "description": "`continue`, `{\"credentialId\"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{\"provider\"}`, `reset`, `{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`"
           },
           "requestId": {},
           "save": {
@@ -1174,6 +1174,31 @@
           "largeBlob": {
             "description": "`true` / `false`"
           }
+        }
+      },
+      "passkeys": {
+        "description": "Google Password Manager's passkeys (never their private keys), a nearby phone's for the QR code, and the `assetlinks.json` copies read instead of the network ([below](#passkeys-google-password-manager)); `add` seeds one as if made on another phone, `delete` removes one, `clear` all; `otherDevice` puts a phone nearby to scan the QR code; `locked` and `timeout` give GPM's own failures",
+        "x-arguments": "`assetLinks`? (`rp.id` → statement list, `null` removes), `add`? (`{rpId, userId?, userName?, displayName?, account?, otherDevice?}`), `delete`? (a credential id), `clear`?, `otherDevice`? (`true` / `false`), `locked`? (`true` / `false`), `timeout`? (`true`: the next create)",
+        "properties": {
+          "add": {
+            "description": "`{rpId, userId?, userName?, displayName?, account?, otherDevice?}`"
+          },
+          "otherDevice": {
+            "description": "`true` / `false`"
+          },
+          "locked": {
+            "description": "`true` / `false`"
+          },
+          "timeout": {
+            "description": "`true`: the next create"
+          },
+          "assetLinks": {
+            "description": "`rp.id` → statement list, `null` removes"
+          },
+          "delete": {
+            "description": "a credential id"
+          },
+          "clear": {}
         }
       },
       "blockstore": {
