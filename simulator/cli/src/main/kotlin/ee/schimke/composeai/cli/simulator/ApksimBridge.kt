@@ -146,9 +146,14 @@ internal class ApksimBridge(
         ready.get(READY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
       } catch (e: Exception) {
         val code = if (process.waitFor(2, TimeUnit.SECONDS)) process.exitValue() else null
-        app = null
+        val why = "the app did not become idle: ${exitReason(code)}"
+        // Stopped, as an app that ended is: commands are refused and `quit` ends the bridge.
+        synchronized(lifecycle) {
+          app = null
+          ended = why
+        }
         stop(process)
-        throw IllegalStateException("the app did not become idle: ${exitReason(code)}")
+        throw IllegalStateException(why)
       }
     // The app ending (its last activity finished, a crash, an ANR) ends the bridge, as the
     // simulator's JVM ending does; with keepAlive it waits for a restart.

@@ -57,6 +57,9 @@ class ApksimBridgeTest {
           rotate) echo "rotation ${'$'}4"; exit 3 ;;
           *.apk)
             rm -f "${'$'}state/quit"
+            n=${'$'}(( ${'$'}(cat "${'$'}state/launches" 2>/dev/null || echo 0) + 1 ))
+            echo ${'$'}n > "${'$'}state/launches"
+            if [ -f "${'$'}state/fail-launch-${'$'}n" ]; then echo "Failure [boom]"; exit 2; fi
             echo "droidsim: com.example: profile phone: 1080x2400 @420dpi (411x914 dp)"
             echo "DROIDSIM-RUN entry component=com.example/.Main how=MAIN/LAUNCHER"
             echo "DROIDSIM-RUN bound pkg=com.example bind_ms=12 total_ms=34"
@@ -545,6 +548,26 @@ class ApksimBridgeTest {
     assertThat(session.reply(6)["ok"]!!.jsonPrimitive.content).isEqualTo("false")
     assertThat(session.reply(7)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
     assertThat(session.lines.none { it["id"]?.jsonPrimitive?.content == "8" }).isTrue()
+  }
+
+  @Test
+  fun `with keepAlive a restart that does not start leaves the app stopped and quit ends`() {
+    val state = tmp.newFolder()
+    File(state, "fail-launch-2").createNewFile()
+    val session =
+      session(
+        null,
+        state,
+        """{"id":1,"cmd":"restart","settle":false}""",
+        """{"id":2,"cmd":"tap","x":1,"y":2}""",
+        """{"id":3,"cmd":"quit"}""",
+        """{"id":4,"cmd":"ping"}""",
+        keepAlive = true,
+      )
+    assertThat(session.reply(1)["error"]!!.jsonPrimitive.content).contains("did not become idle")
+    assertThat(session.reply(2)["error"]!!.jsonPrimitive.content).contains("restart it")
+    assertThat(session.reply(3)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.lines.none { it["id"]?.jsonPrimitive?.content == "4" }).isTrue()
   }
 
   @Test
