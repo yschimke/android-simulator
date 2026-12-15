@@ -965,8 +965,10 @@ final class DeviceApps {
     Intent data = AndroidValues.intent(body, "data");
     if (request.callback != null) {
       // The system's own request: this app comes back on screen, and the system has the result.
+      // It went to the background to start it, so it comes back even when the other app never
+      // came on screen (its PendingIntent was cancelled).
       boolean splitWith = side != null && from.equals(partner);
-      if (body.optBoolean("onScreen") && !onScreen && !splitWith) {
+      if (!onScreen && !splitWith) {
         comeForward(null, body.optJSONObject("window"), null, 0);
         DeviceBus.broadcast(EVENT, new Protocol.Json().put("to", self()).object());
       }
