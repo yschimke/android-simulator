@@ -2965,8 +2965,10 @@ class AndroidSimulatorCommand(
   /**
    * [app]'s device on `--backend <device>=apksim`: `android-simulator apksim-bridge`, which runs
    * the APK in the Android CLI's `android apksim` and speaks the control channel, under a
-   * supervisor as a simulator JVM is (`restart` starts it again, its data kept in a named apksim
-   * instance).
+   * supervisor as a simulator JVM is. Its data lives in a named apksim instance: a launch starts it
+   * `--fresh`, as a simulator starts with no data, and so does a `restart` that clears data; one
+   * that keeps it (the supervisor's restore property is set once the bridge answered its
+   * `snapshotData`) starts the same instance as it was.
    */
   private fun superviseApksim(
     name: String,
@@ -2975,17 +2977,23 @@ class AndroidSimulatorCommand(
     emit: (String) -> Unit,
   ): SimulatorSupervisor {
     val launcher = DesktopCommand.launcherScript()?.path ?: "android-simulator"
-    val command = buildList {
-      addAll(listOf(launcher, "apksim-bridge", app.apk.absolutePath))
-      addAll(listOf("--instance", "android-simulator-$name"))
-      if (LaunchTopology.isWatch(app.device)) addAll(listOf("--profile", "wear"))
-      if (!options.headless) add("--window")
+    val command = { launch: SimulatorSupervisor.Launch ->
+      buildList {
+        addAll(listOf(launcher, "apksim-bridge", app.apk.absolutePath))
+        addAll(listOf("--instance", "android-simulator-$name"))
+        if (LaunchTopology.isWatch(app.device)) addAll(listOf("--profile", "wear"))
+        if (SimulatorSupervisor.RESTORE_PROPERTY !in launch.properties) add("--fresh")
+        if (!options.headless) add("--window")
+      }
     }
-    System.err.println("compose-preview android-simulator: $name: ${command.joinToString(" ")}")
+    val initial = SimulatorSupervisor.Launch(app.apk, emptyList())
+    System.err.println(
+      "compose-preview android-simulator: $name: ${command(initial).joinToString(" ")}",
+    )
     return SimulatorSupervisor(
       device = name,
-      initial = SimulatorSupervisor.Launch(app.apk, emptyList()),
-      command = { command },
+      initial = initial,
+      command = command,
       emit = emit,
       log = PairedLaunch::log,
       control = options.control,

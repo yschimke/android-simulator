@@ -21,6 +21,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -147,6 +148,18 @@ internal class ApksimBridge(
     val cmd = request.string("cmd") ?: throw IllegalArgumentException("`cmd` is required")
     return when (cmd) {
       "ping" -> buildJsonObject { put("pong", true) }
+      // A supervisor's restart that keeps the app's data asks for a copy first. apksim keeps the
+      // data in its named instance across a restart, so there is nothing to copy: saying so lets
+      // the restart go on without `--fresh` (see AndroidSimulatorCommand.superviseApksim).
+      // `wait until still`, as a restart settles: apksim's ready already waited for the app's
+      // main thread to go idle (DROIDSIM-RUN idle). Other conditions are not mapped.
+      "wait" -> {
+        require(request.string("until") == "still") {
+          "the apksim backend waits only `until: still`"
+        }
+        buildJsonObject { put("still", true) }
+      }
+      "snapshotData" -> buildJsonObject { put("files", "kept in apksim instance $instance") }
       "info" -> info()
       "screenshot" -> screenshot(request)
       "hierarchy" -> hierarchy(request)
@@ -339,15 +352,7 @@ internal class ApksimBridge(
     intent.string("component")?.let { addAll(listOf("-n", componentSpec(it))) }
     intent.string("action")?.let { addAll(listOf("-a", it)) }
     intent.string("data")?.let { addAll(listOf("-d", it)) }
-    (intent["extras"] as? JsonObject)?.forEach { (key, value) ->
-      val primitive = value as? JsonPrimitive ?: return@forEach
-      when {
-        primitive.isString -> addAll(listOf("--es", key, primitive.content))
-        primitive.booleanOrNull != null -> addAll(listOf("--ez", key, primitive.content))
-        primitive.intOrNull != null -> addAll(listOf("--ei", key, primitive.content))
-        else -> addAll(listOf("--es", key, primitive.content))
-      }
-    }
+    (intent["extras"] as? JsonObject)?.forEach { (key, value) -> addAll(extraArgs(key, value)) }
     require(isNotEmpty()) { "an intent needs `component`, `action` or `data`" }
   }
 
@@ -555,6 +560,47 @@ internal class ApksimBridge(
   }
 
   companion object {
+    /**
+     * `am`'s arguments for one extra, typed as the simulator's own control channel types it
+     * (`Intents.putExtras`): a string, boolean, int, long or double, an array of strings, or
+     * `{"type": ..., "value": ...}`. Anything else is refused rather than sent as another type.
+     */
+    internal fun extraArgs(key: String, value: JsonElement): List<String> {
+      fun list(values: JsonArray) =
+        values.joinToString(",") { (it as JsonPrimitive).content.replace(",", "\\,") }
+      return when {
+        value is JsonObject && "type" in value -> {
+          val type = (value["type"] as? JsonPrimitive)?.contentOrNull
+          val v = value["value"]
+          fun text() =
+            (v as? JsonPrimitive)?.content
+              ?: throw IllegalArgumentException("extra $key: $type needs a value")
+          when (type) {
+            "string" -> listOf("--es", key, text())
+            "int" -> listOf("--ei", key, text())
+            "long" -> listOf("--el", key, text())
+            "float" -> listOf("--ef", key, text())
+            "double" -> listOf("--ed", key, text())
+            "boolean" -> listOf("--ez", key, text())
+            "uri" -> listOf("--eu", key, text())
+            "component" -> listOf("--ecn", key, text())
+            "null" -> listOf("--esn", key)
+            "string[]" -> listOf("--esa", key, list(v as? JsonArray ?: JsonArray(emptyList())))
+            "int[]" -> listOf("--eia", key, list(v as? JsonArray ?: JsonArray(emptyList())))
+            else -> throw IllegalArgumentException("unknown extra type $type for $key")
+          }
+        }
+        value is JsonArray && value.all { it is JsonPrimitive && it.isString } ->
+          listOf("--esa", key, list(value))
+        value is JsonPrimitive && value.isString -> listOf("--es", key, value.content)
+        value is JsonPrimitive && value.booleanOrNull != null -> listOf("--ez", key, value.content)
+        value is JsonPrimitive && value.intOrNull != null -> listOf("--ei", key, value.content)
+        value is JsonPrimitive && value.longOrNull != null -> listOf("--el", key, value.content)
+        value is JsonPrimitive && value.doubleOrNull != null -> listOf("--ed", key, value.content)
+        else -> throw IllegalArgumentException("unsupported extra $key: $value")
+      }
+    }
+
     /** The API level apksim's framework is (android-17.0.0_r1). */
     const val APKSIM_SDK = 37
     const val EXIT_NOT_STARTED = 2
@@ -586,6 +632,8 @@ internal class ApksimBridge(
         "broadcast",
         "forceStop",
         "logcat",
+        "wait",
+        "snapshotData",
         "quit",
         "apksim",
       )

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -195,6 +196,33 @@ class ApksimBridgeTest {
         "am --instance test broadcast -a com.example.PING -d app://x",
       )
       .inOrder()
+  }
+
+  @Test
+  fun `extras keep the control channel's types, and what am cannot carry is refused`() {
+    fun args(json: String) = ApksimBridge.extraArgs("k", Json.parseToJsonElement(json))
+    assertThat(args("5000000000")).containsExactly("--el", "k", "5000000000").inOrder()
+    assertThat(args("1.5")).containsExactly("--ed", "k", "1.5").inOrder()
+    assertThat(args("""["a","b,c"]""")).containsExactly("--esa", "k", "a,b\\,c").inOrder()
+    assertThat(args("""{"type":"float","value":1.5}""")).containsExactly("--ef", "k", "1.5")
+    assertThat(args("""{"type":"uri","value":"app://x"}""")).containsExactly("--eu", "k", "app://x")
+    assertThat(args("""{"type":"int[]","value":[1,2]}""")).containsExactly("--eia", "k", "1,2")
+    assertThat(args("""{"type":"null"}""")).containsExactly("--esn", "k")
+    for (bad in listOf("null", "[1,2]", """{"a":1}""", """{"type":"bundle","value":{}}""")) {
+      assertThrows(IllegalArgumentException::class.java) { args(bad) }
+    }
+  }
+
+  @Test
+  fun `a restart that keeps data finds nothing to copy and settles at once`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"snapshotData","to":"/tmp/x"}""",
+        """{"id":2,"cmd":"wait","until":"still","ms":5000}""",
+      )
+    assertThat(session.reply(1)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.reply(2)["result"]!!.jsonObject["still"]!!.jsonPrimitive.content)
+      .isEqualTo("true")
   }
 
   @Test

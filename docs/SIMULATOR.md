@@ -85,7 +85,7 @@ commands. It takes `apk`, `headless`, `formFactor` (as apksim's profile: phone, 
 `auto`) and `fresh`, and refuses the other launch arguments. These commands are mapped: `info`,
 `ping`, `screenshot`, `hierarchy`, `find`, `tap` and `longPress` (by point or
 [selector](#the-control-channel)), `swipe`, `key`, `back`, `text`, `rotate`, `startActivity`,
-`broadcast`, `forceStop`, `logcat` (`dump`) and `quit`; `{"cmd":"apksim","args":[...]}` runs any
+`broadcast`, `forceStop`, `logcat` (`dump`), `wait` (`until: still`) and `quit`; `{"cmd":"apksim","args":[...]}` runs any
 `android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). Any other command answers an
 error naming the backend. The app's log is `simulator_logs`'.
 
@@ -99,7 +99,8 @@ apksim while the others stay in this simulator, all on one control channel: comm
 `"device"` as for any other launch. The first device stays in this simulator, and an apksim device
 runs exactly one app, started at launch. An apksim device joins no bus: it does not see the other
 devices' broadcasts, providers or Data Layer, so a phone and watch pair on apksim is not yet a
-pair.
+pair. `restart` works on an apksim device: by default the app keeps its data, which stays in its
+named apksim instance, and with `clearData` it starts fresh, as every launch does.
 
 ```sh
 android-simulator --app phone:app.apk --app tablet:other.apk --backend tablet=apksim --control stdio
