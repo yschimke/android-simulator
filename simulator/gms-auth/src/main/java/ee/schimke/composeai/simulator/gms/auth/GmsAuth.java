@@ -42,6 +42,13 @@ public final class GmsAuth {
   public static final String EXTRA_SIGN_IN_STATUS =
       "ee.schimke.composeai.simulator.gms.auth.SIGN_IN_STATUS";
 
+  /** {@code SignInClient.getPhoneNumberHintIntent}'s sheet, in place of Play services'. */
+  public static final String ACTION_PHONE_NUMBER_HINT =
+      "ee.schimke.composeai.simulator.gms.auth.PHONE_NUMBER_HINT";
+
+  /** The phone number hint's result extra: the number picked, in E.164. */
+  static final String EXTRA_PHONE_NUMBER = "phone_number_hint_result";
+
   public static final int STATUS_SIGN_IN_REQUIRED = 4;
   public static final int STATUS_INTERNAL_ERROR = 8;
   public static final int STATUS_CANCELED = 16;
@@ -94,6 +101,15 @@ public final class GmsAuth {
   private volatile boolean fidoAvailable;
   private volatile boolean smsRetrieverActive;
   private volatile String lastSmsMessage;
+
+  /** How the phone number hint is answered: {@code pick} (the device's number) or {@code cancel}. */
+  private volatile String phoneHintAnswer = "pick";
+
+  /** The scopes the app was granted through {@code AuthorizationClient}, after its consent. */
+  private final java.util.Set<String> grantedScopes = new java.util.LinkedHashSet<>();
+
+  /** The scopes of the {@code authorize} whose consent is on screen, granted when it is given. */
+  private volatile List<String> pendingScopes = List.of();
 
   /** The account has signed in to this app with Google before: {@code filterByAuthorizedAccounts}. */
   private volatile boolean authorized;
@@ -150,6 +166,11 @@ public final class GmsAuth {
     serverAuthCode = DEFAULT_SERVER_AUTH_CODE;
     scopes = DEFAULT_SCOPES;
     errorCode = 0;
+    phoneHintAnswer = "pick";
+    synchronized (this) {
+      grantedScopes.clear();
+    }
+    pendingScopes = List.of();
     fidoAvailable = true;
     smsRetrieverActive = false;
     lastSmsMessage = null;
@@ -210,6 +231,13 @@ public final class GmsAuth {
       List<String> out = new java.util.ArrayList<>();
       for (int i = 0; i < array.length(); i++) out.add(array.getString(i));
       scopes = Collections.unmodifiableList(out);
+    }
+    if (c.has("phoneHint")) {
+      String answer = c.getString("phoneHint");
+      if (!answer.equals("pick") && !answer.equals("cancel")) {
+        throw new IllegalArgumentException("auth phoneHint is pick or cancel, not " + answer);
+      }
+      phoneHintAnswer = answer;
     }
     if (c.has("signedIn")) signedIn = c.getBoolean("signedIn");
     if (c.has("errorCode")) errorCode = c.getInt("errorCode");
@@ -373,6 +401,26 @@ public final class GmsAuth {
               return starter.start(screen, intent, requester, requestCode) ? screen : null;
             }
           });
+      return true;
+    }
+    if (ACTION_PHONE_NUMBER_HINT.equals(action)) {
+      // Play services' "Choose a phone number" sheet: answered as auth phoneHint says. Picking
+      // shares the device's number (telephony phoneNumber); backing out ends it with CANCELED,
+      // which getPhoneNumberFromIntent throws.
+      String number = "pick".equals(phoneHintAnswer) ? devicePhoneNumber() : null;
+      if (requester != null && requestCode >= 0) {
+        Intent data = new Intent(ACTION_PHONE_NUMBER_HINT);
+        if (number != null) {
+          data.putExtra(EXTRA_PHONE_NUMBER, number);
+        } else {
+          data.putExtra(EXTRA_SIGN_IN_STATUS, STATUS_CANCELED);
+        }
+        deliverer.deliver(
+            requester,
+            requestCode,
+            number != null ? android.app.Activity.RESULT_OK : android.app.Activity.RESULT_CANCELED,
+            data);
+      }
       return true;
     }
     if (!ACTION_SIGN_IN_RESULT.equals(action) && !ACTION_CREDENTIAL_SAVE_RESULT.equals(action)) {
@@ -560,6 +608,7 @@ public final class GmsAuth {
    * it signed in with (the current account's, when it is signed out).
    */
   public synchronized void revokeAccess() {
+    grantedScopes.clear();
     JSONObject app = appAccount();
     clearAppSignIn();
     if (app == null || app.optString("userId").equals(userId)) {
@@ -1353,6 +1402,67 @@ public final class GmsAuth {
     }
   }
 
+  /** An emulator's SIM number, which the hint offers when {@code telephony} set none. */
+  static final String EMULATOR_PHONE_NUMBER = "+15551234567";
+
+  /**
+   * The device's line 1 number in E.164, for the phone number hint: {@code telephony}'s
+   * {@code phoneNumber}, else an emulator's SIM number, as the emulator's hint offers it.
+   */
+  private String devicePhoneNumber() {
+    String number =
+        context == null
+            ? null
+            : ee.schimke.composeai.simulator.shadows.SimulatorShadowTelephonyManager
+                .deviceLine1Number(context);
+    if (number == null || number.trim().isEmpty()) return EMULATOR_PHONE_NUMBER;
+    String digits = number.replaceAll("[^0-9]", "");
+    if (digits.isEmpty()) return null;
+    if (number.trim().startsWith("+")) return "+" + digits;
+    // A national number, as an emulator's 5551234567: the US, as the emulator's SIM is.
+    return digits.length() == 10 ? "+1" + digits : "+" + digits;
+  }
+
+  /**
+   * {@code AuthorizationClient.authorize}: whether the app already has [requested] (its consent
+   * given before), so the result carries the token with no resolution. The first request for a
+   * scope instead resolves through Play services' "Choose an account" screen, as on a device.
+   */
+  synchronized boolean hasGrant(List<String> requested) {
+    return signedIn && grantedScopes.containsAll(requested);
+  }
+
+  /** The consent screen for [requested] is about to show: granted when the person picks. */
+  void awaitGrant(List<String> requested) {
+    pendingScopes = List.copyOf(requested);
+  }
+
+  /** The consent screen ended with [status]: 0 grants the scopes it asked for. */
+  synchronized void finishGrant(int status) {
+    if (status == 0) grantedScopes.addAll(pendingScopes);
+    pendingScopes = List.of();
+  }
+
+  /** An {@code AuthorizationResult} that needs the app to start [resolution] first. */
+  Object buildAuthorizationResolution(ClassLoader loader, PendingIntent resolution) {
+    try {
+      Class<?> cls =
+          Class.forName(
+              "com.google.android.gms.auth.api.identity.AuthorizationResult", false, loader);
+      for (Constructor<?> ctor : cls.getDeclaredConstructors()) {
+        Class<?>[] p = ctor.getParameterTypes();
+        if (p.length == 6 && p[0] == String.class && p[5] == PendingIntent.class) {
+          ctor.setAccessible(true);
+          return ctor.newInstance(null, null, null, List.of(), null, resolution);
+        }
+      }
+    } catch (ReflectiveOperationException e) {
+      unbuilt("AuthorizationResult", e);
+    }
+    unbuilt("AuthorizationResult", null);
+    return null;
+  }
+
   /** Constructs a {@code com.google.android.gms.auth.api.identity.AuthorizationResult}. */
   Object buildAuthorizationResult(ClassLoader loader) {
     try {
@@ -1493,6 +1603,9 @@ public final class GmsAuth {
         clearAppSignIn();
         signedIn = false;
         authorized = false;
+        synchronized (this) {
+          grantedScopes.clear();
+        }
         others.clear();
         break;
       case "addAccount":
@@ -1543,6 +1656,10 @@ public final class GmsAuth {
     out.put("appSignedIn", app != null);
     if (app != null) out.put("appAccount", app.optString("email"));
     out.put("picker", pickerPolicy);
+    out.put("phoneHint", phoneHintAnswer);
+    synchronized (this) {
+      out.put("grantedScopes", new JSONArray(grantedScopes));
+    }
     if (!waiting.isEmpty()) out.put("waiting", waitingJson());
     if (full) {
       out.put("givenName", givenName);

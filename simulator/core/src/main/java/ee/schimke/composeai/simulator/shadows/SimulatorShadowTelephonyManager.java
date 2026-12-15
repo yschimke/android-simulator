@@ -32,6 +32,25 @@ public class SimulatorShadowTelephonyManager extends ShadowTelephonyManager {
     }
   }
 
+  /**
+   * The device's line 1 number, as Play services reads it for the phone number hint: not the app's
+   * own {@code getLine1Number}, so the privacy audit does not count it as the app's access.
+   */
+  public static String deviceLine1Number(Context app) {
+    String override = configuredLine1Number;
+    if (override != null) return override;
+    TelephonyManager tm = app.getSystemService(TelephonyManager.class);
+    if (tm == null) return null;
+    Object shadow = Shadow.extract(tm);
+    return shadow instanceof SimulatorShadowTelephonyManager
+        ? ((SimulatorShadowTelephonyManager) shadow).superLine1Number()
+        : null;
+  }
+
+  private String superLine1Number() {
+    return super.getLine1Number();
+  }
+
   public static void setConfiguredCallState(Context app, int callState, String incomingNumber) {
     configuredCallState = callState;
     callStateConfigured = true;

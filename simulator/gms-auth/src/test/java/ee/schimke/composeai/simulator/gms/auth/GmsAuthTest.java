@@ -104,6 +104,79 @@ public class GmsAuthTest {
     assertNull(GmsAuthClients.lastSignedInAccount(null, loader));
   }
 
+  @Test
+  public void authorizeAsksForConsentOnceThenGrantsAtOnce() throws Exception {
+    Object authz = GmsAuthClients.authorizationClient(null, loader);
+    Object request =
+        com.google.android.gms.auth.api.identity.TestAuthorizationRequest.of("email");
+
+    // The first request for a scope: a resolution, no token, as Play services' account screen.
+    Task<?> first = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, request);
+    drain();
+    assertTrue(first.isSuccessful());
+    assertNull(call(first.getResult(), "getAccessToken", new Class<?>[0]));
+
+    // Backing out of the screen: CANCELED, and still no grant.
+    try {
+      call(authz, "getAuthorizationResultFromIntent", new Class<?>[] {Intent.class}, (Object) null);
+      throw new AssertionError("expected a cancel");
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      assertEquals(GmsAuth.STATUS_CANCELED, ((ApiException) e.getCause()).getStatusCode());
+    }
+    Task<?> again = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, request);
+    drain();
+    assertNull(call(again.getResult(), "getAccessToken", new Class<?>[0]));
+
+    // The person picks the account: the scope is granted, and the next request is answered at once.
+    auth.finishGrant(0);
+    Task<?> granted = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, request);
+    drain();
+    assertNotNull(call(granted.getResult(), "getAccessToken", new Class<?>[0]));
+
+    // A new scope asks again; revokeAccess forgets every grant.
+    Object drive =
+        com.google.android.gms.auth.api.identity.TestAuthorizationRequest.of(
+            "https://www.googleapis.com/auth/drive.appdata");
+    Task<?> more = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, drive);
+    drain();
+    assertNull(call(more.getResult(), "getAccessToken", new Class<?>[0]));
+    auth.revokeAccess();
+    Task<?> revoked = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, request);
+    drain();
+    assertNull(call(revoked.getResult(), "getAccessToken", new Class<?>[0]));
+  }
+
+  @Test
+  public void phoneNumberHintFromIntentThrowsCanceledWithoutANumber() throws Exception {
+    Object signIn = GmsAuthClients.signInClient(null, loader);
+    try {
+      call(signIn, "getPhoneNumberFromIntent", new Class<?>[] {Intent.class}, (Object) null);
+      throw new AssertionError("expected a failure");
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      assertEquals(GmsAuth.STATUS_INTERNAL_ERROR, ((ApiException) e.getCause()).getStatusCode());
+    }
+  }
+
+  @Test
+  public void phoneHintKnobTakesPickOrCancel() throws Exception {
+    auth.command(new JSONObject().put("phoneHint", "cancel"));
+    try {
+      auth.command(new JSONObject().put("phoneHint", "maybe"));
+      throw new AssertionError("expected a refusal");
+    } catch (IllegalArgumentException expected) {
+      assertTrue(expected.getMessage().contains("pick or cancel"));
+    }
+  }
+
+  @Test
+  public void silentSignInFailsWithPlayServicesWording() throws Exception {
+    Task<?> t = (Task<?>) GmsAuthClients.googleSilentSignIn(null, loader);
+    drain();
+    ApiException e = (ApiException) t.getException();
+    assertEquals(GmsAuth.STATUS_SIGN_IN_REQUIRED, e.getStatusCode());
+    assertEquals("4: 4: ", e.getMessage());
+  }
+
   /** What the picker delivered: the status per request, in order. */
   private final java.util.List<Integer> delivered = new java.util.ArrayList<>();
 

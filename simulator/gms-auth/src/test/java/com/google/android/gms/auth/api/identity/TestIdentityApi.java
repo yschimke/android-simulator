@@ -16,12 +16,18 @@ interface SignInClient {
   SignInCredential getSignInCredentialFromIntent(Intent data);
 
   Task<Void> signOut();
+
+  Task<PendingIntent> getPhoneNumberHintIntent(Object request);
+
+  String getPhoneNumberFromIntent(Intent data)
+      throws com.google.android.gms.common.api.ApiException;
 }
 
 interface AuthorizationClient {
   Task<AuthorizationResult> authorize(Object request);
 
-  AuthorizationResult getAuthorizationResultFromIntent(Intent data);
+  AuthorizationResult getAuthorizationResultFromIntent(Intent data)
+      throws com.google.android.gms.common.api.ApiException;
 }
 
 interface CredentialSavingClient {
@@ -87,10 +93,30 @@ final class AuthorizationResult {
   public final String accessToken;
   public final String idToken;
 
+  public final java.util.List<String> grantedScopes;
+  public final boolean needsResolution;
+
   public AuthorizationResult(String serverAuthCode, String accessToken, String idToken) {
     this.serverAuthCode = serverAuthCode;
     this.accessToken = accessToken;
     this.idToken = idToken;
+    this.grantedScopes = null;
+    this.needsResolution = false;
+  }
+
+  /** The library's full constructor: a resolution carries no tokens and no scopes. */
+  public AuthorizationResult(
+      String serverAuthCode,
+      String accessToken,
+      String idToken,
+      java.util.List<String> grantedScopes,
+      Object account,
+      PendingIntent pendingIntent) {
+    this.serverAuthCode = serverAuthCode;
+    this.accessToken = accessToken;
+    this.idToken = idToken;
+    this.grantedScopes = grantedScopes;
+    this.needsResolution = accessToken == null && grantedScopes.isEmpty();
   }
 
   public String getServerAuthCode() {
