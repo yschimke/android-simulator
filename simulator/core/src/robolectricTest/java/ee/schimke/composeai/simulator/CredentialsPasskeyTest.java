@@ -59,6 +59,9 @@ public class CredentialsPasskeyTest {
     boolean otherDevice;
     JSONArray otherDeviceKeys = new JSONArray();
     String registeredOnOtherDevice;
+    boolean otherDeviceExcluded;
+    /** When set, the candidates of each request JSON: the request's challenge picks them. */
+    java.util.function.Function<String, JSONArray> candidatesFor;
 
     @Override
     public String account() {
@@ -115,12 +118,20 @@ public class CredentialsPasskeyTest {
 
     @Override
     public JSONArray candidates(String requestJson) {
-      return keys;
+      return candidatesFor != null ? candidatesFor.apply(requestJson) : keys;
     }
 
     @Override
     public String assertion(String pkg, String credentialId, String requestJson) {
+      if (candidatesFor != null) {
+        return "{\"id\":\"" + credentialId + "\",\"for\":" + JSONObject.quote(requestJson) + "}";
+      }
       return "{\"id\":\"" + credentialId + "\"}";
+    }
+
+    @Override
+    public boolean otherDeviceExcluded(String requestJson) {
+      return otherDeviceExcluded;
     }
   }
 
@@ -190,12 +201,17 @@ public class CredentialsPasskeyTest {
   }
 
   private Result<GetCredentialResponse, GetCredentialException> get(String json, boolean passwords) {
-    Bundle data = new Bundle();
-    data.putString("androidx.credentials.BUNDLE_KEY_REQUEST_JSON", json);
-    GetCredentialRequest.Builder request =
-        new GetCredentialRequest.Builder(new Bundle())
-            .addCredentialOption(
-                new CredentialOption.Builder(Credentials.PUBLIC_KEY, data, new Bundle()).build());
+    return get(new String[] {json}, passwords);
+  }
+
+  private Result<GetCredentialResponse, GetCredentialException> get(String[] jsons, boolean passwords) {
+    GetCredentialRequest.Builder request = new GetCredentialRequest.Builder(new Bundle());
+    for (String json : jsons) {
+      Bundle data = new Bundle();
+      data.putString("androidx.credentials.BUNDLE_KEY_REQUEST_JSON", json);
+      request.addCredentialOption(
+          new CredentialOption.Builder(Credentials.PUBLIC_KEY, data, new Bundle()).build());
+    }
     if (passwords) {
       request.addCredentialOption(
           new CredentialOption.Builder(Credentials.PASSWORD, new Bundle(), new Bundle()).build());
@@ -481,6 +497,8 @@ public class CredentialsPasskeyTest {
     assertEquals("gpm", sheet.optJSONArray("entries").optJSONObject(0).optString("provider"));
     assertEquals("anotherDevice", sheet.optJSONArray("entries").optJSONObject(1).optString("provider"));
     Credentials.command(new JSONObject().put("answer", new JSONObject().put("provider", "anotherDevice")));
+    ShadowLooper.idleMainLooper();
+    assertEquals("Asset links checked, then the QR code", "qrCode", lastSheet().optString("sheet"));
     Credentials.command(new JSONObject().put("answer", "scanned"));
     ShadowLooper.idleMainLooper();
     assertEquals("{\"id\":\"phone\"}", registration(result));
@@ -494,5 +512,61 @@ public class CredentialsPasskeyTest {
     Credentials.command(new JSONObject().put("answer", "cancel"));
     ShadowLooper.idleMainLooper();
     assertEquals(Credentials.GET_DOM + "TYPE_NOT_ALLOWED_ERROR", result.error.get().getType());
+  }
+
+  @Test
+  public void aCreateWithoutEs256IsNotSupported() {
+    String rsaOnly =
+        "{\"challenge\":\"Yw\",\"rp\":{\"id\":\"sim.coo.ee\"},\"user\":{\"id\":\"YQ\",\"name\":\"a\"},"
+            + "\"pubKeyCredParams\":[{\"type\":\"public-key\",\"alg\":-257}]}";
+    CreateCredentialException error = create(Credentials.PUBLIC_KEY, rsaOnly).error.get();
+    assertEquals(Credentials.CREATE_DOM + "TYPE_NOT_SUPPORTED_ERROR", error.getType());
+    assertEquals("None of the algorithms are supported to generate keys", error.getMessage());
+    assertNull("Nothing saved or replaced", provider.registeredFor);
+  }
+
+  @Test
+  public void everyPasskeyOptionIsSearchedAndSignsWithItsOwnRequest() throws Exception {
+    String first = "{\"challenge\":\"b25l\",\"rpId\":\"sim.coo.ee\",\"allowCredentials\":[{\"type\":\"public-key\",\"id\":\"AA\"}]}";
+    String second = "{\"challenge\":\"dHdv\",\"rpId\":\"sim.coo.ee\"}";
+    provider.candidatesFor =
+        json -> {
+          JSONArray out = new JSONArray();
+          if (json.contains("dHdv")) {
+            try {
+              out.put(new JSONObject().put("credentialId", "k2"));
+            } catch (Exception e) {
+              throw new IllegalStateException(e);
+            }
+          }
+          return out;
+        };
+    JSONObject response = new JSONObject(authentication(get(new String[] {first, second}, false)));
+    assertEquals("k2", response.getString("id"));
+    assertEquals("The second option's challenge", second, response.getString("for"));
+  }
+
+  @Test
+  public void theQrCodeNeedsAVerifiedRpIdToo() throws Exception {
+    provider.verifyProblem = "package-not-listed";
+    provider.otherDevice = true;
+    provider.otherDeviceKeys.put(new JSONObject().put("credentialId", "p1"));
+    GetCredentialException error = get(GET_JSON, false).error.get();
+    assertEquals("No fallback to the phone", GetCredentialException.TYPE_USER_CANCELED, error.getType());
+
+    provider.account = null;
+    CreateCredentialException created = create(Credentials.PUBLIC_KEY, CREATE_JSON).error.get();
+    assertEquals(Credentials.CREATE_DOM + "TYPE_DATA_ERROR", created.getType());
+    assertNull(provider.registeredOnOtherDevice);
+  }
+
+  @Test
+  public void anExcludedKeyOnTheNearbyPhoneIsAnInvalidStateError() {
+    provider.account = null;
+    provider.otherDevice = true;
+    provider.otherDeviceExcluded = true;
+    CreateCredentialException error = create(Credentials.PUBLIC_KEY, CREATE_JSON).error.get();
+    assertEquals(Credentials.CREATE_DOM + "TYPE_INVALID_STATE_ERROR", error.getType());
+    assertNull("Not replaced", provider.registeredOnOtherDevice);
   }
 }

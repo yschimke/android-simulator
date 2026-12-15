@@ -110,4 +110,24 @@ public class PasskeySimTest {
     assertEquals("cross-platform", registration.getString("authenticatorAttachment"));
     assertEquals(2, sim.otherDeviceCandidates(getJson()).length());
   }
+
+  @Test
+  public void theNearbyPhoneHonoursExcludeCredentials() throws Exception {
+    sim.command(new JSONObject().put("otherDevice", true));
+    String create =
+        "{\"challenge\":\"Yw\",\"rp\":{\"id\":\"example.com\"},\"user\":{\"id\":\"Ym9i\",\"name\":\"bob\"}}";
+    String id = new JSONObject(sim.registerOnOtherDevice("com.example", create)).getString("id");
+    String excluding =
+        new JSONObject(create)
+            .put("excludeCredentials", new JSONArray().put(new JSONObject().put("type", "public-key").put("id", id)))
+            .toString();
+    assertTrue(sim.otherDeviceExcluded(excluding));
+    try {
+      sim.registerOnOtherDevice("com.example", excluding);
+      throw new AssertionError("excluded");
+    } catch (IllegalStateException expected) {
+      // Refused before the old key is touched.
+    }
+    assertEquals(id, sim.otherDeviceCandidates(getJson()).getJSONObject(0).getString("credentialId"));
+  }
 }

@@ -148,6 +148,11 @@ public final class Credentials {
       return new JSONArray();
     }
 
+    /** Whether a passkey the create request's {@code excludeCredentials} names is on the nearby phone. */
+    default boolean otherDeviceExcluded(String requestJson) {
+      return false;
+    }
+
     /** Saves a passkey on the nearby phone, through the QR code: the registration JSON. */
     default String registerOnOtherDevice(String pkg, String requestJson) throws Exception {
       throw new IllegalStateException("no other device");
@@ -191,6 +196,12 @@ public final class Credentials {
     volatile boolean withdrawn;
     /** Withdraws the screen-lock prompt shown for it, while one waits. */
     Runnable dismissPrompt;
+    /** A get's passkey options' request JSONs, in order; a passkey entry names its option. */
+    List<String> options = new ArrayList<>();
+    /** The options whose rpId's asset links name the app: the only ones the QR code may answer. */
+    List<String> verifiedOptions = new ArrayList<>();
+    /** A create's asset-links result, once checked: null not yet, "" verified, else why not. */
+    String createProblem;
 
     Request(GetCredentialRequest get, CreateCredentialRequest create, Executor executor, Object callback) {
       this.id = nextId++;
@@ -648,6 +659,31 @@ public final class Credentials {
    * use a passkey there (hybrid). [auto]: scanned at once if a phone is nearby, else backed out of.
    */
   private static void anotherDevice(Request pending, boolean auto) {
+    if (pending.create != null && pending.createProblem == null) {
+      // The phone saves a passkey for this rp.id only if its asset links name the app, as here.
+      Passkeys provider = passkeys;
+      String pkg = app().getPackageName();
+      JSONObject rp = parse(pending.requestJson).optJSONObject("rp");
+      String rpId = rp == null ? "" : rp.optString("id", "");
+      offMain(
+          "passkey-asset-links",
+          () -> {
+            String problem = rpId.isEmpty() ? "no rp.id" : provider.verify(pkg, rpId);
+            onMain(
+                () -> {
+                  synchronized (Credentials.class) {
+                    if (pending.withdrawn) return;
+                    if (problem != null) {
+                      failCreate(pending, CREATE_DOM + "TYPE_DATA_ERROR", "RP ID cannot be validated.");
+                      return;
+                    }
+                    pending.createProblem = "";
+                    anotherDevice(pending, auto);
+                  }
+                });
+          });
+      return;
+    }
     String uri = "FIDO:/" + qrDigits();
     pending.sheet =
         new Protocol.Json()
@@ -679,23 +715,45 @@ public final class Credentials {
     String pkg = app().getPackageName();
     try {
       if (pending.create != null) {
+        if (!supportsEs256(pending.requestJson)) {
+          failCreate(pending, CREATE_DOM + "TYPE_NOT_SUPPORTED_ERROR", NO_ALGORITHM);
+          return;
+        }
+        if (passkeys.otherDeviceExcluded(pending.requestJson)) {
+          failCreate(
+              pending,
+              CREATE_DOM + "TYPE_INVALID_STATE_ERROR",
+              "One of the excluded credentials exists on the local device.");
+          return;
+        }
         Bundle data = new Bundle();
         data.putString(KEY_REGISTRATION_RESPONSE, passkeys.registerOnOtherDevice(pkg, pending.requestJson));
         respondCreate(pending, new CreateCredentialResponse(data));
         event(pending, "saved", "passkey on another device");
         return;
       }
-      JSONArray keys = passkeys.otherDeviceCandidates(pending.requestJson);
-      String chosen = credentialId;
-      if (chosen == null && keys.length() > 0) chosen = keys.getJSONObject(0).getString("credentialId");
+      // Only an option whose rpId's asset links name the app; the phone's passkey for it.
+      String chosen = null;
+      String chosenJson = null;
+      for (String json : pending.verifiedOptions) {
+        JSONArray keys = passkeys.otherDeviceCandidates(json);
+        for (int i = 0; i < keys.length() && chosen == null; i++) {
+          String id = keys.getJSONObject(i).getString("credentialId");
+          if (credentialId == null || credentialId.equals(id)) {
+            chosen = id;
+            chosenJson = json;
+          }
+        }
+        if (chosen != null) break;
+      }
       if (chosen == null) {
-        // The phone has none for this rpId: the person backs out.
+        // The phone has none this app may use: the person backs out.
         cancelSheet(pending, "qrCode");
         return;
       }
       Bundle data = new Bundle();
       data.putString(
-          KEY_AUTHENTICATION_RESPONSE, passkeys.otherDeviceAssertion(pkg, chosen, pending.requestJson));
+          KEY_AUTHENTICATION_RESPONSE, passkeys.otherDeviceAssertion(pkg, chosen, chosenJson));
       respondGet(pending, new GetCredentialResponse(new Credential(PUBLIC_KEY, data)));
       event(pending, "answered", "passkey " + chosen + " on another device");
     } catch (Exception e) {
@@ -863,6 +921,10 @@ public final class Credentials {
       failCreate(pending, CREATE_DOM + "TYPE_DATA_ERROR", "RP ID cannot be validated.");
       return;
     }
+    if (!supportsEs256(json)) {
+      failCreate(pending, CREATE_DOM + "TYPE_NOT_SUPPORTED_ERROR", NO_ALGORITHM);
+      return;
+    }
     if (!deviceSecure()) {
       pending.sheet =
           new Protocol.Json()
@@ -906,6 +968,22 @@ public final class Credentials {
         });
   }
 
+  static final String NO_ALGORITHM = "None of the algorithms are supported to generate keys";
+
+  /**
+   * Whether the create request lets GPM make its one kind of key, ES256 (P-256): {@code
+   * pubKeyCredParams} names {@code -7}, or names nothing (WebAuthn's default includes it).
+   */
+  static boolean supportsEs256(String requestJson) {
+    JSONArray params = parse(requestJson).optJSONArray("pubKeyCredParams");
+    if (params == null || params.length() == 0) return true;
+    for (int i = 0; i < params.length(); i++) {
+      JSONObject param = params.optJSONObject(i);
+      if (param != null && param.optInt("alg", 0) == -7) return true;
+    }
+    return false;
+  }
+
   /** GPM's screen-lock prompt: returns what withdraws it. */
   private static Runnable screenLock(boolean auto, java.util.function.Consumer<Boolean> done) {
     return SystemPrompts.screenLock(
@@ -916,14 +994,15 @@ public final class Credentials {
         done);
   }
 
-  /** The first passkey option's request JSON. */
-  private static String passkeyRequest(GetCredentialRequest request) {
+  /** Every passkey option's request JSON, in order. */
+  private static List<String> passkeyRequests(GetCredentialRequest request) {
+    List<String> out = new ArrayList<>();
     for (CredentialOption option : request.getCredentialOptions()) {
       if (PUBLIC_KEY.equals(option.getType())) {
-        return option.getCredentialRetrievalData().getString(KEY_REQUEST_JSON);
+        out.add(option.getCredentialRetrievalData().getString(KEY_REQUEST_JSON));
       }
     }
-    return null;
+    return out;
   }
 
   /**
@@ -932,25 +1011,51 @@ public final class Credentials {
    */
   private static void offerPasskeys(Request pending) {
     Passkeys provider = passkeys;
-    String json = passkeyRequest(pending.get);
-    pending.requestJson = json;
+    pending.options = passkeyRequests(pending.get);
+    pending.requestJson = pending.options.isEmpty() ? null : pending.options.get(0);
     String pkg = app().getPackageName();
-    String rpId = parse(json).optString("rpId", "");
+    List<String> options = new ArrayList<>(pending.options);
     offMain(
         "passkey-asset-links",
         () -> {
+          // Each option on its own: its rpId's asset links, its allowCredentials, its challenge.
           JSONArray keys = new JSONArray();
-          String problem = rpId.isEmpty() ? "no rpId" : provider.verify(pkg, rpId);
-          if (problem == null) {
+          List<String> verified = new ArrayList<>();
+          Map<String, String> problems = new LinkedHashMap<>();
+          java.util.Set<String> seen = new java.util.HashSet<>();
+          for (int i = 0; i < options.size(); i++) {
+            String json = options.get(i);
+            String rpId = parse(json).optString("rpId", "");
+            String problem =
+                rpId.isEmpty()
+                    ? "no rpId"
+                    : problems.computeIfAbsent(rpId, id -> String.valueOf(provider.verify(pkg, id)));
+            if (!"null".equals(problem) && problem != null) continue;
+            verified.add(json);
             try {
-              keys = provider.candidates(json);
+              JSONArray found = provider.candidates(json);
+              for (int k = 0; k < found.length(); k++) {
+                JSONObject key = found.getJSONObject(k);
+                if (seen.add(key.getString("credentialId"))) keys.put(key.put("option", i));
+              }
             } catch (JSONException e) {
-              keys = new JSONArray();
+              // No candidates from this option.
             }
           }
-          JSONArray found = keys;
-          onMain(() -> showPasskeySheet(pending, found));
+          onMain(
+              () -> {
+                pending.verifiedOptions = verified;
+                showPasskeySheet(pending, keys);
+              });
         });
+  }
+
+  /** The first verified option the nearby phone has a passkey for, or null. */
+  private static String otherDeviceOption(Request pending) throws JSONException {
+    for (String json : pending.verifiedOptions) {
+      if (passkeys.otherDeviceCandidates(json).length() > 0) return json;
+    }
+    return null;
   }
 
   private static synchronized void showPasskeySheet(Request pending, JSONArray keys) {
@@ -964,7 +1069,8 @@ public final class Credentials {
                 .put("kind", "passkey")
                 .put("credentialId", key.getString("credentialId"))
                 .put("displayName", key.optString("displayName"))
-                .put("userName", key.optString("userName")));
+                .put("userName", key.optString("userName"))
+                .put("option", key.optInt("option", 0)));
       }
       if (asksFor(pending.get, PASSWORD)) {
         for (String id : passwords.keySet()) {
@@ -979,10 +1085,9 @@ public final class Credentials {
           answerGoogle(pending, google);
           return;
         }
-        // A person with their phone nearby signs in with it: the QR code, scanned.
-        if ("auto".equals(policy)
-            && passkeys.otherDevice()
-            && passkeys.otherDeviceCandidates(pending.requestJson).length() > 0) {
+        // A person with their phone nearby signs in with it: the QR code, scanned. Only for a
+        // relying party whose asset links name the app, as for this phone's own passkeys.
+        if ("auto".equals(policy) && passkeys.otherDevice() && otherDeviceOption(pending) != null) {
           anotherDevice(pending, true);
           return;
         }
@@ -1037,6 +1142,9 @@ public final class Credentials {
       return;
     }
     String credentialId = entry.optString("credentialId");
+    int option = entry.optInt("option", 0);
+    String requestJson =
+        option < pending.options.size() ? pending.options.get(option) : pending.requestJson;
     event(pending, "answered", "passkey " + credentialId);
     pending.dismissPrompt = screenLock(
         auto,
@@ -1055,7 +1163,7 @@ public final class Credentials {
               Bundle data = new Bundle();
               data.putString(
                   KEY_AUTHENTICATION_RESPONSE,
-                  passkeys.assertion(app().getPackageName(), credentialId, pending.requestJson));
+                  passkeys.assertion(app().getPackageName(), credentialId, requestJson));
               respondGet(pending, new GetCredentialResponse(new Credential(PUBLIC_KEY, data)));
             } catch (Exception e) {
               failGet(pending, GET_DOM + "TYPE_UNKNOWN_ERROR", String.valueOf(e.getMessage()));

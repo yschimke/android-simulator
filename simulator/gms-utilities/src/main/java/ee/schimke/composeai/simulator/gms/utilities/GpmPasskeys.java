@@ -212,6 +212,10 @@ final class GpmPasskeys {
       throw new IllegalArgumentException("user.id must be defined in requestJson");
     }
     if (challenge.isEmpty()) throw new IllegalArgumentException("challenge must be defined");
+    if (!supportsEs256(request)) {
+      // Before any key is made or replaced: GPM makes only ES256 keys.
+      throw new IllegalArgumentException("None of the algorithms are supported to generate keys");
+    }
     byte[] userId = RestoreKeys.decode(user.getString("id"), "user.id");
 
     KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
@@ -300,6 +304,17 @@ final class GpmPasskeys {
       out.add(key);
     }
     return out;
+  }
+
+  /** Whether {@code pubKeyCredParams} allows ES256 ({@code -7}), or names nothing. */
+  static boolean supportsEs256(JSONObject request) {
+    JSONArray params = request.optJSONArray("pubKeyCredParams");
+    if (params == null || params.length() == 0) return true;
+    for (int i = 0; i < params.length(); i++) {
+      JSONObject param = params.optJSONObject(i);
+      if (param != null && param.optInt("alg", 0) == -7) return true;
+    }
+    return false;
   }
 
   /** Whether the get request names credentials in {@code allowCredentials}. */

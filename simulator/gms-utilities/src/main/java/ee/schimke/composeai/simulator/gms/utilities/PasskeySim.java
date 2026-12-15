@@ -205,7 +205,15 @@ public final class PasskeySim implements Credentials.Passkeys {
   }
 
   @Override
+  public boolean otherDeviceExcluded(String requestJson) {
+    return otherDeviceKeys.excluded(requestJson, OTHER_DEVICE);
+  }
+
+  @Override
   public String registerOnOtherDevice(String pkg, String requestJson) throws Exception {
+    if (otherDeviceKeys.excluded(requestJson, OTHER_DEVICE)) {
+      throw new IllegalStateException("One of the excluded credentials exists on the other device");
+    }
     return otherDeviceKeys.register(pkg, origin(pkg), requestJson, OTHER_DEVICE, true);
   }
 

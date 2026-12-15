@@ -205,4 +205,20 @@ public class GpmPasskeysTest {
     assertTrue(restored.delete(second));
     assertEquals(0, restored.candidates(getRequest().toString(), ACCOUNT).size());
   }
+
+  @Test
+  public void withoutEs256NothingIsMadeOrReplaced() throws Exception {
+    GpmPasskeys keys = new GpmPasskeys();
+    String alice = new JSONObject(keys.register(PKG, ORIGIN, createRequest("alice").toString(), ACCOUNT)).getString("id");
+    JSONObject rsaOnly =
+        createRequest("alice")
+            .put("pubKeyCredParams", new JSONArray().put(new JSONObject().put("type", "public-key").put("alg", -257)));
+    try {
+      keys.register(PKG, ORIGIN, rsaOnly.toString(), ACCOUNT);
+      throw new AssertionError("RS256 only");
+    } catch (IllegalArgumentException expected) {
+      assertEquals("None of the algorithms are supported to generate keys", expected.getMessage());
+    }
+    assertEquals("The working key stays", alice, keys.candidates(getRequest().toString(), ACCOUNT).get(0).credentialId);
+  }
 }

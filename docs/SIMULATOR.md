@@ -1262,7 +1262,9 @@ does on an Android 37.2 Google Play emulator; each step and error below was chec
   in to <app>?", with the user's `displayName` and `name`), before anything is checked. Then the
   `rp.id`'s [Digital Asset Links](#digital-asset-links---asset-links): `assetlinks.json` must name
   the app's package and signing certificate (`get_login_creds` or `handle_all_urls`), or the app
-  gets `CreatePublicKeyCredentialDomException` (`DataError`) "RP ID cannot be validated.". A
+  gets `CreatePublicKeyCredentialDomException` (`DataError`) "RP ID cannot be validated.". GPM makes
+  only ES256 keys: `pubKeyCredParams` without `-7` is `NotSupportedError` "None of the algorithms
+  are supported to generate keys", before anything is saved. A
   device without a screen lock shows "Set up screen lock to create passkeys" and fails with
   `ConstraintError` "Screen lock is missing.". Then the screen lock ("Google Password Manager",
   "Use your screen lock", "<app> needs to verify it's you."), whatever `userVerification` asked.
@@ -1272,7 +1274,8 @@ does on an Android 37.2 Google Play emulator; each step and error below was chec
 - **Get** (`GetPublicKeyCredentialOption`, with `GetPasswordOption` too if asked). The `rpId`'s
   passkeys, if its asset links name the app, narrowed to `allowCredentials`, and the saved
   passwords: one is "Use your saved passkey for <app>" (or password), more "Choose an account
-  for <app>". A passkey is returned after the screen lock, a password without it. With nothing
+  for <app>". Every passkey option is searched, each with its own `rpId`, `allowCredentials` and
+  challenge. A passkey is returned after the screen lock, a password without it. With nothing
   to offer, the "Sign in another way" sheet is dismissed: `GetCredentialCancellationException`
   "User cancelled the selector" (an `rpId` that isn't verified looks the same). With
   `allowCredentials` naming no saved passkey, "Choose which device has your passkey" is
@@ -1307,7 +1310,8 @@ screen lock is a `prompt` event (`kind: deviceCredential`) that the `biometric` 
 - **Another device** (hybrid, the QR code): "Save another way" lists Google Password Manager and
   "Another device" ("Save passkey to"); a get's sheets offer "Use another device". Either shows a
   QR code (`sheet: qrCode`, with a `FIDO:/` `uri`) for a phone to scan. Cancelling it is
-  `NotAllowedError` "User canceled the request".
+  `NotAllowedError` "User canceled the request". The phone is held to the same rules as this one:
+  the `rpId`'s asset links must name the app, `excludeCredentials` and ES256 are checked on it.
 - **Your passkeys aren't unlocked** (the account's passkeys were made with another device's
   screen lock): after Continue, GPM offers only "Reset passkeys", which deletes them; the call
   ends with GPM's own `CreateCredentialCustomException` (type `Google Password Manager`) "[15] Flow
