@@ -2508,6 +2508,7 @@ class SimulatorMcp(
         "settings",
         "logcat",
         "errors",
+        "serviceStubs",
         "leaks",
         "strictMode",
         "findings",
