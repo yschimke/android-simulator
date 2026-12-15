@@ -129,6 +129,12 @@ once its imports resolve. In LNReader's 30 libraries:
      (`libc++_shared.so`) first. The stand-ins load plainly.
    - The JVM's own `System.load` afterwards finds the library loaded. It still runs `JNI_OnLoad`
      and finds `Java_` symbols.
+   - That `System.load` comes only when the library is asked for by name, never as another
+     library's `DT_NEEDED`, as Android's linker loads a dependency without its `JNI_OnLoad`.
+     HotSpot's JNI `FindClass` initializes the class it finds (ART's does not), so a
+     `JNI_OnLoad` run on another thread can run the `<clinit>` that loads its own library before
+     the rest of its natives are registered: `libgesturehandler.so` loading `libworklets.so` let
+     React Native's native-modules thread call `AndroidUIScheduler.initHybrid()` unlinked.
 
 ## Running it
 
