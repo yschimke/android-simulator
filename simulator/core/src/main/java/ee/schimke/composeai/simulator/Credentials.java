@@ -413,8 +413,18 @@ public final class Credentials {
           app(),
           request,
           () -> {
-            executor.execute(() -> callback.onResult(null));
             Protocol sink = protocol;
+            if (signal != null && signal.isCanceled()) {
+              // The app gave up while the providers were clearing: no answer, as for get and
+              // create.
+              if (sink != null) {
+                sink.event(
+                    "credentials",
+                    new Protocol.Json().put("op", "clear").put("state", "cancelled").object());
+              }
+              return;
+            }
+            executor.execute(() -> callback.onResult(null));
             if (sink != null) {
               sink.event(
                   "credentials",
