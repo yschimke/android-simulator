@@ -3763,6 +3763,94 @@ steps:
   4. Verify the exported test fails under `--instrument` before the fix and passes after the fix,
      then commit scenario + fixture + test in the PR.
 
+### Golden screenshots of many screens (`shots`)
+
+A [scenario's golden](#golden-screenshots) checks one frame of a flow. `android-simulator shots`
+checks a matrix: each screen of an app, alone, in each of a list of configurations. A screen is an
+activity (with extras) or one `@Preview` function.
+
+```yaml
+# shots.yaml
+apk: app/build/outputs/apk/debug/app-debug.apk   # or --apk
+clock: "2026-06-01T09:30:00Z"     # the wall clock of every frame; default 2026-01-01T12:00:00Z
+timeZone: UTC                     # default
+configs:                          # default: one, `default`, the simulator's own display
+  phone:
+    widthDp: 411
+    heightDp: 914
+    densityDpi: 420
+  german-large:
+    widthDp: 360
+    heightDp: 640
+    densityDpi: 320
+    locale: de-DE
+    night: true
+    fontScale: 1.5
+shots:
+  - name: settings
+    activity: .SettingsActivity
+  - name: settings-faulty
+    title: Settings, with faults  # the frame's title in index.json; default the name
+    activity: .SettingsActivity
+    extras:
+      faulty: true
+  - name: conferences
+    preview: com.example.MainActivityKt.ConferencesPreview
+    configs: [phone]              # default: every configuration
+    mask: [{ x: 0, y: 0, width: 1080, height: 63 }]
+```
+
+```sh
+android-simulator shots shots.yaml --update-goldens   # record
+android-simulator shots shots.yaml                    # compare; exit 0, or 2 on a difference
+android-simulator shots shots.yaml --repeat 3         # and fail a frame that differs between runs
+```
+
+- **A shot** has a `name`, and an `activity` (`.Name` or fully qualified, with `extras`) or a
+  `preview`: a `@Preview` function as `<file class>.<function>`, private ones too, shown by
+  Compose's `androidx.compose.ui.tooling.PreviewActivity`. That activity is in the app when it has
+  `debugImplementation("androidx.compose.ui:ui-tooling")`. It calls the function and nothing more:
+  the annotation's `widthDp`, `showBackground`, `uiMode`, `locale` and `fontScale` are not read, so
+  the frame is the whole display in the shot's configuration.
+- **A configuration** has `widthDp`, `heightDp`, `densityDpi`, `locale` (a BCP-47 tag), `night`
+  and `fontScale`, each optional. `qualifiers` gives the launch's `--qualifiers` as they are, in
+  place of all but `fontScale`. The app is started once per configuration, in that configuration.
+- **Goldens** are `<goldens>/<backend>/<config>/<shot>.png` (`goldens`: the manifest's, default
+  `goldens/` beside it, or `--goldens`). They are compared as a scenario's are: a shot takes
+  `tolerance`, `maxDiffRatio`, `maxDiffPixels` and `mask`, a missing golden is recorded and the
+  shot **fails**, and `--update-goldens` writes them all. The backend is in the path because two
+  backends do not draw the same pixels; today there is one, `robolectric`.
+- **Output** (`--out`, default `build/shots`): `<config>.<shot>.png`, `report.json` (each shot's
+  `status`, `detail`, `sha256`, golden and diff), `index.json` (the frames in order, the format
+  `.github/web-preview/web_preview.py` compares for the `UI previews` comment), a mismatch's
+  `diff/<config>/goldens/<shot>.diff.png`, and each simulator's log in `logs/`.
+- `--only <shot,...>` and `--config <name,...>` narrow a run; flags after `--` go to each simulator
+  launch (`-- --java <JDK 21> --sdk 36`).
+
+**Each frame is taken the same way**, so that the same APK gives the same bytes:
+
+1. The clock is set to the manifest's `clock` and stopped ([`clock`](#the-control-channel),
+   `frozen`), from before `Application.onCreate()` and again before each shot. A date on screen
+   does not change from one day to the next. `clock: host` leaves the host's time.
+2. Animations are off (`animator_duration_scale`, `transition_animation_scale` and
+   `window_animation_scale` at 0), unless the manifest or a configuration says `animations: true`.
+   An animation that never ends, an indeterminate progress indicator, is then drawn at one frame.
+3. The app is force-stopped and the screen started, so no shot sees another's state.
+4. When the screen is still (`wait`, `until: still`), the device's clock is moved on by `settleMs`
+   (default 3000; the manifest's or a shot's), which runs what the framework draws from elapsed
+   time to its end: a list's scrollbar has faded out. The frame is taken when the screen is still
+   again.
+
+`--repeat <n>` is the check that this worked: everything is drawn `n` times, each time in a newly
+started simulator, and a shot whose PNG differs in any byte is `unstable`, its other frame kept as
+`<config>.<shot>.run<n>.png`. What it cannot make the same is a blinking text cursor, which follows
+the simulator's uptime: a screen that opens with focus in a text field needs a `mask` over it.
+
+Everything `shots` does to the running app is a [control channel](#the-control-channel) command
+(`settings`, `clock`, `startActivity`, `wait`, `screenshot`); a backend only starts the app in a
+configuration. A backend that has no `clock`, `settings` or `wait` still draws: `shots` warns once
+that its frames may differ between runs.
+
 ### Home screen and widgets
 
 The home screen is an activity in the app's process, as nothing else could host the app's widgets
