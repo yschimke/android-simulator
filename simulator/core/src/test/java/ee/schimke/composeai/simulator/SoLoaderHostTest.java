@@ -177,6 +177,8 @@ public class SoLoaderHostTest {
     // thread, initialized WorkletsModule there before it had registered AndroidUIScheduler's
     // natives: the native-modules thread, waiting on that class, called initHybrid() unlinked.
     // Android's linker loads a DT_NEEDED library without its JNI_OnLoad; so does this.
+    // ELF, GNU ld's flags and the JDK's include/linux: a Linux host's, as the bionic route is.
+    org.junit.Assume.assumeTrue(System.getProperty("os.name").startsWith("Linux"));
     File dir = java.nio.file.Files.createTempDirectory("soloader-dependency").toFile();
     File linked = testLibrary(dir, "linked");
     File unlinked = testLibrary(dir, "unlinked");
