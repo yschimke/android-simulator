@@ -478,11 +478,17 @@ internal fun crawlHtml(graph: JsonObject): String {
           .ifEmpty { "start" }
       val links =
         edges
-          .filter { it.string("from") == id && it.string("to") != id }
+          // A tap that stays on the screen is not a link, unless the app raised an error on it.
+          .filter { it.string("from") == id && (it.string("to") != id || "errors" in it) }
           .joinToString("") { edge ->
             val to = edge.string("to").orEmpty()
             val errors = (edge["errors"] as? JsonArray)?.size ?: 0
-            val target = if (to == "exit") "leaves the app" else "<a href=\"#$to\">$to</a>"
+            val target =
+              when (to) {
+                "exit" -> "leaves the app"
+                id -> "stays here"
+                else -> "<a href=\"#$to\">$to</a>"
+              }
             val flag =
               if (errors > 0) " <b>$errors error${if (errors == 1) "" else "s"}</b>" else ""
             "<li>${esc(label(edge["action"] as? JsonObject))} → $target$flag</li>"

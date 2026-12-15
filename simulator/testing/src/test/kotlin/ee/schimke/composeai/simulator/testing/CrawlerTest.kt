@@ -168,6 +168,36 @@ class CrawlerTest {
     assertEquals(1, graph.summary("actions").jsonPrimitive.int)
   }
 
+  @Test
+  fun theSitemapShowsATapThatStaysOnItsScreenOnlyWhenItRaisedAnError() {
+    fun edge(label: String, error: String? = null) = buildJsonObject {
+      put("from", "s0")
+      put("action", buildJsonObject { put("label", label) })
+      put("to", "s0")
+      if (error != null) put("errors", JsonArray(listOf(JsonPrimitive(error))))
+    }
+    val graph = buildJsonObject {
+      put("summary", buildJsonObject { put("screens", 1) })
+      put(
+        "screens",
+        JsonArray(
+          listOf(
+            buildJsonObject {
+              put("id", "s0")
+              put("screenshot", "s0.png")
+              put("title", "Home")
+              put("path", JsonArray(emptyList()))
+            },
+          ),
+        ),
+      )
+      put("edges", JsonArray(listOf(edge("Refresh"), edge("Save", error = "boom"))))
+    }
+    val html = crawlHtml(graph)
+    assertTrue("<li>Save → stays here <b>1 error</b></li>" in html, html)
+    assertTrue("Refresh" !in html, html)
+  }
+
   private fun simulator(app: FakeApp) = Simulator(app, app.events)
 
   private fun JsonObject.summary(key: String): JsonElement = this["summary"]!!.jsonObject[key]!!
