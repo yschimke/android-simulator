@@ -230,6 +230,7 @@ class Crawler:
         self.width, self.height = info.get("width", 1080), info.get("height", 2400)
         self.screens, self.edges, self.stats = {}, [], defaultdict(int)
         self.settles, self.exact, self.full = [], defaultdict(set), defaultdict(set)
+        self.seen = None  # The last settled screen.
 
     def observe(self):
         """The screen once two reads in a row agree; None when the app is gone."""
@@ -244,6 +245,7 @@ class Crawler:
                 self.settles.append(reads)
                 self.exact[screen.fp].add(screen.exact)
                 self.full[screen.fp].add(screen.full)
+                self.seen = screen
                 return screen
             last = screen
         self.stats["neverSettled"] += 1
@@ -312,6 +314,8 @@ class Crawler:
                                 break
                             current = fp
                     action = {"label": target["label"], "ordinal": target["ordinal"]}
+                    # The same screen can come back laid out differently: aim at where it is now.
+                    target = self.seen.find(action) or target
                     after = None if self.tap(target) is None else self.observe()
                     if after is None:
                         self.edges.append({"from": node["id"], "action": action, "to": "exit"})
