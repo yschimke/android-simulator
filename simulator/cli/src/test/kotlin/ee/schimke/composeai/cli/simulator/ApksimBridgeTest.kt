@@ -469,6 +469,19 @@ class ApksimBridgeTest {
   }
 
   @Test
+  fun `a nested selector with a condition apksim cannot test is refused, not weakened`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"tap","selector":{"text":"Sign in","enabled":true}}""",
+        """{"id":2,"cmd":"tap","selector":{"text":"Sign in"}}""",
+      )
+    assertThat(session.reply(1)["error"]!!.jsonPrimitive.content)
+      .contains("cannot select by enabled")
+    assertThat(session.calls.count { it.startsWith("input --instance test tap") }).isEqualTo(1)
+    assertThat(session.reply(2)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+  }
+
+  @Test
   fun `a held swipe over the socket paces its moves over durationMs`() {
     val state = tmp.newFolder()
     val lines = Collections.synchronizedList(mutableListOf<String>())

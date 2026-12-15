@@ -967,12 +967,26 @@ internal class ApksimBridge(
     private val SELECTOR_KEYS =
       setOf("text", "textContains", "desc", "descContains", "resourceId", "cls", "clickable")
 
+    /**
+     * A request's selector: its nested `selector`, or its own selector fields. A nested selector's
+     * condition that apksim cannot test is refused, not dropped, so a tap never acts on a node that
+     * matches less than was asked (a flat request's fields are checked by [checkFields]).
+     */
     internal fun selectorOf(request: JsonObject): Map<String, JsonPrimitive> {
-      val source = request["selector"] as? JsonObject ?: request
+      val nested = request["selector"] as? JsonObject
+      if (nested != null) {
+        val unknown = nested.keys - SELECTOR_KEYS
+        require(unknown.isEmpty()) {
+          "the apksim backend cannot select by ${unknown.sorted().joinToString(", ")} " +
+            "(it selects by ${SELECTOR_KEYS.joinToString(", ")})"
+        }
+      }
+      val source = nested ?: request
       return source
         .filterKeys { it in SELECTOR_KEYS }
-        .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.let { k to it } }
-        .toMap()
+        .mapValues { (k, v) ->
+          v as? JsonPrimitive ?: throw IllegalArgumentException("selector `$k` is not a value: $v")
+        }
     }
 
     /** A rotation as apksim takes it: degrees, with `portrait` 0 and `landscape` 90. */
