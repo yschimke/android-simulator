@@ -277,13 +277,11 @@ public final class DeviceBroadcasts {
     }
     if (!remote && (!named || own)) return false;
     if (!own) grant(intent);
-    // Before Android 16 (API 36), ordered broadcast priorities sort across all processes; from
-    // API 36, priority ordering is guaranteed only within the same process (and clamped to
-    // [-999, 999]), so each process's receivers are already sorted in priority order and stay
-    // grouped per process.
-    if (android.os.Build.VERSION.SDK_INT < 36) {
-      chain.sort(Comparator.comparingInt((Step s) -> s.priority).reversed());
-    }
+    // An ordered broadcast goes to every process's receivers in one list sorted by priority, each
+    // waiting for the one before (BroadcastRecord's blockedUntilBeyondCount); Android 16's
+    // per-process priority scope is for prioritized broadcasts that are not ordered. Its clamp to
+    // [-999, 999] applies (effectivePriority).
+    chain.sort(Comparator.comparingInt((Step s) -> s.priority).reversed());
     new Handler(Looper.getMainLooper())
         .post(
             () -> {

@@ -222,13 +222,20 @@ public class SimulatorShadowContentResolver extends ShadowContentResolver {
   protected AssetFileDescriptor openAssetFileDescriptor(
       Uri uri, String mode, CancellationSignal cancellationSignal) throws FileNotFoundException {
     if (!isMock() || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
-      return Shadow.directlyOn(
-          resolver,
-          ContentResolver.class,
-          "openAssetFileDescriptor",
-          ClassParameter.from(Uri.class, uri),
-          ClassParameter.from(String.class, mode),
-          ClassParameter.from(CancellationSignal.class, cancellationSignal));
+      try {
+        return Shadow.directlyOn(
+            resolver,
+            ContentResolver.class,
+            "openAssetFileDescriptor",
+            ClassParameter.from(Uri.class, uri),
+            ClassParameter.from(String.class, mode),
+            ClassParameter.from(CancellationSignal.class, cancellationSignal));
+      } catch (RuntimeException e) {
+        // The reflective call wraps a checked exception; a provider's FileNotFoundException
+        // reaches the caller as itself, as on a device.
+        if (e.getCause() instanceof FileNotFoundException notFound) throw notFound;
+        throw e;
+      }
     }
     ContentProvider provider = mockProvider(uri);
     if (provider == null) throw new FileNotFoundException("No content provider: " + uri);

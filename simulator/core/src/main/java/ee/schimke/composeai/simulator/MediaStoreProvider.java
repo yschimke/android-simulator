@@ -550,13 +550,13 @@ public final class MediaStoreProvider extends ContentProvider {
   }
 
   /**
-   * Android 14 (API 34+): {@code OWNER_PACKAGE_NAME} for another app's media is redacted unless
-   * the caller holds {@code QUERY_ALL_PACKAGES}.
+   * Android 14 (API 34+): {@code OWNER_PACKAGE_NAME} for another app's media is redacted when that
+   * app is not visible to the caller (package visibility: its {@code <queries>}, or {@code
+   * QUERY_ALL_PACKAGES}).
    */
   private static String visibleOwner(Entry entry) {
     if (entry.owner == null || owned(entry)) return entry.owner;
-    if (android.os.Build.VERSION.SDK_INT >= 34
-        && !holds("android.permission.QUERY_ALL_PACKAGES")) {
+    if (android.os.Build.VERSION.SDK_INT >= 34 && PackageVisibility.hiddenFromApp(entry.owner)) {
       return null;
     }
     return entry.owner;
