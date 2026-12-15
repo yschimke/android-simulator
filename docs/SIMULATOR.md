@@ -70,6 +70,30 @@ The simulator is not an emulator: it runs the app's classes on the host JVM over
 Android, with the system around them simulated. What that leaves out is in
 [Constraints](#constraints).
 
+### The apksim backend (experimental)
+
+The Android CLI (1.1 and later) carries an experimental `android apksim`: the real AOSP framework
+(API 37) on a host build of ART, with system services faked in one process, on macOS arm64 and
+Linux x86_64. It installs and runs an APK's own dex with no conversion, so a plain phone app is
+idle in under a second where the simulator's first launch converts its classes first. It has none
+of what this document describes beyond that: no Play services, form factors, system UI, scripted
+device state, findings or reload.
+
+`simulator_launch` with `backend: "apksim"` runs the app there, through `android-simulator
+apksim-bridge <apk>`, which speaks [the control channel](#the-control-channel) over apksim's own
+commands. It takes `apk`, `headless`, `formFactor` (as apksim's profile: phone, wear, tv, car as
+`auto`) and `fresh`, and refuses the other launch arguments. These commands are mapped: `info`,
+`ping`, `screenshot`, `hierarchy`, `find`, `tap` and `longPress` (by point or
+[selector](#the-control-channel)), `swipe`, `key`, `back`, `text`, `rotate`, `startActivity`,
+`broadcast`, `forceStop`, `logcat` (`dump`) and `quit`; `{"cmd":"apksim","args":[...]}` runs any
+`android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). Any other command answers an
+error naming the backend. The app's log is `simulator_logs`'.
+
+apksim checks APK signatures as a device does (a debug build is signed), and each command is one
+`android apksim` invocation, about half a second. `android` is found on `PATH`, or
+`ANDROID_SIMULATOR_APKSIM_ANDROID` names it; the first launch downloads apksim's pack (about
+320 MB).
+
 ## What Robolectric already has
 
 Robolectric ships the window half itself: the `simulator` module (beta since 4.15, on both

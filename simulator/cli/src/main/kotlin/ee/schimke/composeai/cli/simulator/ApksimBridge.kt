@@ -1,0 +1,722 @@
+package ee.schimke.composeai.cli.simulator
+
+import java.io.BufferedReader
+import java.io.File
+import java.io.PrintStream
+import java.nio.file.Files
+import java.util.Base64
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.system.exitProcess
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * `android-simulator apksim-bridge <apk> [--profile NAME] [--instance NAME] [--fresh]
+ * [--headless]`: runs the APK in the Android CLI's experimental `android apksim` (droidsim: the
+ * real AOSP framework on a host ART, no Robolectric) and speaks this simulator's JSON-lines control
+ * protocol on stdio, so the MCP tools and `--control stdio` clients drive it as they drive the
+ * Robolectric simulator.
+ *
+ * A prototype: it translates the commands apksim's own CLI offers (`screenshot`, `input`, `ctl`,
+ * `am`, `logcat`) and answers every other command with an error naming the backend. The app's log
+ * goes to stderr, where `simulator_logs` reads it. Each command is one `android apksim` invocation
+ * (about half a second); apksim's control socket protocol is undocumented, so it is not spoken
+ * directly.
+ */
+internal class ApksimBridge(
+  private val apk: File,
+  private val instance: String,
+  private val launchFlags: List<String>,
+  private val cli: ApksimCli = ApksimCli.fromEnvironment(),
+  private val out: PrintStream = System.out,
+  private val err: PrintStream = System.err,
+  /** What the app exiting does: the bridge exits with it, as the simulator's JVM would. */
+  private val onAppExit: (Int) -> Unit = { exitProcess(it) },
+) {
+  private val json = Json { ignoreUnknownKeys = true }
+  @Volatile private var app: Process? = null
+  @Volatile private var component: String? = null
+  private val idle = CompletableFuture<JsonObject>()
+  private val startup = linkedMapOf<String, JsonPrimitive>()
+
+  /** Runs until stdin closes or the app exits; returns the exit status for the process. */
+  fun run(input: BufferedReader): Int {
+    val version = cli.run(listOf("version"), VERSION_TIMEOUT_MS)
+    if (version.exit != 0) {
+      err.println(
+        "apksim-bridge: `android apksim` is not available (exit ${version.exit}). It needs the " +
+          "Android CLI (`android`, 1.1 or later) on macOS arm64 or Linux x86_64.\n${version.stderr}",
+      )
+      return EXIT_NOT_STARTED
+    }
+    val engine = version.stdoutText().lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+    val process =
+      cli.start(listOf(apk.absolutePath, "--instance", instance) + launchFlags).also { app = it }
+    thread(isDaemon = true, name = "apksim-$instance-output") {
+      process.inputStream.bufferedReader().useLines { lines -> lines.forEach(::onAppLine) }
+      val code = process.waitFor()
+      idle.completeExceptionally(IllegalStateException("apksim exited ($code)"))
+    }
+    val ready =
+      try {
+        idle.get(READY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+      } catch (e: Exception) {
+        val code = if (process.waitFor(2, TimeUnit.SECONDS)) process.exitValue() else null
+        err.println("apksim-bridge: the app did not become idle: ${exitReason(code)}")
+        stop(process)
+        return EXIT_NOT_STARTED
+      }
+    emit(
+      JsonObject(
+        ready +
+          buildJsonObject {
+            put("event", "ready")
+            put("backend", "apksim")
+            engine?.let { put("engine", it) }
+            put("instance", instance)
+          }
+            .toMap(),
+      ),
+    )
+    // The app ending (its last activity finished, a crash, an ANR) ends the bridge, as the
+    // simulator's JVM ending does.
+    thread(isDaemon = true, name = "apksim-$instance-exit") {
+      val code = process.waitFor()
+      emit(
+        buildJsonObject {
+          put("event", "exit")
+          put("code", code)
+          put("reason", exitReason(code))
+        },
+      )
+      out.flush()
+      err.flush()
+      onAppExit(code)
+    }
+    input.lineSequence().forEach { line ->
+      if (line.isBlank()) return@forEach
+      val request = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull()
+      if (request == null) {
+        err.println("apksim-bridge: not a JSON object: $line")
+        return@forEach
+      }
+      emit(reply(request))
+    }
+    stop(process)
+    return 0
+  }
+
+  /** The reply to one request: `{"id", "ok": true, "result"}` or `{"id", "ok": false, "error"}`. */
+  internal fun reply(request: JsonObject): JsonObject {
+    val id = request["id"]
+    val result = runCatching {
+      handle(request)
+    }
+      .fold(
+        onSuccess = {
+          buildJsonObject {
+            put("ok", true)
+            put("result", it)
+          }
+        },
+        onFailure = {
+          buildJsonObject {
+            put("ok", false)
+            put("error", it.message ?: "$it")
+          }
+        },
+      )
+    return if (id == null) result else JsonObject(mapOf("id" to id) + result)
+  }
+
+  private fun handle(request: JsonObject): JsonObject {
+    val cmd = request.string("cmd") ?: throw IllegalArgumentException("`cmd` is required")
+    return when (cmd) {
+      "ping" -> buildJsonObject { put("pong", true) }
+      "info" -> info()
+      "screenshot" -> screenshot(request)
+      "hierarchy" -> hierarchy(request)
+      "find" -> find(request)
+      "tap" -> tap(request)
+      "longPress" -> longPress(request)
+      "swipe" -> swipe(request)
+      "key" -> key(request)
+      "back" -> text(cli.ctl(instance, listOf("back"))).let { buildJsonObject { put("via", it) } }
+      "text" -> typeText(request)
+      "rotate" -> rotate(request)
+      "startActivity" -> am(listOf("start", "-W") + intentArgs(request))
+      "broadcast" -> am(listOf("broadcast") + intentArgs(request))
+      "forceStop" -> am(listOf("force-stop", packageName()))
+      "logcat" -> logcat(request)
+      "quit" -> text(cli.ctl(instance, listOf("quit"))).let { buildJsonObject { put("quit", it) } }
+      // An escape hatch for what is not mapped yet: `{"cmd":"apksim","args":["dumpsys","window"]}`.
+      "apksim" -> {
+        val args =
+          (request["args"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            ?: throw IllegalArgumentException("apksim: `args` (an array of strings) is required")
+        val run = cli.run(args, COMMAND_TIMEOUT_MS)
+        buildJsonObject {
+          put("exit", run.exit)
+          put("stdout", run.stdoutText())
+          if (run.stderr.isNotBlank()) put("stderr", run.stderr)
+        }
+      }
+      else ->
+        throw IllegalArgumentException(
+          "unknown command: $cmd (the apksim backend supports ${SUPPORTED.joinToString(", ")}; " +
+            "{\"cmd\":\"apksim\",\"args\":[...]} runs any `android apksim` subcommand)",
+        )
+    }
+  }
+
+  private fun info(): JsonObject {
+    val windows = ctlJson("windows")
+    val display = displayOf(windows)
+    return buildJsonObject {
+      put("backend", "apksim")
+      put("package", packageName())
+      component?.let { put("activity", it) }
+      put("sdk", APKSIM_SDK)
+      display?.let { d ->
+        d["width"]?.let { put("width", it) }
+        d["height"]?.let { put("height", it) }
+        put("display", d)
+      }
+      put("windows", windows["windows"] ?: JsonArray(emptyList()))
+    }
+  }
+
+  private fun screenshot(request: JsonObject): JsonObject {
+    val path = request.string("path")?.let(::File)
+    val target = path ?: Files.createTempFile("apksim-", ".png").toFile()
+    try {
+      checked(
+        cli.run(listOf("screenshot", "--instance", instance, target.path), COMMAND_TIMEOUT_MS),
+      )
+      val bytes = target.readBytes()
+      val (width, height) = pngSize(bytes)
+      return buildJsonObject {
+        put("width", width)
+        put("height", height)
+        if (path != null) put("path", path.absolutePath)
+        else put("png", Base64.getEncoder().encodeToString(bytes))
+      }
+    } finally {
+      if (path == null) target.delete()
+    }
+  }
+
+  private fun hierarchy(request: JsonObject): JsonObject {
+    val nodes = nodes()
+    val result = buildJsonObject { put("nodes", JsonArray(nodes.map(Node::toJson))) }
+    request.string("path")?.let {
+      File(it).writeText(result.toString())
+      return buildJsonObject {
+        put("path", File(it).absolutePath)
+        put("count", nodes.size)
+      }
+    }
+    return result
+  }
+
+  private fun find(request: JsonObject): JsonObject {
+    val matches = nodes().filter { it.matches(selectorOf(request)) }
+    return buildJsonObject {
+      put("count", matches.size)
+      put("nodes", JsonArray(matches.map(Node::toJson)))
+    }
+  }
+
+  private fun tap(request: JsonObject): JsonObject {
+    val (x, y, node) = point(request)
+    val output = text(cli.input(instance, listOf("tap", "$x", "$y")))
+    return buildJsonObject {
+      put("x", x)
+      put("y", y)
+      node?.let { put("node", it.toJson()) }
+      put("input", output)
+    }
+  }
+
+  private fun longPress(request: JsonObject): JsonObject {
+    val (x, y, node) = point(request)
+    val holdMs = request.int("durationMs") ?: LONG_PRESS_MS
+    checked(cli.input(instance, listOf("down", "$x", "$y")))
+    Thread.sleep(holdMs.toLong())
+    checked(cli.input(instance, listOf("up", "$x", "$y")))
+    return buildJsonObject {
+      put("x", x)
+      put("y", y)
+      put("durationMs", holdMs)
+      node?.let { put("node", it.toJson()) }
+    }
+  }
+
+  private fun swipe(request: JsonObject): JsonObject {
+    val coords =
+      listOf("x1", "y1", "x2", "y2").map { key ->
+        request.number(key)?.toInt() ?: throw IllegalArgumentException("swipe: `$key` is required")
+      }
+    val duration = request.int("durationMs") ?: SWIPE_MS
+    val output =
+      text(cli.input(instance, listOf("swipe") + coords.map(Int::toString) + "$duration"))
+    return buildJsonObject {
+      put("durationMs", duration)
+      put("input", output)
+    }
+  }
+
+  private fun key(request: JsonObject): JsonObject {
+    val keys =
+      when (val key = request["key"]) {
+        is JsonArray -> key.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        is JsonPrimitive -> listOfNotNull(key.contentOrNull)
+        else -> emptyList()
+      }
+    require(keys.isNotEmpty()) { "key: `key` is required" }
+    val output = text(cli.input(instance, listOf("key") + keys.map(::keySpec)))
+    return buildJsonObject {
+      put("keys", JsonArray(keys.map(::JsonPrimitive)))
+      put("input", output)
+    }
+  }
+
+  private fun typeText(request: JsonObject): JsonObject {
+    val value = request.string("text") ?: throw IllegalArgumentException("text: `text` is required")
+    val replace = request.boolean("replace") == true
+    if (replace) checked(cli.input(instance, listOf("key", "CTRL+A", "DEL")))
+    checked(cli.input(instance, listOf("text", value)))
+    return buildJsonObject {
+      put("text", value)
+      if (replace) put("cleared", "keys")
+    }
+  }
+
+  private fun rotate(request: JsonObject): JsonObject {
+    val args = listOfNotNull(request.string("rotation") ?: request.int("rotation")?.toString())
+    val run = cli.run(listOf("rotate", "--instance", instance) + args, COMMAND_TIMEOUT_MS)
+    return buildJsonObject { put("rotate", text(run)) }
+  }
+
+  private fun logcat(request: JsonObject): JsonObject {
+    val op = request.string("op") ?: "dump"
+    require(op == "dump") { "logcat: the apksim backend supports op dump only (not $op)" }
+    val lines = request.int("lines") ?: LOGCAT_LINES
+    val run =
+      checked(cli.run(listOf("logcat", "--instance", instance, "-t", "$lines"), COMMAND_TIMEOUT_MS))
+    return buildJsonObject {
+      put(
+        "lines",
+        JsonArray(run.stdoutText().lines().filter(String::isNotBlank).map(::JsonPrimitive)),
+      )
+    }
+  }
+
+  private fun am(args: List<String>): JsonObject {
+    val run = checked(cli.run(listOf("am", "--instance", instance) + args, COMMAND_TIMEOUT_MS))
+    return buildJsonObject { put("am", run.stdoutText().trim()) }
+  }
+
+  /** `am` intent arguments from a request's `component`, `action`, `data` and `extras`. */
+  private fun intentArgs(request: JsonObject): List<String> = buildList {
+    request.string("component")?.let { addAll(listOf("-n", it)) }
+    request.string("action")?.let { addAll(listOf("-a", it)) }
+    request.string("data")?.let { addAll(listOf("-d", it)) }
+    (request["extras"] as? JsonObject)?.forEach { (key, value) ->
+      val primitive = value as? JsonPrimitive ?: return@forEach
+      when {
+        primitive.isString -> addAll(listOf("--es", key, primitive.content))
+        primitive.booleanOrNull != null -> addAll(listOf("--ez", key, primitive.content))
+        primitive.intOrNull != null -> addAll(listOf("--ei", key, primitive.content))
+        else -> addAll(listOf("--es", key, primitive.content))
+      }
+    }
+    require(isNotEmpty()) { "an intent needs `component`, `action` or `data`" }
+  }
+
+  /** The point a tap aims at: `x`,`y`, or the center of the `index`th node a selector matches. */
+  private fun point(request: JsonObject): Triple<Int, Int, Node?> {
+    val x = request.number("x")
+    val y = request.number("y")
+    if (x != null && y != null) return Triple(x.toInt(), y.toInt(), null)
+    val selector = selectorOf(request)
+    require(selector.isNotEmpty()) {
+      "`x`,`y` or a selector (text, desc, resourceId, ...) is required"
+    }
+    val matches = nodes().filter { it.matches(selector) }
+    val index = request.int("index") ?: 0
+    val node =
+      matches.getOrNull(index)
+        ?: throw IllegalArgumentException(
+          "no node matches $selector" + if (matches.isNotEmpty()) " at index $index" else "",
+        )
+    return Triple(node.centerX, node.centerY, node)
+  }
+
+  private fun nodes(): List<Node> {
+    val dump = ctlJson("dump-views")
+    val nodes = mutableListOf<Node>()
+    (dump["windows"] as? JsonArray)?.forEach { window ->
+      val title = (window as? JsonObject)?.string("title")
+      (window as? JsonObject)?.get("root")?.let { collect(it, title, nodes) }
+    }
+    return nodes
+  }
+
+  private fun collect(element: JsonElement, window: String?, into: MutableList<Node>) {
+    val view = element as? JsonObject ?: return
+    if (view.boolean("shown") != false) Node.of(view, window)?.let(into::add)
+    (view["children"] as? JsonArray)?.forEach { collect(it, window, into) }
+  }
+
+  private fun ctlJson(command: String): JsonObject {
+    val run = checked(cli.ctl(instance, listOf(command)))
+    return json.parseToJsonElement(run.stdoutText()).jsonObject
+  }
+
+  private fun packageName(): String =
+    component?.substringBefore('/')
+      ?: throw IllegalStateException("the app's package is not known yet")
+
+  private fun onAppLine(line: String) {
+    err.println(line)
+    val run = line.substringAfter("DROIDSIM-RUN ", missingDelimiterValue = "")
+    if (run.isEmpty()) return
+    val fields =
+      run
+        .split(' ')
+        .mapNotNull { part ->
+          part.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] }
+        }
+        .toMap()
+    when (run.substringBefore(' ')) {
+      "entry" -> component = fields["component"]
+      "bound" -> {
+        fields["bind_ms"]?.toLongOrNull()?.let { startup["bindMs"] = JsonPrimitive(it) }
+        fields["total_ms"]?.toLongOrNull()?.let { startup["totalMs"] = JsonPrimitive(it) }
+      }
+      "renderer" -> fields["renderer"]?.let { startup["renderer"] = JsonPrimitive(it) }
+      "idle" -> {
+        fields["idle_ms"]?.toLongOrNull()?.let { startup["idleMs"] = JsonPrimitive(it) }
+        fields["component"]?.let { component = it }
+        idle.complete(readyInfo())
+      }
+    }
+  }
+
+  private fun readyInfo(): JsonObject {
+    val display = runCatching { displayOf(ctlJson("windows")) }.getOrNull()
+    return buildJsonObject {
+      component?.let {
+        put("package", it.substringBefore('/'))
+        put("activity", it)
+      }
+      put("sdk", APKSIM_SDK)
+      display?.let { d ->
+        d["width"]?.let { put("width", it) }
+        d["height"]?.let { put("height", it) }
+        put("display", d)
+      }
+      put("startup", JsonObject(startup.toMap()))
+    }
+  }
+
+  private fun displayOf(windows: JsonObject): JsonObject? {
+    val raw = windows.string("display") ?: return null
+    // "0 0 1080 2400": the display's bounds.
+    val parts = raw.trim().split(Regex("\\s+")).mapNotNull(String::toIntOrNull)
+    if (parts.size != 4) return null
+    return buildJsonObject {
+      put("width", parts[2] - parts[0])
+      put("height", parts[3] - parts[1])
+      windows["rotation"]?.let { put("rotation", it) }
+      windows["refreshRate"]?.let { put("refreshRate", it) }
+    }
+  }
+
+  private fun stop(process: Process) {
+    if (!process.isAlive) return
+    runCatching { cli.ctl(instance, listOf("quit")) }
+    if (!process.waitFor(QUIT_WAIT_MS, TimeUnit.MILLISECONDS)) {
+      // Its engine is a grandchild: end the whole tree, not only the `android` launcher.
+      process.descendants().forEach { it.destroyForcibly() }
+      process.destroyForcibly()
+    }
+  }
+
+  private fun emit(message: JsonObject) {
+    synchronized(out) {
+      out.println(message.toString())
+      out.flush()
+    }
+  }
+
+  private fun checked(run: ApksimCli.Run): ApksimCli.Run {
+    if (run.exit != 0) {
+      val detail = (run.stderr.ifBlank { run.stdoutText() }).trim()
+      throw IllegalStateException(
+        if (run.exit == 3) "the app is not running ($detail)"
+        else "apksim exit ${run.exit}: $detail",
+      )
+    }
+    return run
+  }
+
+  private fun text(run: ApksimCli.Run): String = checked(run).stdoutText().trim()
+
+  /** A node of apksim's view dump (views and Compose's accessibility nodes alike). */
+  internal data class Node(
+    val cls: String?,
+    val text: String?,
+    val desc: String?,
+    val resourceId: String?,
+    val bounds: List<Int>,
+    val clickable: Boolean,
+    val window: String?,
+  ) {
+    val centerX: Int
+      get() = (bounds[0] + bounds[2]) / 2
+
+    val centerY: Int
+      get() = (bounds[1] + bounds[3]) / 2
+
+    fun matches(selector: Map<String, JsonPrimitive>): Boolean =
+      selector.isNotEmpty() &&
+        selector.all { (key, value) ->
+          when (key) {
+            "text" -> text == value.contentOrNull
+            "textContains" -> text?.contains(value.content, ignoreCase = true) == true
+            "desc" -> desc == value.contentOrNull
+            "descContains" -> desc?.contains(value.content, ignoreCase = true) == true
+            "resourceId" ->
+              resourceId == value.contentOrNull || resourceId?.endsWith("/${value.content}") == true
+            "cls" -> cls == value.contentOrNull || cls?.endsWith(".${value.content}") == true
+            "clickable" -> clickable == value.booleanOrNull
+            else -> false
+          }
+        }
+
+    fun toJson(): JsonObject = buildJsonObject {
+      cls?.let { put("cls", it) }
+      text?.let { put("text", it) }
+      desc?.let { put("desc", it) }
+      resourceId?.let { put("resourceId", it) }
+      put("bounds", buildJsonArray { bounds.forEach { add(JsonPrimitive(it)) } })
+      if (clickable) put("flags", buildJsonArray { add(JsonPrimitive("clickable")) })
+    }
+
+    companion object {
+      fun of(view: JsonObject, window: String?): Node? {
+        val bounds =
+          (view["bounds"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }
+            ?.takeIf { it.size == 4 } ?: return null
+        return Node(
+          cls = view.string("class"),
+          text = view.string("text"),
+          desc = view.string("contentDescription") ?: view.string("desc"),
+          resourceId = view.string("resourceId"),
+          bounds = bounds,
+          clickable = view.boolean("clickable") == true,
+          window = window,
+        )
+      }
+    }
+  }
+
+  companion object {
+    /** The API level apksim's framework is (android-17.0.0_r1). */
+    const val APKSIM_SDK = 37
+    const val EXIT_NOT_STARTED = 2
+    private const val VERSION_TIMEOUT_MS = 10 * 60_000L // The first call downloads the pack.
+    private const val READY_TIMEOUT_MS = 2 * 60_000L
+    private const val COMMAND_TIMEOUT_MS = 30_000L
+    private const val QUIT_WAIT_MS = 3_000L
+    private const val LONG_PRESS_MS = 600
+    private const val SWIPE_MS = 300
+    private const val LOGCAT_LINES = 200
+
+    val SUPPORTED =
+      listOf(
+        "info",
+        "ping",
+        "screenshot",
+        "hierarchy",
+        "find",
+        "tap",
+        "longPress",
+        "swipe",
+        "key",
+        "back",
+        "text",
+        "rotate",
+        "startActivity",
+        "broadcast",
+        "forceStop",
+        "logcat",
+        "quit",
+        "apksim",
+      )
+
+    private val SELECTOR_KEYS =
+      setOf("text", "textContains", "desc", "descContains", "resourceId", "cls", "clickable")
+
+    internal fun selectorOf(request: JsonObject): Map<String, JsonPrimitive> {
+      val source = request["selector"] as? JsonObject ?: request
+      return source
+        .filterKeys { it in SELECTOR_KEYS }
+        .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.let { k to it } }
+        .toMap()
+    }
+
+    /** A key name as apksim takes it: `KEYCODE_BACK` and `BACK` alike. */
+    internal fun keySpec(key: String): String = key.removePrefix("KEYCODE_")
+
+    internal fun exitReason(code: Int?): String =
+      when (code) {
+        null -> "still running"
+        0 -> "the app finished"
+        1 -> "the app crashed"
+        2 -> "the app could not start (install failure, unsupported ABI, minSdk, no activity)"
+        3 -> "ANR: the main thread stopped responding"
+        124 -> "timeout"
+        else -> "exit $code"
+      }
+
+    /** A PNG's width and height, from its IHDR chunk. */
+    internal fun pngSize(bytes: ByteArray): Pair<Int, Int> {
+      require(bytes.size >= 24 && bytes[1] == 'P'.code.toByte()) { "not a PNG" }
+      fun int(at: Int) =
+        ((bytes[at].toInt() and 0xff) shl 24) or
+          ((bytes[at + 1].toInt() and 0xff) shl 16) or
+          ((bytes[at + 2].toInt() and 0xff) shl 8) or
+          (bytes[at + 3].toInt() and 0xff)
+      return int(16) to int(20)
+    }
+
+    /** `apksim-bridge <apk> [--profile NAME] [--instance NAME] [--fresh] [--headless|--window]`. */
+    fun main(args: List<String>) {
+      if (args.isEmpty() || "--help" in args || "-h" in args) {
+        println(USAGE)
+        return
+      }
+      val apk = File(args.first())
+      if (!apk.isFile) {
+        System.err.println("apksim-bridge: no such APK: $apk")
+        exitProcess(EXIT_NOT_STARTED)
+      }
+      val rest = args.drop(1)
+      val instance =
+        rest.flagValue("--instance")
+          ?: "sim-${apk.nameWithoutExtension}-${ProcessHandle.current().pid()}"
+      val flags = buildList {
+        rest.flagValue("--profile")?.let { addAll(listOf("--profile", it)) }
+        if ("--fresh" in rest) add("--fresh")
+        // apksim fails (exit 2) with no display unless headless; with none, run without a window.
+        val window = "--window" in rest && hasDisplay()
+        add(if (window) "--window" else "--headless")
+      }
+      val code = ApksimBridge(apk, instance, flags).run(System.`in`.bufferedReader())
+      exitProcess(code)
+    }
+
+    private fun hasDisplay(): Boolean {
+      val os = System.getProperty("os.name").lowercase()
+      return !os.contains("linux") ||
+        !System.getenv("DISPLAY").isNullOrBlank() ||
+        !System.getenv("WAYLAND_DISPLAY").isNullOrBlank()
+    }
+
+    private fun List<String>.flagValue(flag: String): String? =
+      indexOf(flag).takeIf { it >= 0 }?.let { getOrNull(it + 1) }
+
+    private fun JsonObject.string(key: String): String? =
+      (this[key] as? JsonPrimitive)?.contentOrNull
+
+    private fun JsonObject.boolean(key: String): Boolean? =
+      (this[key] as? JsonPrimitive)?.booleanOrNull
+
+    private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
+
+    private fun JsonObject.number(key: String): Double? =
+      (this[key] as? JsonPrimitive)?.doubleOrNull
+
+    private const val USAGE =
+      """usage: android-simulator apksim-bridge <app.apk> [--profile NAME] [--instance NAME] [--fresh]
+                                       [--headless | --window]
+
+Run the APK in the Android CLI's experimental `android apksim` (the real AOSP framework on a host
+ART; macOS arm64 and Linux x86_64) and speak the simulator's JSON-lines control protocol on stdio:
+a `ready` event, then one reply per request. The commands mapped: info, ping, screenshot,
+hierarchy, find, tap, longPress, swipe, key, back, text, rotate, startActivity, broadcast,
+forceStop, logcat (dump), quit; {"cmd":"apksim","args":[...]} runs any `android apksim` subcommand.
+The app's log goes to stderr. simulator_launch with `backend: "apksim"` starts this.
+
+--profile NAME   apksim's device profile: phone (default), phone-small, foldable, tablet, tv, wear,
+                 auto
+--instance NAME  apksim's data sandbox (~/.apksim/run/NAME); default: one per bridge
+--fresh          wipe the app's data first
+--window         show apksim's window (default headless)
+
+`android` is found on PATH, or set ANDROID_SIMULATOR_APKSIM_ANDROID to its path."""
+  }
+}
+
+/** Runs `android --no-metrics apksim -- ...`, with the environment flag apksim requires. */
+internal class ApksimCli(private val android: String) {
+  class Run(val exit: Int, val stdout: ByteArray, val stderr: String) {
+    fun stdoutText(): String = stdout.toString(Charsets.UTF_8)
+  }
+
+  private fun command(args: List<String>): ProcessBuilder =
+    ProcessBuilder(listOf(android, "--no-metrics", "apksim", "--") + args).apply {
+      environment()[ENABLE_ENV] = "1"
+    }
+
+  fun start(args: List<String>): Process = command(args).redirectErrorStream(true).start()
+
+  fun run(args: List<String>, timeoutMs: Long): Run {
+    val process = command(args).start()
+    val stderr = StringBuilder()
+    val drain =
+      thread(isDaemon = true) {
+        process.errorStream.bufferedReader().forEachLine { line ->
+          // The JVM's notice of JAVA_TOOL_OPTIONS is not apksim's.
+          if (!line.startsWith("Picked up ")) stderr.appendLine(line)
+        }
+      }
+    val stdout = process.inputStream.readBytes()
+    if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+      process.destroyForcibly()
+      return Run(124, stdout, "timed out after ${timeoutMs / 1000}s")
+    }
+    drain.join(1_000)
+    return Run(process.exitValue(), stdout, stderr.toString())
+  }
+
+  fun ctl(instance: String, args: List<String>): Run = run(listOf("ctl", instance) + args, 30_000)
+
+  fun input(instance: String, args: List<String>): Run =
+    run(listOf("input", "--instance", instance) + args, 30_000)
+
+  companion object {
+    const val ENABLE_ENV = "ANDROID_CLI_APKSIM"
+    const val ANDROID_ENV = "ANDROID_SIMULATOR_APKSIM_ANDROID"
+
+    fun fromEnvironment(env: Map<String, String> = System.getenv()): ApksimCli =
+      ApksimCli(env[ANDROID_ENV]?.takeIf { it.isNotBlank() } ?: "android")
+  }
+}

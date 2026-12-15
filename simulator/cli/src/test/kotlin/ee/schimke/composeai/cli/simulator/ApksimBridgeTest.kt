@@ -1,0 +1,218 @@
+package ee.schimke.composeai.cli.simulator
+
+import com.google.common.truth.Truth.assertThat
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.PrintStream
+import java.util.Base64
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class ApksimBridgeTest {
+  @get:Rule val tmp = TemporaryFolder()
+
+  /**
+   * A stand-in for `android`: `apksim -- version`, a launch that reports itself idle and runs until
+   * `ctl quit`, and the `ctl`, `input`, `screenshot` and `logcat` subcommands the bridge calls.
+   */
+  private fun fakeAndroid(state: File): File =
+    tmp.newFile("android").apply {
+      writeText(
+        """
+        #!/usr/bin/env bash
+        shift 3   # --no-metrics apksim --
+        state='${state.path}'
+        echo "$*" >> "${'$'}state/calls"
+        case "$1" in
+          version) echo "droidsim 0.1.0-test" ;;
+          ctl)
+            case "$3" in
+              windows) echo '{"display":"0 0 1080 2400","rotation":0,"windows":[{"id":1}]}' ;;
+              dump-views) echo '{"windows":[{"title":"app/.Main","root":{"class":"android.widget.FrameLayout","bounds":[0,0,1080,2400],"shown":true,"children":[
+                {"virtual":true,"class":"android.widget.TextView","bounds":[100,200,300,260],"shown":true,"text":"Sign in","clickable":true},
+                {"class":"android.widget.TextView","bounds":[0,0,10,10],"shown":false,"text":"Hidden"}]}}]}' ;;
+              back) echo "back -> app/.Main" ;;
+              quit) touch "${'$'}state/quit"; echo "bye" ;;
+            esac ;;
+          input) echo "${'$'}4 ${'$'}5 ${'$'}6 handled" ;;
+          screenshot)
+            printf '\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x04\x38\x00\x00\x09\x60' > "${'$'}4" ;;
+          logcat) printf 'one\ntwo\n' ;;
+          rotate) echo "rotation ${'$'}4"; exit 3 ;;
+          *.apk)
+            echo "DROIDSIM-RUN entry component=com.example/.Main how=MAIN/LAUNCHER"
+            echo "DROIDSIM-RUN bound pkg=com.example bind_ms=12 total_ms=34"
+            echo "DROIDSIM-RUN idle component=com.example/.Main state=RESUMED idle_ms=56"
+            while [ ! -f "${'$'}state/quit" ]; do sleep 0.05; done
+            echo "DROIDSIM-RUN exit status=0" ;;
+        esac
+        """
+          .trimIndent(),
+      )
+      setExecutable(true)
+    }
+
+  private class Session(val lines: List<JsonObject>, val logs: String, val calls: List<String>) {
+    fun reply(id: Int): JsonObject = lines.single { it["id"]?.jsonPrimitive?.content == "$id" }
+  }
+
+  private fun session(vararg requests: String): Session {
+    val state = tmp.newFolder()
+    val out = ByteArrayOutputStream()
+    val err = ByteArrayOutputStream()
+    val bridge =
+      ApksimBridge(
+        apk = tmp.newFile("app.apk"),
+        instance = "test",
+        launchFlags = listOf("--headless"),
+        cli = ApksimCli(fakeAndroid(state).path),
+        out = PrintStream(out, true),
+        err = PrintStream(err, true),
+        onAppExit = {},
+      )
+    val code = bridge.run(requests.joinToString("\n").reader().buffered())
+    assertThat(code).isEqualTo(0)
+    return Session(
+      out.toString().lines().filter(String::isNotBlank).map {
+        Json.parseToJsonElement(it).jsonObject
+      },
+      err.toString(),
+      File(state, "calls").readLines(),
+    )
+  }
+
+  @Test
+  fun `ready reports the app, its display and startup once apksim says it is idle`() {
+    val session = session()
+    val ready = session.lines.first()
+    assertThat(ready["event"]!!.jsonPrimitive.content).isEqualTo("ready")
+    assertThat(ready["backend"]!!.jsonPrimitive.content).isEqualTo("apksim")
+    assertThat(ready["package"]!!.jsonPrimitive.content).isEqualTo("com.example")
+    assertThat(ready["width"]!!.jsonPrimitive.content).isEqualTo("1080")
+    assertThat(ready["engine"]!!.jsonPrimitive.content).isEqualTo("droidsim 0.1.0-test")
+    assertThat(ready["startup"]!!.jsonObject.keys).containsExactly("bindMs", "totalMs", "idleMs")
+    // The app's own output is the simulator's log, and closing stdin quits the app.
+    assertThat(session.logs).contains("DROIDSIM-RUN idle")
+    assertThat(session.calls).contains("ctl test quit")
+  }
+
+  @Test
+  fun `a tap by selector taps the matching node's center`() {
+    val session = session("""{"id":1,"cmd":"tap","text":"Sign in"}""")
+    val result = session.reply(1)["result"]!!.jsonObject
+    assertThat(result["x"]!!.jsonPrimitive.content).isEqualTo("200")
+    assertThat(result["y"]!!.jsonPrimitive.content).isEqualTo("230")
+    assertThat(session.calls).contains("input --instance test tap 200 230")
+  }
+
+  @Test
+  fun `hierarchy and find skip nodes that are not shown`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"hierarchy"}""",
+        """{"id":2,"cmd":"find","selector":{"textContains":"hidden"}}""",
+      )
+    val nodes = session.reply(1)["result"]!!.jsonObject["nodes"]!!.jsonArray
+    assertThat(nodes.map { it.jsonObject["text"]?.jsonPrimitive?.content })
+      .containsExactly(null, "Sign in")
+    assertThat(session.reply(2)["result"]!!.jsonObject["count"]!!.jsonPrimitive.content)
+      .isEqualTo("0")
+  }
+
+  @Test
+  fun `a screenshot answers base64 PNG and its size, or writes the path asked for`() {
+    val path = File(tmp.root, "shot.png")
+    val session =
+      session("""{"id":1,"cmd":"screenshot"}""", """{"id":2,"cmd":"screenshot","path":"$path"}""")
+    val inline = session.reply(1)["result"]!!.jsonObject
+    assertThat(inline["width"]!!.jsonPrimitive.content).isEqualTo("1080")
+    assertThat(inline["height"]!!.jsonPrimitive.content).isEqualTo("2400")
+    assertThat(Base64.getDecoder().decode(inline["png"]!!.jsonPrimitive.content).size).isEqualTo(24)
+    assertThat(session.reply(2)["result"]!!.jsonObject["path"]!!.jsonPrimitive.content)
+      .isEqualTo(path.absolutePath)
+    assertThat(path.length()).isEqualTo(24)
+  }
+
+  @Test
+  fun `keys, text with replace, and back go to apksim's input and ctl`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"key","key":["KEYCODE_ENTER","TAB"]}""",
+        """{"id":2,"cmd":"text","text":"hi","replace":true}""",
+        """{"id":3,"cmd":"back"}""",
+      )
+    assertThat(session.calls)
+      .containsAtLeast(
+        "input --instance test key ENTER TAB",
+        "input --instance test key CTRL+A DEL",
+        "input --instance test text hi",
+        "ctl test back",
+      )
+      .inOrder()
+    assertThat(session.reply(3)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+  }
+
+  @Test
+  fun `an unmapped command, a missing node and a not-running app are errors that name why`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"fold"}""",
+        """{"id":2,"cmd":"tap","text":"Nowhere"}""",
+        """{"id":3,"cmd":"rotate","rotation":1}""",
+      )
+    fun error(id: Int) = session.reply(id)["error"]!!.jsonPrimitive.content
+    assertThat(error(1)).contains("unknown command: fold (the apksim backend supports")
+    assertThat(error(2)).contains("no node matches")
+    assertThat(error(3)).contains("the app is not running")
+  }
+
+  @Test
+  fun `the apksim escape hatch runs any subcommand`() {
+    val session = session("""{"id":1,"cmd":"apksim","args":["logcat","-t","2"]}""")
+    val result = session.reply(1)["result"]!!.jsonObject
+    assertThat(result["exit"]!!.jsonPrimitive.content).isEqualTo("0")
+    assertThat(result["stdout"]!!.jsonPrimitive.content).isEqualTo("one\ntwo\n")
+  }
+
+  @Test
+  fun `a launch that never becomes idle is reported as not started`() {
+    val state = tmp.newFolder()
+    val android =
+      tmp.newFile("android-crash").apply {
+        writeText(
+          """
+          #!/usr/bin/env bash
+          shift 3
+          case "$1" in
+            version) echo "droidsim 0.1.0-test" ;;
+            *) echo "Failure [INSTALL_PARSE_FAILED_NO_CERTIFICATES]"; exit 2 ;;
+          esac
+          """
+            .trimIndent(),
+        )
+        setExecutable(true)
+      }
+    val err = ByteArrayOutputStream()
+    val code =
+      ApksimBridge(
+          tmp.newFile("bad.apk"),
+          "test",
+          emptyList(),
+          ApksimCli(android.path),
+          PrintStream(ByteArrayOutputStream(), true),
+          PrintStream(err, true),
+          onAppExit = {},
+        )
+        .run("".reader().buffered())
+    assertThat(code).isEqualTo(ApksimBridge.EXIT_NOT_STARTED)
+    assertThat(err.toString()).contains("INSTALL_PARSE_FAILED_NO_CERTIFICATES")
+    assertThat(err.toString()).contains("the app could not start")
+    assertThat(state.list()).isEmpty()
+  }
+}

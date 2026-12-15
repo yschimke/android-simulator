@@ -28,6 +28,7 @@ fun main(args: Array<String>) {
   when (val verb = list.firstOrNull()) {
     "dwf-runtime" -> DwfRuntimeCommand(list.drop(1)).run()
     "mcp" -> SimulatorMcpCommand(list.drop(1)).run()
+    "apksim-bridge" -> ApksimBridge.main(list.drop(1))
     "scenario" -> ScenarioCommand(list.drop(1)).run()
     "store" -> StoreCommand(list.drop(1)).run()
     "self-update" -> SelfUpdateCommand(list.drop(1)).run()
