@@ -211,15 +211,26 @@ class MainActivity : Activity() {
       // An activity declared in :remote.
       startActivity(Intent(this, RemoteActivity::class.java))
       val activity = awaitLine("RemoteActivity ")
-      // A known gap, not counted: the simulator keeps every activity in the default process
-      // (docs/SIMULATOR.md, "An app's other processes").
-      val where = if (activity?.startsWith("RemoteActivity $remote ") == true) "MATCHES" else "GAP"
-      Log.i(TAG, "$where an activity declared in :remote runs there: $activity")
+      check("an activity declared in :remote runs there") {
+        require(activity?.startsWith("RemoteActivity $remote ") == true) { "$activity" }
+        activity
+      }
+      // It finished at once: the default process, whose task it was in, is back on screen.
+      check("Back from it returns here") {
+        requireNotNull(awaitLine("MainActivity resumed again")) { "never resumed again" }
+      }
 
       Log.i(TAG, "DONE libs $passed/$total")
       main.post { log.append("DONE libs $passed/$total\n") }
     }
       .start()
+  }
+
+  private var resumes = 0
+
+  override fun onResume() {
+    super.onResume()
+    if (++resumes > 1) log(this, "MainActivity resumed again")
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

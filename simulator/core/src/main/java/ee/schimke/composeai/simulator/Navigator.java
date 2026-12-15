@@ -1710,8 +1710,14 @@ public final class Navigator {
       if (before.getKey() == Display.DEFAULT_DISPLAY
           && !hasAppActivity(Display.DEFAULT_DISPLAY)
           && taskEmptied != null) {
-        // After this pump: what it starts (the home app) is a start of its own.
-        new android.os.Handler(android.os.Looper.getMainLooper()).post(taskEmptied);
+        // After this pump: what it starts (the home app) is a start of its own. Checked again
+        // then, as a start in this pump may have filled the task meanwhile.
+        Runnable then = taskEmptied;
+        new android.os.Handler(android.os.Looper.getMainLooper())
+            .post(
+                () -> {
+                  if (!hasAppActivity(Display.DEFAULT_DISPLAY)) then.run();
+                });
       }
     }
     // A caller created again above may have finished in onCreate.

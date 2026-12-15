@@ -22,9 +22,12 @@ public final class AppFocus {
     foreground = onScreen;
   }
 
-  /** Whether this app is currently in the foreground (on screen in its main process). */
+  /**
+   * Whether this app is currently in the foreground: on screen in this process, which may be one
+   * of the app's other processes running an activity declared there.
+   */
   public static boolean isForeground() {
-    return foreground && AppProcesses.isMain();
+    return foreground;
   }
 
   /** Runs [read] as the system, which the clipboard's restrictions do not apply to. */
@@ -45,7 +48,7 @@ public final class AppFocus {
    */
   public static boolean clipboardHidden() {
     if (!DeviceBus.enabled() || system.get()) return false;
-    if (foreground && AppProcesses.isMain()) return false;
+    if (foreground) return false;
     android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
     return app != null && app.getApplicationInfo().targetSdkVersion >= 29;
   }
