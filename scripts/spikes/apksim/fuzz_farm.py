@@ -206,6 +206,8 @@ class Instance(threading.Thread):
                 proc.wait()
                 continue
             kind = EXITS.get(proc.returncode, f"exit-{proc.returncode}")
+            if kind == "no-start":  # not an APK, unsigned, minSdk too high: no session will start
+                raise RuntimeError(f"apksim could not start the app (exit 2); see {log}")
             if kind in ("crash", "anr") or kind.startswith("exit-"):
                 farm.finding(self, kind, seed, sent, log)
 
