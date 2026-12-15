@@ -264,7 +264,7 @@ final class CredentialProviders {
     android.service.credentials.ClearCredentialStateRequest forProviders =
         new android.service.credentials.ClearCredentialStateRequest(
             callingAppInfo(app), request.getData());
-    ask(app, ON_CLEAR, CLEAR_CALLBACK, forProviders, null, entries -> done.run(),
+    ask(app, ON_CLEAR, CLEAR_CALLBACK, component -> forProviders, null, entries -> done.run(),
         (component, label, response) -> Collections.emptyList());
   }
 
