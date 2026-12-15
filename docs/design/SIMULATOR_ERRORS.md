@@ -54,6 +54,53 @@ loaded.
     [app] Unity: [GDPR] isgdpr failed: Failed to receive data
   ```
 
+## System services nothing answers
+
+Some refusals are not errors anyone reports: they are a system service answering null, zero or
+false because nothing is behind it. Robolectric's `ServiceManager` holds a binder for each system
+service it knows, and for most the interface is an empty proxy. A shadow of the manager class
+usually answers first. Where none does, the framework's own manager code calls the proxy and
+carries on with the default.
+
+`ServiceStubs` counts those calls. `SimulatorShadowServiceManager` tells it each service
+`ServiceManager` hands out, and the first time it puts a recording proxy in front of the empty
+one. A call the empty proxy answers is counted by service, interface and method, then made as
+before. A call that one of Robolectric's delegate objects answers is not counted, and a service
+the simulator serves itself (`mount`, the world's, the car's) is left alone.
+
+- **`serviceStubs`** (`op`: `list`, the default, or `clear`; `max`?) returns:
+  - `stubs`: each method once, the most called first, with `service`, `interface`, `method`,
+    `returns` (the return type, so a `void` notification reads differently from a value) and
+    `count`;
+  - `methods` and `calls` in total, and `services`: how many such services the app has asked for;
+  - `truncated`, when `max` cut the list.
+- **In a triage report** ([`apk_triage.py`](SIMULATOR_TRIAGE.md)): a "System services nothing
+  answered" section, with the same table.
+
+On `samples/debug-tools`, after three taps:
+
+| service | interface | method | returns | count |
+| --- | --- | --- | --- | --- |
+| voiceinteraction | com.android.internal.app.IVoiceInteractionManagerService | notifyActivityEventChanged | void | 2 |
+| textservices | com.android.internal.textservice.ITextServicesManager | getCurrentSpellCheckerSubtype | SpellCheckerSubtype | 2 |
+| window | android.view.IWindowManager | hasNavigationBar | boolean | 1 |
+| input_method | com.android.internal.view.IInputMethodManager | addClient | void | 1 |
+
+It is a list of candidates, not of bugs. A `void` is usually a notification the simulator has no
+use for. A value is worth a look when the app's behaviour could depend on it: here the simulator
+says there is no navigation bar and no spell checker.
+
+The cost is one map lookup and one counter per stubbed call (tens of nanoseconds), and nothing for
+a service the app never asks for. Entries do not go into the error report or the end-of-run
+summary: most are harmless, and they would bury the refusals above.
+
+What it does not see:
+
+- a binder the framework reaches without `ServiceManager`: Robolectric hands out
+  `IActivityManager`, `IWindowSession` and `IDisplayManager` itself;
+- a service `ServiceManager` does not have, whose manager is null;
+- a shadow that answers, but with a default of its own.
+
 ## Where errors come from
 
 Java code reports to `ErrorReport`, in `ee.schimke.composeai.simulator.errors`. That package is
@@ -87,12 +134,16 @@ The reporters so far:
 ## Next
 
 - **More of the simulator's refusals.** Many shadows and stand-ins still answer with a quiet
-  default. Each is worth an entry when an app's behaviour depends on it. Candidates:
+  default. Each is worth an entry when an app's behaviour depends on it. `serviceStubs` lists the
+  system services' ones; the rest are still candidates:
   - Robolectric's `ShadowLinux`;
   - `AppSearchSessions` (Icing cannot load here);
   - libandroid's stubbed functions;
   - an import that `BionicLibraries` found nothing defines. The CLI warns about those at startup
     and could hand them to the report instead.
+- **The binders `serviceStubs` misses.** The proxies Robolectric makes outside `ServiceManager`
+  (`ReflectionHelpers.createNullProxy` in its shadows), and lookups of a service that is not
+  there.
 - **Native connects.** curl and other native clients connect without blocking and read the result
   with `getsockopt(SO_ERROR)`. Reporting those failures needs the address remembered from the
   `connect`.

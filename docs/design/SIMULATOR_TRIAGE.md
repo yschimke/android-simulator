@@ -41,6 +41,10 @@ This runs the app headless and writes `build/triage/<apk>/report.md`, `report.js
   - `simulator`: what the simulator refused the app. Start here.
   - `network`: hosts the app could not reach.
   - `app`: the app's own error logs.
+- **System services nothing answered:** the [`serviceStubs`
+  command](SIMULATOR_ERRORS.md#system-services-nothing-answers). Each system-service method the
+  app reached that an empty proxy answered with null, zero or false, most called first. Read it
+  when the error report is empty and the app still behaves as if something is missing.
 
 The same summary prints at the end of every simulator run, so a CI log has it too. The
 `unity-sample` workflow runs a triage of a store game and puts its report in the job summary.

@@ -10,7 +10,9 @@ Runs an APK headless for a while and writes a report a fix can start from (`repo
   background colour) and how much changed since the previous one, so that a blank screen, a frozen
   one and an animating one read differently;
 - the run's error report (the `errors` command, docs/design/SIMULATOR_ERRORS.md): what the
-  simulator refused the app, the hosts it could not reach, and the app's own error logs.
+  simulator refused the app, the hosts it could not reach, and the app's own error logs;
+- the system-service calls nothing answered (the `serviceStubs` command): the methods the app
+  reached that an empty proxy answered with a default, most called first.
 
 The whole simulator log is kept beside it (`log.txt`). Shared preferences can be set before the
 measured run (`--pref`), which restarts the app with its data kept: a consent flag or a
@@ -45,6 +47,8 @@ GRID = 8
 # between two screenshots, as unchanged.
 BLANK_BELOW = 0.01
 STILL_BELOW = 0.002
+# The report shows this many stubbed service methods; report.json has them all.
+STUBS_SHOWN = 30
 
 
 def samples(rows: list[bytes], width: int, height: int) -> list[bytes]:
@@ -162,6 +166,28 @@ def markdown(report: dict) -> str:
             out.append(f"| {e['source']} | {e['area']} | {message} | {e['count']} |")
         if errors.get("dropped"):
             out.append(f"\n{errors['dropped']} more distinct errors were not kept.")
+    stubs = report.get("service_stubs")
+    if stubs is not None:
+        out += ["", "## System services nothing answered", ""]
+        if not stubs.get("stubs"):
+            out.append(
+                f"None: no call reached an empty proxy ({stubs.get('services', 0)} services watched)."
+            )
+        else:
+            out += [
+                f"{stubs['calls']} calls to {stubs['methods']} methods got a default (null, zero or"
+                " false) from an empty proxy. Not all matter: a `void` is usually a notification.",
+                "",
+                "| service | interface | method | returns | count |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+            for stub in stubs["stubs"][:STUBS_SHOWN]:
+                out.append(
+                    f"| {stub['service']} | {stub['interface']} | {stub['method']} |"
+                    f" {stub['returns']} | {stub['count']} |"
+                )
+            if stubs["methods"] > STUBS_SHOWN:
+                out.append(f"\n{stubs['methods'] - STUBS_SHOWN} more are in `report.json`.")
     out += ["", f"The whole log is `{report['log']}`.", ""]
     return "\n".join(out)
 
@@ -226,6 +252,10 @@ def run(args: argparse.Namespace) -> dict:
                 report["errors"] = sim.command("errors")
             except (smoke.SmokeFailure, OSError) as e:
                 report["errors_unavailable"] = str(e)
+            try:
+                report["service_stubs"] = sim.command("serviceStubs")
+            except (smoke.SmokeFailure, OSError):
+                pass  # a simulator from before the command: no section
         else:
             report["exited_early"] = True
     except (smoke.SmokeFailure, OSError) as e:

@@ -106,6 +106,30 @@ class VerdictsTest(unittest.TestCase):
         self.assertIn("| 10 | 2.0% |  | 2 | `t10s.png` |", text)
         self.assertIn("| simulator | dlopen | a\\|b | 2 |", text)
 
+    def test_the_markdown_lists_the_service_calls_nothing_answered(self) -> None:
+        report = {"apk": "game.apk", "log": "log.txt", "ready_ms": 8000, "exited": 0}
+        self.assertNotIn("System services", triage.markdown(report))
+
+        report["service_stubs"] = {"stubs": [], "methods": 0, "calls": 0, "services": 97}
+        self.assertIn("None: no call reached an empty proxy (97 services watched).", triage.markdown(report))
+
+        stub = {
+            "service": "input",
+            "interface": "android.hardware.input.IInputManager",
+            "method": "getInputDeviceIds",
+            "returns": "int[]",
+            "count": 4,
+        }
+        many = [dict(stub, method=f"m{i}") for i in range(triage.STUBS_SHOWN + 2)]
+        report["service_stubs"] = {"stubs": [stub] + many, "methods": len(many) + 1, "calls": 40}
+        text = triage.markdown(report)
+        self.assertIn("40 calls to 33 methods got a default", text)
+        self.assertIn(
+            "| input | android.hardware.input.IInputManager | getInputDeviceIds | int[] | 4 |", text
+        )
+        self.assertNotIn(f"| m{triage.STUBS_SHOWN} |", text)
+        self.assertIn("3 more are in `report.json`.", text)
+
     def test_a_failure_after_start_is_a_verdict(self) -> None:
         report = {"ready_ms": 5000, "failure": "BrokenPipeError: [Errno 32] Broken pipe"}
         self.assertEqual(
