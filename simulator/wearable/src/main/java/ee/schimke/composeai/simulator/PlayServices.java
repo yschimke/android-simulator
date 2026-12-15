@@ -28,11 +28,12 @@ public final class PlayServices {
 
   /**
    * Play services 26.48.32, a release from late 2026: newer than any app's client library, and new
-   * enough for Restore Credentials' {@code largeBlob} (26.43).
+   * enough for Restore Credentials' {@code largeBlob} (26.43). The version code and name an Android
+   * 37.2 Google Play emulator reports for it ({@code dumpsys package com.google.android.gms}).
    */
-  static final int VERSION_CODE = 264_832_035;
+  static final int VERSION_CODE = 264_832_038;
 
-  static final String VERSION_NAME = "26.48.32 (190400-845210334)";
+  static final String VERSION_NAME = "26.48.32 (260800-1038320082)";
 
   /**
    * {@link State#OUTDATED}'s version: 11.9.75, older than the 12.4.51 every current client library
@@ -42,10 +43,13 @@ public final class PlayServices {
 
   static final String OUTDATED_VERSION_NAME = "11.9.75 (040700-0)";
 
-  /** The Play Store's version, shown in {@code PackageManager} beside Play services. */
-  static final int STORE_VERSION_CODE = 84_731_130;
+  /**
+   * The Play Store's version, shown in {@code PackageManager} beside Play services: the one beside
+   * Play services 26.48.32 on that emulator.
+   */
+  static final int STORE_VERSION_CODE = 85_501_940;
 
-  static final String STORE_VERSION_NAME = "47.3.13-31 [0] [PR] 812345678";
+  static final String STORE_VERSION_NAME = "55.0.19-34 [0] [PR] 1042324153";
 
   // ConnectionResult codes.
   public static final int SUCCESS = 0;
