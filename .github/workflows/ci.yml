@@ -137,6 +137,13 @@ jobs:
               python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
                 --apk samples/debug-tools/build/outputs/apk/release/debug-tools-release-unsigned.apk \
                 --check debug-tools --sdk 36 --java "$JAVA_HOME_21_X64" --out build/debug-tools-smoke
+          # samples/fuzz-target's ANR button, reported with the main thread's stack.
+          - name: anr
+            build: :simulator-cli:installDist :samples:fuzz-target:assembleDebug
+            run: |
+              python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
+                --apk samples/fuzz-target/build/outputs/apk/debug/fuzz-target-debug.apk \
+                --check anr --sdk 36 --java "$JAVA_HOME_21_X64" --out build/anr-smoke
     env:
       CLI: simulator/cli/build/install/android-simulator/bin/android-simulator
     steps:

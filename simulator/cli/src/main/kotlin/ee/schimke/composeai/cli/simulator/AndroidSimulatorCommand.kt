@@ -1443,6 +1443,12 @@ class AndroidSimulatorCommand(
         showAgent = "--hide-agent" !in args,
         findings = args.flagValuesAll("--findings").joinToString(",").ifEmpty { null },
         findingsIgnore = args.flagValuesAll("--findings-ignore").joinToString(",").ifEmpty { null },
+        anrTimeoutMs =
+          args.flagValue("--anr-timeout")?.let {
+            val seconds = it.toDoubleOrNull()
+            if (seconds == null || seconds < 0) fail("--anr-timeout takes seconds, or 0 for off")
+            (seconds * 1000).toLong()
+          },
         screenReader =
           "--screen-reader" in args ||
             scenarioInputMode == INPUT_MODE_SCREEN_READER ||
@@ -3281,6 +3287,11 @@ class AndroidSimulatorCommand(
     val findings: String? = null,
     /** Findings rules to leave off even when [findings] selects them (`--findings-ignore`). */
     val findingsIgnore: String? = null,
+    /**
+     * How long app code may keep the main loop from turning before an ANR is reported
+     * (`--anr-timeout`, here in milliseconds); 0 never reports one, null is the simulator's 5 s.
+     */
+    val anrTimeoutMs: Long? = null,
     /** Start with the simulated screen reader enabled (`--screen-reader`). */
     val screenReader: Boolean = false,
     /** Seed marked canary data and enable privacy/egress auditing (`--privacy-canaries`). */
@@ -4190,6 +4201,7 @@ class AndroidSimulatorCommand(
       if (!options.showAgent) properties["composeai.simulator.showAgent"] = "false"
       options.findings?.let { properties["composeai.simulator.findings"] = it }
       options.findingsIgnore?.let { properties["composeai.simulator.findingsIgnore"] = it }
+      options.anrTimeoutMs?.let { properties["composeai.simulator.anrMs"] = it.toString() }
       if (options.screenReader) properties["composeai.simulator.screenReader"] = "true"
       if (options.privacyCanaries) properties["composeai.simulator.privacyCanaries"] = "true"
       if (options.dontKeepActivities) {
@@ -4475,6 +4487,9 @@ class AndroidSimulatorCommand(
                               `findings` events, and the `findings` command, list them.
         --findings-ignore <sel>
                               Rules to leave off, as for --findings (e.g. a11y.contrast).
+        --anr-timeout <sec>   Report an ANR (an `error` event, kind `anr`, with the main thread's
+                              stack) when app code keeps the main thread for this long.
+                              Default 5, as a device waits; 0 never reports one.
         --screen-reader       Start with the simulated screen reader enabled (TalkBack-style
                               linear traversal, announcements, accessibility actions only).
         --input-mode <mode>   How label `tap` steps in a --scenario run: touch (default),
