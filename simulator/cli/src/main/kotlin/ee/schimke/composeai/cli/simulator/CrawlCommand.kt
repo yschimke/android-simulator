@@ -21,8 +21,7 @@ internal class CrawlCommand(private val args: List<String>) {
       return
     }
     val rest = CheckCommand.withoutOptions(args, OWN_OPTIONS)
-    val apkArg =
-      firstSimulatorPositional(rest) ?: fail("crawl takes an APK: ${USAGE.lines().first().trim()}")
+    val apkArg = apkArgument(rest) ?: fail("crawl takes an APK: ${USAGE.lines().first().trim()}")
     val apk = File(apkArg).absoluteFile
     if (!apk.isFile) fail("no such APK: $apk")
     val out = File(args.flagValue("--out") ?: "build/simulator-crawl").absoluteFile
@@ -81,6 +80,13 @@ internal class CrawlCommand(private val args: List<String>) {
 
   companion object {
     internal val OWN_OPTIONS = setOf("--out", "--max-actions", "--max-depth", "--backend")
+
+    /**
+     * The APK among the launch arguments. `--transport` is the apksim bridge's own, so the shared
+     * positional parser does not know it takes a value.
+     */
+    internal fun apkArgument(launch: List<String>): String? =
+      firstSimulatorPositional(CheckCommand.withoutOptions(launch, setOf("--transport")))
 
     /**
      * `apksim-bridge`'s arguments for a crawl: a fresh start, kept alive, and the launch options it

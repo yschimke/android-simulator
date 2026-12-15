@@ -45,4 +45,10 @@ class CrawlCommandTest {
     assertTrue(refused?.message.orEmpty().contains("not --form-factor"), "$refused")
     assertTrue("--backend" in CrawlCommand.OWN_OPTIONS)
   }
+
+  @Test
+  fun `the APK is found after a bridge transport option`() {
+    assertEquals("app.apk", CrawlCommand.apkArgument(listOf("--transport", "cli", "app.apk")))
+    assertEquals("app.apk", CrawlCommand.apkArgument(listOf("--profile", "wear", "app.apk")))
+  }
 }
