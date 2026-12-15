@@ -44,6 +44,7 @@ class ApksimBridgeTest {
           screenshot)
             printf '\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x04\x38\x00\x00\x09\x60' > "${'$'}4" ;;
           logcat) printf 'one\ntwo\n' ;;
+          am) echo "Starting: ${'$'}*" ;;
           rotate) echo "rotation ${'$'}4"; exit 3 ;;
           *.apk)
             echo "DROIDSIM-RUN entry component=com.example/.Main how=MAIN/LAUNCHER"
@@ -164,12 +165,43 @@ class ApksimBridgeTest {
       session(
         """{"id":1,"cmd":"fold"}""",
         """{"id":2,"cmd":"tap","text":"Nowhere"}""",
-        """{"id":3,"cmd":"rotate","rotation":1}""",
+        """{"id":3,"cmd":"rotate","value":"landscape"}""",
       )
     fun error(id: Int) = session.reply(id)["error"]!!.jsonPrimitive.content
     assertThat(error(1)).contains("unknown command: fold (the apksim backend supports")
     assertThat(error(2)).contains("no node matches")
     assertThat(error(3)).contains("the app is not running")
+    // The control channel's `value`, in apksim's degrees.
+    assertThat(session.calls).contains("rotate --instance test 90")
+  }
+
+  @Test
+  fun `startActivity and broadcast read the control channel's nested intent`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"startActivity","intent":{"component":".Settings","extras":{"n":2,"on":true,"s":"x"}}}""",
+        """{"id":2,"cmd":"broadcast","intent":{"action":"com.example.PING","data":"app://x"}}""",
+      )
+    assertThat(session.reply(1)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.calls)
+      .containsAtLeast(
+        "am --instance test start -W -n com.example/.Settings --ei n 2 --ez on true --es s x",
+        "am --instance test broadcast -a com.example.PING -d app://x",
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun `a command that stalls with its output open still times out`() {
+    val android =
+      tmp.newFile("android-stall").apply {
+        writeText("#!/usr/bin/env bash\necho started\nexec sleep 30\n")
+        setExecutable(true)
+      }
+    val started = System.nanoTime()
+    val run = ApksimCli(android.path).run(listOf("ctl", "x", "windows"), timeoutMs = 500)
+    assertThat(run.exit).isEqualTo(124)
+    assertThat(System.nanoTime() - started).isLessThan(10_000_000_000L)
   }
 
   @Test

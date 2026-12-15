@@ -306,7 +306,8 @@ internal class ApksimBridge(
   }
 
   private fun rotate(request: JsonObject): JsonObject {
-    val args = listOfNotNull(request.string("rotation") ?: request.int("rotation")?.toString())
+    // The control channel's `value`: 0/90/180/270, portrait or landscape; apksim takes degrees.
+    val args = listOfNotNull(request.string("value")?.let(::rotationSpec))
     val run = cli.run(listOf("rotate", "--instance", instance) + args, COMMAND_TIMEOUT_MS)
     return buildJsonObject { put("rotate", text(run)) }
   }
@@ -332,10 +333,12 @@ internal class ApksimBridge(
 
   /** `am` intent arguments from a request's `component`, `action`, `data` and `extras`. */
   private fun intentArgs(request: JsonObject): List<String> = buildList {
-    request.string("component")?.let { addAll(listOf("-n", it)) }
-    request.string("action")?.let { addAll(listOf("-a", it)) }
-    request.string("data")?.let { addAll(listOf("-d", it)) }
-    (request["extras"] as? JsonObject)?.forEach { (key, value) ->
+    // The control channel nests the intent under `intent`; a flat request is taken too.
+    val intent = request["intent"] as? JsonObject ?: request
+    intent.string("component")?.let { addAll(listOf("-n", componentSpec(it))) }
+    intent.string("action")?.let { addAll(listOf("-a", it)) }
+    intent.string("data")?.let { addAll(listOf("-d", it)) }
+    (intent["extras"] as? JsonObject)?.forEach { (key, value) ->
       val primitive = value as? JsonPrimitive ?: return@forEach
       when {
         primitive.isString -> addAll(listOf("--es", key, primitive.content))
@@ -386,6 +389,10 @@ internal class ApksimBridge(
     val run = checked(cli.ctl(instance, listOf(command)))
     return json.parseToJsonElement(run.stdoutText()).jsonObject
   }
+
+  /** `.Main` or a class name alone is an activity of the app's own package. */
+  private fun componentSpec(component: String): String =
+    if ('/' in component) component else "${packageName()}/$component"
 
   private fun packageName(): String =
     component?.substringBefore('/')
@@ -582,6 +589,14 @@ internal class ApksimBridge(
         .toMap()
     }
 
+    /** A rotation as apksim takes it: degrees, with `portrait` 0 and `landscape` 90. */
+    internal fun rotationSpec(value: String): String =
+      when (value.lowercase()) {
+        "portrait" -> "0"
+        "landscape" -> "90"
+        else -> value
+      }
+
     /** A key name as apksim takes it: `KEYCODE_BACK` and `BACK` alike. */
     internal fun keySpec(key: String): String = key.removePrefix("KEYCODE_")
 
@@ -698,13 +713,17 @@ internal class ApksimCli(private val android: String) {
           if (!line.startsWith("Picked up ")) stderr.appendLine(line)
         }
       }
-    val stdout = process.inputStream.readBytes()
+    // Read concurrently too, so a command that stalls with its stdout open still times out.
+    val stdout = CompletableFuture.supplyAsync { process.inputStream.readBytes() }
     if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+      process.descendants().forEach { it.destroyForcibly() }
       process.destroyForcibly()
-      return Run(124, stdout, "timed out after ${timeoutMs / 1000}s")
+      val partial = runCatching { stdout.get(1, TimeUnit.SECONDS) }.getOrDefault(ByteArray(0))
+      return Run(124, partial, "timed out after ${timeoutMs / 1000}s")
     }
+    val bytes = stdout.get(5, TimeUnit.SECONDS)
     drain.join(1_000)
-    return Run(process.exitValue(), stdout, stderr.toString())
+    return Run(process.exitValue(), bytes, stderr.toString())
   }
 
   fun ctl(instance: String, args: List<String>): Run = run(listOf("ctl", instance) + args, 30_000)
