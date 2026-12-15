@@ -397,10 +397,13 @@ internal class ShotsRunner(
       try {
         backend.launch(apk, config, manifest.clock, manifest.timeZone)
       } catch (e: Exception) {
-        if (run == 1) {
-          shots.forEach {
-            results[id(config, it)] = error(config, it, "the app did not start: ${e.message}")
-          }
+        shots.forEach { shot ->
+          val id = id(config, shot)
+          val first = results[id]
+          val detail = "the app did not start: ${e.message}"
+          results[id] =
+            if (run == 1 || first == null) error(config, shot, detail)
+            else first.copy(status = "error", detail = "run $run: $detail")
         }
         return
       }

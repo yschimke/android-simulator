@@ -98,12 +98,15 @@ class ShotsTest {
     private val colour: (String, String, Int) -> Int = { config, component, _ ->
       0xFF000000.toInt() or (config + component).hashCode().and(0xFFFFFF)
     },
+    /** The launch, counted from one, that fails. */
+    private val failingLaunch: Int = 0,
   ) : ShotsBackend {
     val log = mutableListOf<String>()
     private var launches = 0
 
     override fun launch(apk: File, config: ShotConfig, clock: String?, timeZone: String) =
       FakeDevice(config, unsupported, colour, ++launches, log).also {
+        check(launches != failingLaunch) { "no display" }
         log += "${config.name} launch clock=$clock tz=$timeZone"
       }
   }
@@ -312,6 +315,29 @@ class ShotsTest {
       report.results.associate { it.id to it.status },
     )
     assertTrue(File(dir, "flaky/phone.settings.run2.png").isFile)
+  }
+
+  @Test
+  fun `a simulator that does not start in a later run is those shots' error`() {
+    val m = manifest(twoConfigs)
+    runner(m, FakeBackend(), update = true).run()
+
+    // Launches: phone, german, then phone again for run 2, which fails.
+    val report = runner(m, FakeBackend(failingLaunch = 3), runs = 2).run()
+
+    assertFalse(report.passed)
+    assertEquals(
+      mapOf(
+        "phone.settings" to "error",
+        "phone.conferences" to "error",
+        "german.settings" to "passed",
+      ),
+      report.results.associate { it.id to it.status },
+    )
+    assertEquals(
+      "run 2: the app did not start: no display",
+      report.results.first { it.id == "phone.settings" }.detail,
+    )
   }
 
   @Test
