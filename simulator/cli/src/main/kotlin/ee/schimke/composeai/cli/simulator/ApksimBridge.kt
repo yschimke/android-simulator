@@ -105,9 +105,11 @@ internal class ApksimBridge(
         err.println("apksim-bridge: not a JSON object: $line")
         return@forEach
       }
-      emit(reply(request))
-      // With the app gone, `quit` has nothing to quit but the bridge.
-      if (keepAlive && request.string("cmd") == "quit") return finish()
+      val answer = reply(request)
+      emit(answer)
+      // With keepAlive, an accepted `quit` ends the bridge too (a refused one ends nothing).
+      val accepted = (answer["ok"] as? JsonPrimitive)?.booleanOrNull == true
+      if (keepAlive && accepted && request.string("cmd") == "quit") return finish()
     }
     return finish()
   }

@@ -529,6 +529,10 @@ class ApksimBridgeTest {
         """{"id":3,"cmd":"tap","x":1,"y":2}""",
         """{"id":4,"cmd":"restart","keepData":false,"settle":false}""",
         """{"id":5,"cmd":"tap","x":1,"y":2}""",
+        // A refused quit ends nothing; an accepted one ends the bridge, before request 8.
+        """{"id":6,"cmd":"quit","display":1}""",
+        """{"id":7,"cmd":"quit"}""",
+        """{"id":8,"cmd":"ping"}""",
         keepAlive = true,
         exits = exits,
       )
@@ -538,6 +542,9 @@ class ApksimBridgeTest {
     assertThat(session.reply(3)["error"]!!.jsonPrimitive.content).contains("restart it")
     assertThat(session.reply(4)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
     assertThat(session.reply(5)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.reply(6)["ok"]!!.jsonPrimitive.content).isEqualTo("false")
+    assertThat(session.reply(7)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.lines.none { it["id"]?.jsonPrimitive?.content == "8" }).isTrue()
   }
 
   @Test
