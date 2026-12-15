@@ -301,17 +301,23 @@ public final class BlockStoreSim {
     byte[] bytes = invokeBytes(storeBytesData, "getBytes");
     String key = invokeString(storeBytesData, "getKey");
     if (bytes == null) bytes = new byte[0];
-    String refused = refusal(pkg, key, bytes);
-    if (refused != null) {
-      int status = refused.startsWith("MAX_SIZE") ? STATUS_MAX_SIZE_EXCEEDED : STATUS_TOO_MANY_ENTRIES;
-      return GmsUtilitiesTasks.deferredFailure(
-          loader, main, GmsUtilitiesTasks.apiException(loader, status, refused));
-    }
-    if (bytes.length == 0) {
-      // Empty bytes delete the entry, as Play services 26.48 does; the answer is still 0.
-      deleteKey(pkg, key);
-    } else {
-      putBytes(pkg, key, bytes, invokeBoolean(storeBytesData, "shouldBackupToCloud"));
+    boolean cloud = invokeBoolean(storeBytesData, "shouldBackupToCloud");
+    // The check and the write under the app's map lock (the synchronized map's own mutex), so two
+    // concurrent stores of new keys cannot both pass the entry limit.
+    synchronized (packageMap(pkg)) {
+      String refused = refusal(pkg, key, bytes);
+      if (refused != null) {
+        int status =
+            refused.startsWith("MAX_SIZE") ? STATUS_MAX_SIZE_EXCEEDED : STATUS_TOO_MANY_ENTRIES;
+        return GmsUtilitiesTasks.deferredFailure(
+            loader, main, GmsUtilitiesTasks.apiException(loader, status, refused));
+      }
+      if (bytes.length == 0) {
+        // Empty bytes delete the entry, as Play services 26.48 does; the answer is still 0.
+        deleteKey(pkg, key);
+      } else {
+        putBytes(pkg, key, bytes, cloud);
+      }
     }
     return GmsUtilitiesTasks.deferredResult(loader, main, Integer.valueOf(bytes.length));
   }
