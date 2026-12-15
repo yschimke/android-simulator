@@ -27,6 +27,15 @@ import org.json.JSONObject;
  * from a {@code PublicKeyCredentialCreationOptions} JSON and signs assertions with. The responses
  * are real: a server can verify the attestation's public key and each assertion's signature, and
  * the assertion's {@code userHandle} is the {@code user.id} the app created it with.
+ *
+ * <p>The WebAuthn Level 3 {@code largeBlob} extension, as Play services 26.48.32 answers it for a
+ * restore key (checked on an emulator): a create with {@code extensions.largeBlob} and no {@code
+ * support}, or {@code support} {@code preferred} or {@code required}, reports {@code
+ * clientExtensionResults.largeBlob.supported: true}. Every key holds up to {@value
+ * #MAX_LARGE_BLOB_BYTES} bytes, whatever its create asked: a get with {@code largeBlob.write}
+ * (base64url, as {@code android.util.Base64} decodes it) stores them ({@code written: true}), and
+ * one with {@code largeBlob.read} returns them under both {@code blob} and {@code read}. The blob
+ * lives in the key, so it moves, and is deleted, with it.
  */
 final class RestoreKeys {
 
@@ -45,6 +54,13 @@ final class RestoreKeys {
     final String privateKey;
     final String publicKey;
     int signCount;
+    /**
+     * Whether the create reported {@code largeBlob} support. Play services writes to any key, so
+     * this is only what the create answered.
+     */
+    final boolean largeBlobSupported;
+    /** The {@code largeBlob} written last, unpadded base64url; null for none. */
+    String largeBlob;
 
     Key(
         String credentialId,
@@ -55,7 +71,9 @@ final class RestoreKeys {
         boolean cloudBackup,
         String privateKey,
         String publicKey,
-        int signCount) {
+        int signCount,
+        boolean largeBlobSupported,
+        String largeBlob) {
       this.credentialId = credentialId;
       this.rpId = rpId;
       this.userId = userId;
@@ -65,6 +83,13 @@ final class RestoreKeys {
       this.privateKey = privateKey;
       this.publicKey = publicKey;
       this.signCount = signCount;
+      this.largeBlobSupported = largeBlobSupported;
+      this.largeBlob = largeBlob;
+    }
+
+    /** The {@code largeBlob}'s size in bytes, 0 for none. */
+    int largeBlobBytes() {
+      return largeBlob == null ? 0 : B64URL_DECODE.decode(largeBlob).length;
     }
 
     JSONObject toJson() throws JSONException {
@@ -77,7 +102,9 @@ final class RestoreKeys {
           .put("cloudBackup", cloudBackup)
           .put("privateKey", privateKey)
           .put("publicKey", publicKey)
-          .put("signCount", signCount);
+          .put("signCount", signCount)
+          .put("largeBlobSupported", largeBlobSupported)
+          .put("largeBlob", largeBlob == null ? JSONObject.NULL : largeBlob);
     }
 
     static Key fromJson(JSONObject json) throws JSONException {
@@ -90,7 +117,9 @@ final class RestoreKeys {
           json.optBoolean("cloudBackup", false),
           json.getString("privateKey"),
           json.getString("publicKey"),
-          json.optInt("signCount", 0));
+          json.optInt("signCount", 0),
+          json.optBoolean("largeBlobSupported", false),
+          json.isNull("largeBlob") ? null : json.optString("largeBlob", null));
     }
   }
 
@@ -110,21 +139,33 @@ final class RestoreKeys {
    * CreateRestoreCredentialRequest} carries it). [origin] is the app's {@code
    * android:apk-key-hash:} origin. Throws {@link IllegalArgumentException} for a request that does
    * not follow the spec (no {@code user.id}, no {@code challenge}, no {@code rp.id}), which Play
-   * services reports as {@code RESTORE_CREDENTIAL_FIDO_FAILURE}.
+   * services reports as {@code RESTORE_CREDENTIAL_FIDO_FAILURE}, as it does a {@code largeBlob}
+   * {@code read} or {@code write} (an assertion's, not a create's). A request with no {@code
+   * rp.id} or no {@code challenge} throws {@link Disconnected}: Play services 26.48 drops the
+   * connection on one. [largeBlob] is whether Play services answers the {@code largeBlob}
+   * extension (26.43 and later); an older one ignores it.
    */
-  static Created create(String requestJson, boolean cloudBackup, String origin)
+  static Created create(String requestJson, boolean cloudBackup, String origin, boolean largeBlob)
       throws GeneralSecurityException, JSONException {
     JSONObject request = parse(requestJson);
+    JSONObject largeBlobInput = largeBlob ? largeBlobInput(request) : null;
+    if (largeBlobInput != null && (largeBlobInput.has("read") || largeBlobInput.has("write"))) {
+      throw new IllegalArgumentException(
+          "largeBlob read and write are not allowed in a create, only support");
+    }
+    // No support at all reads as supported; a value Play services doesn't know gets no result.
+    Object support = largeBlobInput == null ? null : largeBlobInput.opt("support");
+    boolean largeBlobSupported =
+        largeBlobInput != null
+            && (support == null || "preferred".equals(support) || "required".equals(support));
     JSONObject rp = request.optJSONObject("rp");
     JSONObject user = request.optJSONObject("user");
     String challenge = request.optString("challenge", "");
-    if (rp == null || rp.optString("id", "").isEmpty()) {
-      throw new IllegalArgumentException("rp.id must be defined in requestJson");
-    }
+    if (rp == null || rp.optString("id", "").isEmpty()) throw new Disconnected("no rp.id");
     if (user == null || user.optString("id", "").isEmpty()) {
       throw new IllegalArgumentException("user.id must be defined in requestJson");
     }
-    if (challenge.isEmpty()) throw new IllegalArgumentException("challenge must be defined");
+    if (challenge.isEmpty()) throw new Disconnected("no challenge");
     byte[] userId = decode(user.getString("id"), "user.id");
     if (userId.length == 0 || userId.length > 64) {
       throw new IllegalArgumentException("user.id must be 1 to 64 bytes, not " + userId.length);
@@ -146,7 +187,9 @@ final class RestoreKeys {
             cloudBackup,
             Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded()),
             Base64.getEncoder().encodeToString(pair.getPublic().getEncoded()),
-            0);
+            0,
+            largeBlobSupported,
+            null);
 
     byte[] cose = coseKey((ECPublicKey) pair.getPublic());
     ByteArrayOutputStream attested = new ByteArrayOutputStream();
@@ -155,7 +198,7 @@ final class RestoreKeys {
     attested.write(credentialId.length & 0xff);
     attested.write(credentialId, 0, credentialId.length);
     attested.write(cose, 0, cose.length);
-    byte[] authData = authenticatorData(rpId, FLAG_AT | backupFlags(cloudBackup), 0, attested);
+    byte[] authData = authenticatorData(rpId, FLAG_AT | FLAGS, 0, attested);
 
     Map<Object, Object> attestation = new LinkedHashMap<>();
     attestation.put("fmt", "none");
@@ -167,7 +210,6 @@ final class RestoreKeys {
         new JSONObject()
             .put("clientDataJSON", B64URL.encodeToString(clientData))
             .put("attestationObject", B64URL.encodeToString(Cbor.encode(attestation)))
-            .put("authenticatorData", B64URL.encodeToString(authData))
             .put("transports", new JSONArray().put("internal").put("hybrid"))
             .put("publicKeyAlgorithm", -7)
             .put("publicKey", B64URL.encodeToString(pair.getPublic().getEncoded()));
@@ -178,7 +220,11 @@ final class RestoreKeys {
             .put("type", "public-key")
             .put("authenticatorAttachment", "platform")
             .put("response", response)
-            .put("clientExtensionResults", new JSONObject())
+            .put(
+                "clientExtensionResults",
+                largeBlobSupported
+                    ? new JSONObject().put("largeBlob", new JSONObject().put("supported", true))
+                    : new JSONObject())
             .toString();
     return new Created(key, json);
   }
@@ -186,20 +232,48 @@ final class RestoreKeys {
   /**
    * An assertion of [key] for [requestJson] (a WebAuthn request options JSON, as {@code
    * GetRestoreCredentialOption} carries it): the authentication response JSON, its {@code
-   * userHandle} the key's {@code user.id}. Advances the key's signature counter. Null when the
-   * request names another relying party ({@code rpId}): WebAuthn scopes a credential to the RP it
-   * was created for, so there is no credential for it.
+   * userHandle} the key's {@code user.id}. As Play services 26.48 does, the key answers whatever
+   * {@code rpId} the request names, and its sign counter stays 0. A request with no {@code
+   * challenge} throws {@link Disconnected}.
+   *
+   * <p>With [largeBlob] (Play services 26.43 and later), a {@code largeBlob.write} stores its bytes
+   * in the key, whatever its create asked ({@code written: true}; an empty one stores an empty
+   * blob), and a {@code largeBlob.read: true} returns them under {@code blob} and {@code read}
+   * (neither when none was written). A request Play services rejects throws {@link
+   * IllegalArgumentException}: {@code read} with {@code write}, a {@code write} that is not
+   * base64url of at most {@value #MAX_LARGE_BLOB_BYTES} bytes, or a {@code write} naming more than
+   * one credential in {@code allowCredentials}.
    */
-  static String assert_(Key key, String requestJson, String origin)
+  static String assert_(Key key, String requestJson, String origin, boolean largeBlob)
       throws GeneralSecurityException, JSONException {
     JSONObject request = parse(requestJson);
     String challenge = request.optString("challenge", "");
-    if (challenge.isEmpty()) throw new IllegalArgumentException("challenge must be defined");
-    String rpId = request.optString("rpId", "");
-    if (!rpId.isEmpty() && !rpId.equals(key.rpId)) return null;
-    key.signCount++;
-    byte[] authData =
-        authenticatorData(key.rpId, backupFlags(key.cloudBackup), key.signCount, null);
+    if (challenge.isEmpty()) throw new Disconnected("no challenge");
+    JSONObject largeBlobInput = largeBlob ? largeBlobInput(request) : null;
+    String write = null;
+    boolean read = false;
+    if (largeBlobInput != null) {
+      read = Boolean.TRUE.equals(largeBlobInput.opt("read"));
+      if (largeBlobInput.has("write")) {
+        if (read) throw new IllegalArgumentException("largeBlob read and write in one request");
+        write = largeBlobWrite(largeBlobInput.opt("write"));
+        JSONArray allowCredentials = request.optJSONArray("allowCredentials");
+        if (allowCredentials != null && allowCredentials.length() > 1) {
+          throw new IllegalArgumentException(
+              "a largeBlob write names at most one credential in allowCredentials, not "
+                  + allowCredentials.length());
+        }
+      }
+    }
+    JSONObject largeBlobOutput = null;
+    if (write != null) {
+      key.largeBlob = write;
+      largeBlobOutput = new JSONObject().put("written", true);
+    } else if (read) {
+      largeBlobOutput = new JSONObject();
+      if (key.largeBlob != null) largeBlobOutput.put("blob", key.largeBlob).put("read", key.largeBlob);
+    }
+    byte[] authData = authenticatorData(key.rpId, FLAGS, 0, null);
     byte[] clientData = clientData("webauthn.get", challenge, origin);
 
     PrivateKey privateKey =
@@ -216,14 +290,54 @@ final class RestoreKeys {
             .put("authenticatorData", B64URL.encodeToString(authData))
             .put("signature", B64URL.encodeToString(signature.sign()))
             .put("userHandle", key.userId);
+    JSONObject extensionResults = new JSONObject();
+    if (largeBlobOutput != null) extensionResults.put("largeBlob", largeBlobOutput);
     return new JSONObject()
         .put("id", key.credentialId)
         .put("rawId", key.credentialId)
         .put("type", "public-key")
         .put("authenticatorAttachment", "platform")
         .put("response", response)
-        .put("clientExtensionResults", new JSONObject())
+        .put("clientExtensionResults", extensionResults)
         .toString();
+  }
+
+  /** The most a {@code largeBlob} holds: 16 KiB, as Play services allows a restore key. */
+  static final int MAX_LARGE_BLOB_BYTES = 16 * 1024;
+
+  /**
+   * Base64url as {@code android.util.Base64.decode(URL_SAFE)} takes it once whitespace is dropped:
+   * no {@code +} or {@code /}, and {@code =} only as the padding of a whole last quantum.
+   */
+  private static final java.util.regex.Pattern BASE64URL =
+      java.util.regex.Pattern.compile("[A-Za-z0-9_-]*|(?:[A-Za-z0-9_-]{4})*[A-Za-z0-9_-]{2}(?:==|[A-Za-z0-9_-]=)");
+
+  /** A request's {@code extensions.largeBlob}, or null without one. */
+  private static JSONObject largeBlobInput(JSONObject request) {
+    JSONObject extensions = request.optJSONObject("extensions");
+    return extensions == null ? null : extensions.optJSONObject("largeBlob");
+  }
+
+  /**
+   * A {@code largeBlob.write} value, checked as Play services checks it: base64url, padded or not,
+   * with line breaks and spaces ignored. Returns it unpadded, as a later read gives it back.
+   */
+  private static String largeBlobWrite(Object value) {
+    if (!(value instanceof String)) {
+      throw new IllegalArgumentException("largeBlob write is a base64url string");
+    }
+    String text = ((String) value).replaceAll("[ \\t\\r\\n]", "");
+    // Unpadded, a length of 1 mod 4 is no whole number of bytes.
+    if (!BASE64URL.matcher(text).matches() || (!text.endsWith("=") && text.length() % 4 == 1)) {
+      throw new IllegalArgumentException("largeBlob write is not base64url");
+    }
+    text = text.replace("=", "");
+    int bytes = B64URL_DECODE.decode(text).length;
+    if (bytes > MAX_LARGE_BLOB_BYTES) {
+      throw new IllegalArgumentException(
+          "largeBlob write is " + bytes + " bytes, more than " + MAX_LARGE_BLOB_BYTES);
+    }
+    return text;
   }
 
   /** WebAuthn's origin for an Android app: its signing certificate's SHA-256, base64url. */
@@ -240,11 +354,21 @@ final class RestoreKeys {
   static final int FLAG_AT = 0x40;
 
   /**
-   * A restore key is used without a prompt, so its assertions carry user presence and no user
-   * verification; one that backs up to the cloud is backup-eligible and backed up (BE, BS).
+   * The flags Play services 26.48 sets on a restore key's authenticator data, cloud or device
+   * transfer only: user presence and backup eligibility (UP, BE), never user verification or
+   * backed up (UV, BS).
    */
-  private static int backupFlags(boolean cloudBackup) {
-    return FLAG_UP | (cloudBackup ? FLAG_BE | FLAG_BS : 0);
+  private static final int FLAGS = FLAG_UP | FLAG_BE;
+
+  /**
+   * A request Play services 26.48 drops the connection on (status 20), rather than failing it as a
+   * FIDO request: a create with no {@code rp.id} or {@code challenge}, a get with no {@code
+   * challenge}.
+   */
+  static final class Disconnected extends RuntimeException {
+    Disconnected(String reason) {
+      super(reason);
+    }
   }
 
   private static byte[] authenticatorData(

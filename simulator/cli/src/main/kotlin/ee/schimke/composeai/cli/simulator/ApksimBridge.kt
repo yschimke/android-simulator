@@ -355,16 +355,21 @@ internal class ApksimBridge(
 
   /**
    * A swipe that holds its first point for [holdMs] before moving, as `Session.swipe` does to start
-   * a drag: `down`, a pause, `steps` `move`s ([DRAG_STEPS] by default) and `up`, each an `android
-   * apksim input` call, so the move takes longer than [duration]. A step that fails cancels the
-   * gesture.
+   * a drag: `down`, a pause, `steps` `move`s ([DRAG_STEPS] by default) and `up`, the moves paced
+   * evenly over [duration] so the gesture's velocity is the one asked for (through the CLI, each
+   * step's own half second can make it slower). A step that fails cancels the gesture.
    */
   private fun drag(coords: List<Int>, holdMs: Long, duration: Int, steps: Int): JsonObject {
     val (x1, y1, x2, y2) = coords
     text(input(listOf("down", "$x1", "$y1")))
     try {
       if (holdMs > 0) Thread.sleep(holdMs)
+      val start = System.nanoTime()
       for (step in 1..steps) {
+        // Step `step` is due `step / steps` of the way through the duration.
+        val dueMs = duration.toLong() * step / steps
+        val waitMs = dueMs - (System.nanoTime() - start) / 1_000_000
+        if (waitMs > 0) Thread.sleep(waitMs)
         val x = x1 + (x2 - x1) * step / steps
         val y = y1 + (y2 - y1) * step / steps
         text(input(listOf("move", "$x", "$y")))
@@ -962,12 +967,26 @@ internal class ApksimBridge(
     private val SELECTOR_KEYS =
       setOf("text", "textContains", "desc", "descContains", "resourceId", "cls", "clickable")
 
+    /**
+     * A request's selector: its nested `selector`, or its own selector fields. A nested selector's
+     * condition that apksim cannot test is refused, not dropped, so a tap never acts on a node that
+     * matches less than was asked (a flat request's fields are checked by [checkFields]).
+     */
     internal fun selectorOf(request: JsonObject): Map<String, JsonPrimitive> {
-      val source = request["selector"] as? JsonObject ?: request
+      val nested = request["selector"] as? JsonObject
+      if (nested != null) {
+        val unknown = nested.keys - SELECTOR_KEYS
+        require(unknown.isEmpty()) {
+          "the apksim backend cannot select by ${unknown.sorted().joinToString(", ")} " +
+            "(it selects by ${SELECTOR_KEYS.joinToString(", ")})"
+        }
+      }
+      val source = nested ?: request
       return source
         .filterKeys { it in SELECTOR_KEYS }
-        .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.let { k to it } }
-        .toMap()
+        .mapValues { (k, v) ->
+          v as? JsonPrimitive ?: throw IllegalArgumentException("selector `$k` is not a value: $v")
+        }
     }
 
     /** A rotation as apksim takes it: degrees, with `portrait` 0 and `landscape` 90. */
