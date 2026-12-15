@@ -90,8 +90,13 @@ commands. It takes `apk`, `headless`, `formFactor` (as apksim's profile: phone, 
 mapped command cannot honour here (another display, `startActivity`'s `forceStop`, `screenshot`'s
 `vision`), answers an error naming the backend. The app's log is `simulator_logs`'.
 
-apksim checks APK signatures as a device does (a debug build is signed), and each command is one
-`android apksim` invocation, about half a second. `android` is found on `PATH`, or
+apksim checks APK signatures as a device does (a debug build is signed). Commands go over the
+control socket that apksim's engine serves for the app (`~/.apksim/run/<instance>/control.sock`,
+the one `android apksim` itself talks to): a tap or key takes about 2 ms, a hierarchy about 50 ms
+and a screenshot about 150 ms. The `ready` event and `info` say which `transport` is in use. That
+socket is undocumented, so when it is missing or a command cannot be sent the bridge falls back to
+one `android apksim` invocation per command, about 0.6 s each; `--transport cli` (or
+`ANDROID_SIMULATOR_APKSIM_TRANSPORT=cli`) always does. `android` is found on `PATH`, or
 `ANDROID_SIMULATOR_APKSIM_ANDROID` names it; the first launch downloads apksim's pack (about
 320 MB).
 
@@ -105,9 +110,9 @@ An apksim device joins no bus: it does not see the other
 devices' broadcasts, providers or Data Layer, so a phone and watch pair on apksim is not yet a
 pair. `restart` works on an apksim device: by default the app keeps its data, which stays in its
 named apksim instance, and with `clearData` it starts fresh, as every launch does. `restore` from a
-backup set is refused on an apksim device. `wait` `until: still` compares screenshots, each about
-half a second apart, so it settles more coarsely than the simulator's. A `swipe` with `holdMs` is a drag of `down`, a pause and
-five `move`s, each one such call, so it moves more slowly than its `durationMs`.
+backup set is refused on an apksim device. `wait` `until: still` compares screenshots, about
+0.25 s apart over the socket, so it settles more coarsely than the simulator's. A `swipe` with
+`holdMs` is a drag of `down`, a pause and five `move`s.
 
 ```sh
 android-simulator --app phone:app.apk --app tablet:other.apk --backend tablet=apksim --control stdio

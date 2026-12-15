@@ -4,7 +4,13 @@ import com.google.common.truth.Truth.assertThat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.Channels
+import java.nio.channels.ServerSocketChannel
 import java.util.Base64
+import java.util.Collections
+import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -67,8 +73,9 @@ class ApksimBridgeTest {
     fun reply(id: Int): JsonObject = lines.single { it["id"]?.jsonPrimitive?.content == "$id" }
   }
 
-  private fun session(vararg requests: String): Session {
-    val state = tmp.newFolder()
+  private fun session(vararg requests: String): Session = session(null, tmp.newFolder(), *requests)
+
+  private fun session(socket: File?, state: File, vararg requests: String): Session {
     val out = ByteArrayOutputStream()
     val err = ByteArrayOutputStream()
     val bridge =
@@ -77,6 +84,7 @@ class ApksimBridgeTest {
         instance = "test",
         launchFlags = listOf("--headless"),
         cli = ApksimCli(fakeAndroid(state).path),
+        controlSocket = socket,
         out = PrintStream(out, true),
         err = PrintStream(err, true),
         onAppExit = {},
@@ -360,6 +368,7 @@ class ApksimBridgeTest {
           "test",
           emptyList(),
           ApksimCli(android.path),
+          null,
           PrintStream(ByteArrayOutputStream(), true),
           PrintStream(err, true),
           onAppExit = {},
@@ -369,5 +378,142 @@ class ApksimBridgeTest {
     assertThat(err.toString()).contains("INSTALL_PARSE_FAILED_NO_CERTIFICATES")
     assertThat(err.toString()).contains("the app could not start")
     assertThat(state.list()).isEmpty()
+  }
+
+  /**
+   * A stand-in for apksim's control socket: each line it reads goes to [lines], and it answers as
+   * the engine does, `OK <length>` and the payload or one `ERR` line. `quit` ends the fake app.
+   */
+  private fun fakeSocket(state: File, lines: MutableList<String>): File {
+    val socket = File(tmp.newFolder(), "control.sock")
+    val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+    server.bind(UnixDomainSocketAddress.of(socket.toPath()))
+    thread(isDaemon = true) {
+      while (true) {
+        val channel = runCatching { server.accept() }.getOrNull() ?: break
+        thread(isDaemon = true) {
+          val input = Channels.newInputStream(channel).bufferedReader()
+          val output = Channels.newOutputStream(channel)
+          fun ok(payload: ByteArray) {
+            output.write("OK ${payload.size}\n".toByteArray() + payload)
+            output.flush()
+          }
+          for (line in input.lineSequence()) {
+            lines += line
+            when {
+              line == "windows" ->
+                ok("""{"display":"0 0 1080 2400","rotation":0,"windows":[]}""".toByteArray())
+              line == "dump-views" ->
+                ok(
+                  ("""{"windows":[{"title":"app/.Main","root":{"class":"V","bounds":[0,0,1080,2400],""" +
+                      """"shown":true,"children":[{"class":"T","bounds":[100,200,300,260],""" +
+                      """"shown":true,"text":"Sign in","clickable":true}]}}]}""")
+                    .toByteArray(),
+                )
+              line == "screenshot" -> ok(PNG)
+              line == "back" -> {
+                output.write("ERR no resumed activity\n".toByteArray())
+                output.flush()
+              }
+              line == "quit" -> {
+                ok("bye\n".toByteArray())
+                File(state, "quit").createNewFile()
+              }
+              else -> ok("$line handled\n".toByteArray())
+            }
+          }
+        }
+      }
+    }
+    return socket
+  }
+
+  @Test
+  fun `commands go over apksim's control socket when it is there`() {
+    val state = tmp.newFolder()
+    val lines = Collections.synchronizedList(mutableListOf<String>())
+    val socket = fakeSocket(state, lines)
+    val session =
+      session(
+        socket,
+        state,
+        """{"id":1,"cmd":"tap","text":"Sign in"}""",
+        """{"id":2,"cmd":"screenshot"}""",
+        """{"id":3,"cmd":"text","text":"say \"hi\" twice"}""",
+        """{"id":4,"cmd":"startActivity","intent":{"component":".Other","extras":{"k":"a b"}}}""",
+        """{"id":5,"cmd":"back"}""",
+        """{"id":6,"cmd":"rotate","value":"landscape"}""",
+      )
+    assertThat(session.lines.first()["transport"]!!.jsonPrimitive.content).isEqualTo("socket")
+    assertThat(lines).contains("input tap 200 230")
+    val png = session.reply(2)["result"]!!.jsonObject["png"]!!.jsonPrimitive.content
+    assertThat(Base64.getDecoder().decode(png)).isEqualTo(PNG)
+    // As `android apksim` writes them: text as a JSON string, `am`'s arguments as a JSON array.
+    assertThat(lines).contains("""input text "say \"hi\" twice"""")
+    assertThat(lines).contains("""am ["start","-W","-n","com.example/.Other","--es","k","a b"]""")
+    assertThat(session.reply(5)["error"]!!.jsonPrimitive.content).contains("no resumed activity")
+    assertThat(lines).contains("rotate 90")
+    assertThat(lines).contains("quit")
+    // Only the launch and `version` used the CLI.
+    assertThat(
+        session.calls.filterNot {
+          it == "version" || it.endsWith(".apk --instance test --headless")
+        },
+      )
+      .isEmpty()
+  }
+
+  @Test
+  fun `a socket that cannot be reached falls back to the CLI`() {
+    val state = tmp.newFolder()
+    // A socket file nobody listens on: as a crashed engine leaves it.
+    val socket = File(tmp.newFolder(), "control.sock")
+    ServerSocketChannel.open(StandardProtocolFamily.UNIX).use {
+      it.bind(UnixDomainSocketAddress.of(socket.toPath()))
+    }
+    assertThat(socket.exists()).isTrue()
+    val session = session(socket, state, """{"id":1,"cmd":"tap","x":5,"y":6}""")
+    assertThat(session.reply(1)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.calls).contains("input --instance test tap 5 6")
+    assertThat(session.logs).contains("using `android apksim` from now on")
+  }
+
+  @Test
+  fun `input that the socket line cannot carry goes through the CLI`() {
+    assertThat(ApksimControl.inputLine(listOf("tap", "1", "2"))).isEqualTo("input tap 1 2")
+    assertThat(ApksimControl.inputLine(listOf("text", "a\nb"))).isEqualTo("input text \"a\\nb\"")
+    assertThat(ApksimControl.inputLine(listOf("key", "A B"))).isNull()
+    assertThat(ApksimControl.amLine(listOf("start", "-n", "a/.B")))
+      .isEqualTo("""am ["start","-n","a/.B"]""")
+  }
+
+  private companion object {
+    val PNG =
+      byteArrayOf(
+        0x89.toByte(),
+        0x50,
+        0x4e,
+        0x47,
+        0x0d,
+        0x0a,
+        0x1a,
+        0x0a,
+        0,
+        0,
+        0,
+        0x0d,
+        0x49,
+        0x48,
+        0x44,
+        0x52,
+        0,
+        0,
+        0x04,
+        0x38,
+        0,
+        0,
+        0x09,
+        0x60,
+      )
   }
 }
