@@ -140,6 +140,7 @@ internal class CompareCommand(private val args: List<String>) {
     threshold: Double,
   ): JsonObject {
     val label = step?.let { (it["cmd"] as? JsonPrimitive)?.contentOrNull } ?: "launch"
+    val captureErrors = mutableListOf<String>()
     val replies = children.associate { child ->
       child.name to (step?.let { child.request(it, STEP_TIMEOUT_MS) } ?: Reply(true, null, null))
     }
@@ -155,22 +156,34 @@ internal class CompareCommand(private val args: List<String>) {
           },
           STEP_TIMEOUT_MS,
         )
+      if (!reply.ok) captureErrors += "${child.name}: screenshot: ${reply.error}"
       child.name to file.takeIf { reply.ok && it.isFile }
     }
+    // A hierarchy that could not be read is a failed comparison, not a screen with no text.
     val texts = children.associate { child ->
       val reply = child.request(buildJsonObject { put("cmd", "hierarchy") }, STEP_TIMEOUT_MS)
-      child.name to (reply.result?.let(::textsOf) ?: emptySet())
+      if (!reply.ok || reply.result == null) {
+        captureErrors += "${child.name}: hierarchy: ${reply.error ?: "no result"}"
+      }
+      child.name to (reply.result?.takeIf { reply.ok }?.let(::textsOf) ?: emptySet())
+    }
+    val hierarchiesRead = children.none { child ->
+      captureErrors.any { it.startsWith("${child.name}: hierarchy:") }
     }
     val (a, b) = children.map { shots[it.name] }
     val pixels =
       if (a != null && b != null) {
         pixelDiff(a, b, File(out, "%02d-%s-diff.png".format(index, label)))
       } else null
-    val onlyRobolectric = texts.getValue("robolectric") - texts.getValue("apksim")
-    val onlyApksim = texts.getValue("apksim") - texts.getValue("robolectric")
+    // Text on one screen only, when both hierarchies were read; otherwise unknown.
+    val onlyRobolectric =
+      if (hierarchiesRead) texts.getValue("robolectric") - texts.getValue("apksim") else emptySet()
+    val onlyApksim =
+      if (hierarchiesRead) texts.getValue("apksim") - texts.getValue("robolectric") else emptySet()
     val okDiffers = replies.values.map { it.ok }.distinct().size > 1
     val differs =
       okDiffers ||
+        captureErrors.isNotEmpty() ||
         onlyRobolectric.isNotEmpty() ||
         onlyApksim.isNotEmpty() ||
         (pixels ?: 1.0) > threshold
@@ -189,6 +202,9 @@ internal class CompareCommand(private val args: List<String>) {
         )
       }
       pixels?.let { put("pixelDiff", it) }
+      if (captureErrors.isNotEmpty()) {
+        put("captureErrors", buildJsonArray { captureErrors.forEach { add(JsonPrimitive(it)) } })
+      }
       put(
         "textOnlyRobolectric",
         buildJsonArray { onlyRobolectric.sorted().forEach { add(JsonPrimitive(it)) } },
@@ -217,8 +233,10 @@ internal class CompareCommand(private val args: List<String>) {
       listOf("robolectric", "apksim").mapNotNull { who ->
         (result[who] as? JsonObject)?.get("error")?.let { "$who: ${(it as JsonPrimitive).content}" }
       }
+    val captureErrors =
+      (result["captureErrors"] as? JsonArray)?.map { (it as JsonPrimitive).content }.orEmpty()
     val verdict = if (str("differs") == "true") "DIFFERS" else "same"
-    return "${str("index")} ${str("label")}: $verdict ($pixels${(texts + errors).joinToString("") { "; $it" }})"
+    return "${str("index")} ${str("label")}: $verdict ($pixels${(texts + errors + captureErrors).joinToString("") { "; $it" }})"
   }
 
   private fun html(apk: File, results: List<JsonObject>): String = buildString {
