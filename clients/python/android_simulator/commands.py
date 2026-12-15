@@ -1565,6 +1565,26 @@ class Commands:
         """
         return self._send("errors", {"op": op, "max": max}, device, timeout, check, args)
 
+    def service_stubs(
+        self,
+        *,
+        op: Any = None,
+        max: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`serviceStubs`: the system-service calls nothing answered: each method of a system service
+        that Robolectric's `ServiceManager` answers from an empty proxy (null, zero or false) and
+        the app reached, once, with its `count`, as `stubs` (`service`, `interface`, `method`,
+        `returns`, `count`), the most called first. Also `methods`, `calls`, `services` (how many
+        such services the app has asked for) and `truncated`. A call a shadow or a stand-in answers
+        is not listed. `clear` starts the counts again. See SIMULATOR_ERRORS.md
+          op: list / clear, default "list"
+        """
+        return self._send("serviceStubs", {"op": op, "max": max}, device, timeout, check, args)
+
     def leaks(
         self,
         *,

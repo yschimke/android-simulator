@@ -81,6 +81,12 @@ include(":simulator-wearable")
 
 project(":simulator-wearable").projectDir = file("simulator/wearable")
 
+// The Wearable Data Layer for an experimental apksim device (`--experimental`), as a dex jar for the
+// Android CLI's `android apksim`: the distribution's `lib-apksim/`.
+include(":simulator-apksim-peer")
+
+project(":simulator-apksim-peer").projectDir = file("simulator/apksim-peer")
+
 include(":simulator-mobile")
 
 project(":simulator-mobile").projectDir = file("simulator/mobile")
@@ -331,6 +337,10 @@ include(":samples:clock")
 
 // An app drawing with OpenGL ES 2 in a GLSurfaceView, which the simulator draws on the host's.
 include(":samples:gl")
+
+// A grid of buttons with a deliberate crash, a background-thread crash and an ANR behind them:
+// the fixture for the simulator's tap latency and ANR watchdog (samples/fuzz-target).
+include(":samples:fuzz-target")
 
 // A native renderer shaped like Unity's player: ANativeWindow and EGL from its own thread, on the
 // bionic route.

@@ -1324,6 +1324,8 @@ public final class Session {
         return findings.command(c);
       case "errors":
         return AppErrors.command(c);
+      case "serviceStubs":
+        return ServiceStubs.command(c);
       case "leaks":
         return ee.schimke.composeai.simulator.leaks.LeakDetector.command(c);
       case "strictMode":

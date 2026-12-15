@@ -86,7 +86,10 @@ commands. It takes `apk`, `headless`, `formFactor` (as apksim's profile: phone, 
 `ping`, `screenshot`, `hierarchy`, `find`, `tap` and `longPress` (by point or
 [selector](#the-control-channel)), `swipe`, `key`, `back`, `text`, `rotate`, `startActivity`,
 `broadcast`, `forceStop`, `logcat` (`dump`), `wait` (`until: still`) and `quit`; `{"cmd":"apksim","args":[...]}` runs any
-`android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). Any other command, and any field a
+`android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). `restart` starts the app again
+in its instance, keeping its data unless `keepData` is false, about 2 s. The bridge ends when the app
+does, unless it was started with `--keep-alive`: then it reports the `exit` and waits for a `restart`
+(or `quit`), as `crawl` needs when Back finishes the last activity. Any other command, and any field a
 mapped command cannot honour here (another display, `startActivity`'s `forceStop`, `screenshot`'s
 `vision`), answers an error naming the backend. The app's log is `simulator_logs`'.
 
@@ -106,9 +109,10 @@ apksim while the others stay in this simulator, all on one control channel: comm
 runs exactly one app, started at launch. It gets apksim's profile for its form factor, found as for any
 device (a `watch` is a watch, `tv` a TV, `car` a car, otherwise the APK's): phone, wear, tv or
 auto. apksim has no glasses or XR profile, so those devices are refused.
-An apksim device joins no bus: it does not see the other
-devices' broadcasts, providers or Data Layer, so a phone and watch pair on apksim is not yet a
-pair. `restart` works on an apksim device: by default the app keeps its data, which stays in its
+An apksim device joins no device bus: it does not see the other
+devices' broadcasts or providers. In a Wear pairing (a watch and another device) it can join the
+Wearable Data Layer, but only with `--experimental`; without it such a launch is refused (see
+[Pairing across backends](#pairing-across-backends-experimental)). `restart` works on an apksim device: by default the app keeps its data, which stays in its
 named apksim instance, and with `clearData` it starts fresh, as every launch does. `restore` from a
 backup set is refused on an apksim device. `wait` `until: still` compares screenshots, about
 0.25 s apart over the socket, so it settles more coarsely than the simulator's. A `swipe` with
@@ -117,6 +121,45 @@ backup set is refused on an apksim device. `wait` `until: still` compares screen
 ```sh
 android-simulator --app phone:app.apk --app tablet:other.apk --backend tablet=apksim --control stdio
 ```
+
+**Pairing across backends (experimental).** `--experimental` lets an apksim device join the
+launch's Wearable Data Layer as a Robolectric device does, so a phone and a watch pair across the
+two backends: messages, data items and the rest of `wear-datalayer/1` go through the launch's own
+`DataLayerHub`.
+
+> **Experimental: do not rely on it.** It works through undocumented apksim internals, and may
+> break on any `android update`. Those internals are the launcher's `--set` keys `classpath`,
+> `main_class` and `sysprop`, droidsim's `com.droidsim.Bootstrap.main`, and the framework's
+> `ActivityManager` singleton and `DexPathList`. The launch prints a warning saying so.
+
+```sh
+# A Robolectric phone and an apksim watch
+android-simulator phone.apk --pair watch.apk --backend watch=apksim --experimental --control stdio
+# An apksim phone and a Robolectric watch (the first device stays in this simulator)
+android-simulator watch.apk --app phone:phone.apk --backend phone=apksim --experimental --control stdio
+```
+
+Without `--experimental`, a launch that pairs an apksim device with a watch, or puts an apksim
+watch beside another device, fails with an error naming the flag. `simulator_launch` takes the same
+choice as `pairBackend: "apksim"` (the `pair` APK's watch on apksim) with `experimental: true`.
+`scripts/apksim_pair_e2e.py` runs the datalayer sample pair either way round and checks that the
+phone's message and data item reach the watch.
+
+How it works:
+
+- **The shim.** `apksim-bridge` runs the app with `lib-apksim/apksim-peer.jar`
+  (`:simulator-apksim-peer`) as droidsim's `main_class`. Before droidsim boots, the jar puts a proxy
+  into the app's `ActivityManager`.
+- **The app's Play services.** When the app attaches, the proxy puts the jar's dex ahead of the
+  app's own classes. The app's `com.google.android.gms.wearable.Wearable` is then the simulator's.
+  It hands out the same `DataLayer` clients as the Robolectric simulator's `ShadowWearable`, built
+  from the same sources, and those link against the app's own Play services.
+- **What it doesn't do yet.** The app's other cross-app calls (services, providers, broadcasts,
+  activities of other packages) are still droidsim's, which refuses them. `GoogleApiAvailability`
+  is the app's own, and so reports no Play services. The watch's companion flows (remote auth,
+  phone-side activities) are not on apksim.
+- **Early loads.** An app that loads `Wearable` before its first activity, from its `Application`
+  for example, keeps Play services' own and pairs with nothing.
 
 **Comparing backends.** `android-simulator compare <app.apk> [--steps steps.jsonl] [--out dir]`
 runs the APK on both backends at the same display: apksim first, and this simulator with
@@ -933,6 +976,22 @@ UI](#wear-system-ui)).
 Commands run in order. Those that change the UI answer after `settleMs` of simulated time (default
 250), so a `tap` followed by a `screenshot` sees the result; any command takes `settleMs`.
 
+A stream of input (a monkey, a fuzzer, a replay) sends `"settleMs": 0`: the command then answers
+as soon as it has run. A `tap` takes about 275 ms by default, 250 of it the settle. With
+`"settleMs": 0` it takes about 1 ms where nothing redraws and 20 to 50 ms on a button, which is the
+frames its ripple draws: the next command waits for the frame in progress, as input does on a
+device.
+
+An **ANR** is reported without a rule turned on: when app code keeps the main thread for five
+seconds, the simulator sends an `error` event with `kind: anr`, the app's frame (`frame`), what it
+waits on (`reason`: I/O, a sleep, a lock), how long (`ms`) and the main thread's `stack`, as a
+crash's `error` event has. The log has `ANR in <package>` with the stack, and the
+[`errors`](#the-control-channel) report lists it (area `anr`). The app is not ended: the event comes
+once for each stall, and commands answer again when the main thread is free. `--anr-timeout
+<seconds>` changes the five seconds; 0 turns the report off. Time spent while Robolectric
+instruments a class the app loads does not count. The [`anr.*` findings](#runtime-findings---findings)
+are the earlier, opt-in warnings (2 s, and any blocking call).
+
 Each command's arguments are in a JSON Schema,
 [`docs/schema/android-simulator-control.schema.json`](schema/android-simulator-control.schema.json),
 which this table and the Python client's `sim.commands` methods are generated from
@@ -997,6 +1056,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
 | `logcat` | `op` (`dump` / `clear` / `follow` / `stop`), `filters`? (`{tag: level}`), `default`? (level), `regex`?, `tail`?, `since`?, `generation`? | the app's `android.util.Log`, as `threadtime` `lines` and as `entries` (`time`, `level`, `tag`, `message`, `pid`); `follow` streams each as a `log` event. A `dump`'s `next` is the `since` to ask with next time, for only what was logged after; send back its `generation` too (the log's clears) so that a clear since is noticed however far the log has grown again (`reset: true`, and the entries are from its start): how the viewer and the desktop window's Logcat poll without taking `adb logcat`'s follower |
 | `errors` | `op`? (`list` / `clear`), `max`? | the run's error report: each distinct error once, with its `count`, as `errors` (`source`, `area`, `message`, `count`). `source` is `simulator` (what the simulator refused or failed to do for the app: a library that would not load, an API with nothing behind it), `network` (a host the app could not resolve or reach) or `app` (its own error and fatal logs, Java's and native code's, and its uncaught exceptions). Also `counts` per source, `dropped` (past the cap), and `summary`, the lines the simulator prints at the end of the run. `clear` starts the report again. See [SIMULATOR_ERRORS.md](design/SIMULATOR_ERRORS.md) |
+| `serviceStubs` | `op`? (`list` / `clear`), `max`? | the system-service calls nothing answered: each method of a system service that Robolectric's `ServiceManager` answers from an empty proxy (null, zero or false) and the app reached, once, with its `count`, as `stubs` (`service`, `interface`, `method`, `returns`, `count`), the most called first. Also `methods`, `calls`, `services` (how many such services the app has asked for) and `truncated`. A call a shadow or a stand-in answers is not listed. `clear` starts the counts again. See [SIMULATOR_ERRORS.md](design/SIMULATOR_ERRORS.md#system-services-nothing-answers) |
 | `leaks` | `op`? (`status` / `analyze` / `clear`), `wait`? (with `analyze`), `hprof`? (a path to keep the dump) | the [leak detector](#debug-tools-without-them-in-the-apk): `retained` (each `key`, `className`, `description`, `ageMs`), `pending`, `analyzing`, `analyses`, the `leaks` found so far by signature, `libraryLeaks` and the `last` analysis. `analyze` dumps the heap and runs Shark; with `wait`, the reply is the analysis (`applicationLeaks`, `libraryLeaks`, each with its leak `trace`), and otherwise it comes as a `leaks` event |
 | `strictMode` | `op`? (`list` / `clear` / `enable`) | [StrictMode](#debug-tools-without-them-in-the-apk)'s violations under `--strict-mode` (or since `enable`): `enabled`, `total`, and `violations` (each `type`, `message`, `thread`, `count`, `stack`), grouped by kind and stack |
 | `files` | `op` (`list` / `read` / `write` / `mkdir` / `delete` / `pull` / `push`), `path`, `to`? / `from`?, `text`? / `base64`?, `recursive`? | the app's storage; every answer carries `hostPath` |
@@ -3622,6 +3682,77 @@ on is a result of its own, `findings:<rule id>`. It fails when a `warn` or `erro
 something and lists what, with the skill that fixes it; an `info` rule passes and lists what it found.
 `--only findings` runs just those.
 
+### A sitemap of an app (`crawl`)
+
+`android-simulator crawl <app.apk>` explores an app with no test code and writes a sitemap of its
+screens to `--out` (default `build/simulator-crawl`):
+
+- `index.html`: a card a screen, with its screenshot, the taps that reach it and where its own
+  taps lead;
+- `graph.json`: the same as data (`screens`, `edges`, and a `summary` with the counts and what
+  each command cost);
+- a PNG a screen (`s0.png`, …), and the simulator's log.
+
+It prints a line a screen as it finds it, then the totals:
+
+```
+$ android-simulator crawl accessibility-debug.apk
+s0 ViewsActivity: Order · Name · Gift wrap
+s1 ViewsActivity: Order · Name · Gift wrap after "SUBMIT"
+s2 ComposeActivity: Settings · Wi-Fi · Volume down after "SETTINGS"
+3 screens, 2 links, 0 errors; 13 actions and 3 restarts in 46.1 s (3.5 s an action)
+```
+
+How it explores:
+
+- **Breadth first.** On each screen it taps each clickable node once (text fields are left
+  alone) and swipes up once, inside what scrolls. What a tap leads to is a new screen when its
+  fingerprint is new, and new screens are explored in the order they were found.
+- **A screen is its named nodes.** The fingerprint hashes the nodes that have text, a
+  description, a resource id or a click, in order, without bounds and with digits replaced. So a
+  counter ("3 items") is one screen and not one a value, and the layout boxes, ripples and tab
+  indicators that come and go on the same screen do not make a new one. Two list rows that differ
+  only in a number are one screen too. Screens of one template share a `layout` in `graph.json`.
+- **A screen is read when it is still.** The crawler waits for the screen to stop changing
+  (`wait` `until: still`), then reads the hierarchy until two reads agree: two equal reads alone
+  would take a crossfade, with both screens in the tree, for a screen.
+- **Coming back.** It presses Back, and when that does not lead back to the screen it was
+  exploring (or leaves the app) it starts the app afresh (`restart` with `keepData: false`) and
+  taps its way down the screen's path again. An app where Back has never led back stops being
+  asked after three tries.
+- **Errors.** An `error` event the app raised during an action is on that action's edge, and
+  marked on the sitemap. A tap that finishes the app is an edge to `exit`.
+
+| Option | Default | |
+| --- | --- | --- |
+| `--out <dir>` | `build/simulator-crawl` | where the sitemap goes |
+| `--max-actions <n>` | 150 | taps and swipes to spend, those that replay a path included |
+| `--max-depth <n>` | 4 | screens further than this from the first are recorded, not explored |
+| `--backend <b>` | `robolectric` | `apksim` runs the app on [apksim](#the-apksim-backend-experimental) instead |
+
+Every other option is a launch option, as for `check`: `--state` fixtures to start past a sign-in,
+`--form-factor`, `--browser`, …. With `--backend apksim` the app runs in a fresh, throwaway apksim
+instance through the bridge's `--keep-alive` mode, so a Back that finishes the app is followed by a
+`restart` (about 2 s rather than 7 s). The launch options there are the bridge's: `--profile`,
+`--window` and `--transport`; any other is refused.
+
+What it does not do:
+
+- **Type, long-press or swipe sideways.** A screen behind a form stays behind it; start past it
+  with `--state`.
+- **Tell a change of state from a change of screen.** A screen of toggles is a screen a
+  combination until the budget runs out, and a path of taps does not always lead back to the same
+  state: `summary.lost` counts screens whose path stopped leading to them, which are left
+  half-explored.
+- **Open what nothing links to.** An exported activity no screen starts is not found.
+- **Go fast.** A restart is a new simulator JVM (about 7 s, or about 2 s on apksim), and an app
+  where Back leaves needs one for most taps: `summary.medianMs` and `secondsPerAction` say what a run cost.
+
+The crawler speaks only [the control channel](#the-control-channel) (`info`, `hierarchy`, `tap`,
+`swipe`, `back`, `screenshot`, `wait`, `restart`), so it explores whatever answers those commands.
+In a JVM test it is `Crawler(sim, outDir).run()` in `:simulator-testing`, which returns
+`graph.json`'s content.
+
 ### Runtime findings (`--findings`)
 
 Opt-in. `--findings <rules>` has the simulator watch the running app for problems and report each as
@@ -3994,6 +4125,98 @@ steps:
      (`android-simulator scenario export --to compose-test repro.yaml -o ...`).
   4. Verify the exported test fails under `--instrument` before the fix and passes after the fix,
      then commit scenario + fixture + test in the PR.
+
+### Golden screenshots of many screens (`shots`)
+
+A [scenario's golden](#golden-screenshots) checks one frame of a flow. `android-simulator shots`
+checks a matrix: each screen of an app, alone, in each of a list of configurations. A screen is an
+activity (with extras) or one `@Preview` function.
+
+```yaml
+# shots.yaml
+apk: app/build/outputs/apk/debug/app-debug.apk   # or --apk
+clock: "2026-06-01T09:30:00Z"     # the wall clock of every frame; default 2026-01-01T12:00:00Z
+timeZone: UTC                     # default
+configs:                          # default: one, `default`, the simulator's own display
+  phone:
+    widthDp: 411
+    heightDp: 914
+    densityDpi: 420
+  german-large:
+    widthDp: 360
+    heightDp: 640
+    densityDpi: 320
+    locale: de-DE
+    night: true
+    fontScale: 1.5
+shots:
+  - name: settings
+    activity: .SettingsActivity
+  - name: settings-faulty
+    title: Settings, with faults  # the frame's title in index.json; default the name
+    activity: .SettingsActivity
+    extras:
+      faulty: true
+  - name: conferences
+    preview: com.example.MainActivityKt.ConferencesPreview
+    configs: [phone]              # default: every configuration
+    mask: [{ x: 0, y: 0, width: 1080, height: 63 }]
+```
+
+```sh
+android-simulator shots shots.yaml --update-goldens   # record
+android-simulator shots shots.yaml                    # compare; exit 0, or 2 on a difference
+android-simulator shots shots.yaml --repeat 3         # and fail a frame that differs between runs
+```
+
+- **A shot** has a `name`, and an `activity` (`.Name` or fully qualified, with `extras`) or a
+  `preview`: a `@Preview` function as `<file class>.<function>`, private ones too, shown by
+  Compose's `androidx.compose.ui.tooling.PreviewActivity`. That activity is in the app when it has
+  `debugImplementation("androidx.compose.ui:ui-tooling")`. It calls the function and nothing more:
+  the annotation's `widthDp`, `showBackground`, `uiMode`, `locale` and `fontScale` are not read, so
+  the frame is the whole display in the shot's configuration.
+- **A configuration** has `widthDp`, `heightDp`, `densityDpi`, `locale` (a BCP-47 tag), `night`
+  and `fontScale`, each optional. The app is started once per configuration. One with a size or
+  density is a display of its own, in place of the form factor's. One with only a `locale`, `night`
+  or `fontScale` keeps the form factor's display and changes that: a watch app's German
+  configuration is still the round watch. `qualifiers` gives the launch's `--qualifiers` as they
+  are, for a display the fields cannot say (`w227dp-h227dp-round-watch-xhdpi`); `locale`, `night`
+  and `fontScale` apply over it.
+- **Goldens** are `<goldens>/<backend>/<config>/<shot>.png` (`goldens`: the manifest's, default
+  `goldens/` beside it, or `--goldens`). They are compared as a scenario's are: a shot takes
+  `tolerance`, `maxDiffRatio`, `maxDiffPixels` and `mask`, a missing golden is recorded and the
+  shot **fails**, and `--update-goldens` writes them all. The backend is in the path because two
+  backends do not draw the same pixels; today there is one, `robolectric`.
+- **Output** (`--out`, default `build/shots`): `<config>.<shot>.png`, `report.json` (each shot's
+  `status`, `detail`, `sha256`, golden and diff), `index.json` (the frames in order, the format
+  `.github/web-preview/web_preview.py` compares for the `UI previews` comment), a mismatch's
+  `diff/<config>/goldens/<shot>.diff.png`, and each simulator's log in `logs/`.
+- `--only <shot,...>` and `--config <name,...>` narrow a run; flags after `--` go to each simulator
+  launch (`-- --java <JDK 21> --sdk 36`).
+
+**Each frame is taken the same way**, so that the same APK gives the same bytes:
+
+1. The clock is set to the manifest's `clock` and stopped ([`clock`](#the-control-channel),
+   `frozen`), from before `Application.onCreate()` and again before each shot. A date on screen
+   does not change from one day to the next. `clock: host` leaves the host's time.
+2. Animations are off (`animator_duration_scale`, `transition_animation_scale` and
+   `window_animation_scale` at 0), unless the manifest or a configuration says `animations: true`.
+   An animation that never ends, an indeterminate progress indicator, is then drawn at one frame.
+3. The app is force-stopped and the screen started, so no shot sees another's state.
+4. When the screen is still (`wait`, `until: still`), the device's clock is moved on by `settleMs`
+   (default 3000; the manifest's or a shot's), which runs what the framework draws from elapsed
+   time to its end: a list's scrollbar has faded out. The frame is taken when the screen is still
+   again.
+
+`--repeat <n>` is the check that this worked: everything is drawn `n` times, each time in a newly
+started simulator, and a shot whose PNG differs in any byte is `unstable`, its other frame kept as
+`<config>.<shot>.run<n>.png`. What it cannot make the same is a blinking text cursor, which follows
+the simulator's uptime: a screen that opens with focus in a text field needs a `mask` over it.
+
+Everything `shots` does to the running app is a [control channel](#the-control-channel) command
+(`settings`, `clock`, `startActivity`, `wait`, `screenshot`); a backend only starts the app in a
+configuration. A backend that has no `clock`, `settings` or `wait` still draws: `shots` warns once
+that its frames may differ between runs.
 
 ### Home screen and widgets
 

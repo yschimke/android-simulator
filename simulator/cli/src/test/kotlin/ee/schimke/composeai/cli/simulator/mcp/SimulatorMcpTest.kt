@@ -215,6 +215,38 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `pairBackend apksim puts the paired watch on apksim, only when experimental`() {
+    val apk = apk()
+    val watch = tmp.newFile("watch.apk")
+    fun launch(build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+      call(
+        SimulatorMcp.LAUNCH,
+        buildJsonObject {
+          put("apk", apk.path)
+          put("pairBackend", "apksim")
+          build()
+        },
+      )
+    val noPair = launch { put("experimental", true) }
+    assertThat((noPair.content.single() as ContentBlock.Text).text).contains("needs `pair`")
+    val notExperimental = launch { put("pair", watch.path) }
+    assertThat(notExperimental.isError).isTrue()
+    assertThat((notExperimental.content.single() as ContentBlock.Text).text)
+      .contains("only with `experimental: true`")
+    assertThat(started).isEmpty()
+
+    // The fake simulator answers as one device, so the pair's launch is not awaited here: what
+    // matters is the command line it started.
+    launch {
+      put("pair", watch.path)
+      put("experimental", true)
+    }
+    assertThat(started.single())
+      .containsAtLeast("--pair", watch.path, "--backend", "watch=apksim", "--experimental")
+      .inOrder()
+  }
+
+  @Test
   fun `backend apksim shows a window unless headless`() {
     val apk = apk()
     call(
