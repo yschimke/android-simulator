@@ -56,6 +56,10 @@ class ApksimBridgeTest {
           am) echo "Starting: ${'$'}*" ;;
           rotate) echo "rotation ${'$'}4"; exit 3 ;;
           *.apk)
+            rm -f "${'$'}state/quit"
+            n=${'$'}(( ${'$'}(cat "${'$'}state/launches" 2>/dev/null || echo 0) + 1 ))
+            echo ${'$'}n > "${'$'}state/launches"
+            if [ -f "${'$'}state/fail-launch-${'$'}n" ]; then echo "Failure [boom]"; exit 2; fi
             echo "droidsim: com.example: profile phone: 1080x2400 @420dpi (411x914 dp)"
             echo "DROIDSIM-RUN entry component=com.example/.Main how=MAIN/LAUNCHER"
             echo "DROIDSIM-RUN bound pkg=com.example bind_ms=12 total_ms=34"
@@ -75,7 +79,13 @@ class ApksimBridgeTest {
 
   private fun session(vararg requests: String): Session = session(null, tmp.newFolder(), *requests)
 
-  private fun session(socket: File?, state: File, vararg requests: String): Session {
+  private fun session(
+    socket: File?,
+    state: File,
+    vararg requests: String,
+    keepAlive: Boolean = false,
+    exits: MutableList<Int> = mutableListOf(),
+  ): Session {
     val out = ByteArrayOutputStream()
     val err = ByteArrayOutputStream()
     val bridge =
@@ -87,7 +97,8 @@ class ApksimBridgeTest {
         controlSocket = socket,
         out = PrintStream(out, true),
         err = PrintStream(err, true),
-        onAppExit = {},
+        onAppExit = { exits += it },
+        keepAlive = keepAlive,
       )
     val code = bridge.run(requests.joinToString("\n").reader().buffered())
     assertThat(code).isEqualTo(0)
@@ -479,6 +490,84 @@ class ApksimBridgeTest {
       .contains("cannot select by enabled")
     assertThat(session.calls.count { it.startsWith("input --instance test tap") }).isEqualTo(1)
     assertThat(session.reply(2)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+  }
+
+  @Test
+  fun `restart starts the app again in its instance, fresh when keepData is false`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"restart","keepData":false,"settle":false}""",
+        """{"id":2,"cmd":"restart","settle":false}""",
+        """{"id":3,"cmd":"tap","x":1,"y":2}""",
+      )
+    val first = session.reply(1)["result"]!!.jsonObject
+    assertThat(first["keptData"]!!.jsonPrimitive.content).isEqualTo("false")
+    assertThat(first["info"]!!.jsonObject["package"]!!.jsonPrimitive.content)
+      .isEqualTo("com.example")
+    assertThat(session.reply(2)["result"]!!.jsonObject["keptData"]!!.jsonPrimitive.content)
+      .isEqualTo("true")
+    assertThat(session.reply(3)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    val launches = session.calls.filter { it.contains("app.apk --instance test") }
+    assertThat(launches).hasSize(3)
+    assertThat(launches[1]).endsWith("--headless --fresh")
+    assertThat(launches[2]).endsWith("--headless")
+    assertThat(session.calls.count { it == "ctl test quit" }).isEqualTo(3)
+    assertThat(session.lines.count { it["event"]?.jsonPrimitive?.content == "restarted" })
+      .isEqualTo(2)
+    // A restart's stop is not the app ending: any exit is the last app's, as stdin closes.
+    assertThat(session.lines.count { it["event"]?.jsonPrimitive?.content == "exit" }).isAtMost(1)
+  }
+
+  @Test
+  fun `with keepAlive the app ending leaves the bridge waiting for a restart`() {
+    val exits = mutableListOf<Int>()
+    val session =
+      session(
+        null,
+        tmp.newFolder(),
+        // The app ends by itself, as when Back finishes its last activity.
+        """{"id":1,"cmd":"apksim","args":["ctl","test","quit"]}""",
+        // Time for the fake app to end (it polls every 50 ms).
+        """{"id":2,"cmd":"wait","until":"still","ms":300}""",
+        """{"id":3,"cmd":"tap","x":1,"y":2}""",
+        """{"id":4,"cmd":"restart","keepData":false,"settle":false}""",
+        """{"id":5,"cmd":"tap","x":1,"y":2}""",
+        // A refused quit ends nothing; an accepted one ends the bridge, before request 8.
+        """{"id":6,"cmd":"quit","display":1}""",
+        """{"id":7,"cmd":"quit"}""",
+        """{"id":8,"cmd":"ping"}""",
+        keepAlive = true,
+        exits = exits,
+      )
+    assertThat(exits).isEmpty()
+    // The app ending by itself (and perhaps the restarted one's, as stdin closes).
+    assertThat(session.lines.count { it["event"]?.jsonPrimitive?.content == "exit" }).isIn(1..2)
+    assertThat(session.reply(3)["error"]!!.jsonPrimitive.content).contains("restart it")
+    assertThat(session.reply(4)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.reply(5)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.reply(6)["ok"]!!.jsonPrimitive.content).isEqualTo("false")
+    assertThat(session.reply(7)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.lines.none { it["id"]?.jsonPrimitive?.content == "8" }).isTrue()
+  }
+
+  @Test
+  fun `with keepAlive a restart that does not start leaves the app stopped and quit ends`() {
+    val state = tmp.newFolder()
+    File(state, "fail-launch-2").createNewFile()
+    val session =
+      session(
+        null,
+        state,
+        """{"id":1,"cmd":"restart","settle":false}""",
+        """{"id":2,"cmd":"tap","x":1,"y":2}""",
+        """{"id":3,"cmd":"quit"}""",
+        """{"id":4,"cmd":"ping"}""",
+        keepAlive = true,
+      )
+    assertThat(session.reply(1)["error"]!!.jsonPrimitive.content).contains("did not become idle")
+    assertThat(session.reply(2)["error"]!!.jsonPrimitive.content).contains("restart it")
+    assertThat(session.reply(3)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(session.lines.none { it["id"]?.jsonPrimitive?.content == "4" }).isTrue()
   }
 
   @Test
