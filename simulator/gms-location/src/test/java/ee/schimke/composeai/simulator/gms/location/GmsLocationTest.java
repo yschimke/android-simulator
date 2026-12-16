@@ -66,6 +66,15 @@ public class GmsLocationTest {
     assertTrue(t1.isSuccessful());
     assertNull(t1.getResult());
 
+    Task<?> a0 = (Task<?>) call(fused, "getLocationAvailability", new Class<?>[0]);
+    drain();
+    assertTrue(a0.isSuccessful());
+    assertFalse(
+        "Not until the app asks for a location, as on an emulator",
+        (Boolean) call(a0.getResult(), "isLocationAvailable", new Class<?>[0]));
+
+    call(fused, "getCurrentLocation", new Class<?>[] {int.class, Object.class}, 100, null);
+    drain();
     Task<?> a1 = (Task<?>) call(fused, "getLocationAvailability", new Class<?>[0]);
     drain();
     assertTrue(a1.isSuccessful());

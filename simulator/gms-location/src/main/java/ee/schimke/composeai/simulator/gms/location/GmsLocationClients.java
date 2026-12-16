@@ -139,12 +139,14 @@ public final class GmsLocationClients {
         case "getCurrentLocation":
           ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
               "FusedLocationProviderClient.getCurrentLocation", "location", "Location", "fused");
+          engine.markRequested();
           return handleGetCurrentLocation(args);
         case "getLocationAvailability":
-          return ok(GmsLocation.createLocationAvailability(loader, engine.isLocationAvailable()));
+          return ok(GmsLocation.createLocationAvailability(loader, engine.isAvailableToQuery()));
         case "requestLocationUpdates":
           ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
               "FusedLocationProviderClient.requestLocationUpdates", "location", "Location", "fused");
+          engine.markRequested();
           return handleRequestUpdates(args);
         case "removeLocationUpdates":
           return handleRemoveUpdates(args);
