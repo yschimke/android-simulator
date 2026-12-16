@@ -350,8 +350,9 @@ public final class GmsAuthClients {
                 data == null
                     ? GmsAuth.STATUS_CANCELED
                     : data.getIntExtra(GmsAuth.EXTRA_SIGN_IN_STATUS, 0);
-            engine.finishGrant(
-                status, data == null ? -1 : data.getIntExtra(GmsAuth.EXTRA_GRANT_REQUEST, -1));
+            String consenting =
+                engine.finishGrant(
+                    status, data == null ? -1 : data.getIntExtra(GmsAuth.EXTRA_GRANT_REQUEST, -1));
             if (status == GmsAuth.STATUS_SIGN_IN_CANCELLED) status = GmsAuth.STATUS_CANCELED;
             if (status != 0) {
               throw GmsAuthTasks.apiException(
@@ -359,7 +360,7 @@ public final class GmsAuthClients {
                   status,
                   status == GmsAuth.STATUS_CANCELED ? "[16] Cancelled by user." : null);
             }
-            return engine.buildAuthorizationResult(loader);
+            return engine.buildAuthorizationResult(loader, consenting);
           }
         default:
           return ok(null);

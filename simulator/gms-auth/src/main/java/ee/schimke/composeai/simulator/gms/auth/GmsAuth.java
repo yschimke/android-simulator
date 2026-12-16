@@ -1512,7 +1512,7 @@ public final class GmsAuth {
    * Resolution [requestId] ended with [status]: 0 grants its scopes to the account picked (the
    * current one by then).
    */
-  synchronized void finishGrant(int status, int requestId) {
+  synchronized String finishGrant(int status, int requestId) {
     List<String> scopes = pendingGrants.remove(requestId);
     String user = grantUsers.remove(requestId);
     if (status == 0 && scopes != null) {
@@ -1520,6 +1520,7 @@ public final class GmsAuth {
           .computeIfAbsent(user != null ? user : userId, k -> new java.util.LinkedHashSet<>())
           .addAll(scopes);
     }
+    return user;
   }
 
   /** The picker completed resolution [requestId] with the account now current. */
@@ -1554,11 +1555,34 @@ public final class GmsAuth {
 
   /** Constructs a {@code com.google.android.gms.auth.api.identity.AuthorizationResult}. */
   Object buildAuthorizationResult(ClassLoader loader) {
+    return buildAuthorizationResult(loader, null);
+  }
+
+  /**
+   * The {@code AuthorizationResult} for the account with [consentingUser] (the current account when
+   * null or gone): a resolution's result is the account that consented, whichever is current when
+   * the app reads it.
+   */
+  synchronized Object buildAuthorizationResult(ClassLoader loader, String consentingUser) {
+    JSONObject other = null;
+    if (consentingUser != null && !(signedIn && consentingUser.equals(userId))) {
+      for (JSONObject candidate : others) {
+        if (consentingUser.equals(candidate.optString("userId"))) other = candidate;
+      }
+    }
     try {
       Class<?> cls =
           Class.forName(
               "com.google.android.gms.auth.api.identity.AuthorizationResult", false, loader);
-      Object account = buildGoogleSignInAccount(loader);
+      String idTokenFor =
+          other == null
+              ? idToken()
+              : unsignedToken(
+                  other.optString("userId"), other.optString("email"), other.optString("displayName"));
+      Object account =
+          other == null
+              ? buildGoogleSignInAccount(loader)
+              : buildGoogleSignInAccount(loader, other, idTokenFor);
       for (Constructor<?> ctor : cls.getDeclaredConstructors()) {
         Class<?>[] p = ctor.getParameterTypes();
         if (p.length == 6 && p[0] == String.class && p[1] == String.class) {
@@ -1566,14 +1590,14 @@ public final class GmsAuth {
           return ctor.newInstance(
               serverAuthCode,
               accessToken,
-              idToken(),
+              idTokenFor,
               scopes,
               account,
               null);
         }
         if (p.length == 3 && p[0] == String.class && p[1] == String.class) {
           ctor.setAccessible(true);
-          return ctor.newInstance(serverAuthCode, accessToken, idToken());
+          return ctor.newInstance(serverAuthCode, accessToken, idTokenFor);
         }
       }
     } catch (ReflectiveOperationException e) {

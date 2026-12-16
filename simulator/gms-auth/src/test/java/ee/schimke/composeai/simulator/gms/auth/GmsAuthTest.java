@@ -169,8 +169,9 @@ public class GmsAuthTest {
     // Consented by one account, read after switching to another: the consenting account's.
     int later = auth.awaitGrant(java.util.List.of("calendar"));
     auth.consentedBy(later);
+    String aliceId = auth.describe().getString("userId");
     auth.command(new JSONObject().put("selectAccount", "bob@example.com"));
-    auth.finishGrant(0, later);
+    assertEquals(aliceId, auth.finishGrant(0, later));
     assertFalse(auth.hasGrant(java.util.List.of("calendar")));
     auth.command(new JSONObject().put("selectAccount", first));
     assertTrue(auth.hasGrant(java.util.List.of("calendar")));
