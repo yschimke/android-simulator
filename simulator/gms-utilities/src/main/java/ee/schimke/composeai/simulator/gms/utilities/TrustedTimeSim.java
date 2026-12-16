@@ -122,6 +122,9 @@ public final class TrustedTimeSim {
               case "computeCurrentInstant":
                 if (disposed.get() || PlayServices.status(0) != PlayServices.SUCCESS) return null;
                 return Instant.ofEpochMilli(clock.getAsLong());
+              case "getLatestTimeSignal":
+                if (disposed.get() || PlayServices.status(0) != PlayServices.SUCCESS) return null;
+                return timeSignal(loader);
               case "dispose":
                 disposed.set(true);
                 return GmsUtilitiesTasks.deferredResult(loader, main, null);
@@ -132,6 +135,127 @@ public final class TrustedTimeSim {
     } catch (ClassNotFoundException e) {
       return null;
     }
+  }
+
+  /**
+   * The estimated error of a signal's acquisition, as Play services 26.48 reports it on an
+   * emulator synced to network time.
+   */
+  static final long ACQUISITION_ERROR_MS = 5;
+
+  /**
+   * The latest time signal, as Play services gives it: {@code getAcquisitionEstimatedErrorMillis}
+   * {@value #ACQUISITION_ERROR_MS}, and {@code computeCurrentInstant} the simulator's clock with no
+   * estimated error. Its {@code Ticks} are null: Play services makes them through an obfuscated
+   * factory.
+   */
+  private Object timeSignal(ClassLoader loader) {
+    try {
+      Class<?> signalType =
+          Class.forName("com.google.android.gms.time.trustedtime.TimeSignal", false, loader);
+      Class<?> instantType =
+          Class.forName("com.google.android.gms.time.trustedtime.ComputedInstant", false, loader);
+      Class<?> ticksType = Class.forName("com.google.android.gms.time.Ticks", false, loader);
+      java.lang.reflect.Constructor<?> computed =
+          instantType.getConstructor(signalType, long.class, Long.class, ticksType);
+      Object ticker = ticker(loader);
+      // No ticker to make Ticks with (a client library that moved it): no signal, as before.
+      if (ticker == null) return null;
+      java.lang.reflect.Method ticks =
+          Class.forName("com.google.android.gms.time.Ticker", false, loader).getMethod("ticks");
+      java.lang.reflect.Method millisUntil = ticksType.getMethod("millisUntil", ticksType);
+      // The signal's acquisition: its ticks and the time then, fixed for the signal's life, so an
+      // app can age it and compute the instant of an earlier event's ticks.
+      Object acquired = ticks.invoke(ticker);
+      long acquiredMillis = clock.getAsLong();
+      Object[] self = new Object[1];
+      self[0] =
+          Proxy.newProxyInstance(
+              loader,
+              new Class<?>[] {signalType},
+              (p, method, args) -> {
+                switch (method.getName()) {
+                  case "getAcquisitionEstimatedErrorMillis":
+                    return ACQUISITION_ERROR_MS;
+                  case "getAcquisitionEstimatedError":
+                    return java.time.Duration.ofMillis(ACQUISITION_ERROR_MS);
+                  case "getAcquisitionTicks":
+                    return acquired;
+                  case "computeCurrentInstant":
+                    {
+                      // Now on the simulator's clock (pinned, frozen or scaled), as the client's
+                      // own computeCurrentInstant is.
+                      Object now = ticks.invoke(ticker);
+                      return computed.newInstance(self[0], clock.getAsLong(), null, now);
+                    }
+                  case "computeInstantAt":
+                    {
+                      // The instant at the given ticks: the acquisition time plus their offset.
+                      Object at = args[0];
+                      long elapsed = (Long) millisUntil.invoke(acquired, at);
+                      return computed.newInstance(self[0], acquiredMillis + elapsed, null, at);
+                    }
+                  case "toString":
+                    return "SimulatedTimeSignal";
+                  case "hashCode":
+                    return System.identityHashCode(p);
+                  case "equals":
+                    return args != null && args.length == 1 && p == args[0];
+                  default:
+                    return null;
+                }
+              });
+      return self[0];
+    } catch (ReflectiveOperationException e) {
+      return null;
+    }
+  }
+
+  private volatile Object ticker;
+
+  /**
+   * The client library's elapsed-realtime {@code Ticker}, which makes the {@code Ticks} a {@code
+   * ComputedInstant} needs: Play services' own is an obfuscated class of {@code
+   * com.google.android.gms.internal.time}, so it is found by shape (a concrete {@code Ticker} with a
+   * {@code (Long, int)} constructor), not by name. Null when there is none.
+   */
+  private Object ticker(ClassLoader loader) {
+    Object found = ticker;
+    if (found != null) return found;
+    try {
+      Class<?> tickerType = Class.forName("com.google.android.gms.time.Ticker", false, loader);
+      String letters = "abcdefghijklmnopqrstuvwxyz";
+      for (int i = 0; i < letters.length() && found == null; i++) {
+        for (int j = 0; j < letters.length() && found == null; j++) {
+          Class<?> candidate;
+          try {
+            candidate =
+                Class.forName(
+                    "com.google.android.gms.internal.time.zz" + letters.charAt(i) + letters.charAt(j),
+                    false,
+                    loader);
+          } catch (ClassNotFoundException | LinkageError e) {
+            continue;
+          }
+          if (!tickerType.isAssignableFrom(candidate)
+              || java.lang.reflect.Modifier.isAbstract(candidate.getModifiers())) {
+            continue;
+          }
+          try {
+            java.lang.reflect.Constructor<?> constructor =
+                candidate.getDeclaredConstructor(Long.class, int.class);
+            constructor.setAccessible(true);
+            found = constructor.newInstance(null, 1);
+          } catch (ReflectiveOperationException e) {
+            // Not the elapsed-realtime ticker.
+          }
+        }
+      }
+    } catch (ClassNotFoundException e) {
+      return null;
+    }
+    ticker = found;
+    return found;
   }
 
   private Object defaultReturn(Class<?> returnType, ClassLoader loader) {

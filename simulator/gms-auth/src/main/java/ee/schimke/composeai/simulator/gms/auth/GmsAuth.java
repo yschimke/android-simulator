@@ -94,6 +94,26 @@ public final class GmsAuth {
   private volatile boolean fidoAvailable;
   private volatile boolean smsRetrieverActive;
   private volatile String lastSmsMessage;
+  /** What the app is listening for: {@code retriever}, {@code consent}, or null. */
+  private volatile String smsMode;
+  /** {@code startSmsUserConsent}'s sender, or null for any. */
+  private volatile String consentSender;
+  /** How long a retriever or User Consent listens before it times out, as on a device. */
+  static final long SMS_TIMEOUT_MS = 5 * 60 * 1000;
+  /** {@code CommonStatusCodes.TIMEOUT}. */
+  static final int STATUS_TIMEOUT = 15;
+  /** Which listen the pending timeout is for: a newer start or a match replaces it. */
+  private final java.util.concurrent.atomic.AtomicLong smsListen =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /** How the User Consent dialog is answered: {@code allow} (the default) or {@code deny}. */
+  private volatile String smsConsentAnswer = "allow";
+
+  /** {@code SmsRetriever.SMS_RETRIEVED_ACTION}'s consent extra: the intent the app starts. */
+  public static final String EXTRA_CONSENT_INTENT =
+      "com.google.android.gms.auth.api.phone.EXTRA_CONSENT_INTENT";
+  /** The consent dialog's action (Play services' own activity on a device). */
+  static final String ACTION_SMS_CONSENT = "com.google.android.gms.auth.api.phone.ACTION_USER_CONSENT";
 
   /** The account has signed in to this app with Google before: {@code filterByAuthorizedAccounts}. */
   private volatile boolean authorized;
@@ -163,6 +183,11 @@ public final class GmsAuth {
     fidoAvailable = true;
     smsRetrieverActive = false;
     lastSmsMessage = null;
+    // No listener, and any pending timeout of the old one ignored.
+    smsMode = null;
+    consentSender = null;
+    smsListen.incrementAndGet();
+    smsConsentAnswer = "allow";
     authorized = false;
     pickerPolicy = "auto";
     others.clear();
@@ -235,6 +260,13 @@ public final class GmsAuth {
         serverClientIds = Collections.unmodifiableList(out);
       }
     }
+    if (c.has("smsConsent")) {
+      String answer = c.getString("smsConsent");
+      if (!answer.equals("allow") && !answer.equals("deny")) {
+        throw new IllegalArgumentException("auth smsConsent is allow or deny, not " + answer);
+      }
+      smsConsentAnswer = answer;
+    }
     if (c.has("signedIn") && !signedIn) authorized = false;
     if (c.has("accounts")) setAccounts(c.getJSONArray("accounts"));
     // A control panel sends its empty boxes back: nothing to add or remove.
@@ -306,6 +338,7 @@ public final class GmsAuth {
     active = instance;
     ee.schimke.composeai.simulator.PlayServicesData.register(STORE, instance.store());
     ee.schimke.composeai.simulator.Credentials.googleAccounts = instance.googleAccounts();
+    ee.schimke.composeai.simulator.SmsMessages.playServices = instance::onIncomingSms;
     return instance;
   }
 
@@ -361,6 +394,20 @@ public final class GmsAuth {
       Intent intent, int requestCode, android.app.Activity requester, ResultDeliverer deliverer) {
     if (intent == null) return false;
     String action = intent.getAction();
+    if (ACTION_SMS_CONSENT.equals(action)) {
+      // Play services' "Allow <app> to read the below message and enter the code?": answered as
+      // auth smsConsent says, the message the result's EXTRA_SMS_MESSAGE.
+      boolean allow = "allow".equals(smsConsentAnswer);
+      if (requester != null && requestCode >= 0) {
+        Intent data = allow ? new Intent().putExtra(EXTRA_SMS_MESSAGE, intent.getStringExtra(EXTRA_SMS_MESSAGE)) : null;
+        deliverer.deliver(
+            requester,
+            requestCode,
+            allow ? android.app.Activity.RESULT_OK : android.app.Activity.RESULT_CANCELED,
+            data);
+      }
+      return true;
+    }
     if (ACTION_GOOGLE_SIGN_IN.equals(action)) {
       showPicker(
           requester,
@@ -1278,11 +1325,130 @@ public final class GmsAuth {
 
   public void markSmsRetrieverActive(boolean active) {
     this.smsRetrieverActive = active;
+    if (active) {
+      smsMode = "retriever";
+      consentSender = null;
+      scheduleSmsTimeout();
+    }
+  }
+
+  /**
+   * After {@link #SMS_TIMEOUT_MS} with no message matched, Play services ends the listen with
+   * {@code SMS_RETRIEVED_ACTION}, status {@code TIMEOUT} and an empty message, as an emulator does
+   * five minutes after {@code startSmsRetriever}. On the main looper, so the simulator's clock
+   * (and {@code clock} advancing it) times it.
+   */
+  private void scheduleSmsTimeout() {
+    long listen = smsListen.incrementAndGet();
+    if (context == null) return;
+    new android.os.Handler(android.os.Looper.getMainLooper())
+        .postDelayed(
+            () -> {
+              if (smsListen.get() != listen || smsMode == null) return;
+              smsMode = null;
+              smsRetrieverActive = false;
+              Intent intent = new Intent(ACTION_SMS_RETRIEVED);
+              intent.putExtra(EXTRA_SMS_MESSAGE, "");
+              try {
+                Object st = GmsAuthTasks.status(context.getClassLoader(), STATUS_TIMEOUT, "Timeout");
+                if (st instanceof Parcelable) intent.putExtra(EXTRA_STATUS, (Parcelable) st);
+              } catch (ReflectiveOperationException | RuntimeException ignored) {
+                // No Status class: the extra is left out.
+              }
+              sendAsPlayServices(intent);
+            },
+            SMS_TIMEOUT_MS);
+  }
+
+  /** {@code startSmsUserConsent(sender)}: the next message with a code from [sender] (any: null). */
+  public void startSmsUserConsent(String sender) {
+    this.smsRetrieverActive = true;
+    smsMode = "consent";
+    consentSender = sender == null || sender.isEmpty() ? null : sender;
+    scheduleSmsTimeout();
+  }
+
+  /**
+   * An incoming message, as Play services hears it (SmsMessages): for the SMS Retriever, a message
+   * holding the app's 11-character hash is broadcast to it in full ({@code SMS_RETRIEVED_ACTION},
+   * status SUCCESS); for User Consent, a message from the sender (any, when none was given) with a
+   * one-time code (4 to 10 letters and digits, a digit among them) is broadcast with the consent
+   * intent and no message. Either listens once, as on a device. Returns what it did, or null.
+   */
+  public String onIncomingSms(String from, String body) {
+    String mode = smsMode;
+    if (mode == null || body == null) return null;
+    if (mode.equals("retriever")) {
+      String hash = appHash();
+      if (hash == null || !body.contains(hash)) return null;
+      smsMode = null;
+      smsRetrieverActive = false;
+      smsListen.incrementAndGet();
+      injectSms(body, null);
+      return "smsRetriever";
+    }
+    String sender = consentSender;
+    if (sender != null && !sender.equals(from)) return null;
+    if (!java.util.regex.Pattern.compile("(?<![A-Za-z0-9])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{4,10}(?![A-Za-z0-9])")
+        .matcher(body)
+        .find()) {
+      return null;
+    }
+    smsMode = null;
+    smsRetrieverActive = false;
+    smsListen.incrementAndGet();
+    lastSmsMessage = body;
+    if (context == null) return "smsUserConsent";
+    main.execute(
+        () -> {
+          Intent intent = new Intent(ACTION_SMS_RETRIEVED);
+          Intent consent =
+              new Intent(ACTION_SMS_CONSENT)
+                  .setPackage("com.google.android.gms")
+                  .putExtra(EXTRA_SMS_MESSAGE, body)
+                  .putExtra("sender", from);
+          intent.putExtra(EXTRA_CONSENT_INTENT, consent);
+          try {
+            Object st = GmsAuthTasks.status(context.getClassLoader(), 0, "OK");
+            if (st instanceof Parcelable) intent.putExtra(EXTRA_STATUS, (Parcelable) st);
+          } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // No Status class: the extra is left out.
+          }
+          sendAsPlayServices(intent);
+        });
+    return "smsUserConsent";
+  }
+
+  /**
+   * The app's SMS Retriever hash, as Google's AppSignatureHelper computes it: the first 9 bytes of
+   * SHA-256 over "package signature" (the signing certificate as hex), base64, 11 characters.
+   */
+  String appHash() {
+    if (context == null) return null;
+    try {
+      android.content.pm.PackageInfo info =
+          context
+              .getPackageManager()
+              .getPackageInfo(context.getPackageName(), android.content.pm.PackageManager.GET_SIGNATURES);
+      if (info.signatures == null || info.signatures.length == 0) return null;
+      String appInfo = context.getPackageName() + " " + info.signatures[0].toCharsString();
+      byte[] digest =
+          java.security.MessageDigest.getInstance("SHA-256")
+              .digest(appInfo.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      byte[] nine = java.util.Arrays.copyOf(digest, 9);
+      return java.util.Base64.getEncoder().encodeToString(nine).substring(0, 11);
+    } catch (Exception e) {
+      return null;
+    }
   }
 
   /** Broadcasts {@code SMS_RETRIEVED_ACTION} with the given OTP/SMS message. */
   public void injectSms(String message, ClassLoader loader) {
     this.lastSmsMessage = message;
+    // The message completes the listen, as one heard from SmsMessages does: no later TIMEOUT.
+    smsMode = null;
+    smsRetrieverActive = false;
+    smsListen.incrementAndGet();
     if (context == null) return;
     main.execute(
         () -> {
@@ -1296,8 +1462,28 @@ public final class GmsAuth {
             }
           } catch (ReflectiveOperationException | RuntimeException ignored) {
           }
-          context.sendBroadcast(intent);
+          sendAsPlayServices(intent);
         });
+  }
+
+  /** {@code SmsRetriever.SEND_PERMISSION}, which apps register their SMS receiver with. */
+  static final String SMS_SEND_PERMISSION = "com.google.android.gms.auth.api.phone.permission.SEND";
+
+  /**
+   * Broadcasts [intent] as Play services, which holds {@link #SMS_SEND_PERMISSION}: a receiver the
+   * app registered with that permission (as the SMS Retriever guide asks) hears it. The sender here
+   * is the app's own context, so it holds the permission for the send alone.
+   */
+  private void sendAsPlayServices(Intent intent) {
+    android.app.Application application = (android.app.Application) context.getApplicationContext();
+    org.robolectric.shadows.ShadowApplication shadow = org.robolectric.Shadows.shadowOf(application);
+    boolean had = context.checkSelfPermission(SMS_SEND_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    if (!had) shadow.grantPermissions(SMS_SEND_PERMISSION);
+    try {
+      context.sendBroadcast(intent);
+    } finally {
+      if (!had) shadow.denyPermissions(SMS_SEND_PERMISSION);
+    }
   }
 
   // ---- Reflection builders for GMS Auth / Identity types ----
