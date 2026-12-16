@@ -1130,8 +1130,8 @@
         }
       },
       "credentials": {
-        "description": "Credential Manager's sign-in and save requests (API 34+), and the saved passwords",
-        "x-arguments": "`policy`? (`auto` / `ask` / `cancel`), `answer`? (`{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{\"id\",\"password\"}`), `forget`?",
+        "description": "Credential Manager's sign-in and save requests (API 34+), and the saved passwords; with Play services, passkeys go to Google Password Manager's sheets ([below](#passkeys-google-password-manager)), and enabled third-party providers' entries join them ([below](#third-party-credential-providers))",
+        "x-arguments": "`policy`? (`auto` / `ask` / `cancel`), `answer`? (`continue`, `{\"credentialId\"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{\"provider\"}`, `{\"entry\"}`, `reset`, `{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{\"id\",\"password\"}`), `forget`?",
         "properties": {
           "policy": {
             "enum": [
@@ -1141,7 +1141,7 @@
             ]
           },
           "answer": {
-            "description": "`{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`"
+            "description": "`continue`, `{\"credentialId\"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{\"provider\"}`, `{\"entry\"}`, `reset`, `{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`"
           },
           "requestId": {},
           "save": {
@@ -1174,6 +1174,31 @@
           "largeBlob": {
             "description": "`true` / `false`"
           }
+        }
+      },
+      "passkeys": {
+        "description": "Google Password Manager's passkeys (never their private keys), a nearby phone's for the QR code, and the `assetlinks.json` copies read instead of the network ([below](#passkeys-google-password-manager)); `add` seeds one as if made on another phone, `delete` removes one, `clear` all; `otherDevice` puts a phone nearby to scan the QR code; `locked` and `timeout` give GPM's own failures",
+        "x-arguments": "`assetLinks`? (`rp.id` → statement list, `null` removes), `add`? (`{rpId, userId?, userName?, displayName?, account?, otherDevice?}`), `delete`? (a credential id), `clear`?, `otherDevice`? (`true` / `false`), `locked`? (`true` / `false`), `timeout`? (`true`: the next create)",
+        "properties": {
+          "add": {
+            "description": "`{rpId, userId?, userName?, displayName?, account?, otherDevice?}`"
+          },
+          "otherDevice": {
+            "description": "`true` / `false`"
+          },
+          "locked": {
+            "description": "`true` / `false`"
+          },
+          "timeout": {
+            "description": "`true`: the next create"
+          },
+          "assetLinks": {
+            "description": "`rp.id` → statement list, `null` removes"
+          },
+          "delete": {
+            "description": "a credential id"
+          },
+          "clear": {}
         }
       },
       "blockstore": {
@@ -1412,7 +1437,7 @@
       },
       "auth": {
         "description": "the device's Google accounts, the current one of which One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. `appSignedIn` is whether the app has signed in with legacy `GoogleSignIn`, `picker` is its account picker's policy and `answer` answers a waiting picker. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply",
-        "x-arguments": "`action`? (`signIn` / `signOut` / `appSignOut` / `addAccount` / `removeAccount` / `selectAccount` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `accounts`?, `addAccount`?, `removeAccount`?, `selectAccount`?, `appSignedIn`? (a boolean or an account's email), `picker`? (`auto` / `ask` / `cancel`), `phoneHint`? (`pick` / `cancel`), `answer`? (`account` / `continue` / `cancel` / a status), `consent`?, `requestId`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `message`?, `full`?",
+        "x-arguments": "`action`? (`signIn` / `signOut` / `appSignOut` / `addAccount` / `removeAccount` / `selectAccount` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `accounts`?, `addAccount`?, `removeAccount`?, `selectAccount`?, `appSignedIn`? (a boolean or an account's email), `picker`? (`auto` / `ask` / `cancel`), `phoneHint`? (`pick` / `cancel`), `answer`? (`account` / `continue` / `cancel` / a status), `consent`?, `requestId`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `smsConsent`? (`allow` / `deny`), `message`?, `full`?",
         "properties": {
           "action": {
             "enum": [
@@ -1464,6 +1489,12 @@
           "errorCode": {},
           "fidoAvailable": {},
           "authorized": {},
+          "smsConsent": {
+            "enum": [
+              "allow",
+              "deny"
+            ]
+          },
           "message": {},
           "full": {}
         }

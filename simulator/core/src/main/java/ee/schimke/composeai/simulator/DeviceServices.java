@@ -217,6 +217,23 @@ public final class DeviceServices {
     return true;
   }
 
+  /**
+   * Binds another app's [service] as the system binds it for itself: a credential provider's
+   * {@code CredentialProviderService}, which only a holder of {@code
+   * BIND_CREDENTIAL_PROVIDER_SERVICE} (the system) may bind, so no access check. False when no
+   * other app of the device owns it. [connection] hears of it on [executor] (the main thread when
+   * null).
+   */
+  public static boolean bindAsSystem(
+      Intent service, ServiceConnection connection, Executor executor) {
+    String owner = ownerOf(service);
+    if (owner == null) return false;
+    Executor deliver =
+        executor != null ? executor : new Handler(Looper.getMainLooper())::post;
+    connect(connection, owner, new Intent(service), android.content.Context.BIND_AUTO_CREATE, deliver);
+    return true;
+  }
+
   /** Binds [connection] to [owner]'s service: anew, or again once its process restarted. */
   private static void connect(
       ServiceConnection connection, String owner, Intent service, int flags, Executor deliver) {

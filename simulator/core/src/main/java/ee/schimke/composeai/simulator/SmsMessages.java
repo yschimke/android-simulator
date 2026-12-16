@@ -151,6 +151,12 @@ public final class SmsMessages {
     return OTP_DIGITS.matcher(body).find() && OTP_KEYWORDS.matcher(body).find();
   }
 
+  /**
+   * Play services' SMS Retriever and User Consent, which hear each incoming message (from, body):
+   * installed by the simulated Play services Auth; answers what it did with it, or null.
+   */
+  public static volatile java.util.function.BiFunction<String, String, String> playServices;
+
   static boolean isOtpDelayedForApp(String body, int sdk, int targetSdk, boolean isDefaultSms) {
     if (sdk < 37 || isDefaultSms) return false;
     if (isWebOtpOrRetriever(body)) return true;
@@ -177,6 +183,13 @@ public final class SmsMessages {
         row.put(Telephony.Sms.DATE_SENT, now - now % 1000);
         Uri uri = app.getContentResolver().insert(Telephony.Sms.Inbox.CONTENT_URI, row);
         result.put("inbox", uri == null ? null : uri.toString());
+      }
+      // Play services hears every incoming message, as its SMS Retriever and User Consent APIs
+      // do on a device: before the app's own receivers, whatever the app's permissions.
+      java.util.function.BiFunction<String, String, String> gms = playServices;
+      if (gms != null) {
+        String heard = gms.apply(from, body);
+        if (heard != null) result.put("playServices", heard);
       }
       boolean otpDelayed =
           isOtpDelayedForApp(body, android.os.Build.VERSION.SDK_INT, Permissions.targetSdk(app), isDefault);

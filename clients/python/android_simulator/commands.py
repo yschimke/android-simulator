@@ -2067,9 +2067,12 @@ class Commands:
         **args: Any,
     ) -> Any:
         """`credentials`: Credential Manager's sign-in and save requests (API 34+), and the saved
-        passwords
+        passwords; with Play services, passkeys go to Google Password Manager's sheets (below), and
+        enabled third-party providers' entries join them (below)
           policy: auto / ask / cancel
-          answer: `{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`
+          answer: `continue`, `{"credentialId"}`, `anotherDevice`, `scanned`, `saveAnotherWay`,
+            `{"provider"}`, `{"entry"}`, `reset`, `{"id","password"}`, `{"type","data"}`, `google`,
+            `save`, `none`, `cancel`
           save: `{"id","password"}`
         """
         return self._send(
@@ -2118,6 +2121,49 @@ class Commands:
                 "assetLinks": asset_links,
                 "assetLinksMode": asset_links_mode,
                 "largeBlob": large_blob,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
+    def passkeys(
+        self,
+        *,
+        add: Any = None,
+        other_device: Any = None,
+        locked: Any = None,
+        timeout_: Any = None,
+        asset_links: Any = None,
+        delete: Any = None,
+        clear: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`passkeys`: Google Password Manager's passkeys (never their private keys), a nearby phone's
+        for the QR code, and the `assetlinks.json` copies read instead of the network (below); `add`
+        seeds one as if made on another phone, `delete` removes one, `clear` all; `otherDevice` puts
+        a phone nearby to scan the QR code; `locked` and `timeout` give GPM's own failures
+          add: `{rpId, userId?, userName?, displayName?, account?, otherDevice?}`
+          other_device: `true` / `false`
+          locked: `true` / `false`
+          timeout_: `true`: the next create
+          asset_links: `rp.id` → statement list, `null` removes
+          delete: a credential id
+        """
+        return self._send(
+            "passkeys",
+            {
+                "add": add,
+                "otherDevice": other_device,
+                "locked": locked,
+                "timeout": timeout_,
+                "assetLinks": asset_links,
+                "delete": delete,
+                "clear": clear,
             },
             device,
             timeout,
@@ -2571,6 +2617,7 @@ class Commands:
         error_code: Any = None,
         fido_available: Any = None,
         authorized: Any = None,
+        sms_consent: Any = None,
         message: Any = None,
         full: Any = None,
         device: str | None = None,
@@ -2592,6 +2639,7 @@ class Commands:
           picker: auto / ask / cancel
           phone_hint: pick / cancel
           answer: `account` / `continue` / `cancel` / a status
+          sms_consent: allow / deny
         """
         return self._send(
             "auth",
@@ -2620,6 +2668,7 @@ class Commands:
                 "errorCode": error_code,
                 "fidoAvailable": fido_available,
                 "authorized": authorized,
+                "smsConsent": sms_consent,
                 "message": message,
                 "full": full,
             },

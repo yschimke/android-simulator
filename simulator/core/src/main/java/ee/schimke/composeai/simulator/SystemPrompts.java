@@ -62,6 +62,9 @@ final class SystemPrompts {
 
     final int requestCode;
 
+    /** For a screen lock a system component asked for ({@link #screenLock}): told the outcome. */
+    java.util.function.Consumer<Boolean> callback;
+
     Waiting(int id, String kind, JSONObject described, Activity requester, int requestCode) {
       this.id = id;
       this.kind = kind;
@@ -70,6 +73,9 @@ final class SystemPrompts {
       this.requestCode = requestCode;
     }
   }
+
+  /** The session's prompts, for a system component that shows one of its own. */
+  private static volatile SystemPrompts current;
 
   private final Application app;
   private final Protocol protocol;
@@ -89,6 +95,62 @@ final class SystemPrompts {
     this.speechPolicy = protocol.enabled() ? "ask" : "cancel";
     navigator.addSystemUi(this::handle);
     SimulatorShadowTextToSpeech.events = event -> protocol.event("speak", event);
+    current = this;
+  }
+
+  /**
+   * A screen-lock confirmation a system component shows over the app, as Google Password Manager
+   * does before it uses a passkey: a {@code prompt} event, {@code kind: deviceCredential}, with
+   * [title], [subtitle] and [description]. With [succeedAtOnce] it is answered {@code succeed} at
+   * once; otherwise the {@code biometric} policy answers it ({@code ask} waits for the {@code
+   * biometric} command's answer). [done] is told whether it succeeded, on the main thread. Without a
+   * session (a unit test) nobody can answer it, so it succeeds. Returns what withdraws it, when the
+   * caller no longer wants the answer: a waiting prompt goes away ({@code cancelled}) and [done] is
+   * not told.
+   */
+  static Runnable screenLock(
+      String title,
+      String subtitle,
+      String description,
+      boolean succeedAtOnce,
+      java.util.function.Consumer<Boolean> done) {
+    SystemPrompts prompts = current;
+    if (prompts == null) {
+      done.accept(true);
+      return () -> {};
+    }
+    return prompts.showScreenLock(title, subtitle, description, succeedAtOnce, done);
+  }
+
+  private synchronized Runnable showScreenLock(
+      String title,
+      String subtitle,
+      String description,
+      boolean succeedAtOnce,
+      java.util.function.Consumer<Boolean> done) {
+    JSONObject json =
+        new Protocol.Json()
+            .put("title", title)
+            .put("subtitle", subtitle)
+            .put("description", description)
+            .put("negativeButton", "Cancel")
+            .object();
+    Waiting request = new Waiting(nextId++, "deviceCredential", json, null, -1);
+    request.callback = done;
+    String policy = succeedAtOnce ? "succeed" : biometricPolicy;
+    if (policy.equals("ask")) {
+      waiting.add(request);
+      report(request, "waiting", null);
+    } else {
+      boolean ok = policy.equals("succeed");
+      report(request, "answered", ok ? "succeed" : "cancel");
+      done.accept(ok);
+    }
+    return () -> {
+      synchronized (SystemPrompts.this) {
+        if (waiting.remove(request)) report(request, "cancelled", null);
+      }
+    };
   }
 
   /** Before {@code Application.onCreate()}: voice input resolves, as with Google's app. */
@@ -274,7 +336,11 @@ final class SystemPrompts {
           take(which instanceof Number ? ((Number) which).intValue() : -1, "biometric", "deviceCredential");
       if (request == null) throw new IllegalArgumentException("no biometric prompt is waiting");
       String answer = c.getString("answer");
-      if (request.kind.equals("deviceCredential")) {
+      if (request.kind.equals("deviceCredential") && request.callback != null) {
+        boolean ok = answer.equals("succeed");
+        report(request, "answered", ok ? "succeed" : "cancel");
+        request.callback.accept(ok);
+      } else if (request.kind.equals("deviceCredential")) {
         boolean ok = answer.equals("succeed");
         deliver(request, ok ? Activity.RESULT_OK : Activity.RESULT_CANCELED, null);
         report(request, "answered", ok ? "RESULT_OK" : "RESULT_CANCELED");

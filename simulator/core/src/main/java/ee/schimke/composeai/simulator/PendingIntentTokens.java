@@ -239,6 +239,30 @@ public final class PendingIntentTokens {
         .object();
   }
 
+  /**
+   * For a stand-in for another app's PendingIntent: its owner's bus address, its id there and that
+   * JVM's life, as {@code {owner, id, life}}; null for one of this app's own.
+   */
+  public static String[] parts(PendingIntent pending) {
+    String token = tokens.get(pending);
+    if (token == null) return null;
+    Token parsed = Token.parse(token);
+    return new String[] {parsed.owner, Long.toString(parsed.id), parsed.life};
+  }
+
+  /**
+   * The intent this app's PendingIntent [id] (handed to another app in this JVM's [life]) starts,
+   * a copy; null when it is gone or was cancelled.
+   */
+  public static Intent savedIntent(long id, String life) {
+    if (!LIFE.equals(life)) return null;
+    PendingIntent pending = exported.get(id);
+    if (pending == null) return null;
+    ShadowPendingIntent shadow = Shadow.extract(pending);
+    if (shadow.isCanceled() || shadow.getSavedIntent() == null) return null;
+    return new Intent(shadow.getSavedIntent());
+  }
+
   /** The PendingIntent [token] names: this app's own, or a stand-in for another's. */
   public static PendingIntent read(String token) {
     Token parsed = Token.parse(token);

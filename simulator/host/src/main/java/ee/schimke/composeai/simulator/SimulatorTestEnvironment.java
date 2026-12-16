@@ -747,6 +747,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       // Password-based encryption from Bouncy Castle, as on a device, not SunJCE (8-byte salts only).
       AndroidPbeProvider.install();
       SystemPrompts.install(app);
+      // The system's Credential Manager UI, which credential providers look up.
+      CredentialProviders.install(app);
       Alarms.grantExact(app);
       // The app's signing certificates, from its APK, as an app checking its own signature reads.
       PackageSignatures.installApp(app);
