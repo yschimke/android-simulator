@@ -8,6 +8,11 @@ import android.app.Application;
 import android.credentials.ClearCredentialStateException;
 import android.credentials.ClearCredentialStateRequest;
 import android.credentials.CredentialManager;
+import android.credentials.CredentialOption;
+import android.credentials.GetCredentialException;
+import android.credentials.GetCredentialRequest;
+import android.credentials.GetCredentialResponse;
+import android.os.Looper;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.OutcomeReceiver;
@@ -23,6 +28,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
@@ -100,5 +106,58 @@ public class SimulatorShadowCredentialManagerTest {
 
     assertFalse(completed.get());
     assertTrue(events.isEmpty());
+  }
+
+  /**
+   * A watch's selector opens with nothing saved, for a password too (Wear OS 6): "Choose a sign
+   * in", which dismissed cancels the request.
+   */
+  @Test
+  public void aWatchShowsChooseASignInForAPasswordWithNothingSaved() throws Exception {
+    String before = System.getProperty(FormFactor.PROPERTY);
+    System.setProperty(FormFactor.PROPERTY, "wear");
+    try {
+      Application app = RuntimeEnvironment.getApplication();
+      CredentialManager cm = app.getSystemService(CredentialManager.class);
+      AtomicReference<GetCredentialException> error = new AtomicReference<>();
+      GetCredentialRequest request =
+          new GetCredentialRequest.Builder(new Bundle())
+              .addCredentialOption(
+                  new CredentialOption.Builder(
+                          Credentials.PASSWORD, new Bundle(), new Bundle())
+                      .build())
+              .build();
+      cm.getCredential(
+          app,
+          request,
+          new CancellationSignal(),
+          Runnable::run,
+          new OutcomeReceiver<GetCredentialResponse, GetCredentialException>() {
+            @Override
+            public void onResult(GetCredentialResponse result) {}
+
+            @Override
+            public void onError(GetCredentialException e) {
+              error.set(e);
+            }
+          });
+      for (int i = 0; i < 100 && error.get() == null; i++) {
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        Thread.sleep(20);
+      }
+      assertEquals(GetCredentialException.TYPE_USER_CANCELED, error.get().getType());
+      assertEquals("User cancelled the selector", error.get().getMessage());
+      boolean sheet = false;
+      for (JSONObject event : events) {
+        JSONObject shown = event.optJSONObject("sheet");
+        if (shown != null && "chooseSignIn".equals(shown.optString("sheet"))) {
+          sheet = "Choose a sign in".equals(shown.optString("title"));
+        }
+      }
+      assertTrue("a chooseSignIn sheet: " + events, sheet);
+    } finally {
+      if (before == null) System.clearProperty(FormFactor.PROPERTY);
+      else System.setProperty(FormFactor.PROPERTY, before);
+    }
   }
 }

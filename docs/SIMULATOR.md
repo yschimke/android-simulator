@@ -1339,6 +1339,24 @@ certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKe
 the spec's purposes, user-authentication requirement and attestation are not enforced, and a
 `restart` starts with an empty keystore.
 
+#### Credential Manager on a watch
+
+On a watch (`--form-factor wear`) Credential Manager answers as Wear OS 6 does (Play services
+25.11, a watch not paired with a phone):
+
+| Call | Answer |
+| --- | --- |
+| `createCredential` (a passkey, a password, a restore credential) | `CreateCredentialUnsupportedException` "createCredential is not supported on this device" (androidx's own check) |
+| `getCredential` for a passkey or a password, nothing saved | the `chooseSignIn` sheet, "Choose a sign in": "Sign-in Options" (Manage sign-ins, Open Google Password Manager) and "Dismiss"; dismissed, `TYPE_USER_CANCELED` "User cancelled the selector" |
+| `getCredential` for a restore credential | `TYPE_UNKNOWN`, Play services' `17: API: RestoreCredential.API is not available on this device…` in its message |
+| `clearCredentialState` | `ClearCredentialUnknownException` "Clear restore credential failed for unknown reason." |
+| `prepareGetCredential`'s `has…Results` | `SecurityException`, as on a phone |
+| Block Store (every call) | `ApiException` `17: API: Blockstore.API is not available on this device…` |
+
+A real watch has the Google accounts of the phone it is paired with, and none alone, where Sign in
+with Google finds "No credentials available"; the simulator's watch has its `auth` accounts either
+way. Answers on a watch paired with a phone were not measured.
+
 #### Passkeys (Google Password Manager)
 
 With Play services, Credential Manager's passkeys go to Google Password Manager, the device's
@@ -3329,6 +3347,9 @@ earlier answer keeps it. Under `--pair` the simulated Wearable clients still ans
 uses them without checking.
 
 #### Block Store
+
+A watch has no Block Store: every call fails with `ApiException` 17, `API: Blockstore.API is not
+available on this device` ([on a watch](#credential-manager-on-a-watch)).
 
 `BlockstoreClient` keeps each app's entries as Play services 26.48.32 does on an emulator: an
 entry's key (an explicit one; the default key's name is not counted) and its bytes together hold at

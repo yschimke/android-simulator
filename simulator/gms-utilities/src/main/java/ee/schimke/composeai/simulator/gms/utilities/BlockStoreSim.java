@@ -289,7 +289,7 @@ public final class BlockStoreSim {
   }
 
   private Object handleStoreBytes(ClassLoader loader, String pkg, Object storeBytesData) {
-    Exception psErr = GmsUtilitiesTasks.playServicesError(loader);
+    Exception psErr = GmsUtilitiesTasks.playServicesError(loader, "Blockstore.API");
     if (psErr != null) return GmsUtilitiesTasks.deferredFailure(loader, main, psErr);
     if (storeBytesData == null) {
       return GmsUtilitiesTasks.deferredFailure(
@@ -362,14 +362,14 @@ public final class BlockStoreSim {
   }
 
   private Object handleRetrieveDefaultBytes(ClassLoader loader, String pkg) {
-    Exception psErr = GmsUtilitiesTasks.playServicesError(loader);
+    Exception psErr = GmsUtilitiesTasks.playServicesError(loader, "Blockstore.API");
     if (psErr != null) return GmsUtilitiesTasks.deferredFailure(loader, main, psErr);
     byte[] val = getBytes(pkg, DEFAULT_BYTES_DATA_KEY);
     return GmsUtilitiesTasks.deferredResult(loader, main, val != null ? val : new byte[0]);
   }
 
   private Object handleRetrieveBytes(ClassLoader loader, String pkg, Object request) {
-    Exception psErr = GmsUtilitiesTasks.playServicesError(loader);
+    Exception psErr = GmsUtilitiesTasks.playServicesError(loader, "Blockstore.API");
     if (psErr != null) return GmsUtilitiesTasks.deferredFailure(loader, main, psErr);
 
     boolean retrieveAll = invokeBoolean(request, "getRetrieveAll");
@@ -409,7 +409,7 @@ public final class BlockStoreSim {
   }
 
   private Object handleDeleteBytes(ClassLoader loader, String pkg, Object request) {
-    Exception psErr = GmsUtilitiesTasks.playServicesError(loader);
+    Exception psErr = GmsUtilitiesTasks.playServicesError(loader, "Blockstore.API");
     if (psErr != null) return GmsUtilitiesTasks.deferredFailure(loader, main, psErr);
 
     boolean deleteAll =
@@ -433,7 +433,7 @@ public final class BlockStoreSim {
   }
 
   private Object handleIsE2eeAvailable(ClassLoader loader) {
-    Exception psErr = GmsUtilitiesTasks.playServicesError(loader);
+    Exception psErr = GmsUtilitiesTasks.playServicesError(loader, "Blockstore.API");
     if (psErr != null) return GmsUtilitiesTasks.deferredFailure(loader, main, psErr);
     return GmsUtilitiesTasks.deferredResult(loader, main, Boolean.valueOf(e2eeAvailable));
   }
@@ -545,7 +545,7 @@ public final class BlockStoreSim {
 
   private Object defaultReturn(Class<?> returnType, ClassLoader loader) {
     if ("com.google.android.gms.tasks.Task".equals(returnType.getName())) {
-      Exception psErr = GmsUtilitiesTasks.playServicesError(loader);
+      Exception psErr = GmsUtilitiesTasks.playServicesError(loader, "Blockstore.API");
       if (psErr != null) return GmsUtilitiesTasks.deferredFailure(loader, main, psErr);
       return GmsUtilitiesTasks.deferredResult(loader, main, null);
     }
