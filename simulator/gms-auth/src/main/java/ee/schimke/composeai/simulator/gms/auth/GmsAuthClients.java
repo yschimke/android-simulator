@@ -160,6 +160,17 @@ public final class GmsAuthClients {
     return GmsAuthTasks.deferredResult(loader, engine.mainExecutor(), null);
   }
 
+  /** {@code startSmsUserConsent(senderPhoneNumber)}: the next message with a code from it. */
+  public static Object startSmsUserConsent(Context context, ClassLoader loader, String sender) {
+    GmsAuth engine = using(context);
+    Exception gmsErr = GmsAuthTasks.playServicesError(loader);
+    if (gmsErr != null) {
+      return GmsAuthTasks.deferredFailure(loader, engine.mainExecutor(), gmsErr);
+    }
+    engine.startSmsUserConsent(sender);
+    return GmsAuthTasks.deferredResult(loader, engine.mainExecutor(), null);
+  }
+
   public static Object fidoPlatformAuthenticatorAvailable(Context context, ClassLoader loader) {
     GmsAuth engine = using(context);
     Exception gmsErr = GmsAuthTasks.playServicesError(loader);

@@ -1093,7 +1093,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity; one that changes the display's size makes it a new display, as `display size` does: upright, with no preset and no fold |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
-| `auth` | `action`? (`signIn` / `signOut` / `appSignOut` / `addAccount` / `removeAccount` / `selectAccount` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `accounts`?, `addAccount`?, `removeAccount`?, `selectAccount`?, `appSignedIn`? (a boolean or an account's email), `picker`? (`auto` / `ask` / `cancel`), `answer`? (`account` / `continue` / `cancel` / a status), `consent`?, `requestId`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `message`?, `full`? | the device's Google accounts, the current one of which One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. `appSignedIn` is whether the app has signed in with legacy `GoogleSignIn`, `picker` is its account picker's policy and `answer` answers a waiting picker. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `auth` | `action`? (`signIn` / `signOut` / `appSignOut` / `addAccount` / `removeAccount` / `selectAccount` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `accounts`?, `addAccount`?, `removeAccount`?, `selectAccount`?, `appSignedIn`? (a boolean or an account's email), `picker`? (`auto` / `ask` / `cancel`), `answer`? (`account` / `continue` / `cancel` / a status), `consent`?, `requestId`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `smsConsent`? (`allow` / `deny`), `message`?, `full`? | the device's Google accounts, the current one of which One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. `appSignedIn` is whether the app has signed in with legacy `GoogleSignIn`, `picker` is its account picker's policy and `answer` answers a waiting picker. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
 | `peer` | `op`? (`start` / `stop` / `status`), `name`, `command` (a list, or a string run by `sh -c`), `addresses`? / `address`?, `events`?, `dir`?, `env`? | a [peer](#peers): a process playing a device, given its device's events and running the commands it sends; `start` replies its `pid`, `stop` ends it and what it started |
 | `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
@@ -3374,6 +3374,28 @@ calls throw `IllegalStateException: Must be called from the main thread.` off th
 (`mainThread: false` turns the check off). On Android 17 (`--sdk 37`), a `CastContext` started
 before the app holds `ACCESS_LOCAL_NETWORK` discovers no receivers, and none after the grant until
 the app restarts, as a device's media router does: `state` reports `discoveryBlocked`.
+
+#### SMS Retriever and User Consent
+
+Every message the `sms` command delivers is heard by Play services too, as on a device, whatever
+the app's SMS permissions (the reply's `playServices` says what it did):
+
+- **SMS Retriever** (`SmsRetriever.getClient(…).startSmsRetriever()`): a message holding the app's
+  11-character hash (Google's `AppSignatureHelper` computation, from its package and signing
+  certificate) is broadcast once as `SMS_RETRIEVED_ACTION`, status `SUCCESS` and the whole message
+  in `EXTRA_SMS_MESSAGE`; a message without the hash is not.
+- **User Consent** (`startSmsUserConsent(sender)`): the next message from that sender (any, with
+  `null`) holding a one-time code (4 to 10 letters and digits, a digit among them) is broadcast with
+  status `SUCCESS`, no message, and `EXTRA_CONSENT_INTENT`; the app starting that intent for a
+  result gets the message in `EXTRA_SMS_MESSAGE` (`auth` `smsConsent: "allow"`, the default) or
+  `RESULT_CANCELED` (`"deny"`).
+
+Either listens once, for 5 minutes of the simulator's clock (`clock` advances it): with no message
+matched, it ends with `SMS_RETRIEVED_ACTION`, status `TIMEOUT` (15) and an empty message, as on a
+device. Both are sent as Play services, which holds `SmsRetriever.SEND_PERMISSION`, so a receiver the app
+registers with that permission hears them, as each matched what Play services 26.48.32 broadcast
+on an emulator for an `adb emu sms send`. `auth` `sms` still broadcasts a message straight to the
+retriever, hash or not.
 
 ### Device state
 
