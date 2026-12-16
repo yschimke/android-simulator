@@ -517,4 +517,48 @@ public class GmsNearbyTest {
         GmsNearbyTasks.STATUS_ENDPOINT_UNKNOWN,
         ((ApiException) noneConnected.getException()).getStatusCode());
   }
+
+  @Test
+  public void advertisingAndDiscoveringAskForPermissionsInPlayServicesOrder() {
+    java.util.Set<String> granted = new java.util.HashSet<>();
+    List<String> advertise = new ArrayList<>();
+    for (String missing; (missing = GmsNearby.missingPermission(true, 37, granted::contains)) != null; ) {
+      advertise.add(missing);
+      granted.add(missing);
+    }
+    assertEquals(
+        Arrays.asList("ACCESS_WIFI_STATE", "CHANGE_WIFI_STATE", "BLUETOOTH_ADVERTISE"), advertise);
+
+    granted.clear();
+    List<String> discover = new ArrayList<>();
+    for (String missing; (missing = GmsNearby.missingPermission(false, 37, granted::contains)) != null; ) {
+      discover.add(missing);
+      granted.add(missing);
+    }
+    assertEquals(
+        Arrays.asList(
+            "ACCESS_WIFI_STATE",
+            "CHANGE_WIFI_STATE",
+            "NEARBY_WIFI_DEVICES",
+            "BLUETOOTH_SCAN",
+            "ACCESS_COARSE_LOCATION",
+            "ACCESS_FINE_LOCATION"),
+        discover);
+
+    // Before Android 12 there are no Bluetooth or nearby Wi-Fi runtime permissions to ask for.
+    granted.clear();
+    granted.add("ACCESS_WIFI_STATE");
+    granted.add("CHANGE_WIFI_STATE");
+    assertEquals(null, GmsNearby.missingPermission(true, 30, granted::contains));
+    assertEquals("ACCESS_COARSE_LOCATION", GmsNearby.missingPermission(false, 30, granted::contains));
+  }
+
+  @Test
+  public void aMissingPermissionFailsWithItsConnectionsStatusCode() {
+    Task<?> task = (Task<?>) nearby.missingPermissionFailure(getClass().getClassLoader(), "BLUETOOTH_SCAN");
+    drain();
+    ApiException e = (ApiException) task.getException();
+    assertEquals(8037, e.getStatusCode());
+    assertEquals("8037: MISSING_PERMISSION_BLUETOOTH_SCAN", e.getMessage());
+  }
 }

@@ -3324,6 +3324,22 @@ most 4096, or `storeBytes` fails with `ApiException` 40000 `MAX_SIZE_EXCEEDED. M
 entry and answers 0. `deleteBytes` answers whether anything was deleted. The `blockstore` command's
 `put` is the test's own and is not limited.
 
+#### Permissions Play services checks
+
+The simulated clients refuse an app that lacks a permission as Play services 26.48.32 does on an
+Android 37.2 emulator, so an app's own permission flow is exercised (grant or deny with
+`permissions` or `adb shell pm grant|revoke`):
+
+| Client | Without the permission |
+| --- | --- |
+| `FusedLocationProviderClient` `getLastLocation`, `getCurrentLocation`, `getLocationAvailability`, `requestLocationUpdates` | the Task fails with `SecurityException` `uid N does not have any of [android.permission.ACCESS_FINE_LOCATION, android.permission.ACCESS_COARSE_LOCATION].`; `flushLocations` names them coarse first; `removeLocationUpdates` needs neither |
+| `GeofencingClient.addGeofences` | coarse is not enough: `SecurityException` `uid N does not have android.permission.ACCESS_FINE_LOCATION.`; `removeGeofences` needs nothing |
+| `ActivityRecognitionClient`, every call, removing too | `SecurityException` `Activity detection usage requires the ACTIVITY_RECOGNITION permission` (`com.google.android.gms.permission.ACTIVITY_RECOGNITION` for an app targeting below 29) |
+| `ConnectionsClient.startAdvertising` / `startDiscovery` | `ApiException` for the first one missing: `ACCESS_WIFI_STATE` 8032 and `CHANGE_WIFI_STATE` 8033 (declared), then `BLUETOOTH_ADVERTISE` 8038 to advertise, or `NEARBY_WIFI_DEVICES` 8029, `BLUETOOTH_SCAN` 8037, `ACCESS_COARSE_LOCATION` 8034 and `ACCESS_FINE_LOCATION` 8036 to discover, as `8032: MISSING_PERMISSION_ACCESS_WIFI_STATE` |
+
+With every permission held, an emulator without radios then fails Nearby with 8 `INTERNAL_ERROR`;
+the simulator advertises and discovers. A coarse-only app is given the precise location.
+
 #### Map tiles
 
 Google Maps' `MapView` / `GoogleMap` (the `maps` client) and the car host's `PlaceListMapTemplate`

@@ -3,6 +3,7 @@ package ee.schimke.composeai.simulator.gms.location;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.location.Location;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,6 +27,9 @@ public final class GmsLocationClients {
   static final String GEOFENCING_CLIENT = "com.google.android.gms.location.GeofencingClient";
   static final String SETTINGS_CLIENT = "com.google.android.gms.location.SettingsClient";
   static final String ACTIVITY_CLIENT = "com.google.android.gms.location.ActivityRecognitionClient";
+
+  static final String FINE_LOCATION = "android.permission.ACCESS_FINE_LOCATION";
+  static final String COARSE_LOCATION = "android.permission.ACCESS_COARSE_LOCATION";
 
   private GmsLocationClients() {}
 
@@ -113,6 +117,26 @@ public final class GmsLocationClients {
       return GmsLocationTasks.deferredFailure(loader, engine.mainExecutor(), error);
     }
 
+    /**
+     * The Task Play services fails with when the app holds none of {@code anyOf}, as an emulator
+     * words it, or null when it holds one. The order of {@code anyOf} is the order of the message.
+     */
+    Object refusedWithout(String... anyOf) {
+      Context context = engine.context();
+      if (context == null) return null;
+      for (String permission : anyOf) {
+        if (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+          return null;
+        }
+      }
+      int uid = context.getApplicationInfo().uid;
+      String message =
+          anyOf.length == 1
+              ? "uid " + uid + " does not have " + anyOf[0] + "."
+              : "uid " + uid + " does not have any of [" + String.join(", ", anyOf) + "].";
+      return fail(new SecurityException(message));
+    }
+
     private static boolean returnsTask(Method method) {
       return "com.google.android.gms.tasks.Task".equals(method.getReturnType().getName());
     }
@@ -125,6 +149,8 @@ public final class GmsLocationClients {
 
     @Override
     Object handle(String name, Method method, Object[] args) {
+      Object refused = refusal(name);
+      if (refused != null) return refused;
       switch (name) {
         case "getLastLocation":
           {
@@ -172,6 +198,21 @@ public final class GmsLocationClients {
           return ok(null);
         default:
           return ok(null);
+      }
+    }
+
+    /** Every call but removing updates needs a location permission; flushing names them coarse first. */
+    private Object refusal(String name) {
+      switch (name) {
+        case "getLastLocation":
+        case "getCurrentLocation":
+        case "getLocationAvailability":
+        case "requestLocationUpdates":
+          return refusedWithout(FINE_LOCATION, COARSE_LOCATION);
+        case "flushLocations":
+          return refusedWithout(COARSE_LOCATION, FINE_LOCATION);
+        default:
+          return null;
       }
     }
 
@@ -478,6 +519,11 @@ public final class GmsLocationClients {
     Object handle(String name, Method method, Object[] args) {
       switch (name) {
         case "addGeofences":
+          {
+            // Coarse location is not enough for a geofence.
+            Object refused = refusedWithout(FINE_LOCATION);
+            if (refused != null) return refused;
+          }
           if (args.length >= 2 && args[1] instanceof PendingIntent) {
             engine.addGeofences(args[0], (PendingIntent) args[1]);
           }
@@ -535,6 +581,12 @@ public final class GmsLocationClients {
 
     @Override
     Object handle(String name, Method method, Object[] args) {
+      if (!mayRecognizeActivity()) {
+        // Every call, removing updates too.
+        return fail(
+            new SecurityException(
+                "Activity detection usage requires the ACTIVITY_RECOGNITION permission"));
+      }
       PendingIntent pi = findPendingIntent(args);
       switch (name) {
         case "requestActivityUpdates":
@@ -552,6 +604,20 @@ public final class GmsLocationClients {
         default:
           return ok(null);
       }
+    }
+
+    /**
+     * Android 10's runtime permission, or before an app targets it, Play services' own install-time
+     * one.
+     */
+    private boolean mayRecognizeActivity() {
+      Context context = engine.context();
+      if (context == null) return true;
+      String permission =
+          context.getApplicationInfo().targetSdkVersion >= 29
+              ? "android.permission.ACTIVITY_RECOGNITION"
+              : "com.google.android.gms.permission.ACTIVITY_RECOGNITION";
+      return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
 
     private static PendingIntent findPendingIntent(Object[] args) {

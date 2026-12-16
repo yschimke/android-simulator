@@ -204,11 +204,68 @@ public final class GmsNearby {
     }
   }
 
+  /** The first permission Play services finds missing on this device, or null. */
+  private String missingPermission(boolean advertise) {
+    if (app == null) return null;
+    return missingPermission(
+        advertise,
+        android.os.Build.VERSION.SDK_INT,
+        permission ->
+            app.checkSelfPermission("android.permission." + permission)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED);
+  }
+
+  /**
+   * The first permission Play services finds missing before advertising or discovering, in the
+   * order an Android 17 emulator checks them: the Wi-Fi state permissions an app must declare, then
+   * {@code BLUETOOTH_ADVERTISE} to advertise, or {@code NEARBY_WIFI_DEVICES}, {@code BLUETOOTH_SCAN}
+   * and coarse then fine location to discover. Null when none is missing.
+   */
+  static String missingPermission(
+      boolean advertise, int sdk, java.util.function.Predicate<String> granted) {
+    List<String> needed = new ArrayList<>();
+    needed.add("ACCESS_WIFI_STATE");
+    needed.add("CHANGE_WIFI_STATE");
+    if (advertise) {
+      if (sdk >= 31) needed.add("BLUETOOTH_ADVERTISE");
+    } else {
+      if (sdk >= 33) needed.add("NEARBY_WIFI_DEVICES");
+      if (sdk >= 31) needed.add("BLUETOOTH_SCAN");
+      needed.add("ACCESS_COARSE_LOCATION");
+      needed.add("ACCESS_FINE_LOCATION");
+    }
+    for (String permission : needed) {
+      if (!granted.test(permission)) return permission;
+    }
+    return null;
+  }
+
+  /** {@code ConnectionsStatusCodes}' MISSING_PERMISSION_* code for each permission. */
+  private static final Map<String, Integer> MISSING_PERMISSION_CODES =
+      Map.of(
+          "NEARBY_WIFI_DEVICES", 8029,
+          "ACCESS_WIFI_STATE", 8032,
+          "CHANGE_WIFI_STATE", 8033,
+          "ACCESS_COARSE_LOCATION", 8034,
+          "ACCESS_FINE_LOCATION", 8036,
+          "BLUETOOTH_SCAN", 8037,
+          "BLUETOOTH_ADVERTISE", 8038);
+
+  Object missingPermissionFailure(ClassLoader loader, String permission) {
+    return GmsNearbyTasks.deferredFailure(
+        loader,
+        main,
+        GmsNearbyTasks.apiException(
+            loader, MISSING_PERMISSION_CODES.get(permission), "MISSING_PERMISSION_" + permission));
+  }
+
   private Object handleStartAdvertising(ClassLoader loader, Object[] args) {
     Exception psErr = GmsNearbyTasks.playServicesError(loader);
     if (psErr != null) {
       return GmsNearbyTasks.deferredFailure(loader, main, psErr);
     }
+    String missing = missingPermission(true);
+    if (missing != null) return missingPermissionFailure(loader, missing);
     String endpointName = extractEndpointName(args.length > 0 ? args[0] : null);
     String serviceId = args.length > 1 && args[1] instanceof String ? (String) args[1] : "";
     Object callback = args.length > 2 ? args[2] : null;
@@ -249,6 +306,8 @@ public final class GmsNearby {
     if (psErr != null) {
       return GmsNearbyTasks.deferredFailure(loader, main, psErr);
     }
+    String missing = missingPermission(false);
+    if (missing != null) return missingPermissionFailure(loader, missing);
     String serviceId = args.length > 0 && args[0] instanceof String ? (String) args[0] : "";
     Object callback = args.length > 1 ? args[1] : null;
     Object options = args.length > 2 ? args[2] : null;
