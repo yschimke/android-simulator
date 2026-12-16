@@ -3320,6 +3320,14 @@ alone for ten minutes, queued tiles included. The map credits the server in its 
 network (`--network offline` stops them; cached tiles still draw), and a tile not loaded yet leaves
 its square blank until it arrives and the map redraws.
 
+#### TrustedTime
+
+`TrustedTime.createClient` (from an `Activity` or a `Context`) gives a client that reads the
+simulator's clock, as Play services 26.48.32 does on an emulator synced to network time:
+`computeCurrentUnixEpochMillis` and `computeCurrentInstant` are the device's wall-clock time
+(`clock` moves both), and `getLatestTimeSignal` is a signal with a 5 ms acquisition error whose
+`computeCurrentInstant` has the time and no estimated error. After `dispose`, all three are null.
+
 #### Cast
 
 The `cast` client is a network with one receiver, "Living Room TV" (a `Chromecast`); `addDevice`
