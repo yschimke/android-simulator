@@ -1748,6 +1748,8 @@ public final class GmsAuth {
         authorized = false;
         synchronized (this) {
           grants.clear();
+          // Consented resolutions not yet read fail rather than undo the sign-out.
+          voidResolutionsOf(java.util.Set.of(), true);
         }
         others.clear();
         break;

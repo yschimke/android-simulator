@@ -203,7 +203,13 @@ public class GmsAuthTest {
     auth.finishGrant(0, regrant);
 
     // A restart on the same device keeps them.
-    JSONObject saved = auth.saveAccount();
+    JSONObject beforeSignOut = auth.saveAccount();
+    int signedOut = auth.awaitGrant(java.util.List.of("fitness"));
+    auth.consentedBy(signedOut);
+    auth.command(new JSONObject().put("action", "signOut"));
+    assertTrue("signing the device out voids it", auth.takeVoidedGrant(signedOut));
+    auth.loadAccount(beforeSignOut);
+    JSONObject saved = beforeSignOut;
     GmsAuth restarted = GmsAuth.installForTest(null, queue::add);
     restarted.loadAccount(saved);
     assertTrue(restarted.hasGrant(java.util.List.of("email", "drive")));
