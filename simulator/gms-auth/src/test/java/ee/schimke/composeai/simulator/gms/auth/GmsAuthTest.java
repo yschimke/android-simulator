@@ -175,6 +175,18 @@ public class GmsAuthTest {
     auth.command(new JSONObject().put("selectAccount", first));
     assertTrue(auth.hasGrant(java.util.List.of("calendar")));
 
+    // A grant leaves with its account: an account added later, even on a reused id, has none.
+    int bobs = auth.awaitGrant(java.util.List.of("contacts"));
+    auth.command(new JSONObject().put("selectAccount", "bob@example.com"));
+    auth.consentedBy(bobs);
+    auth.finishGrant(0, bobs);
+    assertTrue(auth.hasGrant(java.util.List.of("contacts")));
+    auth.command(new JSONObject().put("removeAccount", "bob@example.com"));
+    auth.command(new JSONObject().put("addAccount", new JSONObject().put("email", "carol@example.com")));
+    auth.command(new JSONObject().put("selectAccount", "carol@example.com"));
+    assertFalse(auth.hasGrant(java.util.List.of("contacts")));
+    auth.command(new JSONObject().put("selectAccount", first));
+
     // A restart on the same device keeps them.
     JSONObject saved = auth.saveAccount();
     GmsAuth restarted = GmsAuth.installForTest(null, queue::add);

@@ -385,6 +385,7 @@ public final class GmsAuth {
       showPicker(
           requester,
           requestCode,
+          intent.getIntExtra(EXTRA_GRANT_REQUEST, -1),
           new PickerSink() {
             @Override
             public void deliver(android.app.Activity activity, int code, int status) {
@@ -394,8 +395,6 @@ public final class GmsAuth {
               if (intent.hasExtra(EXTRA_GRANT_REQUEST)) {
                 int grantRequest = intent.getIntExtra(EXTRA_GRANT_REQUEST, -1);
                 data.putExtra(EXTRA_GRANT_REQUEST, grantRequest);
-                // The account picked consents, whichever is current when the app reads it.
-                if (status == 0) consentedBy(grantRequest);
               }
               int resultCode =
                   status == 0
@@ -893,6 +892,22 @@ public final class GmsAuth {
    * the next account current, or leaves the device signed out when it was the last.
    */
   synchronized void removeAccount(String address) throws JSONException {
+    try {
+      removeAccountKeepingGrants(address);
+    } finally {
+      pruneGrants();
+    }
+  }
+
+  /** Forgets the grants of user ids no account on the device holds, so a reused id has none. */
+  private synchronized void pruneGrants() {
+    java.util.Set<String> held = new java.util.HashSet<>();
+    if (signedIn) held.add(userId);
+    for (JSONObject other : others) held.add(other.optString("userId"));
+    grants.keySet().retainAll(held);
+  }
+
+  private void removeAccountKeepingGrants(String address) throws JSONException {
     JSONObject app = appAccount();
     if (app != null && address.equalsIgnoreCase(app.optString("email"))) clearAppSignIn();
     if (isCurrent(address)) {
@@ -953,6 +968,7 @@ public final class GmsAuth {
       retiredIds.clear();
     }
     if (app != null && !hasAccount(app.optString("email"))) clearAppSignIn();
+    pruneGrants();
   }
 
   /** While {@link #setAccounts} runs: ids of the accounts being replaced, which new ones avoid. */
@@ -1023,6 +1039,9 @@ public final class GmsAuth {
     /** The account picked, waiting on the consent step; null while choosing. */
     JSONObject consentFor;
 
+    /** The {@code authorize} resolution this picker answers, or -1. */
+    int grantRequest = -1;
+
     PickerRequest(int id, android.app.Activity requester, int requestCode, PickerSink sink) {
       this.id = id;
       this.requester = requester;
@@ -1053,8 +1072,15 @@ public final class GmsAuth {
    * resolves.
    */
   synchronized void showPicker(android.app.Activity requester, int requestCode, PickerSink sink) {
+    showPicker(requester, requestCode, -1, sink);
+  }
+
+  /** [grantRequest]: the {@code authorize} resolution the picker answers, or -1. */
+  synchronized void showPicker(
+      android.app.Activity requester, int requestCode, int grantRequest, PickerSink sink) {
     used = true;
     PickerRequest request = new PickerRequest(nextRequestId++, requester, requestCode, sink);
+    request.grantRequest = grantRequest;
     if (errorCode != 0) {
       finish(request, errorCode, "error " + errorCode);
       return;
@@ -1235,6 +1261,9 @@ public final class GmsAuth {
   }
 
   private void finish(PickerRequest request, int status, String answer) {
+    // The account picked consents to the resolution's scopes, on screen or not, whichever is
+    // current when the app reads the result.
+    if (status == 0 && request.grantRequest > 0) consentedBy(request.grantRequest);
     if (request.screen != null) {
       request.screen.complete(status);
     } else {
