@@ -76,6 +76,15 @@ public final class Credentials {
     default String account() {
       return null;
     }
+
+    /**
+     * Why the option [optionData] got no credential when the account is signed in: {@code reauth}
+     * (Sign in with Google, an unregistered server client: the account chooser, then "[16] Account
+     * reauth failed."), {@code unregistered}, or null.
+     */
+    default String refusal(Bundle optionData) {
+      return null;
+    }
   }
 
   public static volatile GoogleAccounts googleAccounts;
@@ -261,7 +270,7 @@ public final class Credentials {
         } else if ((google = google(request)) != null) {
           answerGoogle(pending, google);
         } else {
-          failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available.");
+          failWithoutCredential(pending);
         }
     }
   }
@@ -319,6 +328,74 @@ public final class Credentials {
     }
   }
 
+  /** Requests prepared with {@code prepareGetCredential}, by their pending handle. */
+  private static final Map<Object, GetCredentialRequest> prepared =
+      java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+  static final String QUERY_PERMISSION =
+      "android.permission.CREDENTIAL_MANAGER_QUERY_CANDIDATE_CREDENTIALS";
+
+  /**
+   * {@code prepareGetCredential}: a framework {@code PrepareGetCredentialResponse} whose queries
+   * ({@code hasCredentialResults} and the rest) the framework's own code refuses with "caller
+   * doesn't have the permission to query credential results", as on a device for an app without
+   * the privileged {@link #QUERY_PERMISSION}; its pending handle shows the request later.
+   */
+  public static void prepare(
+      GetCredentialRequest request,
+      android.os.CancellationSignal signal,
+      Executor executor,
+      OutcomeReceiver<android.credentials.PrepareGetCredentialResponse, GetCredentialException>
+          callback) {
+    if (signal != null && signal.isCanceled()) return;
+    try {
+      boolean permitted =
+          app().checkSelfPermission(QUERY_PERMISSION)
+              == android.content.pm.PackageManager.PERMISSION_GRANTED;
+      Class<?> internalType = Class.forName("android.credentials.PrepareGetCredentialResponseInternal");
+      Object internal =
+          internalType
+              .getConstructor(
+                  boolean.class,
+                  java.util.Set.class,
+                  boolean.class,
+                  boolean.class,
+                  android.app.PendingIntent.class)
+              .newInstance(permitted, new java.util.HashSet<String>(), false, false, null);
+      Class<?> transport =
+          Class.forName("android.credentials.CredentialManager$GetCredentialTransportPendingUseCase");
+      java.lang.reflect.Constructor<android.credentials.PrepareGetCredentialResponse> constructor =
+          android.credentials.PrepareGetCredentialResponse.class.getDeclaredConstructor(
+              internalType, transport);
+      constructor.setAccessible(true);
+      android.credentials.PrepareGetCredentialResponse response =
+          constructor.newInstance(internal, null);
+      prepared.put(response.getPendingGetCredentialHandle(), request);
+      executor.execute(() -> callback.onResult(response));
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      GetCredentialException error =
+          new GetCredentialException(GetCredentialException.TYPE_UNKNOWN, String.valueOf(e));
+      executor.execute(() -> callback.onError(error));
+    }
+  }
+
+  /** {@code getCredential} with a prepared request's pending handle: that request, now. */
+  public static void getPrepared(
+      Object handle,
+      android.os.CancellationSignal signal,
+      Executor executor,
+      OutcomeReceiver<GetCredentialResponse, GetCredentialException> callback) {
+    GetCredentialRequest request = prepared.get(handle);
+    if (request == null) {
+      GetCredentialException error =
+          new GetCredentialException(
+              GetCredentialException.TYPE_UNKNOWN, "the pending handle was not prepared here");
+      executor.execute(() -> callback.onError(error));
+      return;
+    }
+    get(request, signal, executor, callback);
+  }
+
   /**
    * Answers {@code CredentialManager.clearCredentialState}: tells the app the active credential
    * session state is cleared, without showing UI or hanging on Robolectric's absent service.
@@ -329,6 +406,37 @@ public final class Credentials {
       Executor executor,
       OutcomeReceiver<Void, ClearCredentialStateException> callback) {
     if (signal != null && signal.isCanceled()) return;
+    List<android.content.ComponentName> providers = CredentialProviders.enabled(app());
+    if (!providers.isEmpty()) {
+      // Each enabled provider hears of it first, as the system tells them before it answers.
+      CredentialProviders.clear(
+          app(),
+          request,
+          () -> {
+            Protocol sink = protocol;
+            if (signal != null && signal.isCanceled()) {
+              // The app gave up while the providers were clearing: no answer, as for get and
+              // create.
+              if (sink != null) {
+                sink.event(
+                    "credentials",
+                    new Protocol.Json().put("op", "clear").put("state", "cancelled").object());
+              }
+              return;
+            }
+            executor.execute(() -> callback.onResult(null));
+            if (sink != null) {
+              sink.event(
+                  "credentials",
+                  new Protocol.Json()
+                      .put("op", "clear")
+                      .put("state", "cleared")
+                      .put("providers", providers.size())
+                      .object());
+            }
+          });
+      return;
+    }
     executor.execute(() -> callback.onResult(null));
     Protocol sink = protocol;
     if (sink != null) {
@@ -363,6 +471,36 @@ public final class Credentials {
       if (!GOOGLE_ID.equals(option.getType())) continue;
       Bundle data = accounts.credential(option.getCredentialRetrievalData());
       if (data != null) return data;
+    }
+    return null;
+  }
+
+  /**
+   * Nothing to answer [pending] with: an unregistered Sign in with Google client fails as Play
+   * services refuses it (the account chooser, then "[16] Account reauth failed."); a Google-only
+   * request with Play services' wording, without the framework's period; anything else with the
+   * framework's "No credentials available.".
+   */
+  private static void failWithoutCredential(Request pending) {
+    GetCredentialRequest request = pending.get;
+    if ("reauth".equals(googleRefusal(request))) {
+      event(pending, "answered", "google reauth");
+      failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "[16] Account reauth failed.");
+    } else if (asksFor(request, GOOGLE_ID) && !asksFor(request, PASSWORD)) {
+      failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available");
+    } else {
+      failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available.");
+    }
+  }
+
+  /** The first Google ID option's refusal ({@link GoogleAccounts#refusal}), or null. */
+  private static String googleRefusal(GetCredentialRequest request) {
+    GoogleAccounts accounts = googleAccounts;
+    if (accounts == null) return null;
+    for (CredentialOption option : request.getCredentialOptions()) {
+      if (!GOOGLE_ID.equals(option.getType())) continue;
+      String refusal = accounts.refusal(option.getCredentialRetrievalData());
+      if (refusal != null) return refusal;
     }
     return null;
   }
@@ -499,6 +637,19 @@ public final class Credentials {
       else failCreate(pending, CreateCredentialException.TYPE_USER_CANCELED, "cancelled");
     } else if ("google".equals(answer) && pending.get != null) {
       Bundle google = google(pending.get);
+      String refusal = google == null ? googleRefusal(pending.get) : null;
+      if (refusal != null) {
+        // An unregistered server client id: Play services refuses it, as the automatic path does.
+        waiting.remove(pending);
+        if ("reauth".equals(refusal)) {
+          event(pending, "answered", "google reauth");
+          failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "[16] Account reauth failed.");
+        } else {
+          event(pending, "answered", "google " + refusal);
+          failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available");
+        }
+        return describe(pending).put("answered", true).object();
+      }
       if (google == null) {
         throw new IllegalArgumentException(
             "no Google account to answer with: sign one in with {\"cmd\":\"auth\",\"action\":\"signIn\"}");
@@ -1320,8 +1471,9 @@ public final class Credentials {
           return;
         }
         if (!asksFor(pending.get, PUBLIC_KEY)) {
-          // Passwords only, none saved anywhere: no sheet, as on a device.
-          failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available.");
+          // Passwords or Google only, nothing anywhere: no sheet, as on a device, and the same
+          // failure as without a provider sheet.
+          failWithoutCredential(pending);
           return;
         }
         // A person with their phone nearby signs in with it: the QR code, scanned. Only for a

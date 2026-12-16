@@ -69,6 +69,9 @@ final class CredentialProviders {
       "android.service.credentials.IBeginCreateCredentialCallback";
   private static final int ON_BEGIN_GET = IBinder.FIRST_CALL_TRANSACTION;
   private static final int ON_BEGIN_CREATE = IBinder.FIRST_CALL_TRANSACTION + 1;
+  private static final int ON_CLEAR = IBinder.FIRST_CALL_TRANSACTION + 2;
+  private static final String CLEAR_CALLBACK =
+      "android.service.credentials.IClearCredentialStateCallback";
   private static final int ON_SUCCESS = IBinder.FIRST_CALL_TRANSACTION;
   private static final int ON_FAILURE = IBinder.FIRST_CALL_TRANSACTION + 1;
 
@@ -256,6 +259,20 @@ final class CredentialProviders {
     return out;
   }
 
+  /**
+   * Tells every enabled provider the app cleared its credential state ({@code
+   * onClearCredentialState}), as the system does on {@code clearCredentialState}: a provider that
+   * keeps a session for the app (a remembered account) forgets it. [done] runs on the main thread
+   * once each answered, or after {@link #beginTimeoutMs}.
+   */
+  static void clear(Context app, android.credentials.ClearCredentialStateRequest request, Runnable done) {
+    android.service.credentials.ClearCredentialStateRequest forProviders =
+        new android.service.credentials.ClearCredentialStateRequest(
+            callingAppInfo(app), request.getData());
+    ask(app, ON_CLEAR, CLEAR_CALLBACK, component -> forProviders, null, entries -> done.run(),
+        (component, label, response) -> Collections.emptyList());
+  }
+
   /** The fill-in for a create entry's PendingIntent: the whole request. */
   static Intent createFillIn(Context app, CreateCredentialRequest request) {
     return new Intent()
@@ -374,7 +391,9 @@ final class CredentialProviders {
                 return true;
               }
               data.enforceInterface(callbackDescriptor);
-              if (which == ON_SUCCESS) {
+              if (which == ON_SUCCESS && creator == null) {
+                oneDone.run();
+              } else if (which == ON_SUCCESS) {
                 R response = data.readInt() != 0 ? creator.createFromParcel(data) : null;
                 if (response != null) {
                   try {

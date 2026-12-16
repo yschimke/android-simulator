@@ -2617,6 +2617,7 @@ class Commands:
         error_code: Any = None,
         fido_available: Any = None,
         authorized: Any = None,
+        server_client_ids: Any = None,
         sms_consent: Any = None,
         message: Any = None,
         full: Any = None,
@@ -2639,6 +2640,7 @@ class Commands:
           picker: auto / ask / cancel
           phone_hint: pick / cancel
           answer: `account` / `continue` / `cancel` / a status
+          server_client_ids: the registered web clients; `null` for any
           sms_consent: allow / deny
         """
         return self._send(
@@ -2668,6 +2670,7 @@ class Commands:
                 "errorCode": error_code,
                 "fidoAvailable": fido_available,
                 "authorized": authorized,
+                "serverClientIds": server_client_ids,
                 "smsConsent": sms_consent,
                 "message": message,
                 "full": full,

@@ -11,6 +11,7 @@ import android.credentials.CredentialManager;
 import android.credentials.GetCredentialException;
 import android.credentials.GetCredentialRequest;
 import android.credentials.GetCredentialResponse;
+import android.credentials.PrepareGetCredentialResponse;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.OutcomeReceiver;
@@ -44,6 +45,32 @@ public class SimulatorShadowCredentialManager {
       Executor executor,
       OutcomeReceiver<CreateCredentialResponse, CreateCredentialException> callback) {
     Credentials.create(request, cancellationSignal, executor, callback);
+  }
+
+  /**
+   * {@code prepareGetCredential}: the response an app without {@code
+   * CREDENTIAL_MANAGER_QUERY_CANDIDATE_CREDENTIALS} (a privileged permission) gets on a device, its
+   * queries refused, and a pending handle that {@link #getCredential(Context,
+   * PrepareGetCredentialResponse.PendingGetCredentialHandle, CancellationSignal, Executor,
+   * OutcomeReceiver)} shows as the prepared request.
+   */
+  @Implementation
+  protected void prepareGetCredential(
+      GetCredentialRequest request,
+      CancellationSignal cancellationSignal,
+      Executor executor,
+      OutcomeReceiver<PrepareGetCredentialResponse, GetCredentialException> callback) {
+    Credentials.prepare(request, cancellationSignal, executor, callback);
+  }
+
+  @Implementation
+  protected void getCredential(
+      Context context,
+      PrepareGetCredentialResponse.PendingGetCredentialHandle handle,
+      CancellationSignal cancellationSignal,
+      Executor executor,
+      OutcomeReceiver<GetCredentialResponse, GetCredentialException> callback) {
+    Credentials.getPrepared(handle, cancellationSignal, executor, callback);
   }
 
   @Implementation
