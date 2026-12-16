@@ -5,4 +5,6 @@ import com.google.android.gms.common.data.DataHolder;
 
 public class DataEventBuffer {
   public DataEventBuffer(DataHolder holder) {}
+
+  public void release() {}
 }

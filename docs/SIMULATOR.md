@@ -6535,6 +6535,35 @@ stdout too — is prefixed with its device, `[phone] ` or `[watch] `. `RemoteAct
 `PhoneTypeHelper` work across the pair too. A prototype; the design, evidence and what is
 missing are in [`design/SIMULATOR_DATALAYER.md`](design/SIMULATOR_DATALAYER.md).
 
+### Limits and errors Play services reports
+
+The Data Layer refuses what Play services refuses, with its status codes and words (measured on
+Wear OS 5.1 and 6.0 emulators, Play services 24.35 and 25.11, which agree):
+
+| Call | Answer |
+| --- | --- |
+| `sendMessage` / `sendRequest` to the local node | delivered to the app's own listeners, `RpcService`s and services, from its own node id |
+| `sendMessage` to a node that is not connected (an unknown id, `""`, `*`) | `4000: TARGET_NODE_NOT_CONNECTED` |
+| `sendRequest` to a node that is not connected | never answered |
+| a request whose `RpcService` task fails or is cancelled, or that nothing answers | `15: TIMEOUT` after 60 s (the `config` `requestTimeoutMs`) |
+| a request answered with `null` | an empty array |
+| a message or request over 1,040,160 bytes | `8: data parcel size N bytes` (the binder call's parcel; Play services' own call above about 512 KB never completes, which is not simulated) |
+| `putDataItem` over 102,384 bytes (a `DataMap` with one byte array: 102,363) | `4003: DATA_ITEM_TOO_LARGE` |
+| a path without one leading `/`, or empty, for `PutDataRequest` | `IllegalArgumentException` (the library's own check) |
+| `getDataItem` with a `*` or no node | `13: ERROR` |
+| `getDataItems` of a URI that is not `wear:` | `8: ` |
+| `getFdForAsset` of an unknown digest; of an `Asset.createFromBytes` | `4005: ASSET_UNAVAILABLE`; `IllegalArgumentException("invalid asset")` |
+| an asset's `DataItemAsset.getId()` | its SHA-1 in URL-safe base64, no padding |
+| `addLocalCapability` of one the node has, or of `""`; `removeLocalCapability` of one it lacks | `4006: DUPLICATE_CAPABILITY`; `4007: UNKNOWN_CAPABILITY` |
+| `openChannel` to a node that is not connected | `13: ERROR` |
+| on a watch, `getCompanionPackageForNode` of a node that is not its phone | `10: DEVELOPER_ERROR` |
+| `getNodeId` | `13: ERROR` |
+| a `DataEventBuffer` kept after `onDataChanged` returns | released: `get` throws `IllegalArgumentException("Buffer is closed.")` (freeze what you keep) |
+| a deleted item's event | `TYPE_DELETED`, `getData()` null |
+
+Adding a listener twice, removing an unknown one, and deleting what is not there succeed, as in Play
+services. A channel to the local node, which Play services opens, fails here with `13: ERROR`.
+
 ### The agent as the peer
 
 `--data-layer agent` (with `--control stdio`) simulates the Data Layer for one app with no second
@@ -6559,7 +6588,7 @@ on either side is also a `datalayer` event of kind `channel` (`state` `opened`, 
 | `put` / `delete` | `node?`, `path`, a payload, `assets?` | writes or deletes a data item, delivered to listeners and services |
 | `message` / `request` | `node?`, `path`, a payload | sends a message, or a request the app answers (a `send` event of type `response`) |
 | `reply` | `requestId`, a payload or `error`; `result` for a remote activity; `responseUrl` for OAuth | answers the app's request |
-| `config` | `requestTimeoutMs` | sets how long the app's requests wait (default 30 s, then `TIMEOUT`) |
+| `config` | `requestTimeoutMs` | sets how long the app's requests wait (default 60 s, as Play services, then `TIMEOUT`) |
 | `channelOpen` | `node?`, `path`, `channel?` (a token; one is made up) | opens a `ChannelClient` channel to the app (`onChannelOpened`, `CHANNEL_EVENT` services); answers its `channel` token |
 | `channelWrite` | `channel`, a payload | writes bytes the app's input stream reads |
 | `channelEof` | `channel` | closes its output: the app's input ends (`onInputClosed`) |
@@ -6568,7 +6597,7 @@ on either side is also a `datalayer` event of kind `channel` (`state` `opened`, 
 A payload is `text`, `data` (base64) or `dataMap` (JSON: strings, booleans and ints bare, other
 values `{"type":"long"|"float"|"double"|"bytes"|"string[]"|"stringList"|"intList"|"dataMapList"|…,
 "value":…}`, nested objects as `DataMap`s; `"list"` picks the list type from its elements). `node` defaults to the only connected peer; with none, the app's
-`sendMessage` / `sendRequest` fail with `TARGET_NODE_NOT_CONNECTED`.
+`sendMessage` fails with `TARGET_NODE_NOT_CONNECTED` and its `sendRequest` is never answered.
 
 ### No companion app on the phone
 

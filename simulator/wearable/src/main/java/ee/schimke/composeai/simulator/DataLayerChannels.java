@@ -60,7 +60,9 @@ final class DataLayerChannels implements ChannelPipes.Events {
   // The client's calls
 
   Task<ChannelClient.Channel> open(String nodeId, String path) {
-    if (!node.isPeer(nodeId)) return node.laterFailure(DataLayer.notConnected(nodeId));
+    // Play services fails a channel to a node it does not know with ERROR, not
+    // TARGET_NODE_NOT_CONNECTED as a message.
+    if (!node.isPeer(nodeId)) return node.laterFailure(DataLayer.status(DataLayer.ERROR, "ERROR"));
     ChannelPipes.Pipe pipe = pipes.open(nodeId, path);
     report(pipe, "opened", "out", null, null);
     return node.later(channel(pipe));
