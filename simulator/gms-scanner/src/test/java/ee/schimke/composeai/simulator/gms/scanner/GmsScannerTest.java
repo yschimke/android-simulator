@@ -85,6 +85,13 @@ public class GmsScannerTest {
     Task<Barcode> canceled = client.startScan();
     assertTrue(canceled.isCanceled());
 
+    scanner.command(new JSONObject().put("barcodeOutcome", "error"));
+    Task<Barcode> back = client.startScan();
+    drain();
+    assertEquals(
+        GmsScannerTasks.MLKIT_INTERNAL, ((MlKitException) back.getException()).getErrorCode());
+    assertEquals("Failed to scan code.", back.getException().getMessage());
+
     scanner.command(
         new JSONObject().put("barcodeOutcome", "error").put("barcodeErrorCode", 207));
     Task<Barcode> failed = client.startScan();
@@ -92,6 +99,7 @@ public class GmsScannerTest {
     assertFalse(failed.isSuccessful());
     assertTrue(failed.getException() instanceof MlKitException);
     assertEquals(207, ((MlKitException) failed.getException()).getErrorCode());
+    assertEquals("Failed to scan code.", failed.getException().getMessage());
 
     scanner.command(new JSONObject().put("action", "clear"));
     PlayServices.set(PlayServices.State.NONE);

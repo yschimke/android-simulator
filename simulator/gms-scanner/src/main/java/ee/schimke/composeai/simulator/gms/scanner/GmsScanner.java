@@ -383,10 +383,12 @@ public final class GmsScanner {
       case "canceled":
         return GmsScannerTasks.canceledTask(loader);
       case "error":
+        // Play services' scanner answers Back with INTERNAL (13) and this message; its close
+        // button cancels the task instead ("canceled").
         return GmsScannerTasks.deferredFailure(
             loader,
             main,
-            GmsScannerTasks.mlKitException(loader, "Simulated code scan error", barcodeErrorCode));
+            GmsScannerTasks.mlKitException(loader, "Failed to scan code.", barcodeErrorCode));
       default:
         BarcodeSpec spec;
         synchronized (barcodeQueue) {
