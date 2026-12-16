@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.9.0](https://github.com/yschimke/android-simulator/compare/v1.8.0...v1.9.0) (2026-12-16)
+
+
+### Features
+
+* **crawl:** add --backend apksim, driving the bridge with --keep-alive ([#631](https://github.com/yschimke/android-simulator/issues/631)) ([9cb26ef](https://github.com/yschimke/android-simulator/commit/9cb26efbd837cdf9dddcbc4ee36cb117fcaca3a7))
+* **simulator:** a shots verb for golden screenshots of an app's screens ([#620](https://github.com/yschimke/android-simulator/issues/620)) ([0774419](https://github.com/yschimke/android-simulator/commit/07744191b89f134db77a7cd6f370481d1bea5795))
+* **simulator:** android-simulator crawl, a sitemap of an app with no test code ([#624](https://github.com/yschimke/android-simulator/issues/624)) ([5b30f5d](https://github.com/yschimke/android-simulator/commit/5b30f5d493a1fb5b27ec02ae970ce5cd835047a5))
+* **simulator:** Google Password Manager as the passkey provider ([#629](https://github.com/yschimke/android-simulator/issues/629)) ([9eab262](https://github.com/yschimke/android-simulator/commit/9eab262e55cb9dd5fd785abef8644f5fa29bb740))
+* **simulator:** pair an apksim device over the Wear Data Layer, behind --experimental ([#628](https://github.com/yschimke/android-simulator/issues/628)) ([1b39c4c](https://github.com/yschimke/android-simulator/commit/1b39c4ce669f0800dca507b974c52938e1fd42ab))
+* **simulator:** prepareGetCredential, Sign in with Google refusals, providers' clear ([#633](https://github.com/yschimke/android-simulator/issues/633)) ([8f2cb65](https://github.com/yschimke/android-simulator/commit/8f2cb650d73980c9949b71888b82fb69a277b087))
+* **simulator:** report an ANR with the main thread's stack ([#623](https://github.com/yschimke/android-simulator/issues/623)) ([9650929](https://github.com/yschimke/android-simulator/commit/9650929a7064c044c558d1408eb15c43387aac86))
+* **simulator:** restart an apksim app from the bridge, for crawl ([#627](https://github.com/yschimke/android-simulator/issues/627)) ([6a4c9fa](https://github.com/yschimke/android-simulator/commit/6a4c9fa9d695a6479d805ba78a80a28c14d6cce9))
+* **simulator:** serviceStubs lists the system-service calls nothing answered ([#621](https://github.com/yschimke/android-simulator/issues/621)) ([8136680](https://github.com/yschimke/android-simulator/commit/8136680b0082e27ff648ff85a7cc38d40a1f1372))
+* **simulator:** third-party credential providers ([#632](https://github.com/yschimke/android-simulator/issues/632)) ([cbc630b](https://github.com/yschimke/android-simulator/commit/cbc630b41d5595a20d9e727ee6ff564f2295e71a))
+
+
+### Bug Fixes
+
+* **simulator:** appUpdateInfo's availableVersionCode with no update, as Play answers ([#637](https://github.com/yschimke/android-simulator/issues/637)) ([a49176a](https://github.com/yschimke/android-simulator/commit/a49176aa6db78d7d8c2d5d763b5bd8c9b09b44c3))
+* **simulator:** authorize asks for consent first, and the phone number hint answers ([#639](https://github.com/yschimke/android-simulator/issues/639)) ([70dafdc](https://github.com/yschimke/android-simulator/commit/70dafdc586a54e300b279c3cf8f8dbc3556163ac))
+* **simulator:** Block Store's limits and Play services' version, as on an emulator ([#634](https://github.com/yschimke/android-simulator/issues/634)) ([1e2be22](https://github.com/yschimke/android-simulator/commit/1e2be22131c055cd16672e94197832ede995bfb3))
+* **simulator:** fused location is unavailable until the app asks for a location ([#638](https://github.com/yschimke/android-simulator/issues/638)) ([0d43436](https://github.com/yschimke/android-simulator/commit/0d43436c2575639394e2ac53c0f9cd77b4eeb10a))
+* **simulator:** load an APK's linked libraries' JNI_OnLoad only when asked for by name ([#622](https://github.com/yschimke/android-simulator/issues/622)) ([086a56b](https://github.com/yschimke/android-simulator/commit/086a56b0af9140db7160d90d1ebe37cdcc3ec9e9))
+* **simulator:** SMS Retriever and User Consent hear incoming messages ([#636](https://github.com/yschimke/android-simulator/issues/636)) ([fe451f9](https://github.com/yschimke/android-simulator/commit/fe451f96e208040632a107e96021103a9890efeb))
+* **simulator:** TrustedTime from an activity, and its latest time signal ([#635](https://github.com/yschimke/android-simulator/issues/635)) ([663862c](https://github.com/yschimke/android-simulator/commit/663862ca6b0f989c5bc0eb9841bb900217006583))
+
 ## [1.8.0](https://github.com/yschimke/android-simulator/compare/v1.7.0...v1.8.0) (2026-12-15)
 
 
