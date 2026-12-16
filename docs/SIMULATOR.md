@@ -1341,8 +1341,8 @@ the spec's purposes, user-authentication requirement and attestation are not enf
 
 #### Credential Manager on a watch
 
-On a watch (`--form-factor wear`) Credential Manager answers as Wear OS 6 does (Play services
-25.11, a watch not paired with a phone):
+On a watch (`--form-factor wear`) Credential Manager answers as Wear OS 6 does (measured on an
+emulator not paired with a phone, Play services 25.11):
 
 | Call | Answer |
 | --- | --- |
@@ -1353,9 +1353,9 @@ On a watch (`--form-factor wear`) Credential Manager answers as Wear OS 6 does (
 | `prepareGetCredential`'s `has…Results` | `SecurityException`, as on a phone |
 | Block Store (every call) | `ApiException` `17: API: Blockstore.API is not available on this device…` |
 
-A real watch has the Google accounts of the phone it is paired with, and none alone, where Sign in
-with Google finds "No credentials available"; the simulator's watch has its `auth` accounts either
-way. Answers on a watch paired with a phone were not measured.
+The simulator's watch has its `auth` accounts, as every physical watch has a Google account. Only
+an emulator without one answers Sign in with Google with "No credentials available". Answers on a
+watch paired with a phone were not measured.
 
 #### Passkeys (Google Password Manager)
 
