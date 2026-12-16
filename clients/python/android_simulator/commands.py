@@ -2610,6 +2610,7 @@ class Commands:
         select_account: Any = None,
         app_signed_in: Any = None,
         picker: Any = None,
+        phone_hint: Any = None,
         answer: Any = None,
         consent: Any = None,
         request_id: Any = None,
@@ -2636,6 +2637,7 @@ class Commands:
             clear
           app_signed_in: a boolean or an account's email
           picker: auto / ask / cancel
+          phone_hint: pick / cancel
           answer: `account` / `continue` / `cancel` / a status
           sms_consent: allow / deny
         """
@@ -2659,6 +2661,7 @@ class Commands:
                 "selectAccount": select_account,
                 "appSignedIn": app_signed_in,
                 "picker": picker,
+                "phoneHint": phone_hint,
                 "answer": answer,
                 "consent": consent,
                 "requestId": request_id,

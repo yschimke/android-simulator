@@ -104,6 +104,148 @@ public class GmsAuthTest {
     assertNull(GmsAuthClients.lastSignedInAccount(null, loader));
   }
 
+  @Test
+  public void authorizeAsksForConsentOnceThenGrantsAtOnce() throws Exception {
+    Object authz = GmsAuthClients.authorizationClient(null, loader);
+    Object request =
+        com.google.android.gms.auth.api.identity.TestAuthorizationRequest.of("email");
+
+    // The first request for a scope: a resolution, no token, as Play services' account screen.
+    Task<?> first = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, request);
+    drain();
+    assertTrue(first.isSuccessful());
+    assertNull(call(first.getResult(), "getAccessToken", new Class<?>[0]));
+
+    // Backing out of the screen: CANCELED, and still no grant.
+    try {
+      call(authz, "getAuthorizationResultFromIntent", new Class<?>[] {Intent.class}, (Object) null);
+      throw new AssertionError("expected a cancel");
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      assertEquals(GmsAuth.STATUS_CANCELED, ((ApiException) e.getCause()).getStatusCode());
+    }
+    Task<?> again = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, request);
+    drain();
+    assertNull(call(again.getResult(), "getAccessToken", new Class<?>[0]));
+
+    // The person picks the account: the scope is granted, and the next request is answered at once.
+    auth.finishGrant(0, auth.lastPendingGrant());
+    Task<?> granted = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, request);
+    drain();
+    assertNotNull(call(granted.getResult(), "getAccessToken", new Class<?>[0]));
+
+    // A new scope asks again; revokeAccess forgets every grant.
+    Object drive =
+        com.google.android.gms.auth.api.identity.TestAuthorizationRequest.of(
+            "https://www.googleapis.com/auth/drive.appdata");
+    Task<?> more = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, drive);
+    drain();
+    assertNull(call(more.getResult(), "getAccessToken", new Class<?>[0]));
+    auth.revokeAccess();
+    Task<?> revoked = (Task<?>) call(authz, "authorize", new Class<?>[] {Object.class}, request);
+    drain();
+    assertNull(call(revoked.getResult(), "getAccessToken", new Class<?>[0]));
+  }
+
+  @Test
+  public void grantsAreEachAccountsAndEachResolutionsAndSurviveARestart() throws Exception {
+    auth.command(
+        new JSONObject().put("addAccount", new JSONObject().put("email", "bob@example.com")));
+    int email = auth.awaitGrant(java.util.List.of("email"));
+    int drive = auth.awaitGrant(java.util.List.of("drive"));
+    // The first resolution, consented after the second started, grants its own scope only.
+    auth.finishGrant(0, email);
+    assertTrue(auth.hasGrant(java.util.List.of("email")));
+    assertFalse(auth.hasGrant(java.util.List.of("drive")));
+    auth.finishGrant(0, drive);
+    assertTrue(auth.hasGrant(java.util.List.of("drive")));
+
+    // Another account has none of them; switching back finds them again.
+    String first = auth.describe().getString("email");
+    auth.command(new JSONObject().put("selectAccount", "bob@example.com"));
+    assertFalse(auth.hasGrant(java.util.List.of("email")));
+    auth.command(new JSONObject().put("selectAccount", first));
+    assertTrue(auth.hasGrant(java.util.List.of("email")));
+
+    // Consented by one account, read after switching to another: the consenting account's.
+    int later = auth.awaitGrant(java.util.List.of("calendar"));
+    auth.consentedBy(later);
+    String aliceId = auth.describe().getString("userId");
+    auth.command(new JSONObject().put("selectAccount", "bob@example.com"));
+    assertEquals(aliceId, auth.finishGrant(0, later));
+    assertFalse(auth.hasGrant(java.util.List.of("calendar")));
+    auth.command(new JSONObject().put("selectAccount", first));
+    assertTrue(auth.hasGrant(java.util.List.of("calendar")));
+
+    // A grant leaves with its account: an account added later, even on a reused id, has none.
+    int bobs = auth.awaitGrant(java.util.List.of("contacts"));
+    auth.command(new JSONObject().put("selectAccount", "bob@example.com"));
+    auth.consentedBy(bobs);
+    auth.finishGrant(0, bobs);
+    assertTrue(auth.hasGrant(java.util.List.of("contacts")));
+    // Bob consents to another resolution and leaves before the app reads it: it is voided.
+    int voided = auth.awaitGrant(java.util.List.of("photos"));
+    auth.consentedBy(voided);
+    auth.command(new JSONObject().put("removeAccount", "bob@example.com"));
+    assertTrue(auth.takeVoidedGrant(voided));
+    auth.command(new JSONObject().put("addAccount", new JSONObject().put("email", "carol@example.com")));
+    auth.command(new JSONObject().put("selectAccount", "carol@example.com"));
+    assertFalse(auth.hasGrant(java.util.List.of("contacts")));
+    auth.command(new JSONObject().put("selectAccount", first));
+
+    // Consented, then revoked before the app read it: voided too.
+    int revoked = auth.awaitGrant(java.util.List.of("tasks"));
+    auth.consentedBy(revoked);
+    auth.revokeAccess();
+    assertTrue(auth.takeVoidedGrant(revoked));
+    assertFalse(auth.hasGrant(java.util.List.of("tasks")));
+    int regrant = auth.awaitGrant(java.util.List.of("email", "drive"));
+    auth.consentedBy(regrant);
+    auth.finishGrant(0, regrant);
+
+    // A restart on the same device keeps them.
+    JSONObject beforeSignOut = auth.saveAccount();
+    int signedOut = auth.awaitGrant(java.util.List.of("fitness"));
+    auth.consentedBy(signedOut);
+    auth.command(new JSONObject().put("action", "signOut"));
+    assertTrue("signing the device out voids it", auth.takeVoidedGrant(signedOut));
+    auth.loadAccount(beforeSignOut);
+    JSONObject saved = beforeSignOut;
+    GmsAuth restarted = GmsAuth.installForTest(null, queue::add);
+    restarted.loadAccount(saved);
+    assertTrue(restarted.hasGrant(java.util.List.of("email", "drive")));
+  }
+
+  @Test
+  public void phoneNumberHintFromIntentThrowsCanceledWithoutANumber() throws Exception {
+    Object signIn = GmsAuthClients.signInClient(null, loader);
+    try {
+      call(signIn, "getPhoneNumberFromIntent", new Class<?>[] {Intent.class}, (Object) null);
+      throw new AssertionError("expected a failure");
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      assertEquals(GmsAuth.STATUS_INTERNAL_ERROR, ((ApiException) e.getCause()).getStatusCode());
+    }
+  }
+
+  @Test
+  public void phoneHintKnobTakesPickOrCancel() throws Exception {
+    auth.command(new JSONObject().put("phoneHint", "cancel"));
+    try {
+      auth.command(new JSONObject().put("phoneHint", "maybe"));
+      throw new AssertionError("expected a refusal");
+    } catch (IllegalArgumentException expected) {
+      assertTrue(expected.getMessage().contains("pick or cancel"));
+    }
+  }
+
+  @Test
+  public void silentSignInFailsWithPlayServicesWording() throws Exception {
+    Task<?> t = (Task<?>) GmsAuthClients.googleSilentSignIn(null, loader);
+    drain();
+    ApiException e = (ApiException) t.getException();
+    assertEquals(GmsAuth.STATUS_SIGN_IN_REQUIRED, e.getStatusCode());
+    assertEquals("4: 4: ", e.getMessage());
+  }
+
   /** What the picker delivered: the status per request, in order. */
   private final java.util.List<Integer> delivered = new java.util.ArrayList<>();
 
