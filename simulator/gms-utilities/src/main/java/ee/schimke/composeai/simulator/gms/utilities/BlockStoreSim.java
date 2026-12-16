@@ -301,8 +301,64 @@ public final class BlockStoreSim {
     byte[] bytes = invokeBytes(storeBytesData, "getBytes");
     String key = invokeString(storeBytesData, "getKey");
     if (bytes == null) bytes = new byte[0];
-    putBytes(pkg, key, bytes, invokeBoolean(storeBytesData, "shouldBackupToCloud"));
+    boolean cloud = invokeBoolean(storeBytesData, "shouldBackupToCloud");
+    // The check and the write under the app's map lock (the synchronized map's own mutex), so two
+    // concurrent stores of new keys cannot both pass the entry limit.
+    synchronized (packageMap(pkg)) {
+      String refused = refusal(pkg, key, bytes);
+      if (refused != null) {
+        int status =
+            refused.startsWith("MAX_SIZE") ? STATUS_MAX_SIZE_EXCEEDED : STATUS_TOO_MANY_ENTRIES;
+        return GmsUtilitiesTasks.deferredFailure(
+            loader, main, GmsUtilitiesTasks.apiException(loader, status, refused));
+      }
+      if (bytes.length == 0) {
+        // Empty bytes delete the entry, as Play services 26.48 does; the answer is still 0.
+        deleteKey(pkg, key);
+      } else {
+        putBytes(pkg, key, bytes, cloud);
+      }
+    }
     return GmsUtilitiesTasks.deferredResult(loader, main, Integer.valueOf(bytes.length));
+  }
+
+  /** {@code BlockstoreStatusCodes.MAX_SIZE_EXCEEDED}. */
+  static final int STATUS_MAX_SIZE_EXCEEDED = 40000;
+  /** {@code BlockstoreStatusCodes.TOO_MANY_ENTRIES}. */
+  static final int STATUS_TOO_MANY_ENTRIES = 40001;
+  /** The most an entry holds: its key's length and its bytes together, as Play services counts. */
+  static final int MAX_ENTRY_SIZE = 4096;
+  /** The most entries an app keeps, the default key's among them. */
+  static final int MAX_ENTRIES = 16;
+
+  /**
+   * Why Play services 26.48 refuses to store [bytes] under [key] for [pkg] (checked on an
+   * emulator), or null: an explicit key's length plus the bytes over {@link #MAX_ENTRY_SIZE}
+   * ("MAX_SIZE_EXCEEDED. Max size allowed: 4096"; the default key is not counted), or a new key
+   * past {@link #MAX_ENTRIES} ("TOO_MANY_ENTRIES. Max entries allowed: 16").
+   */
+  String refusal(String pkg, String key, byte[] bytes) {
+    // The client library names the default entry DEFAULT_BYTES_DATA_KEY; Play services doesn't
+    // count that name.
+    int keyLength =
+        key == null || key.isEmpty() || DEFAULT_BYTES_DATA_KEY.equals(key) ? 0 : key.length();
+    if (keyLength + bytes.length > MAX_ENTRY_SIZE) {
+      return "MAX_SIZE_EXCEEDED. Max size allowed: " + MAX_ENTRY_SIZE;
+    }
+    String effectiveKey = keyLength == 0 ? DEFAULT_BYTES_DATA_KEY : key;
+    Map<String, byte[]> entries = packageMap(pkg);
+    if (bytes.length > 0 && !entries.containsKey(effectiveKey) && entries.size() >= MAX_ENTRIES) {
+      return "TOO_MANY_ENTRIES. Max entries allowed: " + MAX_ENTRIES;
+    }
+    return null;
+  }
+
+  /** Deletes [pkg]'s entry [key] (the default key's when empty). */
+  private void deleteKey(String pkg, String key) {
+    String effectiveKey = (key == null || key.isEmpty()) ? DEFAULT_BYTES_DATA_KEY : key;
+    packageMap(pkg).remove(effectiveKey);
+    java.util.Set<String> cloud = cloudKeys.get(normalizePackage(pkg));
+    if (cloud != null) cloud.remove(effectiveKey);
   }
 
   private Object handleRetrieveDefaultBytes(ClassLoader loader, String pkg) {

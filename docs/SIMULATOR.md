@@ -3286,7 +3286,7 @@ availability is answered as follows:
 | Check | Answer (`installed`, the default) |
 | --- | --- |
 | `GoogleApiAvailability` / `GoogleApiAvailabilityLight` / `GooglePlayServicesUtil(Light)` `.isGooglePlayServicesAvailable` | `SUCCESS`; `SERVICE_VERSION_UPDATE_REQUIRED` for a minimum newer than the installed version |
-| `getApkVersion` | 264832035 (Play services 26.48.32) |
+| `getApkVersion` | 264832038 (Play services 26.48.32, `26.48.32 (260800-1038320082)`, as an Android 37.2 Google Play emulator reports it; the Play Store beside it is 55.0.19-34) |
 | `verifyGooglePlayServicesIsAvailable`, `makeGooglePlayServicesAvailable` | succeed |
 | `PackageManager` | `com.google.android.gms` and `com.android.vending` installed, system, enabled, with no components |
 | `checkApiAvailability` (the `GoogleApi`, `HasApiKey` and `Executor` overloads) | the Wearable `DataClient`, `MessageClient`, `NodeClient`, `CapabilityClient` and `ChannelClient` are available on a watch, and on a phone with a Wear OS companion app ([below](#no-companion-app-on-the-phone): by default under `--pair` or `--data-layer agent`, not on a phone launched alone), with or without a peer connected; any other API (and every Wearable client of a phone without a companion app) fails at once with an `AvailabilityException` of `API_UNAVAILABLE` |
@@ -3300,6 +3300,16 @@ services' own dialog for it, and `PackageManager` drops or disables the package.
 sends the `PACKAGE_ADDED` / `CHANGED` / `REMOVED` broadcast a device would; an app that cached an
 earlier answer keeps it. Under `--pair` the simulated Wearable clients still answer an app that
 uses them without checking.
+
+#### Block Store
+
+`BlockstoreClient` keeps each app's entries as Play services 26.48.32 does on an emulator: an
+entry's key (an explicit one; the default key's name is not counted) and its bytes together hold at
+most 4096, or `storeBytes` fails with `ApiException` 40000 `MAX_SIZE_EXCEEDED. Max size allowed:
+4096`; an app keeps at most 16 entries, the default one among them, and a 17th key fails with 40001
+`TOO_MANY_ENTRIES. Max entries allowed: 16` (replacing one is fine); storing empty bytes deletes the
+entry and answers 0. `deleteBytes` answers whether anything was deleted. The `blockstore` command's
+`put` is the test's own and is not limited.
 
 #### Map tiles
 
