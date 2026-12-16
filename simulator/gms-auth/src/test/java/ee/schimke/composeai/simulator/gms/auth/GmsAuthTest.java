@@ -192,6 +192,16 @@ public class GmsAuthTest {
     assertFalse(auth.hasGrant(java.util.List.of("contacts")));
     auth.command(new JSONObject().put("selectAccount", first));
 
+    // Consented, then revoked before the app read it: voided too.
+    int revoked = auth.awaitGrant(java.util.List.of("tasks"));
+    auth.consentedBy(revoked);
+    auth.revokeAccess();
+    assertTrue(auth.takeVoidedGrant(revoked));
+    assertFalse(auth.hasGrant(java.util.List.of("tasks")));
+    int regrant = auth.awaitGrant(java.util.List.of("email", "drive"));
+    auth.consentedBy(regrant);
+    auth.finishGrant(0, regrant);
+
     // A restart on the same device keeps them.
     JSONObject saved = auth.saveAccount();
     GmsAuth restarted = GmsAuth.installForTest(null, queue::add);

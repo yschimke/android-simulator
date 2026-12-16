@@ -645,7 +645,9 @@ public final class GmsAuth {
    */
   public synchronized void revokeAccess() {
     JSONObject app = appAccount();
-    grants.remove(app == null ? userId : app.optString("userId", userId));
+    String revoked = app == null ? userId : app.optString("userId", userId);
+    grants.remove(revoked);
+    voidResolutionsOf(java.util.Set.of(revoked), false);
     clearAppSignIn();
     if (app == null || app.optString("userId").equals(userId)) {
       this.authorized = false;
@@ -908,10 +910,18 @@ public final class GmsAuth {
     grants.keySet().retainAll(held);
     // A resolution its account consented to, the account gone before the app read it: voided, so
     // it cannot grant a reused id.
+    voidResolutionsOf(held, true);
+  }
+
+  /**
+   * Voids the consented resolutions of the user ids in [users] ([except]: of every id not in
+   * them): their results fail rather than grant, as after the account's grant was revoked.
+   */
+  private void voidResolutionsOf(java.util.Set<String> users, boolean except) {
     for (java.util.Iterator<java.util.Map.Entry<Integer, String>> it = grantUsers.entrySet().iterator();
         it.hasNext(); ) {
       java.util.Map.Entry<Integer, String> e = it.next();
-      if (!held.contains(e.getValue())) {
+      if (users.contains(e.getValue()) != except) {
         pendingGrants.remove(e.getKey());
         voidedGrants.add(e.getKey());
         it.remove();
