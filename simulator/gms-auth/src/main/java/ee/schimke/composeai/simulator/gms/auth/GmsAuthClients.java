@@ -350,9 +350,13 @@ public final class GmsAuthClients {
                 data == null
                     ? GmsAuth.STATUS_CANCELED
                     : data.getIntExtra(GmsAuth.EXTRA_SIGN_IN_STATUS, 0);
-            String consenting =
-                engine.finishGrant(
-                    status, data == null ? -1 : data.getIntExtra(GmsAuth.EXTRA_GRANT_REQUEST, -1));
+            int grantRequest = data == null ? -1 : data.getIntExtra(GmsAuth.EXTRA_GRANT_REQUEST, -1);
+            if (engine.takeVoidedGrant(grantRequest)) {
+              // The account that consented has left the device: no grant, and no token for it.
+              throw GmsAuthTasks.apiException(
+                  loader, GmsAuth.STATUS_SIGN_IN_REQUIRED, "The account is no longer on the device");
+            }
+            String consenting = engine.finishGrant(status, grantRequest);
             if (status == GmsAuth.STATUS_SIGN_IN_CANCELLED) status = GmsAuth.STATUS_CANCELED;
             if (status != 0) {
               throw GmsAuthTasks.apiException(

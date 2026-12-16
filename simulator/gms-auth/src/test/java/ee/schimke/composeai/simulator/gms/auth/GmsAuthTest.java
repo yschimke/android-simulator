@@ -182,7 +182,11 @@ public class GmsAuthTest {
     auth.consentedBy(bobs);
     auth.finishGrant(0, bobs);
     assertTrue(auth.hasGrant(java.util.List.of("contacts")));
+    // Bob consents to another resolution and leaves before the app reads it: it is voided.
+    int voided = auth.awaitGrant(java.util.List.of("photos"));
+    auth.consentedBy(voided);
     auth.command(new JSONObject().put("removeAccount", "bob@example.com"));
+    assertTrue(auth.takeVoidedGrant(voided));
     auth.command(new JSONObject().put("addAccount", new JSONObject().put("email", "carol@example.com")));
     auth.command(new JSONObject().put("selectAccount", "carol@example.com"));
     assertFalse(auth.hasGrant(java.util.List.of("contacts")));

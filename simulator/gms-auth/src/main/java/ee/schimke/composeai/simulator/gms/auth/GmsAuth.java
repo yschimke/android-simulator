@@ -182,6 +182,7 @@ public final class GmsAuth {
       grants.clear();
       pendingGrants.clear();
       grantUsers.clear();
+      voidedGrants.clear();
     }
     fidoAvailable = true;
     smsRetrieverActive = false;
@@ -905,6 +906,25 @@ public final class GmsAuth {
     if (signedIn) held.add(userId);
     for (JSONObject other : others) held.add(other.optString("userId"));
     grants.keySet().retainAll(held);
+    // A resolution its account consented to, the account gone before the app read it: voided, so
+    // it cannot grant a reused id.
+    for (java.util.Iterator<java.util.Map.Entry<Integer, String>> it = grantUsers.entrySet().iterator();
+        it.hasNext(); ) {
+      java.util.Map.Entry<Integer, String> e = it.next();
+      if (!held.contains(e.getValue())) {
+        pendingGrants.remove(e.getKey());
+        voidedGrants.add(e.getKey());
+        it.remove();
+      }
+    }
+  }
+
+  /** Resolutions whose consenting account left the device before the app read their result. */
+  private final java.util.Set<Integer> voidedGrants = new java.util.HashSet<>();
+
+  /** Whether resolution [requestId] was voided (its account removed); forgets it. */
+  synchronized boolean takeVoidedGrant(int requestId) {
+    return voidedGrants.remove(requestId);
   }
 
   private void removeAccountKeepingGrants(String address) throws JSONException {
