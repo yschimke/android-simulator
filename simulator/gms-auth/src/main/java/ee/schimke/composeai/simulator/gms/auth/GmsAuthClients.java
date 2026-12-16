@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.gms.auth;
 
 import android.app.PendingIntent;
+import ee.schimke.composeai.simulator.PlayServices;
 import android.content.Context;
 import android.content.Intent;
 import java.lang.reflect.InvocationHandler;
@@ -153,9 +154,17 @@ public final class GmsAuthClients {
         loader, engine.mainExecutor(), engine.buildGoogleSignInAccount(loader));
   }
 
+  /** Play services' error, or on a watch (no SMS Retriever) {@code API_NOT_CONNECTED}. */
+  private static Exception smsRetrieverError(ClassLoader loader) {
+    Exception gmsErr = GmsAuthTasks.playServicesError(loader);
+    if (gmsErr != null || !PlayServices.onWatch()) return gmsErr;
+    return GmsAuthTasks.apiException(
+        loader, 17, PlayServices.apiUnavailableMessage("SmsRetriever.API"));
+  }
+
   public static Object startSmsRetriever(Context context, ClassLoader loader) {
     GmsAuth engine = using(context);
-    Exception gmsErr = GmsAuthTasks.playServicesError(loader);
+    Exception gmsErr = smsRetrieverError(loader);
     if (gmsErr != null) {
       return GmsAuthTasks.deferredFailure(loader, engine.mainExecutor(), gmsErr);
     }
@@ -166,7 +175,7 @@ public final class GmsAuthClients {
   /** {@code startSmsUserConsent(senderPhoneNumber)}: the next message with a code from it. */
   public static Object startSmsUserConsent(Context context, ClassLoader loader, String sender) {
     GmsAuth engine = using(context);
-    Exception gmsErr = GmsAuthTasks.playServicesError(loader);
+    Exception gmsErr = smsRetrieverError(loader);
     if (gmsErr != null) {
       return GmsAuthTasks.deferredFailure(loader, engine.mainExecutor(), gmsErr);
     }

@@ -207,4 +207,21 @@ public class GmsAdsTest {
     assertEquals(0, cleared.getInt("loadedBannerCount"));
     assertEquals(0, cleared.getInt("failedBannerCount"));
   }
+
+  /** A watch's Play services has no advertising ID service (Wear OS 6). */
+  @Test
+  public void aWatchHasNoAdvertisingId() throws Exception {
+    String before = System.getProperty("composeai.simulator.formFactor");
+    System.setProperty("composeai.simulator.formFactor", "wear");
+    try {
+      ads.getAdvertisingIdInfo(loader);
+      fail("a watch has no advertising ID");
+    } catch (java.io.IOException e) {
+      assertEquals("AdvertisingIdClient cannot reconnect.", e.getMessage());
+      assertEquals("Connection failure", e.getCause().getMessage());
+    } finally {
+      if (before == null) System.clearProperty("composeai.simulator.formFactor");
+      else System.setProperty("composeai.simulator.formFactor", before);
+    }
+  }
 }

@@ -29,6 +29,7 @@ public final class GmsLocationClients {
   static final String ACTIVITY_CLIENT = "com.google.android.gms.location.ActivityRecognitionClient";
 
   static final String FINE_LOCATION = "android.permission.ACCESS_FINE_LOCATION";
+  static final String BACKGROUND_LOCATION = "android.permission.ACCESS_BACKGROUND_LOCATION";
   static final String COARSE_LOCATION = "android.permission.ACCESS_COARSE_LOCATION";
 
   private GmsLocationClients() {}
@@ -523,6 +524,16 @@ public final class GmsLocationClients {
             // Coarse location is not enough for a geofence.
             Object refused = refusedWithout(FINE_LOCATION);
             if (refused != null) return refused;
+            if (ee.schimke.composeai.simulator.PlayServices.onWatch()) {
+              // A watch has no geofencing (Wear OS 6): without background location
+              // GEOFENCE_INSUFFICIENT_LOCATION_PERMISSION, with it GEOFENCE_NOT_AVAILABLE.
+              Context context = engine.context();
+              boolean background =
+                  context != null
+                      && context.checkSelfPermission(BACKGROUND_LOCATION)
+                          == PackageManager.PERMISSION_GRANTED;
+              return fail(GmsLocationTasks.apiException(loader, background ? 1000 : 1004, ""));
+            }
           }
           if (args.length >= 2 && args[1] instanceof PendingIntent) {
             engine.addGeofences(args[0], (PendingIntent) args[1]);
