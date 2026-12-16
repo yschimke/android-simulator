@@ -188,4 +188,152 @@ public class GmsLocationTest {
     assertTrue(task.getException() instanceof ApiException);
     assertEquals(10, ((ApiException) task.getException()).getStatusCode());
   }
+
+  @Test
+  public void locationCallsFailWithoutTheirPermissionsAsPlayServicesWordsIt() throws Exception {
+    FakeContext context = attachContext(37);
+    Object fused = GmsLocationClients.fusedClient(null, loader);
+    Object geofencing = GmsLocationClients.geofencingClient(null, loader);
+    String neither =
+        "uid 10235 does not have any of [android.permission.ACCESS_FINE_LOCATION,"
+            + " android.permission.ACCESS_COARSE_LOCATION].";
+
+    assertRefused(neither, call(fused, "getLastLocation", new Class<?>[0]));
+    assertRefused(neither, call(fused, "getLocationAvailability", new Class<?>[0]));
+    // Flushing names them the other way round.
+    assertRefused(
+        "uid 10235 does not have any of [android.permission.ACCESS_COARSE_LOCATION,"
+            + " android.permission.ACCESS_FINE_LOCATION].",
+        call(fused, "flushLocations", new Class<?>[0]));
+    // Removing needs no permission.
+    Task<?> removed =
+        (Task<?>)
+            call(
+                geofencing,
+                "removeGeofences",
+                new Class<?>[] {java.util.List.class},
+                java.util.List.of("home"));
+    drain();
+    assertTrue(removed.isSuccessful());
+
+    // Coarse location answers the fused calls, but a geofence needs fine.
+    context.granted.add(GmsLocationClients.COARSE_LOCATION);
+    Task<?> last = (Task<?>) call(fused, "getLastLocation", new Class<?>[0]);
+    drain();
+    assertTrue(last.isSuccessful());
+    assertRefused(
+        "uid 10235 does not have android.permission.ACCESS_FINE_LOCATION.",
+        addGeofences(geofencing));
+  }
+
+  @Test
+  public void activityRecognitionNeedsItsPermissionEvenToRemove() throws Exception {
+    FakeContext context = attachContext(37);
+    Object client = GmsLocationClients.activityRecognitionClient(null, loader);
+    String refusal = "Activity detection usage requires the ACTIVITY_RECOGNITION permission";
+    assertRefused(
+        refusal,
+        call(
+            client,
+            "requestActivityUpdates",
+            new Class<?>[] {long.class, android.app.PendingIntent.class},
+            1000L,
+            null));
+    assertRefused(
+        refusal,
+        call(
+            client,
+            "removeActivityUpdates",
+            new Class<?>[] {android.app.PendingIntent.class},
+            (Object) null));
+
+    context.granted.add("android.permission.ACTIVITY_RECOGNITION");
+    Task<?> removed =
+        (Task<?>)
+            call(
+                client,
+                "removeActivityUpdates",
+                new Class<?>[] {android.app.PendingIntent.class},
+                (Object) null);
+    drain();
+    assertTrue(removed.isSuccessful());
+
+    // Before targeting Android 10, it is Play services' own permission.
+    FakeContext older = attachContext(28);
+    older.granted.add("com.google.android.gms.permission.ACTIVITY_RECOGNITION");
+    Task<?> request =
+        (Task<?>)
+            call(
+                client,
+                "removeActivityUpdates",
+                new Class<?>[] {android.app.PendingIntent.class},
+                (Object) null);
+    drain();
+    assertTrue(request.isSuccessful());
+  }
+
+  /** {@code addGeofences(GeofencingRequest, PendingIntent)}, found by name. */
+  private static Object addGeofences(Object client) throws Exception {
+    for (Method m : client.getClass().getMethods()) {
+      if (m.getName().equals("addGeofences") && m.getParameterCount() == 2) {
+        m.setAccessible(true);
+        return m.invoke(client, null, null);
+      }
+    }
+    throw new AssertionError("no addGeofences");
+  }
+
+  private void assertRefused(String message, Object task) {
+    drain();
+    Task<?> t = (Task<?>) task;
+    assertTrue(t.isComplete());
+    assertTrue(String.valueOf(t.getException()), t.getException() instanceof SecurityException);
+    assertEquals(message, t.getException().getMessage());
+  }
+
+  /** An app context holding only the permissions a test grants, behind {@link #location}. */
+  private FakeContext attachContext(int targetSdk) throws Exception {
+    java.lang.reflect.Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+    f.setAccessible(true);
+    sun.misc.Unsafe unsafe = (sun.misc.Unsafe) f.get(null);
+    FakeContext context = (FakeContext) unsafe.allocateInstance(FakeContext.class);
+    context.granted = new java.util.HashSet<>();
+    context.info =
+        (android.content.pm.ApplicationInfo)
+            unsafe.allocateInstance(android.content.pm.ApplicationInfo.class);
+    context.info.uid = 10235;
+    context.info.targetSdkVersion = targetSdk;
+    context.loader = loader;
+    java.lang.reflect.Field field = GmsLocation.class.getDeclaredField("context");
+    field.setAccessible(true);
+    field.set(location, context);
+    return context;
+  }
+
+  private static final class FakeContext extends android.content.ContextWrapper {
+    java.util.Set<String> granted;
+    android.content.pm.ApplicationInfo info;
+    ClassLoader loader;
+
+    FakeContext() {
+      super(null);
+    }
+
+    @Override
+    public int checkSelfPermission(String permission) {
+      return granted.contains(permission)
+          ? android.content.pm.PackageManager.PERMISSION_GRANTED
+          : android.content.pm.PackageManager.PERMISSION_DENIED;
+    }
+
+    @Override
+    public android.content.pm.ApplicationInfo getApplicationInfo() {
+      return info;
+    }
+
+    @Override
+    public ClassLoader getClassLoader() {
+      return loader;
+    }
+  }
 }
