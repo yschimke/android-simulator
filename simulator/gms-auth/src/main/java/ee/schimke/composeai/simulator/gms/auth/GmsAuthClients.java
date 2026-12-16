@@ -4,6 +4,8 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import java.lang.reflect.InvocationHandler;
+import java.util.ArrayList;
+import java.util.List;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 
@@ -144,7 +146,8 @@ public final class GmsAuthClients {
       return GmsAuthTasks.deferredFailure(
           loader,
           engine.mainExecutor(),
-          GmsAuthTasks.apiException(loader, GmsAuth.STATUS_SIGN_IN_REQUIRED, "Sign-in required"));
+          // Play services' own wording: the status code again ("4: 4: " as the message).
+          GmsAuthTasks.apiException(loader, GmsAuth.STATUS_SIGN_IN_REQUIRED, "4: "));
     }
     return GmsAuthTasks.deferredResult(
         loader, engine.mainExecutor(), engine.buildGoogleSignInAccount(loader));
@@ -289,6 +292,28 @@ public final class GmsAuthClients {
         case "signOut":
           engine.signOut();
           return ok(null);
+        case "getPhoneNumberHintIntent":
+          return ok(
+              engine.context() != null
+                  ? PendingIntent.getActivity(
+                      engine.context(),
+                      0,
+                      new Intent(GmsAuth.ACTION_PHONE_NUMBER_HINT),
+                      PendingIntent.FLAG_IMMUTABLE)
+                  : null);
+        case "getPhoneNumberFromIntent":
+          {
+            Intent data = args.length > 0 ? (Intent) args[0] : null;
+            if (data == null) {
+              throw GmsAuthTasks.apiException(loader, GmsAuth.STATUS_INTERNAL_ERROR, null);
+            }
+            String number = data.getStringExtra(GmsAuth.EXTRA_PHONE_NUMBER);
+            if (number == null) {
+              throw GmsAuthTasks.apiException(
+                  loader, GmsAuth.STATUS_CANCELED, "[16] Cancelled by user.");
+            }
+            return number;
+          }
         default:
           return ok(null);
       }
@@ -309,15 +334,71 @@ public final class GmsAuthClients {
                 GmsAuthTasks.apiException(
                     loader, GmsAuth.STATUS_SIGN_IN_REQUIRED, "No signed-in account"));
           }
-          return ok(engine.buildAuthorizationResult(loader));
+          {
+            List<String> requested = requestedScopes(args.length > 0 ? args[0] : null);
+            if (engine.hasGrant(requested)) return ok(engine.buildAuthorizationResult(loader));
+            // The first request for these scopes: Play services' "Choose an account" screen,
+            // which the app starts from the result's PendingIntent.
+            int grantRequest = engine.awaitGrant(requested);
+            // Its own request code, so each resolution is a distinct PendingIntent with its id.
+            PendingIntent resolution =
+                engine.context() != null
+                    ? PendingIntent.getActivity(
+                        engine.context(),
+                        grantRequest,
+                        new Intent(GmsAuth.ACTION_GOOGLE_SIGN_IN)
+                            .putExtra(GmsAuth.EXTRA_GRANT_REQUEST, grantRequest),
+                        PendingIntent.FLAG_IMMUTABLE)
+                    : null;
+            return ok(engine.buildAuthorizationResolution(loader, resolution));
+          }
         case "getAuthorizationResultFromIntent":
-          Exception err = authError(engine, loader);
-          if (err != null) throw err;
-          return engine.buildAuthorizationResult(loader);
+          {
+            Exception err = authError(engine, loader);
+            if (err != null) throw err;
+            Intent data = args.length > 0 ? (Intent) args[0] : null;
+            int status =
+                data == null
+                    ? GmsAuth.STATUS_CANCELED
+                    : data.getIntExtra(GmsAuth.EXTRA_SIGN_IN_STATUS, 0);
+            int grantRequest = data == null ? -1 : data.getIntExtra(GmsAuth.EXTRA_GRANT_REQUEST, -1);
+            if (engine.takeVoidedGrant(grantRequest)) {
+              // Its consent is gone (the account left the device, or its access was revoked): no
+              // grant, and no token for it.
+              throw GmsAuthTasks.apiException(
+                  loader, GmsAuth.STATUS_SIGN_IN_REQUIRED, "Authorization no longer granted");
+            }
+            String consenting = engine.finishGrant(status, grantRequest);
+            if (status == GmsAuth.STATUS_SIGN_IN_CANCELLED) status = GmsAuth.STATUS_CANCELED;
+            if (status != 0) {
+              throw GmsAuthTasks.apiException(
+                  loader,
+                  status,
+                  status == GmsAuth.STATUS_CANCELED ? "[16] Cancelled by user." : null);
+            }
+            return engine.buildAuthorizationResult(loader, consenting);
+          }
         default:
           return ok(null);
       }
     }
+  }
+
+  /** {@code AuthorizationRequest.getRequestedScopes()}'s scope URIs. */
+  private static List<String> requestedScopes(Object request) {
+    List<String> out = new ArrayList<>();
+    if (request == null) return out;
+    try {
+      Object scopes = request.getClass().getMethod("getRequestedScopes").invoke(request);
+      if (scopes instanceof List) {
+        for (Object scope : (List<?>) scopes) {
+          out.add((String) scope.getClass().getMethod("getScopeUri").invoke(scope));
+        }
+      }
+    } catch (ReflectiveOperationException e) {
+      // An older library: the request's scopes are not read, so any grant covers it.
+    }
+    return out;
   }
 
   private static final class CredentialSavingHandler extends AuthProxyHandler {

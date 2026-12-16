@@ -1093,7 +1093,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity; one that changes the display's size makes it a new display, as `display size` does: upright, with no preset and no fold |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
-| `auth` | `action`? (`signIn` / `signOut` / `appSignOut` / `addAccount` / `removeAccount` / `selectAccount` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `accounts`?, `addAccount`?, `removeAccount`?, `selectAccount`?, `appSignedIn`? (a boolean or an account's email), `picker`? (`auto` / `ask` / `cancel`), `answer`? (`account` / `continue` / `cancel` / a status), `consent`?, `requestId`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `serverClientIds`? (the registered web clients; `null` for any), `smsConsent`? (`allow` / `deny`), `message`?, `full`? | the device's Google accounts, the current one of which One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. `appSignedIn` is whether the app has signed in with legacy `GoogleSignIn`, `picker` is its account picker's policy and `answer` answers a waiting picker. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `auth` | `action`? (`signIn` / `signOut` / `appSignOut` / `addAccount` / `removeAccount` / `selectAccount` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `accounts`?, `addAccount`?, `removeAccount`?, `selectAccount`?, `appSignedIn`? (a boolean or an account's email), `picker`? (`auto` / `ask` / `cancel`), `phoneHint`? (`pick` / `cancel`), `answer`? (`account` / `continue` / `cancel` / a status), `consent`?, `requestId`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `serverClientIds`? (the registered web clients; `null` for any), `smsConsent`? (`allow` / `deny`), `message`?, `full`? | the device's Google accounts, the current one of which One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. `appSignedIn` is whether the app has signed in with legacy `GoogleSignIn`, `picker` is its account picker's policy and `answer` answers a waiting picker. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
 | `peer` | `op`? (`start` / `stop` / `status`), `name`, `command` (a list, or a string run by `sh -c`), `addresses`? / `address`?, `events`?, `dir`?, `env`? | a [peer](#peers): a process playing a device, given its device's events and running the commands it sends; `start` replies its `pid`, `stop` ends it and what it started |
 | `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
@@ -1300,6 +1300,19 @@ services:
   current account or, as `appSignedIn: "bob@example.com"`, with that one. `action: appSignOut`
   signs it out. A signed-in app is also a returning user (`authorized`), and the reply's
   `appAccount` is the email it signed in with.
+
+**Authorization and the phone number hint.** As on a device:
+
+- `AuthorizationClient.authorize` returns a result with a resolution, and no token, the first time
+  the app asks for a scope: the app starts its `PendingIntent`, Play services' "Choose an account"
+  screen (the picker, as `picker` sets it), and `getAuthorizationResultFromIntent` gives the token
+  once an account is picked, or fails with `CANCELED` (16). Later requests for granted scopes
+  have the token at once; `revokeAccess` and `signOut` forget the grants, which the reply lists as
+  `grantedScopes`. Every app counts as registered in the Google Cloud console here, where a
+  device would fail an unregistered one with `UNREGISTERED_ON_API_CONSOLE` (8).
+- `SignInClient.getPhoneNumberHintIntent`'s sheet is answered by `auth` `phoneHint`: `pick` (the
+  default) shares the device's number in E.164 (`telephony` `phoneNumber`, else an emulator's
+  `+15551234567`), `cancel` backs out, so `getPhoneNumberFromIntent` throws `CANCELED` (16).
 
 **The device's accounts.** The device can hold several Google accounts. The current one is what
 One Tap, Credential Manager and `AuthorizationClient` hand out, and what the reply's `email` and
@@ -3300,7 +3313,7 @@ availability is answered as follows:
 | Check | Answer (`installed`, the default) |
 | --- | --- |
 | `GoogleApiAvailability` / `GoogleApiAvailabilityLight` / `GooglePlayServicesUtil(Light)` `.isGooglePlayServicesAvailable` | `SUCCESS`; `SERVICE_VERSION_UPDATE_REQUIRED` for a minimum newer than the installed version |
-| `getApkVersion` | 264832035 (Play services 26.48.32) |
+| `getApkVersion` | 264832038 (Play services 26.48.32, `26.48.32 (260800-1038320082)`, as an Android 37.2 Google Play emulator reports it; the Play Store beside it is 55.0.19-34) |
 | `verifyGooglePlayServicesIsAvailable`, `makeGooglePlayServicesAvailable` | succeed |
 | `PackageManager` | `com.google.android.gms` and `com.android.vending` installed, system, enabled, with no components |
 | `checkApiAvailability` (the `GoogleApi`, `HasApiKey` and `Executor` overloads) | the Wearable `DataClient`, `MessageClient`, `NodeClient`, `CapabilityClient` and `ChannelClient` are available on a watch, and on a phone with a Wear OS companion app ([below](#no-companion-app-on-the-phone): by default under `--pair` or `--data-layer agent`, not on a phone launched alone), with or without a peer connected; any other API (and every Wearable client of a phone without a companion app) fails at once with an `AvailabilityException` of `API_UNAVAILABLE` |
@@ -3314,6 +3327,16 @@ services' own dialog for it, and `PackageManager` drops or disables the package.
 sends the `PACKAGE_ADDED` / `CHANGED` / `REMOVED` broadcast a device would; an app that cached an
 earlier answer keeps it. Under `--pair` the simulated Wearable clients still answer an app that
 uses them without checking.
+
+#### Block Store
+
+`BlockstoreClient` keeps each app's entries as Play services 26.48.32 does on an emulator: an
+entry's key (an explicit one; the default key's name is not counted) and its bytes together hold at
+most 4096, or `storeBytes` fails with `ApiException` 40000 `MAX_SIZE_EXCEEDED. Max size allowed:
+4096`; an app keeps at most 16 entries, the default one among them, and a 17th key fails with 40001
+`TOO_MANY_ENTRIES. Max entries allowed: 16` (replacing one is fine); storing empty bytes deletes the
+entry and answers 0. `deleteBytes` answers whether anything was deleted. The `blockstore` command's
+`put` is the test's own and is not limited.
 
 #### Map tiles
 

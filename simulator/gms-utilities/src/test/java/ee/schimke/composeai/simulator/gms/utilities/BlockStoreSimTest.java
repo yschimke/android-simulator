@@ -4,6 +4,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.google.android.gms.auth.blockstore.BlockstoreClient;
@@ -158,5 +159,24 @@ public class BlockStoreSimTest {
     drain();
     assertFalse(failed.isSuccessful());
     assertTrue(failed.getException() instanceof ApiException);
+  }
+
+  /** Block Store's limits, as Play services 26.48.32 refuses on an emulator. */
+  @Test
+  public void anEntryHoldsItsKeyAndBytesWithinFourKilobytesAndAnAppSixteenEntries() {
+    assertNull(sim.refusal("com.example", "k", new byte[4095]));
+    assertEquals(
+        "MAX_SIZE_EXCEEDED. Max size allowed: 4096",
+        sim.refusal("com.example", "kkkk", new byte[4093]));
+    assertNull(sim.refusal("com.example", "kkkk", new byte[4092]));
+    assertNull(
+        "The default key's name doesn't count",
+        sim.refusal("com.example", BlockStoreSim.DEFAULT_BYTES_DATA_KEY, new byte[4096]));
+    for (int i = 0; i < 16; i++) sim.putBytes("com.example", "n" + i, new byte[] {1});
+    assertEquals(
+        "TOO_MANY_ENTRIES. Max entries allowed: 16",
+        sim.refusal("com.example", "another", new byte[] {1}));
+    assertNull("Replacing one is fine", sim.refusal("com.example", "n3", new byte[] {2}));
+    assertNull("Empty bytes delete, never refused", sim.refusal("com.example", "another", new byte[0]));
   }
 }

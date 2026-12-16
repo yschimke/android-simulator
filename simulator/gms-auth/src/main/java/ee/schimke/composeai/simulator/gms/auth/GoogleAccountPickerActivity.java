@@ -298,6 +298,12 @@ public final class GoogleAccountPickerActivity extends Activity implements GmsAu
     completed = true;
     Intent data = new Intent(GmsAuth.ACTION_GOOGLE_SIGN_IN);
     data.putExtra(GmsAuth.EXTRA_SIGN_IN_STATUS, status);
+    // An authorize resolution's id goes back with the result, as the picker without a screen's.
+    Intent started = getIntent();
+    if (started != null && started.hasExtra(GmsAuth.EXTRA_GRANT_REQUEST)) {
+      data.putExtra(
+          GmsAuth.EXTRA_GRANT_REQUEST, started.getIntExtra(GmsAuth.EXTRA_GRANT_REQUEST, -1));
+    }
     setResult(status == 0 ? RESULT_OK : RESULT_CANCELED, data);
     finish();
   }

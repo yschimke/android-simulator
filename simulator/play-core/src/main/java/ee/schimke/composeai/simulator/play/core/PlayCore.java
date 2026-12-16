@@ -181,8 +181,21 @@ public final class PlayCore {
     return updateAvailability;
   }
 
+  /**
+   * {@code AppUpdateInfo.availableVersionCode()}: the update's, or, with none available (and none
+   * set), the installed app's own version code, as the Play Store answers on an emulator; 0 before
+   * the app is known.
+   */
   public int availableVersionCode() {
-    return availableVersionCode;
+    if (availableVersionCode != 0 || updateAvailability != UPDATE_NOT_AVAILABLE || app == null) {
+      return availableVersionCode;
+    }
+    try {
+      return (int)
+          app.getPackageManager().getPackageInfo(app.getPackageName(), 0).getLongVersionCode();
+    } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException e) {
+      return 0;
+    }
   }
 
   public Integer stalenessDays() {
