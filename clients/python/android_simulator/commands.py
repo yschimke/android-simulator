@@ -2067,11 +2067,12 @@ class Commands:
         **args: Any,
     ) -> Any:
         """`credentials`: Credential Manager's sign-in and save requests (API 34+), and the saved
-        passwords; with Play services, passkeys go to Google Password Manager's sheets (below)
+        passwords; with Play services, passkeys go to Google Password Manager's sheets (below), and
+        enabled third-party providers' entries join them (below)
           policy: auto / ask / cancel
           answer: `continue`, `{"credentialId"}`, `anotherDevice`, `scanned`, `saveAnotherWay`,
-            `{"provider"}`, `reset`, `{"id","password"}`, `{"type","data"}`, `google`, `save`,
-            `none`, `cancel`
+            `{"provider"}`, `{"entry"}`, `reset`, `{"id","password"}`, `{"type","data"}`, `google`,
+            `save`, `none`, `cancel`
           save: `{"id","password"}`
         """
         return self._send(

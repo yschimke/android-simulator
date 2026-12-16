@@ -173,6 +173,20 @@ public final class Credentials {
 
   public static volatile Passkeys passkeys;
 
+  /**
+   * Starts another app's PendingIntent activity for a result, as the system starts a credential
+   * provider's chosen entry: installed by the device's apps ({@code DeviceApps}), absent when this
+   * app is alone on its device.
+   */
+  public interface ProviderUi {
+    void startForResult(
+        android.app.PendingIntent pending,
+        android.content.Intent fillIn,
+        java.util.function.BiConsumer<Integer, android.content.Intent> done);
+  }
+
+  public static volatile ProviderUi providerUi;
+
   private static String policy = "auto";
 
   /** Saved passwords: id → password. */
@@ -202,6 +216,10 @@ public final class Credentials {
     List<String> verifiedOptions = new ArrayList<>();
     /** A create's asset-links result, once checked: null not yet, "" verified, else why not. */
     String createProblem;
+    /** The third-party providers' entries on its sheet, in the order an answer's index names. */
+    List<CredentialProviders.Entry> providerEntries = new ArrayList<>();
+    /** Google Password Manager's passkeys found for a get, kept for a sheet shown again. */
+    JSONArray gpmKeys = new JSONArray();
 
     Request(GetCredentialRequest get, CreateCredentialRequest create, Executor executor, Object callback) {
       this.id = nextId++;
@@ -224,7 +242,7 @@ public final class Credentials {
         failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "cancelled");
         break;
       case "ask":
-        if (asksFor(request, PUBLIC_KEY) && passkeys != null) {
+        if (viaSheet(request)) {
           offerPasskeys(pending);
           break;
         }
@@ -233,7 +251,7 @@ public final class Credentials {
         break;
       default:
         Bundle google;
-        if (asksFor(request, PUBLIC_KEY) && passkeys != null) {
+        if (viaSheet(request)) {
           offerPasskeys(pending);
           break;
         }
@@ -265,12 +283,25 @@ public final class Credentials {
     }
     switch (policy) {
       case "ask":
+        if (PUBLIC_KEY.equals(request.getType())
+            && passkeys == null
+            && !CredentialProviders.enabled(app()).isEmpty()) {
+          pending.requestJson = request.getCredentialData().getString(KEY_REQUEST_JSON);
+          saveTo(pending, false);
+          break;
+        }
         waiting.add(pending);
         event(pending, "waiting", null);
         break;
       case "auto":
         if (PASSWORD.equals(request.getType())) {
           savePassword(pending);
+          break;
+        }
+        if (PUBLIC_KEY.equals(request.getType())
+            && passkeys == null
+            && !CredentialProviders.enabled(app()).isEmpty()) {
+          saveTo(pending, true);
           break;
         }
         if (passkey) {
@@ -543,6 +574,19 @@ public final class Credentials {
       anotherDevice(pending, false);
       return true;
     }
+    if (pending.create != null
+        && "saveTo".equals(name)
+        && ("continue".equals(answer) || "save".equals(answer))
+        && !c.has("data")) {
+      // "Save passkey to": continuing picks its first entry, which may be a third-party
+      // provider's (with no Play services, the only kind there is).
+      JSONArray entries = pending.sheet.optJSONArray("entries");
+      if (entries == null || entries.length() == 0) {
+        throw new IllegalArgumentException("the saveTo sheet has no entry to continue with");
+      }
+      return answerFlow(
+          pending, name, new JSONObject().put("provider", entries.getJSONObject(0).getString("provider")));
+    }
     if (pending.create != null) {
       if (("continue".equals(answer) || "save".equals(answer)) && !c.has("data")) {
         waiting.remove(pending);
@@ -561,6 +605,12 @@ public final class Credentials {
       event(pending, "answered", "dismiss");
       cancelSheet(pending, name);
       return true;
+    } else if (answer instanceof JSONObject && entries != null && ((JSONObject) answer).has("entry")) {
+      int n = ((JSONObject) answer).getInt("entry");
+      if (n < 0 || n >= entries.length()) {
+        throw new IllegalArgumentException("the sheet has " + entries.length() + " entries, not " + n);
+      }
+      chosen = entries.getJSONObject(n);
     } else if (answer instanceof JSONObject && entries != null) {
       JSONObject wanted = (JSONObject) answer;
       for (int i = 0; i < entries.length(); i++) {
@@ -602,39 +652,27 @@ public final class Credentials {
       return true;
     }
     if ("saveAnotherWay".equals(answer)) {
-      pending.sheet =
-          new Protocol.Json()
-              .put("sheet", "saveTo")
-              .put("title", "Save passkey to")
-              .put(
-                  "entries",
-                  new JSONArray()
-                      .put(
-                          new JSONObject()
-                              .put("kind", "provider")
-                              .put("provider", "gpm")
-                              .put("title", GPM)
-                              .put("account", account()))
-                      .put(
-                          new JSONObject()
-                              .put("kind", "anotherDevice")
-                              .put("provider", "anotherDevice")
-                              .put("title", "Another device")))
-              .object();
-      waiting.add(pending);
-      event(pending, "waiting", null);
+      saveTo(pending, false);
       return true;
     }
     if (answer instanceof JSONObject && ((JSONObject) answer).has("provider")) {
       String provider = ((JSONObject) answer).getString("provider");
-      if ("anotherDevice".equals(provider)) {
+      CredentialProviders.Entry third = providerEntry(pending, provider);
+      if (third != null) {
+        event(pending, "answered", "provider " + third.provider.flattenToShortString());
+        if (pending.create != null) launchProviderCreate(pending, third);
+        else launchProviderGet(pending, third);
+      } else if ("anotherDevice".equals(provider)) {
         anotherDevice(pending, false);
       } else if ("gpm".equals(provider) && pending.create != null) {
         pending.sheet = createSheet(pending.requestJson);
         waiting.add(pending);
         event(pending, "waiting", null);
       } else {
-        throw new IllegalArgumentException("no provider " + provider + ": gpm or anotherDevice");
+        waiting.add(pending);
+        throw new IllegalArgumentException(
+            "no provider " + provider + " on the sheet: gpm, anotherDevice, or a provider's label"
+                + " or component");
       }
       return true;
     }
@@ -643,7 +681,7 @@ public final class Credentials {
       return true;
     }
     // On the QR code: the nearby phone scanned it.
-    if (!passkeys.otherDevice()) {
+    if (passkeys == null || !passkeys.otherDevice()) {
       waiting.add(pending);
       throw new IllegalArgumentException(
           "no phone is nearby to scan the QR code: {\"cmd\":\"passkeys\",\"otherDevice\":true}");
@@ -652,6 +690,185 @@ public final class Credentials {
         answer instanceof JSONObject ? ((JSONObject) answer).optString("credentialId", null) : null;
     scanned(pending, credentialId);
     return true;
+  }
+
+  /** Whether a get goes through the sheets: a passkey option with GPM, or third-party providers. */
+  private static boolean viaSheet(GetCredentialRequest request) {
+    return (asksFor(request, PUBLIC_KEY) && passkeys != null)
+        || !CredentialProviders.enabled(app()).isEmpty();
+  }
+
+  /**
+   * "Save passkey to": Google Password Manager (with Play services), each enabled provider's
+   * create entries (asked with {@code onBeginCreateCredential}), and another device. [auto]: the
+   * first provider entry when there is no Google Password Manager to save to.
+   */
+  private static void saveTo(Request pending, boolean auto) {
+    CredentialProviders.beginCreate(
+        app(),
+        pending.create,
+        found -> {
+          synchronized (Credentials.class) {
+            if (pending.withdrawn) return;
+            pending.providerEntries = new ArrayList<>(found);
+            try {
+              JSONArray entries = new JSONArray();
+              if (passkeys != null) {
+                entries.put(
+                    new JSONObject()
+                        .put("kind", "provider")
+                        .put("provider", "gpm")
+                        .put("title", GPM)
+                        .put("account", account()));
+              }
+              for (int i = 0; i < found.size(); i++) entries.put(providerEntryJson(found.get(i), i));
+              if (passkeys != null) {
+                entries.put(
+                    new JSONObject()
+                        .put("kind", "anotherDevice")
+                        .put("provider", "anotherDevice")
+                        .put("title", "Another device"));
+              }
+              pending.sheet =
+                  new Protocol.Json()
+                      .put("sheet", "saveTo")
+                      .put("title", "Save passkey to")
+                      .put("entries", entries)
+                      .object();
+            } catch (JSONException e) {
+              throw new IllegalStateException(e);
+            }
+            if (auto) {
+              if (found.isEmpty()) {
+                event(pending, "answered", "cancel");
+                failCreate(
+                    pending, CreateCredentialException.TYPE_NO_CREATE_OPTIONS, "No create options available.");
+              } else {
+                event(pending, "answered", "provider " + found.get(0).provider.flattenToShortString());
+                launchProviderCreate(pending, found.get(0));
+              }
+              return;
+            }
+            waiting.add(pending);
+            event(pending, "waiting", null);
+          }
+        });
+  }
+
+  /** An entry of a third-party provider, as the sheet's event shows it. */
+  private static JSONObject providerEntryJson(CredentialProviders.Entry entry, int index)
+      throws JSONException {
+    return new JSONObject()
+        .put("kind", "unlock".equals(entry.kind) ? "unlock" : "provider")
+        .put("provider", entry.providerLabel)
+        .put("component", entry.provider.flattenToShortString())
+        .put("index", index)
+        .put("title", entry.title)
+        .put("subtitle", entry.subtitle)
+        .put("type", entry.type);
+  }
+
+  /** The provider entry an answer names: its index, label or component. */
+  private static CredentialProviders.Entry providerEntry(Request pending, String which) {
+    for (int i = 0; i < pending.providerEntries.size(); i++) {
+      CredentialProviders.Entry entry = pending.providerEntries.get(i);
+      if (which.equals(Integer.toString(i))
+          || which.equals(entry.providerLabel)
+          || which.equals(entry.provider.flattenToShortString())
+          || which.equals(entry.provider.flattenToString())
+          || which.equals(entry.provider.getPackageName())) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The chosen create entry: its PendingIntent started in the provider's app for a result, with
+   * the whole request; the provider's answer, error or a back-out is the app's.
+   */
+  private static void launchProviderCreate(Request pending, CredentialProviders.Entry entry) {
+    CredentialProviders.start(
+        entry.pendingIntent,
+        CredentialProviders.createFillIn(app(), pending.create),
+        (code, data) -> {
+          synchronized (Credentials.class) {
+            android.credentials.CreateCredentialResponse response =
+                CredentialProviders.extra(
+                    data,
+                    android.service.credentials.CredentialProviderService.EXTRA_CREATE_CREDENTIAL_RESPONSE,
+                    android.credentials.CreateCredentialResponse.class);
+            CreateCredentialException error =
+                CredentialProviders.extra(
+                    data,
+                    android.service.credentials.CredentialProviderService.EXTRA_CREATE_CREDENTIAL_EXCEPTION,
+                    CreateCredentialException.class);
+            if (response != null && code == android.app.Activity.RESULT_OK) {
+              respondCreate(pending, response);
+              event(pending, "saved", "provider " + entry.provider.flattenToShortString());
+            } else if (error != null) {
+              failCreate(pending, error.getType(), String.valueOf(error.getMessage()));
+            } else {
+              failCreate(
+                  pending, CreateCredentialException.TYPE_USER_CANCELED, "User cancelled the selector");
+            }
+          }
+        });
+  }
+
+  /**
+   * The chosen credential entry or unlock action: its PendingIntent started in the provider's app
+   * for a result. A credential is the app's answer; an unlock's answer is the provider's entries,
+   * which take its place on the sheet.
+   */
+  private static void launchProviderGet(Request pending, CredentialProviders.Entry entry) {
+    boolean unlock = "unlock".equals(entry.kind);
+    CredentialProviders.start(
+        entry.pendingIntent,
+        unlock
+            ? CredentialProviders.unlockFillIn(app(), pending.get, entry.provider)
+            : CredentialProviders.getFillIn(app(), pending.get, entry.optionId),
+        (code, data) -> {
+          synchronized (Credentials.class) {
+            if (unlock) {
+              android.service.credentials.BeginGetCredentialResponse unlocked =
+                  CredentialProviders.extra(
+                      data,
+                      android.service.credentials.CredentialProviderService.EXTRA_BEGIN_GET_CREDENTIAL_RESPONSE,
+                      android.service.credentials.BeginGetCredentialResponse.class);
+              if (unlocked == null || code != android.app.Activity.RESULT_OK) {
+                failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "User cancelled the selector");
+                return;
+              }
+              List<CredentialProviders.Entry> next = new ArrayList<>();
+              for (CredentialProviders.Entry old : pending.providerEntries) {
+                if (!old.provider.equals(entry.provider)) next.add(old);
+              }
+              next.addAll(CredentialProviders.entries(entry.provider, entry.providerLabel, unlocked));
+              pending.providerEntries = next;
+              showPasskeySheet(pending, pending.gpmKeys);
+              return;
+            }
+            android.credentials.GetCredentialResponse response =
+                CredentialProviders.extra(
+                    data,
+                    android.service.credentials.CredentialProviderService.EXTRA_GET_CREDENTIAL_RESPONSE,
+                    android.credentials.GetCredentialResponse.class);
+            GetCredentialException error =
+                CredentialProviders.extra(
+                    data,
+                    android.service.credentials.CredentialProviderService.EXTRA_GET_CREDENTIAL_EXCEPTION,
+                    GetCredentialException.class);
+            if (response != null && code == android.app.Activity.RESULT_OK) {
+              respondGet(pending, response);
+              event(pending, "answered", "provider " + entry.provider.flattenToShortString());
+            } else if (error != null) {
+              failGet(pending, error.getType(), String.valueOf(error.getMessage()));
+            } else {
+              failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "User cancelled the selector");
+            }
+          }
+        });
   }
 
   /**
@@ -1023,7 +1240,7 @@ public final class Credentials {
           List<String> verified = new ArrayList<>();
           Map<String, String> problems = new LinkedHashMap<>();
           java.util.Set<String> seen = new java.util.HashSet<>();
-          for (int i = 0; i < options.size(); i++) {
+          for (int i = 0; provider != null && i < options.size(); i++) {
             String json = options.get(i);
             String rpId = parse(json).optString("rpId", "");
             String problem =
@@ -1045,7 +1262,21 @@ public final class Credentials {
           onMain(
               () -> {
                 pending.verifiedOptions = verified;
-                showPasskeySheet(pending, keys);
+                pending.gpmKeys = keys;
+                if (CredentialProviders.enabled(app()).isEmpty()) {
+                  showPasskeySheet(pending, keys);
+                  return;
+                }
+                // The third-party providers too, each asked with onBeginGetCredential.
+                CredentialProviders.beginGet(
+                    app(),
+                    pending.get,
+                    found -> {
+                      synchronized (Credentials.class) {
+                        pending.providerEntries = new ArrayList<>(found);
+                      }
+                      showPasskeySheet(pending, keys);
+                    });
               });
         });
   }
@@ -1078,6 +1309,9 @@ public final class Credentials {
               new JSONObject().put("kind", "password").put("id", id).put("domain", packageDomain()));
         }
       }
+      for (int i = 0; i < pending.providerEntries.size(); i++) {
+        entries.put(providerEntryJson(pending.providerEntries.get(i), i));
+      }
       String label = appLabel();
       if (entries.length() == 0) {
         Bundle google = "auto".equals(policy) ? google(pending.get) : null;
@@ -1085,9 +1319,17 @@ public final class Credentials {
           answerGoogle(pending, google);
           return;
         }
+        if (!asksFor(pending.get, PUBLIC_KEY)) {
+          // Passwords only, none saved anywhere: no sheet, as on a device.
+          failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "No credentials available.");
+          return;
+        }
         // A person with their phone nearby signs in with it: the QR code, scanned. Only for a
         // relying party whose asset links name the app, as for this phone's own passkeys.
-        if ("auto".equals(policy) && passkeys.otherDevice() && otherDeviceOption(pending) != null) {
+        if ("auto".equals(policy)
+            && passkeys != null
+            && passkeys.otherDevice()
+            && otherDeviceOption(pending) != null) {
           anotherDevice(pending, true);
           return;
         }
@@ -1106,11 +1348,16 @@ public final class Credentials {
         String title;
         boolean passkeysOnly = true;
         for (int i = 0; i < entries.length(); i++) {
-          if (!"passkey".equals(entries.getJSONObject(i).getString("kind"))) passkeysOnly = false;
+          JSONObject entry = entries.getJSONObject(i);
+          boolean isPasskey =
+              "passkey".equals(entry.getString("kind"))
+                  || ("provider".equals(entry.getString("kind"))
+                      && PUBLIC_KEY.equals(entry.optString("type")));
+          if (!isPasskey) passkeysOnly = false;
         }
         if (entries.length() > 1 && passkeysOnly) title = "Choose a saved passkey for " + label;
         else if (entries.length() > 1) title = "Choose an account for " + label;
-        else if ("passkey".equals(entries.getJSONObject(0).getString("kind"))) {
+        else if (passkeysOnly) {
           title = "Use your saved passkey for " + label;
         } else {
           title = "Use your saved password for " + label;
@@ -1141,6 +1388,16 @@ public final class Credentials {
 
   /** The person picked [entry]: a password is returned, a passkey after the screen lock. */
   private static void choose(Request pending, JSONObject entry, boolean auto) {
+    String kind = entry.optString("kind");
+    if ("provider".equals(kind) || "unlock".equals(kind)) {
+      int index = entry.optInt("index", -1);
+      if (index >= 0 && index < pending.providerEntries.size()) {
+        CredentialProviders.Entry chosen = pending.providerEntries.get(index);
+        event(pending, "answered", "provider " + chosen.provider.flattenToShortString());
+        launchProviderGet(pending, chosen);
+      }
+      return;
+    }
     if ("password".equals(entry.optString("kind"))) {
       String id = entry.optString("id");
       answerPassword(pending, id, passwords.get(id));

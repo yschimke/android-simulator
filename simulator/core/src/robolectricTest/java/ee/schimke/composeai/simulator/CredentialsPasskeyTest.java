@@ -497,6 +497,7 @@ public class CredentialsPasskeyTest {
     Result<CreateCredentialResponse, CreateCredentialException> result =
         create(Credentials.PUBLIC_KEY, CREATE_JSON);
     Credentials.command(new JSONObject().put("answer", "saveAnotherWay"));
+    ShadowLooper.idleMainLooper();
     JSONObject sheet = lastSheet();
     assertEquals("saveTo", sheet.optString("sheet"));
     assertEquals("gpm", sheet.optJSONArray("entries").optJSONObject(0).optString("provider"));

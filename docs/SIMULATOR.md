@@ -1073,7 +1073,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `toasts` | `clear`? | the toasts the app showed, oldest first, each with its `text` (null for a custom view), `duration` (`short` / `long`) and `time`; the last 50 are kept. Each is also a `toast` event as it shows. Robolectric draws no toast window, so neither a screenshot nor the hierarchy has one |
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
-| `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`continue`, `{"credentialId"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{"provider"}`, `reset`, `{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords; with Play services, passkeys go to Google Password Manager's sheets ([below](#passkeys-google-password-manager)) |
+| `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`continue`, `{"credentialId"}`, `anotherDevice`, `scanned`, `saveAnotherWay`, `{"provider"}`, `{"entry"}`, `reset`, `{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords; with Play services, passkeys go to Google Password Manager's sheets ([below](#passkeys-google-password-manager)), and enabled third-party providers' entries join them ([below](#third-party-credential-providers)) |
 | `restoreCredential` | `action`? (`state` / `clear`), `package`?, `assetLinks`? (`rp.id` → statement list, `null` removes), `assetLinksMode`? (`report` / `enforce` / `off`), `largeBlob`? (`true` / `false`) | Restore Credentials' restore keys, one per app, each with its create's Digital Asset Links result, the asset-links mode and copies, and the recent calls ([below](#digital-asset-links---asset-links)); `clear` deletes the app's key, as an uninstall does; `assetLinks` supplies `assetlinks.json` copies read instead of the network; `largeBlob: false` plays Play services older than 26.43, which ignores the WebAuthn `largeBlob` extension ([below](#restore-credentials-largeblob)) |
 | `passkeys` | `assetLinks`? (`rp.id` → statement list, `null` removes), `add`? (`{rpId, userId?, userName?, displayName?, account?, otherDevice?}`), `delete`? (a credential id), `clear`?, `otherDevice`? (`true` / `false`), `locked`? (`true` / `false`), `timeout`? (`true`: the next create) | Google Password Manager's passkeys (never their private keys), a nearby phone's for the QR code, and the `assetlinks.json` copies read instead of the network ([below](#passkeys-google-password-manager)); `add` seeds one as if made on another phone, `delete` removes one, `clear` all; `otherDevice` puts a phone nearby to scan the QR code; `locked` and `timeout` give GPM's own failures |
 | `blockstore` | `action`? (`state` / `put` / `delete` / `e2ee` / `clear`), `key`?, `value`? / `base64`?, `cloud`?, `available`? | Block Store's entries; `put` `cloud: true` stores one as `setShouldBackupToCloud(true)`; `e2ee` is end-to-end encrypted backup's availability, which Restore Credentials shares |
@@ -1420,6 +1420,40 @@ starts without them.
 ← {"event":"prompt","kind":"deviceCredential","title":"Google Password Manager","state":"answered","answer":"succeed",…}
 ← {"event":"credentials","op":"create","state":"saved","answer":"passkey"}
 ```
+
+#### Third-party credential providers
+
+Another app of the device ([`--install`](#several-apps-on-one-device) / `--app`) that declares a
+`CredentialProviderService` (a password manager: Google's MyVault sample, KeePassDX, Bitwarden) is
+one of Credential Manager's providers once it is enabled, as on a device:
+`{"cmd":"shell","command":"settings put secure credential_service <package>/<service>"}` (several
+joined with `:`), which every app of the device reads. Then, as on an Android 37 emulator with
+MyVault and KeePassDX enabled:
+
+- The system binds each enabled provider's service, as only the system may
+  (`BIND_CREDENTIAL_PROVIDER_SERVICE`), and asks it with `onBeginCreateCredential` /
+  `onBeginGetCredential`, the provider's own code answering in its own app. It waits up to 5 s.
+- **Create.** Google Password Manager's sheet comes first, as with Play services; "Save another
+  way" (`saveTo`) lists Google Password Manager, each provider's create entries (its label, the
+  entry's account and description) and Another device. Without Play services, the providers'
+  entries are the sheet, and `auto` takes the first.
+- **Get.** The providers' credential entries and unlock actions ("Select to unlock") are on the
+  sheet beside Google Password Manager's passkeys and the saved passwords (`kind: provider` /
+  `unlock`, with `provider`, `component`, `title`, `subtitle` and `type`).
+- **Choosing one** starts the entry's PendingIntent in the provider's app for a result: that app
+  comes on screen with its own activity (MyVault's `CreatePasskeyActivity`, its own screen-lock
+  prompt; KeePassDX's "Save mode"), with `EXTRA_CREATE_CREDENTIAL_REQUEST` /
+  `EXTRA_GET_CREDENTIAL_REQUEST` (the request and the calling app's `CallingAppInfo`: package and
+  signing certificates). Its `EXTRA_*_RESPONSE` is the app's answer, its `EXTRA_*_EXCEPTION` the
+  app's error, and backing out "User cancelled the selector"; the app comes back on screen. An
+  unlock's `EXTRA_BEGIN_GET_CREDENTIAL_RESPONSE` replaces that provider's entries on the sheet.
+
+Under `ask`, `credentials` `answer` picks a provider's entry with `{"provider":"<label>"}` (or its
+component, package or `index`) on "Save passkey to", and `{"entry":<n>}` or `continue` on a get's
+sheet; the provider's own screens are then that app's (`--device phone/<package>`), driven like any
+app: its `biometric` prompt, its taps. The response is the provider's own: MyVault's registration
+(a 32-byte id, a zero AAGUID) and assertion (its own package as `androidPackageName`) are the same
+in the simulator as on the emulator.
 
 ### Backup, restore and Restore Credentials
 
@@ -6063,6 +6097,10 @@ What the apps share:
 - **A bus**, the Data Layer hub's relay, that calls between apps cross as the binder carries them
   on a device, each request run on the receiving app's main thread, with `Binder.getCallingUid()`
   the caller's.
+- **Credential providers.** An app's `CredentialProviderService`, once enabled in
+  `credential_service`, is one of every app's Credential Manager providers
+  ([above](#third-party-credential-providers)): bound by the system, its entries on the sheets,
+  its activity started for a result in its own app.
 - **App Functions.** `AppFunctionManager.executeAppFunction` from an app that declares
   `EXECUTE_APP_FUNCTIONS` (an agent, an assistant) reaches the target app's `AppFunctionService`
   in its own simulator, which runs the function with the caller's package and returns its result

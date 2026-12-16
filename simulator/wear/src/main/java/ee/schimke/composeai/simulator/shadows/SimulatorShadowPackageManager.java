@@ -134,6 +134,36 @@ public class SimulatorShadowPackageManager extends ShadowApplicationPackageManag
     return super.getPackageInfo(packageName, flags);
   }
 
+  /**
+   * {@code getActivityInfo(ComponentName, ComponentInfoFlags)} (API 33), which Robolectric leaves to
+   * the real {@code IPackageManager} (it throws): as the {@code int} flags form. A credential
+   * provider's activity (KeePassDX's) asks for its own.
+   */
+  @Implementation(minSdk = Build.VERSION_CODES.TIRAMISU)
+  protected android.content.pm.ActivityInfo getActivityInfo(
+      android.content.ComponentName component,
+      @ClassName("android.content.pm.PackageManager$ComponentInfoFlags") Object flags)
+      throws PackageManager.NameNotFoundException {
+    return getActivityInfo(component, (int) componentFlags(flags));
+  }
+
+  /** {@code getProviderInfo(ComponentName, ComponentInfoFlags)} (API 33): as the int flags form. */
+  @Implementation(minSdk = Build.VERSION_CODES.TIRAMISU)
+  protected android.content.pm.ProviderInfo getProviderInfo(
+      android.content.ComponentName component,
+      @ClassName("android.content.pm.PackageManager$ComponentInfoFlags") Object flags)
+      throws PackageManager.NameNotFoundException {
+    return getProviderInfo(component, (int) componentFlags(flags));
+  }
+
+  private static long componentFlags(Object flags) {
+    try {
+      return (long) flags.getClass().getMethod("getValue").invoke(flags);
+    } catch (ReflectiveOperationException e) {
+      return 0;
+    }
+  }
+
   @Implementation
   @Override
   protected ApplicationInfo getApplicationInfo(String packageName, int flags)
