@@ -52,12 +52,22 @@ public final class DataLayerClients {
     @Override
     public Task<DataItem> putDataItem(PutDataRequest request) {
       if (node.off()) return node.unavailable("putDataItem");
+      byte[] data = request.getData();
+      if (data != null && data.length > DataLayer.MAX_DATA_ITEM_BYTES) {
+        return node.laterFailure(
+            DataLayer.status(DataLayer.DATA_ITEM_TOO_LARGE, "DATA_ITEM_TOO_LARGE"));
+      }
       return node.later(new SimItem(node.put(request)));
     }
 
     @Override
     public Task<DataItem> getDataItem(Uri uri) {
       if (node.off()) return node.unavailable("getDataItem");
+      // One item names its node: Play services fails a wildcard or a missing one.
+      String host = uri.getHost();
+      if (host == null || host.isEmpty() || host.equals("*")) {
+        return node.laterFailure(DataLayer.status(DataLayer.ERROR, "ERROR"));
+      }
       List<DataLayer.Item> found = node.items(uri, FILTER_LITERAL);
       return node.later(found.isEmpty() ? null : new SimItem(found.get(0)));
     }
@@ -77,6 +87,9 @@ public final class DataLayerClients {
     @Override
     public Task<DataItemBuffer> getDataItems(Uri uri, int filterType) {
       if (node.off()) return node.unavailable("getDataItems");
+      if (!"wear".equals(uri.getScheme())) {
+        return node.laterFailure(DataLayer.status(DataLayer.INTERNAL_ERROR, ""));
+      }
       return node.later(DataLayer.itemBuffer(node.items(uri, filterType)));
     }
 
@@ -95,6 +108,8 @@ public final class DataLayerClients {
     @Override
     public Task<GetFdForAssetResponse> getFdForAsset(Asset asset) {
       if (node.off()) return node.unavailable("getFdForAsset");
+      // Only an asset of a stored item (its digest) can be read back, as on a device.
+      if (asset.getDigest() == null) throw new IllegalArgumentException("invalid asset");
       return fdFor(asset.getDigest());
     }
 
@@ -214,13 +229,19 @@ public final class DataLayerClients {
     @Override
     public Task<String> getCompanionPackageForNode(String nodeId) {
       if (node.off()) return node.unavailable("getCompanionPackageForNode");
-      return node.later(node.companionPackage(nodeId));
+      String companion = node.companionPackage(nodeId);
+      if (companion == null && node.isWatch()) {
+        // A watch's Play services refuses a node that is not its phone, itself included.
+        return node.laterFailure(DataLayer.status(DataLayer.DEVELOPER_ERROR, "DEVELOPER_ERROR"));
+      }
+      return node.later(companion);
     }
 
     @Override
     public Task<String> getNodeId(String address) {
       if (node.off()) return node.unavailable("getNodeId");
-      return node.later(null);
+      // No Bluetooth address maps to a node here.
+      return node.laterFailure(DataLayer.status(DataLayer.ERROR, "ERROR"));
     }
   }
 
@@ -247,14 +268,20 @@ public final class DataLayerClients {
     @Override
     public Task<Void> addLocalCapability(String name) {
       if (node.off()) return node.unavailable("addLocalCapability");
-      node.setLocalCapability(name, true);
+      if (!node.setLocalCapability(name, true)) {
+        return node.laterFailure(
+            DataLayer.status(DataLayer.DUPLICATE_CAPABILITY, "DUPLICATE_CAPABILITY"));
+      }
       return node.later(null);
     }
 
     @Override
     public Task<Void> removeLocalCapability(String name) {
       if (node.off()) return node.unavailable("removeLocalCapability");
-      node.setLocalCapability(name, false);
+      if (!node.setLocalCapability(name, false)) {
+        return node.laterFailure(
+            DataLayer.status(DataLayer.UNKNOWN_CAPABILITY, "UNKNOWN_CAPABILITY"));
+      }
       return node.later(null);
     }
 
@@ -476,7 +503,7 @@ public final class DataLayerClients {
       this.uri = Uri.parse(item.uri);
       this.data = item.data;
       for (Map.Entry<String, String> e : item.assets.entrySet()) {
-        assets.put(e.getKey(), new SimAsset(e.getValue(), e.getKey()));
+        assets.put(e.getKey(), new SimAsset(DataLayer.playAssetId(e.getValue()), e.getKey()));
       }
     }
 

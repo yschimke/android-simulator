@@ -101,8 +101,34 @@ public final class DataLayer {
 
   /** {@code WearableStatusCodes.TARGET_NODE_NOT_CONNECTED}. */
   static final int TARGET_NODE_NOT_CONNECTED = 4000;
+  /** {@code WearableStatusCodes.DATA_ITEM_TOO_LARGE}. */
+  static final int DATA_ITEM_TOO_LARGE = 4003;
   /** {@code WearableStatusCodes.ASSET_UNAVAILABLE}. */
   static final int ASSET_UNAVAILABLE = 4005;
+  /** {@code WearableStatusCodes.DUPLICATE_CAPABILITY}. */
+  static final int DUPLICATE_CAPABILITY = 4006;
+  /** {@code WearableStatusCodes.UNKNOWN_CAPABILITY}. */
+  static final int UNKNOWN_CAPABILITY = 4007;
+  /** {@code CommonStatusCodes.DEVELOPER_ERROR}. */
+  static final int DEVELOPER_ERROR = 10;
+  /** {@code CommonStatusCodes.ERROR}. */
+  static final int ERROR = 13;
+
+  /**
+   * The most a data item's bytes may be: Play services fails a larger {@code putDataItem} with
+   * {@code DATA_ITEM_TOO_LARGE} (measured on Wear OS 5.1 and 6.0: 102,384 bytes, 16 under 100
+   * KiB).
+   */
+  static final int MAX_DATA_ITEM_BYTES = 102_384;
+
+  /**
+   * The most a message's or request's bytes may be before the call to Play services no longer fits
+   * a binder transaction: larger ones fail with {@code INTERNAL_ERROR} "data parcel size N bytes"
+   * (N the parcel: the bytes and about 216 more).
+   */
+  static final int MAX_MESSAGE_BYTES = 1_040_160;
+
+  private static final int MESSAGE_PARCEL_OVERHEAD = 216;
   /** {@code CommonStatusCodes.INTERNAL_ERROR}. */
   static final int INTERNAL_ERROR = 8;
   /** {@code CommonStatusCodes.TIMEOUT}. */
@@ -300,7 +326,7 @@ public final class DataLayer {
   /** Frames sent before the control channel existed (startup), shown once it does. */
   private final List<JSONObject> unsent = new ArrayList<>();
   /** How long a {@code sendRequest} waits for its answer. */
-  volatile long requestTimeoutMs = Long.getLong(DataLayerLink.TIMEOUT_PROPERTY, 30_000L);
+  volatile long requestTimeoutMs = Long.getLong(DataLayerLink.TIMEOUT_PROPERTY, 60_000L);
   private final java.util.concurrent.ScheduledExecutorService timer =
       java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
           r -> {
@@ -504,6 +530,15 @@ public final class DataLayer {
    */
   synchronized String companionPackage(String nodeId) {
     if (!peers.containsKey(nodeId)) return null;
+    return companionPackageOfPeer();
+  }
+
+  /** Whether this node is a watch, whose Play services refuses some phone-side calls. */
+  boolean isWatch() {
+    return watch;
+  }
+
+  private String companionPackageOfPeer() {
     return watch ? RemoteIntents.COMPANION_PACKAGE : companion.packageName;
   }
 
@@ -533,12 +568,18 @@ public final class DataLayer {
     return result;
   }
 
-  void setLocalCapability(String name, boolean present) {
+  /**
+   * Adds or removes a capability of this node; false when it already had it, or did not. Play
+   * services treats the empty name as one the node always has.
+   */
+  boolean setLocalCapability(String name, boolean present) {
+    if (name == null || name.isEmpty()) return !present;
     synchronized (this) {
       boolean changed = present ? localCapabilities.add(name) : localCapabilities.remove(name);
-      if (!changed) return;
+      if (!changed) return false;
     }
     send(frame("capabilities").put("capabilities", capabilitiesJson()));
+    return true;
   }
 
   private synchronized JSONArray capabilitiesJson() {
@@ -549,6 +590,15 @@ public final class DataLayer {
   // Messages
 
   Task<Integer> sendMessage(String nodeId, String path, byte[] data) {
+    ApiException tooLarge = messageTooLarge(data);
+    if (tooLarge != null) return laterFailure(tooLarge);
+    if (localId.equals(nodeId)) {
+      // As Play services: a message to this node reaches this app's own listeners.
+      int id = requestIds.incrementAndGet();
+      event("message", "out", nodeId, path, data, null);
+      deliverMessage(localId, path, data == null ? new byte[0] : data, id);
+      return later(id);
+    }
     if (!isPeer(nodeId)) return laterFailure(notConnected(nodeId));
     int id = requestIds.incrementAndGet();
     send(frame("message").put("to", nodeId).put("path", path).put("data", encode(data)));
@@ -557,26 +607,38 @@ public final class DataLayer {
   }
 
   Task<byte[]> sendRequest(String nodeId, String path, byte[] data) {
-    if (!isPeer(nodeId)) return laterFailure(notConnected(nodeId));
+    ApiException tooLarge = messageTooLarge(data);
+    if (tooLarge != null) return laterFailure(tooLarge);
+    boolean self = localId.equals(nodeId);
+    if (!self && !isPeer(nodeId)) {
+      // Play services never answers a request to a node it does not know (sendMessage fails at
+      // once with TARGET_NODE_NOT_CONNECTED; sendRequest waits, measured for over eight minutes).
+      event("request", "out", nodeId, path, data, null, "unanswered");
+      return new TaskCompletionSource<byte[]>().getTask();
+    }
     int id = requestIds.incrementAndGet();
     TaskCompletionSource<byte[]> response = new TaskCompletionSource<>();
     pending.put(id, response);
-    send(
-        frame("message")
-            .put("to", nodeId)
-            .put("path", path)
-            .put("data", encode(data))
-            .put("requestId", id));
     event("request", "out", nodeId, path, data, null);
+    if (self) {
+      byte[] bytes = data == null ? new byte[0] : data;
+      Uri uri = Uri.parse(wearUri(localId, path));
+      onMain(() -> answer(localId, path, bytes, uri, answer -> answerSelf(id, path, answer)));
+    } else {
+      send(
+          frame("message")
+              .put("to", nodeId)
+              .put("path", path)
+              .put("data", encode(data))
+              .put("requestId", id));
+    }
     long timeout = requestTimeoutMs;
     if (timeout > 0) {
       timer.schedule(
           () -> {
             TaskCompletionSource<byte[]> waiting = pending.remove(id);
             if (waiting == null) return;
-            tasks.fail(
-                waiting,
-                new ApiException(new Status(TIMEOUT, "no answer to " + path + " in " + timeout + " ms")));
+            tasks.fail(waiting, new ApiException(new Status(TIMEOUT, "TIMEOUT")));
             event("response", "in", nodeId, path, null, null, "timeout");
           },
           timeout,
@@ -585,13 +647,44 @@ public final class DataLayer {
     return response.getTask();
   }
 
+  /**
+   * This node's answer to its own request: Play services hands back what the app's service
+   * returned (an empty array for null), and nothing at all for a failed or cancelled answer or a
+   * path no service answers, so the request ends in {@code TIMEOUT}.
+   */
+  private void answerSelf(int requestId, String path, Task<byte[]> answer) {
+    if (answer == null) return;
+    answer.addOnCompleteListener(
+        task -> {
+          if (!task.isSuccessful()) return;
+          TaskCompletionSource<byte[]> waiting = pending.remove(requestId);
+          if (waiting == null) return;
+          byte[] bytes = task.getResult() == null ? new byte[0] : task.getResult();
+          event("response", "in", localId, path, bytes, null);
+          tasks.succeed(waiting, bytes);
+        });
+  }
+
+  /** Play services' failure for [data] too large for a binder call, or null. */
+  static ApiException messageTooLarge(byte[] data) {
+    if (data == null || data.length <= MAX_MESSAGE_BYTES) return null;
+    return new ApiException(
+        new Status(
+            INTERNAL_ERROR,
+            "data parcel size " + (data.length + MESSAGE_PARCEL_OVERHEAD) + " bytes"));
+  }
+
   synchronized boolean isPeer(String nodeId) {
     return peers.containsKey(nodeId);
   }
 
   static ApiException notConnected(String nodeId) {
-    return new ApiException(
-        new Status(TARGET_NODE_NOT_CONNECTED, "TARGET_NODE_NOT_CONNECTED: " + nodeId));
+    return status(TARGET_NODE_NOT_CONNECTED, "TARGET_NODE_NOT_CONNECTED");
+  }
+
+  /** Play services' failure with [code], its message the code's name as Play services words it. */
+  static ApiException status(int code, String message) {
+    return new ApiException(new Status(code, message));
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -607,7 +700,7 @@ public final class DataLayer {
     if (requestAssets != null) {
       for (Map.Entry<String, Asset> e : requestAssets.entrySet()) {
         byte[] bytes = assetBytes(e.getValue());
-        String digest = bytes != null ? digest(bytes) : e.getValue().getDigest();
+        String digest = bytes != null ? digest(bytes) : wireDigest(e.getValue().getDigest());
         if (bytes != null) assets.put(digest, bytes);
         if (digest == null) continue;
         keys.put(e.getKey(), digest);
@@ -673,11 +766,11 @@ public final class DataLayer {
   }
 
   byte[] asset(String digest) {
-    return digest == null ? null : assets.get(digest);
+    return digest == null ? null : assets.get(wireDigest(digest));
   }
 
   static ApiException assetUnavailable(String digest) {
-    return new ApiException(new Status(ASSET_UNAVAILABLE, "ASSET_UNAVAILABLE: " + digest));
+    return status(ASSET_UNAVAILABLE, "ASSET_UNAVAILABLE");
   }
 
   /** The bytes of an {@code Asset.createFromBytes}, which the class keeps in a private field. */
@@ -716,10 +809,11 @@ public final class DataLayer {
   private static ContentValues row(Item item, int type, String assetKey, String assetId) {
     ContentValues values = new ContentValues();
     values.put("path", item.uri);
-    values.put("data", item.data);
+    // A deleted item's event carries its URI only: Play services' getData() is null.
+    values.put("data", type == TYPE_DELETED ? null : item.data);
     values.put("event_type", type);
     values.put("asset_key", assetKey);
-    values.put("asset_id", assetId);
+    values.put("asset_id", playAssetId(assetId));
     return values;
   }
 
@@ -1003,10 +1097,17 @@ public final class DataLayer {
     int requestId = frame.optInt("requestId", 0);
     Uri uri = Uri.parse(wearUri(from, path));
     if (requestId != 0) {
-      onMain(() -> answer(from, path, data, requestId, uri));
+      onMain(() -> answer(from, path, data, uri, answer -> respond(from, path, requestId, answer)));
       return;
     }
-    DataLayerClients.SimMessage message = new DataLayerClients.SimMessage(0, path, data, from);
+    deliverMessage(from, path, data, 0);
+  }
+
+  /** Hands a message from [from] to the app's live listeners, then its manifest services. */
+  private void deliverMessage(String from, String path, byte[] data, int requestId) {
+    Uri uri = Uri.parse(wearUri(from, path));
+    DataLayerClients.SimMessage message =
+        new DataLayerClients.SimMessage(requestId, path, data, from);
     onMain(
         () -> {
           List<String> to = new ArrayList<>();
@@ -1028,8 +1129,16 @@ public final class DataLayer {
         });
   }
 
-  /** Runs the app's handler of a request on the main thread and sends its answer back. */
-  private void answer(String from, String path, byte[] data, int requestId, Uri uri) {
+  /**
+   * Runs the app's handler of a request on the main thread and hands its answer (null when
+   * nothing answers [path]) to [reply].
+   */
+  private void answer(
+      String from,
+      String path,
+      byte[] data,
+      Uri uri,
+      java.util.function.Consumer<Task<byte[]>> reply) {
     List<String> to = new ArrayList<>();
     Task<byte[]> answer = null;
     for (Map.Entry<MessageClient.RpcService, String> e : rpcServices.entrySet()) {
@@ -1040,7 +1149,7 @@ public final class DataLayer {
     }
     if (answer != null) {
       event("request", "in", from, path, data, to);
-      respond(from, path, requestId, answer);
+      reply.accept(answer);
       return;
     }
     // Play services hands a request to a service declaring REQUEST_RECEIVED, and also to one that
@@ -1060,7 +1169,7 @@ public final class DataLayer {
             if (handled != null) break;
           }
           event("request", "in", from, path, data, to);
-          respond(from, path, requestId, handled);
+          reply.accept(handled);
         });
   }
 
@@ -1161,7 +1270,13 @@ public final class DataLayer {
             List<String> to = new ArrayList<>();
             for (Registration<DataClient.OnDataChangedListener> r : dataListeners) {
               if (!r.accepts(uri)) continue;
-              r.listener.onDataChanged(new DataEventBuffer(holder(one, type)));
+              // As Play services: the buffer is released once the callback returns.
+              DataEventBuffer events = new DataEventBuffer(holder(one, type));
+              try {
+                r.listener.onDataChanged(events);
+              } finally {
+                events.release();
+              }
               to.add(r.listener.getClass().getName());
             }
             if (remote) {
@@ -1170,8 +1285,12 @@ public final class DataLayer {
                   () -> {
                     for (Service service : services) {
                       if (!(service instanceof WearableListenerService)) continue;
-                      ((WearableListenerService) service)
-                          .onDataChanged(new DataEventBuffer(holder(one, type)));
+                      DataEventBuffer events = new DataEventBuffer(holder(one, type));
+                      try {
+                        ((WearableListenerService) service).onDataChanged(events);
+                      } finally {
+                        events.release();
+                      }
                       to.add(service.getClass().getName());
                     }
                     event(
@@ -1803,6 +1922,33 @@ public final class DataLayer {
 
   static byte[] decode(String text) {
     return text == null ? null : Base64.getDecoder().decode(text);
+  }
+
+  /**
+   * The id the app sees for the asset with [digest] (lower-case hex SHA-1, as frames carry it):
+   * Play services names an asset by its SHA-1 in URL-safe base64 without padding.
+   */
+  static String playAssetId(String digest) {
+    if (digest == null || !digest.matches("[0-9a-f]{40}")) return digest;
+    byte[] hash = new byte[20];
+    for (int i = 0; i < 20; i++) {
+      hash[i] = (byte) Integer.parseInt(digest.substring(2 * i, 2 * i + 2), 16);
+    }
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
+  }
+
+  /** The frames' digest of an asset id the app hands back ({@link #playAssetId}'s inverse). */
+  static String wireDigest(String id) {
+    if (id == null || id.matches("[0-9a-f]{40}")) return id;
+    try {
+      byte[] hash = Base64.getUrlDecoder().decode(id);
+      if (hash.length != 20) return id;
+      StringBuilder hex = new StringBuilder();
+      for (byte b : hash) hex.append(String.format("%02x", b));
+      return hex.toString();
+    } catch (IllegalArgumentException e) {
+      return id;
+    }
   }
 
   static String digest(byte[] bytes) {

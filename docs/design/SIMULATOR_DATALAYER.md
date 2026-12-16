@@ -67,8 +67,8 @@ run time those classes come from the APK. Constants are copied exactly, since ja
 | --- | --- |
 | `NodeClient.getConnectedNodes` / `getLocalNode` | the peers that said `hello` / this node (`phone-sim`, `watch-sim`, "Simulated Phone") |
 | `CapabilityClient` | the app's `android_wear_capabilities` resource plus `addLocalCapability`, announced in `hello`; `getCapability` lists the peers that have it |
-| `MessageClient.sendMessage` | a `message` frame; to an unknown node, `TARGET_NODE_NOT_CONNECTED` (4000) |
-| `MessageClient.sendRequest` | a `message` frame with a `requestId`; the peer's `RpcService` or `REQUEST_RECEIVED` service answers with a `response` |
+| `MessageClient.sendMessage` | a `message` frame; to the local node, its own listeners; to an unknown node, `TARGET_NODE_NOT_CONNECTED` (4000) |
+| `MessageClient.sendRequest` | a `message` frame with a `requestId`; the peer's `RpcService` or `REQUEST_RECEIVED` service answers with a `response`; to the local node, its own; to an unknown node, never answered; a failed, cancelled or missing answer to itself, `TIMEOUT` (15) after 60 s |
 | `DataClient.putDataItem` | stored as `wear://<local>/<path>`, synced to the peers, and synced again to a node that connects later; a put of the same bytes and assets changes nothing, as in Play services (reported `unchanged`); an item with no payload stays empty on the peer |
 | `getDataItems` / `getDataItem` / `deleteDataItems` | over every node's items, with `*` / node hosts and literal / prefix filters |
 | assets | `Asset.createFromBytes` bytes travel with the item; `getFdForAsset` streams them |
@@ -261,7 +261,7 @@ on `--sdk 35`. The peer echoes what it reads on `/probe/echo` and `receiveFile`s
 | `tasks`: 24 calls on the main thread across `DataClient`, `MessageClient`, `NodeClient`, `CapabilityClient`, `ChannelClient` and `checkApiAvailability`; is each task complete when it returns? | the `ChannelClient` call failed the run (`API_UNAVAILABLE`, 17) | 23 incomplete on return, all 24 completed later; the one complete on return is `checkApiAvailability` (`ShadowGoogleApiAvailability`'s `Tasks.forResult`, not a client) |
 | `chopen`: `openChannel`, write, close the output, read the reply | `API_UNAVAILABLE` | `reply=echo:ping from phone` (and from the watch) |
 | `chfile`: `sendFile` 200,000 bytes, `receiveFile` on the peer | `API_UNAVAILABLE` | received 200,000 bytes, same SHA-256 prefix (`8f9d1bf4`) |
-| `openChannel` to an unknown node | `API_UNAVAILABLE` | `TARGET_NODE_NOT_CONNECTED` (4000) |
+| `openChannel` to an unknown node | `API_UNAVAILABLE` | `TARGET_NODE_NOT_CONNECTED` (4000); later `ERROR` (13), as Play services ([below](#evidence-play-services-limits-and-status-codes)) |
 | callbacks | none | `onChannelOpened` on the main thread and in the service; `onInputClosed` / `onOutputClosed` `NORMAL` as each stream ends; `onChannelClosed` `LOCAL_CLOSE` on the closer, `REMOTE_CLOSE` on the peer |
 
 With `--data-layer agent` (the watch alone): `channelOpen` / `channelWrite` "hi from the agent" /
@@ -376,13 +376,43 @@ services' own. Now Play services is installed (25.42.34) and every overload agre
 | --- | --- | --- |
 | ![probe before](evidence/simulator-launch/play-services-probe-before.png) | ![probe after](evidence/simulator-launch/play-services-probe-after.png) | ![install dialog](evidence/simulator-launch/play-services-none-watch.png) |
 
+## Evidence: Play services' limits and status codes
+
+A probe app (play-services-wearable 19.0.0) on unpaired Wear OS 5.1 (API 35, Play services
+24.35.30) and Wear OS 6.0 (API 36, 25.11.34) emulators, then in the simulator as a watch. The two
+emulators answered every case alike; before, the simulator differed in each row:
+
+| Case | Play services (both) | Simulator before | After |
+| --- | --- | --- | --- |
+| `sendMessage` to the local node, 0 to 100 KiB + 1 | delivered, `from` the local node, `requestId` the returned id | `4000` | as Play services |
+| `sendMessage` 2 MiB | `8: data parcel size 2097368 bytes`; the first failing size 1,040,161 | delivered | as Play services, same threshold |
+| `sendMessage` to `bogus123`, `""`, `*` | `4000: TARGET_NODE_NOT_CONNECTED` | `4000: TARGET_NODE_NOT_CONNECTED: <id>` | as Play services |
+| `sendRequest` to itself: answered / `null` / failed / cancelled / no service | reply / empty / `15: TIMEOUT` after 60 s (×3) | `4000` | as Play services |
+| `sendRequest` to `bogus123` | not answered in 8 minutes | `4000` | never answered |
+| `putDataItem` `setData` / `DataMap` byte array | 102,384 / 102,363 bytes, then `4003: DATA_ITEM_TOO_LARGE` | no limit | as Play services |
+| `addLocalCapability` twice, `""`; `removeLocalCapability` twice | `4006`, `4006`; `4007` | OK | as Play services |
+| `DataEventBuffer` after `onDataChanged` | closed, `get` throws "Buffer is closed." | open | as Play services |
+| `getDataItem` `wear://*/…`, `wear:/…`; `getDataItems` `http:` | `13: ERROR`; `8: ` | null; empty | as Play services |
+| `getFdForAsset(Asset.createFromBytes)` | throws `IllegalArgumentException: invalid asset` | `4005` | as Play services |
+| `DataItemAsset.getId()` | `RpSelkZ6yGMJykbMPsViF0J97RE` (SHA-1, URL-safe base64) | hex SHA-1 | as Play services (frames keep hex) |
+| `openChannel` to `bogus123`; to itself | `13: ERROR`; opens | `4000`; `4000` | `13: ERROR`; `13: ERROR` (not simulated) |
+| `getCompanionPackageForNode` (watch, any non-phone node); `getNodeId("bogus")` | `10: DEVELOPER_ERROR`; `13: ERROR` | null; null | as Play services |
+| a deleted item's event | `TYPE_DELETED`, data null | the item's bytes | as Play services |
+
+Already alike: listeners added twice or removed when absent, `deleteDataItems` of nothing (0), an
+unknown capability (no nodes), path checks in `PutDataRequest`, `DataItemBuffer` after `release()`
+(`count` still answers, `get` throws, frozen items stay readable), an asset read back through
+`getFdForAsset`, and a request no one answers in time.
+
 ## What is missing
 
-- **Fidelity gaps, all in `DataLayer`.** `getCapability` leaves out the local node (Play
-  services includes it when the local app has the capability); filters on `getCapability` /
-  `getAllCapabilities` (`FILTER_REACHABLE` vs `FILTER_ALL`) are ignored, since every peer is
-  reachable; `onPeerConnected` / `onConnectedNodes` are not delivered; `getNodeId` answers
-  null.
+- **Fidelity gaps, all in `DataLayer`.** Filters on `getCapability` / `getAllCapabilities`
+  (`FILTER_REACHABLE` vs `FILTER_ALL`) are ignored, since every peer is reachable;
+  `onPeerConnected` / `onConnectedNodes` are not delivered; a channel to the local node fails
+  (Play services opens it); a message to the local node between about 512 KB and 1 MB is
+  delivered (Play services' call never completes). Play services' answers between a phone and a
+  watch were not measured: its Wear OS companion app refuses the emulator phones ("Incorrect app
+  signature"), so a peer's failed answer still reaches the caller as `INTERNAL_ERROR` at once.
 - **`ChannelClient`** has no flow control (a writer never blocks on a slow reader; the bytes
   queue in the reader's memory) and the deprecated `ChannelApi` / `Channel` (`GoogleApiClient`)
   and its `WearableListenerService` overloads are not simulated, as with the other `*Api`s.
