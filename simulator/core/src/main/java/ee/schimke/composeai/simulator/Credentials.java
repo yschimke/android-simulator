@@ -846,7 +846,9 @@ public final class Credentials {
   /** Whether a get goes through the sheets: a passkey option with GPM, or third-party providers. */
   private static boolean viaSheet(GetCredentialRequest request) {
     return (asksFor(request, PUBLIC_KEY) && passkeys != null)
-        || !CredentialProviders.enabled(app()).isEmpty();
+        || !CredentialProviders.enabled(app()).isEmpty()
+        // A watch's selector also opens for passwords, with nothing saved too.
+        || (FormFactor.current() == FormFactor.WEAR && asksFor(request, PASSWORD));
   }
 
   /**
@@ -1149,6 +1151,20 @@ public final class Credentials {
         .put("displayName", user == null ? "" : user.optString("displayName", ""))
         .put("userName", user == null ? "" : user.optString("name", ""))
         .object();
+  }
+
+  /**
+   * A sheet with nothing to pick: under {@code ask} it waits for an answer, otherwise it is
+   * dismissed at once, which cancels the request.
+   */
+  private static void showEmptySheet(Request pending) {
+    if ("ask".equals(policy)) {
+      waiting.add(pending);
+      event(pending, "waiting", null);
+      return;
+    }
+    event(pending, "answered", "dismiss");
+    cancelSheet(pending, pending.sheet.optString("sheet"));
   }
 
   /** The person backed out of [sheet]: the error the app gets for it. */
@@ -1470,6 +1486,19 @@ public final class Credentials {
           answerGoogle(pending, google);
           return;
         }
+        boolean watch = FormFactor.current() == FormFactor.WEAR;
+        if (watch && (asksFor(pending.get, PUBLIC_KEY) || asksFor(pending.get, PASSWORD))) {
+          // A watch's selector opens with nothing to choose too (Wear OS 6): "Sign-in Options"
+          // (Manage sign-ins, Open Google Password Manager) and "Dismiss", which cancels.
+          pending.sheet =
+              new Protocol.Json()
+                  .put("sheet", "chooseSignIn")
+                  .put("title", "Choose a sign in")
+                  .put("options", new JSONArray().put("Sign-in Options").put("Dismiss"))
+                  .object();
+          showEmptySheet(pending);
+          return;
+        }
         if (!asksFor(pending.get, PUBLIC_KEY)) {
           // Passwords or Google only, nothing anywhere: no sheet, as on a device, and the same
           // failure as without a provider sheet.
@@ -1522,14 +1551,13 @@ public final class Credentials {
                 .put("entries", entries)
                 .object();
       }
+      if (entries.length() == 0) {
+        showEmptySheet(pending);
+        return;
+      }
       if ("ask".equals(policy)) {
         waiting.add(pending);
         event(pending, "waiting", null);
-        return;
-      }
-      if (entries.length() == 0) {
-        event(pending, "answered", "dismiss");
-        cancelSheet(pending, pending.sheet.optString("sheet"));
         return;
       }
       choose(pending, entries.getJSONObject(0), true);

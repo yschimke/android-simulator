@@ -158,6 +158,31 @@ final class GmsUtilitiesTasks {
     return apiException(loader, status, "Play Services unavailable (" + status + ")");
   }
 
+  /**
+   * As {@link #playServicesError(ClassLoader)}, and on a watch, where Play services has no [api]
+   * (Block Store, Restore Credentials; measured on Wear OS 6), its {@code API_UNAVAILABLE}.
+   */
+  static Exception playServicesError(ClassLoader loader, String api) {
+    Exception error = playServicesError(loader);
+    if (error != null || !onWatch()) return error;
+    return apiException(
+        loader,
+        API_UNAVAILABLE,
+        "API: "
+            + api
+            + " is not available on this device. Connection failed with: ConnectionResult{"
+            + "statusCode=API_UNAVAILABLE, resolution=null, message=null}");
+  }
+
+  /** {@code CommonStatusCodes.API_NOT_CONNECTED} (17): a client of an API the device lacks. */
+  static final int API_UNAVAILABLE = 17;
+
+  /** Whether the simulated device is a watch: the launch's form factor ({@code FormFactor}). */
+  static boolean onWatch() {
+    return "wear"
+        .equalsIgnoreCase(System.getProperty("composeai.simulator.formFactor", "phone").trim());
+  }
+
   private static Object newStatus(Class<?> statusClass, int code, String message)
       throws ReflectiveOperationException {
     try {
