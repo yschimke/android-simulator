@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.10.0](https://github.com/yschimke/android-simulator/compare/v1.9.0...v1.10.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **simulator:** Credential Manager, Block Store and Restore Credentials on a watch answer as Wear OS 6 ([#645](https://github.com/yschimke/android-simulator/issues/645)) ([f409f6b](https://github.com/yschimke/android-simulator/commit/f409f6b70b02a92d6bf61c46276d517047673146))
+* **simulator:** location, activity recognition and Nearby refuse an app without their permissions ([#641](https://github.com/yschimke/android-simulator/issues/641)) ([444c009](https://github.com/yschimke/android-simulator/commit/444c009f743a5c987ed2a31dac83e735e3594185))
+* **simulator:** Play services APIs a watch lacks fail as on Wear OS 6 ([#646](https://github.com/yschimke/android-simulator/issues/646)) ([2596abc](https://github.com/yschimke/android-simulator/commit/2596abc59fed1bf034ea5f20292d94e89dd04e64))
+* **simulator:** the code scanner's error says what Play services says ([#643](https://github.com/yschimke/android-simulator/issues/643)) ([93bc7d9](https://github.com/yschimke/android-simulator/commit/93bc7d960c64fa9057c62b46c43be366362b0f7b))
+* **simulator:** the Wear Data Layer's limits and status codes match Play services ([#644](https://github.com/yschimke/android-simulator/issues/644)) ([24f6ca7](https://github.com/yschimke/android-simulator/commit/24f6ca761d0378512ac55acd1ceeebbfeddefeea))
+
 ## [1.9.0](https://github.com/yschimke/android-simulator/compare/v1.8.0...v1.9.0) (2026-12-16)
 
 
