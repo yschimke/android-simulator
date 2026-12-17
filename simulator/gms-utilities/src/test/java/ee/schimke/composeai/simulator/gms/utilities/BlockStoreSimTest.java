@@ -161,6 +161,31 @@ public class BlockStoreSimTest {
     assertTrue(failed.getException() instanceof ApiException);
   }
 
+  /** A watch has no Block Store: Play services on Wear OS 6 fails every call with 17. */
+  @Test
+  public void aWatchHasNoBlockStore() throws Exception {
+    String before = System.getProperty("composeai.simulator.formFactor");
+    System.setProperty("composeai.simulator.formFactor", "wear");
+    try {
+      BlockstoreClient client = (BlockstoreClient) sim.createClient(loader, "com.example.watch");
+      Task<Boolean> e2ee = client.isEndToEndEncryptionAvailable();
+      Task<Integer> store =
+          client.storeBytes(new StoreBytesData("x".getBytes(), "k", false));
+      drain();
+      for (Task<?> task : new Task<?>[] {e2ee, store}) {
+        ApiException error = (ApiException) task.getException();
+        assertEquals(17, error.getStatusCode());
+        assertEquals(
+            "17: API: Blockstore.API is not available on this device. Connection failed with:"
+                + " ConnectionResult{statusCode=API_UNAVAILABLE, resolution=null, message=null}",
+            error.getMessage());
+      }
+    } finally {
+      if (before == null) System.clearProperty("composeai.simulator.formFactor");
+      else System.setProperty("composeai.simulator.formFactor", before);
+    }
+  }
+
   /** Block Store's limits, as Play services 26.48.32 refuses on an emulator. */
   @Test
   public void anEntryHoldsItsKeyAndBytesWithinFourKilobytesAndAnAppSixteenEntries() {

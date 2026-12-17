@@ -226,6 +226,32 @@ public class GmsLocationTest {
         addGeofences(geofencing));
   }
 
+  /**
+   * A watch has no geofencing (Wear OS 6): with fine location, GEOFENCE_INSUFFICIENT_LOCATION_
+   * PERMISSION until background location is granted too, then GEOFENCE_NOT_AVAILABLE.
+   */
+  @Test
+  public void aWatchHasNoGeofences() throws Exception {
+    String before = System.getProperty("composeai.simulator.formFactor");
+    System.setProperty("composeai.simulator.formFactor", "wear");
+    try {
+      FakeContext context = attachContext(37);
+      context.granted.add(GmsLocationClients.FINE_LOCATION);
+      Object geofencing = GmsLocationClients.geofencingClient(null, loader);
+      Task<?> foreground = (Task<?>) addGeofences(geofencing);
+      drain();
+      assertEquals(1004, ((ApiException) foreground.getException()).getStatusCode());
+      context.granted.add(GmsLocationClients.BACKGROUND_LOCATION);
+      Task<?> background = (Task<?>) addGeofences(geofencing);
+      drain();
+      assertEquals(1000, ((ApiException) background.getException()).getStatusCode());
+      assertEquals("1000: ", background.getException().getMessage());
+    } finally {
+      if (before == null) System.clearProperty("composeai.simulator.formFactor");
+      else System.setProperty("composeai.simulator.formFactor", before);
+    }
+  }
+
   @Test
   public void activityRecognitionNeedsItsPermissionEvenToRemove() throws Exception {
     FakeContext context = attachContext(37);

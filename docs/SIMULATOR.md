@@ -1339,6 +1339,24 @@ certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKe
 the spec's purposes, user-authentication requirement and attestation are not enforced, and a
 `restart` starts with an empty keystore.
 
+#### Credential Manager on a watch
+
+On a watch (`--form-factor wear`) Credential Manager answers as Wear OS 6 does (measured on an
+emulator not paired with a phone, Play services 25.11):
+
+| Call | Answer |
+| --- | --- |
+| `createCredential` (a passkey, a password, a restore credential) | `CreateCredentialUnsupportedException` "createCredential is not supported on this device" (androidx's own check) |
+| `getCredential` for a passkey or a password, nothing saved | the `chooseSignIn` sheet, "Choose a sign in": "Sign-in Options" (Manage sign-ins, Open Google Password Manager) and "Dismiss"; dismissed, `TYPE_USER_CANCELED` "User cancelled the selector" |
+| `getCredential` for a restore credential | `TYPE_UNKNOWN`, Play services' `17: API: RestoreCredential.API is not available on this device…` in its message |
+| `clearCredentialState` | `ClearCredentialUnknownException` "Clear restore credential failed for unknown reason." |
+| `prepareGetCredential`'s `has…Results` | `SecurityException`, as on a phone |
+| Block Store (every call) | `ApiException` `17: API: Blockstore.API is not available on this device…` |
+
+The simulator's watch has its `auth` accounts, as every physical watch has a Google account. Only
+an emulator without one answers Sign in with Google with "No credentials available". Answers on a
+watch paired with a phone were not measured.
+
 #### Passkeys (Google Password Manager)
 
 With Play services, Credential Manager's passkeys go to Google Password Manager, the device's
@@ -3330,6 +3348,9 @@ uses them without checking.
 
 #### Block Store
 
+A watch has no Block Store: every call fails with `ApiException` 17, `API: Blockstore.API is not
+available on this device` ([on a watch](#credential-manager-on-a-watch)).
+
 `BlockstoreClient` keeps each app's entries as Play services 26.48.32 does on an emulator: an
 entry's key (an explicit one; the default key's name is not counted) and its bytes together hold at
 most 4096, or `storeBytes` fails with `ApiException` 40000 `MAX_SIZE_EXCEEDED. Max size allowed:
@@ -3353,6 +3374,26 @@ Android 37.2 emulator, so an app's own permission flow is exercised (grant or de
 
 With every permission held, an emulator without radios then fails Nearby with 8 `INTERNAL_ERROR`;
 the simulator advertises and discovers. A coarse-only app is given the precise location.
+
+#### Play services on a watch
+
+A watch's Play services lacks APIs a phone's has. On a watch (`--form-factor wear`) they fail as
+Wear OS 6 fails them (Play services 25.11):
+
+| API | Answer |
+| --- | --- |
+| `AdvertisingIdClient.getAdvertisingIdInfo` | `IOException` "AdvertisingIdClient cannot reconnect." (cause "Connection failure") |
+| `SmsRetriever` `startSmsRetriever` / `startSmsUserConsent` | `ApiException` `17: API: SmsRetriever.API is not available on this device…` |
+| `PaymentsClient.isReadyToPay` | `ApiException` `10: isReadyToPay failed with 1 validation errors:`, for a valid request too |
+| `GeofencingClient.addGeofences` (with fine location) | `1004` (`GEOFENCE_INSUFFICIENT_LOCATION_PERMISSION`) without background location, `1000` (`GEOFENCE_NOT_AVAILABLE`) with it |
+| `AppUpdateManager.getAppUpdateInfo` | `InstallException` -3, `ERROR_API_NOT_AVAILABLE` |
+| `ReviewManager.requestReviewFlow` | the library's "Failed to bind to the service." |
+| `GmsBarcodeScanner.startScan` | `MlKitException` 200, "Waiting for the Barcode UI module to be downloaded." |
+| `GmsDocumentScanner.getStartScanIntent` | `MlKitException` 14, "Feature not available in the current version of the Google Play services" |
+
+App Set ID, TrustedTime, the Install Referrer, fused location, Activity Recognition and Nearby's
+permission checks answer as on a phone. `ModuleInstall` is not simulated (Wear OS 6 reports the
+code scanner's module unavailable).
 
 #### Map tiles
 

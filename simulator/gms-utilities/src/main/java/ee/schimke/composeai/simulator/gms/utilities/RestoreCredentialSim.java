@@ -614,7 +614,7 @@ public final class RestoreCredentialSim {
   }
 
   private Object onCreate(ClassLoader loader, String pkg, Object request) {
-    Exception unavailable = GmsUtilitiesTasks.playServicesError(loader);
+    Exception unavailable = GmsUtilitiesTasks.playServicesError(loader, "RestoreCredential.API");
     if (unavailable != null) return GmsUtilitiesTasks.deferredFailure(loader, main, unavailable);
     Bundle data = bundle(request, "getRequestBundle");
     String json = data == null ? null : data.getString(KEY_CREATE_REQUEST);
@@ -688,7 +688,7 @@ public final class RestoreCredentialSim {
   }
 
   private Object onGet(ClassLoader loader, String pkg, Object request) {
-    Exception unavailable = GmsUtilitiesTasks.playServicesError(loader);
+    Exception unavailable = GmsUtilitiesTasks.playServicesError(loader, "RestoreCredential.API");
     if (unavailable != null) return GmsUtilitiesTasks.deferredFailure(loader, main, unavailable);
     Bundle data = bundle(request, "getRequestBundle");
     String json = data == null ? null : data.getString(KEY_GET_REQUEST);
@@ -697,7 +697,7 @@ public final class RestoreCredentialSim {
   }
 
   private Object onClear(ClassLoader loader, String pkg) {
-    Exception unavailable = GmsUtilitiesTasks.playServicesError(loader);
+    Exception unavailable = GmsUtilitiesTasks.playServicesError(loader, "RestoreCredential.API");
     if (unavailable != null) return GmsUtilitiesTasks.deferredFailure(loader, main, unavailable);
     clear(pkg);
     // Play services answers true whether or not there was a key to clear.

@@ -140,4 +140,22 @@ public class GmsPayTest {
     assertFalse(cleared.getBoolean("readyToPay"));
     assertEquals("0005", cleared.getString("cardLast4"));
   }
+
+  /** Wear OS 6 refuses isReadyToPay, a valid request too, as a developer error. */
+  @Test
+  public void aWatchRefusesIsReadyToPay() throws Exception {
+    String before = System.getProperty("composeai.simulator.formFactor");
+    System.setProperty("composeai.simulator.formFactor", "wear");
+    try {
+      Task<?> task = (Task<?>) pay.handleIsReadyToPay(loader);
+      drain();
+      com.google.android.gms.common.api.ApiException error =
+          (com.google.android.gms.common.api.ApiException) task.getException();
+      assertEquals(10, error.getStatusCode());
+      assertEquals("10: isReadyToPay failed with 1 validation errors:", error.getMessage());
+    } finally {
+      if (before == null) System.clearProperty("composeai.simulator.formFactor");
+      else System.setProperty("composeai.simulator.formFactor", before);
+    }
+  }
 }

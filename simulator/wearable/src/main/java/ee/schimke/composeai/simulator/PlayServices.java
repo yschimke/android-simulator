@@ -117,6 +117,27 @@ public final class PlayServices {
   }
 
   /**
+   * Whether the simulated device is a watch ({@code --form-factor wear}), whose Play services lacks
+   * some APIs a phone's has (Block Store, SMS Retriever, the advertising ID, Pay and more; measured
+   * on Wear OS 6).
+   */
+  public static boolean onWatch() {
+    return "wear"
+        .equalsIgnoreCase(System.getProperty("composeai.simulator.formFactor", "phone").trim());
+  }
+
+  /**
+   * Play services' failure for a client of [api] on a device without it: {@code API_NOT_CONNECTED}
+   * (17) with its connection result.
+   */
+  public static String apiUnavailableMessage(String api) {
+    return "API: "
+        + api
+        + " is not available on this device. Connection failed with: ConnectionResult{"
+        + "statusCode=API_UNAVAILABLE, resolution=null, message=null}";
+  }
+
+  /**
    * {@code isGooglePlayServicesAvailable(context, minApkVersion)}: as Play services' own check
    * compares versions, by their first digits (a version code's last three are the build variant).
    */

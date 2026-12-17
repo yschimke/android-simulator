@@ -378,6 +378,16 @@ public final class GmsScanner {
     if (psErr != null) {
       return GmsScannerTasks.deferredFailure(loader, main, psErr);
     }
+    if (ee.schimke.composeai.simulator.PlayServices.onWatch()) {
+      // A watch never gets the scanner's UI module (Wear OS 6).
+      return GmsScannerTasks.deferredFailure(
+          loader,
+          main,
+          GmsScannerTasks.mlKitException(
+              loader,
+              "Waiting for the Barcode UI module to be downloaded.",
+              GmsScannerTasks.MLKIT_CODE_SCANNER_UNAVAILABLE));
+    }
     scanCount.incrementAndGet();
     switch (barcodeOutcome) {
       case "canceled":
@@ -526,6 +536,16 @@ public final class GmsScanner {
         GmsScannerTasks.playServicesError(loader, GmsScannerTasks.MLKIT_UNAVAILABLE);
     if (psErr != null) {
       return GmsScannerTasks.deferredFailure(loader, main, psErr);
+    }
+    if (ee.schimke.composeai.simulator.PlayServices.onWatch()) {
+      // A watch's Play services has no document scanner (Wear OS 6).
+      return GmsScannerTasks.deferredFailure(
+          loader,
+          main,
+          GmsScannerTasks.mlKitException(
+              loader,
+              "Feature not available in the current version of the Google Play services",
+              GmsScannerTasks.MLKIT_UNAVAILABLE));
     }
     if ("error".equals(documentOutcome)) {
       return GmsScannerTasks.deferredFailure(
