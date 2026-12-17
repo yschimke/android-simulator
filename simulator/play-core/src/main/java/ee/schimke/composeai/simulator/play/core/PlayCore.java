@@ -298,6 +298,11 @@ public final class PlayCore {
     if (psErr != null) {
       return PlayCoreTasks.deferredFailure(loader, main, psErr);
     }
+    if (ee.schimke.composeai.simulator.PlayServices.onWatch()) {
+      // A watch's Play Store has no in-app updates: ERROR_API_NOT_AVAILABLE (Wear OS 6).
+      return PlayCoreTasks.deferredFailure(
+          loader, main, PlayCoreTasks.installException(loader, -3, "API not available"));
+    }
     Object info = allocateInstance("com.google.android.play.core.appupdate.AppUpdateInfo", loader);
     return PlayCoreTasks.deferredResult(loader, main, info);
   }
@@ -675,12 +680,36 @@ public final class PlayCore {
     if (psErr != null) {
       return PlayCoreTasks.deferredFailure(loader, main, psErr);
     }
+    if (ee.schimke.composeai.simulator.PlayServices.onWatch()) {
+      // A watch's Play Store has no review service: the library's bind fails (Wear OS 6).
+      return PlayCoreTasks.deferredFailure(loader, main, reviewBindFailure(loader));
+    }
     if ("error".equals(reviewOutcome)) {
       return PlayCoreTasks.deferredFailure(
           loader, main, new IllegalStateException("Simulated Play Review error"));
     }
     Object reviewInfo = allocateInstance("com.google.android.play.core.review.ReviewInfo", loader);
     return PlayCoreTasks.deferredResult(loader, main, reviewInfo);
+  }
+
+  /**
+   * The review library's own exception for a service it cannot bind ("Failed to bind to the
+   * service.", an obfuscated {@code RuntimeException} in review 2.0.2), or one like it.
+   */
+  private static Exception reviewBindFailure(ClassLoader loader) {
+    try {
+      Class<?> type =
+          Class.forName("com.google.android.play.core.review.internal.zzu", false, loader);
+      if (RuntimeException.class.isAssignableFrom(type)) {
+        java.lang.reflect.Constructor<?> ctor = type.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        Exception e = (Exception) ctor.newInstance();
+        if ("Failed to bind to the service.".equals(e.getMessage())) return e;
+      }
+    } catch (ReflectiveOperationException | LinkageError ignored) {
+      // Another version of the library: a plain RuntimeException says the same.
+    }
+    return new RuntimeException("Failed to bind to the service.");
   }
 
   private Object handleLaunchReviewFlow(ClassLoader loader) {

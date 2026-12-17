@@ -169,4 +169,30 @@ public class GmsScannerTest {
     assertFalse(failed.isSuccessful());
     assertTrue(failed.getException() instanceof MlKitException);
   }
+
+  /** A watch has neither scanner (Wear OS 6): the code scanner's module never comes. */
+  @Test
+  public void aWatchHasNoScanners() throws Exception {
+    String before = System.getProperty("composeai.simulator.formFactor");
+    System.setProperty("composeai.simulator.formFactor", "wear");
+    try {
+      GmsBarcodeScanner codes = (GmsBarcodeScanner) scanner.createBarcodeScanner(loader, null);
+      GmsDocumentScanner documents =
+          (GmsDocumentScanner) scanner.createDocumentScanner(loader, null);
+      Task<Barcode> scan = codes.startScan();
+      Task<IntentSender> document = documents.getStartScanIntent(null);
+      drain();
+      MlKitException codeError = (MlKitException) scan.getException();
+      assertEquals(200, codeError.getErrorCode());
+      assertEquals("Waiting for the Barcode UI module to be downloaded.", codeError.getMessage());
+      MlKitException documentError = (MlKitException) document.getException();
+      assertEquals(14, documentError.getErrorCode());
+      assertEquals(
+          "Feature not available in the current version of the Google Play services",
+          documentError.getMessage());
+    } finally {
+      if (before == null) System.clearProperty("composeai.simulator.formFactor");
+      else System.setProperty("composeai.simulator.formFactor", before);
+    }
+  }
 }

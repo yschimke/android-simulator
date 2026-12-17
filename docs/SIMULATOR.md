@@ -3354,6 +3354,26 @@ Android 37.2 emulator, so an app's own permission flow is exercised (grant or de
 With every permission held, an emulator without radios then fails Nearby with 8 `INTERNAL_ERROR`;
 the simulator advertises and discovers. A coarse-only app is given the precise location.
 
+#### Play services on a watch
+
+A watch's Play services lacks APIs a phone's has. On a watch (`--form-factor wear`) they fail as
+Wear OS 6 fails them (Play services 25.11):
+
+| API | Answer |
+| --- | --- |
+| `AdvertisingIdClient.getAdvertisingIdInfo` | `IOException` "AdvertisingIdClient cannot reconnect." (cause "Connection failure") |
+| `SmsRetriever` `startSmsRetriever` / `startSmsUserConsent` | `ApiException` `17: API: SmsRetriever.API is not available on this device…` |
+| `PaymentsClient.isReadyToPay` | `ApiException` `10: isReadyToPay failed with 1 validation errors:`, for a valid request too |
+| `GeofencingClient.addGeofences` (with fine location) | `1004` (`GEOFENCE_INSUFFICIENT_LOCATION_PERMISSION`) without background location, `1000` (`GEOFENCE_NOT_AVAILABLE`) with it |
+| `AppUpdateManager.getAppUpdateInfo` | `InstallException` -3, `ERROR_API_NOT_AVAILABLE` |
+| `ReviewManager.requestReviewFlow` | the library's "Failed to bind to the service." |
+| `GmsBarcodeScanner.startScan` | `MlKitException` 200, "Waiting for the Barcode UI module to be downloaded." |
+| `GmsDocumentScanner.getStartScanIntent` | `MlKitException` 14, "Feature not available in the current version of the Google Play services" |
+
+App Set ID, TrustedTime, the Install Referrer, fused location, Activity Recognition and Nearby's
+permission checks answer as on a phone. `ModuleInstall` is not simulated (Wear OS 6 reports the
+code scanner's module unavailable).
+
 #### Map tiles
 
 Google Maps' `MapView` / `GoogleMap` (the `maps` client) and the car host's `PlaceListMapTemplate`

@@ -213,6 +213,13 @@ public final class GmsPay {
     if (psErr != null) {
       return GmsPayTasks.deferredFailure(loader, main, psErr);
     }
+    if (PlayServices.onWatch()) {
+      // Wear OS 6's Play services refuses any request, a valid one too, as a developer error.
+      return GmsPayTasks.deferredFailure(
+          loader,
+          main,
+          GmsPayTasks.apiException(loader, 10, "isReadyToPay failed with 1 validation errors:"));
+    }
     return GmsPayTasks.deferredResult(loader, main, readyToPay);
   }
 

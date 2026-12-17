@@ -192,6 +192,11 @@ public final class GmsAds {
     if (status != PlayServices.SUCCESS) {
       throw playServicesUnavailableException(loader, status);
     }
+    if (PlayServices.onWatch()) {
+      // A watch's Play services has no advertising ID service: the client's bind fails.
+      throw new IOException(
+          "AdvertisingIdClient cannot reconnect.", new IOException("Connection failure"));
+    }
     String id = effectiveAdId();
     boolean lat = limitAdTrackingEnabled;
     Class<?> infoCls =
