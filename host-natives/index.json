@@ -756,6 +756,32 @@
             }
           },
           "androidBuildIds": []
+        },
+        {
+          "version": "1.6.0-2",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.6.0-2/zstd-jni-1.6.0-2.jar",
+              "sha256": "871954b8a6e9382a7163f2c54ea1d05996942440b3899a3cbb6c972506d7c570",
+              "entry": "linux/amd64/libzstd-jni-1.6.0-2.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.6.0-2/zstd-jni-1.6.0-2.jar",
+              "sha256": "871954b8a6e9382a7163f2c54ea1d05996942440b3899a3cbb6c972506d7c570",
+              "entry": "linux/aarch64/libzstd-jni-1.6.0-2.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.6.0-2/zstd-jni-1.6.0-2.jar",
+              "sha256": "871954b8a6e9382a7163f2c54ea1d05996942440b3899a3cbb6c972506d7c570",
+              "entry": "darwin/aarch64/libzstd-jni-1.6.0-2.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.6.0-2/zstd-jni-1.6.0-2.jar",
+              "sha256": "871954b8a6e9382a7163f2c54ea1d05996942440b3899a3cbb6c972506d7c570",
+              "entry": "win/amd64/libzstd-jni-1.6.0-2.dll"
+            }
+          },
+          "androidBuildIds": []
         }
       ]
     },
@@ -1379,6 +1405,41 @@
             "5b150624461efe54e7a5534b157626e5fd54b4ad",
             "cb8009f4308ff39ce4842120ae581f3666407b2c"
           ]
+        },
+        {
+          "version": "11.17.2",
+          "sameAs": "11.17.0",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-linux-x86_64.tar.gz",
+              "sha256": "8c645674e3b9db75ccb675263dfbc8313260c475a3cb530b734cdbb816c70a65",
+              "entry": "librive-android.so"
+            },
+            "macos-arm64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-macos-universal.tar.gz",
+              "sha256": "a69beb32f6ab94f7177e506bf0feaa158aa92e3fcb0d263175c190a2829245d5",
+              "entry": "librive-android.dylib",
+              "files": [
+                "libEGL.dylib",
+                "libGLESv2.dylib"
+              ]
+            },
+            "macos-x86_64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-macos-universal.tar.gz",
+              "sha256": "a69beb32f6ab94f7177e506bf0feaa158aa92e3fcb0d263175c190a2829245d5",
+              "entry": "librive-android.dylib",
+              "files": [
+                "libEGL.dylib",
+                "libGLESv2.dylib"
+              ]
+            }
+          },
+          "androidBuildIds": [
+            "11655e312e7da90432b4451bd776007940abce53",
+            "1cd4636399e3a50ee67c986e97d661b3130878af",
+            "744c06d621750838627c506b1110fc585f00adda",
+            "fe61876b6d6f7a8039fbe103c02b1cc92ccbd59c"
+          ]
         }
       ]
     },
@@ -1440,6 +1501,40 @@
             "1b348706fdfc4606ad9f48c4ac0ff32a7c668004",
             "bb0c7af1a27eb135809da9327280970f84ca9108",
             "ceaabb9fcee70dedb7c87c93d0542ae10d2aa5ec"
+          ]
+        },
+        {
+          "version": "4.21.0",
+          "sameAs": "4.20.0",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-sqlcipher-4.20.0/host-natives-sqlcipher-4.20.0-linux-x86_64.tar.gz",
+              "sha256": "211cba9af3fb967ce917bef0989851dced6d247289b4c14628032fdd6d9e3542",
+              "entry": "libsqlcipher.so"
+            }
+          },
+          "androidBuildIds": [
+            "57be499aaaac9264f89f769e9402d3709de05a61",
+            "9b97b4e69f05d38af5c0ac4f6b049ce567331f68",
+            "a51f951039a6b95c1a49bf0619b9a62f18774f06",
+            "dcd0776cb7f7a961674f47a80a4a12ed419af8bc"
+          ]
+        },
+        {
+          "version": "4.22.0",
+          "sameAs": "4.20.0",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-sqlcipher-4.20.0/host-natives-sqlcipher-4.20.0-linux-x86_64.tar.gz",
+              "sha256": "211cba9af3fb967ce917bef0989851dced6d247289b4c14628032fdd6d9e3542",
+              "entry": "libsqlcipher.so"
+            }
+          },
+          "androidBuildIds": [
+            "1b097cea616c9f5db6354d5c290e3daadbc91476",
+            "3232f9299b562a8a02baea56cafcfb8a736b5e7e",
+            "5a47d8ba3215d96e4e2b9b7c51c22ecbc01b0122",
+            "d5004ed02ddebd4e08ad322b89df5f72af095752"
           ]
         }
       ]
