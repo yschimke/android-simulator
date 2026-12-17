@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.0](https://github.com/yschimke/android-simulator/compare/v1.10.0...v1.11.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** update AndroidX Remote Compose to 1.0.0-alpha26 and Glance Wear to 1.0.0-alpha25 ([#649](https://github.com/yschimke/android-simulator/issues/649)) ([52e2115](https://github.com/yschimke/android-simulator/commit/52e2115ce978eeb982088489ac0ba4bf016b1073))
+
 ## [1.10.0](https://github.com/yschimke/android-simulator/compare/v1.9.0...v1.10.0) (2026-12-17)
 
 
