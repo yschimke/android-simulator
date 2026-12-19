@@ -6,10 +6,10 @@ android-emulator-proto = "32.5.2"
 androidx-window = "1.5.1"
 compose-remote = "1.0.0-alpha26"
 # rc-players: the CMP Remote Compose creation API (control panel documents) and player (desktop).
-rc-players = "4.8.0"
+rc-players = "4.15.0"
 # rc-players' Compose Multiplatform browser player (the viewer's `?render=cmp`): a zip on rc-players'
 # GitHub Releases, not Maven Central, so a release that changed only it has no Maven version.
-rc-player-wasm = "4.13.0"
+rc-player-wasm = "4.15.0"
 # Skia for the desktop Controls window's CMP player: rc-players 4.5.2's Compose UI 1.12.2 is built on it.
 skiko = "0.150.2"
 jetbrains-compose = "1.12.2"
