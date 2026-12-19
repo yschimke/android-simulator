@@ -503,6 +503,11 @@ jobs:
         with:
           packages: ${{ inputs.sdk-packages }}
 
+      # Build job runs PR code with no secrets; use token-free /cached + Google Maven Central mirror.
+      # gradle-central-mirror: allow-unauthenticated
+      - if: ${{ inputs.gradle }}
+        uses: yschimke/renovate-config/.github/actions/gradle-central-mirror@main # zizmor: ignore[unpinned-uses]
+
       - if: ${{ inputs.gradle }}
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:

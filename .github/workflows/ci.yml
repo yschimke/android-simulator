@@ -31,6 +31,9 @@ jobs:
         id: setup
         with:
           java21: 'true'
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       # The sandbox's tests run a hostile JVM under bubblewrap, and skip without it. Ubuntu's AppArmor
       # restricts unprivileged user namespaces; a profile lets bwrap alone make them. Not the
@@ -63,6 +66,10 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/gradle-setup
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       - name: Check Kotlin formatting
         run: ./gradlew ktfmtCheckAll
@@ -85,6 +92,9 @@ jobs:
         id: setup
         with:
           java21: 'true'
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       - name: Package the distribution
         env:
@@ -152,6 +162,10 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/gradle-setup
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       # Mesa's EGL and OpenGL ES: the GL samples draw on llvmpipe (HostGl).
       - name: Install Mesa's EGL
@@ -233,14 +247,12 @@ jobs:
       - name: Ensure Android SDK platform 36 and the NDK are installed
         run: .github/scripts/android-sdk-install.sh --ndk "platforms;android-36"
 
-      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-      - name: Resolve Maven Central through its mirror
-        shell: bash
-        run: |
-          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
-            mkdir -p "$HOME/.gradle/init.d"
-            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
-          fi
+      # Maven Central through Google's mirror and the coo.ee cache (authenticated when given a token).
+      - uses: yschimke/renovate-config/.github/actions/gradle-central-mirror@main # zizmor: ignore[unpinned-uses]
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
       - uses: ./.github/actions/android-all-cache
@@ -320,15 +332,12 @@ jobs:
       - name: Ensure Android SDK platforms 36 and 37 and the NDK are installed
         run: .github/scripts/android-sdk-install.sh --ndk "platforms;android-36" "platforms;android-37.1"
 
-      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-      - name: Resolve Maven Central through its mirror
-        shell: bash
-        # A checkout of an older tag (release recovery) has no script: build as that tag did.
-        run: |
-          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
-            mkdir -p "$HOME/.gradle/init.d"
-            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
-          fi
+      # Maven Central through Google's mirror and the coo.ee cache (authenticated when given a token).
+      - uses: yschimke/renovate-config/.github/actions/gradle-central-mirror@main # zizmor: ignore[unpinned-uses]
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
       - uses: ./.github/actions/android-all-cache
@@ -405,14 +414,12 @@ jobs:
       - name: Ensure Android SDK platform 36 and the NDK are installed
         run: .github/scripts/android-sdk-install.sh --ndk "platforms;android-36"
 
-      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-      - name: Resolve Maven Central through its mirror
-        shell: bash
-        run: |
-          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
-            mkdir -p "$HOME/.gradle/init.d"
-            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
-          fi
+      # Maven Central through Google's mirror and the coo.ee cache (authenticated when given a token).
+      - uses: yschimke/renovate-config/.github/actions/gradle-central-mirror@main # zizmor: ignore[unpinned-uses]
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
       - uses: ./.github/actions/android-all-cache
@@ -475,11 +482,7 @@ jobs:
       cli-path: simulator/cli/build/install/android-simulator/bin/android-simulator
       java-version: 17.0.21+100000002
       sdk-packages: platform-tools platforms;android-36 platforms;android-37.1
-      build: |
-        # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-        mkdir -p "$HOME/.gradle/init.d"
-        cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
-        ./gradlew :simulator-cli:installDist :samples:adaptive:assembleDebug
+      build: ./gradlew :simulator-cli:installDist :samples:adaptive:assembleDebug
       test: python3 -m unittest discover -s .github/simulator-selftest -p 'test_*.py' -v
       common-checks: true
       apk: samples/adaptive/build/outputs/apk/debug/adaptive-debug.apk

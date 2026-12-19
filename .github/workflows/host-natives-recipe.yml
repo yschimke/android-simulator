@@ -206,15 +206,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-      - name: Resolve Maven Central through its mirror
-        shell: bash
-        # A checkout of an older tag (release recovery) has no script: build as that tag did.
-        run: |
-          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
-            mkdir -p "$HOME/.gradle/init.d"
-            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
-          fi
+      # Maven Central through Google's mirror and the coo.ee cache (authenticated when given a token).
+      - uses: yschimke/renovate-config/.github/actions/gradle-central-mirror@main # zizmor: ignore[unpinned-uses]
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
       - uses: ./.github/actions/android-all-cache
@@ -277,15 +274,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-      - name: Resolve Maven Central through its mirror
-        shell: bash
-        # A checkout of an older tag (release recovery) has no script: build as that tag did.
-        run: |
-          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
-            mkdir -p "$HOME/.gradle/init.d"
-            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
-          fi
+      # Maven Central through Google's mirror and the coo.ee cache (authenticated when given a token).
+      - uses: yschimke/renovate-config/.github/actions/gradle-central-mirror@main # zizmor: ignore[unpinned-uses]
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
       - uses: ./.github/actions/android-all-cache
@@ -360,15 +354,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-      - name: Resolve Maven Central through its mirror
-        shell: bash
-        # A checkout of an older tag (release recovery) has no script: build as that tag did.
-        run: |
-          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
-            mkdir -p "$HOME/.gradle/init.d"
-            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
-          fi
+      # Maven Central through Google's mirror and the coo.ee cache (authenticated when given a token).
+      - uses: yschimke/renovate-config/.github/actions/gradle-central-mirror@main # zizmor: ignore[unpinned-uses]
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
       - uses: ./.github/actions/android-all-cache
@@ -440,14 +431,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-      - name: Resolve Maven Central through its mirror
-        shell: bash
-        run: |
-          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
-            mkdir -p "$HOME/.gradle/init.d"
-            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
-          fi
+      # Maven Central through Google's mirror and the coo.ee cache (authenticated when given a token).
+      - uses: yschimke/renovate-config/.github/actions/gradle-central-mirror@main # zizmor: ignore[unpinned-uses]
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
       - uses: ./.github/actions/android-all-cache
@@ -491,14 +480,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-      - name: Resolve Maven Central through its mirror
-        shell: bash
-        run: |
-          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
-            mkdir -p "$HOME/.gradle/init.d"
-            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
-          fi
+      # Maven Central through Google's mirror and the coo.ee cache (authenticated when given a token).
+      - uses: yschimke/renovate-config/.github/actions/gradle-central-mirror@main # zizmor: ignore[unpinned-uses]
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
       # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
       - uses: ./.github/actions/android-all-cache
