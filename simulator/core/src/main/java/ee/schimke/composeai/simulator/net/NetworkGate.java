@@ -325,6 +325,21 @@ public final class NetworkGate {
     }
   }
 
+  /**
+   * Resolves [host] through this gate's offline, blocked-host, and home-network rules, then {@link
+   * InetAddress#getAllByName(String)}. Used by {@code SimulatorShadowDnsResolver} so {@code
+   * DnsResolver.query} honors {@link NetworkGate} even on JVMs without the Java 18+ resolver seam.
+   */
+  public static InetAddress[] resolveAll(String host) throws UnknownHostException {
+    if (unreachable(host)) {
+      countRefusal();
+      throw unknownHost(host);
+    }
+    InetAddress mapped = lanAddress(host);
+    if (mapped != null) return new InetAddress[] {mapped};
+    return InetAddress.getAllByName(host);
+  }
+
   private static boolean isLocalName(String host) {
     return host.equals("localhost") || host.endsWith(".localhost");
   }
