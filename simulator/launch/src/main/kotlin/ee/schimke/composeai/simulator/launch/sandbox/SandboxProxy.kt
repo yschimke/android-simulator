@@ -217,8 +217,14 @@ public class SandboxProxy(
     val head = readHead(input) ?: return
     onHead()
     val lines = head.split("\r\n")
-    val (method, target) = lines.first().split(' ').let { it.getOrNull(0) to it.getOrNull(1) }
-    if (method == null || target == null) return reply(output, 400, "Bad Request")
+    val requestLine = lines.first()
+    if (requestLine.any { it == '\r' || it == '\n' }) {
+      return reply(output, 400, "Bad Request")
+    }
+    val (method, target) = requestLine.split(' ').let { it.getOrNull(0) to it.getOrNull(1) }
+    if (method == null || target == null || target.any { it.code <= 0x20 }) {
+      return reply(output, 400, "Bad Request")
+    }
     val connect = method.equals("CONNECT", ignoreCase = true)
     val uri = if (connect) null else runCatching { URI(target) }.getOrNull()
     val host =
@@ -228,7 +234,7 @@ public class SandboxProxy(
     val port =
       if (connect) target.substringAfterLast(':').toIntOrNull() ?: 443
       else uri?.port?.takeIf { it > 0 } ?: 80
-    if (host.isNullOrEmpty() || host.length > MAX_HOST_LENGTH) {
+    if (host == null || !isValidHost(host) || port !in 1..65535) {
       return reply(output, 400, "Bad Request")
     }
     val stats = statsFor(host.lowercase())
@@ -509,6 +515,24 @@ public class SandboxProxy(
       }
       val address = runCatching { InetAddress.getByName(h) }.getOrNull() ?: return false
       return address.isLoopbackAddress || address.isAnyLocalAddress
+    }
+
+    private val DNS_LABEL = Regex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+    private val IPV6_LITERAL = Regex("^[0-9A-Fa-f:.]+$")
+
+    /**
+     * True when [host] is a syntactically valid DNS hostname or IPv4/IPv6 literal with no control
+     * characters, whitespace, or header-smuggling bytes.
+     */
+    internal fun isValidHost(host: String): Boolean {
+      if (host.isEmpty() || host.length > MAX_HOST_LENGTH) return false
+      if (host.any { it.code <= 0x20 || it.code >= 0x7f }) return false
+      if (':' in host) {
+        return IPV6_LITERAL.matches(host) && runCatching { InetAddress.getByName(host) }.isSuccess
+      }
+      val trimmed = host.removeSuffix(".")
+      if (trimmed.isEmpty() || trimmed.endsWith('.')) return false
+      return trimmed.split('.').all { label -> label.length in 1..63 && DNS_LABEL.matches(label) }
     }
 
     /** Whether [host] is a literal address [isPrivate] refuses; no name is looked up here. */

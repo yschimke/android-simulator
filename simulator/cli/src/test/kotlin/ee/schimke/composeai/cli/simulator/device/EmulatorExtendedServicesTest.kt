@@ -76,8 +76,8 @@ class EmulatorExtendedServicesTest {
       }
     }
 
-  private fun sendConsole(port: Int, vararg commands: String): List<String> {
-    Socket(InetAddress.getLoopbackAddress(), port).use { sock ->
+  private fun sendConsole(console: EmulatorConsole, vararg commands: String): List<String> {
+    Socket(InetAddress.getLoopbackAddress(), console.port).use { sock ->
       sock.soTimeout = 5_000
       val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
       val out = sock.getOutputStream()
@@ -85,6 +85,13 @@ class EmulatorExtendedServicesTest {
       while (true) {
         val line = reader.readLine() ?: break
         if (line == "OK") break
+      }
+      // Authenticate with the console token before running commands.
+      out.write("auth ${console.authToken}\r\n".toByteArray())
+      out.flush()
+      while (true) {
+        val line = reader.readLine() ?: break
+        if (line == "OK" || line.startsWith("KO:")) break
       }
       val replies = mutableListOf<String>()
       for (cmd in commands) {
@@ -269,7 +276,7 @@ class EmulatorExtendedServicesTest {
         )
         assertEquals(
           "inbound from 555-0100 : incoming\nOK",
-          sendConsole(console.port, "gsm list").single(),
+          sendConsole(console, "gsm list").single(),
         )
 
         // Accept via gRPC -> OFFHOOK, hold via console -> held, resume & disconnect via gRPC ->
@@ -285,10 +292,10 @@ class EmulatorExtendedServicesTest {
             )
             .response,
         )
-        assertEquals("OK", sendConsole(console.port, "gsm hold 555-0100").single())
+        assertEquals("OK", sendConsole(console, "gsm hold 555-0100").single())
         assertEquals(
           "inbound from 555-0100 : held\nOK",
-          sendConsole(console.port, "gsm list").single(),
+          sendConsole(console, "gsm list").single(),
         )
         assertEquals(
           PhoneResponse.Response.OK,
@@ -312,7 +319,7 @@ class EmulatorExtendedServicesTest {
             )
             .response,
         )
-        assertEquals("OK", sendConsole(console.port, "gsm list").single())
+        assertEquals("OK", sendConsole(console, "gsm list").single())
 
         // Disconnecting an unknown call returns InvalidAction.
         assertEquals(
@@ -371,14 +378,14 @@ class EmulatorExtendedServicesTest {
             )
             .response,
         )
-        assertEquals("OK", sendConsole(console.port, "gsm hold 555-0150").single())
+        assertEquals("OK", sendConsole(console, "gsm hold 555-0150").single())
         val afterHold =
           commands().last {
             it["cmd"]?.jsonPrimitive?.contentOrNull == "telephony" && it["callState"] != null
           }
         assertEquals("RINGING", afterHold["callState"]?.jsonPrimitive?.contentOrNull)
         assertEquals("555-0200", afterHold["incomingNumber"]?.jsonPrimitive?.contentOrNull)
-        assertEquals("OK", sendConsole(console.port, "gsm cancel 555-0150").single())
+        assertEquals("OK", sendConsole(console, "gsm cancel 555-0150").single())
 
         // Rebooting the simulator replays both the configured phone number and any tracked call
         // state into the replacement runtime so TelephonyManager stays in sync with PhoneCalls.
@@ -406,7 +413,7 @@ class EmulatorExtendedServicesTest {
         )
         assertEquals(
           "inbound from 555-0200 : incoming\nOK",
-          sendConsole(console.port, "gsm list").single(),
+          sendConsole(console, "gsm list").single(),
         )
 
         // Virtual scene camera rotation/velocity are XR-only and report UNIMPLEMENTED on PHONE.

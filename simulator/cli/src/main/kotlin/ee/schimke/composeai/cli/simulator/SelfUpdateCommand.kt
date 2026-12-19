@@ -27,7 +27,13 @@ internal class SelfUpdateCommand(
       return
     }
     val version = args.firstOrNull { !it.startsWith("-") }
-    val command = command(version)
+    val command =
+      try {
+        command(version)
+      } catch (e: IllegalArgumentException) {
+        System.err.println("android-simulator: ${e.message}")
+        exitProcess(1)
+      }
     when (val kind = installKind()) {
       InstallKind.SCRIPT -> {
         if ("--dry-run" in args) {
@@ -45,12 +51,19 @@ internal class SelfUpdateCommand(
     }
   }
 
-  internal fun command(version: String?): List<String> =
-    listOf(
-      "bash",
-      "-c",
-      "set -o pipefail; curl -fsSL $INSTALL_URL | bash -s -- ${version.orEmpty()}".trimEnd(),
-    )
+  internal fun command(version: String?): List<String> {
+    if (version != null) {
+      require(isValidVersion(version)) { "invalid release version: '$version'" }
+    }
+    return buildList {
+      add("bash")
+      add("-c")
+      add("set -o pipefail; curl -fsSL \"\$1\" | bash -s -- \"\${@:2}\"")
+      add("_")
+      add(INSTALL_URL)
+      if (version != null) add(version)
+    }
+  }
 
   internal fun installKind(): InstallKind {
     val home =
@@ -82,6 +95,10 @@ internal class SelfUpdateCommand(
     const val NAME = "android-simulator"
     const val REPO = "yschimke/android-simulator"
     const val INSTALL_URL = "https://raw.githubusercontent.com/$REPO/main/scripts/install.sh"
+    private val VERSION_REGEX = Regex("""^v?[0-9]+\.[0-9]+\.[0-9]+(?:[.-][A-Za-z0-9._-]+)?$""")
+
+    internal fun isValidVersion(version: String): Boolean =
+      VERSION_REGEX.matches(version) && ".." !in version && '/' !in version
 
     val USAGE =
       """

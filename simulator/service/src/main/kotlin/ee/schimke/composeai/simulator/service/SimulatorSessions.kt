@@ -2419,19 +2419,40 @@ class SimulatorEmbedTokens(
       if (!file.isFile) {
         file.parentFile.mkdirs()
         val key = ByteArray(32).also(SecureRandom()::nextBytes)
-        val temp = File(file.parentFile, ".${file.name}.tmp")
-        temp.writeBytes(key)
-        runCatching {
-          java.nio.file.Files.setPosixFilePermissions(
-            temp.toPath(),
-            java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
-          )
+        val parent = file.parentFile.toPath()
+        val temp =
+          try {
+            java.nio.file.Files.createTempFile(
+              parent,
+              ".${file.name}.",
+              ".tmp",
+              java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+              ),
+            )
+          } catch (_: UnsupportedOperationException) {
+            java.nio.file.Files.createTempFile(parent, ".${file.name}.", ".tmp")
+          }
+        try {
+          java.nio.file.Files.write(temp, key)
+          try {
+            java.nio.file.Files.move(
+              temp,
+              file.toPath(),
+              java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+              java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            )
+          } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            java.nio.file.Files.move(
+              temp,
+              file.toPath(),
+              java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+          }
+        } catch (e: Exception) {
+          runCatching { java.nio.file.Files.deleteIfExists(temp) }
+          throw e
         }
-        java.nio.file.Files.move(
-          temp.toPath(),
-          file.toPath(),
-          java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-        )
       }
       return SimulatorEmbedTokens(file.readBytes())
     }

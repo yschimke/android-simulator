@@ -445,4 +445,16 @@ class SplitApksTest {
     }
     error("no $name")
   }
+
+  @Test
+  fun `extract rejects backslash path traversal entries`() {
+    val bundle = File(dir, "traversal.xapk")
+    ZipOutputStream(bundle.outputStream()).use { zip ->
+      zip.putNextEntry(ZipEntry("""splits\..\..\evil.apk"""))
+      zip.write(byteArrayOf(1, 2, 3))
+      zip.closeEntry()
+    }
+    val work = File(dir, "work").apply { mkdirs() }
+    assertFailsWith<SplitApks.Unsupported> { SplitApks.extract(bundle, work, sdk = 35) }
+  }
 }

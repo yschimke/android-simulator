@@ -358,7 +358,11 @@ internal class EmulatorGrpc(
       next: ServerCallHandler<ReqT, RespT>,
     ): ServerCall.Listener<ReqT> {
       val value = headers.get(AUTHORIZATION)
-      if (value != "Bearer $token") {
+      val expected = "Bearer $token".toByteArray(Charsets.UTF_8)
+      if (
+        value == null ||
+          !java.security.MessageDigest.isEqual(value.toByteArray(Charsets.UTF_8), expected)
+      ) {
         call.close(Status.UNAUTHENTICATED.withDescription("bad or missing token"), Metadata())
         return object : ServerCall.Listener<ReqT>() {}
       }
