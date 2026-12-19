@@ -6,9 +6,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -866,15 +864,21 @@ internal class EmulatorConsole(
         }
       try {
         Files.writeString(tmp, "$token\n", StandardCharsets.UTF_8)
+        if (tokenFile.exists() && tokenFile.length() == 0L) {
+          Files.deleteIfExists(tokenFile.toPath())
+        }
         try {
-          Files.move(
-            tmp,
-            tokenFile.toPath(),
-            StandardCopyOption.REPLACE_EXISTING,
-            StandardCopyOption.ATOMIC_MOVE,
-          )
-        } catch (_: AtomicMoveNotSupportedException) {
-          Files.move(tmp, tokenFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+          Files.createLink(tokenFile.toPath(), tmp)
+        } catch (_: FileAlreadyExistsException) {
+          // Another process won the race; keep its token file.
+        } catch (_: UnsupportedOperationException) {
+          try {
+            Files.move(tmp, tokenFile.toPath())
+          } catch (_: FileAlreadyExistsException) {
+            // Another process won the race; keep its token file.
+          }
+        } finally {
+          runCatching { Files.deleteIfExists(tmp) }
         }
       } catch (e: Exception) {
         runCatching { Files.deleteIfExists(tmp) }

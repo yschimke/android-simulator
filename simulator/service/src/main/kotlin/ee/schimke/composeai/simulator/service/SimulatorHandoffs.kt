@@ -63,6 +63,7 @@ class SimulatorHandoffs(
 
   private val lock = Any()
   private val held = LinkedHashMap<String, Entry>()
+  private val takenActors = LinkedHashMap<String, Pair<String, Long>>()
 
   private fun Handoff.byteSize(): Long = (this as? Handoff.Resume)?.bytes ?: 0L
 
@@ -109,7 +110,11 @@ class SimulatorHandoffs(
   fun take(code: String): Handoff? =
     synchronized(lock) {
       val entry = held.remove(code) ?: return null
-      entry.handoff.takeIf { clock() - it.createdAtMillis <= ttlMillis }
+      if (clock() - entry.handoff.createdAtMillis > ttlMillis) return null
+      if (entry.actor != null) {
+        takenActors[code] = entry.actor to entry.handoff.createdAtMillis
+      }
+      entry.handoff
     }
 
   /** The handoff [code] names, left held: for checking a request before it spends the code. */
@@ -123,10 +128,12 @@ class SimulatorHandoffs(
   fun giveBack(code: String, handoff: Handoff, actor: String? = null) {
     synchronized(lock) {
       sweepLocked()
+      val owner = actor ?: takenActors.remove(code)?.first
       if (clock() - handoff.createdAtMillis > ttlMillis) return
       if (held.containsKey(code)) return
+      if (owner != null && held.values.count { it.actor == owner } >= maxPerActor) return
       if (held.size >= maxHeld || totalBytes() + handoff.byteSize() > maxTotalBytes) return
-      held[code] = Entry(handoff, actor)
+      held[code] = Entry(handoff, owner)
     }
   }
 
@@ -135,6 +142,7 @@ class SimulatorHandoffs(
   private fun sweepLocked() {
     val now = clock()
     held.entries.removeIf { now - it.value.handoff.createdAtMillis > ttlMillis }
+    takenActors.entries.removeIf { now - it.value.second > ttlMillis }
   }
 
   companion object {
