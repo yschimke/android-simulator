@@ -45,6 +45,7 @@ dependencies {
   implementation(project(":simulator-controls-rc"))
   implementation(project(":simulator-displaylist-rc"))
   // The screen's RC stream (?render=rc): each document a version, sent as a changeset.
+  implementation(platform(libs.rc.players.bom))
   implementation(libs.rc.player.edit.stream)
 
   testImplementation(kotlin("test"))
@@ -59,7 +60,6 @@ val rcPlayerJs =
   configurations.create("rcPlayerJs") {
     isCanBeResolved = true
     isCanBeConsumed = false
-    isTransitive = false
   }
 
 // rc-players' RC stream receiver as a browser Wasm module (`rcEdits.mjs`, `rcEdits.wasm`), which
@@ -68,7 +68,6 @@ val rcStreamJs =
   configurations.create("rcStreamJs") {
     isCanBeResolved = true
     isCanBeConsumed = false
-    isTransitive = false
   }
 
 // rc-players' Compose Multiplatform player built for the browser (`rcPlayer.mjs`, `rcPlayer.wasm`,
@@ -94,18 +93,24 @@ dependencies {
   if (rcPlayerWasmVersion.isPresent && !rcPlayerWasmLocal.isPresent) {
     rcPlayerWasm("ee.schimke.composeai:rc-player-wasm:${rcPlayerWasmVersion.get()}@zip")
   }
-  rcPlayerJs(
-    variantOf(libs.rc.player.js.dist) {
-      classifier("dist")
-      artifactType("zip")
-    },
-  )
-  rcStreamJs(
-    variantOf(libs.rc.player.edit.stream.js.dist) {
-      classifier("dist")
-      artifactType("zip")
-    },
-  )
+  rcPlayerJs(platform(libs.rc.players.bom))
+  rcPlayerJs(libs.rc.player.js.dist) {
+    isTransitive = false
+    artifact {
+      classifier = "dist"
+      extension = "zip"
+      type = "zip"
+    }
+  }
+  rcStreamJs(platform(libs.rc.players.bom))
+  rcStreamJs(libs.rc.player.edit.stream.js.dist) {
+    isTransitive = false
+    artifact {
+      classifier = "dist"
+      extension = "zip"
+      type = "zip"
+    }
+  }
 }
 
 /** Unpacks `bundle.js` from rc-players' `-dist.zip` as `rc-player/bundle.js`, a page resource. */
