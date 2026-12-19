@@ -55,4 +55,18 @@ subprojects {
     ktfmtCheckAll.configure { dependsOn(tasks.named("ktfmtCheck")) }
     ktfmtFormatAll.configure { dependsOn(tasks.named("ktfmtFormat")) }
   }
+
+  // On CI, route Robolectric's own android-all downloads in test JVMs through Google's Maven
+  // Central mirror so they don't hit repo.maven.apache.org HTTP 429s. Any module/test that
+  // explicitly configures robolectric.dependency.repo.url (e.g. host-natives/verify) keeps it.
+  if (providers.environmentVariable("GITHUB_ACTIONS").orNull == "true") {
+    tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+      if (!systemProperties.containsKey("robolectric.dependency.repo.url")) {
+        systemProperty(
+          "robolectric.dependency.repo.url",
+          "https://maven-central.storage-download.googleapis.com/maven2",
+        )
+      }
+    }
+  }
 }

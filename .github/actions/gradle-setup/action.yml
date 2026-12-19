@@ -14,6 +14,18 @@ inputs:
       apps' bundles and the tests that launch a simulator. Gradle itself runs on 17.
     required: false
     default: 'false'
+  coo-maven-url:
+    description: vars.COO_MAVEN_URL, base URL of the authenticated coo.ee Maven cache.
+    required: false
+    default: ''
+  coo-maven-user:
+    description: vars.COO_MAVEN_USER, Reposilite read token name.
+    required: false
+    default: ''
+  coo-maven-token:
+    description: secrets.COO_MAVEN_TOKEN, Reposilite read token secret.
+    required: false
+    default: ''
 outputs:
   java21-path:
     description: Java 21's home, when `java21` is true.
@@ -41,12 +53,12 @@ runs:
       # Word-split on purpose: one argument per package.
       run: .github/scripts/android-sdk-install.sh --ndk $PACKAGES
 
-    # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
-    - name: Resolve Maven Central through its mirror
-      shell: bash
-      run: |
-        mkdir -p "$HOME/.gradle/init.d"
-        cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+    # Maven Central through Google's mirror and the coo.ee cache (authenticated when given a token).
+    - uses: yschimke/renovate-config/.github/actions/gradle-central-mirror@main # zizmor: ignore[unpinned-uses]
+      with:
+        coo-maven-url: ${{ inputs.coo-maven-url }}
+        coo-maven-user: ${{ inputs.coo-maven-user }}
+        coo-maven-token: ${{ inputs.coo-maven-token }}
 
     # Robolectric's android-all, cached: a run that downloads none asks Maven Central nothing.
     - uses: ./.github/actions/android-all-cache
