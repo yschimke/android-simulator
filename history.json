@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "0fe14df39327ad73403544bec38397f396cd8030",
+    "generatedFrom": "0b4dc029c688e704e2f10637ffd0a777abf10954",
     "previews": {
         "samples:redraw/activity__MainActivity": {
             "path": "renders/samples:redraw/activity__MainActivity.png",
@@ -212,6 +212,13 @@
             "path": "renders/simulator-controls-previews/HealthServicesOwnPanelPreview_Health_Services_the_plugin_s_own-3d11e010.png",
             "versions": [
                 {
+                    "blob": "408db0a86a9a0478cbded59195f984a59e94e96b",
+                    "commit": "0b4dc029c688e704e2f10637ffd0a777abf10954",
+                    "date": "2026-12-19T09:23:23Z",
+                    "sourceSha": "099f57fb",
+                    "commits": 1
+                },
+                {
                     "blob": "b0e156cd59973a05b92bab325b9d951f0a42c415",
                     "commit": "b946eb25e41290bca7c115ad2c894c814604350c",
                     "date": "2026-12-06T10:53:56Z",
@@ -233,7 +240,7 @@
                     "commits": 1
                 }
             ],
-            "observations": 3,
+            "observations": 4,
             "unstable": false,
             "flapCount": 0
         },
