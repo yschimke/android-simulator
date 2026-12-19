@@ -84,7 +84,7 @@
     "functionName": "HealthServicesOwnPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "HealthServicesOwnPanelPreview_Health_Services_the_plugin_s_own-3d11e010.png",
-    "sha256": "a4cc6c7096640479d02022f41fcd96537d53325bd4686b2531450ae1beae4e0b",
+    "sha256": "cf7d59680ddd12e85b81d877a69ad843723cf4382dfcc44ed226d882f6d794c9",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/NativePanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.NativePanelPreviewsKt.PlayUpdatesDefaultNativePanelPreview_Play updates, default": {
