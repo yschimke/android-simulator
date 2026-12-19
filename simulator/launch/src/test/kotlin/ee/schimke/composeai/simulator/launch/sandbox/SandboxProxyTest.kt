@@ -654,4 +654,52 @@ class SandboxProxyTest {
       }
     assertEquals(listOf("CONNECT allowed.test:80 HTTP/1.1"), seen.toList())
   }
+
+  @Test
+  fun `bare-LF smuggling and invalid hosts are rejected with 400 before allowlist or upstream`() {
+    val seen = CopyOnWriteArrayList<String>()
+    val upstream = egress(seen)
+    SandboxProxy(
+        File(dir, "smuggle.sock"),
+        allow = setOf("allowed.test"),
+        proxies = null,
+        upstream = upstream,
+      )
+      .start()
+      .use { proxy ->
+        fun raw(request: String): String =
+          client(proxy.socket).use { channel ->
+            ChannelStreams.output(channel).write(request.toByteArray())
+            ChannelStreams.input(channel).bufferedReader().readLine().orEmpty()
+          }
+
+        assertTrue(
+          raw("CONNECT evil.test:443\n.allowed.test:443 HTTP/1.1\r\nHost: allowed.test\r\n\r\n")
+            .startsWith("HTTP/1.1 400"),
+          "bare LF in CONNECT target",
+        )
+        assertTrue(
+          raw("CONNECT evil.test\t.allowed.test:443 HTTP/1.1\r\nHost: allowed.test\r\n\r\n")
+            .startsWith("HTTP/1.1 400"),
+          "control char in CONNECT target",
+        )
+        assertTrue(
+          raw("CONNECT evil.test:443@allowed.test:443 HTTP/1.1\r\nHost: allowed.test\r\n\r\n")
+            .startsWith("HTTP/1.1 400"),
+          "invalid DNS characters in host",
+        )
+      }
+    assertEquals(emptyList(), seen.toList())
+
+    assertTrue(SandboxProxy.isValidHost("api.allowed.test"))
+    assertTrue(SandboxProxy.isValidHost("EXAMPLE.com."))
+    assertTrue(SandboxProxy.isValidHost("10.0.2.2"))
+    assertTrue(SandboxProxy.isValidHost("2001:db8::1"))
+    assertTrue(!SandboxProxy.isValidHost("evil.test\n.allowed.test"))
+    assertTrue(!SandboxProxy.isValidHost("evil.test\r.allowed.test"))
+    assertTrue(!SandboxProxy.isValidHost("evil.test .allowed.test"))
+    assertTrue(!SandboxProxy.isValidHost("evil.test:443"))
+    assertTrue(!SandboxProxy.isValidHost("-bad.example.com"))
+    assertTrue(!SandboxProxy.isValidHost("bad..example.com"))
+  }
 }

@@ -1202,7 +1202,18 @@ internal fun Route.installSimulatorRoutes(
             "kind is stream or resume",
           )
       }
-    val code = simulator.handoffs.put(handoff)
+    val actor =
+      when {
+        isOperator(call) -> "operator"
+        else -> signedInAccount(call)?.let { "github:${it.login}" } ?: "session:${session.id}"
+      }
+    val code =
+      simulator.handoffs.put(handoff, actor = actor)
+        ?: return@post call.problem(
+          HttpStatusCode.ServiceUnavailable,
+          "simulator_handoff_busy",
+          "too many handoffs in flight; try again in a moment",
+        )
     call.json(
       HttpStatusCode.Created,
       SIM_JSON.encodeToString(
@@ -1263,7 +1274,9 @@ internal fun Route.installSimulatorRoutes(
         "this server does not run the simulator",
       )
     }
-    if (!isOperator(call) && signedInAccount(call) == null) {
+    val operator = isOperator(call)
+    val account = signedInAccount(call)
+    if (!operator && account == null) {
       return@post call.problem(
         HttpStatusCode.Unauthorized,
         "simulator_sign_in_required",
@@ -1271,8 +1284,10 @@ internal fun Route.installSimulatorRoutes(
       )
     }
     val appId = call.parameters["appId"].orEmpty()
-    withContext(Dispatchers.IO) { registry.get(appId) }
-      ?: return@post call.problem(HttpStatusCode.NotFound, "simulator_app_unknown", "no app $appId")
+    val app = withContext(Dispatchers.IO) { registry.get(appId) }
+    if (app == null || (!operator && app.config.access != SimulatorAppConfig.ACCESS_SIGNED_IN)) {
+      return@post call.problem(HttpStatusCode.NotFound, "simulator_app_unknown", "no app $appId")
+    }
     val body =
       withContext(Dispatchers.IO) {
         call.receiveStream().use { readCapped(it, MAX_HANDOFF_BYTES * 4 / 3 + 65_536) }
@@ -1328,7 +1343,21 @@ internal fun Route.installSimulatorRoutes(
         upload.version,
         devices,
       )
-    val code = simulator.handoffs.put(handoff)
+    if (handoff.bytes > MAX_HANDOFF_BYTES) {
+      return@post call.problem(
+        HttpStatusCode.PayloadTooLarge,
+        "simulator_handoff_too_large",
+        "at most ${MAX_HANDOFF_BYTES / 1024 / 1024} MB of app data moves",
+      )
+    }
+    val actor = if (operator) "operator" else "github:${account!!.login}"
+    val code =
+      simulator.handoffs.put(handoff, actor = actor)
+        ?: return@post call.problem(
+          HttpStatusCode.ServiceUnavailable,
+          "simulator_handoff_busy",
+          "too many handoffs in flight; try again in a moment",
+        )
     call.json(
       HttpStatusCode.Created,
       SIM_JSON.encodeToString(

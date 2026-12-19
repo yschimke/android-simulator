@@ -1998,4 +1998,27 @@ class ServeSimulatorRoutesTest {
       socket.cancel()
     }
   }
+
+  @Test
+  fun `app handoff enforces app access policy and does not reveal operator-only apps`() {
+    start()
+    registerPair() // default access is operator-only
+    val payload = """{"kind":"resume","appId":"demo","mode":"phone","devices":[]}""".toByteArray()
+
+    // Signed-in non-operator cannot probe or create handoffs for an operator-only app.
+    signedIn = "github:octocat"
+    val (operatorOnlyCode, operatorOnlyBody) =
+      call("$SIMULATOR_API/apps/demo/handoffs", "POST", payload)
+    assertEquals(404, operatorOnlyCode, operatorOnlyBody)
+    assertEquals("simulator_app_unknown", json(operatorOnlyBody)["code"]?.jsonPrimitive?.content)
+
+    // Operator can create a handoff for an operator-only app.
+    val (opCode, opBody) = call("$SIMULATOR_API/apps/demo/handoffs", "POST", payload, admin = true)
+    assertEquals(201, opCode, opBody)
+
+    // Once the app allows signed-in users, the signed-in user can create a handoff.
+    registerPair(config = """{"access":"signed-in"}""")
+    val (signedInCode, signedInBody) = call("$SIMULATOR_API/apps/demo/handoffs", "POST", payload)
+    assertEquals(201, signedInCode, signedInBody)
+  }
 }

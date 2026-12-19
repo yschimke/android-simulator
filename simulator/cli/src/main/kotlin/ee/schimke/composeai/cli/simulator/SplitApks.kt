@@ -139,10 +139,21 @@ internal object SplitApks {
             .map { it.name }
             .toList()
       if (paths.isEmpty()) throw Unsupported("${bundle.name} has no APKs")
+      val workCanonical = work.canonicalFile.toPath()
       return paths.mapIndexed { i, path ->
+        if ('\\' in path) {
+          throw Unsupported("${bundle.name} has invalid APK entry path: $path")
+        }
         val entry =
           zip.getEntry(path) ?: throw Unsupported("${bundle.name} lists $path but lacks it")
-        val out = File(work, "%03d-%s".format(i, path.substringAfterLast('/')))
+        val rawName = path.substringAfterLast('/')
+        if (rawName.isEmpty() || rawName == "." || rawName == ".." || ".." in rawName) {
+          throw Unsupported("${bundle.name} has invalid APK entry path: $path")
+        }
+        val out = File(work, "%03d-%s".format(i, rawName))
+        if (!out.canonicalFile.toPath().startsWith(workCanonical)) {
+          throw Unsupported("${bundle.name} entry escapes extraction directory: $path")
+        }
         try {
           zip.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
         } catch (e: Exception) {

@@ -5,8 +5,12 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import kotlinx.serialization.json.JsonArray
@@ -26,10 +30,10 @@ import kotlinx.serialization.json.jsonPrimitive
  * (`sensor`, `physics`), network and cellular (`network`, `gsm`), input events (`event`),
  * screenshots (`screenrecord screenshot`), `restart`, and `kill`.
  *
- * Lines end `\r\n`, every answer with `OK` or `KO: …`, as the emulator's do. Any `auth` token is
- * accepted: the console only listens on loopback. On startup, `~/.emulator_console_auth_token` is
- * created if missing so `adb emu <command>` sends `auth` and prints the command's reply rather than
- * discarding it.
+ * Lines end `\r\n`, every answer with `OK` or `KO: …`, as the emulator's do. Connections must
+ * authenticate with `auth <token>` matching `~/.emulator_console_auth_token` before running
+ * commands other than `auth`, `help`, `ping`, `quit`, and `exit`. On startup,
+ * `~/.emulator_console_auth_token` is created with owner-only permissions if missing.
  */
 internal class EmulatorConsole(
   private val device: VirtualDevice,
@@ -39,16 +43,20 @@ internal class EmulatorConsole(
   private val onHingeAngleChanged: (String, Float) -> Unit = { posture, _ ->
     onPostureChanged(posture)
   },
+  private val authHome: File = File(System.getProperty("user.home")),
 ) : AutoCloseable {
 
   private val server = ServerSocket(device.config.consolePort, 10, InetAddress.getLoopbackAddress())
   private val clients = java.util.concurrent.CopyOnWriteArrayList<Socket>()
 
+  internal val authToken: String by lazy { loadOrCreateAuthToken(authHome) }
+
   val port: Int
     get() = server.localPort
 
   fun start(): EmulatorConsole {
-    runCatching { ensureAuthToken() }
+    // Ensure the auth token exists and is loaded before accepting any connections.
+    authToken
     Thread(
         {
           while (!server.isClosed) {
@@ -84,18 +92,48 @@ internal class EmulatorConsole(
           out.flush()
         }
         send("Android Console: type 'help' for a list of commands\nOK")
+        var authenticated = false
+        var consecutiveFailures = 0
         socket.getInputStream().bufferedReader().useLines { lines ->
           for (raw in lines) {
+            if (isHttpRequestLine(raw)) return
             val line = raw.trim()
             if (line.isEmpty()) continue
             if (line == "quit" || line == "exit") return
+            val words = line.split(Regex("\\s+"))
+            val cmd = words[0]
+            if (cmd == "auth") {
+              val supplied = words.getOrNull(1)
+              if (supplied != null && words.size == 2 && constantTimeEquals(supplied, authToken)) {
+                authenticated = true
+                consecutiveFailures = 0
+                send("OK")
+              } else {
+                consecutiveFailures++
+                send("KO: auth token does not match")
+                if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return
+              }
+              continue
+            }
+            if (!authenticated && cmd !in UNAUTHENTICATED_COMMANDS) {
+              consecutiveFailures++
+              send("KO: authentication required; run 'auth <auth_token>'")
+              if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return
+              continue
+            }
             val answer =
               try {
                 answerLine(line)
               } catch (e: Exception) {
                 "KO: ${e.message ?: e}"
               }
+            if (answer.startsWith("KO:")) {
+              consecutiveFailures++
+            } else {
+              consecutiveFailures = 0
+            }
             send(answer)
+            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return
             if (line == "kill") {
               device.stop()
               return
@@ -126,7 +164,7 @@ internal class EmulatorConsole(
   /** One command's answer, ending `OK` or `KO: …`. */
   internal fun answer(words: List<String>): String =
     when (words[0]) {
-      "auth" -> "OK"
+      "auth" -> "KO: usage: auth <auth_token>"
       "ping" -> "I am alive!\nOK"
       "help",
       "help-verbose" ->
@@ -779,6 +817,31 @@ internal class EmulatorConsole(
     internal const val EV_SW = 5
     internal const val SW_LID = 0
 
+    private const val MAX_CONSECUTIVE_FAILURES = 5
+    private val UNAUTHENTICATED_COMMANDS = setOf("help", "help-verbose", "ping", "quit", "exit")
+    private val HTTP_METHOD_PREFIXES =
+      listOf("GET ", "POST ", "PUT ", "HEAD ", "OPTIONS ", "PATCH ", "DELETE ")
+
+    private fun isHttpRequestLine(raw: String): Boolean = HTTP_METHOD_PREFIXES.any {
+      raw.startsWith(it, ignoreCase = true)
+    }
+
+    private fun constantTimeEquals(a: String, b: String): Boolean =
+      MessageDigest.isEqual(
+        a.toByteArray(StandardCharsets.UTF_8),
+        b.toByteArray(StandardCharsets.UTF_8),
+      )
+
+    private fun generateToken(): String =
+      Base64.getUrlEncoder()
+        .withoutPadding()
+        .encodeToString(ByteArray(12).also { SecureRandom().nextBytes(it) })
+
+    private fun loadOrCreateAuthToken(home: File): String =
+      runCatching { ensureAuthToken(home).readText(StandardCharsets.UTF_8).trim() }
+        .getOrNull()
+        ?.takeIf { it.isNotEmpty() } ?: generateToken()
+
     /**
      * Ensures `~/.emulator_console_auth_token` exists (creating one with owner-only permissions if
      * absent, never modifying an existing file). `adb emu` requires this file to send an `auth`
@@ -787,16 +850,35 @@ internal class EmulatorConsole(
     fun ensureAuthToken(home: File = File(System.getProperty("user.home"))): File {
       val tokenFile = File(home, ".emulator_console_auth_token")
       if (tokenFile.exists() && tokenFile.length() > 0L) return tokenFile
-      val token =
-        Base64.getUrlEncoder()
-          .withoutPadding()
-          .encodeToString(ByteArray(12).also { SecureRandom().nextBytes(it) })
-      tokenFile.writeText("$token\n")
-      runCatching {
-        Files.setPosixFilePermissions(
-          tokenFile.toPath(),
-          PosixFilePermissions.fromString("rw-------"),
-        )
+      home.mkdirs()
+      val token = generateToken()
+      val parent = home.toPath()
+      val tmp =
+        try {
+          Files.createTempFile(
+            parent,
+            ".emulator_console_auth_token.",
+            ".tmp",
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+          )
+        } catch (_: UnsupportedOperationException) {
+          Files.createTempFile(parent, ".emulator_console_auth_token.", ".tmp")
+        }
+      try {
+        Files.writeString(tmp, "$token\n", StandardCharsets.UTF_8)
+        try {
+          Files.move(
+            tmp,
+            tokenFile.toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+            StandardCopyOption.ATOMIC_MOVE,
+          )
+        } catch (_: AtomicMoveNotSupportedException) {
+          Files.move(tmp, tokenFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+      } catch (e: Exception) {
+        runCatching { Files.deleteIfExists(tmp) }
+        throw e
       }
       return tokenFile
     }

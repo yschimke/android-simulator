@@ -6,9 +6,11 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -67,17 +69,34 @@ internal class SimulatorBridgeServer(
         putJsonArray("simulators") { mcp.activeSimulatorSummaries().forEach { add(it) } }
       }
         .toString()
-      val tmp = File(target.parentFile, "${target.name}.${ProcessHandle.current().pid()}.tmp")
-      tmp.writeText(payload, StandardCharsets.UTF_8)
-      runCatching {
-        Files.setPosixFilePermissions(tmp.toPath(), PosixFilePermissions.fromString("rw-------"))
+      val parent = target.parentFile.toPath()
+      val tmp =
+        try {
+          Files.createTempFile(
+            parent,
+            ".${target.name}.",
+            ".tmp",
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+          )
+        } catch (_: UnsupportedOperationException) {
+          Files.createTempFile(parent, ".${target.name}.", ".tmp")
+        }
+      try {
+        Files.writeString(tmp, payload, StandardCharsets.UTF_8)
+        try {
+          Files.move(
+            tmp,
+            target.toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+            StandardCopyOption.ATOMIC_MOVE,
+          )
+        } catch (_: AtomicMoveNotSupportedException) {
+          Files.move(tmp, target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+      } catch (e: Exception) {
+        runCatching { Files.deleteIfExists(tmp) }
+        throw e
       }
-      Files.move(
-        tmp.toPath(),
-        target.toPath(),
-        StandardCopyOption.REPLACE_EXISTING,
-        StandardCopyOption.ATOMIC_MOVE,
-      )
     }
   }
 
@@ -218,10 +237,21 @@ internal class SimulatorBridgeServer(
   }
 
   private fun isAuthorized(exchange: HttpExchange): Boolean {
+    val expected = token.toByteArray(StandardCharsets.UTF_8)
     val header = exchange.requestHeaders.getFirst("X-Simulator-Token")
-    if (header == token) return true
+    if (
+      header != null && MessageDigest.isEqual(header.toByteArray(StandardCharsets.UTF_8), expected)
+    ) {
+      return true
+    }
     val auth = exchange.requestHeaders.getFirst("Authorization")
-    if (auth == "Bearer $token") return true
+    val expectedBearer = "Bearer $token".toByteArray(StandardCharsets.UTF_8)
+    if (
+      auth != null &&
+        MessageDigest.isEqual(auth.toByteArray(StandardCharsets.UTF_8), expectedBearer)
+    ) {
+      return true
+    }
     return false
   }
 

@@ -824,6 +824,11 @@ class EmulatorTransportTest {
       assertTrue(tokenFile.exists())
       val tokenContent = tokenFile.readText().trim()
       assertTrue(tokenContent.isNotEmpty())
+      runCatching { Files.getPosixFilePermissions(tokenFile.toPath()) }
+        .getOrNull()
+        ?.let { perms ->
+          assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(perms))
+        }
       // Calling again does not overwrite an existing token.
       assertEquals(tokenContent, EmulatorConsole.ensureAuthToken(fakeHome).readText().trim())
     } finally {
@@ -857,7 +862,7 @@ class EmulatorTransportTest {
         }
 
         assertTrue(readBlock().endsWith("OK"))
-        assertEquals("OK", send("auth anytoken"))
+        assertEquals("OK", send("auth ${console.authToken}"))
         assertEquals("OK", send("fold"))
         assertEquals("closed\nOK", send("posture"))
         assertEquals("OK", send("unfold"))
@@ -948,5 +953,69 @@ class EmulatorTransportTest {
     reversed.bind(clientId = 2, simId = 3)
     reversed.reconcile(listOf(0, 2, 1, 3))
     assertEquals(listOf(0, 3, 1, 2), listOf(0, 2, 1, 3).map { reversed.toClientId(it) })
+  }
+
+  @Test
+  fun `EmulatorConsole enforces auth token, drops HTTP requests, and disconnects after repeated failures`() {
+    withFakeDevice(formFactor = ApkFormFactor.PHONE, devicePreset = "foldable") { _, _, console, _
+      ->
+      fun connect(): Triple<Socket, BufferedReader, java.io.BufferedWriter> {
+        val socket = Socket(InetAddress.getLoopbackAddress(), console.port)
+        socket.soTimeout = 5_000
+        val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+        val out = socket.getOutputStream().bufferedWriter()
+        while (true) {
+          val line = reader.readLine() ?: break
+          if (line == "OK" || line.startsWith("KO:")) break
+        }
+        return Triple(socket, reader, out)
+      }
+
+      fun readBlock(reader: BufferedReader): String {
+        val sb = StringBuilder()
+        while (true) {
+          val line = reader.readLine() ?: break
+          sb.appendLine(line)
+          if (line == "OK" || line.startsWith("KO:")) break
+        }
+        return sb.toString().trim()
+      }
+
+      // 1. Unauthenticated commands are rejected, while ping/help work, and valid auth unlocks.
+      val (s1, r1, w1) = connect()
+      s1.use {
+        fun send(cmd: String): String {
+          w1.write("$cmd\r\n")
+          w1.flush()
+          return readBlock(r1)
+        }
+        assertTrue(send("ping").endsWith("OK"))
+        assertTrue(send("help").endsWith("OK"))
+        assertTrue(send("avd name").startsWith("KO:"))
+        assertTrue(send("fold").startsWith("KO:"))
+        assertTrue(send("auth wrong-token").startsWith("KO:"))
+        assertEquals("OK", send("auth ${console.authToken}"))
+        assertTrue(send("avd name").endsWith("OK"))
+      }
+
+      // 2. An HTTP request line immediately closes the socket.
+      val (s2, r2, w2) = connect()
+      s2.use {
+        w2.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        w2.flush()
+        assertEquals(null, r2.readLine())
+      }
+
+      // 3. Repeated unauthorized commands close the connection at the threshold (5).
+      val (s3, r3, w3) = connect()
+      s3.use {
+        repeat(5) {
+          w3.write("fold\r\n")
+          w3.flush()
+          assertTrue(readBlock(r3).startsWith("KO:"))
+        }
+        assertEquals(null, r3.readLine())
+      }
+    }
   }
 }

@@ -33,7 +33,8 @@ if [[ -z "$VERSION" ]]; then
   VERSION="${latest##*/}"
 fi
 VERSION="${VERSION#v}"
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-].+)?$ ]] || die "not a release version: '$VERSION'"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9._-]+)?$ && "$VERSION" != *..* ]] \
+  || die "not a release version: '$VERSION'"
 
 target="$HOME_DIR/$VERSION"
 if [[ -x "$target/bin/android-simulator" ]]; then

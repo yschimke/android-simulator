@@ -20,13 +20,15 @@ internal class DeviceStorage(
 
   /** The host file behind device path [path], or null when the device has no such writable area. */
   fun resolve(path: String): File? {
+    if ('\\' in path) return null
     val normalized = normalize(path)
     for ((prefix, dir) in AREAS) {
       if (normalized == prefix || normalized.startsWith("$prefix/")) {
         val rest = normalized.removePrefix(prefix).trimStart('/')
         val base = File(root, dir)
         base.mkdirs()
-        return if (rest.isEmpty()) base else File(base, rest)
+        val target = if (rest.isEmpty()) base else File(base, rest)
+        return target.takeIf { isContainedIn(it, base) }
       }
     }
     return volume(normalized)
@@ -41,7 +43,8 @@ internal class DeviceStorage(
     val dir =
       volumes().entries.firstOrNull { it.key.equals(uuid, ignoreCase = true) }?.value ?: return null
     val inner = rest.substringAfter('/', "")
-    return if (inner.isEmpty()) dir else File(dir, inner)
+    val target = if (inner.isEmpty()) dir else File(dir, inner)
+    return target.takeIf { isContainedIn(it, dir) }
   }
 
   /** Directories that exist on every device, though nothing here can be written into them. */
@@ -71,9 +74,14 @@ internal class DeviceStorage(
     private val SYSTEM_DIRECTORIES =
       setOf("/", "/data", "/data/local", "/storage", "/storage/emulated", "/system", "/data/app")
 
+    private fun isContainedIn(target: File, base: File): Boolean = runCatching {
+      target.canonicalFile.toPath().startsWith(base.canonicalFile.toPath())
+    }
+      .getOrDefault(false)
+
     fun normalize(path: String): String {
       val parts = ArrayDeque<String>()
-      for (part in path.split('/')) {
+      for (part in path.replace('\\', '/').split('/')) {
         when (part) {
           "",
           "." -> Unit
