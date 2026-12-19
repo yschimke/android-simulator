@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.12.0](https://github.com/yschimke/android-simulator/compare/v1.11.0...v1.12.0) (2026-12-19)
+
+
+### Bug Fixes
+
+* **deps:** update rc-players to 4.15.0 ([#651](https://github.com/yschimke/android-simulator/issues/651)) ([099f57f](https://github.com/yschimke/android-simulator/commit/099f57fb4d2ebb6dac32a87981765682b120f1ce))
+* **deps:** update rc-players to 4.16.0 ([#653](https://github.com/yschimke/android-simulator/issues/653)) ([43b2de8](https://github.com/yschimke/android-simulator/commit/43b2de8645b5d0410837cee6dac92dc076322fa3))
+
 ## [1.11.0](https://github.com/yschimke/android-simulator/compare/v1.10.0...v1.11.0) (2026-12-17)
 
 
