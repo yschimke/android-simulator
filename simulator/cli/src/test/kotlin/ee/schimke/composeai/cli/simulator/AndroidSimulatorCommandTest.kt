@@ -350,6 +350,108 @@ class LaunchCommandTest {
       assertTrue(result.tried.single().contains("Java 17"), result.tried.toString())
     }
 
+  private fun writeElf64WithInterp(file: File, interpreter: String) {
+    val interpBytes = (interpreter + "\u0000").toByteArray(Charsets.UTF_8)
+    val phoff = 64
+    val phentsize = 56
+    val interpOffset = phoff + phentsize
+    val total = interpOffset + interpBytes.size
+    val buf = java.nio.ByteBuffer.allocate(total).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    buf.put(0, 0x7f.toByte())
+    buf.put(1, 'E'.code.toByte())
+    buf.put(2, 'L'.code.toByte())
+    buf.put(3, 'F'.code.toByte())
+    buf.put(4, 2.toByte()) // ELF64
+    buf.put(5, 1.toByte()) // little-endian
+    buf.putLong(32, phoff.toLong())
+    buf.putShort(54, phentsize.toShort())
+    buf.putShort(56, 1.toShort())
+    // PT_INTERP program header
+    buf.putInt(phoff, 3)
+    buf.putLong(phoff + 8, interpOffset.toLong())
+    buf.putLong(phoff + 32, interpBytes.size.toLong())
+    buf.position(interpOffset)
+    buf.put(interpBytes)
+    file.parentFile.mkdirs()
+    file.writeBytes(buf.array())
+  }
+
+  @Test
+  fun `grte-linked jdk is detected by elf interpreter and path`() = fixture { root ->
+    val grteByElf = File(root, "grte-elf/bin/java")
+    writeElf64WithInterp(grteByElf, "/usr/grte/v5/lib64/ld-linux-x86-64.so.2")
+    assertEquals(
+      "/usr/grte/v5/lib64/ld-linux-x86-64.so.2",
+      SimulatorJava.elfInterpreter(grteByElf),
+    )
+    assertTrue(SimulatorJava.isGrteJdk(grteByElf))
+
+    val standardByElf = File(root, "std-elf/bin/java")
+    writeElf64WithInterp(standardByElf, "/lib64/ld-linux-x86-64.so.2")
+    assertEquals("/lib64/ld-linux-x86-64.so.2", SimulatorJava.elfInterpreter(standardByElf))
+    assertFalse(SimulatorJava.isGrteJdk(standardByElf))
+
+    val grteByPath =
+      File(root, "usr/local/buildtools/java/jdk/bin/java").apply {
+        parentFile.mkdirs()
+        writeText("#!/bin/sh")
+      }
+    assertNull(SimulatorJava.elfInterpreter(grteByPath))
+    assertTrue(SimulatorJava.isGrteJdk(grteByPath))
+  }
+
+  @Test
+  fun `a grte-linked default jdk falls back to a standard system jdk when available`() =
+    fixture { root ->
+      val grte = jdk(root, "usr/local/buildtools/java/jdk", "21.0.5")
+      val system = jdk(root, "jvm/java-21-openjdk-amd64", "21.0.6")
+      val result =
+        SimulatorJava.resolve(
+          explicit = null,
+          env = { null },
+          ownHome = grte.path,
+          systemJdks = SimulatorJava.defaultSystemJdks(File(root, "jvm")),
+        )
+      assertEquals(
+        SimulatorJava.Result.Found(SimulatorJava.Java(File(system, "bin/java"), 21)),
+        result,
+      )
+    }
+
+  @Test
+  fun `an explicit --java grte jdk is honored without falling back`() = fixture { root ->
+    val grte = jdk(root, "usr/local/buildtools/java/jdk", "21.0.5")
+    val system = jdk(root, "jvm/java-21-openjdk-amd64", "21.0.6")
+    val result =
+      SimulatorJava.resolve(
+        explicit = grte.path,
+        env = { null },
+        ownHome = system.path,
+        systemJdks = listOf(system),
+      )
+    assertEquals(
+      SimulatorJava.Result.Found(SimulatorJava.Java(File(grte, "bin/java"), 21)),
+      result,
+    )
+  }
+
+  @Test
+  fun `a grte-linked jdk is still used as a last resort when no standard jdk qualifies`() =
+    fixture { root ->
+      val grte = jdk(root, "usr/local/buildtools/java/jdk", "21.0.5")
+      val result =
+        SimulatorJava.resolve(
+          explicit = null,
+          env = { null },
+          ownHome = grte.path,
+          systemJdks = emptyList(),
+        )
+      assertEquals(
+        SimulatorJava.Result.Found(SimulatorJava.Java(File(grte, "bin/java"), 21)),
+        result,
+      )
+    }
+
   // -----------------------------------------------------------------------------------------------
   // The launched command
 
