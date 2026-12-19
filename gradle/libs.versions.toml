@@ -6,10 +6,10 @@ android-emulator-proto = "32.5.2"
 androidx-window = "1.5.1"
 compose-remote = "1.0.0-alpha26"
 # rc-players: the CMP Remote Compose creation API (control panel documents) and player (desktop).
-rc-players = "4.15.0"
+rc-players = "4.16.0"
 # rc-players' Compose Multiplatform browser player (the viewer's `?render=cmp`): a zip on rc-players'
 # GitHub Releases, not Maven Central, so a release that changed only it has no Maven version.
-rc-player-wasm = "4.15.0"
+rc-player-wasm = "4.16.0"
 # Skia for the desktop Controls window's CMP player: rc-players 4.5.2's Compose UI 1.12.2 is built on it.
 skiko = "0.150.2"
 jetbrains-compose = "1.12.2"
@@ -81,10 +81,11 @@ android-emulator-proto = { module = "com.android.tools.emulator:proto", version.
 apksig = { module = "com.android.tools.build:apksig", version.ref = "agp" }
 asm = { module = "org.ow2.asm:asm", version = "9.11.1" }
 asm-commons = { module = "org.ow2.asm:asm-commons", version = "9.11.1" }
-rc-creation-bridge = { module = "ee.schimke.composeai:rc-creation-bridge-jvm", version.ref = "rc-players" }
-rc-player-protocol = { module = "ee.schimke.composeai:rc-player-protocol-jvm", version.ref = "rc-players" }
-rc-player-compose = { module = "ee.schimke.composeai:rc-player-compose-jvm", version.ref = "rc-players" }
-rc-player-edit-stream = { module = "ee.schimke.composeai:rc-player-edit-stream-jvm", version.ref = "rc-players" }
+rc-players-bom = { module = "ee.schimke.composeai:rc-players-bom", version.ref = "rc-players" }
+rc-creation-bridge = { module = "ee.schimke.composeai:rc-creation-bridge" }
+rc-player-protocol = { module = "ee.schimke.composeai:rc-player-protocol" }
+rc-player-compose = { module = "ee.schimke.composeai:rc-player-compose" }
+rc-player-edit-stream = { module = "ee.schimke.composeai:rc-player-edit-stream" }
 skiko-runtime-linux-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-linux-x64", version.ref = "skiko" }
 skiko-runtime-linux-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-linux-arm64", version.ref = "skiko" }
 skiko-runtime-macos-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-x64", version.ref = "skiko" }
@@ -93,8 +94,8 @@ jetbrains-compose-desktop = { module = "org.jetbrains.compose.desktop:desktop-jv
 jetbrains-compose-material3 = { module = "org.jetbrains.compose.material3:material3", version = "1.13.0" }
 jetbrains-compose-ui-tooling-preview = { module = "org.jetbrains.compose.ui:ui-tooling-preview", version.ref = "jetbrains-compose" }
 jetbrains-compose-foundation = { module = "org.jetbrains.compose.foundation:foundation-desktop", version.ref = "jetbrains-compose" }
-rc-player-js-dist = { module = "ee.schimke.composeai:remote-compose-player-js-dist", version.ref = "rc-players" }
-rc-player-edit-stream-js-dist = { module = "ee.schimke.composeai:rc-player-edit-stream-js-dist", version.ref = "rc-players" }
+rc-player-js-dist = { module = "ee.schimke.composeai:remote-compose-player-js-dist" }
+rc-player-edit-stream-js-dist = { module = "ee.schimke.composeai:rc-player-edit-stream-js-dist" }
 compose-remote-core = { module = "androidx.compose.remote:remote-core", version.ref = "compose-remote" }
 compose-remote-creation-core = { module = "androidx.compose.remote:remote-creation-core", version.ref = "compose-remote" }
 compose-remote-player-core = { module = "androidx.compose.remote:remote-player-core", version.ref = "compose-remote" }

@@ -11,6 +11,7 @@ plugins {
 }
 
 dependencies {
+  api(platform(libs.rc.players.bom))
   api(project(":simulator-controls-rc"))
   api(libs.rc.player.compose)
   api(libs.jetbrains.compose.foundation)

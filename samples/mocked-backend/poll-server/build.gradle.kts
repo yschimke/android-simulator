@@ -12,6 +12,7 @@ plugins {
 }
 
 dependencies {
+  implementation(platform(libs.rc.players.bom))
   implementation(libs.rc.creation.bridge)
   implementation(libs.rc.player.edit.stream)
   implementation(libs.kotlinx.coroutines.core)

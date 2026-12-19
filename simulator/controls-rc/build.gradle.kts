@@ -12,6 +12,7 @@ plugins {
 
 dependencies {
   api(libs.kotlinx.serialization.json)
+  api(platform(libs.rc.players.bom))
   api(libs.rc.creation.bridge)
   api(libs.rc.player.protocol)
   implementation(libs.kotlinx.coroutines.core)
