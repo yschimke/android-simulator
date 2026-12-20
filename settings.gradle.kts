@@ -73,6 +73,10 @@ include(":simulator-core")
 
 project(":simulator-core").projectDir = file("simulator/core")
 
+include(":simulator-aglose-apksim")
+
+project(":simulator-aglose-apksim").projectDir = file("simulator/aglose-apksim")
+
 include(":simulator-leaks")
 
 project(":simulator-leaks").projectDir = file("simulator/leaks")

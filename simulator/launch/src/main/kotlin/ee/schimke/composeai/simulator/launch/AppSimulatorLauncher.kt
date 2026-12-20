@@ -796,12 +796,31 @@ public object AppSimulatorLauncher {
     return ApkConversionCache.converterStamp(converterJars + provided, environment.androidJar)
   }
 
+  private fun useLazyApksimDex(sdk: Int): Boolean {
+    val configured =
+      System.getProperty("composeai.simulator.dexTranslator")
+        ?: System.getenv("ANDROID_SIMULATOR_DEX_TRANSLATOR")
+    return when {
+      configured.equals("apksim", ignoreCase = true) -> true
+      configured.equals("dex2jar", ignoreCase = true) -> false
+      else -> sdk == 37
+    }
+  }
+
   private fun convert(
     environment: Environment,
     host: AppSimulatorHost,
     cache: ApkConversionCache,
     apk: File,
+    sdk: Int = AppSimulatorLaunch.DEFAULT_SDK,
   ): ApkConversionCache.Entry {
+    if (useLazyApksimDex(sdk)) {
+      return ApkConversionCache.Entry(
+        apk,
+        "{\"translator\":\"apksim\",\"lazy\":true}",
+        cached = false,
+      )
+    }
     val converterJars =
       ApkConverter.converterJars(environment.simulatorJars, environment.dex2jarJars)
     val provided = ApkConverter.providedJars(environment.robolectricJars)
@@ -1006,15 +1025,16 @@ public object AppSimulatorLauncher {
       fun conversion(i: Int): ApkConversionCache.Entry =
         synchronized(conversions) {
           conversions[i]
-            ?: convert(environment, host, cache, bundle[i].second).also {
-              val hold = cache.use(it)
-              if (closed.get()) {
-                hold.close()
-                throw IllegalStateException("the session closed")
+            ?: convert(environment, host, cache, bundle[i].second, launch.sdkOf(bundle[i].first))
+              .also {
+                val hold = cache.use(it)
+                if (closed.get()) {
+                  hold.close()
+                  throw IllegalStateException("the session closed")
+                }
+                held += hold
+                conversions[i] = it
               }
-              held += hold
-              conversions[i] = it
-            }
         }
       // Only a device's own app restores the data handed over, never an install beside it.
       fun restoreOf(device: AppSimulatorDevice, apk: File): File? =
@@ -1259,8 +1279,31 @@ public object AppSimulatorLauncher {
     deviceProperties: Map<String, String> = emptyMap(),
     pluginJars: List<File> = SimulatorJvm.resolvePluginJars(launch.plugins),
     libraryPath: List<String> = emptyList(),
-  ): List<String> =
-    SimulatorJvm.command(
+  ): List<String> {
+    val props =
+      properties(launch, device, apk, hubAddress, robolectricProperties, deviceProperties)
+        .toMutableMap()
+    val explicitDex =
+      props["composeai.simulator.dexTranslator"]
+        ?: System.getProperty("composeai.simulator.dexTranslator")
+        ?: System.getenv("ANDROID_SIMULATOR_DEX_TRANSLATOR")
+    val lazyDex =
+      when {
+        explicitDex.equals("apksim", ignoreCase = true) -> true
+        explicitDex.equals("dex2jar", ignoreCase = true) -> false
+        else -> launch.sdkOf(device) == 37 && classes.absoluteFile == apk.absoluteFile
+      }
+    if (lazyDex) {
+      props["composeai.simulator.dexTranslator"] = "apksim"
+      (System.getProperty("composeai.simulator.dexTranslator.computeFrames")
+          ?: System.getenv("ANDROID_SIMULATOR_DEX_COMPUTE_FRAMES"))
+        ?.let { props.putIfAbsent("composeai.simulator.dexTranslator.computeFrames", it) }
+      (System.getProperty("composeai.simulator.dexTranslator.cacheDir")
+          ?: System.getenv("ANDROID_SIMULATOR_DEX_CACHE_DIR"))
+        ?.let { props.putIfAbsent("composeai.simulator.dexTranslator.cacheDir", it) }
+      props.putIfAbsent("composeai.simulator.dexTranslator.androidJar", environment.androidJar.path)
+    }
+    return SimulatorJvm.command(
       java = environment.java,
       classpath =
         environment.simulatorJars +
@@ -1268,15 +1311,16 @@ public object AppSimulatorLauncher {
           environment.robolectricJars +
           environment.androidJar,
       apk = apk,
-      classes = listOf(classes),
+      classes =
+        if (lazyDex && classes.absoluteFile == apk.absoluteFile) emptyList() else listOf(classes),
       robolectricJvmArgs = SimulatorJvm.ROBOLECTRIC_JVM_ARGS,
-      properties =
-        properties(launch, device, apk, hubAddress, robolectricProperties, deviceProperties),
+      properties = props,
       maxHeap = launch.maxHeap ?: SimulatorJvm.defaultMaxHeap(physicalMemoryBytes),
       // A launch's own java.library.path wins: it is a property, after this on the command line.
       libraryPath = libraryPath,
       headless = true,
     )
+  }
 
   /**
    * [device]'s JVM's system properties, for [apk] (read for its manifest's choices, wherever the

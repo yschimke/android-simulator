@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.simulator.aglose.LazyDexClassProvider;
 import ee.schimke.composeai.simulator.hotswap.HotSwap;
 import ee.schimke.composeai.simulator.inspect.NavigationHook;
 import ee.schimke.composeai.simulator.net.OkHttpHook;
@@ -9,6 +10,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.MalformedURLException;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -60,14 +62,57 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
    */
   static final String[] RUNTIME_FIRST = LibraryRelocation.RUNTIME_FIRST;
 
+  private volatile LazyDexClassProvider lazyDex;
+
   public SimulatorSandboxClassLoader(
       InstrumentationConfiguration config,
       @Named("runtimeSdk") Sdk runtimeSdk,
       ClassInstrumentor classInstrumentor,
       JarCollection jarCollection) {
     super(config, runtimeSdk, classInstrumentor, jarCollection);
+    if (LazyDexClassProvider.enabled() && jarCollection != null) {
+      initLazyDexFromUrls(jarCollection.getUrls());
+    }
     preferApkOverSdkLibraries();
     HotSwap.register(this, config);
+  }
+
+  private void initLazyDexFromUrls(URL[] urls) {
+    if (urls == null) return;
+    if (!LazyDexClassProvider.explicitlyEnabled()) {
+      for (URL url : urls) {
+        if (url != null && url.getPath() != null && url.getPath().endsWith(".jar")) {
+          return;
+        }
+      }
+    }
+    for (URL url : urls) {
+      if (url != null && url.getPath() != null && url.getPath().endsWith(".apk")) {
+        try {
+          initLazyDex(Path.of(url.toURI()));
+          return;
+        } catch (URISyntaxException e) {
+          throw new IllegalStateException("cannot resolve APK path from " + url, e);
+        }
+      }
+    }
+  }
+
+  private void initLazyDex(Path apk) {
+    try {
+      LazyDexClassProvider provider =
+          LazyDexClassProvider.open(apk, SimulatorSandboxClassLoader.class.getClassLoader());
+      this.lazyDex = provider;
+      Runtime.getRuntime()
+          .addShutdownHook(
+              new Thread(
+                  () ->
+                      System.err.println(
+                          "android-simulator: dex-translator: " + provider.statsJson()),
+                  "dex-translator-stats"));
+    } catch (IOException e) {
+      throw new IllegalStateException("cannot open APK for lazy DEX translation: " + apk, e);
+    }
   }
 
   /**
@@ -142,6 +187,9 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     URL[] urls = new URL[jars.size()];
     try {
       for (int i = 0; i < urls.length; i++) urls[i] = jars.get(i).toUri().toURL();
+      if (LazyDexClassProvider.enabled()) {
+        initLazyDexFromUrls(urls);
+      }
       java.lang.reflect.Field field =
           org.robolectric.simulator.SimulatorClassLoader.class.getDeclaredField("extraClassLoader");
       field.setAccessible(true);
@@ -321,6 +369,8 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
 
   /** Whether the APK has resource [name]. */
   private boolean apkHas(String name) {
+    LazyDexClassProvider dex = lazyDex;
+    if (dex != null && dex.hasClass(name)) return true;
     try (InputStream in = super.getClassBytesFromAlternateClassLoader(name)) {
       return in != null;
     } catch (IOException e) {
@@ -393,6 +443,15 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
         if (overlay != null) return overlay;
       } catch (IOException e) {
         // Gone: fall back to the launch's copy.
+      }
+    }
+    LazyDexClassProvider dex = lazyDex;
+    if (dex != null) {
+      byte[] translated = dex.classBytes(classResName);
+      if (translated != null) {
+        fromApk.add(classResName);
+        PlatformStubs.collectReferences(translated, appReferences);
+        return new ByteArrayInputStream(translated);
       }
     }
     InputStream app = super.getClassBytesFromAlternateClassLoader(classResName);

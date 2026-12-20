@@ -957,12 +957,30 @@ class AndroidSimulatorCommand(
         ApkConversionCache.Entry(bundle.classesJar, bundle.manifest.conversion, cached = true)
       return Conversion(bundle.apk, entry, 0, relocated = bundle.manifest.relocated)
     }
+    val configuredDexTranslator =
+      System.getProperty("composeai.simulator.dexTranslator")
+        ?: System.getenv("ANDROID_SIMULATOR_DEX_TRANSLATOR")
+    val useLazyApksimDex =
+      when {
+        configuredDexTranslator.equals("apksim", ignoreCase = true) -> true
+        configuredDexTranslator.equals("dex2jar", ignoreCase = true) -> false
+        else -> bundleSdk == 37
+      }
     fun conversionOf(apk: File, context: Conversion? = null): Conversion {
       SimulatorBundle.ownerOf(apk)?.let {
         return bundledConversion(it, context)
       }
       if (context != null && SimulatorBundle.ownerOf(context.apk) != null) {
         fail("a test APK runs against an app's APK, not a bundle: give --instrument the app's APK")
+      }
+      if (useLazyApksimDex && context == null) {
+        val entry =
+          ApkConversionCache.Entry(
+            apk,
+            "{\"translator\":\"apksim\",\"lazy\":true}",
+            cached = false,
+          )
+        return Conversion(apk, entry, 0L, baseJar = apk)
       }
       val start = System.nanoTime()
       val entryStamp =
@@ -4244,12 +4262,42 @@ class AndroidSimulatorCommand(
       }
       properties.putAll(options.properties)
       properties.putAll(robolectricProperties)
+      val explicitDexTranslator =
+        properties["composeai.simulator.dexTranslator"]
+          ?: System.getProperty("composeai.simulator.dexTranslator")
+          ?: System.getenv("ANDROID_SIMULATOR_DEX_TRANSLATOR")
+      val useApksimDex =
+        when {
+          explicitDexTranslator.equals("apksim", ignoreCase = true) -> true
+          explicitDexTranslator.equals("dex2jar", ignoreCase = true) -> false
+          else ->
+            options.sdk == 37 &&
+              classes.isNotEmpty() &&
+              classes.all { it.absoluteFile == apk.absoluteFile }
+        }
+      if (useApksimDex) {
+        properties["composeai.simulator.dexTranslator"] = "apksim"
+        (System.getProperty("composeai.simulator.dexTranslator.computeFrames")
+            ?: System.getenv("ANDROID_SIMULATOR_DEX_COMPUTE_FRAMES"))
+          ?.let { properties.putIfAbsent("composeai.simulator.dexTranslator.computeFrames", it) }
+        (System.getProperty("composeai.simulator.dexTranslator.cacheDir")
+            ?: System.getenv("ANDROID_SIMULATOR_DEX_CACHE_DIR"))
+          ?.let { properties.putIfAbsent("composeai.simulator.dexTranslator.cacheDir", it) }
+        classpath
+          .firstOrNull { it.name == "android.jar" }
+          ?.let { properties.putIfAbsent("composeai.simulator.dexTranslator.androidJar", it.path) }
+      }
       val debug = options.debug
       return SimulatorJvm.command(
         java = java,
         classpath = classpath,
         apk = apk,
-        classes = classes,
+        classes =
+          if (useApksimDex) {
+            classes.filterNot { it.absoluteFile == apk.absoluteFile }
+          } else {
+            classes
+          },
         robolectricJvmArgs = robolectricJvmArgs,
         properties = properties,
         maxHeap = options.maxHeap,
