@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.0](https://github.com/yschimke/android-simulator/compare/v1.14.0...v1.15.0) (2026-12-20)
+
+
+### Bug Fixes
+
+* set sandbox context classloader in StandbyWarmup and mount AOT cache in bwrap jails ([#664](https://github.com/yschimke/android-simulator/issues/664)) ([4c7b805](https://github.com/yschimke/android-simulator/commit/4c7b8053efffd1008ef30fa145d1984ec8fdbf8f))
+
 ## [1.14.0](https://github.com/yschimke/android-simulator/compare/v1.13.0...v1.14.0) (2026-12-20)
 
 
