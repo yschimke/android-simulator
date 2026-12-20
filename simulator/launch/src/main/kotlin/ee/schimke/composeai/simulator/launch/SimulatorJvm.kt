@@ -610,7 +610,7 @@ public object SimulatorJvm {
     addAll(robolectricJvmArgs)
     maxHeap?.let { add("-Xmx$it") }
     addAll(JVM_ARGS)
-    if (IS_LINUX) {
+    if (IS_LINUX && (javaFeatureVersion(java) ?: 0) >= 22) {
       add("-XX:TrimNativeHeapInterval=5000")
     }
     if (libraryPath.isNotEmpty()) {

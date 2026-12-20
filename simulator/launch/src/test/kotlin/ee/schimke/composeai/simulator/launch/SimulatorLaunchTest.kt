@@ -136,7 +136,6 @@ class SimulatorLaunchTest {
 
   @Test
   fun `the simulator JVM's shape, around the caller's properties`() {
-    val isLinux = System.getProperty("os.name", "").lowercase().contains("linux")
     val command =
       SimulatorJvm.command(
         java = File("/jdk/bin/java"),
@@ -160,7 +159,6 @@ class SimulatorLaunchTest {
         add("-XX:-BytecodeVerificationRemote")
         add("-XX:SoftRefLRUPolicyMSPerMB=0")
         add("-XX:G1PeriodicGCInterval=5000")
-        if (isLinux) add("-XX:TrimNativeHeapInterval=5000")
         add("--enable-native-access=ALL-UNNAMED")
         add("-javaagent:/l/simulator-host-1.jar")
         add("--add-opens=java.base/java.net=ALL-UNNAMED")
@@ -178,6 +176,7 @@ class SimulatorLaunchTest {
 
   @Test
   fun `JDK 24 AOT cache enables -XX AOTCache and omits -javaagent unless disabled or hot-swapping`() {
+    val isLinux = System.getProperty("os.name", "").lowercase().contains("linux")
     val root = java.nio.file.Files.createTempDirectory("sim-aot-test").toFile()
     try {
       val jdk24 = File(root, "jdk24").apply { mkdirs() }
@@ -204,6 +203,7 @@ class SimulatorLaunchTest {
           robolectricJvmArgs = emptyList(),
           properties = emptyMap(),
         )
+      if (isLinux) assertTrue("-XX:TrimNativeHeapInterval=5000" in withAot)
       assertTrue("-XX:AOTCache=${prebakedAot.path}" in withAot)
       assertTrue("-XX:ArchiveRelocationMode=0" in withAot)
       assertTrue(withAot.none { it.startsWith("-javaagent:") })
