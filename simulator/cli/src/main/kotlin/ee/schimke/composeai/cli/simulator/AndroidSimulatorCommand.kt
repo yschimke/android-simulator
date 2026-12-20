@@ -884,9 +884,7 @@ class AndroidSimulatorCommand(
           SIMULATOR_MIN_SDK,
           SimulatorRuntimeSupport.MAX_SDK,
         )
-      if (offline.isEmpty()) {
-        provisionAndroidAll(robolectricJars, sdk)
-      }
+      val robolectricProperties = offline.ifEmpty { provisionAndroidAll(robolectricJars, sdk) }
       val outFile = args.flagValue("--aot-out")?.let { File(it).absoluteFile }
       val trainClasspath = simulatorJars + robolectricJars + androidJar
       val trained =
@@ -895,7 +893,7 @@ class AndroidSimulatorCommand(
             java = java.binary,
             classpath = trainClasspath,
             robolectricJvmArgs = SimulatorRuntimeSupport.robolectricJvmArgs(),
-            properties = offline,
+            properties = robolectricProperties,
             outFile = outFile,
             maxHeap = args.flagValue("--max-heap"),
             sdk = sdk,
