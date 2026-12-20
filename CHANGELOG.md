@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.13.0](https://github.com/yschimke/android-simulator/compare/v1.12.0...v1.13.0) (2026-12-20)
+
+
+### Features
+
+* add simulator/aglose-apksim module for lazy DEX translation on API 37 ([#658](https://github.com/yschimke/android-simulator/issues/658)) ([7797d0d](https://github.com/yschimke/android-simulator/commit/7797d0dac72965907ee20b20040d2faf174f2365))
+* enable JDK 24 Project Leyden AOT cache by default and upgrade sim-guest ([#661](https://github.com/yschimke/android-simulator/issues/661)) ([2b1af31](https://github.com/yschimke/android-simulator/commit/2b1af31bbba928acf353f3002c818b3dbdcdbe4b))
+
 ## [1.12.0](https://github.com/yschimke/android-simulator/compare/v1.11.0...v1.12.0) (2026-12-20)
 
 
