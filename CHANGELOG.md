@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.0](https://github.com/yschimke/android-simulator/compare/v1.13.0...v1.14.0) (2026-12-20)
+
+
+### Bug Fixes
+
+* pass offline Robolectric properties into --train-aot ([#662](https://github.com/yschimke/android-simulator/issues/662)) ([5eed643](https://github.com/yschimke/android-simulator/commit/5eed6435acdc668c8090fb4c8afc0f45f8967abc))
+
 ## [1.13.0](https://github.com/yschimke/android-simulator/compare/v1.12.0...v1.13.0) (2026-12-20)
 
 
