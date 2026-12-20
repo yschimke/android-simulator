@@ -115,6 +115,50 @@ class AppSimulatorLauncherTest {
   }
 
   @Test
+  fun `jailed pooled bind on API 37 passes dexTranslator=apksim and omits duplicate classes jar`() {
+    val apk = File("/apps/phone.apk")
+    val launch = AppSimulatorLaunch(mapOf(AppSimulatorDevice.PHONE to apk), sdk = 37)
+    val line =
+      AppSimulatorLauncher.pooledBindLine(
+        environment = environment,
+        launch = launch,
+        device = AppSimulatorDevice.PHONE,
+        apk = apk,
+        classes = apk,
+        apkIn = File("/slot/app.apk"),
+        classesIn = null,
+        robolectricProperties = emptyMap(),
+        extraDeviceProperties = emptyMap(),
+        libraryPath = emptyList(),
+      )
+    assertTrue("\"apk\":\"/slot/app.apk\"" in line, line)
+    assertTrue("\"classes\":[]" in line, "lazy DEX must not send a duplicate classes.jar: $line")
+    assertTrue("\"composeai.simulator.dexTranslator\":\"apksim\"" in line, line)
+    assertTrue(
+      "\"composeai.simulator.dexTranslator.androidJar\":\"${environment.androidJar.path}\"" in line,
+      line,
+    )
+  }
+
+  @Test
+  fun `useLazyApksimDex honors launch-level dexTranslator override before conversion`() {
+    assertTrue(AppSimulatorLauncher.useLazyApksimDex(37, emptyMap()))
+    assertFalse(AppSimulatorLauncher.useLazyApksimDex(36, emptyMap()))
+    assertFalse(
+      AppSimulatorLauncher.useLazyApksimDex(
+        37,
+        mapOf("composeai.simulator.dexTranslator" to "dex2jar"),
+      ),
+    )
+    assertTrue(
+      AppSimulatorLauncher.useLazyApksimDex(
+        36,
+        mapOf("composeai.simulator.dexTranslator" to "apksim"),
+      ),
+    )
+  }
+
+  @Test
   fun `a watch app with complication sources gets the system UI only in its foreground JVM`() {
     val apk =
       BinaryManifests.apk(

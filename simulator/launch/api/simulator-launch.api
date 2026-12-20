@@ -742,6 +742,7 @@ public final class ee/schimke/composeai/simulator/launch/RobolectricAndroidAll {
 }
 
 public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
+	public static final field ENV_AOT_CACHE Ljava/lang/String;
 	public static final field EVENT_POOLED Ljava/lang/String;
 	public static final field HOST_JAR_PREFIX Ljava/lang/String;
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/SimulatorJvm;
@@ -761,6 +762,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_DISABLE_PLUGINS Ljava/lang/String;
 	public static final field PROPERTY_EXTRACTORS_DIR Ljava/lang/String;
 	public static final field PROPERTY_FORM_FACTOR Ljava/lang/String;
+	public static final field PROPERTY_HOT_SWAP Ljava/lang/String;
 	public static final field PROPERTY_HTTP_PROXY Ljava/lang/String;
 	public static final field PROPERTY_LAUNCHER Ljava/lang/String;
 	public static final field PROPERTY_LAUNCH_ACTIVITY Ljava/lang/String;
@@ -787,14 +789,20 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static synthetic fun command$default (Lee/schimke/composeai/simulator/launch/SimulatorJvm;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Ljava/util/List;
 	public final fun dataLayerProperties (ILjava/lang/String;)Ljava/util/Map;
 	public final fun dataLayerProperties (Ljava/lang/String;Ljava/lang/String;)Ljava/util/Map;
+	public final fun defaultAotCacheFile (Ljava/io/File;Ljava/util/List;)Ljava/io/File;
 	public final fun defaultMaxHeap (Ljava/lang/Long;)Ljava/lang/String;
 	public final fun getJVM_ARGS ()Ljava/util/List;
 	public final fun getROBOLECTRIC_JVM_ARGS ()Ljava/util/List;
 	public final fun httpProxyProperties (Ljava/lang/String;Ljava/util/List;)Ljava/util/Map;
+	public final fun javaFeatureVersion (Ljava/io/File;)Ljava/lang/Integer;
+	public final fun maybeTrainAotCacheInBackground (Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;I)V
+	public static synthetic fun maybeTrainAotCacheInBackground$default (Lee/schimke/composeai/simulator/launch/SimulatorJvm;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;IILjava/lang/Object;)V
 	public final fun pairedWatchNetwork (Ljava/lang/String;)Ljava/lang/String;
 	public final fun pooledCommand (Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;Ljava/util/List;Z)Ljava/util/List;
 	public static synthetic fun pooledCommand$default (Lee/schimke/composeai/simulator/launch/SimulatorJvm;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;Ljava/util/List;ZILjava/lang/Object;)Ljava/util/List;
 	public final fun resolvePluginJars (Ljava/util/List;)Ljava/util/List;
+	public final fun trainAotCache (Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/io/File;Ljava/lang/String;I)Ljava/io/File;
+	public static synthetic fun trainAotCache$default (Lee/schimke/composeai/simulator/launch/SimulatorJvm;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/io/File;Ljava/lang/String;IILjava/lang/Object;)Ljava/io/File;
 }
 
 public final class ee/schimke/composeai/simulator/launch/sandbox/Bubblewrap : ee/schimke/composeai/simulator/launch/sandbox/Sandbox {

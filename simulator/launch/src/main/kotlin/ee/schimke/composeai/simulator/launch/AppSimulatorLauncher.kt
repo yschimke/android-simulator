@@ -796,9 +796,13 @@ public object AppSimulatorLauncher {
     return ApkConversionCache.converterStamp(converterJars + provided, environment.androidJar)
   }
 
-  private fun useLazyApksimDex(sdk: Int): Boolean {
+  internal fun useLazyApksimDex(
+    sdk: Int,
+    launchProperties: Map<String, String> = emptyMap(),
+  ): Boolean {
     val configured =
-      System.getProperty("composeai.simulator.dexTranslator")
+      launchProperties["composeai.simulator.dexTranslator"]
+        ?: System.getProperty("composeai.simulator.dexTranslator")
         ?: System.getenv("ANDROID_SIMULATOR_DEX_TRANSLATOR")
     return when {
       configured.equals("apksim", ignoreCase = true) -> true
@@ -813,8 +817,9 @@ public object AppSimulatorLauncher {
     cache: ApkConversionCache,
     apk: File,
     sdk: Int = AppSimulatorLaunch.DEFAULT_SDK,
+    launchProperties: Map<String, String> = emptyMap(),
   ): ApkConversionCache.Entry {
-    if (useLazyApksimDex(sdk)) {
+    if (useLazyApksimDex(sdk, launchProperties)) {
       return ApkConversionCache.Entry(
         apk,
         "{\"translator\":\"apksim\",\"lazy\":true}",
@@ -1025,7 +1030,14 @@ public object AppSimulatorLauncher {
       fun conversion(i: Int): ApkConversionCache.Entry =
         synchronized(conversions) {
           conversions[i]
-            ?: convert(environment, host, cache, bundle[i].second, launch.sdkOf(bundle[i].first))
+            ?: convert(
+                environment,
+                host,
+                cache,
+                bundle[i].second,
+                launch.sdkOf(bundle[i].first),
+                launch.properties,
+              )
               .also {
                 val hold = cache.use(it)
                 if (closed.get()) {
@@ -1457,6 +1469,51 @@ public object AppSimulatorLauncher {
    * [app] on [jvm], a pooled JVM: its files linked into the jail's slot, its network set up, and
    * the bind line sent. The JVM's output is read from here on as any launch's.
    */
+  /** Pure helper for [bindPooled]: builds the bind line for a pooled JVM (jailed or unjailed). */
+  internal fun pooledBindLine(
+    environment: Environment,
+    launch: AppSimulatorLaunch,
+    device: AppSimulatorDevice,
+    apk: File,
+    classes: File,
+    apkIn: File,
+    classesIn: File?,
+    robolectricProperties: Map<String, String>,
+    extraDeviceProperties: Map<String, String>,
+    libraryPath: List<String>,
+  ): String {
+    val lazyApksimDex = classes.absoluteFile == apk.absoluteFile
+    val lazyDexProperties =
+      if (lazyApksimDex) {
+        buildMap {
+          put("composeai.simulator.dexTranslator", "apksim")
+          put("composeai.simulator.dexTranslator.androidJar", environment.androidJar.path)
+          (System.getProperty("composeai.simulator.dexTranslator.computeFrames")
+              ?: System.getenv("ANDROID_SIMULATOR_DEX_COMPUTE_FRAMES"))
+            ?.let { put("composeai.simulator.dexTranslator.computeFrames", it) }
+          (System.getProperty("composeai.simulator.dexTranslator.cacheDir")
+              ?: System.getenv("ANDROID_SIMULATOR_DEX_CACHE_DIR"))
+            ?.let { put("composeai.simulator.dexTranslator.cacheDir", it) }
+          (System.getProperty("composeai.simulator.dexTranslator.pretranslate")
+              ?: System.getenv("ANDROID_SIMULATOR_DEX_PRETRANSLATE"))
+            ?.let { put("composeai.simulator.dexTranslator.pretranslate", it) }
+        }
+      } else {
+        emptyMap()
+      }
+    val properties =
+      properties(
+        launch,
+        device,
+        apk,
+        hubAddress = null,
+        robolectricProperties,
+        extraDeviceProperties + lazyDexProperties,
+      )
+    val bindClasses = if (lazyApksimDex || classesIn == null) emptyList() else listOf(classesIn)
+    return SimulatorJvm.bindLine(apkIn, bindClasses, properties, libraryPath)
+  }
+
   private fun bindPooled(
     jvm: AppSimulatorPool.Jvm,
     app: AppSimulatorApp,
@@ -1475,32 +1532,40 @@ public object AppSimulatorLauncher {
     val jail = jvm.jail
     try {
       val slot = jail?.slot
+      val lazyApksimDex = classes.absoluteFile == apk.absoluteFile
       val apkIn = slot?.let { SlotFiles.link(apk, File(it, "app.apk")) } ?: apk
       // A Watch Face Format face the runtime installs and draws, from the slot.
       val faceIn = face?.let { f -> slot?.let { SlotFiles.link(f, File(it, "face.apk")) } ?: f }
-      val classesIn = slot?.let { SlotFiles.link(classes, File(it, "classes.jar")) } ?: classes
+      val classesIn =
+        if (lazyApksimDex) null
+        else slot?.let { SlotFiles.link(classes, File(it, "classes.jar")) } ?: classes
       val restoreIn = restore?.let { dir ->
         slot?.let { SlotFiles.linkTree(dir, File(it, "restore")) } ?: dir
       }
       val mavenDir =
         if (jail != null && robolectricProperties.isEmpty()) robolectricMavenDir() else null
-      val properties =
-        properties(
-          launch,
-          device,
-          apk,
-          hubAddress = null,
-          robolectricProperties,
-          deviceProperties +
-            (faceIn?.let { mapOf(SimulatorJvm.PROPERTY_WFF_APKS to it.path) } ?: emptyMap()) +
-            (restoreIn?.let { mapOf(RESTORE_DATA_PROPERTY to it.path) } ?: emptyMap()) +
-            jail?.properties.orEmpty() +
-            (mavenDir?.let { mapOf(MAVEN_REPO_PROPERTY to mavenRepository(it).path) }
-              ?: emptyMap()) +
-            (jail?.bindNetwork(network ?: AppSimulatorNetwork.None) ?: emptyMap()),
-        )
+      val extraDeviceProperties =
+        deviceProperties +
+          (faceIn?.let { mapOf(SimulatorJvm.PROPERTY_WFF_APKS to it.path) } ?: emptyMap()) +
+          (restoreIn?.let { mapOf(RESTORE_DATA_PROPERTY to it.path) } ?: emptyMap()) +
+          jail?.properties.orEmpty() +
+          (mavenDir?.let { mapOf(MAVEN_REPO_PROPERTY to mavenRepository(it).path) } ?: emptyMap()) +
+          (jail?.bindNetwork(network ?: AppSimulatorNetwork.None) ?: emptyMap())
       val process = DeviceProcess(app, jvm.process, jail, stderr = jvm.stderr)
-      process.send(SimulatorJvm.bindLine(apkIn, listOf(classesIn), properties, libraryPath))
+      process.send(
+        pooledBindLine(
+          environment = environment,
+          launch = launch,
+          device = device,
+          apk = apk,
+          classes = classes,
+          apkIn = apkIn,
+          classesIn = classesIn,
+          robolectricProperties = robolectricProperties,
+          extraDeviceProperties = extraDeviceProperties,
+          libraryPath = libraryPath,
+        ),
+      )
       return process
     } catch (e: Throwable) {
       runCatching { jvm.process.destroyForcibly() }

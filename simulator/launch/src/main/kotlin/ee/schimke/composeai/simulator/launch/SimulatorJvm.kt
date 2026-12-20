@@ -1,6 +1,12 @@
 package ee.schimke.composeai.simulator.launch
 
+import ee.schimke.composeai.io.composeAiCacheDir
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -43,8 +49,12 @@ public object SimulatorJvm {
   public val JVM_ARGS: List<String> =
     listOf(
       "-XX:TieredStopAtLevel=1",
+      "-XX:CICompilerCount=1",
+      "-XX:ReservedCodeCacheSize=64m",
+      "-XX:+UseCompressedOops",
       "-XX:+UnlockDiagnosticVMOptions",
       "-XX:-BytecodeVerificationRemote",
+      "-XX:SoftRefLRUPolicyMSPerMB=0",
       "-XX:G1PeriodicGCInterval=5000",
     )
 
@@ -360,7 +370,230 @@ public object SimulatorJvm {
   /** Set on a pooled JVM ([pooledCommand]); `:simulator-core`'s `PooledBind` reads it. */
   public const val PROPERTY_POOLED: String = "composeai.simulator.pooled"
 
+  /**
+   * Set to `"true"` when the launch needs `-javaagent` for live-reload hot-swap (`--project`).
+   * HotSpot disables Project Leyden AOT caches and Dynamic AppCDS when `-javaagent` is present, so
+   * launches that do not hot-swap omit `-javaagent` whenever an AOT/CDS cache is active.
+   */
+  public const val PROPERTY_HOT_SWAP: String = "composeai.simulator.hotSwap"
+
+  /** Environment variable overriding the Project Leyden AOT cache path (or `"off"` to disable). */
+  public const val ENV_AOT_CACHE: String = "ANDROID_SIMULATOR_AOT_CACHE"
+
   private val FORWARDED_UI_PROPERTIES = listOf("sun.java2d.uiScale", "composeai.ui.extraScale")
+
+  private val IS_LINUX: Boolean = System.getProperty("os.name", "").lowercase().contains("linux")
+
+  private val inFlightAotTraining = ConcurrentHashMap.newKeySet<String>()
+
+  /**
+   * Reads the feature version (e.g. `21`, `24`) from the `release` file of [java]'s JDK home, or
+   * null when [java] has no readable `release` file.
+   */
+  public fun javaFeatureVersion(java: File): Int? {
+    val binary = if (java.isFile) runCatching { java.canonicalFile }.getOrDefault(java) else java
+    val home = binary.parentFile?.parentFile ?: return null
+    val release = File(home, "release")
+    if (!release.isFile) return null
+    return runCatching {
+      release
+        .readLines()
+        .first { it.startsWith("JAVA_VERSION=") }
+        .substringAfter('=')
+        .trim('"')
+        .split('.', '-', '+')
+        .first()
+        .toInt()
+    }
+      .getOrNull()
+  }
+
+  /**
+   * Default Project Leyden AOT cache location for [java] and [classpath] on JDK 24+, or null on
+   * older JDKs. Prefers a pre-baked `<distDir>/simulator-jdk<feature>.aot` beside `lib-simulator/`
+   * when present (as in `sim-guest`), else
+   * `<cache>/simulator/aot/simulator-jdk<feature>-<hash>.aot`.
+   */
+  public fun defaultAotCacheFile(java: File, classpath: List<File>): File? {
+    val feature = javaFeatureVersion(java) ?: return null
+    if (feature < 24) return null
+    val distDir =
+      classpath.firstOrNull { it.parentFile?.name == "lib-simulator" }?.parentFile?.parentFile
+    if (distDir != null) {
+      val prebaked = File(distDir, "simulator-jdk$feature.aot")
+      if (prebaked.isFile) return prebaked
+    }
+    val digest = MessageDigest.getInstance("SHA-256")
+    for (entry in classpath) {
+      digest.update(entry.name.toByteArray())
+      digest.update(0)
+      digest.update(entry.length().toString().toByteArray())
+      digest.update(0)
+      digest.update(entry.lastModified().toString().toByteArray())
+      digest.update('\n'.code.toByte())
+    }
+    val hash = digest.digest().take(8).joinToString("") { "%02x".format(it) }
+    return File(composeAiCacheDir("simulator/aot"), "simulator-jdk$feature-$hash.aot")
+  }
+
+  /**
+   * Trains a JDK 24+ Project Leyden AOT cache (`-XX:AOTMode=record` followed by
+   * `-XX:AOTMode=create`) using a framework-only warmup run (`-Dcomposeai.simulator.trainAot=true`)
+   * and atomically moves it to [outFile] (or [defaultAotCacheFile]).
+   */
+  public fun trainAotCache(
+    java: File,
+    classpath: List<File>,
+    robolectricJvmArgs: List<String> = ROBOLECTRIC_JVM_ARGS,
+    properties: Map<String, String> = emptyMap(),
+    outFile: File? = null,
+    maxHeap: String? = null,
+    sdk: Int = 37,
+  ): File {
+    val feature = javaFeatureVersion(java)
+    require(feature != null && feature >= 24) {
+      "AOT cache training requires JDK 24+, got ${feature ?: "unknown"} (${java.path})"
+    }
+    val target =
+      outFile
+        ?: defaultAotCacheFile(java, classpath)
+        ?: error("cannot resolve default AOT cache path for ${java.path}")
+    target.parentFile?.mkdirs()
+    val lockFile = File("${target.path}.lock")
+    RandomAccessFile(lockFile, "rw").use { raf ->
+      raf.channel.lock().use {
+        if (outFile == null && target.isFile) return target
+        val pid = ProcessHandle.current().pid()
+        val tmpConf = File(target.parentFile, "${target.name}.$pid.conf")
+        val tmpAot = File(target.parentFile, "${target.name}.$pid.tmp")
+        try {
+          val trainProps =
+            LinkedHashMap<String, String>().apply {
+              putAll(baseProperties(sdk, "w360dp-h640dp-hdpi", "phone"))
+              putAll(properties)
+              put("composeai.simulator.trainAot", "true")
+              put("composeai.simulator.aotCache", "off")
+            }
+          val baseHead = buildList {
+            add(java.path)
+            addAll(robolectricJvmArgs)
+            maxHeap?.let { add("-Xmx$it") }
+            addAll(JVM_ARGS)
+            if (IS_LINUX) add("-XX:TrimNativeHeapInterval=5000")
+          }
+          val baseTail = buildList {
+            add("--enable-native-access=ALL-UNNAMED")
+            add("--add-opens=java.base/java.net=ALL-UNNAMED")
+            add("-Djava.awt.headless=true")
+            for ((key, value) in trainProps) add("-D$key=$value")
+            if (PROPERTY_EXTRACTORS_DIR !in trainProps) {
+              extractorsDir(classpath)?.let { add("-D$PROPERTY_EXTRACTORS_DIR=${it.path}") }
+            }
+            add("-cp")
+            add(classpath.joinToString(File.pathSeparator) { it.path })
+            add(LAUNCH_MAIN)
+          }
+          val recordCmd =
+            baseHead +
+              listOf("-XX:AOTMode=record", "-XX:AOTConfiguration=${tmpConf.path}") +
+              baseTail
+          runAotStep("record", recordCmd)
+          check(tmpConf.isFile && tmpConf.length() > 0L) {
+            "AOT record step produced no configuration at ${tmpConf.path}"
+          }
+          val createCmd =
+            baseHead +
+              listOf(
+                "-XX:AOTMode=create",
+                "-XX:AOTConfiguration=${tmpConf.path}",
+                "-XX:AOTCache=${tmpAot.path}",
+              ) +
+              baseTail
+          runAotStep("create", createCmd)
+          check(tmpAot.isFile && tmpAot.length() > 0L) {
+            "AOT create step produced no cache at ${tmpAot.path}"
+          }
+          try {
+            Files.move(
+              tmpAot.toPath(),
+              target.toPath(),
+              StandardCopyOption.ATOMIC_MOVE,
+              StandardCopyOption.REPLACE_EXISTING,
+            )
+          } catch (_: Exception) {
+            Files.move(tmpAot.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+          }
+          return target
+        } finally {
+          tmpConf.delete()
+          tmpAot.delete()
+        }
+      }
+    }
+  }
+
+  /**
+   * Starts background training of the default JDK 24+ AOT cache when running on JDK 24+, AOT is not
+   * disabled, and the cache does not yet exist. No-op otherwise.
+   */
+  public fun maybeTrainAotCacheInBackground(
+    java: File,
+    classpath: List<File>,
+    robolectricJvmArgs: List<String> = ROBOLECTRIC_JVM_ARGS,
+    properties: Map<String, String> = emptyMap(),
+    maxHeap: String? = null,
+    sdk: Int = 37,
+  ) {
+    if (isAotDisabled(properties)) return
+    val target = defaultAotCacheFile(java, classpath) ?: return
+    if (target.isFile) return
+    val key = target.absolutePath
+    if (!inFlightAotTraining.add(key)) return
+    val thread =
+      Thread(
+        {
+          try {
+            trainAotCache(
+              java = java,
+              classpath = classpath,
+              robolectricJvmArgs = robolectricJvmArgs,
+              properties = properties,
+              outFile = target,
+              maxHeap = maxHeap,
+              sdk = sdk,
+            )
+          } catch (t: Throwable) {
+            System.err.println("android-simulator: background AOT training skipped: ${t.message}")
+          } finally {
+            inFlightAotTraining.remove(key)
+          }
+        },
+        "simulator-aot-train",
+      )
+    thread.isDaemon = true
+    thread.start()
+  }
+
+  private fun runAotStep(step: String, command: List<String>) {
+    val process = ProcessBuilder(command).redirectErrorStream(true).start()
+    val output = process.inputStream.bufferedReader().readText()
+    val exit = process.waitFor()
+    if (exit != 0) {
+      throw IllegalStateException(
+        "AOT $step failed (exit $exit):\n${output.lines().takeLast(40).joinToString("\n")}",
+      )
+    }
+  }
+
+  private fun isAotDisabled(properties: Map<String, String>): Boolean {
+    val aotSetting =
+      properties["composeai.simulator.aotCache"]
+        ?: System.getProperty("composeai.simulator.aotCache")
+        ?: System.getenv(ENV_AOT_CACHE)
+    return aotSetting.equals("off", ignoreCase = true) ||
+      aotSetting.equals("none", ignoreCase = true) ||
+      aotSetting.equals("false", ignoreCase = true)
+  }
 
   private fun jvmCommand(
     java: File,
@@ -377,15 +610,23 @@ public object SimulatorJvm {
     addAll(robolectricJvmArgs)
     maxHeap?.let { add("-Xmx$it") }
     addAll(JVM_ARGS)
+    if (IS_LINUX) {
+      add("-XX:TrimNativeHeapInterval=5000")
+    }
     if (libraryPath.isNotEmpty()) {
       add("-Djava.library.path=${libraryPath.joinToString(File.pathSeparator)}")
     }
-    addAll(cdsAndAotArgs())
+    val aotOrCds = cdsAndAotArgs(java, classpath, properties)
+    addAll(aotOrCds)
     addAll(jvmOptions)
     add("--enable-native-access=ALL-UNNAMED")
-    classpath
-      .firstOrNull { it.name.startsWith(HOST_JAR_PREFIX) }
-      ?.let { add("-javaagent:${it.path}") }
+    // HotSpot disables Project Leyden AOT caches and Dynamic AppCDS when -javaagent is present, so
+    // only attach the hot-swap agent when no AOT/CDS cache is active.
+    if (aotOrCds.isEmpty()) {
+      classpath
+        .firstOrNull { it.name.startsWith(HOST_JAR_PREFIX) }
+        ?.let { add("-javaagent:${it.path}") }
+    }
     // NetworkGate wraps java.net's socket and resolver, so the simulated network decides what the
     // app's real traffic reaches.
     add("--add-opens=java.base/java.net=ALL-UNNAMED")
@@ -410,33 +651,52 @@ public object SimulatorJvm {
   }
 
   /**
-   * Optional Dynamic AppCDS (JDK 21) or Project Leyden AOT cache (JDK 24+) flags, controlled by
-   * `ANDROID_SIMULATOR_CDS_ARCHIVE` / `ANDROID_SIMULATOR_CDS_RECORD` or
-   * `ANDROID_SIMULATOR_AOT_CACHE` / `ANDROID_SIMULATOR_AOT_RECORD` (and matching
-   * `composeai.simulator.*` system properties).
+   * Project Leyden AOT cache (JDK 24+, enabled by default unless `ANDROID_SIMULATOR_AOT_CACHE=off`)
+   * or optional Dynamic AppCDS (JDK 21, via `ANDROID_SIMULATOR_CDS_ARCHIVE` /
+   * `ANDROID_SIMULATOR_CDS_RECORD`). Skipped when [PROPERTY_HOT_SWAP] is `"true"` so `-javaagent`
+   * remains active for live reload.
    */
-  private fun cdsAndAotArgs(): List<String> = buildList {
-    val aotCache =
-      System.getProperty("composeai.simulator.aotCache")
-        ?: System.getenv("ANDROID_SIMULATOR_AOT_CACHE")
-    val aotRecord =
-      (System.getProperty("composeai.simulator.aotRecord")
-          ?: System.getenv("ANDROID_SIMULATOR_AOT_RECORD"))
-        .equals("true", ignoreCase = true)
-    if (!aotCache.isNullOrBlank()) {
-      if (aotRecord) {
-        add("-XX:AOTMode=record")
-        add("-XX:AOTConfiguration=$aotCache.conf")
-      } else if (File(aotCache).isFile) {
-        add("-XX:AOTCache=$aotCache")
+  private fun cdsAndAotArgs(
+    java: File,
+    classpath: List<File>,
+    properties: Map<String, String>,
+  ): List<String> = buildList {
+    if (properties[PROPERTY_HOT_SWAP].equals("true", ignoreCase = true)) return@buildList
+    val aotSetting =
+      properties["composeai.simulator.aotCache"]
+        ?: System.getProperty("composeai.simulator.aotCache")
+        ?: System.getenv(ENV_AOT_CACHE)
+    val aotDisabled =
+      aotSetting.equals("off", ignoreCase = true) ||
+        aotSetting.equals("none", ignoreCase = true) ||
+        aotSetting.equals("false", ignoreCase = true)
+    if (!aotDisabled) {
+      val aotRecord =
+        (properties["composeai.simulator.aotRecord"]
+            ?: System.getProperty("composeai.simulator.aotRecord")
+            ?: System.getenv("ANDROID_SIMULATOR_AOT_RECORD"))
+          .equals("true", ignoreCase = true)
+      val target =
+        aotSetting?.takeIf { it.isNotBlank() }?.let(::File) ?: defaultAotCacheFile(java, classpath)
+      if (target != null) {
+        if (aotRecord) {
+          add("-XX:AOTMode=record")
+          add("-XX:AOTConfiguration=${target.path}.conf")
+          return@buildList
+        } else if (target.isFile) {
+          add("-XX:AOTCache=${target.path}")
+          add("-XX:ArchiveRelocationMode=0")
+          return@buildList
+        }
       }
-      return@buildList
     }
     val cdsArchive =
-      System.getProperty("composeai.simulator.cdsArchive")
+      properties["composeai.simulator.cdsArchive"]
+        ?: System.getProperty("composeai.simulator.cdsArchive")
         ?: System.getenv("ANDROID_SIMULATOR_CDS_ARCHIVE")
     val cdsRecord =
-      (System.getProperty("composeai.simulator.cdsRecord")
+      (properties["composeai.simulator.cdsRecord"]
+          ?: System.getProperty("composeai.simulator.cdsRecord")
           ?: System.getenv("ANDROID_SIMULATOR_CDS_RECORD"))
         .equals("true", ignoreCase = true)
     if (!cdsArchive.isNullOrBlank()) {
@@ -444,6 +704,7 @@ public object SimulatorJvm {
         add("-XX:ArchiveClassesAtExit=$cdsArchive")
       } else if (File(cdsArchive).isFile) {
         add("-XX:SharedArchiveFile=$cdsArchive")
+        add("-XX:ArchiveRelocationMode=0")
       }
     }
   }

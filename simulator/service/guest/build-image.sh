@@ -35,8 +35,8 @@ simulator_tgz=${3:?usage: build-image.sh VERSION SIMULATOR_SERVICE_TGZ ANDROID_S
 dest=${4:?usage: build-image.sh VERSION SIMULATOR_SERVICE_TGZ ANDROID_SIMULATOR_TGZ OUT.qcow2}
 # shellcheck source=versions.env
 source "$here/versions.env"
-for pin in DEBIAN_IMAGE_URL DEBIAN_IMAGE_SHA512 DEBIAN_SNAPSHOT ANDROID_PLATFORM_URL \
-  ANDROID_PLATFORM_SHA256 ANDROID_ALL_SDKS; do
+for pin in DEBIAN_IMAGE_URL DEBIAN_IMAGE_SHA512 DEBIAN_SNAPSHOT TEMURIN_JRE_URL \
+  TEMURIN_JRE_SHA256 ANDROID_PLATFORM_URL ANDROID_PLATFORM_SHA256 ANDROID_ALL_SDKS; do
   [[ -n ${!pin:-} ]] || { echo "build-image: $pin is not pinned in versions.env" >&2; exit 2; }
 done
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
@@ -66,10 +66,13 @@ fetch() { # url sha-tool expected out
     { echo "build-image: $1 is not the pinned $2" >&2; exit 1; }
 }
 fetch "$DEBIAN_IMAGE_URL" sha512sum "$DEBIAN_IMAGE_SHA512" "$work/base.qcow2"
+fetch "$TEMURIN_JRE_URL" sha256sum "$TEMURIN_JRE_SHA256" "$work/temurin-jre.tar.gz"
 fetch "$ANDROID_PLATFORM_URL" sha256sum "$ANDROID_PLATFORM_SHA256" "$work/platform.zip"
 
-mkdir -p "$work/opt/simulator-service" "$work/opt/android-simulator" "$work/opt/android-all" \
-  "$work/opt/android-sdk/platforms" "$work/platform"
+mkdir -p "$work/opt/java" "$work/opt/simulator-service" "$work/opt/android-simulator" \
+  "$work/opt/android-all" "$work/opt/android-sdk/platforms" "$work/platform"
+tar -xzf "$work/temurin-jre.tar.gz" -C "$work/opt/java" --strip-components=1 \
+  --no-same-owner --no-same-permissions
 tar -xzf "$service_tgz" -C "$work/opt/simulator-service" --strip-components=1 \
   --no-same-owner --no-same-permissions
 tar -xzf "$simulator_tgz" -C "$work/opt/android-simulator" --strip-components=1 \
@@ -177,7 +180,7 @@ virt-resize --quiet --expand /dev/sda1 "$work/base.qcow2" "$work/root.qcow2"
 # and keyring, then installed in the appliance from its apt cache with no network: an appliance on
 # GitHub's runners could not resolve snapshot.debian.org at all (v1.1.0's first two builds). The
 # guest gets the same package lists the download used, so its apt-get resolves the same set.
-packages=(openjdk-21-jre-headless bubblewrap socat ffmpeg libegl1 libegl-mesa0 libgles2)
+packages=(ca-certificates fontconfig libfreetype6 bubblewrap socat ffmpeg libegl1 libegl-mesa0 libgles2)
 mkdir -p "$work/guest" "$work/apt/etc/apt.conf.d" "$work/apt/etc/preferences.d" \
   "$work/apt/etc/sources.list.d" "$work/apt/state" "$work/sim-apt/lists/partial" \
   "$work/sim-apt/archives/partial"
@@ -221,12 +224,15 @@ virt-customize -a "$work/root.qcow2" --no-network \
   --uninstall cloud-init,openssh-server,unattended-upgrades \
   --run-command 'systemctl mask systemd-networkd.service systemd-resolved.service networking.service ssh.service getty@tty1.service || true' \
   --run-command 'apt-get clean' \
+  --copy-in "$work/opt/java:/opt" \
+  --run-command 'ln -sf /opt/java/bin/java /usr/bin/java' \
   --copy-in "$work/opt/simulator-service:/opt" \
   --copy-in "$work/opt/android-simulator:/opt" \
   --copy-in "$work/opt/android-all:/opt" \
   --copy-in "$work/opt/android-sdk:/opt" \
   --copy-in "$work/opt/host-natives:/opt" \
-  --run-command 'chown -R root:root /opt/simulator-service /opt/android-simulator /opt/android-all /opt/android-sdk /opt/host-natives && chmod -R a+rX,go-w /opt' \
+  --run-command 'ANDROID_HOME=/opt/android-sdk COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR=/opt/android-all /opt/android-simulator/bin/android-simulator --train-aot --java /opt/java/bin/java --sdk 37 --aot-out /opt/android-simulator/simulator-jdk24.aot && rm -f /opt/android-simulator/simulator-jdk24.aot.lock' \
+  --run-command 'chown -R root:root /opt/java /opt/simulator-service /opt/android-simulator /opt/android-all /opt/android-sdk /opt/host-natives && chmod -R a+rX,go-w /opt' \
   --upload "$work/sim-guest-release:/etc/sim-guest-release" \
   --run-command 'passwd --lock root'
 # Free space the build left behind reads back as zeros and compresses to nothing.

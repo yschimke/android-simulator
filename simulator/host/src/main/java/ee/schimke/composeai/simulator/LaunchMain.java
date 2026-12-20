@@ -54,7 +54,8 @@ public final class LaunchMain {
     }
     // The host's fractional UI scale, which Java's Linux toolkit drops: bigger menus and text.
     UiScale.scaleSwingFonts();
-    boolean pooled = PooledLaunch.enabled();
+    boolean trainAot = Boolean.getBoolean("composeai.simulator.trainAot");
+    boolean pooled = PooledLaunch.enabled() || trainAot;
     // A pooled JVM learns its session's network when its app is bound, so it sets it up then.
     if (!pooled) installNetwork();
     // The app's crash reporter (Crashlytics, for one) installs its own handler and chains to the
@@ -89,12 +90,18 @@ public final class LaunchMain {
     Startup.mark(Startup.SANDBOX);
     SimulatorSandboxClassLoader sandboxLoader =
         (SimulatorSandboxClassLoader) sandbox.getRobolectricClassLoader();
-    PooledLaunch.recordWhenReady(sandboxLoader);
+    if (!trainAot) {
+      PooledLaunch.recordWhenReady(sandboxLoader);
+    }
     if (pooled) {
       List<String> index = PooledLaunch.index();
       int preloaded = PooledLaunch.preload(sandboxLoader, index);
       System.err.println("android-simulator: pooled, " + preloaded + " classes preloaded");
       warmPooledSandbox(sandbox);
+      if (trainAot) {
+        System.err.println("android-simulator: AOT training warmup complete");
+        System.exit(0);
+      }
       String[] jars = awaitBind(sandbox);
       classpath.clear();
       for (String jar : jars) classpath.add(Path.of(jar));
