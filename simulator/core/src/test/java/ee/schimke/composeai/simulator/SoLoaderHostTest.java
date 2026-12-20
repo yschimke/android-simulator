@@ -73,6 +73,37 @@ public class SoLoaderHostTest {
   }
 
   @Test
+  public void preloadBionicFallsBackGracefullyWhenBionicLoaderFailsToLoad() throws Exception {
+    File bionicDir = java.nio.file.Files.createTempDirectory("bionic-fallback").toFile();
+    File fakeLoader = new File(bionicDir, "libbionicloader.so");
+    java.nio.file.Files.writeString(fakeLoader.toPath(), "not an elf shared object");
+    String previous = System.getProperty(SoLoaderHost.BIONIC_DIR);
+    ee.schimke.composeai.simulator.errors.ErrorReport.clear();
+    SoLoaderHost.resetBionicForTest();
+    try {
+      System.setProperty(SoLoaderHost.BIONIC_DIR, bionicDir.getAbsolutePath());
+      SoLoaderHost.preloadBionic();
+      List<ee.schimke.composeai.simulator.errors.ErrorReport.Entry> entries =
+          ee.schimke.composeai.simulator.errors.ErrorReport.entries();
+      assertTrue(
+          "expected simulator native library error, got: " + entries,
+          entries.stream()
+              .anyMatch(
+                  e ->
+                      ee.schimke.composeai.simulator.errors.ErrorReport.SIMULATOR.equals(e.source())
+                          && "native library".equals(e.area())
+                          && e.message().contains("libbionicloader.so")));
+    } finally {
+      if (previous == null) System.clearProperty(SoLoaderHost.BIONIC_DIR);
+      else System.setProperty(SoLoaderHost.BIONIC_DIR, previous);
+      SoLoaderHost.resetBionicForTest();
+      ee.schimke.composeai.simulator.errors.ErrorReport.clear();
+      fakeLoader.delete();
+      bionicDir.delete();
+    }
+  }
+
+  @Test
   public void aMergedLibrarysInitializerRunsOncePerName() throws Exception {
     Mapping mapping = new Mapping();
     SoLoader.o = mapping;

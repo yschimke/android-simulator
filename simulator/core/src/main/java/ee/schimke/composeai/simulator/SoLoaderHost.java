@@ -260,6 +260,13 @@ public final class SoLoaderHost {
     }
   }
 
+  /** Resets bionic preload state. For tests. */
+  static void resetBionicForTest() {
+    synchronized (LOADED) {
+      bionicBound = false;
+    }
+  }
+
   private static void deepBindBionic() {
     if (bionicBound) return;
     bionicBound = true;
@@ -268,7 +275,17 @@ public final class SoLoaderHost {
     File[] libs = new File(dir).listFiles((d, name) -> name.endsWith(".so"));
     if (libs == null) return;
     java.util.Arrays.sort(libs);
-    System.load(new File(dir, "libbionicloader.so").getAbsolutePath());
+    File loader = new File(dir, "libbionicloader.so");
+    try {
+      System.load(loader.getAbsolutePath());
+    } catch (UnsatisfiedLinkError e) {
+      ee.schimke.composeai.simulator.errors.ErrorReport.simulator(
+          "native library",
+          "cannot load libbionicloader.so; continuing without bionic native libraries ("
+              + e.getMessage()
+              + ")");
+      return;
+    }
     ee.schimke.composeai.simulator.errors.ErrorReport.nativeSource(
         SoLoaderHost::nativeErrors, SoLoaderHost::nativeClearErrors);
     nativeProxy();
