@@ -113,6 +113,9 @@ public data class SandboxPolicy(
           when {
             argument.startsWith("-D") -> argument.substringAfter('=', "")
             argument.startsWith("-javaagent:") -> argument.removePrefix("-javaagent:")
+            argument.startsWith("-XX:AOTCache=") -> argument.removePrefix("-XX:AOTCache=")
+            argument.startsWith("-XX:SharedArchiveFile=") ->
+              argument.removePrefix("-XX:SharedArchiveFile=")
             argument.startsWith("-") -> ""
             else -> argument
           }

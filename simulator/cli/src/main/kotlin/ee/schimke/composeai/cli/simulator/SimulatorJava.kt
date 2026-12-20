@@ -75,11 +75,17 @@ internal object SimulatorJava {
     return Result.NotFound(tried)
   }
 
-  /** Standard system JDK homes on Linux (`/usr/lib/jvm`), preferring OpenJDK 21+. */
+  /** Standard system JDK homes on Linux (`/usr/lib/jvm`), preferring OpenJDK 24+, then 21+. */
   internal fun defaultSystemJdks(jvmRoot: File = File("/usr/lib/jvm")): List<File> {
     if (!jvmRoot.isDirectory) return emptyList()
     val preferredNames =
       listOf(
+        "java-25-openjdk-amd64",
+        "java-25-openjdk-arm64",
+        "java-25-openjdk",
+        "java-24-openjdk-amd64",
+        "java-24-openjdk-arm64",
+        "java-24-openjdk",
         "java-21-openjdk-amd64",
         "java-21-openjdk-arm64",
         "java-21-openjdk",

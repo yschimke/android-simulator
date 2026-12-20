@@ -867,6 +867,55 @@ class AndroidSimulatorCommand(
       return
     }
 
+    if ("--train-aot" in args) {
+      val requestedSdk =
+        args.flagValue("--sdk")?.let { value ->
+          val parsed = value.toIntOrNull() ?: fail("--sdk takes an API level, e.g. 37")
+          if (parsed !in SIMULATOR_MIN_SDK..SimulatorRuntimeSupport.MAX_SDK) {
+            fail(
+              "the simulator runs API $SIMULATOR_MIN_SDK to ${SimulatorRuntimeSupport.MAX_SDK}; " +
+                "--sdk $parsed is outside that",
+            )
+          }
+          parsed
+        }
+      val sdk =
+        (requestedSdk ?: SimulatorRuntimeSupport.DEFAULT_SDK).coerceIn(
+          SIMULATOR_MIN_SDK,
+          SimulatorRuntimeSupport.MAX_SDK,
+        )
+      if (offline.isEmpty()) {
+        provisionAndroidAll(robolectricJars, sdk)
+      }
+      val outFile = args.flagValue("--aot-out")?.let { File(it).absoluteFile }
+      val trainClasspath = simulatorJars + robolectricJars + androidJar
+      val trained =
+        try {
+          SimulatorJvm.trainAotCache(
+            java = java.binary,
+            classpath = trainClasspath,
+            robolectricJvmArgs = SimulatorRuntimeSupport.robolectricJvmArgs(),
+            properties = offline,
+            outFile = outFile,
+            maxHeap = args.flagValue("--max-heap"),
+            sdk = sdk,
+          )
+        } catch (e: Exception) {
+          fail("--train-aot failed: ${e.message}")
+        }
+      println(
+        kotlinx.serialization.json
+          .buildJsonObject {
+            put("aotCache", trained.absolutePath)
+            put("bytes", trained.length())
+            put("sdk", sdk)
+            put("java", java.binary.absolutePath)
+          }
+          .toString(),
+      )
+      return
+    }
+
     val converterJars = listOfNotNull(coreJar, wearJar) + dex2jarJars
     // The sidecar's androidx.test jars: their classes are the simulator's, and the converter
     // drops an APK's copies of those (and only those) so they cannot shadow them. A test APK's
@@ -1682,9 +1731,22 @@ class AndroidSimulatorCommand(
             if (it.suspend) "; it waits for one to attach" else "",
         )
       }
+      val launchClasspath = simulatorJars + pluginJars + robolectricJars + androidJar
+      val hotSwapProperties =
+        if (live != null) mapOf(SimulatorJvm.PROPERTY_HOT_SWAP to "true") else emptyMap()
+      if (live == null && java.feature >= 24) {
+        SimulatorJvm.maybeTrainAotCacheInBackground(
+          java = java.binary,
+          classpath = launchClasspath,
+          robolectricJvmArgs = SimulatorRuntimeSupport.robolectricJvmArgs(),
+          properties = robolectricProperties,
+          maxHeap = options.maxHeap,
+          sdk = options.sdk,
+        )
+      }
       return simulatorCommand(
         java = java.binary,
-        classpath = simulatorJars + pluginJars + robolectricJars + androidJar,
+        classpath = launchClasspath,
         apk = launch.apk,
         classes = launch.classes + extraJars,
         options =
@@ -1694,6 +1756,7 @@ class AndroidSimulatorCommand(
               natives.properties +
                 dwfProperties +
                 extraWffProp +
+                hotSwapProperties +
                 options.properties +
                 launch.properties,
             libraryPath = natives.libraryPath,

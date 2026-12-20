@@ -147,27 +147,101 @@ class SimulatorLaunchTest {
         maxHeap = "1g",
       )
     assertEquals(
-      listOf(
-        "/jdk/bin/java",
-        "-Dr=1",
-        "-Xmx1g",
-        "-XX:TieredStopAtLevel=1",
-        "-XX:+UnlockDiagnosticVMOptions",
-        "-XX:-BytecodeVerificationRemote",
-        "-XX:G1PeriodicGCInterval=5000",
-        "--enable-native-access=ALL-UNNAMED",
-        "-javaagent:/l/simulator-host-1.jar",
-        "--add-opens=java.base/java.net=ALL-UNNAMED",
-        "-Djava.awt.headless=true",
-        "-Dk=v",
-        "-cp",
-        "/l/simulator-host-1.jar${File.pathSeparator}/l/robolectric.jar",
-        SimulatorJvm.LAUNCH_MAIN,
-        "/a.apk",
-        "/c.jar",
-      ),
+      buildList {
+        add("/jdk/bin/java")
+        add("-Dr=1")
+        add("-Xmx1g")
+        add("-XX:TieredStopAtLevel=1")
+        add("-XX:CICompilerCount=1")
+        add("-XX:ReservedCodeCacheSize=64m")
+        add("-XX:+UseCompressedOops")
+        add("-XX:+UnlockDiagnosticVMOptions")
+        add("-XX:-BytecodeVerificationRemote")
+        add("-XX:SoftRefLRUPolicyMSPerMB=0")
+        add("-XX:G1PeriodicGCInterval=5000")
+        add("--enable-native-access=ALL-UNNAMED")
+        add("-javaagent:/l/simulator-host-1.jar")
+        add("--add-opens=java.base/java.net=ALL-UNNAMED")
+        add("-Djava.awt.headless=true")
+        add("-Dk=v")
+        add("-cp")
+        add("/l/simulator-host-1.jar${File.pathSeparator}/l/robolectric.jar")
+        add(SimulatorJvm.LAUNCH_MAIN)
+        add("/a.apk")
+        add("/c.jar")
+      },
       command,
     )
+  }
+
+  @Test
+  fun `JDK 24 AOT cache enables -XX AOTCache and omits -javaagent unless disabled or hot-swapping`() {
+    val isLinux = System.getProperty("os.name", "").lowercase().contains("linux")
+    val root = java.nio.file.Files.createTempDirectory("sim-aot-test").toFile()
+    try {
+      val jdk24 = File(root, "jdk24").apply { mkdirs() }
+      File(jdk24, "release").writeText("JAVA_VERSION=\"24.0.2\"\n")
+      val javaBin =
+        File(jdk24, "bin/java").apply {
+          parentFile.mkdirs()
+          writeText("#!/bin/sh\n")
+        }
+      val dist = File(root, "dist")
+      val libSim = File(dist, "lib-simulator").apply { mkdirs() }
+      val hostJar = File(libSim, "simulator-host-1.jar").apply { writeBytes(ByteArray(0)) }
+      val prebakedAot = File(dist, "simulator-jdk24.aot").apply { writeBytes(ByteArray(16)) }
+
+      assertEquals(24, SimulatorJvm.javaFeatureVersion(javaBin))
+      assertEquals(prebakedAot, SimulatorJvm.defaultAotCacheFile(javaBin, listOf(hostJar)))
+
+      val withAot =
+        SimulatorJvm.command(
+          java = javaBin,
+          classpath = listOf(hostJar),
+          apk = File("/a.apk"),
+          classes = emptyList(),
+          robolectricJvmArgs = emptyList(),
+          properties = emptyMap(),
+        )
+      if (isLinux) assertTrue("-XX:TrimNativeHeapInterval=5000" in withAot)
+      assertTrue("-XX:AOTCache=${prebakedAot.path}" in withAot)
+      assertTrue("-XX:ArchiveRelocationMode=0" in withAot)
+      assertTrue(withAot.none { it.startsWith("-javaagent:") })
+
+      // SandboxPolicy.pathsIn must pick up the AOT cache file so bubblewrap mounts it read-only.
+      assertTrue(
+        prebakedAot.absoluteFile in
+          ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy.pathsIn(withAot),
+      )
+
+      // Kill switch disables AOT cache and keeps -javaagent.
+      val disabled =
+        SimulatorJvm.command(
+          java = javaBin,
+          classpath = listOf(hostJar),
+          apk = File("/a.apk"),
+          classes = emptyList(),
+          robolectricJvmArgs = emptyList(),
+          properties = mapOf("composeai.simulator.aotCache" to "off"),
+        )
+      assertTrue(disabled.none { it.startsWith("-XX:AOTCache=") })
+      assertTrue("-javaagent:${hostJar.path}" in disabled)
+
+      // Hot-swap (--project) disables AOT cache and keeps -javaagent.
+      val hotSwap =
+        SimulatorJvm.command(
+          java = javaBin,
+          classpath = listOf(hostJar),
+          apk = File("/a.apk"),
+          classes = emptyList(),
+          robolectricJvmArgs = emptyList(),
+          properties = mapOf(SimulatorJvm.PROPERTY_HOT_SWAP to "true"),
+        )
+      assertTrue(hotSwap.none { it.startsWith("-XX:AOTCache=") })
+      assertTrue("-javaagent:${hostJar.path}" in hotSwap)
+    } finally {
+      root.deleteRecursively()
+    }
   }
 
   @Test

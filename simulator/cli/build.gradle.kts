@@ -5,6 +5,8 @@
 // `android-simulator` distribution (`installDist` / `distTar`) with `lib-simulator/`,
 // `lib-robolectric/` and `lib-dex2jar/` staged alongside its `bin/` and `lib/`, and with
 // `-Pandroid-simulator.systemApps=true` the system apps' bundles in `lib-apps/`.
+import java.nio.file.FileSystems
+import java.nio.file.Files as NioFiles
 import java.util.Properties
 import java.util.zip.ZipFile
 import javax.inject.Inject
@@ -233,10 +235,46 @@ abstract class StageRobolectricTask : DefaultTask() {
           }
         }
         file.name.endsWith(".jar") -> {
-          file.copyTo(File(dir, file.name), overwrite = true)
+          val dest = File(dir, file.name)
+          file.copyTo(dest, overwrite = true)
+          // HotSpot's AOT/CDS cache skips every class in a signed jar, and Bouncy Castle (~670
+          // classes loaded on every Robolectric boot) is signed. OpenJDK does not require JCE
+          // providers to be signed, so strip META-INF/*.{SF,RSA,DSA,EC} when staging.
+          stripJarSignatures(dest)
         }
       }
     }
+  }
+
+  private fun stripJarSignatures(jar: File) {
+    val hasSig =
+      ZipFile(jar).use { zip ->
+        val entries = zip.entries()
+        var found = false
+        while (entries.hasMoreElements()) {
+          val name = entries.nextElement().name
+          if (SIGNATURE_ENTRY.matches(name)) {
+            found = true
+            break
+          }
+        }
+        found
+      }
+    if (!hasSig) return
+    FileSystems.newFileSystem(jar.toPath(), null as ClassLoader?).use { fs ->
+      val meta = fs.getPath("META-INF")
+      if (!NioFiles.isDirectory(meta)) return@use
+      NioFiles.list(meta)
+        .use { s -> s.toList() }
+        .filter { SIGNATURE_FILE.matches(it.fileName.toString()) }
+        .forEach { NioFiles.delete(it) }
+    }
+  }
+
+  companion object {
+    private val SIGNATURE_ENTRY =
+      Regex("^META-INF/[^/]+\\.(SF|RSA|DSA|EC)$", RegexOption.IGNORE_CASE)
+    private val SIGNATURE_FILE = Regex("^.+\\.(SF|RSA|DSA|EC)$", RegexOption.IGNORE_CASE)
   }
 }
 
