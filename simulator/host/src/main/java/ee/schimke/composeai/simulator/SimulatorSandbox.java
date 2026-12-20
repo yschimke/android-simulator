@@ -20,6 +20,7 @@ import ee.schimke.composeai.simulator.shadows.SimulatorShadowLauncherApps;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowBluetoothGatt;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowCompanionDeviceManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowConnectivityManager;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowDnsResolver;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowContentResolver;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowWindowInsets;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowContextImpl;
@@ -138,6 +139,7 @@ public final class SimulatorSandbox {
                 SimulatorShadowContextImpl.class,
                 SimulatorShadowPackageManager.class,
                 SimulatorShadowConnectivityManager.class,
+                SimulatorShadowDnsResolver.class,
                 SimulatorShadowWifiManager.class,
                 SimulatorShadowTelephonyManager.class,
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowLocationManager.class,
