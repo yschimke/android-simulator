@@ -94,6 +94,7 @@ public final class LaunchMain {
       List<String> index = PooledLaunch.index();
       int preloaded = PooledLaunch.preload(sandboxLoader, index);
       System.err.println("android-simulator: pooled, " + preloaded + " classes preloaded");
+      warmPooledSandbox(sandbox);
       String[] jars = awaitBind(sandbox);
       classpath.clear();
       for (String jar : jars) classpath.add(Path.of(jar));
@@ -125,6 +126,19 @@ public final class LaunchMain {
       NativeCode.report(t);
       System.exit(1);
     }
+  }
+
+  /** Warms framework classes, native runtime and call sites in a pooled sandbox before bind. */
+  private static void warmPooledSandbox(AndroidSandbox sandbox) {
+    sandbox.runOnMainThread(
+        () -> {
+          try {
+            Class<?> warmup = sandbox.bootstrappedClass(StandbyWarmup.class);
+            warmup.getMethod("run", AndroidSandbox.class).invoke(null, sandbox);
+          } catch (ReflectiveOperationException e) {
+            System.err.println("android-simulator: pooled warmup skipped: " + e);
+          }
+        });
   }
 
   /** The pooled JVM's wait for its app, in the sandbox ({@code PooledBind}): its jars. */

@@ -1,0 +1,19 @@
+simulator-aglose-apksim
+
+This module incorporates and adapts components from apksim:
+  https://github.com/aglose/apksim
+  Copyright 2026 The apksim authors
+  Licensed under the Apache License, Version 2.0 (the "License").
+
+Specifically:
+- `src/main/java/dev/apksim/dex/*` is copied from `runtime/src/main/java/dev/apksim/dex/`
+  with minimal modifications to remove apksim-specific runtime hooks and to allow an
+  optional ASM ClassWriter factory for StackMapTable frame computation.
+- `src/main/java/dev/apksim/BaselineProfile.java` is copied from
+  `runtime/src/main/java/dev/apksim/BaselineProfile.java`.
+- `src/main/java/org/robolectric/internal/bytecode/InvokeDynamicSupport.java` is copied
+  from `runtime/src/main/java/org/robolectric/internal/bytecode/InvokeDynamicSupport.java`
+  (matching Robolectric 4.18.1) with apksim-only Gaps/ServiceReport hooks removed.
+
+apksim is not affiliated with or endorsed by Google or Apple. Android is a
+trademark of Google LLC.

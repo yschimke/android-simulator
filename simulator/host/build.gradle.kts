@@ -40,6 +40,7 @@ val androidJar: Provider<File> =
 dependencies {
   api(project(":simulator-plugin-api"))
   api(project(":simulator-core"))
+  api(project(":simulator-aglose-apksim"))
   api(project(":simulator-wearable"))
   api(project(":simulator-mobile"))
   api(project(":simulator-wear"))

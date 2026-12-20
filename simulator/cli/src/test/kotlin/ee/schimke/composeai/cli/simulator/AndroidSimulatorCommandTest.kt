@@ -1341,4 +1341,53 @@ class LaunchCommandTest {
     assertTrue("--version, -V" in AndroidSimulatorCommand.USAGE)
     assertTrue("android-simulator" in AndroidSimulatorCommand.USAGE_SYNOPSIS)
   }
+
+  @Test
+  fun `api 37 lazy dex stays enabled with extra jar and skips duplicate apk arg`() {
+    val apk = File("app.apk")
+    val extraJar = File("extra.jar")
+    val command =
+      AndroidSimulatorCommand.simulatorCommand(
+        java = File("java"),
+        classpath = listOf(File("android.jar")),
+        apk = apk,
+        classes = listOf(apk, extraJar),
+        options =
+          AndroidSimulatorCommand.Options(
+            sdk = 37,
+            qualifiers = ApkFormFactor.PHONE.qualifiers,
+            fontScale = null,
+            headless = true,
+            control = true,
+            installProviders = true,
+          ),
+        robolectricProperties = emptyMap(),
+        robolectricJvmArgs = emptyList(),
+      )
+    assertTrue("-Dcomposeai.simulator.dexTranslator=apksim" in command)
+    assertTrue("-Dcomposeai.simulator.singleShadowMap=true" in command)
+    assertEquals(1, command.count { it == apk.path })
+    assertTrue(extraJar.path in command)
+
+    // Pre-converted classes.jar (e.g., SimulatorBundle or --instrument) keeps eager path.
+    val eagerCommand =
+      AndroidSimulatorCommand.simulatorCommand(
+        java = File("java"),
+        classpath = listOf(File("android.jar")),
+        apk = apk,
+        classes = listOf(File("classes.jar")),
+        options =
+          AndroidSimulatorCommand.Options(
+            sdk = 37,
+            qualifiers = ApkFormFactor.PHONE.qualifiers,
+            fontScale = null,
+            headless = true,
+            control = true,
+            installProviders = true,
+          ),
+        robolectricProperties = emptyMap(),
+        robolectricJvmArgs = emptyList(),
+      )
+    assertFalse("-Dcomposeai.simulator.dexTranslator=apksim" in eagerCommand)
+  }
 }
