@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.12.0](https://github.com/yschimke/android-simulator/compare/v1.11.0...v1.12.0) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** update rc-players to 4.15.0 ([#651](https://github.com/yschimke/android-simulator/issues/651)) ([099f57f](https://github.com/yschimke/android-simulator/commit/099f57fb4d2ebb6dac32a87981765682b120f1ce))
+* **deps:** update rc-players to 4.16.0 ([#653](https://github.com/yschimke/android-simulator/issues/653)) ([43b2de8](https://github.com/yschimke/android-simulator/commit/43b2de8645b5d0410837cee6dac92dc076322fa3))
+* **security:** harden emulator console, self-update, proxy, and service handoffs ([#655](https://github.com/yschimke/android-simulator/issues/655)) ([64e13cd](https://github.com/yschimke/android-simulator/commit/64e13cd7c7f5da306fc0449109713e4d9dd9af32))
+* **simulator:** avoid GRTE JDKs and fall back when libbionicloader.so fails to load ([#657](https://github.com/yschimke/android-simulator/issues/657)) ([b87dcf1](https://github.com/yschimke/android-simulator/commit/b87dcf12acbe6d45b0c2bcef6d35992e1f5d0698))
+* **simulator:** shadow android.net.DnsResolver for OkHttp 5 AndroidDns ([#656](https://github.com/yschimke/android-simulator/issues/656)) ([86adc3a](https://github.com/yschimke/android-simulator/commit/86adc3a8a338479219d6b5c6fae177a055130236))
+
 ## [1.11.0](https://github.com/yschimke/android-simulator/compare/v1.10.0...v1.11.0) (2026-12-17)
 
 
