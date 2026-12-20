@@ -31,7 +31,7 @@ data class SimulatorHostEnvironment(
    * or a passed directory), or an empty map when online.
    */
   val robolectricOfflineProperties: (dependencyDir: String?) -> Map<String, String> = { dir ->
-    defaultRobolectricOfflineProperties(dir)
+    defaultRobolectricOfflineProperties(dir ?: System.getenv(ROBOLECTRIC_DEPS_DIR_ENV))
   },
   /**
    * Ensures `android-all-instrumented` for [sdk] is cached and returns the offline properties that
