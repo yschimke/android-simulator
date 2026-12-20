@@ -77,6 +77,10 @@ public final class StandbyWarmup {
     if (!enabled()) return;
     long t0 = System.nanoTime();
     try {
+      // Guava Resources.getResource("build.prop") inside DefaultNativeRuntimeLoader reads the
+      // thread context classloader; without this, a pooled JVM or --train-aot fails to load
+      // native SQLite/Graphics bindings and leaves DefaultNativeRuntimeLoader marked loaded.
+      Thread.currentThread().setContextClassLoader(sandbox.getRobolectricClassLoader());
       ShadowTrace.doNotUseSetCrashOnIncorrectUsage(false);
       AndroidManifest emptyManifest = new AndroidManifest(null, null, null, null, null, null);
       sandbox.getTestEnvironment().setUpApplicationState("warmup", configuration, emptyManifest);
@@ -94,6 +98,11 @@ public final class StandbyWarmup {
       long ms = (System.nanoTime() - t0) / 1_000_000L;
       System.err.println("android-simulator: standby warmup completed in " + ms + " ms");
     } catch (Throwable t) {
+      if (Boolean.getBoolean("composeai.simulator.trainAot")) {
+        if (t instanceof RuntimeException re) throw re;
+        if (t instanceof Error err) throw err;
+        throw new RuntimeException("AOT training warmup failed", t);
+      }
       System.err.println("android-simulator: standby warmup skipped: " + t);
     }
   }
