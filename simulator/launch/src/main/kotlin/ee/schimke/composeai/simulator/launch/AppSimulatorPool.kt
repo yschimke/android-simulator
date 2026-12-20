@@ -171,7 +171,9 @@ public class AppSimulatorPool(
               environment.robolectricJars +
               // Host builds of native libraries, for any app: they are only known at the bind.
               AppSimulatorLauncher.nativeRoots(host) +
-              AppSimulatorLauncher.fontReads(host),
+              AppSimulatorLauncher.fontReads(host) +
+              // Project Leyden AOT / Dynamic AppCDS archive, if active on this JVM command.
+              SimulatorJvm.archiveReadFiles(command),
         ) ?: command
       val process = host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
       val stderr = StderrTail(AppSimulatorLauncher.STDERR_LINES)

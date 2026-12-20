@@ -1161,7 +1161,9 @@ public object AppSimulatorLauncher {
                   // Host builds of its native libraries.
                   natives.dirs +
                   // Google Fonts, filled by this launcher.
-                  fontReads(host),
+                  fontReads(host) +
+                  // Project Leyden AOT / Dynamic AppCDS archive, if active on this JVM command.
+                  SimulatorJvm.archiveReadFiles(command),
               sockets = setOfNotNull(dataLayer?.socket, buses[device]?.socket),
               extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
             ) ?: command

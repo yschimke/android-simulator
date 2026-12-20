@@ -708,4 +708,20 @@ public object SimulatorJvm {
       }
     }
   }
+
+  /**
+   * Read-only AOT/CDS archive files (`-XX:AOTCache=` or `-XX:SharedArchiveFile=`) emitted before
+   * [LAUNCH_MAIN] on [command], for callers whose sandbox mounts only explicit read paths.
+   */
+  internal fun archiveReadFiles(command: List<String>): List<File> =
+    command
+      .takeWhile { it != LAUNCH_MAIN }
+      .mapNotNull { arg ->
+        when {
+          arg.startsWith("-XX:AOTCache=") -> File(arg.removePrefix("-XX:AOTCache="))
+          arg.startsWith("-XX:SharedArchiveFile=") ->
+            File(arg.removePrefix("-XX:SharedArchiveFile="))
+          else -> null
+        }?.takeIf(File::isFile)
+      }
 }

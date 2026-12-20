@@ -208,10 +208,18 @@ class SimulatorLaunchTest {
       assertTrue("-XX:ArchiveRelocationMode=0" in withAot)
       assertTrue(withAot.none { it.startsWith("-javaagent:") })
 
-      // SandboxPolicy.pathsIn must pick up the AOT cache file so bubblewrap mounts it read-only.
+      // SandboxPolicy.pathsIn and SimulatorJvm.archiveReadFiles must pick up the AOT cache file so
+      // both CLI sandboxes and explicit-read AppSimulatorSandbox jails mount it read-only.
       assertTrue(
         prebakedAot.absoluteFile in
           ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy.pathsIn(withAot),
+      )
+      assertEquals(listOf(prebakedAot), SimulatorJvm.archiveReadFiles(withAot))
+      assertEquals(
+        emptyList(),
+        SimulatorJvm.archiveReadFiles(
+          listOf(javaBin.path, SimulatorJvm.LAUNCH_MAIN, "-XX:AOTCache=${prebakedAot.path}"),
+        ),
       )
 
       // Kill switch disables AOT cache and keeps -javaagent.
