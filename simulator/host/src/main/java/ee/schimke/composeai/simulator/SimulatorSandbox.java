@@ -644,8 +644,8 @@ public final class SimulatorSandbox {
         .doNotAcquirePackage("ee.schimke.composeai.simulator.hotswap.")
         // One copy of the startup stdout and stderr, opened by the launcher (ProcessStreams).
         .doNotAcquirePackage("ee.schimke.composeai.simulator.stdio.")
-        // On-demand DEX translator (aglose/apksim) and its runtime helpers (DexRt, ArtAccess).
-        .doNotAcquirePackage("dev.apksim.dex.")
+        // On-demand DEX translator (aglose/apksim), BaselineProfile, and runtime helpers.
+        .doNotAcquirePackage("dev.apksim.")
         .doNotAcquirePackage("ee.schimke.composeai.simulator.aglose.")
         // One LWJGL a process (HostGl): its native libraries load once, into one class loader.
         .doNotAcquirePackage("org.lwjgl.")

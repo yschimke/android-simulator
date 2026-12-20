@@ -121,4 +121,29 @@ public class LazyDexClassProviderTest {
       else System.setProperty(LazyDexClassProvider.TRANSLATOR_PROPERTY, prevTrans);
     }
   }
+
+  @Test
+  public void namespacesPackedCacheByComputeFramesMode() throws Exception {
+    Path apk = findFixture("samples/sysui/build/outputs/apk/debug/sysui-debug.apk");
+    if (apk == null) return;
+    Path sharedCache = tmp.newFolder("shared-pack-cache").toPath();
+    String target = "ee/schimke/composeai/samples/sysui/MainActivity.class";
+
+    try (LazyDexClassProvider framed =
+        LazyDexClassProvider.open(
+            apk, null, LazyDexClassProviderTest.class.getClassLoader(), true, sharedCache)) {
+      assertNotNull(framed.classBytes(target));
+      assertEquals(1, framed.translatedCount());
+      assertEquals(0, framed.diskCacheHits());
+    }
+
+    // Opening with computeFrames=false against the same cache dir must NOT reuse framed pack bytes.
+    try (LazyDexClassProvider unframed =
+        LazyDexClassProvider.open(
+            apk, null, LazyDexClassProviderTest.class.getClassLoader(), false, sharedCache)) {
+      assertNotNull(unframed.classBytes(target));
+      assertEquals(1, unframed.translatedCount());
+      assertEquals(0, unframed.diskCacheHits());
+    }
+  }
 }

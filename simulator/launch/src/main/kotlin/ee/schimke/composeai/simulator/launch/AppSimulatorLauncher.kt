@@ -1301,8 +1301,23 @@ public object AppSimulatorLauncher {
       (System.getProperty("composeai.simulator.dexTranslator.cacheDir")
           ?: System.getenv("ANDROID_SIMULATOR_DEX_CACHE_DIR"))
         ?.let { props.putIfAbsent("composeai.simulator.dexTranslator.cacheDir", it) }
+      (System.getProperty("composeai.simulator.dexTranslator.pretranslate")
+          ?: System.getenv("ANDROID_SIMULATOR_DEX_PRETRANSLATE"))
+        ?.let { props.putIfAbsent("composeai.simulator.dexTranslator.pretranslate", it) }
       props.putIfAbsent("composeai.simulator.dexTranslator.androidJar", environment.androidJar.path)
+      val singleShadow =
+        props["composeai.simulator.singleShadowMap"]
+          ?: System.getProperty("composeai.simulator.singleShadowMap")
+          ?: System.getenv("ANDROID_SIMULATOR_SINGLE_SHADOW_MAP")
+      if (singleShadow == null) {
+        props["composeai.simulator.singleShadowMap"] = "true"
+      } else {
+        props.putIfAbsent("composeai.simulator.singleShadowMap", singleShadow)
+      }
     }
+    (System.getProperty("composeai.simulator.standbyWarmup")
+        ?: System.getenv("ANDROID_SIMULATOR_STANDBY_WARMUP"))
+      ?.let { props.putIfAbsent("composeai.simulator.standbyWarmup", it) }
     return SimulatorJvm.command(
       java = environment.java,
       classpath =

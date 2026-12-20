@@ -380,6 +380,7 @@ public object SimulatorJvm {
     if (libraryPath.isNotEmpty()) {
       add("-Djava.library.path=${libraryPath.joinToString(File.pathSeparator)}")
     }
+    addAll(cdsAndAotArgs())
     addAll(jvmOptions)
     add("--enable-native-access=ALL-UNNAMED")
     classpath
@@ -406,5 +407,44 @@ public object SimulatorJvm {
     add(classpath.joinToString(File.pathSeparator) { it.path })
     add(LAUNCH_MAIN)
     launchArgs.forEach { add(it.path) }
+  }
+
+  /**
+   * Optional Dynamic AppCDS (JDK 21) or Project Leyden AOT cache (JDK 24+) flags, controlled by
+   * `ANDROID_SIMULATOR_CDS_ARCHIVE` / `ANDROID_SIMULATOR_CDS_RECORD` or
+   * `ANDROID_SIMULATOR_AOT_CACHE` / `ANDROID_SIMULATOR_AOT_RECORD` (and matching
+   * `composeai.simulator.*` system properties).
+   */
+  private fun cdsAndAotArgs(): List<String> = buildList {
+    val aotCache =
+      System.getProperty("composeai.simulator.aotCache")
+        ?: System.getenv("ANDROID_SIMULATOR_AOT_CACHE")
+    val aotRecord =
+      (System.getProperty("composeai.simulator.aotRecord")
+          ?: System.getenv("ANDROID_SIMULATOR_AOT_RECORD"))
+        .equals("true", ignoreCase = true)
+    if (!aotCache.isNullOrBlank()) {
+      if (aotRecord) {
+        add("-XX:AOTMode=record")
+        add("-XX:AOTConfiguration=$aotCache.conf")
+      } else if (File(aotCache).isFile) {
+        add("-XX:AOTCache=$aotCache")
+      }
+      return@buildList
+    }
+    val cdsArchive =
+      System.getProperty("composeai.simulator.cdsArchive")
+        ?: System.getenv("ANDROID_SIMULATOR_CDS_ARCHIVE")
+    val cdsRecord =
+      (System.getProperty("composeai.simulator.cdsRecord")
+          ?: System.getenv("ANDROID_SIMULATOR_CDS_RECORD"))
+        .equals("true", ignoreCase = true)
+    if (!cdsArchive.isNullOrBlank()) {
+      if (cdsRecord) {
+        add("-XX:ArchiveClassesAtExit=$cdsArchive")
+      } else if (File(cdsArchive).isFile) {
+        add("-XX:SharedArchiveFile=$cdsArchive")
+      }
+    }
   }
 }

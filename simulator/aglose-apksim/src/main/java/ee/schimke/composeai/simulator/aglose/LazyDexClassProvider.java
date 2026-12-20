@@ -14,31 +14,36 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * On-demand DEX -> JVM class provider
- * backed by the adapted aglose/apksim DEX translator.
+ * On-demand DEX -> JVM class provider backed by the adapted aglose/apksim
+ * DEX translator, packed per-DEX class cache, and parallel baseline-profile /
+ * load-hint pre-translation.
  */
 package ee.schimke.composeai.simulator.aglose;
 
+import dev.apksim.BaselineProfile;
 import dev.apksim.dex.ClassTranslator;
 import dev.apksim.dex.DexFile;
 import dev.apksim.dex.Hierarchy;
-
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
@@ -54,7 +59,8 @@ import org.objectweb.asm.Opcodes;
  * Translates an APK's {@code classes*.dex} entries to JVM bytecode on demand, one class at a time,
  * when requested by {@code SimulatorSandboxClassLoader}.
  *
- * <p>Opt-in via {@code -Dcomposeai.simulator.dexTranslator=apksim}.
+ * <p>Enabled by default on API 37, or via {@code ANDROID_SIMULATOR_DEX_TRANSLATOR=apksim} / {@code
+ * -Dcomposeai.simulator.dexTranslator=apksim}.
  */
 public final class LazyDexClassProvider implements Closeable {
 
@@ -67,9 +73,13 @@ public final class LazyDexClassProvider implements Closeable {
   public static final String ANDROID_JAR_PROPERTY = "composeai.simulator.dexTranslator.androidJar";
   public static final String CACHE_DIR_PROPERTY = "composeai.simulator.dexTranslator.cacheDir";
   public static final String CACHE_DIR_ENV = "ANDROID_SIMULATOR_DEX_CACHE_DIR";
+  public static final String PRETRANSLATE_PROPERTY =
+      "composeai.simulator.dexTranslator.pretranslate";
+  public static final String PRETRANSLATE_ENV = "ANDROID_SIMULATOR_DEX_PRETRANSLATE";
 
   private static final Pattern DEX_NAME = Pattern.compile("classes(\\d*)\\.dex");
   private static final int ACC_INTERFACE = Opcodes.ACC_INTERFACE;
+  private static final int MAX_PRETRANSLATE = 4096;
 
   private static String config(String prop, String env, String defaultValue) {
     String v = System.getProperty(prop);
@@ -94,9 +104,31 @@ public final class LazyDexClassProvider implements Closeable {
     return Boolean.parseBoolean(config(COMPUTE_FRAMES_PROPERTY, COMPUTE_FRAMES_ENV, "true"));
   }
 
+  public static boolean pretranslateEnabled() {
+    return Boolean.parseBoolean(config(PRETRANSLATE_PROPERTY, PRETRANSLATE_ENV, "true"));
+  }
+
+  static Path defaultCacheDir() {
+    String configured = config(CACHE_DIR_PROPERTY, CACHE_DIR_ENV, null);
+    if (configured != null) {
+      if ("none".equalsIgnoreCase(configured) || "off".equalsIgnoreCase(configured)) return null;
+      return Path.of(configured);
+    }
+    String xdg = System.getenv("XDG_CACHE_HOME");
+    if (xdg != null && !xdg.isBlank()) {
+      return Path.of(xdg, "composeai", "apksim-classes");
+    }
+    String home = System.getProperty("user.home");
+    if (home != null && !home.isBlank()) {
+      return Path.of(home, ".cache", "composeai", "apksim-classes");
+    }
+    return null;
+  }
+
   private record TypeHeader(String superName, String[] interfaces, boolean isInterface) {}
 
-  private static final TypeHeader MISSING_HEADER = new TypeHeader("java/lang/Object", new String[0], false);
+  private static final TypeHeader MISSING_HEADER =
+      new TypeHeader("java/lang/Object", new String[0], false);
 
   private final List<DexFile> dexes;
   private final ThreadLocal<DexFile[]> threadDexes;
@@ -105,16 +137,20 @@ public final class LazyDexClassProvider implements Closeable {
   private final ZipFile androidJar;
   private final ClassLoader fallbackLoader;
   private final boolean computeFrames;
-  private final Path cacheDir;
+  private final PackedClassCache packCache;
 
   private final Map<String, byte[]> memoryCache = new ConcurrentHashMap<>();
+  private final Map<String, CompletableFuture<byte[]>> inFlight = new ConcurrentHashMap<>();
   private final Map<String, TypeHeader> externalHeaders = new ConcurrentHashMap<>();
 
   private final long initNanos;
   private final AtomicInteger translatedCount = new AtomicInteger();
+  private final AtomicInteger pretranslatedCount = new AtomicInteger();
   private final AtomicInteger diskCacheHits = new AtomicInteger();
   private final AtomicInteger frameFallbacks = new AtomicInteger();
   private final AtomicLong translateNanos = new AtomicLong();
+  private final ConcurrentLinkedQueue<String> pretranslateQueue = new ConcurrentLinkedQueue<>();
+  private volatile boolean stopPretranslate;
 
   private LazyDexClassProvider(
       List<DexFile> dexes,
@@ -123,7 +159,8 @@ public final class LazyDexClassProvider implements Closeable {
       ZipFile androidJar,
       ClassLoader fallbackLoader,
       boolean computeFrames,
-      Path cacheDir,
+      PackedClassCache packCache,
+      List<String> seeds,
       long initNanos) {
     this.dexes = dexes;
     this.classIndex = classIndex;
@@ -131,7 +168,7 @@ public final class LazyDexClassProvider implements Closeable {
     this.androidJar = androidJar;
     this.fallbackLoader = fallbackLoader;
     this.computeFrames = computeFrames;
-    this.cacheDir = cacheDir;
+    this.packCache = packCache;
     this.initNanos = initNanos;
     this.threadDexes =
         ThreadLocal.withInitial(
@@ -142,15 +179,16 @@ public final class LazyDexClassProvider implements Closeable {
               }
               return copies;
             });
+    if (pretranslateEnabled() && !seeds.isEmpty()) {
+      startPretranslate(seeds);
+    }
   }
 
   public static LazyDexClassProvider open(Path apk, ClassLoader fallbackLoader) throws IOException {
     String androidJarProp = System.getProperty(ANDROID_JAR_PROPERTY);
     Path androidJarPath =
         (androidJarProp != null && !androidJarProp.isBlank()) ? Path.of(androidJarProp) : null;
-    String cacheDirVal = config(CACHE_DIR_PROPERTY, CACHE_DIR_ENV, null);
-    Path cacheDirPath = cacheDirVal != null ? Path.of(cacheDirVal) : null;
-    return open(apk, androidJarPath, fallbackLoader, computeFramesEnabled(), cacheDirPath);
+    return open(apk, androidJarPath, fallbackLoader, computeFramesEnabled(), defaultCacheDir());
   }
 
   public static LazyDexClassProvider open(
@@ -162,13 +200,24 @@ public final class LazyDexClassProvider implements Closeable {
       throws IOException {
     long t0 = System.nanoTime();
     List<DexFile> dexes = new ArrayList<>();
+    List<String> dexNames = new ArrayList<>();
+    List<Integer> dexCrcs = new ArrayList<>();
+    byte[] baselineBytes = null;
     try (ZipFile zip = new ZipFile(apk.toFile())) {
       List<ZipEntry> dexEntries = new ArrayList<>();
       Enumeration<? extends ZipEntry> entries = zip.entries();
       while (entries.hasMoreElements()) {
         ZipEntry e = entries.nextElement();
-        if (DEX_NAME.matcher(e.getName()).matches()) {
+        String name = e.getName();
+        if (DEX_NAME.matcher(name).matches()) {
           dexEntries.add(e);
+        } else if (BaselineProfile.ENTRY.equals(name)
+            && e.getSize() > 0
+            && e.getSize() <= BaselineProfile.MAX_BYTES) {
+          try (InputStream in = zip.getInputStream(e)) {
+            baselineBytes = in.readAllBytes();
+          } catch (IOException ignored) {
+          }
         }
       }
       dexEntries.sort(Comparator.comparingInt(LazyDexClassProvider::dexOrder));
@@ -176,6 +225,8 @@ public final class LazyDexClassProvider implements Closeable {
         try (InputStream in = zip.getInputStream(e)) {
           byte[] bytes = in.readAllBytes();
           dexes.add(new DexFile(ByteBuffer.wrap(bytes)));
+          dexNames.add(e.getName());
+          dexCrcs.add((int) e.getCrc());
         }
       }
     }
@@ -205,13 +256,160 @@ public final class LazyDexClassProvider implements Closeable {
         (androidJarPath != null && Files.isRegularFile(androidJarPath))
             ? new ZipFile(androidJarPath.toFile())
             : null;
-    if (cacheDir != null) {
-      Files.createDirectories(cacheDir);
+
+    PackedClassCache packCache = null;
+    if (cacheDir != null && !dexes.isEmpty()) {
+      String modeSuffix = computeFrames ? "f" : "nf";
+      String[] packNames = new String[dexes.size()];
+      for (int i = 0; i < dexes.size(); i++) {
+        packNames[i] = String.format("%08x-%s.pack", dexCrcs.get(i), modeSuffix);
+      }
+      String apkKey = dexFingerprint(dexCrcs);
+      packCache = new PackedClassCache(cacheDir, translatorKey(computeFrames), apkKey, packNames);
     }
+
+    List<String> seeds = List.of();
+    if (packCache != null && !packCache.previousHints().isEmpty()) {
+      seeds = packCache.previousHints();
+    } else if (baselineBytes != null && !dexes.isEmpty()) {
+      seeds = extractBaselineSeeds(baselineBytes, dexes, dexNames, dexCrcs);
+    }
+
     long initNanos = System.nanoTime() - t0;
     return new LazyDexClassProvider(
-        dexes, classIndex, dexInterfaces, androidJar, fallbackLoader, computeFrames, cacheDir, initNanos);
+        dexes,
+        classIndex,
+        dexInterfaces,
+        androidJar,
+        fallbackLoader,
+        computeFrames,
+        packCache,
+        seeds,
+        initNanos);
   }
+
+  private static List<String> extractBaselineSeeds(
+      byte[] baselineBytes, List<DexFile> dexes, List<String> dexNames, List<Integer> dexCrcs) {
+    try {
+      List<BaselineProfile.Dex> parsed = BaselineProfile.parse(baselineBytes);
+      Set<String> out = new LinkedHashSet<>();
+      for (BaselineProfile.Dex pd : parsed) {
+        int dexIdx = -1;
+        for (int i = 0; i < dexNames.size(); i++) {
+          if (dexNames.get(i).equals(pd.name()) && dexCrcs.get(i) == pd.checksum()) {
+            dexIdx = i;
+            break;
+          }
+        }
+        if (dexIdx < 0) continue;
+        DexFile dex = dexes.get(dexIdx);
+        for (int typeIdx : pd.classTypes()) {
+          if (out.size() >= MAX_PRETRANSLATE) break;
+          String desc = dex.type(typeIdx);
+          if (desc != null && desc.length() > 2 && desc.charAt(0) == 'L') {
+            out.add(desc.substring(1, desc.length() - 1));
+          }
+        }
+      }
+      return new ArrayList<>(out);
+    } catch (IOException | RuntimeException e) {
+      return List.of();
+    }
+  }
+
+  private void startPretranslate(List<String> seeds) {
+    int queued = 0;
+    for (String cls : seeds) {
+      if (queued >= MAX_PRETRANSLATE) break;
+      Integer packed = classIndex.get(cls);
+      if (packed == null) continue;
+      // If already in the packed disk cache, no need to pre-translate on worker threads.
+      if (packCache != null && packCache.get(packed >>> 16, cls) != null) continue;
+      pretranslateQueue.add(cls);
+      queued++;
+    }
+    if (queued == 0) return;
+    int workers = Math.min(4, Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+    workers = Math.min(workers, queued);
+    for (int i = 0; i < workers; i++) {
+      Thread t =
+          new Thread(
+              () -> {
+                while (!stopPretranslate) {
+                  String cls = pretranslateQueue.poll();
+                  if (cls == null) break;
+                  if (memoryCache.containsKey(cls)) continue;
+                  try {
+                    if (translateOrFetch(cls, true) != null) {
+                      pretranslatedCount.incrementAndGet();
+                    }
+                  } catch (RuntimeException ignored) {
+                    // Main thread will surface any real error if the class is actually needed.
+                  }
+                }
+              },
+              "aglose-dex-pretranslate-" + i);
+      t.setDaemon(true);
+      t.setPriority(Thread.MIN_PRIORITY);
+      t.start();
+    }
+  }
+
+  public void onFirstFrame() {
+    stopPretranslate = true;
+    pretranslateQueue.clear();
+  }
+
+  private static String dexFingerprint(List<Integer> dexCrcs) {
+    try {
+      MessageDigest md = MessageDigest.getInstance("SHA-256");
+      for (int crc : dexCrcs) {
+        md.update((byte) (crc >>> 24));
+        md.update((byte) (crc >>> 16));
+        md.update((byte) (crc >>> 8));
+        md.update((byte) crc);
+      }
+      byte[] d = md.digest();
+      StringBuilder sb = new StringBuilder(16);
+      for (int i = 0; i < 8; i++) sb.append(String.format("%02x", d[i]));
+      return sb.toString();
+    } catch (NoSuchAlgorithmException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static volatile String cachedTranslatorKey;
+
+  private static String translatorKey(boolean computeFrames) {
+    String base = cachedTranslatorKey;
+    if (base == null) {
+      try {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        for (Class<?> c : new Class<?>[] {ClassTranslator.class, MethodTranslatorHolder.class}) {
+          String res = c.getName().replace('.', '/') + ".class";
+          try (InputStream in = c.getClassLoader().getResourceAsStream(res)) {
+            if (in != null) md.update(in.readAllBytes());
+          } catch (IOException ignored) {
+          }
+        }
+        String mtRes = "dev/apksim/dex/MethodTranslator.class";
+        try (InputStream in = ClassTranslator.class.getClassLoader().getResourceAsStream(mtRes)) {
+          if (in != null) md.update(in.readAllBytes());
+        } catch (IOException ignored) {
+        }
+        byte[] d = md.digest();
+        StringBuilder sb = new StringBuilder(16);
+        for (int i = 0; i < 8; i++) sb.append(String.format("%02x", d[i]));
+        base = sb.toString();
+        cachedTranslatorKey = base;
+      } catch (NoSuchAlgorithmException e) {
+        base = "v1";
+      }
+    }
+    return base + (computeFrames ? "-f" : "-nf");
+  }
+
+  private static final class MethodTranslatorHolder {}
 
   private static int dexOrder(ZipEntry e) {
     Matcher m = DEX_NAME.matcher(e.getName());
@@ -238,6 +436,10 @@ public final class LazyDexClassProvider implements Closeable {
     return translatedCount.get();
   }
 
+  public int pretranslatedCount() {
+    return pretranslatedCount.get();
+  }
+
   public int diskCacheHits() {
     return diskCacheHits.get();
   }
@@ -260,6 +462,8 @@ public final class LazyDexClassProvider implements Closeable {
         + classIndex.size()
         + ",\"translatedClasses\":"
         + translatedCount.get()
+        + ",\"pretranslatedClasses\":"
+        + pretranslatedCount.get()
         + ",\"diskCacheHits\":"
         + diskCacheHits.get()
         + ",\"frameFallbacks\":"
@@ -274,14 +478,24 @@ public final class LazyDexClassProvider implements Closeable {
   public byte[] classBytes(String classResName) {
     if (classResName == null || !classResName.endsWith(".class")) return null;
     String internal = classResName.substring(0, classResName.length() - 6);
-    Integer packed = classIndex.get(internal);
-    if (packed == null) return null;
+    if (!classIndex.containsKey(internal)) return null;
+    if (packCache != null) {
+      packCache.recordLoad(internal);
+    }
+    return translateOrFetch(internal, false);
+  }
 
+  private byte[] translateOrFetch(String internal, boolean speculative) {
     byte[] cached = memoryCache.get(internal);
     if (cached != null) return cached;
 
-    if (cacheDir != null) {
-      byte[] disk = readDiskCache(internal);
+    Integer packed = classIndex.get(internal);
+    if (packed == null) return null;
+    int dexIdx = packed >>> 16;
+    int defIdx = packed & 0xffff;
+
+    if (packCache != null) {
+      byte[] disk = packCache.get(dexIdx, internal);
       if (disk != null) {
         diskCacheHits.incrementAndGet();
         memoryCache.putIfAbsent(internal, disk);
@@ -289,78 +503,66 @@ public final class LazyDexClassProvider implements Closeable {
       }
     }
 
-    int dexIdx = packed >>> 16;
-    int defIdx = packed & 0xffff;
-    DexFile[] views = threadDexes.get();
-    DexFile dex = views[dexIdx];
-    Hierarchy hierarchy =
-        (cls, methodName, descriptor) -> {
-          Integer p = classIndex.get(cls);
-          if (p == null) return null;
-          DexFile targetDex = views[p >>> 16];
-          int targetDef = p & 0xffff;
-          return new Hierarchy.Shape(
-              targetDex.superclassOf(targetDef),
-              targetDex.interfacesOf(targetDef),
-              targetDex.declaresMethod(targetDef, methodName, descriptor));
-        };
+    CompletableFuture<byte[]> created = new CompletableFuture<>();
+    CompletableFuture<byte[]> existingFuture = inFlight.putIfAbsent(internal, created);
+    if (existingFuture != null) {
+      return existingFuture.join();
+    }
 
-    long t0 = System.nanoTime();
-    byte[] bytes;
-    if (computeFrames) {
-      Supplier<ClassWriter> framedWriter =
-          () ->
-              new ClassWriter(ClassWriter.COMPUTE_FRAMES) {
-                @Override
-                protected String getCommonSuperClass(String type1, String type2) {
-                  return commonSuperClass(type1, type2, views);
-                }
-              };
-      try {
-        bytes =
-            new ClassTranslator(dex, defIdx, this::isInterface, hierarchy, null, false, framedWriter)
-                .translate();
-      } catch (RuntimeException e) {
-        frameFallbacks.incrementAndGet();
+    try {
+      DexFile[] views = threadDexes.get();
+      DexFile dex = views[dexIdx];
+      Hierarchy hierarchy =
+          (cls, methodName, descriptor) -> {
+            Integer p = classIndex.get(cls);
+            if (p == null) return null;
+            DexFile targetDex = views[p >>> 16];
+            int targetDef = p & 0xffff;
+            return new Hierarchy.Shape(
+                targetDex.superclassOf(targetDef),
+                targetDex.interfacesOf(targetDef),
+                targetDex.declaresMethod(targetDef, methodName, descriptor));
+          };
+
+      long t0 = System.nanoTime();
+      byte[] bytes;
+      if (computeFrames) {
+        Supplier<ClassWriter> framedWriter =
+            () ->
+                new ClassWriter(ClassWriter.COMPUTE_FRAMES) {
+                  @Override
+                  protected String getCommonSuperClass(String type1, String type2) {
+                    return commonSuperClass(type1, type2, views);
+                  }
+                };
+        try {
+          bytes =
+              new ClassTranslator(
+                      dex, defIdx, this::isInterface, hierarchy, null, false, framedWriter)
+                  .translate();
+        } catch (RuntimeException e) {
+          frameFallbacks.incrementAndGet();
+          bytes = new ClassTranslator(dex, defIdx, this::isInterface, hierarchy).translate();
+        }
+      } else {
         bytes = new ClassTranslator(dex, defIdx, this::isInterface, hierarchy).translate();
       }
-    } else {
-      bytes = new ClassTranslator(dex, defIdx, this::isInterface, hierarchy).translate();
-    }
-    translateNanos.addAndGet(System.nanoTime() - t0);
-    translatedCount.incrementAndGet();
+      if (!speculative) {
+        translateNanos.addAndGet(System.nanoTime() - t0);
+      }
+      translatedCount.incrementAndGet();
 
-    if (cacheDir != null) {
-      writeDiskCache(internal, bytes);
-    }
-    memoryCache.putIfAbsent(internal, bytes);
-    return bytes;
-  }
-
-  private Path cacheFile(String internal) {
-    return cacheDir.resolve(internal + ".class");
-  }
-
-  private byte[] readDiskCache(String internal) {
-    Path file = cacheFile(internal);
-    if (!Files.isRegularFile(file)) return null;
-    try {
-      return Files.readAllBytes(file);
-    } catch (IOException e) {
-      return null;
-    }
-  }
-
-  private void writeDiskCache(String internal, byte[] bytes) {
-    Path file = cacheFile(internal);
-    try {
-      Path parent = file.getParent();
-      if (parent != null) Files.createDirectories(parent);
-      Path tmp = Files.createTempFile(parent, ".cls-", ".tmp");
-      Files.write(tmp, bytes);
-      Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-    } catch (IOException ignored) {
-      // Best-effort cache write.
+      if (packCache != null) {
+        packCache.put(dexIdx, internal, bytes);
+      }
+      memoryCache.putIfAbsent(internal, bytes);
+      created.complete(bytes);
+      return bytes;
+    } catch (Throwable t) {
+      created.completeExceptionally(t);
+      throw t;
+    } finally {
+      inFlight.remove(internal, created);
     }
   }
 
@@ -465,8 +667,17 @@ public final class LazyDexClassProvider implements Closeable {
     return false;
   }
 
+  public void flushCache() {
+    if (packCache != null) {
+      packCache.flush();
+    }
+  }
+
   @Override
   public void close() throws IOException {
+    stopPretranslate = true;
+    pretranslateQueue.clear();
+    flushCache();
     if (androidJar != null) {
       androidJar.close();
     }

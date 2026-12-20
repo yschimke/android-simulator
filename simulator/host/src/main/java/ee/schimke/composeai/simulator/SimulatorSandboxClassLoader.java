@@ -106,9 +106,11 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       Runtime.getRuntime()
           .addShutdownHook(
               new Thread(
-                  () ->
-                      System.err.println(
-                          "android-simulator: dex-translator: " + provider.statsJson()),
+                  () -> {
+                    provider.flushCache();
+                    System.err.println(
+                        "android-simulator: dex-translator: " + provider.statsJson());
+                  },
                   "dex-translator-stats"));
     } catch (IOException e) {
       throw new IllegalStateException("cannot open APK for lazy DEX translation: " + apk, e);

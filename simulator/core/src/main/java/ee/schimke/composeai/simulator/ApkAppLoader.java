@@ -129,6 +129,9 @@ public final class ApkAppLoader implements Runnable {
     // Android ignores a trace section begun twice or ended unbegun; Robolectric throws, which
     // stopped Status ("Section is already running") before its first screen.
     org.robolectric.shadows.ShadowTrace.doNotUseSetCrashOnIncorrectUsage(false);
+    if (Standby.enabled()) {
+      StandbyWarmup.run(sandbox, configuration);
+    }
     sandbox.getTestEnvironment().setUpApplicationState("simulator", configuration, manifest);
     manifest.getAppComponentFactory(); // Parses the APK, if setup did not: its target SDK.
 

@@ -30,9 +30,13 @@ final class Standby {
   static final String PROPERTY = "composeai.simulator.standby";
   private static volatile boolean released;
 
+  static boolean enabled() {
+    return Boolean.getBoolean(PROPERTY);
+  }
+
   /** Waits for the CLI's go, once, when this simulator was started as a standby. */
   static void awaitGo() {
-    if (released || !Boolean.getBoolean(PROPERTY)) return;
+    if (released || !enabled()) return;
     synchronized (Standby.class) {
       if (released) return;
       Startup.mark("standby");
