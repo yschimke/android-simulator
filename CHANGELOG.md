@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.19.0](https://github.com/yschimke/android-simulator/compare/v1.18.0...v1.19.0) (2026-12-21)
+
+
+### Bug Fixes
+
+* **host:** skip app setup during StandbyWarmup so pooled watch BridgingManager and DataLayer work ([#679](https://github.com/yschimke/android-simulator/issues/679)) ([63668a2](https://github.com/yschimke/android-simulator/commit/63668a2dc9b6d27e14ce1f49d483f993a437adba))
+* initialize ProfilingServiceManager on API 35+ and surface fatal stderr hints on /status ([#677](https://github.com/yschimke/android-simulator/issues/677)) ([ffd7349](https://github.com/yschimke/android-simulator/commit/ffd73495b96252e1ec27e03f730d1233f1509987))
+
+
+### Performance Improvements
+
+* **apksim:** add mmap v2 pack index and skip DEX decompression when prebuilt packs are ready ([#680](https://github.com/yschimke/android-simulator/issues/680)) ([73253d1](https://github.com/yschimke/android-simulator/commit/73253d16944e68d859276d13290416819e1e79a3))
+
 ## [1.18.0](https://github.com/yschimke/android-simulator/compare/v1.17.0...v1.18.0) (2026-12-21)
 
 
