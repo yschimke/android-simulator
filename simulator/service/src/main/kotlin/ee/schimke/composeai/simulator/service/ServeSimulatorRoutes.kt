@@ -816,6 +816,9 @@ internal fun Route.installSimulatorRoutes(
           .filterValues { it > 0 },
       sdks = if (enabled) withContext(Dispatchers.IO) { sessions.runtime.sdks() } else emptyList(),
       jvm = SimulatorJvmStatusV1.now(),
+      runtime =
+        if (enabled) withContext(Dispatchers.IO) { sessions.runtime.runtimeStatus() } else null,
+      recentLaunches = sessions.recentLaunches(),
     )
   }
 

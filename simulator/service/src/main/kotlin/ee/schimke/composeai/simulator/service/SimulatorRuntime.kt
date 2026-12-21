@@ -157,6 +157,9 @@ interface SimulatorRuntime : AutoCloseable {
    */
   fun sdks(): List<Int> = listOf(AppSimulatorLaunch.DEFAULT_SDK)
 
+  /** Runtime fast-path and pool diagnostics for `/status` and `/status.json`. */
+  fun runtimeStatus(): SimulatorRuntimeStatusV1? = null
+
   /** Host directories whose paths must never reach a client ([SimulatorControlPolicy.redact]). */
   fun hostRoots(): List<String> = emptyList()
 
@@ -294,6 +297,50 @@ class LauncherSimulatorRuntime(
   /** How many prepared JVMs wait, by device. */
   fun pooled(): Map<AppSimulatorDevice, Int> =
     started?.idle()?.entries?.associate { (key, n) -> key.device to n }.orEmpty()
+
+  override fun runtimeStatus(): SimulatorRuntimeStatusV1 {
+    val homeDir = home()
+    val javaFeature = javaFeatureVersion(javaHome)
+    val aotFile =
+      homeDir
+        ?.let { dir -> javaFeature?.takeIf { it >= 24 }?.let { File(dir, "simulator-jdk$it.aot") } }
+        ?.takeIf(File::isFile)
+    val flatFile =
+      homeDir
+        ?.let { File(it, "android-all-flat-${AppSimulatorLaunch.DEFAULT_SDK}.jar") }
+        ?.takeIf(File::isFile)
+    val configuredDex =
+      System.getProperty("composeai.simulator.dexTranslator")
+        ?: System.getenv("ANDROID_SIMULATOR_DEX_TRANSLATOR")
+    val dexTranslator =
+      when {
+        configuredDex.equals("apksim", ignoreCase = true) -> "apksim"
+        configuredDex.equals("dex2jar", ignoreCase = true) -> "dex2jar"
+        AppSimulatorLaunch.DEFAULT_SDK == 37 -> "apksim"
+        else -> "dex2jar"
+      }
+    val poolStats = started?.stats()
+    val poolStatus =
+      if (poolSizes.isEmpty() && poolStats == null) null
+      else
+        SimulatorPoolStatusV1(
+          configured = poolSizes.entries.associate { (d, n) -> d.id to n },
+          idle =
+            poolStats?.idle?.entries?.associate { (k, n) -> k.device.id to n }
+              ?: poolSizes.keys.associate { it.id to 0 },
+          hits = poolStats?.hits ?: 0L,
+          misses = poolStats?.misses ?: 0L,
+        )
+    return SimulatorRuntimeStatusV1(
+      javaVersion = javaFeature,
+      dexTranslator = dexTranslator,
+      aotCache = aotFile?.name,
+      aotCacheBytes = aotFile?.length(),
+      flatFramework = flatFile?.name,
+      flatFrameworkBytes = flatFile?.length(),
+      pool = poolStatus,
+    )
+  }
 
   /** Ends the prepared JVMs; none are prepared again. */
   override fun close() {

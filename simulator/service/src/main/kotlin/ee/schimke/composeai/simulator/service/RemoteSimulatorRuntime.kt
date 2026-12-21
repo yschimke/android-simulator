@@ -54,6 +54,7 @@ class RemoteSimulatorRuntime(
   @Volatile private var link: Link? = null
   @Volatile private var roots: List<String> = emptyList()
   @Volatile private var levels: List<Int> = emptyList()
+  @Volatile private var cachedRuntimeStatus: SimulatorRuntimeStatusV1? = null
 
   override fun availability(): SimulatorRuntime.Availability =
     try {
@@ -66,6 +67,13 @@ class RemoteSimulatorRuntime(
         (hello?.get("sdks") as? JsonArray)
           ?.mapNotNull { it.jsonPrimitive.contentOrNull?.toIntOrNull() }
           .orEmpty()
+      cachedRuntimeStatus =
+        (hello?.get("runtimeStatus") as? JsonObject)?.let { el ->
+          runCatching {
+            RunnerWire.json.decodeFromJsonElement(SimulatorRuntimeStatusV1.serializer(), el)
+          }
+            .getOrNull()
+        }
       SimulatorRunner.availabilityOf(hello?.get("availability") as? JsonObject)
     } catch (e: Exception) {
       SimulatorRuntime.Availability.Unavailable(
@@ -77,6 +85,8 @@ class RemoteSimulatorRuntime(
   override fun hostRoots(): List<String> = roots
 
   override fun sdks(): List<Int> = levels.ifEmpty { super.sdks() }
+
+  override fun runtimeStatus(): SimulatorRuntimeStatusV1? = cachedRuntimeStatus
 
   override fun start(
     launch: SimulatorLaunch,

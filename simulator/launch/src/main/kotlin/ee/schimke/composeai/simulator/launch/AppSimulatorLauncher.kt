@@ -1093,15 +1093,15 @@ public object AppSimulatorLauncher {
       // told
       // one of its own, which its device's other apps and processes know it by.
       val jailPids = java.util.concurrent.atomic.AtomicInteger(JAIL_FIRST_PID)
-      val pooledIndex: Int? =
-        firsts.singleOrNull()?.takeIf { i ->
-          pool != null &&
-            launch.apks.size == 1 &&
-            apps0.size == 1 &&
-            launch.plugins.isEmpty() &&
-            bundle[i].first !in launch.deferred &&
-            launch.properties.keys.none(::fixedWhenPooled)
-        }
+      val pooledIndex: Int? = eager.firstOrNull { i ->
+        val (device, _) = bundle[i]
+        pool != null &&
+          i in firsts &&
+          launch.installs[device].isNullOrEmpty() &&
+          apps.count { it.device == device } == 1 &&
+          launch.plugins.isEmpty() &&
+          launch.properties.keys.none(::fixedWhenPooled)
+      }
       val pooledJvm =
         java.util.concurrent.atomic.AtomicReference(
           pooledIndex?.let { i ->
@@ -1258,6 +1258,7 @@ public object AppSimulatorLauncher {
               libraryPath = libraryPath(natives),
               network = host.sandbox?.network,
               dexPackDir = dexPackDir,
+              hubAddress = dataLayer?.address,
             )
           }
         }
@@ -1651,6 +1652,7 @@ public object AppSimulatorLauncher {
     extraDeviceProperties: Map<String, String>,
     libraryPath: List<String>,
     dexCacheDir: File? = null,
+    hubAddress: String? = null,
   ): String {
     val lazyApksimDex = classes.absoluteFile == apk.absoluteFile
     val lazyDexProperties =
@@ -1677,7 +1679,7 @@ public object AppSimulatorLauncher {
         launch,
         device,
         apk,
-        hubAddress = null,
+        hubAddress = hubAddress,
         robolectricProperties,
         extraDeviceProperties + lazyDexProperties,
       )
@@ -1700,6 +1702,7 @@ public object AppSimulatorLauncher {
     libraryPath: List<String>,
     network: AppSimulatorNetwork?,
     dexPackDir: File? = null,
+    hubAddress: String? = null,
   ): DeviceProcess {
     val jail = jvm.jail
     try {
@@ -1743,6 +1746,7 @@ public object AppSimulatorLauncher {
           extraDeviceProperties = extraDeviceProperties,
           libraryPath = libraryPath,
           dexCacheDir = dexCacheIn,
+          hubAddress = hubAddress,
         ),
       )
       return process

@@ -1217,12 +1217,19 @@ class SimulatorSessions(
    * can read and as a record the timings keep and learn from. Only the first end of a launch
    * counts.
    */
+  private val recentLaunchHistory = ArrayDeque<SimulatorRecentLaunchV1>()
+
+  /** Up to 10 most recent completed launches (anonymized, newest first) for `/status`. */
+  internal fun recentLaunches(): List<SimulatorRecentLaunchV1> =
+    synchronized(recentLaunchHistory) { recentLaunchHistory.toList() }
+
   private fun finishLaunch(session: Session, outcome: String, code: String? = null) {
     val timeline = session.timeline
     val now = clock()
     val last = timeline.phase()
     if (!timeline.finish(outcome, now)) return
     val phases = timeline.phases(now)
+    val childStartup = timeline.childStartup()
     val record =
       SimulatorLaunchRecordV1(
         sessionId = session.id,
@@ -1238,18 +1245,57 @@ class SimulatorSessions(
         totalMillis = now - timeline.startedAtMillis,
         lastPhase = last.id,
         phases = phases,
-        childStartup = timeline.childStartup(),
+        childStartup = childStartup,
       )
     runCatching { timings.record(record) }.onFailure { onLog("serve: launch timing: $it") }
+    val primary = childStartup.values.firstOrNull()
+    val dex = primary?.get("dex") as? JsonObject
+    val summary =
+      SimulatorRecentLaunchV1(
+        mode = session.mode.id,
+        outcome = outcome,
+        totalMs = record.totalMillis,
+        pooled = (primary?.get("pooled") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull(),
+        dexTranslator = (primary?.get("dexTranslator") as? JsonPrimitive)?.contentOrNull,
+        singleShadowMap =
+          (primary?.get("singleShadowMap") as? JsonPrimitive)
+            ?.contentOrNull
+            ?.toBooleanStrictOrNull(),
+        aotCache =
+          (primary?.get("aotCache") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull(),
+        flatFramework =
+          (primary?.get("flatFramework") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull(),
+        sandboxMs = (primary?.get("sandboxMs") as? JsonPrimitive)?.longOrNull,
+        applicationMs = (primary?.get("applicationMs") as? JsonPrimitive)?.longOrNull,
+        firstActivityMs = (primary?.get("firstActivityMs") as? JsonPrimitive)?.longOrNull,
+        dexDiskHits = (dex?.get("diskCacheHits") as? JsonPrimitive)?.intOrNull,
+        dexTranslated = (dex?.get("translatedClasses") as? JsonPrimitive)?.intOrNull,
+        dexTranslateMs = (dex?.get("translateMs") as? JsonPrimitive)?.longOrNull,
+      )
+    synchronized(recentLaunchHistory) {
+      recentLaunchHistory.addFirst(summary)
+      while (recentLaunchHistory.size > 10) recentLaunchHistory.removeLast()
+    }
     val breakdown =
       phases
         .filter { it.durationMillis != null }
         .joinToString(", ") { "${it.phase} ${"%.1f".format(it.durationMillis!! / 1000.0)}s" }
+    val pathInfo = buildList {
+      summary.pooled?.let { add(if (it) "pooled" else "cold") }
+      summary.dexTranslator?.let { add("dex=$it") }
+      if (summary.aotCache == true) add("aot")
+      if (summary.flatFramework == true) add("flat")
+      if (summary.dexDiskHits != null || summary.dexTranslated != null) {
+        add("hits=${summary.dexDiskHits ?: 0}/trans=${summary.dexTranslated ?: 0}")
+      }
+    }
+      .joinToString(" ")
+      .let { if (it.isEmpty()) "" else " [$it]" }
     onLog(
       "serve: simulator ${session.id}: ${session.appId}/${session.mode.id} " +
         (if (timeline.wake) "wake " else "launch ") +
         "$outcome${code?.let { " ($it)" }.orEmpty()} in " +
-        "${"%.1f".format(record.totalMillis / 1000.0)}s: $breakdown",
+        "${"%.1f".format(record.totalMillis / 1000.0)}s$pathInfo: $breakdown",
     )
   }
 

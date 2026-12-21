@@ -126,6 +126,8 @@ internal class FakeSimulatorRuntime(
   @Volatile var failsToStart: (SimulatorLaunch) -> Boolean = { false }
   /** What [sdks] offers. */
   var levels: List<Int> = listOf(36, 35, 34)
+  /** What [runtimeStatus] reports; null by default. */
+  var runtimeInfo: SimulatorRuntimeStatusV1? = null
   /** Why a deferred device fails to start, or null to start it. */
   @Volatile var deviceStartFailure: String? = null
   /** Each device's screen as PNG bytes, in place of the one-pixel PNG. */
@@ -250,6 +252,8 @@ internal class FakeSimulatorRuntime(
   override fun hostRoots(): List<String> = roots
 
   override fun sdks(): List<Int> = levels
+
+  override fun runtimeStatus(): SimulatorRuntimeStatusV1? = runtimeInfo
 
   override fun start(
     launch: SimulatorLaunch,
