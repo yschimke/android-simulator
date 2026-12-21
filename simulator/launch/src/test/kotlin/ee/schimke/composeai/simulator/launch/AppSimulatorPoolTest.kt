@@ -342,6 +342,100 @@ class AppSimulatorPoolTest {
     assertTrue(File(share, "sdcard/file").isFile, "an adopted share outlives its jail")
   }
 
+  @Test
+  fun `two pooled bwrap jails relay frames across separate share sockets via DataLayerHub addListener`() {
+    assumeTrue("needs bubblewrap", Bubblewrap.probe() == null)
+    val source = tmp.newFolder("dl").resolve("Peer.java")
+    source.writeText(
+      """
+      import java.io.*;
+      import java.net.*;
+      import java.nio.channels.*;
+      import java.nio.charset.StandardCharsets;
+      import java.nio.file.Path;
+      public class Peer {
+        static void send(DataOutputStream out, String s) throws Exception {
+          byte[] b = s.getBytes(StandardCharsets.UTF_8);
+          out.writeInt(b.length);
+          out.write(b);
+          out.flush();
+        }
+        static String recv(DataInputStream in) throws Exception {
+          byte[] b = new byte[in.readInt()];
+          in.readFully(b);
+          return new String(b, StandardCharsets.UTF_8);
+        }
+        public static void main(String[] a) throws Exception {
+          BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
+          String sock = br.readLine();
+          String role = a[0];
+          try (SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+            ch.connect(UnixDomainSocketAddress.of(Path.of(sock)));
+            DataOutputStream out = new DataOutputStream(Channels.newOutputStream(ch));
+            DataInputStream in = new DataInputStream(Channels.newInputStream(ch));
+            send(out, "{\"type\":\"hello\",\"from\":\"" + role + "\"}");
+            if (role.equals("phone")) {
+              send(out, "{\"type\":\"message\",\"from\":\"phone\",\"to\":\"watch\",\"path\":\"/ping\"}");
+              System.out.println("phone=" + recv(in));
+            } else {
+              String m = recv(in);
+              while (m.contains("\"type\":\"hello\"")) m = recv(in);
+              System.out.println("watch=" + m);
+              send(out, "{\"type\":\"message\",\"from\":\"watch\",\"to\":\"phone\",\"path\":\"/pong\"}");
+            }
+          }
+        }
+      }
+      """
+        .trimIndent(),
+    )
+    val java = File(System.getProperty("java.home"), "bin/java").absolutePath
+    val sandbox = AppSimulatorSandbox(Bubblewrap(), tmp.newFolder("work-paired"))
+    sandbox.pooledSimulator().use { phoneJail ->
+      sandbox.pooledSimulator().use { watchJail ->
+        val phoneProc =
+          ProcessBuilder(
+              phoneJail.wrap(
+                listOf(java, source.absolutePath, "phone"),
+                reads = setOfNotNull(SandboxPolicy.jdkOf(File(java)), source),
+              ),
+            )
+            .redirectErrorStream(true)
+            .start()
+        val watchProc =
+          ProcessBuilder(
+              watchJail.wrap(
+                listOf(java, source.absolutePath, "watch"),
+                reads = setOfNotNull(SandboxPolicy.jdkOf(File(java)), source),
+              ),
+            )
+            .redirectErrorStream(true)
+            .start()
+        val phoneShare = phoneJail.adoptShare()
+        val watchShare = assertNotNull(watchJail.shareDir)
+        DataLayerHub().startOn(File(phoneShare, "dl.sock")).use { hub ->
+          val watchSock = hub.addListener(File(watchShare, "dl.sock"))
+          phoneProc.outputStream.bufferedWriter().apply {
+            write(hub.address)
+            newLine()
+            flush()
+          }
+          watchProc.outputStream.bufferedWriter().apply {
+            write(watchSock.path)
+            newLine()
+            flush()
+          }
+          val phoneOut = phoneProc.inputStream.bufferedReader().readText()
+          val watchOut = watchProc.inputStream.bufferedReader().readText()
+          assertTrue(phoneProc.waitFor(2, TimeUnit.MINUTES))
+          assertTrue(watchProc.waitFor(2, TimeUnit.MINUTES))
+          assertTrue("/pong" in phoneOut, "phone output: $phoneOut")
+          assertTrue("/ping" in watchOut, "watch output: $watchOut")
+        }
+      }
+    }
+  }
+
   /**
    * A launch served by a pooled JVM, jailed when bubblewrap runs here: as quick as the pool makes
    * it, and the same app as a launch of its own. Off unless `APP_SIMULATOR_E2E_DIR` holds
