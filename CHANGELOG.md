@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.0](https://github.com/yschimke/android-simulator/compare/v1.19.0...v1.20.0) (2026-12-21)
+
+
+### Performance Improvements
+
+* **service:** cut host launch overhead and expose full phase breakdown ([#681](https://github.com/yschimke/android-simulator/issues/681)) ([359d132](https://github.com/yschimke/android-simulator/commit/359d132c1f85ff9994bad8b71311342cf39d2195))
+
 ## [1.19.0](https://github.com/yschimke/android-simulator/compare/v1.18.0...v1.19.0) (2026-12-21)
 
 
