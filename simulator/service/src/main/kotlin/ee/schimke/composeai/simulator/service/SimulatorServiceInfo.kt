@@ -54,6 +54,7 @@ data class SimulatorRecentLaunchV1(
   val dexDiskHits: Int? = null,
   val dexTranslated: Int? = null,
   val dexTranslateMs: Long? = null,
+  val error: String? = null,
 )
 
 /** `GET /status.json`: what a monitor needs to know about this service, and nothing about apps. */
@@ -217,7 +218,8 @@ internal fun simulatorStatusBody(status: SimulatorStatusV1): String {
               "${r.dexDiskHits ?: 0} hits / ${r.dexTranslated ?: 0} translated" +
                 (r.dexTranslateMs?.let { " (${ms(it)})" }.orEmpty())
             } else "—"
-          """<tr><td>${html(r.mode)}</td><td>${html(r.outcome)}</td><td>${html(mode)}</td><td>${ms(r.totalMs)}</td><td>${html(phases.ifEmpty { "—" })}</td><td>${html(dex)}</td></tr>"""
+          val outcomeText = r.error?.let { "${r.outcome} ($it)" } ?: r.outcome
+          """<tr><td>${html(r.mode)}</td><td>${html(outcomeText)}</td><td>${html(mode)}</td><td>${ms(r.totalMs)}</td><td>${html(phases.ifEmpty { "—" })}</td><td>${html(dex)}</td></tr>"""
         }
       """<section class="recent-launches"><h2>Recent launches</h2><table><thead><tr><th>Mode</th><th>Outcome</th><th>Path</th><th>Total</th><th>Phases</th><th>DEX cache</th></tr></thead><tbody>$rows</tbody></table></section>"""
     }
