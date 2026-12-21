@@ -93,6 +93,7 @@ public class DataLayerHub(
     private set
 
   private var unixServer: ServerSocketChannel? = null
+  private val extraUnixServers = CopyOnWriteArrayList<Pair<File, ServerSocketChannel>>()
 
   /** The simulators connected now. */
   public val connected: Int
@@ -151,6 +152,26 @@ public class DataLayerHub(
    */
   public fun listenOn(path: File): DataLayerHub {
     check(unixServer == null) { "the hub listens on ${socket} already" }
+    val (file, channel) = bindUnix(path)
+    unixServer = channel
+    socket = file
+    acceptUnix(channel)
+    return this
+  }
+
+  /**
+   * Opens an additional Unix socket listener at [path] feeding into this same hub. Used when a
+   * paired session binds a second sandboxed pooled JVM whose pre-created `share/` directory is
+   * separate from the session's primary `shared` directory. Closed and removed on [close].
+   */
+  public fun addListener(path: File): File {
+    val (file, channel) = bindUnix(path)
+    extraUnixServers += file to channel
+    acceptUnix(channel)
+    return file
+  }
+
+  private fun bindUnix(path: File): Pair<File, ServerSocketChannel> {
     val file = path.absoluteFile
     file.parentFile?.mkdirs()
     file.delete()
@@ -162,8 +183,10 @@ public class DataLayerHub(
       runCatching { channel.close() }
       throw e
     }
-    unixServer = channel
-    socket = file
+    return file to channel
+  }
+
+  private fun acceptUnix(channel: ServerSocketChannel) {
     thread("datalayer-hub-unix") {
       while (channel.isOpen) {
         val client =
@@ -175,7 +198,6 @@ public class DataLayerHub(
         accepted(Connection(ChannelStreams.input(client), ChannelStreams.output(client), client))
       }
     }
-    return this
   }
 
   /**
@@ -411,6 +433,11 @@ public class DataLayerHub(
     runCatching { server?.close() }
     runCatching { unixServer?.close() }
     socket?.delete()
+    for ((file, channel) in extraUnixServers) {
+      runCatching { channel.close() }
+      file.delete()
+    }
+    extraUnixServers.clear()
     for (connection in connections) connection.close()
     recording?.close()
   }

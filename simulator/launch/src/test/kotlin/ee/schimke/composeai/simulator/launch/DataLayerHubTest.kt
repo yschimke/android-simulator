@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator.launch
 
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.File
 import java.net.InetAddress
 import java.net.Socket
 import java.net.StandardProtocolFamily
@@ -541,6 +542,39 @@ class DataLayerHubTest {
       a.close()
       b.close()
       c.close()
+    }
+  }
+
+  @Test
+  fun `addListener relays frames across separate Unix sockets and cleans them up on close`() {
+    val dir = Files.createTempDirectory("dl-multi-").toFile()
+    val sock1 = File(dir, "phone/dl.sock")
+    val sock2 = File(dir, "watch/dl.sock")
+    try {
+      DataLayerHub().startOn(sock1).use { hub ->
+        val extra = hub.addListener(sock2)
+        assertEquals(sock2.absoluteFile, extra)
+        val c1 = SocketChannel.open(UnixDomainSocketAddress.of(sock1.toPath()))
+        val c2 = SocketChannel.open(UnixDomainSocketAddress.of(sock2.toPath()))
+        val out1 =
+          DataOutputStream(ee.schimke.composeai.simulator.launch.sandbox.ChannelStreams.output(c1))
+        val in2 =
+          DataInputStream(ee.schimke.composeai.simulator.launch.sandbox.ChannelStreams.input(c2))
+        val out2 =
+          DataOutputStream(ee.schimke.composeai.simulator.launch.sandbox.ChannelStreams.output(c2))
+        send(out1, """{"type":"hello","from":"phone"}""")
+        send(out2, """{"type":"hello","from":"watch"}""")
+        while (hub.connected < 2) Thread.sleep(10)
+        val msg = """{"type":"message","from":"phone","to":"watch","path":"/ping"}"""
+        send(out1, msg)
+        assertEquals(msg, readPastHellos(in2))
+        c1.close()
+        c2.close()
+      }
+      assertFalse(sock1.exists(), "primary socket should be deleted on close")
+      assertFalse(sock2.exists(), "extra socket should be deleted on close")
+    } finally {
+      dir.deleteRecursively()
     }
   }
 }

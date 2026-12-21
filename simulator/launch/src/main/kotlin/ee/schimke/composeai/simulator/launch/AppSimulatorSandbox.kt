@@ -224,6 +224,10 @@ public class AppSimulatorSandbox(
       if (!pooled) null
       else Files.createTempDirectory(owner.workDir.absoluteFile.toPath(), "s-").toFile()
 
+    /** This pooled jail's pre-mounted writable share directory, or null for non-pooled jails. */
+    internal val shareDir: File?
+      get() = share
+
     @Volatile private var shareAdopted = false
 
     /**
