@@ -1230,13 +1230,11 @@ class SimulatorSessions(
     }
   }
 
-  private fun stderrHint(process: SimulatorProcess): String? {
-    val lines = runCatching {
-      process.stderrTail()
-    }
-      .getOrNull()
-      .orEmpty()
-      .filter { it.isNotBlank() }
+  private fun stderrHint(process: SimulatorProcess): String? =
+    stderrHint(runCatching { process.stderrTail() }.getOrNull().orEmpty())
+
+  internal fun stderrHint(rawLines: List<String>): String? {
+    val lines = rawLines.filter { it.isNotBlank() }
     val nonSummary = lines.filterNot {
       "  [app] " in it ||
         "  [simulator] " in it ||

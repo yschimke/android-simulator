@@ -670,6 +670,12 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
     }
     @Override
     public void callApplicationOnCreate(Application app) {
+      if (StandbyWarmup.isRunning()) {
+        // Framework-only warmup before any APK is bound: never cache DataLayer, WearCompanion,
+        // SimulatorPluginHost, or session state against the empty warmup manifest.
+        super.callApplicationOnCreate(app);
+        return;
+      }
       // The simulated monotonic clock level with the host's, before the app's providers and
       // onCreate: its native code reads the host's, and on a device both are one (MonotonicClock).
       MonotonicClock.alignWithHost();

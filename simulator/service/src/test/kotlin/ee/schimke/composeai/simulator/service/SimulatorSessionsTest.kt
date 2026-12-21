@@ -1323,4 +1323,24 @@ class SimulatorSessionsTest {
     boot(s)
     assertEquals(SimulatorStage.LIVE, s.stage)
   }
+
+  @Test
+  fun `stderrHint skips ErrorReport shutdown summaries to surface the fatal crash`() {
+    val sessions = pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val hint =
+      sessions.stderrHint(
+        listOf(
+          "[watch] Uncaught exception in thread \"main\":",
+          "[watch] java.lang.IllegalStateException: watch boom",
+          "[watch] \tat com.example.WatchApp.onCreate(WatchApp.kt:42)",
+          "[watch] android-simulator: errors this run: 1 app",
+          "[watch]   [app] FirebaseCrashlytics: Crashlytics was not started due to an exception: java.lang.NullPointerException",
+          "[watch] android-simulator: dex-translator: {\"translator\":\"apksim\"}",
+        ),
+      )
+    assertEquals(
+      "[watch] Uncaught exception in thread \"main\": [watch] java.lang.IllegalStateException: watch boom",
+      hint,
+    )
+  }
 }
