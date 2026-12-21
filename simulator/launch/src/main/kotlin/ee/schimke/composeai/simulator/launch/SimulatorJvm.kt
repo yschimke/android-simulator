@@ -453,8 +453,18 @@ public object SimulatorJvm {
     val distDir =
       classpath.firstOrNull { it.parentFile?.name == "lib-simulator" }?.parentFile?.parentFile
     if (distDir != null) {
-      val prebaked = File(distDir, "android-all-flat-$sdk.jar")
-      if (prebaked.isFile) return prebaked
+      val distRoot = distDir.toPath().toAbsolutePath().normalize()
+      // The pre-baked jar was flattened against this distribution's own shadow jars only. Any
+      // extra classpath jar (e.g. --plugin) may contribute additional shadows, so fall through to
+      // the classpath-hashed cache path instead of reusing the pre-baked jar.
+      val hasExtraJars = classpath.any { entry ->
+        entry.name != "android.jar" &&
+          !entry.toPath().toAbsolutePath().normalize().startsWith(distRoot)
+      }
+      if (!hasExtraJars) {
+        val prebaked = File(distDir, "android-all-flat-$sdk.jar")
+        if (prebaked.isFile) return prebaked
+      }
     }
     val digest = MessageDigest.getInstance("SHA-256")
     for (entry in classpath) {

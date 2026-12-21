@@ -276,6 +276,26 @@ class SimulatorLaunchTest {
             ),
         )
       assertTrue(flatOff.none { it.startsWith("-D${SimulatorJvm.PROPERTY_FLAT_FRAMEWORK_JAR}=") })
+
+      // Extra plugin jars outside distDir may contribute additional shadows and must not reuse the
+      // distribution's pre-baked flat framework jar.
+      val pluginJar =
+        File(root, "plugins/custom-shadow-plugin.jar").apply {
+          parentFile.mkdirs()
+          writeBytes(ByteArray(0))
+        }
+      val withPlugin =
+        SimulatorJvm.command(
+          java = javaBin,
+          classpath = listOf(hostJar, pluginJar),
+          apk = File("/a.apk"),
+          classes = emptyList(),
+          robolectricJvmArgs = emptyList(),
+          properties = mapOf("robolectric.deviceconfig.sdk" to "37"),
+        )
+      assertTrue(
+        withPlugin.none { it.startsWith("-D${SimulatorJvm.PROPERTY_FLAT_FRAMEWORK_JAR}=") },
+      )
     } finally {
       root.deleteRecursively()
     }

@@ -75,7 +75,7 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     if (LazyDexClassProvider.enabled() && jarCollection != null) {
       initLazyDexFromUrls(jarCollection.getUrls());
     }
-    preferApkOverSdkLibraries();
+    preferApkOverSdkLibraries(jarCollection);
     HotSwap.register(this, config);
   }
 
@@ -158,7 +158,7 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
    * framework {@code .class} entries are served from it while compiled resources stay on the
    * untouched {@code android-all-instrumented} jar.
    */
-  private void preferApkOverSdkLibraries() {
+  private void preferApkOverSdkLibraries(JarCollection jarCollection) {
     try {
       java.lang.reflect.Field field =
           org.robolectric.internal.bytecode.SandboxClassLoader.class.getDeclaredField(
@@ -167,7 +167,7 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       ResourceProvider sdk = (ResourceProvider) field.get(this);
       if (sdk == null) return;
       sdkResources = sdk;
-      ResourceProvider flat = openFlatFramework();
+      ResourceProvider flat = openFlatFramework(jarCollection);
       flatResources = flat;
       field.set(
           this,
@@ -208,7 +208,7 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
 
   private ResourceProvider flatResources;
 
-  private static ResourceProvider openFlatFramework() {
+  private static ResourceProvider openFlatFramework(JarCollection jarCollection) {
     String disabledProp = System.getProperty("composeai.simulator.flatFramework");
     String disabledEnv = System.getenv("ANDROID_SIMULATOR_FLAT_FRAMEWORK");
     if ("false".equalsIgnoreCase(disabledProp)
@@ -217,6 +217,9 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
         || "false".equalsIgnoreCase(disabledEnv)
         || "0".equals(disabledEnv)
         || "off".equalsIgnoreCase(disabledEnv)) {
+      return null;
+    }
+    if (hasBundledPluginShadows(jarCollection)) {
       return null;
     }
     String path = System.getProperty("composeai.simulator.flatFrameworkJar");
@@ -228,6 +231,26 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     } catch (MalformedURLException e) {
       System.err.println("android-simulator: ignoring flat framework jar " + path + ": " + e);
       return null;
+    }
+  }
+
+  /**
+   * Whether the APK or extra jars carry a {@code SimulatorPlugin} or Robolectric {@code
+   * ShadowProvider} service entry: such launches may add shadows that the offline-flattened
+   * framework jar was not built against, so they fall back to the untouched framework jar.
+   */
+  private static boolean hasBundledPluginShadows(JarCollection jarCollection) {
+    if (jarCollection == null) return false;
+    URL[] urls = jarCollection.getUrls();
+    if (urls == null || urls.length == 0) return false;
+    try (UrlResourceProvider provider = new UrlResourceProvider(urls)) {
+      return provider.getResource(
+                  "META-INF/services/ee.schimke.composeai.simulator.plugin.SimulatorPlugin")
+              != null
+          || provider.getResource("META-INF/services/org.robolectric.internal.ShadowProvider")
+              != null;
+    } catch (IOException e) {
+      return false;
     }
   }
 
