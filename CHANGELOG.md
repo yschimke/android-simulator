@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.0](https://github.com/yschimke/android-simulator/compare/v1.15.0...v1.16.0) (2026-12-21)
+
+
+### Features
+
+* enable singleShadowMap in pooled/AOT, default computeFrames=false, and prebuild read-only .pack caches for jailed launches ([#666](https://github.com/yschimke/android-simulator/issues/666)) ([6095ae5](https://github.com/yschimke/android-simulator/commit/6095ae5b9dad37c7e0e45c1522cad30016d58379))
+
 ## [1.15.0](https://github.com/yschimke/android-simulator/compare/v1.14.0...v1.15.0) (2026-12-20)
 
 
