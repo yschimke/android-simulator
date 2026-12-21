@@ -376,7 +376,9 @@ class AppSimulatorPoolTest {
             send(out, "{\"type\":\"hello\",\"from\":\"" + role + "\"}");
             if (role.equals("phone")) {
               send(out, "{\"type\":\"message\",\"from\":\"phone\",\"to\":\"watch\",\"path\":\"/ping\"}");
-              System.out.println("phone=" + recv(in));
+              String m = recv(in);
+              while (m.contains("\"type\":\"hello\"")) m = recv(in);
+              System.out.println("phone=" + m);
             } else {
               String m = recv(in);
               while (m.contains("\"type\":\"hello\"")) m = recv(in);
