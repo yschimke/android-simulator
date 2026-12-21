@@ -1102,6 +1102,7 @@ public object AppSimulatorLauncher {
           launch.plugins.isEmpty() &&
           launch.properties.keys.none(::fixedWhenPooled)
       }
+      val pooledUsed = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
       val pooledJvm =
         java.util.concurrent.atomic.AtomicReference(
           pooledIndex?.let { i ->
@@ -1240,27 +1241,57 @@ public object AppSimulatorLauncher {
             apksimPackDir(host, environment, apk, launchNow.properties).takeIf(::isApksimPackReady)
           } else null
         val natives = hostNatives(host, apk, launchNow.sdkOf(device), launchNow.properties)
-        // Only the first start of the pooled app: a restart is a JVM of its own.
-        if (i == pooledIndex) {
-          pooledJvm.getAndSet(null)?.let { jvm ->
-            return bindPooled(
-              jvm,
-              app = apps[i],
-              environment = environment,
-              launch = launchNow,
-              device = device,
-              apk = apk,
-              classes = classes,
-              robolectricProperties = robolectric,
-              deviceProperties = natives.properties + deviceProperties,
-              restore = restoreOf(device, apk),
-              face = faces[device to apk],
-              libraryPath = libraryPath(natives),
-              network = host.sandbox?.network,
-              dexPackDir = dexPackDir,
-              hubAddress = dataLayer?.address,
-            )
+        // Only the first start of each eligible primary app: a restart is a JVM of its own.
+        val takePooled =
+          if (i == pooledIndex) {
+            pooledJvm.getAndSet(null)
+          } else if (
+            pool != null &&
+              i in firsts &&
+              pooledUsed.add(i) &&
+              launch.installs[device].isNullOrEmpty() &&
+              (host.sandbox == null || device !in buses) &&
+              apps.count { it.device == device && it.process == null } == 1 &&
+              launch.plugins.isEmpty() &&
+              launchNow.properties.keys.none(::fixedWhenPooled) &&
+              natives.dirs.all { dir -> nativeRoots(host).any { dir.startsWith(it) } }
+          ) {
+            pool.take(poolKey(launchNow, device), host.sandbox)
+          } else {
+            null
           }
+        if (takePooled != null) {
+          val hubAddr =
+            try {
+              if (dataLayer == null) null
+              else if (i == pooledIndex || takePooled.jail == null) dataLayer.address
+              else {
+                val share =
+                  checkNotNull(takePooled.jail.shareDir) { "pooled jail has no share directory" }
+                dataLayer.addListener(File(share, "dl.sock")).path
+              }
+            } catch (e: Throwable) {
+              runCatching { takePooled.process.destroyForcibly() }
+              takePooled.jail?.let { runCatching { it.close() } }
+              throw e
+            }
+          return bindPooled(
+            takePooled,
+            app = apps[i],
+            environment = environment,
+            launch = launchNow,
+            device = device,
+            apk = apk,
+            classes = classes,
+            robolectricProperties = robolectric,
+            deviceProperties = natives.properties + deviceProperties,
+            restore = restoreOf(device, apk),
+            face = faces[device to apk],
+            libraryPath = libraryPath(natives),
+            network = host.sandbox?.network,
+            dexPackDir = dexPackDir,
+            hubAddress = hubAddr,
+          )
         }
         // The jail is the JVM's own, closed with it: a restart gets a new one, and the old one
         // goes.
