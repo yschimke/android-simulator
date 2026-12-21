@@ -247,6 +247,35 @@ class SimulatorLaunchTest {
         )
       assertTrue(hotSwap.none { it.startsWith("-XX:AOTCache=") })
       assertTrue("-javaagent:${hostJar.path}" in hotSwap)
+
+      // Pre-baked android-all-flat-37.jar beside lib-simulator/ is emitted and mounted read-only.
+      val prebakedFlat = File(dist, "android-all-flat-37.jar").apply { writeBytes(ByteArray(16)) }
+      assertEquals(prebakedFlat, SimulatorJvm.defaultFlatFrameworkFile(listOf(hostJar), 37))
+      val withFlat =
+        SimulatorJvm.command(
+          java = javaBin,
+          classpath = listOf(hostJar),
+          apk = File("/a.apk"),
+          classes = emptyList(),
+          robolectricJvmArgs = emptyList(),
+          properties = mapOf("robolectric.deviceconfig.sdk" to "37"),
+        )
+      assertTrue("-D${SimulatorJvm.PROPERTY_FLAT_FRAMEWORK_JAR}=${prebakedFlat.path}" in withFlat)
+      assertTrue(prebakedFlat in SimulatorJvm.archiveReadFiles(withFlat))
+      val flatOff =
+        SimulatorJvm.command(
+          java = javaBin,
+          classpath = listOf(hostJar),
+          apk = File("/a.apk"),
+          classes = emptyList(),
+          robolectricJvmArgs = emptyList(),
+          properties =
+            mapOf(
+              "robolectric.deviceconfig.sdk" to "37",
+              "composeai.simulator.flatFramework" to "false",
+            ),
+        )
+      assertTrue(flatOff.none { it.startsWith("-D${SimulatorJvm.PROPERTY_FLAT_FRAMEWORK_JAR}=") })
     } finally {
       root.deleteRecursively()
     }

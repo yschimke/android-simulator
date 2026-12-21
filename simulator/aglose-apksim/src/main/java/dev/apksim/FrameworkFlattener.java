@@ -1,0 +1,1284 @@
+/*
+ * Copyright 2026 The apksim authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * Adapted from https://github.com/aglose/apksim (runtime/src/main/java/dev/apksim/FrameworkFlattener.java).
+ * Apksim-specific LazySystemServices, Typeface/FastNativeLoader, and Reflector pregeneration hooks are omitted.
+ */
+package dev.apksim;
+
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.ServiceLoader;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.Deflater;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+import org.objectweb.asm.AnnotationVisitor;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import org.robolectric.internal.ShadowProvider;
+
+/**
+ * Offline framework-jar trampoline flattener (docs/perf-plan.md, B2).
+ *
+ * <p>Robolectric's instrumented Android framework jar wraps every method, constructor, static initializer, and
+ * {@code $$robo$init} call in an {@code invokedynamic} or reflective {@code classInitializing} trampoline. On every
+ * cold launch, linking those call sites spins ~1,100 runtime {@code LambdaForm$MH} hidden classes and burns ~20-30%
+ * of startup time.
+ *
+ * <p>For every framework method that NO shadow in Robolectric's {@link ShadowProvider}s or {@code apksim.jar} can ever
+ * intercept (non-native methods only, so {@link Gaps} keeps counting unshadowed natives), this tool rewrites the
+ * {@code invokedynamic} directly into the underlying {@code invokespecial}/{@code invokestatic} call to the class's
+ * {@code $$robo$$} body. It likewise rewrites unshadowed {@code <clinit>} trampolines to call
+ * {@code __staticInitializer__()} directly, and rewrites {@code $$robo$init()} on classes with no shadow anywhere in
+ * their superclass chain to store {@code InvokeDynamicSupport.NO_SHADOW} directly.
+ *
+ * <p>All {@code $$robo$$} bodies remain intact (so {@code Shadow.directlyOn} and {@code Shadow.invokeConstructor} keep
+ * working), all shadowed methods and all native methods stay untouched, and the original
+ * {@code android-all-instrumented-*.jar} is never modified (keeping {@code APKSIM_FLAT_FRAMEWORK=0} as an instant A/B
+ * switch and preserving {@code resources.arsc} in {@code robolectric.dependency.dir}).
+ *
+ * <p>It also moves the static fields of the classes in {@link #STATICS_APART} into a class of their own
+ * ({@code X$ApksimStatics}), because of how HotSpot runs a static initializer: until a class is fully initialized, each
+ * {@code getstatic}/{@code putstatic} of one of its fields goes through the VM's resolution path again (the interpreter
+ * does not rewrite the instruction, and C1's code calls its patching stub every time), ~0.4 us each instead of a
+ * load. An initializer that loops over its own class's tables pays that per iteration: tagsoup's {@code HTMLScanner}
+ * builds its state index with ~0.8 million of them, 320 ms interpreted or under C1 and 60 ms under C2 where the same
+ * loops over locals take 2-7 ms, and {@code Html.fromHtml} runs it on the main thread. The fields' new holder has no
+ * initializer, so it is initialized at its first use and the loops run at full speed. Of the framework's 46 static
+ * initializers that touch their own statics in a loop, it is the only one with nested loops (the others run a few
+ * hundred iterations, under a millisecond). A class listed there must not have its static fields read by name
+ * (reflection, a shadow's accessor): every {@code getstatic}/{@code putstatic} in the jar that names one is redirected,
+ * nothing else. Nor may it have a {@code <clinit>} of its own beside Robolectric's three instructions: one that is
+ * replayed as it is ({@code ClinitFlattener}) is not redirected.
+ */
+public final class FrameworkFlattener {
+  private static final int ASM = Opcodes.ASM9;
+  private static final String IDS = "org/robolectric/internal/bytecode/InvokeDynamicSupport";
+  private static final String RI = "org/robolectric/internal/bytecode/RobolectricInternals";
+  private static final String IMPLEMENTS_DESC = "Lorg/robolectric/annotation/Implements;";
+  private static final String IMPLEMENTATION_DESC = "Lorg/robolectric/annotation/Implementation;";
+  private static final String FOR_TYPE_DESC = "Lorg/robolectric/util/reflector/ForType;";
+  private static final String DIRECT_DESC = "Lorg/robolectric/util/reflector/Direct;";
+  private static final String WITH_NAME_DESC = "Lorg/robolectric/util/reflector/WithType;";
+  private static final String VERSION = "b2-v17";
+  /** Classes whose static fields live in {@code X$ApksimStatics} (see the class comment). */
+  private static final Set<String> STATICS_APART = Set.of("org/ccil/cowan/tagsoup/HTMLScanner");
+  private static final String STATICS_SUFFIX = "$ApksimStatics";
+  /** Sentinel set meaning every method of a shadowed target class must stay untouched. */
+  private static final Set<String> OPAQUE = Set.of("<OPAQUE>");
+
+  private FrameworkFlattener() {}
+
+  public static void main(String[] args) throws Exception {
+    if (args.length < 3) {
+      System.err.println("usage: FrameworkFlattener <framework-jar> <out-jar> <jar-or-dir>...");
+      System.exit(2);
+    }
+    Path frameworkJar = Path.of(args[0]).toAbsolutePath();
+    Path outJar = Path.of(args[1]).toAbsolutePath();
+    List<Path> scanJars = new ArrayList<>();
+    for (int i = 2; i < args.length; i++) {
+      Path p = Path.of(args[i]).toAbsolutePath();
+      if (Files.isDirectory(p)) {
+        try (var s = Files.list(p)) {
+          s.filter(f -> f.getFileName().toString().endsWith(".jar"))
+              .filter(f -> !f.getFileName().toString().startsWith("android-all-instrumented-"))
+              .filter(f -> !f.getFileName().toString().startsWith("nativeruntime-dist-"))
+              .sorted()
+              .forEach(scanJars::add);
+        }
+      } else if (Files.isRegularFile(p)) {
+        scanJars.add(p);
+      }
+    }
+
+    flattenIfStale(frameworkJar, outJar, scanJars);
+  }
+
+  /**
+   * Flattens {@code frameworkJar} into {@code outJar} using the shadows discovered in {@code scanJars},
+   * skipping work when the sibling {@code .stamp} matches. Returns {@code null} on a cache hit.
+   */
+  public static Stats flattenIfStale(Path frameworkJar, Path outJar, List<Path> scanJars) throws Exception {
+    Path stampFile = outJar.resolveSibling(outJar.getFileName() + ".stamp");
+    long t0 = System.nanoTime();
+    ShadowIndex shadows = discoverShadows(scanJars);
+    String stamp = computeStamp(frameworkJar, shadows);
+    if (Files.isRegularFile(outJar) && Files.isRegularFile(stampFile)
+        && stamp.equals(Files.readString(stampFile).trim())) {
+      return null;
+    }
+
+    Stats stats = flatten(frameworkJar, outJar, shadows);
+    Files.writeString(stampFile, stamp + "\n");
+    long ms = (System.nanoTime() - t0) / 1_000_000;
+    System.err.printf("[apksim] flattened %s -> %s in %d ms (classes=%d shadowedTargets=%d indyFlat=%d indyKept=%d roboInlined=%d clinitFlat=%d clinitInlined=%d ctorPruned=%d ctorInlined=%d initFlat=%d roboDupPruned=%d)%n",
+        frameworkJar.getFileName(), outJar.getFileName(), ms,
+        stats.classes.get(), shadows.shadowedTargets.size(),
+        stats.indyFlat.get(), stats.indyKept.get(), stats.roboInlined.get(),
+        stats.clinitFlat.get(), stats.clinitInlined.get(), stats.ctorPruned.get(), stats.ctorInlined.get(), stats.initFlat.get(),
+        stats.roboDupPruned.get());
+    return stats;
+  }
+
+  private static final class ShadowIndex {
+    /** Normalized dot-form and canonical-dot-form names of every shadowed target class. */
+    final Set<String> shadowedTargets = new HashSet<>();
+    /** Target name (both binary dot and canonical dot forms) -> set of shadowed method names (or OPAQUE). */
+    final Map<String, Set<String>> shadowedMethods = new HashMap<>();
+    /** Target internal name (or dot name) -> method names called via @Direct Reflector (keep $$robo$$). */
+    final Map<String, Set<String>> directMethods = new HashMap<>();
+    /** Target dot/canonical names referenced by @ForType (keep __constructor__ / $$robo$$$__constructor__). */
+    final Set<String> reflectorTargets = new HashSet<>();
+    /** Internal names of classes whose __staticInitializer__ is invoked explicitly (DefaultNativeRuntimeLoader). */
+    final Set<String> deferredStaticInits = new HashSet<>();
+    /** Internal names of all @ForType reflector interfaces discovered across runtime + Robolectric jars. */
+    final Set<String> forTypeInterfaces = new TreeSet<>();
+    /** Raw classfile bytes of each @ForType interface, hashed into the flattener stamp so edits trigger reflattening. */
+    final Map<String, byte[]> forTypeInterfaceBytes = new TreeMap<>();
+
+    boolean isShadowed(String internalName) {
+      String dot = internalName.replace('/', '.');
+      if (shadowedTargets.contains(dot)) return true;
+      String canon = dot.replace('$', '.');
+      return shadowedTargets.contains(canon);
+    }
+
+    boolean isDirectKept(String internalName, String methodName) {
+      String dot = internalName.replace('/', '.');
+      Set<String> s = directMethods.get(dot);
+      if (s != null && (s == OPAQUE || s.contains(methodName))) return true;
+      String canon = dot.replace('$', '.');
+      if (!canon.equals(dot)) {
+        Set<String> s2 = directMethods.get(canon);
+        if (s2 != null && (s2 == OPAQUE || s2.contains(methodName))) return true;
+      }
+      return false;
+    }
+
+    boolean isReflectorTarget(String internalName) {
+      String dot = internalName.replace('/', '.');
+      return reflectorTargets.contains(dot) || reflectorTargets.contains(dot.replace('$', '.'));
+    }
+
+    Set<String> methodsFor(String internalName) {
+      String dot = internalName.replace('/', '.');
+      Set<String> a = shadowedMethods.get(dot);
+      String canon = dot.replace('$', '.');
+      Set<String> b = dot.equals(canon) ? null : shadowedMethods.get(canon);
+      if (a == OPAQUE || b == OPAQUE) return OPAQUE;
+      if (a == null) return b;
+      if (b == null) return a;
+      Set<String> merged = new HashSet<>(a);
+      merged.addAll(b);
+      return merged;
+    }
+  }
+
+  private static final class ShadowClassMeta {
+    final String internalName;
+    String superName;
+    final Set<String> methodNames = new HashSet<>();
+    final List<String> targets = new ArrayList<>();
+    /** If this class is a @ForType reflector interface, its target class names and @Direct method names (or OPAQUE). */
+    final List<String> forTypeTargets = new ArrayList<>();
+    final Set<String> directMethodNames = new HashSet<>();
+    boolean directAll;
+    byte[] rawBytes;
+
+    ShadowClassMeta(String internalName) {
+      this.internalName = internalName;
+    }
+  }
+
+  /**
+   * Discovers every shadow class from both Robolectric's {@link ShadowProvider} SPI and a full ASM scan of
+   * {@code @Implements} across all runtime and library jars.
+   */
+  private static ShadowIndex discoverShadows(List<Path> jars) throws IOException {
+    Map<String, ShadowClassMeta> allClasses = new HashMap<>();
+    Set<String> legacyShadows = new HashSet<>();
+    for (Path jar : jars) {
+      try (ZipFile zf = new ZipFile(jar.toFile())) {
+        Enumeration<? extends ZipEntry> en = zf.entries();
+        while (en.hasMoreElements()) {
+          ZipEntry e = en.nextElement();
+          String name = e.getName();
+          if (!name.endsWith(".class") || name.equals("module-info.class")) continue;
+          byte[] bytes;
+          try (InputStream in = zf.getInputStream(e)) {
+            bytes = in.readAllBytes();
+          }
+          ShadowClassMeta meta = inspectClass(bytes, legacyShadows);
+          if (meta != null) {
+            if (!meta.forTypeTargets.isEmpty()) meta.rawBytes = bytes;
+            allClasses.putIfAbsent(meta.internalName, meta);
+          }
+        }
+      }
+    }
+
+    // Target dot/canonical name -> set of shadow internal names (null value means OPAQUE).
+    Map<String, Set<String>> targetToShadows = new HashMap<>();
+    Set<String> opaqueTargets = new HashSet<>();
+
+    // 1) Every active @Implements class found in the jar scan (skipping unused legacy shadows that GraphicsMode.NATIVE,
+    // SQLiteMode.NATIVE, and LooperMode.PAUSED never select).
+    for (ShadowClassMeta meta : allClasses.values()) {
+      if (isUnusedLegacyShadow(meta.internalName, legacyShadows)) continue;
+      for (String target : meta.targets) {
+        addTargetShadow(targetToShadows, target, meta.internalName);
+      }
+    }
+
+    // 2) Cross-check Robolectric's ShadowProvider SPI (getShadows and getShadowPickerMap).
+    for (ShadowProvider provider : ServiceLoader.load(ShadowProvider.class)) {
+      for (Map.Entry<String, String> entry : provider.getShadows()) {
+        String target = entry.getKey();
+        String shadowInternal = entry.getValue().replace('.', '/');
+        if (isUnusedLegacyShadow(shadowInternal, legacyShadows)) continue;
+        if (allClasses.containsKey(shadowInternal)) {
+          addTargetShadow(targetToShadows, target, shadowInternal);
+        } else {
+          markOpaque(opaqueTargets, target);
+        }
+      }
+      for (Map.Entry<String, String> entry : provider.getShadowPickerMap().entrySet()) {
+        String target = entry.getKey();
+        // Ensure target is recorded as shadowed even if a picker could return null or a class not yet seen.
+        addTargetShadow(targetToShadows, target, null);
+      }
+    }
+
+    ShadowIndex index = new ShadowIndex();
+    // Collect @ForType + @Direct reflector targets so $$robo$$ bodies they invoke stay intact.
+    for (ShadowClassMeta meta : allClasses.values()) {
+      if (!meta.forTypeTargets.isEmpty()) {
+        index.forTypeInterfaces.add(meta.internalName);
+        if (meta.rawBytes != null) index.forTypeInterfaceBytes.put(meta.internalName, meta.rawBytes);
+      }
+      for (String target : meta.forTypeTargets) {
+        String dot = target.replace('/', '.');
+        String canon = dot.replace('$', '.');
+        index.reflectorTargets.add(dot);
+        index.reflectorTargets.add(canon);
+        Set<String> directNames = meta.directAll ? meta.methodNames : meta.directMethodNames;
+        if (!directNames.isEmpty()) {
+          for (String key : (canon.equals(dot) ? List.of(dot) : List.of(dot, canon))) {
+            Set<String> cur = index.directMethods.get(key);
+            if (cur != OPAQUE) {
+              if (cur == null) index.directMethods.put(key, new HashSet<>(directNames));
+              else cur.addAll(directNames);
+            }
+          }
+        }
+      }
+    }
+    // Deferred native static initializers (DefaultNativeRuntimeLoader calls __staticInitializer__ reflectively).
+    try {
+      Class<?> loader = Class.forName("org.robolectric.nativeruntime.DefaultNativeRuntimeLoader", false, FrameworkFlattener.class.getClassLoader());
+      var f = loader.getDeclaredField("DEFERRED_STATIC_INITIALIZERS");
+      f.setAccessible(true);
+      Object val = f.get(null);
+      if (val instanceof Iterable<?> it) {
+        for (Object o : it) {
+          if (o instanceof String s) index.deferredStaticInits.add(s.replace('.', '/'));
+        }
+      }
+    } catch (ClassNotFoundException ignored) {
+      // Unit tests without robolectric-nativeruntime on the classpath.
+    } catch (Throwable t) {
+      throw new IllegalStateException("FrameworkFlattener: cannot read DEFERRED_STATIC_INITIALIZERS", t);
+    }
+
+    Set<String> allTargets = new HashSet<>(targetToShadows.keySet());
+    allTargets.addAll(opaqueTargets);
+    for (String target : allTargets) {
+      index.shadowedTargets.add(target);
+      if (opaqueTargets.contains(target)) {
+        index.shadowedMethods.put(target, OPAQUE);
+        continue;
+      }
+      Set<String> shadowNames = targetToShadows.get(target);
+      Set<String> methods = new HashSet<>();
+      boolean opaque = false;
+      if (shadowNames != null) {
+        for (String sName : shadowNames) {
+          if (sName == null) continue;
+          if (!collectShadowMethods(sName, allClasses, methods, new HashSet<>())) {
+            opaque = true;
+            break;
+          }
+        }
+      }
+      index.shadowedMethods.put(target, opaque ? OPAQUE : methods);
+    }
+    return index;
+  }
+
+  private static void addTargetShadow(Map<String, Set<String>> map, String target, String shadowInternal) {
+    String dot = target.replace('/', '.');
+    String canon = dot.replace('$', '.');
+    Set<String> s1 = map.computeIfAbsent(dot, k -> new HashSet<>());
+    if (shadowInternal != null) s1.add(shadowInternal);
+    if (!canon.equals(dot)) {
+      Set<String> s2 = map.computeIfAbsent(canon, k -> new HashSet<>());
+      if (shadowInternal != null) s2.add(shadowInternal);
+    }
+  }
+
+  private static void markOpaque(Set<String> opaque, String target) {
+    String dot = target.replace('/', '.');
+    opaque.add(dot);
+    opaque.add(dot.replace('$', '.'));
+  }
+
+  private static boolean collectShadowMethods(String internalName, Map<String, ShadowClassMeta> allClasses,
+      Set<String> out, Set<String> visited) {
+    if (internalName == null || internalName.equals("java/lang/Object")) return true;
+    if (!visited.add(internalName)) return true;
+    ShadowClassMeta meta = allClasses.get(internalName);
+    if (meta == null) return false;
+    out.addAll(meta.methodNames);
+    return collectShadowMethods(meta.superName, allClasses, out, visited);
+  }
+
+  private static boolean isUnusedLegacyShadow(String internalName, Set<String> legacyShadows) {
+    return internalName != null && (legacyShadows.contains(internalName)
+        || internalName.startsWith("org/robolectric/shadows/ShadowLegacy")
+        || internalName.equals("org/robolectric/shadows/ShadowNoopNativeAllocationRegistry"));
+  }
+
+  private static ShadowClassMeta inspectClass(byte[] bytes, Set<String> legacyShadows) {
+    ClassReader cr = new ClassReader(bytes);
+    String internalName = cr.getClassName();
+    ShadowClassMeta meta = new ShadowClassMeta(internalName);
+    meta.superName = cr.getSuperName();
+    boolean isModePicker = "org/robolectric/shadows/GraphicsShadowPicker".equals(meta.superName)
+        || "org/robolectric/shadows/SQLiteShadowPicker".equals(meta.superName)
+        || "org/robolectric/shadows/LooperShadowPicker".equals(meta.superName);
+    cr.accept(new ClassVisitor(ASM) {
+      @Override
+      public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
+        if (IMPLEMENTS_DESC.equals(descriptor)) {
+          return new AnnotationVisitor(ASM) {
+            String valueClass;
+            String className;
+
+            @Override
+            public void visit(String name, Object value) {
+              if ("value".equals(name) && value instanceof Type t) {
+                String cls = t.getClassName();
+                if (!"java.lang.Object".equals(cls) && !"void".equals(cls)) valueClass = cls;
+              } else if ("className".equals(name) && value instanceof String s && !s.isEmpty()) {
+                className = s;
+              }
+            }
+
+            @Override
+            public void visitEnd() {
+              if (valueClass != null) meta.targets.add(valueClass);
+              if (className != null) meta.targets.add(className);
+            }
+          };
+        }
+        if (FOR_TYPE_DESC.equals(descriptor)) {
+          return new AnnotationVisitor(ASM) {
+            String valueClass;
+            String className;
+            boolean direct;
+
+            @Override
+            public void visit(String name, Object value) {
+              if ("value".equals(name) && value instanceof Type t) {
+                String cls = t.getClassName();
+                if (!"java.lang.Object".equals(cls) && !"void".equals(cls)) valueClass = cls;
+              } else if ("className".equals(name) && value instanceof String s && !s.isEmpty()) {
+                className = s;
+              } else if ("direct".equals(name) && Boolean.TRUE.equals(value)) {
+                direct = true;
+              }
+            }
+
+            @Override
+            public void visitEnd() {
+              if (valueClass != null) meta.forTypeTargets.add(valueClass);
+              if (className != null) meta.forTypeTargets.add(className);
+              if (direct) meta.directAll = true;
+            }
+          };
+        }
+        return null;
+      }
+
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+        if (!"<init>".equals(name) && !"<clinit>".equals(name)) {
+          meta.methodNames.add(name);
+        }
+        if (isModePicker && "<init>".equals(name)) {
+          return new MethodVisitor(ASM) {
+            boolean afterAload0;
+            boolean seenFirst;
+
+            @Override
+            public void visitVarInsn(int op, int var) {
+              afterAload0 = (op == Opcodes.ALOAD && var == 0);
+            }
+
+            @Override
+            public void visitInsn(int op) {
+              afterAload0 = false;
+            }
+
+            @Override
+            public void visitLdcInsn(Object value) {
+              if (!seenFirst && afterAload0 && value instanceof Type t && t.getSort() == Type.OBJECT) {
+                seenFirst = true;
+                legacyShadows.add(t.getInternalName());
+              }
+              afterAload0 = false;
+            }
+          };
+        }
+        return new MethodVisitor(ASM) {
+          @Override
+          public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
+            if (DIRECT_DESC.equals(desc)) {
+              meta.directMethodNames.add(name);
+              return null;
+            }
+            if (!IMPLEMENTATION_DESC.equals(desc)) return null;
+            return new AnnotationVisitor(ASM) {
+              @Override
+              public void visit(String attr, Object value) {
+                if ("methodName".equals(attr) && value instanceof String s && !s.isEmpty()) {
+                  meta.methodNames.add(s);
+                }
+              }
+            };
+          }
+        };
+      }
+    }, (isModePicker ? 0 : ClassReader.SKIP_CODE) | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+    return meta;
+  }
+
+  private static String computeStamp(Path frameworkJar, ShadowIndex shadows) throws Exception {
+    MessageDigest md = MessageDigest.getInstance("SHA-256");
+    md.update(VERSION.getBytes(StandardCharsets.UTF_8));
+    md.update(new TreeSet<>(STATICS_APART).toString().getBytes(StandardCharsets.UTF_8));
+    md.update(frameworkJar.getFileName().toString().getBytes(StandardCharsets.UTF_8));
+    md.update(Long.toString(Files.size(frameworkJar)).getBytes(StandardCharsets.UTF_8));
+    md.update(Long.toString(Files.getLastModifiedTime(frameworkJar).toMillis()).getBytes(StandardCharsets.UTF_8));
+    TreeMap<String, Set<String>> sorted = new TreeMap<>(shadows.shadowedMethods);
+    for (Map.Entry<String, Set<String>> e : sorted.entrySet()) {
+      md.update(e.getKey().getBytes(StandardCharsets.UTF_8));
+      md.update((byte) '=');
+      for (String m : new TreeSet<>(e.getValue())) {
+        md.update(m.getBytes(StandardCharsets.UTF_8));
+        md.update((byte) ',');
+      }
+      md.update((byte) '\n');
+    }
+    for (Map.Entry<String, byte[]> e : shadows.forTypeInterfaceBytes.entrySet()) {
+      md.update(e.getKey().getBytes(StandardCharsets.UTF_8));
+      md.update((byte) ':');
+      md.update(e.getValue());
+      md.update((byte) '\n');
+    }
+    return HexFormat.of().formatHex(md.digest());
+  }
+
+  public static final class Stats {
+    final AtomicInteger classes = new AtomicInteger();
+    final AtomicInteger indyFlat = new AtomicInteger();
+    final AtomicInteger indyKept = new AtomicInteger();
+    final AtomicInteger roboInlined = new AtomicInteger();
+    final AtomicInteger clinitFlat = new AtomicInteger();
+    final AtomicInteger clinitInlined = new AtomicInteger();
+    final AtomicInteger ctorPruned = new AtomicInteger();
+    final AtomicInteger ctorInlined = new AtomicInteger();
+    final AtomicInteger initFlat = new AtomicInteger();
+    final AtomicInteger roboDupPruned = new AtomicInteger();
+    final AtomicInteger reflectorsPregen = new AtomicInteger();
+  }
+
+  private static boolean skipEntry(String name) {
+    // Unpacked into work/runtime/ (prepare-runtime.sh) or read from work/lib/android-all-instrumented-*.jar.
+    return name.startsWith("native/")
+        || name.startsWith("icu/")
+        || name.startsWith("fonts/")
+        || name.startsWith("hyphen-data/")
+        // res/ is the framework's compiled resources, read from the original jar; but the files directly in res/
+        // (android/debian/vendor.mime.types) are read as class resources by MimeMap's DefaultMimeMapFactory
+        // (issue 599), so they stay in the flat jar.
+        || (name.startsWith("res/") && name.indexOf('/', 4) >= 0)
+        || name.equals("resources.arsc");
+  }
+
+  private static Stats flatten(Path frameworkJar, Path outJar, ShadowIndex shadows) throws Exception {
+    List<String> classEntries = new ArrayList<>();
+    List<String> otherEntries = new ArrayList<>();
+    try (ZipFile zf = new ZipFile(frameworkJar.toFile())) {
+      Enumeration<? extends ZipEntry> en = zf.entries();
+      while (en.hasMoreElements()) {
+        ZipEntry e = en.nextElement();
+        String name = e.getName();
+        if (e.isDirectory() || skipEntry(name)) continue;
+        if (name.endsWith(".class") && !name.equals("module-info.class")) {
+          classEntries.add(name);
+        } else {
+          otherEntries.add(name);
+        }
+      }
+    }
+
+    int threads = Math.max(2, Math.min(12, Runtime.getRuntime().availableProcessors()));
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+    try {
+      // Pass 1: read superclass links, __staticInitializer__ presence, and __robo_data__/$$robo$init/getData in parallel.
+      ConcurrentHashMap<String, String> superOf = new ConcurrentHashMap<>(classEntries.size() * 2);
+      Set<String> hasStaticInit = ConcurrentHashMap.newKeySet();
+      Set<String> hasRoboData = ConcurrentHashMap.newKeySet();
+      // "owner.name" of each static field that moves to its class's X$ApksimStatics, with its descriptor.
+      ConcurrentHashMap<String, String> movedStatics = new ConcurrentHashMap<>();
+      int chunk = Math.max(1, (classEntries.size() + threads - 1) / threads);
+      List<Future<?>> pass1 = new ArrayList<>();
+      for (int i = 0; i < classEntries.size(); i += chunk) {
+        List<String> slice = classEntries.subList(i, Math.min(classEntries.size(), i + chunk));
+        pass1.add(pool.submit(() -> {
+          try (ZipFile zf = new ZipFile(frameworkJar.toFile())) {
+            for (String name : slice) {
+              byte[] bytes;
+              try (InputStream in = zf.getInputStream(zf.getEntry(name))) {
+                bytes = in.readAllBytes();
+              }
+              ClassReader cr = new ClassReader(bytes);
+              String cls = cr.getClassName();
+              String sup = cr.getSuperName();
+              boolean isIface = (cr.getAccess() & Opcodes.ACC_INTERFACE) != 0;
+              if (sup != null) superOf.put(cls, sup);
+              boolean[] roboFlags = new boolean[3]; // 0: __robo_data__, 1: $$robo$init, 2: $$robo$getData
+              cr.accept(new ClassVisitor(ASM) {
+                @Override
+                public org.objectweb.asm.FieldVisitor visitField(int access, String fName, String desc, String sig, Object value) {
+                  // A field with a ConstantValue is set by the VM before any code runs: it stays.
+                  if (STATICS_APART.contains(cls) && (access & Opcodes.ACC_STATIC) != 0 && value == null) {
+                    movedStatics.put(cls + "." + fName, desc);
+                  }
+                  if (!isIface && "__robo_data__".equals(fName) && "Ljava/lang/Object;".equals(desc)
+                      && (access & Opcodes.ACC_PUBLIC) != 0 && (access & Opcodes.ACC_STATIC) == 0) {
+                    roboFlags[0] = true;
+                  }
+                  return null;
+                }
+
+                @Override
+                public MethodVisitor visitMethod(int access, String mName, String desc, String sig, String[] ex) {
+                  if ("__staticInitializer__".equals(mName) && "()V".equals(desc) && (access & Opcodes.ACC_STATIC) != 0) {
+                    hasStaticInit.add(cls);
+                  } else if (!isIface && "$$robo$init".equals(mName) && "()V".equals(desc)
+                      && (access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0) {
+                    roboFlags[1] = true;
+                  } else if (!isIface && "$$robo$getData".equals(mName) && "()Ljava/lang/Object;".equals(desc)
+                      && (access & Opcodes.ACC_PUBLIC) != 0 && (access & Opcodes.ACC_STATIC) == 0) {
+                    roboFlags[2] = true;
+                  }
+                  return null;
+                }
+              }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+              if (roboFlags[0] && roboFlags[1] && roboFlags[2]) hasRoboData.add(cls);
+            }
+          } catch (IOException ex) {
+            throw new java.io.UncheckedIOException(ex);
+          }
+        }));
+      }
+      for (Future<?> f : pass1) f.get();
+      for (String cls : STATICS_APART) {
+        if (superOf.containsKey(cls) && movedStatics.keySet().stream().noneMatch(k -> k.startsWith(cls + "."))) {
+          throw new IllegalStateException("FrameworkFlattener: " + cls + " has no static fields to move (STATICS_APART)");
+        }
+      }
+
+      // Precompute which classes have NO shadow anywhere in their superclass chain.
+      Set<String> noShadowInHierarchy = new HashSet<>(classEntries.size());
+      for (String cls : superOf.keySet()) {
+        if (!hasShadowInHierarchy(cls, superOf, shadows)) noShadowInHierarchy.add(cls);
+      }
+
+      // Pass 2: rewrite classes in parallel into per-slice buffers, then stream sequentially to outJar.
+      Stats stats = new Stats();
+      record RewrittenEntry(String name, byte[] bytes) {}
+      List<Future<List<RewrittenEntry>>> pass2 = new ArrayList<>();
+      for (int i = 0; i < classEntries.size(); i += chunk) {
+        List<String> slice = classEntries.subList(i, Math.min(classEntries.size(), i + chunk));
+        pass2.add(pool.submit(() -> {
+          List<RewrittenEntry> out = new ArrayList<>(slice.size());
+          try (ZipFile zf = new ZipFile(frameworkJar.toFile())) {
+            for (String name : slice) {
+              byte[] bytes;
+              try (InputStream in = zf.getInputStream(zf.getEntry(name))) {
+                bytes = in.readAllBytes();
+              }
+              byte[] rewritten = rewriteClass(bytes, shadows, hasStaticInit, noShadowInHierarchy, hasRoboData, superOf, movedStatics, stats);
+              out.add(new RewrittenEntry(name, rewritten));
+              String cls = name.substring(0, name.length() - ".class".length());
+              if (STATICS_APART.contains(cls)) {
+                out.add(new RewrittenEntry(cls + STATICS_SUFFIX + ".class", staticsHolder(cls, movedStatics)));
+              }
+            }
+          } catch (IOException ex) {
+            throw new java.io.UncheckedIOException(ex);
+          }
+          return out;
+        }));
+      }
+
+      Files.createDirectories(outJar.getParent());
+      Path tmp = outJar.resolveSibling(outJar.getFileName() + ".new");
+      try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp), 1 << 20))) {
+        zos.setLevel(Deflater.DEFAULT_COMPRESSION);
+        for (Future<List<RewrittenEntry>> f : pass2) {
+          for (RewrittenEntry re : f.get()) {
+            ZipEntry ze = new ZipEntry(re.name());
+            zos.putNextEntry(ze);
+            zos.write(re.bytes());
+            zos.closeEntry();
+          }
+        }
+        try (ZipFile zf = new ZipFile(frameworkJar.toFile())) {
+          for (String name : otherEntries) {
+            ZipEntry orig = zf.getEntry(name);
+            ZipEntry ze = new ZipEntry(name);
+            zos.putNextEntry(ze);
+            try (InputStream in = zf.getInputStream(orig)) {
+              in.transferTo(zos);
+            }
+            zos.closeEntry();
+          }
+        }
+      }
+      Files.move(tmp, outJar, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      return stats;
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  private static boolean hasShadowInHierarchy(String cls, Map<String, String> superOf, ShadowIndex shadows) {
+    String cur = cls;
+    int guard = 0;
+    while (cur != null && !cur.equals("java/lang/Object") && guard++ < 128) {
+      if (shadows.isShadowed(cur)) return true;
+      String next = superOf.get(cur);
+      if (next == null) {
+        // Superclass is outside the framework jar (typically a JDK class). Resolve via reflection.
+        try {
+          Class<?> c = Class.forName(cur.replace('/', '.'), false, ClassLoader.getSystemClassLoader());
+          while (c != null && c != Object.class) {
+            if (shadows.isShadowed(c.getName().replace('.', '/'))) return true;
+            c = c.getSuperclass();
+          }
+          return false;
+        } catch (Throwable t) {
+          // Unknown superclass: stay conservative.
+          return true;
+        }
+      }
+      cur = next;
+    }
+    return guard >= 128;
+  }
+
+  /** The class that holds {@code cls}'s moved static fields: public, no initializer, every field public and not final. */
+  private static byte[] staticsHolder(String cls, Map<String, String> movedStatics) {
+    ClassWriter cw = new ClassWriter(0);
+    cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_SUPER | Opcodes.ACC_SYNTHETIC,
+        cls + STATICS_SUFFIX, null, "java/lang/Object", null);
+    for (Map.Entry<String, String> e : new TreeMap<>(movedStatics).entrySet()) {
+      if (!e.getKey().startsWith(cls + ".")) continue;
+      // Volatile is not carried over: none of the listed classes' fields has it (checked where they are dropped).
+      cw.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, e.getKey().substring(cls.length() + 1), e.getValue(), null, null).visitEnd();
+    }
+    cw.visitEnd();
+    return cw.toByteArray();
+  }
+
+  private static byte[] rewriteClass(byte[] bytes, ShadowIndex shadows, Set<String> hasStaticInit,
+      Set<String> noShadowInHierarchy, Set<String> hasRoboData, Map<String, String> superOf,
+      Map<String, String> movedStatics, Stats stats) {
+    ClassReader cr = new ClassReader(bytes);
+    String cls = cr.getClassName();
+    stats.classes.incrementAndGet();
+    boolean classShadowed = shadows.isShadowed(cls);
+    Set<String> shadowedMethodNames = classShadowed ? shadows.methodsFor(cls) : Collections.emptySet();
+    boolean canFlatClinit = hasStaticInit.contains(cls)
+        && (!classShadowed || (shadowedMethodNames != OPAQUE && !shadowedMethodNames.contains("__staticInitializer__")));
+    boolean canFlatInit = noShadowInHierarchy.contains(cls);
+    String sup = superOf.get(cls);
+    boolean canPruneDupRobo = canFlatInit && !classShadowed && hasRoboData.contains(cls)
+        && sup != null && noShadowInHierarchy.contains(sup) && hasRoboData.contains(sup);
+
+    boolean[] modified = {false};
+    org.objectweb.asm.tree.ClassNode cn = new org.objectweb.asm.tree.ClassNode(ASM);
+    cr.accept(new ClassVisitor(ASM, cn) {
+      @Override
+      public org.objectweb.asm.FieldVisitor visitField(int access, String fName, String desc, String sig, Object value) {
+        if (movedStatics.containsKey(cls + "." + fName) && (access & Opcodes.ACC_STATIC) != 0) {
+          if ((access & Opcodes.ACC_VOLATILE) != 0) {
+            throw new IllegalStateException("FrameworkFlattener: " + cls + "." + fName + " is volatile (STATICS_APART)");
+          }
+          modified[0] = true;
+          return null;  // it is X$ApksimStatics' now
+        }
+        return super.visitField(access, fName, desc, sig, value);
+      }
+
+      @Override
+      public MethodVisitor visitMethod(int access, String mName, String desc, String sig, String[] exceptions) {
+        MethodVisitor mv = super.visitMethod(access, mName, desc, sig, exceptions);
+        if (canFlatClinit && "<clinit>".equals(mName) && "()V".equals(desc)) {
+          return new ClinitFlattener(cls, mv, modified, stats);
+        }
+        return new MethodVisitor(ASM, mv) {
+          @Override
+          public void visitLocalVariable(String name, String descriptor, String signature, org.objectweb.asm.Label start,
+              org.objectweb.asm.Label end, int index) {
+            // Drop LocalVariableTable/LocalVariableTypeTable (keeps LineNumberTable for stack traces).
+            modified[0] = true;
+          }
+
+          @Override
+          public void visitFieldInsn(int opcode, String owner, String fName, String fDesc) {
+            if ((opcode == Opcodes.GETSTATIC || opcode == Opcodes.PUTSTATIC) && STATICS_APART.contains(owner)
+                && movedStatics.containsKey(owner + "." + fName)) {
+              owner += STATICS_SUFFIX;
+              modified[0] = true;
+            }
+            super.visitFieldInsn(opcode, owner, fName, fDesc);
+          }
+
+          @Override
+          public void visitInvokeDynamicInsn(String name, String descriptor, Handle bsm, Object... bsmArgs) {
+            if (IDS.equals(bsm.getOwner())) {
+              String bsmName = bsm.getName();
+              if ("bootstrapInit".equals(bsmName) && canFlatInit && "$$robo$init".equals(mName)
+                  && "initializing".equals(name) && ("(L" + cls + ";)Ljava/lang/Object;").equals(descriptor)) {
+                mv.visitInsn(Opcodes.POP);
+                mv.visitFieldInsn(Opcodes.GETSTATIC, IDS, "NO_SHADOW", "Ljava/lang/Object;");
+                modified[0] = true;
+                stats.initFlat.incrementAndGet();
+                return;
+              }
+              if (("bootstrap".equals(bsmName) || "bootstrapStatic".equals(bsmName))
+                  && bsmArgs != null && bsmArgs.length == 2
+                  && bsmArgs[0] instanceof Handle orig && bsmArgs[1] instanceof Integer isNative) {
+                if (isNative == 0 && (!classShadowed
+                    || (shadowedMethodNames != OPAQUE && !shadowedMethodNames.contains(name)))) {
+                  int op = directOpcode(cls, bsmName, descriptor, orig);
+                  if (op != -1) {
+                    mv.visitMethodInsn(op, orig.getOwner(), orig.getName(), orig.getDesc(), orig.isInterface());
+                    modified[0] = true;
+                    stats.indyFlat.incrementAndGet();
+                    return;
+                  }
+                }
+                stats.indyKept.incrementAndGet();
+              }
+            }
+            super.visitInvokeDynamicInsn(name, descriptor, bsm, bsmArgs);
+          }
+        };
+      }
+    }, 0);
+
+    if (inlineAndPruneMethods(cn, cls, shadows, classShadowed, canFlatClinit, canFlatInit, canPruneDupRobo, stats)) {
+      modified[0] = true;
+    }
+    if ("android/app/Activity".equals(cls) && addActivityUiContextOverrides(cn)) {
+      modified[0] = true;
+    }
+    if (!modified[0]) return bytes;
+    ClassWriter cw = new ClassWriter(0);
+    cn.accept(cw);
+    return cw.toByteArray();
+  }
+
+  /**
+   * Robolectric attaches an Activity to the Application's ContextImpl rather than a per-Activity visual ContextImpl,
+   * so ContextWrapper.isUiContext()/isConfigurationContext()/getDisplay() would otherwise see the non-UI application
+   * base. Adding these overrides on Activity makes an Activity (and wrappers over it) a UI context with a display
+   * while letting Application.getDisplay() keep the real UnsupportedOperationException check.
+   */
+  private static boolean addActivityUiContextOverrides(org.objectweb.asm.tree.ClassNode cn) {
+    if (cn.methods == null) cn.methods = new ArrayList<>();
+    boolean added = false;
+    if (cn.methods.stream().noneMatch(m -> "isUiContext".equals(m.name) && "()Z".equals(m.desc))) {
+      var m = new org.objectweb.asm.tree.MethodNode(Opcodes.ACC_PUBLIC, "isUiContext", "()Z", null, null);
+      m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ICONST_1));
+      m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.IRETURN));
+      m.maxStack = 1;
+      m.maxLocals = 1;
+      cn.methods.add(m);
+      added = true;
+    }
+    if (cn.methods.stream().noneMatch(m -> "isConfigurationContext".equals(m.name) && "()Z".equals(m.desc))) {
+      var m = new org.objectweb.asm.tree.MethodNode(Opcodes.ACC_PUBLIC, "isConfigurationContext", "()Z", null, null);
+      m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ICONST_1));
+      m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.IRETURN));
+      m.maxStack = 1;
+      m.maxLocals = 1;
+      cn.methods.add(m);
+      added = true;
+    }
+    if (cn.methods.stream().noneMatch(m -> "getDisplay".equals(m.name) && "()Landroid/view/Display;".equals(m.desc))) {
+      var m = new org.objectweb.asm.tree.MethodNode(Opcodes.ACC_PUBLIC, "getDisplay", "()Landroid/view/Display;", null, null);
+      m.instructions.add(new org.objectweb.asm.tree.VarInsnNode(Opcodes.ALOAD, 0));
+      m.instructions.add(new org.objectweb.asm.tree.MethodInsnNode(
+          Opcodes.INVOKEVIRTUAL, "android/app/Activity", "getDisplayNoVerify", "()Landroid/view/Display;", false));
+      m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ARETURN));
+      m.maxStack = 1;
+      m.maxLocals = 1;
+      cn.methods.add(m);
+      added = true;
+    }
+    return added;
+  }
+
+  /**
+   * Moves flattened {@code $$robo$$} method bodies and unshadowed {@code __staticInitializer__} bodies directly into
+   * their wrapper methods and deletes the now-unused duplicate methods (halving method metadata in {@code app.aot} RW,
+   * Metaspace, and CodeCache). Also prunes unreferenced {@code private __constructor__} wrappers on unshadowed
+   * hierarchies.
+   */
+  private static boolean inlineAndPruneMethods(org.objectweb.asm.tree.ClassNode cn, String cls, ShadowIndex shadows,
+      boolean classShadowed, boolean canFlatClinit, boolean canFlatInit, boolean canPruneDupRobo, Stats stats) {
+    if (cn.methods == null || cn.methods.isEmpty()) return false;
+    Map<String, org.objectweb.asm.tree.MethodNode> byKey = new HashMap<>(cn.methods.size() * 2);
+    for (var m : cn.methods) byKey.put(m.name + m.desc, m);
+
+    // Count all intra-class references to every method of this class (calls, method handles, indy bsmArgs).
+    Map<String, Integer> refCount = new HashMap<>(cn.methods.size() * 2);
+    for (var m : cn.methods) {
+      if (m.instructions == null) continue;
+      for (var insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+        if (insn instanceof org.objectweb.asm.tree.MethodInsnNode mi && cls.equals(mi.owner)) {
+          refCount.merge(mi.name + mi.desc, 1, Integer::sum);
+        } else if (insn instanceof org.objectweb.asm.tree.InvokeDynamicInsnNode indy) {
+          if (indy.bsm != null && cls.equals(indy.bsm.getOwner())) {
+            refCount.merge(indy.bsm.getName() + indy.bsm.getDesc(), 1, Integer::sum);
+          }
+          if (indy.bsmArgs != null) {
+            for (Object a : indy.bsmArgs) {
+              if (a instanceof Handle h && cls.equals(h.getOwner())) {
+                refCount.merge(h.getName() + h.getDesc(), 1, Integer::sum);
+              }
+            }
+          }
+        } else if (insn instanceof org.objectweb.asm.tree.LdcInsnNode ldc && ldc.cst instanceof Handle h && cls.equals(h.getOwner())) {
+          refCount.merge(h.getName() + h.getDesc(), 1, Integer::sum);
+        }
+      }
+    }
+
+    Set<org.objectweb.asm.tree.MethodNode> toRemove = new HashSet<>();
+    boolean changed = false;
+
+    // 1) Inline flattened normal methods: wrapper calls $$robo$$... directly with exact parameter forwarding.
+    for (var wrapper : cn.methods) {
+      if (wrapper.name.startsWith("$$robo$$") || "<init>".equals(wrapper.name) || "<clinit>".equals(wrapper.name)
+          || "__constructor__".equals(wrapper.name)) {
+        continue;
+      }
+      if (shadows.isDirectKept(cls, wrapper.name)) continue;
+      String targetName = pureRoboTrampolineTarget(cls, wrapper);
+      if (targetName == null) continue;
+      String targetKey = targetName + wrapper.desc;
+      if (refCount.getOrDefault(targetKey, 0) != 1) continue;
+      var target = byKey.get(targetKey);
+      if (target == null || target == wrapper) continue;
+      if ((target.access & (Opcodes.ACC_NATIVE | Opcodes.ACC_ABSTRACT)) != 0) continue;
+      if ((target.access & Opcodes.ACC_STATIC) != (wrapper.access & Opcodes.ACC_STATIC)) continue;
+      if (target.instructions == null || target.instructions.size() == 0) continue;
+
+      wrapper.instructions = target.instructions;
+      wrapper.tryCatchBlocks = target.tryCatchBlocks;
+      wrapper.maxStack = target.maxStack;
+      wrapper.maxLocals = target.maxLocals;
+      wrapper.localVariables = null;
+      if ((target.access & Opcodes.ACC_SYNCHRONIZED) != 0) wrapper.access |= Opcodes.ACC_SYNCHRONIZED;
+      if ((target.access & Opcodes.ACC_STRICT) != 0) wrapper.access |= Opcodes.ACC_STRICT;
+      toRemove.add(target);
+      stats.roboInlined.incrementAndGet();
+      changed = true;
+    }
+
+    // 2) Inline __staticInitializer__()V directly into flattened <clinit>()V when not shadowed and not deferred.
+    if (canFlatClinit && !classShadowed && !shadows.deferredStaticInits.contains(cls)
+        && !shadows.isReflectorTarget(cls)) {
+      var clinit = byKey.get("<clinit>()V");
+      var sinit = byKey.get("__staticInitializer__()V");
+      if (clinit != null && sinit != null && refCount.getOrDefault("__staticInitializer__()V", 0) == 1
+          && (sinit.access & (Opcodes.ACC_NATIVE | Opcodes.ACC_ABSTRACT)) == 0
+          && sinit.instructions != null && sinit.instructions.size() > 0
+          && matchesFlattenedClinit(cls, clinit)) {
+        clinit.instructions = sinit.instructions;
+        clinit.tryCatchBlocks = sinit.tryCatchBlocks;
+        clinit.maxStack = sinit.maxStack;
+        clinit.maxLocals = sinit.maxLocals;
+        clinit.localVariables = null;
+        toRemove.add(sinit);
+        stats.clinitInlined.incrementAndGet();
+        changed = true;
+      }
+    }
+
+    // 3) On unshadowed hierarchies (never touched by Shadow.invokeConstructor or @ForType), prune unreferenced
+    // private __constructor__ wrappers and inline straight-line $$robo$$...$__constructor__ bodies into <init>.
+    if (canFlatInit && !classShadowed && !shadows.isReflectorTarget(cls)) {
+      for (var m : cn.methods) {
+        if ("__constructor__".equals(m.name) && (m.access & Opcodes.ACC_PRIVATE) != 0
+            && refCount.getOrDefault(m.name + m.desc, 0) == 0) {
+          toRemove.add(m);
+          stats.ctorPruned.incrementAndGet();
+          changed = true;
+          // Subtract calls made by the pruned __constructor__ so <init> becomes the sole caller of $$robo$$...$__constructor__.
+          if (m.instructions != null) {
+            for (var insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+              if (insn instanceof org.objectweb.asm.tree.MethodInsnNode mi && cls.equals(mi.owner)) {
+                refCount.merge(mi.name + mi.desc, -1, Integer::sum);
+              }
+            }
+          }
+        }
+      }
+      for (var init : cn.methods) {
+        if (!"<init>".equals(init.name)) continue;
+        if (init.tryCatchBlocks != null && !init.tryCatchBlocks.isEmpty()) continue;
+        var tail = matchInitRoboCtorTail(cls, init);
+        if (tail == null) continue;
+        String targetKey = tail.targetName + init.desc;
+        if (refCount.getOrDefault(targetKey, 0) != 1) continue;
+        var target = byKey.get(targetKey);
+        if (target == null || target == init) continue;
+        if ((target.access & (Opcodes.ACC_NATIVE | Opcodes.ACC_ABSTRACT | Opcodes.ACC_STATIC)) != 0) continue;
+        if (target.tryCatchBlocks != null && !target.tryCatchBlocks.isEmpty()) continue;
+        if (target.instructions == null || target.instructions.size() == 0) continue;
+        if (hasFrameNode(target)) continue;
+        // Remove the tail [aload_0, arg loads..., invokespecial $$robo$$...$__constructor__, return] and splice target.
+        for (var cur = tail.tailStart; cur != null; ) {
+          var next = cur.getNext();
+          init.instructions.remove(cur);
+          cur = next;
+        }
+        init.instructions.add(target.instructions);
+        init.maxStack = Math.max(init.maxStack, target.maxStack);
+        init.maxLocals = Math.max(init.maxLocals, target.maxLocals);
+        init.localVariables = null;
+        toRemove.add(target);
+        stats.ctorInlined.incrementAndGet();
+        changed = true;
+      }
+    }
+
+    if (canPruneDupRobo) {
+      // Safe when no method invokespecial's cls.$$robo$init or cls.$$robo$getData directly (Robolectric uses
+      // invokevirtual $$robo$init, which inherits the unshadowed superclass's identical NO_SHADOW implementation
+      // and its public __robo_data__ field).
+      boolean hasSpecial = false;
+      for (var m : cn.methods) {
+        if ("$$robo$init".equals(m.name) || "$$robo$getData".equals(m.name) || m.instructions == null) continue;
+        for (var insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+          if (insn instanceof org.objectweb.asm.tree.MethodInsnNode mi && mi.getOpcode() == Opcodes.INVOKESPECIAL
+              && cls.equals(mi.owner) && ("$$robo$init".equals(mi.name) || "$$robo$getData".equals(mi.name))) {
+            hasSpecial = true;
+            break;
+          }
+        }
+        if (hasSpecial) break;
+      }
+      if (!hasSpecial) {
+        var initM = byKey.get("$$robo$init()V");
+        var getM = byKey.get("$$robo$getData()Ljava/lang/Object;");
+        if (initM != null && getM != null && cn.fields != null) {
+          boolean removedField = cn.fields.removeIf(
+              f -> "__robo_data__".equals(f.name) && "Ljava/lang/Object;".equals(f.desc)
+                  && (f.access & Opcodes.ACC_STATIC) == 0);
+          if (removedField) {
+            toRemove.add(initM);
+            toRemove.add(getM);
+            if (cn.interfaces != null) {
+              cn.interfaces.remove("org/robolectric/internal/bytecode/ShadowedObject");
+            }
+            stats.roboDupPruned.addAndGet(2);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    if (!toRemove.isEmpty()) {
+      cn.methods.removeAll(toRemove);
+    }
+    return changed;
+  }
+
+  private record InitCtorTail(org.objectweb.asm.tree.AbstractInsnNode tailStart, String targetName) {}
+
+  private static boolean hasFrameNode(org.objectweb.asm.tree.MethodNode m) {
+    for (var n = m.instructions.getFirst(); n != null; n = n.getNext()) {
+      if (n.getType() == org.objectweb.asm.tree.AbstractInsnNode.FRAME) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Matches an {@code <init>} whose straight-line prefix (no branches, frames, or local writes) ends in
+   * {@code aload_0; <exact param loads>; invokespecial cls.$$robo$$...$__constructor__; return}.
+   */
+  private static InitCtorTail matchInitRoboCtorTail(String cls, org.objectweb.asm.tree.MethodNode init) {
+    if (init.instructions == null) return null;
+    Type[] args = Type.getArgumentTypes(init.desc);
+    int tailLen = 1 + args.length + 2; // aload_0 + arg loads + invokespecial + return
+    List<org.objectweb.asm.tree.AbstractInsnNode> real = new ArrayList<>();
+    for (var n = init.instructions.getFirst(); n != null; n = n.getNext()) {
+      int t = n.getType();
+      if (t == org.objectweb.asm.tree.AbstractInsnNode.FRAME) return null;
+      if (t == org.objectweb.asm.tree.AbstractInsnNode.LABEL
+          || t == org.objectweb.asm.tree.AbstractInsnNode.LINE) {
+        continue;
+      }
+      if (t == org.objectweb.asm.tree.AbstractInsnNode.JUMP_INSN
+          || t == org.objectweb.asm.tree.AbstractInsnNode.LOOKUPSWITCH_INSN
+          || t == org.objectweb.asm.tree.AbstractInsnNode.TABLESWITCH_INSN
+          || t == org.objectweb.asm.tree.AbstractInsnNode.IINC_INSN) {
+        return null;
+      }
+      int op = n.getOpcode();
+      if (op >= Opcodes.ISTORE && op <= Opcodes.ASTORE) return null;
+      real.add(n);
+    }
+    if (real.size() < tailLen + 2) return null; // must at least have aload_0 + super.<init> before tail
+    int base = real.size() - tailLen;
+    int idx = base;
+    if (!(real.get(idx++) instanceof org.objectweb.asm.tree.VarInsnNode v0)
+        || v0.getOpcode() != Opcodes.ALOAD || v0.var != 0) {
+      return null;
+    }
+    int slot = 1;
+    for (Type a : args) {
+      if (!(real.get(idx++) instanceof org.objectweb.asm.tree.VarInsnNode v)
+          || v.getOpcode() != a.getOpcode(Opcodes.ILOAD) || v.var != slot) {
+        return null;
+      }
+      slot += a.getSize();
+    }
+    if (!(real.get(idx++) instanceof org.objectweb.asm.tree.MethodInsnNode mi)
+        || mi.getOpcode() != Opcodes.INVOKESPECIAL
+        || !cls.equals(mi.owner)
+        || !mi.name.startsWith("$$robo$$")
+        || !mi.name.endsWith("$__constructor__")
+        || !init.desc.equals(mi.desc)) {
+      return null;
+    }
+    if (real.get(idx).getOpcode() != Opcodes.RETURN) return null;
+    return new InitCtorTail(real.get(base), mi.name);
+  }
+
+  /** Returns the {@code $$robo$$...} target method name if {@code m} is a pure parameter-forwarding trampoline, else null. */
+  private static String pureRoboTrampolineTarget(String cls, org.objectweb.asm.tree.MethodNode m) {
+    if (m.tryCatchBlocks != null && !m.tryCatchBlocks.isEmpty()) return null;
+    if (m.instructions == null) return null;
+    boolean isStatic = (m.access & Opcodes.ACC_STATIC) != 0;
+    Type[] args = Type.getArgumentTypes(m.desc);
+    Type ret = Type.getReturnType(m.desc);
+    int expectedLoads = (isStatic ? 0 : 1) + args.length;
+    List<org.objectweb.asm.tree.AbstractInsnNode> real = new ArrayList<>(expectedLoads + 2);
+    for (var n = m.instructions.getFirst(); n != null; n = n.getNext()) {
+      int t = n.getType();
+      if (t == org.objectweb.asm.tree.AbstractInsnNode.LABEL
+          || t == org.objectweb.asm.tree.AbstractInsnNode.LINE
+          || t == org.objectweb.asm.tree.AbstractInsnNode.FRAME) {
+        continue;
+      }
+      real.add(n);
+      if (real.size() > expectedLoads + 2) return null;
+    }
+    if (real.size() != expectedLoads + 2) return null;
+    int idx = 0;
+    int slot = 0;
+    if (!isStatic) {
+      if (!(real.get(idx++) instanceof org.objectweb.asm.tree.VarInsnNode v)
+          || v.getOpcode() != Opcodes.ALOAD || v.var != 0) {
+        return null;
+      }
+      slot = 1;
+    }
+    for (Type a : args) {
+      if (!(real.get(idx++) instanceof org.objectweb.asm.tree.VarInsnNode v)
+          || v.getOpcode() != a.getOpcode(Opcodes.ILOAD) || v.var != slot) {
+        return null;
+      }
+      slot += a.getSize();
+    }
+    if (!(real.get(idx++) instanceof org.objectweb.asm.tree.MethodInsnNode mi)) return null;
+    int expectedOp = isStatic ? Opcodes.INVOKESTATIC : Opcodes.INVOKESPECIAL;
+    if (mi.getOpcode() != expectedOp || !cls.equals(mi.owner) || !mi.name.startsWith("$$robo$$")
+        || !m.desc.equals(mi.desc)) {
+      return null;
+    }
+    var retInsn = real.get(idx);
+    if (retInsn.getOpcode() != ret.getOpcode(Opcodes.IRETURN)) return null;
+    return mi.name;
+  }
+
+  private static boolean matchesFlattenedClinit(String cls, org.objectweb.asm.tree.MethodNode clinit) {
+    if (clinit.tryCatchBlocks != null && !clinit.tryCatchBlocks.isEmpty()) return false;
+    List<org.objectweb.asm.tree.AbstractInsnNode> real = new ArrayList<>(2);
+    for (var n = clinit.instructions.getFirst(); n != null; n = n.getNext()) {
+      int t = n.getType();
+      if (t == org.objectweb.asm.tree.AbstractInsnNode.LABEL
+          || t == org.objectweb.asm.tree.AbstractInsnNode.LINE
+          || t == org.objectweb.asm.tree.AbstractInsnNode.FRAME) {
+        continue;
+      }
+      real.add(n);
+      if (real.size() > 2) return false;
+    }
+    return real.size() == 2
+        && real.get(0) instanceof org.objectweb.asm.tree.MethodInsnNode mi
+        && mi.getOpcode() == Opcodes.INVOKESTATIC
+        && cls.equals(mi.owner)
+        && "__staticInitializer__".equals(mi.name)
+        && "()V".equals(mi.desc)
+        && real.get(1).getOpcode() == Opcodes.RETURN;
+  }
+
+  private static int directOpcode(String cls, String bsmName, String indyDesc, Handle orig) {
+    if (!cls.equals(orig.getOwner())) return -1;
+    if ("bootstrapStatic".equals(bsmName)) {
+      if (orig.getTag() == Opcodes.H_INVOKESTATIC && orig.getDesc().equals(indyDesc)) {
+        return Opcodes.INVOKESTATIC;
+      }
+      return -1;
+    }
+    String expectedDesc = "(L" + cls + ";" + orig.getDesc().substring(1);
+    if (!expectedDesc.equals(indyDesc)) return -1;
+    return switch (orig.getTag()) {
+      case Opcodes.H_INVOKESPECIAL -> Opcodes.INVOKESPECIAL;
+      case Opcodes.H_INVOKEVIRTUAL -> Opcodes.INVOKEVIRTUAL;
+      case Opcodes.H_INVOKEINTERFACE -> Opcodes.INVOKEINTERFACE;
+      default -> -1;
+    };
+  }
+
+  /**
+   * Recognizes Robolectric's exact 3-instruction {@code <clinit>}:
+   * {@code LDC Type(cls); INVOKESTATIC RobolectricInternals.classInitializing(Class)V; RETURN}
+   * with no exception handlers, and rewrites it to {@code INVOKESTATIC cls.__staticInitializer__()V; RETURN}.
+   * Any other {@code <clinit>} is replayed verbatim via ASM's {@link org.objectweb.asm.tree.MethodNode}.
+   */
+  private static final class ClinitFlattener extends org.objectweb.asm.tree.MethodNode {
+    private final String cls;
+    private final MethodVisitor target;
+    private final boolean[] modified;
+    private final Stats stats;
+
+    ClinitFlattener(String cls, MethodVisitor target, boolean[] modified, Stats stats) {
+      super(ASM);
+      this.cls = cls;
+      this.target = target;
+      this.modified = modified;
+      this.stats = stats;
+    }
+
+    @Override
+    public void visitEnd() {
+      if (matchesRoboClinit()) {
+        target.visitCode();
+        target.visitMethodInsn(Opcodes.INVOKESTATIC, cls, "__staticInitializer__", "()V", false);
+        target.visitInsn(Opcodes.RETURN);
+        target.visitMaxs(Math.max(1, maxStack), maxLocals);
+        target.visitEnd();
+        modified[0] = true;
+        stats.clinitFlat.incrementAndGet();
+      } else {
+        accept(target);
+      }
+    }
+
+    private boolean matchesRoboClinit() {
+      if (tryCatchBlocks != null && !tryCatchBlocks.isEmpty()) return false;
+      List<org.objectweb.asm.tree.AbstractInsnNode> real = new ArrayList<>(4);
+      for (var n = instructions.getFirst(); n != null; n = n.getNext()) {
+        int type = n.getType();
+        if (type == org.objectweb.asm.tree.AbstractInsnNode.LABEL
+            || type == org.objectweb.asm.tree.AbstractInsnNode.LINE
+            || type == org.objectweb.asm.tree.AbstractInsnNode.FRAME) {
+          continue;
+        }
+        real.add(n);
+        if (real.size() > 3) return false;
+      }
+      if (real.size() != 3) return false;
+      if (!(real.get(0) instanceof org.objectweb.asm.tree.LdcInsnNode ldc)
+          || !(ldc.cst instanceof Type t)
+          || t.getSort() != Type.OBJECT
+          || !cls.equals(t.getInternalName())) {
+        return false;
+      }
+      if (!(real.get(1) instanceof org.objectweb.asm.tree.MethodInsnNode mi)
+          || mi.getOpcode() != Opcodes.INVOKESTATIC
+          || !RI.equals(mi.owner)
+          || !"classInitializing".equals(mi.name)
+          || !"(Ljava/lang/Class;)V".equals(mi.desc)) {
+        return false;
+      }
+      return real.get(2).getOpcode() == Opcodes.RETURN;
+    }
+  }
+
+}

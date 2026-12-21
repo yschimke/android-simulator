@@ -11,6 +11,9 @@ Specifically:
   optional ASM ClassWriter factory for StackMapTable frame computation.
 - `src/main/java/dev/apksim/BaselineProfile.java` is copied from
   `runtime/src/main/java/dev/apksim/BaselineProfile.java`.
+- `src/main/java/dev/apksim/FrameworkFlattener.java` is adapted from
+  `runtime/src/main/java/dev/apksim/FrameworkFlattener.java` with apksim-only
+  LazySystemServices, Typeface/FastNativeLoader, and Reflector pregeneration hooks omitted.
 - `src/main/java/org/robolectric/internal/bytecode/InvokeDynamicSupport.java` is copied
   from `runtime/src/main/java/org/robolectric/internal/bytecode/InvokeDynamicSupport.java`
   (matching Robolectric 4.18.1) with apksim-only Gaps/ServiceReport hooks removed.

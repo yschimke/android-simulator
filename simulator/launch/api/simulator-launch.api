@@ -761,6 +761,7 @@ public final class ee/schimke/composeai/simulator/launch/RobolectricAndroidAll {
 
 public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field ENV_AOT_CACHE Ljava/lang/String;
+	public static final field ENV_FLAT_FRAMEWORK Ljava/lang/String;
 	public static final field EVENT_POOLED Ljava/lang/String;
 	public static final field HOST_JAR_PREFIX Ljava/lang/String;
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/SimulatorJvm;
@@ -779,6 +780,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_DEVICE_SDCARD Ljava/lang/String;
 	public static final field PROPERTY_DISABLE_PLUGINS Ljava/lang/String;
 	public static final field PROPERTY_EXTRACTORS_DIR Ljava/lang/String;
+	public static final field PROPERTY_FLAT_FRAMEWORK_JAR Ljava/lang/String;
 	public static final field PROPERTY_FORM_FACTOR Ljava/lang/String;
 	public static final field PROPERTY_HOT_SWAP Ljava/lang/String;
 	public static final field PROPERTY_HTTP_PROXY Ljava/lang/String;
@@ -808,7 +810,11 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public final fun dataLayerProperties (ILjava/lang/String;)Ljava/util/Map;
 	public final fun dataLayerProperties (Ljava/lang/String;Ljava/lang/String;)Ljava/util/Map;
 	public final fun defaultAotCacheFile (Ljava/io/File;Ljava/util/List;)Ljava/io/File;
+	public final fun defaultFlatFrameworkFile (Ljava/util/List;I)Ljava/io/File;
+	public static synthetic fun defaultFlatFrameworkFile$default (Lee/schimke/composeai/simulator/launch/SimulatorJvm;Ljava/util/List;IILjava/lang/Object;)Ljava/io/File;
 	public final fun defaultMaxHeap (Ljava/lang/Long;)Ljava/lang/String;
+	public final fun flattenFramework (Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;I)Ljava/io/File;
+	public static synthetic fun flattenFramework$default (Lee/schimke/composeai/simulator/launch/SimulatorJvm;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IILjava/lang/Object;)Ljava/io/File;
 	public final fun getJVM_ARGS ()Ljava/util/List;
 	public final fun getROBOLECTRIC_JVM_ARGS ()Ljava/util/List;
 	public final fun httpProxyProperties (Ljava/lang/String;Ljava/util/List;)Ljava/util/Map;

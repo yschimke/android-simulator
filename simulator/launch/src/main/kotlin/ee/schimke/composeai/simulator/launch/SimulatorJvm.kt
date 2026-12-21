@@ -380,6 +380,14 @@ public object SimulatorJvm {
   /** Environment variable overriding the Project Leyden AOT cache path (or `"off"` to disable). */
   public const val ENV_AOT_CACHE: String = "ANDROID_SIMULATOR_AOT_CACHE"
 
+  /** System property pointing at an offline-flattened `android-all` jar (`FrameworkFlattener`). */
+  public const val PROPERTY_FLAT_FRAMEWORK_JAR: String = "composeai.simulator.flatFrameworkJar"
+
+  /**
+   * Environment variable disabling (`0` / `false` / `off`) or overriding the flat framework jar.
+   */
+  public const val ENV_FLAT_FRAMEWORK: String = "ANDROID_SIMULATOR_FLAT_FRAMEWORK"
+
   private val FORWARDED_UI_PROPERTIES = listOf("sun.java2d.uiScale", "composeai.ui.extraScale")
 
   private val IS_LINUX: Boolean = System.getProperty("os.name", "").lowercase().contains("linux")
@@ -434,6 +442,70 @@ public object SimulatorJvm {
     }
     val hash = digest.digest().take(8).joinToString("") { "%02x".format(it) }
     return File(composeAiCacheDir("simulator/aot"), "simulator-jdk$feature-$hash.aot")
+  }
+
+  /**
+   * Default offline-flattened framework jar location for [classpath] and [sdk]. Prefers a pre-baked
+   * `<distDir>/android-all-flat-<sdk>.jar` beside `lib-simulator/` (as in `sim-guest`), else
+   * `<cache>/simulator/flat/android-all-flat-<sdk>-<hash>.jar`.
+   */
+  public fun defaultFlatFrameworkFile(classpath: List<File>, sdk: Int = 37): File {
+    val distDir =
+      classpath.firstOrNull { it.parentFile?.name == "lib-simulator" }?.parentFile?.parentFile
+    if (distDir != null) {
+      val prebaked = File(distDir, "android-all-flat-$sdk.jar")
+      if (prebaked.isFile) return prebaked
+    }
+    val digest = MessageDigest.getInstance("SHA-256")
+    for (entry in classpath) {
+      digest.update(entry.name.toByteArray())
+      digest.update(0)
+      digest.update(entry.length().toString().toByteArray())
+      digest.update(0)
+      digest.update(entry.lastModified().toString().toByteArray())
+      digest.update('\n'.code.toByte())
+    }
+    val hash = digest.digest().take(8).joinToString("") { "%02x".format(it) }
+    return File(composeAiCacheDir("simulator/flat"), "android-all-flat-$sdk-$hash.jar")
+  }
+
+  /**
+   * Runs `dev.apksim.FrameworkFlattener` offline to rewrite unshadowed Robolectric trampolines in
+   * [frameworkJar] into [outFile] (or [defaultFlatFrameworkFile]), scanning all shadow jars on
+   * [classpath].
+   */
+  public fun flattenFramework(
+    java: File,
+    classpath: List<File>,
+    frameworkJar: File,
+    outFile: File? = null,
+    sdk: Int = 37,
+  ): File {
+    require(frameworkJar.isFile) { "framework jar not found: ${frameworkJar.path}" }
+    val target = outFile ?: defaultFlatFrameworkFile(classpath, sdk)
+    target.parentFile?.mkdirs()
+    val scanJars = classpath.filter {
+      it.isFile &&
+        it.name.endsWith(".jar") &&
+        it.name != "android.jar" &&
+        !it.name.startsWith("android-all-instrumented-") &&
+        !it.name.startsWith("nativeruntime-dist-")
+    }
+    val cmd = buildList {
+      add(java.path)
+      add("-Xmx1g")
+      add("-cp")
+      add(classpath.joinToString(File.pathSeparator) { it.path })
+      add("dev.apksim.FrameworkFlattener")
+      add(frameworkJar.absolutePath)
+      add(target.absolutePath)
+      scanJars.forEach { add(it.absolutePath) }
+    }
+    runAotStep("flatten-framework", cmd)
+    check(target.isFile && target.length() > 0L) {
+      "FrameworkFlattener produced no jar at ${target.path}"
+    }
+    return target
   }
 
   /**
@@ -492,6 +564,11 @@ public object SimulatorJvm {
             add("--add-opens=java.base/java.net=ALL-UNNAMED")
             add("-Djava.awt.headless=true")
             for ((key, value) in trainProps) add("-D$key=$value")
+            if (PROPERTY_FLAT_FRAMEWORK_JAR !in trainProps) {
+              resolveFlatFrameworkFile(classpath, trainProps)?.let {
+                add("-D$PROPERTY_FLAT_FRAMEWORK_JAR=${it.path}")
+              }
+            }
             if (PROPERTY_EXTRACTORS_DIR !in trainProps) {
               extractorsDir(classpath)?.let { add("-D$PROPERTY_EXTRACTORS_DIR=${it.path}") }
             }
@@ -647,6 +724,11 @@ public object SimulatorJvm {
     }
     // The `data` command's extractor jars, `lib-extractors/` beside `lib-simulator/`: named, so a
     // sandbox that reads only the paths its command names reads them too.
+    if (PROPERTY_FLAT_FRAMEWORK_JAR !in properties) {
+      resolveFlatFrameworkFile(classpath, properties)?.let {
+        add("-D$PROPERTY_FLAT_FRAMEWORK_JAR=${it.path}")
+      }
+    }
     if (PROPERTY_EXTRACTORS_DIR !in properties) {
       extractorsDir(classpath)?.let { add("-D$PROPERTY_EXTRACTORS_DIR=${it.path}") }
     }
@@ -654,6 +736,29 @@ public object SimulatorJvm {
     add(classpath.joinToString(File.pathSeparator) { it.path })
     add(LAUNCH_MAIN)
     launchArgs.forEach { add(it.path) }
+  }
+
+  private fun resolveFlatFrameworkFile(
+    classpath: List<File>,
+    properties: Map<String, String>,
+  ): File? {
+    val setting =
+      properties["composeai.simulator.flatFramework"]
+        ?: System.getProperty("composeai.simulator.flatFramework")
+        ?: System.getenv(ENV_FLAT_FRAMEWORK)
+    if (
+      setting.equals("0", ignoreCase = true) ||
+        setting.equals("false", ignoreCase = true) ||
+        setting.equals("off", ignoreCase = true)
+    ) {
+      return null
+    }
+    val sdk = properties["robolectric.deviceconfig.sdk"]?.toIntOrNull() ?: return null
+    val candidate =
+      setting
+        ?.takeIf { it.isNotBlank() && !it.equals("true", ignoreCase = true) && it != "1" }
+        ?.let(::File) ?: defaultFlatFrameworkFile(classpath, sdk)
+    return candidate.takeIf(File::isFile)
   }
 
   /**
@@ -716,8 +821,8 @@ public object SimulatorJvm {
   }
 
   /**
-   * Read-only AOT/CDS archive files (`-XX:AOTCache=` or `-XX:SharedArchiveFile=`) emitted before
-   * [LAUNCH_MAIN] on [command], for callers whose sandbox mounts only explicit read paths.
+   * Read-only archive and flat-framework files emitted before [LAUNCH_MAIN] on [command], for
+   * callers whose sandbox mounts only explicit read paths.
    */
   internal fun archiveReadFiles(command: List<String>): List<File> =
     command
@@ -727,6 +832,8 @@ public object SimulatorJvm {
           arg.startsWith("-XX:AOTCache=") -> File(arg.removePrefix("-XX:AOTCache="))
           arg.startsWith("-XX:SharedArchiveFile=") ->
             File(arg.removePrefix("-XX:SharedArchiveFile="))
+          arg.startsWith("-D$PROPERTY_FLAT_FRAMEWORK_JAR=") ->
+            File(arg.removePrefix("-D$PROPERTY_FLAT_FRAMEWORK_JAR="))
           else -> null
         }?.takeIf(File::isFile)
       }
