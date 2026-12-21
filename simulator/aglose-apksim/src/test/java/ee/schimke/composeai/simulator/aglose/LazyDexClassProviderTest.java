@@ -176,4 +176,70 @@ public class LazyDexClassProviderTest {
       assertEquals(1, warm.diskCacheHits());
     }
   }
+
+  @Test
+  public void packedClassCacheRoundTripsV2AndReadsLegacyV1() throws Exception {
+    Path root = tmp.newFolder("pack-v2-v1").toPath();
+    String key = "test-key";
+    String[] names = new String[] {"00000001-nf.pack", "00000002-nf.pack"};
+
+    // Write v2 packs via PackedClassCache.flush().
+    PackedClassCache writer = new PackedClassCache(root, key, "apk1", names);
+    assertFalse(writer.allPacksPresent());
+    byte[] a = new byte[] {1, 2, 3, 4};
+    byte[] b = new byte[] {5, 6, 7, 8, 9};
+    writer.put(0, "com/example/A", a);
+    writer.put(1, "com/example/B", b);
+    writer.flush();
+
+    // Read v2 packs back via mmap + flat index.
+    PackedClassCache reader = new PackedClassCache(root, key, "apk1", names);
+    assertTrue(reader.allPacksPresent());
+    org.junit.Assert.assertArrayEquals(a, reader.get(0, "com/example/A"));
+    org.junit.Assert.assertArrayEquals(b, reader.get(1, "com/example/B"));
+    java.util.Map<String, PackedClassCache.Slice> flat = reader.buildFlatIndex();
+    assertEquals(2, flat.size());
+    org.junit.Assert.assertArrayEquals(a, flat.get("com/example/A").copy());
+    org.junit.Assert.assertArrayEquals(b, flat.get("com/example/B").copy());
+
+    // Write a legacy v1 pack file and verify PackedClassCache still reads it cleanly.
+    Path v1Dir = root.resolve("legacy-v1");
+    Files.createDirectories(v1Dir);
+    Path v1File = v1Dir.resolve("deadbeef-nf.pack");
+    try (java.io.DataOutputStream out = new java.io.DataOutputStream(Files.newOutputStream(v1File))) {
+      out.writeInt(0x41504B43); // MAGIC
+      out.writeInt(1); // VERSION_V1
+      out.writeInt(1); // count
+      byte[] nameBytes = "com/example/Legacy".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      out.writeShort(nameBytes.length);
+      out.write(nameBytes);
+      out.writeInt(3);
+      out.write(new byte[] {9, 8, 7});
+    }
+    PackedClassCache v1Reader =
+        new PackedClassCache(root, "legacy-v1", "apk2", new String[] {"deadbeef-nf.pack"});
+    assertTrue(v1Reader.allPacksPresent());
+    org.junit.Assert.assertArrayEquals(new byte[] {9, 8, 7}, v1Reader.get(0, "com/example/Legacy"));
+
+    // Corrupt v2 and v1 packs with Integer.MAX_VALUE payload length must be rejected (no overflow).
+    Path badDir = root.resolve("corrupt");
+    Files.createDirectories(badDir);
+    Path badV2 = badDir.resolve("bad-v2.pack");
+    try (java.io.DataOutputStream out = new java.io.DataOutputStream(Files.newOutputStream(badV2))) {
+      out.writeInt(0x41504B43); // MAGIC
+      out.writeInt(2); // VERSION_V2
+      out.writeInt(1); // count
+      out.writeInt(20); // indexOffset
+      out.writeInt(0); // 4-byte dummy payload
+      byte[] nameBytes = "com/example/Bad".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      out.writeShort(nameBytes.length);
+      out.write(nameBytes);
+      out.writeInt(16); // dataOff
+      out.writeInt(Integer.MAX_VALUE); // dataLen overflow
+    }
+    PackedClassCache badV2Reader =
+        new PackedClassCache(root, "corrupt", "apk3", new String[] {"bad-v2.pack"});
+    assertFalse(badV2Reader.allPacksPresent());
+    org.junit.Assert.assertNull(badV2Reader.get(0, "com/example/Bad"));
+  }
 }
