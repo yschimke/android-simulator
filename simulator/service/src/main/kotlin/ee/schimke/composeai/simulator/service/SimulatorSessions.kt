@@ -1223,6 +1223,29 @@ class SimulatorSessions(
   internal fun recentLaunches(): List<SimulatorRecentLaunchV1> =
     synchronized(recentLaunchHistory) { recentLaunchHistory.toList() }
 
+  private fun recordRecentLaunch(summary: SimulatorRecentLaunchV1) {
+    synchronized(recentLaunchHistory) {
+      recentLaunchHistory.addFirst(summary)
+      while (recentLaunchHistory.size > 10) recentLaunchHistory.removeLast()
+    }
+  }
+
+  private fun stderrHint(process: SimulatorProcess): String? {
+    val lines = runCatching {
+      process.stderrTail()
+    }
+      .getOrNull()
+      .orEmpty()
+      .filter { it.isNotBlank() }
+    val raw =
+      lines.lastOrNull { "Caused by:" in it || "Exception" in it || "Error" in it || "FATAL" in it }
+        ?: lines.lastOrNull()
+        ?: return null
+    return (SimulatorControlPolicy.redact(JsonPrimitive(raw.trim()), runtime.hostRoots())
+        as JsonPrimitive)
+      .content
+  }
+
   private fun finishLaunch(session: Session, outcome: String, code: String? = null) {
     val timeline = session.timeline
     val now = clock()
@@ -1271,11 +1294,17 @@ class SimulatorSessions(
         dexDiskHits = (dex?.get("diskCacheHits") as? JsonPrimitive)?.intOrNull,
         dexTranslated = (dex?.get("translatedClasses") as? JsonPrimitive)?.intOrNull,
         dexTranslateMs = (dex?.get("translateMs") as? JsonPrimitive)?.longOrNull,
+        error =
+          if (outcome == "live") null
+          else
+            (session.failureReason ?: code)?.let { raw ->
+              (SimulatorControlPolicy.redact(JsonPrimitive(raw), runtime.hostRoots())
+                  as JsonPrimitive)
+                .content
+                .take(200)
+            },
       )
-    synchronized(recentLaunchHistory) {
-      recentLaunchHistory.addFirst(summary)
-      while (recentLaunchHistory.size > 10) recentLaunchHistory.removeLast()
-    }
+    recordRecentLaunch(summary)
     val breakdown =
       phases
         .filter { it.durationMillis != null }
@@ -1393,6 +1422,7 @@ class SimulatorSessions(
     }
     onLog("serve: simulator session ${session.id}: starting ${device.id}")
     // In flight until it is up: the session is not paused or hibernated under a boot.
+    val deviceStartAt = clock()
     starter.execute {
       try {
         // A device that reached its first frame on an earlier try (and failed after, in its
@@ -1413,6 +1443,34 @@ class SimulatorSessions(
         releaseBootSlot(session, device)
         applyFixture(session, process, listOf(device))?.let { error(it) }
         runCatching { learnDisplay(session, device) }
+        val startup = session.timeline.childStartup()[device.id]
+        val dex = startup?.get("dex") as? JsonObject
+        recordRecentLaunch(
+          SimulatorRecentLaunchV1(
+            mode = "${session.mode.id}:${device.id}",
+            outcome = "live",
+            totalMs = (clock() - deviceStartAt).coerceAtLeast(0),
+            pooled =
+              (startup?.get("pooled") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull(),
+            dexTranslator = (startup?.get("dexTranslator") as? JsonPrimitive)?.contentOrNull,
+            singleShadowMap =
+              (startup?.get("singleShadowMap") as? JsonPrimitive)
+                ?.contentOrNull
+                ?.toBooleanStrictOrNull(),
+            aotCache =
+              (startup?.get("aotCache") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull(),
+            flatFramework =
+              (startup?.get("flatFramework") as? JsonPrimitive)
+                ?.contentOrNull
+                ?.toBooleanStrictOrNull(),
+            sandboxMs = (startup?.get("sandboxMs") as? JsonPrimitive)?.longOrNull,
+            applicationMs = (startup?.get("applicationMs") as? JsonPrimitive)?.longOrNull,
+            firstActivityMs = (startup?.get("firstActivityMs") as? JsonPrimitive)?.longOrNull,
+            dexDiskHits = (dex?.get("diskCacheHits") as? JsonPrimitive)?.intOrNull,
+            dexTranslated = (dex?.get("translatedClasses") as? JsonPrimitive)?.intOrNull,
+            dexTranslateMs = (dex?.get("translateMs") as? JsonPrimitive)?.longOrNull,
+          ),
+        )
         session.startingDevices -= device
         session.laneVersion.incrementAndGet()
         session.lastInputMillis = clock()
@@ -1422,6 +1480,16 @@ class SimulatorSessions(
             (it as JsonPrimitive).content
           }
         onLog("serve: simulator session ${session.id}: ${device.id} failed to start: $reason")
+        val hint = stderrHint(process)
+        val errorSummary = if (hint != null) "$reason — $hint" else reason
+        recordRecentLaunch(
+          SimulatorRecentLaunchV1(
+            mode = "${session.mode.id}:${device.id}",
+            outcome = "failed",
+            totalMs = (clock() - deviceStartAt).coerceAtLeast(0),
+            error = errorSummary.take(240),
+          ),
+        )
         session.deviceFailures[device] = reason
         session.startingDevices -= device
         session.waiting += device

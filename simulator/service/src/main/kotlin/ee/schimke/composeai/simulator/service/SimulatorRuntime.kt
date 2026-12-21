@@ -435,6 +435,7 @@ class LauncherSimulatorRuntime(
     // build takes up to a minute, and [SimulatorPrewarm] has normally done it already, in which
     // case the cache answers at once and the session goes straight to booting.
     for ((device, given) in launch.apks) {
+      if (device in launch.deferred) continue
       val apk = AppSimulatorLauncher.hostApk(given, dwfRuntime)
       if (!AppSimulatorLauncher.isPrepared(apk, host)) onEvent(device, CONVERSION_EVENT)
       AppSimulatorLauncher.prepare(apk, host)
