@@ -888,10 +888,56 @@ public object AppSimulatorLauncher {
               output.lines().takeLast(5).joinToString(" | "),
           )
         }
-        exit == 0 && isApksimPackReady(packDir)
+        val ok = exit == 0 && isApksimPackReady(packDir)
+        if (ok) {
+          val apkDir = packDir.parentFile
+          apkDir?.setLastModified(System.currentTimeMillis())
+          apkDir?.parentFile?.let { packsRoot ->
+            pruneApksimPacks(packsRoot, host.cacheKeepApks, host.cacheMaxBytes, apkDir, packDir)
+          }
+        }
+        ok
       }
       .onFailure { System.err.println("android-simulator: .pack prebuild skipped: ${it.message}") }
       .getOrDefault(false)
+  }
+
+  /**
+   * Bounds `<cacheRoot>/apksim-packs/` by [keepApks] and [maxBytes] (LRU by mtime), while keeping
+   * [keepApkDir] and its active [keepStampDir].
+   */
+  internal fun pruneApksimPacks(
+    packsRoot: File,
+    keepApks: Int,
+    maxBytes: Long,
+    keepApkDir: File? = null,
+    keepStampDir: File? = null,
+  ) {
+    if (!packsRoot.isDirectory) return
+    val keepApkCanon = keepApkDir?.absoluteFile
+    val keepStampCanon = keepStampDir?.absoluteFile
+    if (keepApkCanon != null && keepStampCanon != null) {
+      keepApkCanon
+        .listFiles { f -> f.isDirectory && f.absoluteFile != keepStampCanon }
+        ?.forEach { runCatching { it.deleteRecursively() } }
+    }
+    val apkDirs =
+      packsRoot.listFiles { f -> f.isDirectory }.orEmpty().sortedByDescending { it.lastModified() }
+    var keptCount = 0
+    var keptBytes = 0L
+    for (dir in apkDirs) {
+      val size = runCatching {
+        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+      }
+        .getOrDefault(0L)
+      val isCurrent = keepApkCanon != null && dir.absoluteFile == keepApkCanon
+      if (isCurrent || (keptCount < keepApks && (keptBytes + size <= maxBytes || keptCount == 0))) {
+        keptCount++
+        keptBytes += size
+      } else {
+        runCatching { dir.deleteRecursively() }
+      }
+    }
   }
 
   private fun convert(
@@ -907,7 +953,9 @@ public object AppSimulatorLauncher {
         if (host.sandbox != null) {
           val packDir = apksimPackDir(host, environment, apk, launchProperties)
           val already = isApksimPackReady(packDir)
-          if (!already) {
+          if (already) {
+            packDir.parentFile?.setLastModified(System.currentTimeMillis())
+          } else {
             prebuildApksimPack(
               environment,
               host,
@@ -1533,6 +1581,8 @@ public object AppSimulatorLauncher {
           SimulatorJvm.PROPERTY_POOLED,
           // Plugins are discovered and their shadows installed as the sandbox is built.
           SimulatorJvm.PROPERTY_DISABLE_PLUGINS,
+          // InvokeDynamicSupport reads this into a static final field during pooled warmup.
+          "composeai.simulator.singleShadowMap",
           "composeai.simulator.image",
           "composeai.simulator.instrument",
           "java.io.tmpdir",

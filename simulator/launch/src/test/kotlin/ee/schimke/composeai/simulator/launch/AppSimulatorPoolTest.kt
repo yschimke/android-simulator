@@ -123,8 +123,37 @@ class AppSimulatorPoolTest {
     assertTrue(AppSimulatorLauncher.fixedWhenPooled("robolectric.offline"))
     assertTrue(AppSimulatorLauncher.fixedWhenPooled(SimulatorJvm.PROPERTY_FORM_FACTOR))
     assertTrue(AppSimulatorLauncher.fixedWhenPooled(SimulatorJvm.PROPERTY_DISABLE_PLUGINS))
+    assertTrue(AppSimulatorLauncher.fixedWhenPooled("composeai.simulator.singleShadowMap"))
     assertFalse(AppSimulatorLauncher.fixedWhenPooled(SimulatorJvm.PROPERTY_LOCATION))
     assertFalse(AppSimulatorLauncher.fixedWhenPooled(SimulatorJvm.PROPERTY_QUALIFIERS))
+  }
+
+  @Test
+  fun `pruneApksimPacks enforces keepApks and maxBytes while preserving the current entry`() {
+    val root = tmp.newFolder("apksim-packs")
+    fun entry(name: String, mtime: Long, bytes: Int): Pair<File, File> {
+      val apkDir = File(root, name).apply { mkdirs() }
+      val stampDir = File(apkDir, "stamp1").apply { mkdirs() }
+      File(stampDir, "a.pack").writeBytes(ByteArray(bytes))
+      apkDir.setLastModified(mtime)
+      return apkDir to stampDir
+    }
+    val (oldApk, _) = entry("old", 1_000L, 100)
+    val (midApk, _) = entry("mid", 2_000L, 100)
+    val (newApk, newStamp) = entry("new", 3_000L, 100)
+    val staleStamp = File(newApk, "old-stamp").apply { mkdirs() }
+
+    AppSimulatorLauncher.pruneApksimPacks(
+      packsRoot = root,
+      keepApks = 2,
+      maxBytes = 250,
+      keepApkDir = newApk,
+      keepStampDir = newStamp,
+    )
+    assertFalse(oldApk.exists(), "oldest entry past keepApks should be pruned")
+    assertTrue(midApk.exists(), "second newest entry within limits should stay")
+    assertTrue(newApk.exists(), "current entry should stay")
+    assertFalse(staleStamp.exists(), "superseded stamp in current entry should be pruned")
   }
 
   @Test
