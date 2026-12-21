@@ -72,10 +72,18 @@ public final class StandbyWarmup {
     run(sandbox, configuration);
   }
 
+  private static volatile boolean running;
+
+  /** True while {@link #run} is executing its throwaway framework warmup lifecycle. */
+  public static boolean isRunning() {
+    return running;
+  }
+
   /** Runs a framework-only warmup inside the sandbox on the main thread, then resets state. */
   public static void run(AndroidSandbox sandbox, ConfigurationStrategy.Configuration configuration) {
     if (!enabled()) return;
     long t0 = System.nanoTime();
+    running = true;
     try {
       // Guava Resources.getResource("build.prop") inside DefaultNativeRuntimeLoader reads the
       // thread context classloader; without this, a pooled JVM or --train-aot fails to load
@@ -104,6 +112,8 @@ public final class StandbyWarmup {
         throw new RuntimeException("AOT training warmup failed", t);
       }
       System.err.println("android-simulator: standby warmup skipped: " + t);
+    } finally {
+      running = false;
     }
   }
 
