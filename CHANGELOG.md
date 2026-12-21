@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.17.0](https://github.com/yschimke/android-simulator/compare/v1.16.0...v1.17.0) (2026-12-21)
+
+
+### Features
+
+* **datalayer:** add standalone zero-dependency Rust sim-transport/1 broker ([#674](https://github.com/yschimke/android-simulator/issues/674)) ([d816476](https://github.com/yschimke/android-simulator/commit/d816476213e71a9d26481089152c115e07c04288))
+* **launch:** pool secondary devices in paired sessions via multi-socket DataLayerHub ([#673](https://github.com/yschimke/android-simulator/issues/673)) ([15a818c](https://github.com/yschimke/android-simulator/commit/15a818c4ef08642121c1c650c1a683e52850e339))
+* pool paired-app launches, match AOT heap, and expose runtime/launch diagnostics on /status ([#670](https://github.com/yschimke/android-simulator/issues/670)) ([68ade00](https://github.com/yschimke/android-simulator/commit/68ade00e0b15fc6d666959ccf27fd4e62e6ee2d1))
+* port offline FrameworkFlattener (android-all-flat-37.jar) and pre-bake in sim-guest ([#671](https://github.com/yschimke/android-simulator/issues/671)) ([3d294ab](https://github.com/yschimke/android-simulator/commit/3d294ab846053a52368f255f9cc0d564beba9592))
+* **service:** hide Android API level selector by default ([#668](https://github.com/yschimke/android-simulator/issues/668)) ([989efd7](https://github.com/yschimke/android-simulator/commit/989efd7a89b312e0994b90de61b629d58386c4ae))
+
+
+### Bug Fixes
+
+* **launch:** preserve JVM pooling for apps with secondary processes ([#672](https://github.com/yschimke/android-simulator/issues/672)) ([8149783](https://github.com/yschimke/android-simulator/commit/81497837b7cc96c2c1553dad86a4734d2780afd3))
+
 ## [1.16.0](https://github.com/yschimke/android-simulator/compare/v1.15.0...v1.16.0) (2026-12-21)
 
 
