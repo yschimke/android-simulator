@@ -132,9 +132,11 @@ public final class LazyDexClassProvider implements Closeable {
   private static final TypeHeader MISSING_HEADER =
       new TypeHeader("java/lang/Object", new String[0], false);
 
+  private final int dexCount;
   private final List<DexFile> dexes;
   private final ThreadLocal<DexFile[]> threadDexes;
   private final Map<String, Integer> classIndex;
+  private final Map<String, PackedClassCache.Slice> packedIndex;
   private final Set<String> dexInterfaces;
   private final ZipFile androidJar;
   private final ClassLoader fallbackLoader;
@@ -155,8 +157,10 @@ public final class LazyDexClassProvider implements Closeable {
   private volatile boolean stopPretranslate;
 
   private LazyDexClassProvider(
+      int dexCount,
       List<DexFile> dexes,
       Map<String, Integer> classIndex,
+      Map<String, PackedClassCache.Slice> packedIndex,
       Set<String> dexInterfaces,
       ZipFile androidJar,
       ClassLoader fallbackLoader,
@@ -164,8 +168,10 @@ public final class LazyDexClassProvider implements Closeable {
       PackedClassCache packCache,
       List<String> seeds,
       long initNanos) {
+    this.dexCount = dexCount;
     this.dexes = dexes;
     this.classIndex = classIndex;
+    this.packedIndex = packedIndex;
     this.dexInterfaces = dexInterfaces;
     this.androidJar = androidJar;
     this.fallbackLoader = fallbackLoader;
@@ -173,15 +179,17 @@ public final class LazyDexClassProvider implements Closeable {
     this.packCache = packCache;
     this.initNanos = initNanos;
     this.threadDexes =
-        ThreadLocal.withInitial(
-            () -> {
-              DexFile[] copies = new DexFile[dexes.size()];
-              for (int i = 0; i < dexes.size(); i++) {
-                copies[i] = dexes.get(i).view();
-              }
-              return copies;
-            });
-    if (pretranslateEnabled() && !seeds.isEmpty()) {
+        dexes.isEmpty()
+            ? null
+            : ThreadLocal.withInitial(
+                () -> {
+                  DexFile[] copies = new DexFile[dexes.size()];
+                  for (int i = 0; i < dexes.size(); i++) {
+                    copies[i] = dexes.get(i).view();
+                  }
+                  return copies;
+                });
+    if (packedIndex == null && pretranslateEnabled() && !seeds.isEmpty()) {
       startPretranslate(seeds);
     }
   }
@@ -201,12 +209,11 @@ public final class LazyDexClassProvider implements Closeable {
       Path cacheDir)
       throws IOException {
     long t0 = System.nanoTime();
-    List<DexFile> dexes = new ArrayList<>();
     List<String> dexNames = new ArrayList<>();
     List<Integer> dexCrcs = new ArrayList<>();
-    byte[] baselineBytes = null;
+    List<ZipEntry> dexEntries = new ArrayList<>();
+    ZipEntry baselineEntry = null;
     try (ZipFile zip = new ZipFile(apk.toFile())) {
-      List<ZipEntry> dexEntries = new ArrayList<>();
       Enumeration<? extends ZipEntry> entries = zip.entries();
       while (entries.hasMoreElements()) {
         ZipEntry e = entries.nextElement();
@@ -216,78 +223,143 @@ public final class LazyDexClassProvider implements Closeable {
         } else if (BaselineProfile.ENTRY.equals(name)
             && e.getSize() > 0
             && e.getSize() <= BaselineProfile.MAX_BYTES) {
-          try (InputStream in = zip.getInputStream(e)) {
-            baselineBytes = in.readAllBytes();
-          } catch (IOException ignored) {
-          }
+          baselineEntry = e;
         }
       }
       dexEntries.sort(Comparator.comparingInt(LazyDexClassProvider::dexOrder));
       for (ZipEntry e : dexEntries) {
-        try (InputStream in = zip.getInputStream(e)) {
-          byte[] bytes = in.readAllBytes();
-          dexes.add(new DexFile(ByteBuffer.wrap(bytes)));
-          dexNames.add(e.getName());
-          dexCrcs.add((int) e.getCrc());
+        dexNames.add(e.getName());
+        dexCrcs.add((int) e.getCrc());
+      }
+
+      PackedClassCache packCache = null;
+      if (cacheDir != null && !dexCrcs.isEmpty()) {
+        String modeSuffix = computeFrames ? "f" : "nf";
+        String[] packNames = new String[dexCrcs.size()];
+        for (int i = 0; i < dexCrcs.size(); i++) {
+          packNames[i] = String.format("%08x-%s.pack", dexCrcs.get(i), modeSuffix);
+        }
+        String apkKey = dexFingerprint(dexCrcs);
+        packCache = new PackedClassCache(cacheDir, translatorKey(computeFrames), apkKey, packNames);
+        if (Files.isRegularFile(cacheDir.resolve(DexPackPrebuilder.READY_MARKER))
+            && packCache.allPacksPresent()) {
+          Map<String, PackedClassCache.Slice> packedIndex = packCache.buildFlatIndex();
+          long initNanos = System.nanoTime() - t0;
+          return new LazyDexClassProvider(
+              dexCrcs.size(),
+              List.of(),
+              Map.of(),
+              packedIndex,
+              Set.of(),
+              null,
+              fallbackLoader,
+              computeFrames,
+              packCache,
+              List.of(),
+              initNanos);
         }
       }
-    }
 
-    int totalDefs = 0;
-    for (DexFile dex : dexes) totalDefs += dex.classDefsSize;
-    Map<String, Integer> classIndex = new HashMap<>(totalDefs * 2);
-    Set<String> dexInterfaces = new HashSet<>(totalDefs / 4 + 16);
-    for (int d = 0; d < dexes.size(); d++) {
-      DexFile dex = dexes.get(d);
-      for (int i = 0; i < dex.classDefsSize; i++) {
-        int def = dex.classDefOffset(i);
-        String desc = dex.type(dex.i32(def));
-        if (desc.length() > 2 && desc.charAt(0) == 'L') {
-          String internal = desc.substring(1, desc.length() - 1);
-          if (classIndex.putIfAbsent(internal, (d << 16) | i) == null) {
-            int access = dex.i32(def + 4);
-            if ((access & ACC_INTERFACE) != 0) {
-              dexInterfaces.add(internal);
+      byte[] baselineBytes = null;
+      if (baselineEntry != null) {
+        try (InputStream in = zip.getInputStream(baselineEntry)) {
+          baselineBytes = in.readAllBytes();
+        } catch (IOException ignored) {
+        }
+      }
+
+      int n = dexEntries.size();
+      DexFile[] dexArr = new DexFile[n];
+      int workers = n <= 2 ? 1 : Math.min(4, Math.min(n, Runtime.getRuntime().availableProcessors()));
+      if (workers <= 1) {
+        for (int i = 0; i < n; i++) {
+          try (InputStream in = zip.getInputStream(dexEntries.get(i))) {
+            dexArr[i] = new DexFile(ByteBuffer.wrap(in.readAllBytes()));
+          }
+        }
+      } else {
+        AtomicInteger next = new AtomicInteger();
+        IOException[] err = new IOException[1];
+        Thread[] threads = new Thread[workers];
+        for (int w = 0; w < workers; w++) {
+          Thread t =
+              new Thread(
+                  () -> {
+                    int idx;
+                    while (err[0] == null && (idx = next.getAndIncrement()) < n) {
+                      try (InputStream in = zip.getInputStream(dexEntries.get(idx))) {
+                        dexArr[idx] = new DexFile(ByteBuffer.wrap(in.readAllBytes()));
+                      } catch (IOException e) {
+                        err[0] = e;
+                      }
+                    }
+                  },
+                  "aglose-dex-read-" + w);
+          t.setDaemon(true);
+          threads[w] = t;
+          t.start();
+        }
+        for (Thread t : threads) {
+          try {
+            t.join();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            break;
+          }
+        }
+        if (err[0] != null) throw err[0];
+      }
+
+      List<DexFile> dexes = new ArrayList<>(n);
+      for (int i = 0; i < n; i++) dexes.add(dexArr[i]);
+
+      int totalDefs = 0;
+      for (DexFile dex : dexes) totalDefs += dex.classDefsSize;
+      Map<String, Integer> classIndex = new HashMap<>(totalDefs * 2);
+      Set<String> dexInterfaces = new HashSet<>(totalDefs / 4 + 16);
+      for (int d = 0; d < dexes.size(); d++) {
+        DexFile dex = dexes.get(d);
+        for (int i = 0; i < dex.classDefsSize; i++) {
+          int def = dex.classDefOffset(i);
+          String desc = dex.type(dex.i32(def));
+          if (desc.length() > 2 && desc.charAt(0) == 'L') {
+            String internal = desc.substring(1, desc.length() - 1);
+            if (classIndex.putIfAbsent(internal, (d << 16) | i) == null) {
+              int access = dex.i32(def + 4);
+              if ((access & ACC_INTERFACE) != 0) {
+                dexInterfaces.add(internal);
+              }
             }
           }
         }
       }
-    }
 
-    ZipFile androidJar =
-        (androidJarPath != null && Files.isRegularFile(androidJarPath))
-            ? new ZipFile(androidJarPath.toFile())
-            : null;
+      ZipFile androidJar =
+          (androidJarPath != null && Files.isRegularFile(androidJarPath))
+              ? new ZipFile(androidJarPath.toFile())
+              : null;
 
-    PackedClassCache packCache = null;
-    if (cacheDir != null && !dexes.isEmpty()) {
-      String modeSuffix = computeFrames ? "f" : "nf";
-      String[] packNames = new String[dexes.size()];
-      for (int i = 0; i < dexes.size(); i++) {
-        packNames[i] = String.format("%08x-%s.pack", dexCrcs.get(i), modeSuffix);
+      List<String> seeds = List.of();
+      if (packCache != null && !packCache.previousHints().isEmpty()) {
+        seeds = packCache.previousHints();
+      } else if (baselineBytes != null && !dexes.isEmpty()) {
+        seeds = extractBaselineSeeds(baselineBytes, dexes, dexNames, dexCrcs);
       }
-      String apkKey = dexFingerprint(dexCrcs);
-      packCache = new PackedClassCache(cacheDir, translatorKey(computeFrames), apkKey, packNames);
-    }
 
-    List<String> seeds = List.of();
-    if (packCache != null && !packCache.previousHints().isEmpty()) {
-      seeds = packCache.previousHints();
-    } else if (baselineBytes != null && !dexes.isEmpty()) {
-      seeds = extractBaselineSeeds(baselineBytes, dexes, dexNames, dexCrcs);
+      long initNanos = System.nanoTime() - t0;
+      return new LazyDexClassProvider(
+          dexes.size(),
+          dexes,
+          classIndex,
+          null,
+          dexInterfaces,
+          androidJar,
+          fallbackLoader,
+          computeFrames,
+          packCache,
+          seeds,
+          initNanos);
     }
-
-    long initNanos = System.nanoTime() - t0;
-    return new LazyDexClassProvider(
-        dexes,
-        classIndex,
-        dexInterfaces,
-        androidJar,
-        fallbackLoader,
-        computeFrames,
-        packCache,
-        seeds,
-        initNanos);
   }
 
   private static List<String> extractBaselineSeeds(
@@ -423,15 +495,15 @@ public final class LazyDexClassProvider implements Closeable {
   public boolean hasClass(String classResName) {
     if (classResName == null || !classResName.endsWith(".class")) return false;
     String internal = classResName.substring(0, classResName.length() - 6);
-    return classIndex.containsKey(internal);
+    return packedIndex != null ? packedIndex.containsKey(internal) : classIndex.containsKey(internal);
   }
 
   public int totalApkClasses() {
-    return classIndex.size();
+    return packedIndex != null ? packedIndex.size() : classIndex.size();
   }
 
   public int dexCount() {
-    return dexes.size();
+    return dexCount;
   }
 
   public int translatedCount() {
@@ -459,9 +531,9 @@ public final class LazyDexClassProvider implements Closeable {
         + ",\"computeFrames\":"
         + computeFrames
         + ",\"dexCount\":"
-        + dexes.size()
+        + dexCount
         + ",\"totalApkClasses\":"
-        + classIndex.size()
+        + totalApkClasses()
         + ",\"translatedClasses\":"
         + translatedCount.get()
         + ",\"pretranslatedClasses\":"
@@ -483,6 +555,7 @@ public final class LazyDexClassProvider implements Closeable {
    * single unusual DEX class never aborts prebuilding.
    */
   int prebuildAll(int threads) {
+    if (packedIndex != null) return packedIndex.size();
     if (classIndex.isEmpty()) return 0;
     int workerCount = Math.max(1, Math.min(threads, classIndex.size()));
     ConcurrentLinkedQueue<String> queue = new ConcurrentLinkedQueue<>(classIndex.keySet());
@@ -523,6 +596,16 @@ public final class LazyDexClassProvider implements Closeable {
   public byte[] classBytes(String classResName) {
     if (classResName == null || !classResName.endsWith(".class")) return null;
     String internal = classResName.substring(0, classResName.length() - 6);
+    if (packedIndex != null) {
+      byte[] cached = memoryCache.get(internal);
+      if (cached != null) return cached;
+      PackedClassCache.Slice slice = packedIndex.get(internal);
+      if (slice == null) return null;
+      byte[] bytes = slice.copy();
+      diskCacheHits.incrementAndGet();
+      memoryCache.putIfAbsent(internal, bytes);
+      return bytes;
+    }
     if (!classIndex.containsKey(internal)) return null;
     if (packCache != null) {
       packCache.recordLoad(internal);

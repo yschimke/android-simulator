@@ -23,10 +23,12 @@ import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -41,18 +43,24 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Stores translated JVM class bytes in one packed file per DEX CRC ({@code <crc>.pack}) and
  * persists the ordered list of classes loaded during startup ({@code <apkKey>.classes}) so the next
- * launch can pre-translate or read them in one sequential read instead of thousands of small files.
+ * launch can read them in one sequential pass instead of thousands of small files.
+ *
+ * <p>Format v2 places all class payloads first and a contiguous index table at the end, and reads
+ * packs via {@link FileChannel#map} in parallel so opening a large prebuilt pack only touches the
+ * compact index pages and never pages in or allocates heap for unused classes. Format v1 remains
+ * readable for existing caches.
  */
 final class PackedClassCache {
 
   private static final int MAGIC = 0x41504B43; // "APKC"
-  private static final int VERSION = 1;
+  private static final int VERSION_V1 = 1;
+  private static final int VERSION_V2 = 2;
   private static final int MAX_HINTS = 8192;
 
-  private record Slice(byte[] data, int offset, int length) {
+  record Slice(ByteBuffer buf, int offset, int length) {
     byte[] copy() {
       byte[] out = new byte[length];
-      System.arraycopy(data, offset, out, 0, length);
+      buf.get(offset, out, 0, length);
       return out;
     }
   }
@@ -60,6 +68,7 @@ final class PackedClassCache {
   private final Path dir;
   private final String[] packNames;
   private final Map<String, Slice>[] existing;
+  private final boolean[] present;
   private final ConcurrentHashMap<String, byte[]>[] fresh;
   private final Path hintFile;
   private final List<String> previousHints;
@@ -71,13 +80,86 @@ final class PackedClassCache {
     this.dir = rootDir.resolve(translatorKey);
     this.packNames = packNames;
     this.existing = new Map[packNames.length];
+    this.present = new boolean[packNames.length];
     this.fresh = new ConcurrentHashMap[packNames.length];
     for (int i = 0; i < packNames.length; i++) {
       this.fresh[i] = new ConcurrentHashMap<>();
-      this.existing[i] = readPack(this.dir.resolve(packNames[i]));
     }
-    this.hintFile = (apkKey != null && !apkKey.isEmpty()) ? this.dir.resolve(apkKey + ".classes") : null;
+    loadPacksParallel();
+    this.hintFile =
+        (apkKey != null && !apkKey.isEmpty()) ? this.dir.resolve(apkKey + ".classes") : null;
     this.previousHints = readHints(this.hintFile);
+  }
+
+  private void loadPacksParallel() {
+    int count = packNames.length;
+    if (count == 0) return;
+    int workers = count <= 2 ? 1 : Math.min(4, Math.min(count, Runtime.getRuntime().availableProcessors()));
+    if (workers <= 1) {
+      for (int i = 0; i < count; i++) {
+        loadOne(i);
+      }
+      return;
+    }
+    java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+    Thread[] threads = new Thread[workers];
+    for (int w = 0; w < workers; w++) {
+      Thread t =
+          new Thread(
+              () -> {
+                int idx;
+                while ((idx = next.getAndIncrement()) < count) {
+                  loadOne(idx);
+                }
+              },
+              "aglose-pack-read-" + w);
+      t.setDaemon(true);
+      threads[w] = t;
+      t.start();
+    }
+    for (Thread t : threads) {
+      try {
+        t.join();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        break;
+      }
+    }
+    for (int i = 0; i < count; i++) {
+      if (existing[i] == null) existing[i] = Map.of();
+    }
+  }
+
+  private void loadOne(int i) {
+    Map<String, Slice> map = readPack(dir.resolve(packNames[i]));
+    if (map != null) {
+      existing[i] = map;
+      present[i] = true;
+    } else {
+      existing[i] = Map.of();
+      present[i] = false;
+    }
+  }
+
+  boolean allPacksPresent() {
+    if (present.length == 0) return false;
+    for (boolean p : present) {
+      if (!p) return false;
+    }
+    return true;
+  }
+
+  /** Merges all per-DEX pack maps into a single lookup table (first DEX wins on duplicates). */
+  Map<String, Slice> buildFlatIndex() {
+    int total = 0;
+    for (Map<String, Slice> m : existing) total += m.size();
+    Map<String, Slice> flat = new HashMap<>(Math.max(16, (int) (total / 0.75f) + 1));
+    for (Map<String, Slice> m : existing) {
+      for (Map.Entry<String, Slice> e : m.entrySet()) {
+        flat.putIfAbsent(e.getKey(), e.getValue());
+      }
+    }
+    return flat;
   }
 
   List<String> previousHints() {
@@ -135,32 +217,81 @@ final class PackedClassCache {
     }
   }
 
+  /**
+   * Reads a v1 or v2 pack file using a read-only memory map (falling back to heap read if needed).
+   * Returns {@code null} if the file does not exist or is corrupt.
+   */
   private static Map<String, Slice> readPack(Path file) {
-    if (!Files.isRegularFile(file)) return Map.of();
+    if (!Files.isRegularFile(file)) return null;
     try {
-      byte[] data = Files.readAllBytes(file);
-      if (data.length < 12) return Map.of();
-      ByteBuffer buf = ByteBuffer.wrap(data);
-      if (buf.getInt() != MAGIC || buf.getInt() != VERSION) return Map.of();
-      int count = buf.getInt();
-      if (count < 0 || count > 200_000) return Map.of();
-      Map<String, Slice> map = new HashMap<>(count * 2);
-      for (int i = 0; i < count; i++) {
-        if (buf.remaining() < 2) return Map.of();
-        int nameLen = buf.getShort() & 0xffff;
-        if (buf.remaining() < nameLen + 4) return Map.of();
-        String name = new String(data, buf.position(), nameLen, StandardCharsets.UTF_8);
-        buf.position(buf.position() + nameLen);
-        int byteLen = buf.getInt();
-        if (byteLen < 0 || buf.remaining() < byteLen) return Map.of();
-        int off = buf.position();
-        buf.position(off + byteLen);
-        map.put(name, new Slice(data, off, byteLen));
+      long sizeLong = Files.size(file);
+      if (sizeLong < 12 || sizeLong > Integer.MAX_VALUE) return null;
+      int size = (int) sizeLong;
+      ByteBuffer buf;
+      try (FileChannel ch = FileChannel.open(file, StandardOpenOption.READ)) {
+        buf = ch.map(FileChannel.MapMode.READ_ONLY, 0, size);
+      } catch (IOException | UnsupportedOperationException e) {
+        buf = ByteBuffer.wrap(Files.readAllBytes(file));
       }
-      return map;
+      int magic = buf.getInt(0);
+      int version = buf.getInt(4);
+      int count = buf.getInt(8);
+      if (magic != MAGIC || count < 0 || count > 200_000) return null;
+      if (version == VERSION_V2) {
+        return readPackV2(buf, size, count);
+      }
+      if (version == VERSION_V1) {
+        return readPackV1(buf, size, count);
+      }
+      return null;
     } catch (IOException e) {
-      return Map.of();
+      return null;
     }
+  }
+
+  private static Map<String, Slice> readPackV2(ByteBuffer buf, int size, int count) {
+    if (size < 16) return null;
+    int indexOffset = buf.getInt(12);
+    if (indexOffset < 16 || indexOffset > size) return null;
+    int indexLen = size - indexOffset;
+    byte[] indexBytes = new byte[indexLen];
+    buf.get(indexOffset, indexBytes, 0, indexLen);
+    ByteBuffer idx = ByteBuffer.wrap(indexBytes);
+    Map<String, Slice> map = new HashMap<>(Math.max(16, (int) (count / 0.75f) + 1));
+    for (int i = 0; i < count; i++) {
+      if (idx.remaining() < 2) return null;
+      int nameLen = idx.getShort() & 0xffff;
+      if (idx.remaining() < nameLen + 8) return null;
+      String name = new String(indexBytes, idx.position(), nameLen, StandardCharsets.UTF_8);
+      idx.position(idx.position() + nameLen);
+      int dataOff = idx.getInt();
+      int dataLen = idx.getInt();
+      if (dataOff < 16 || dataLen < 0 || dataOff + dataLen > indexOffset) return null;
+      map.put(name, new Slice(buf, dataOff, dataLen));
+    }
+    return map;
+  }
+
+  private static Map<String, Slice> readPackV1(ByteBuffer buf, int size, int count) {
+    Map<String, Slice> map = new HashMap<>(Math.max(16, (int) (count / 0.75f) + 1));
+    int pos = 12;
+    byte[] nameScratch = new byte[256];
+    for (int i = 0; i < count; i++) {
+      if (pos + 2 > size) return null;
+      int nameLen = buf.getShort(pos) & 0xffff;
+      pos += 2;
+      if (pos + nameLen + 4 > size) return null;
+      if (nameLen > nameScratch.length) nameScratch = new byte[nameLen];
+      buf.get(pos, nameScratch, 0, nameLen);
+      String name = new String(nameScratch, 0, nameLen, StandardCharsets.UTF_8);
+      pos += nameLen;
+      int byteLen = buf.getInt(pos);
+      pos += 4;
+      if (byteLen < 0 || pos + byteLen > size) return null;
+      map.put(name, new Slice(buf, pos, byteLen));
+      pos += byteLen;
+    }
+    return map;
   }
 
   private static void writePack(
@@ -168,26 +299,51 @@ final class PackedClassCache {
     Map<String, Object> merged = new LinkedHashMap<>(oldEntries.size() + newEntries.size());
     merged.putAll(oldEntries);
     merged.putAll(newEntries);
+    // Compute indexOffset: 16-byte header + sum of all class payload lengths.
+    long payloadBytes = 0;
+    for (Object val : merged.values()) {
+      if (val instanceof byte[] b) payloadBytes += b.length;
+      else if (val instanceof Slice s) payloadBytes += s.length;
+    }
+    long indexOffsetLong = 16L + payloadBytes;
+    if (indexOffsetLong > Integer.MAX_VALUE) return;
+    int indexOffset = (int) indexOffsetLong;
+
     Path tmp = null;
     try {
       tmp = Files.createTempFile(target.getParent(), ".pack-", ".tmp");
       try (DataOutputStream out =
           new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp), 65536))) {
         out.writeInt(MAGIC);
-        out.writeInt(VERSION);
+        out.writeInt(VERSION_V2);
         out.writeInt(merged.size());
-        for (Map.Entry<String, Object> e : merged.entrySet()) {
-          byte[] nameBytes = e.getKey().getBytes(StandardCharsets.UTF_8);
+        out.writeInt(indexOffset);
+        int[] offsets = new int[merged.size()];
+        int[] lengths = new int[merged.size()];
+        int curOff = 16;
+        int idx = 0;
+        for (Object val : merged.values()) {
+          offsets[idx] = curOff;
+          if (val instanceof byte[] b) {
+            lengths[idx] = b.length;
+            out.write(b);
+            curOff += b.length;
+          } else if (val instanceof Slice s) {
+            byte[] copy = s.copy();
+            lengths[idx] = copy.length;
+            out.write(copy);
+            curOff += copy.length;
+          }
+          idx++;
+        }
+        idx = 0;
+        for (String key : merged.keySet()) {
+          byte[] nameBytes = key.getBytes(StandardCharsets.UTF_8);
           out.writeShort(nameBytes.length);
           out.write(nameBytes);
-          Object val = e.getValue();
-          if (val instanceof byte[] b) {
-            out.writeInt(b.length);
-            out.write(b);
-          } else if (val instanceof Slice s) {
-            out.writeInt(s.length);
-            out.write(s.data, s.offset, s.length);
-          }
+          out.writeInt(offsets[idx]);
+          out.writeInt(lengths[idx]);
+          idx++;
         }
       }
       Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
@@ -205,10 +361,13 @@ final class PackedClassCache {
     if (file == null || !Files.isRegularFile(file)) return List.of();
     try {
       List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
-      List<String> out = new ArrayList<>(lines.size());
+      List<String> out = new ArrayList<>(Math.min(lines.size(), MAX_HINTS));
       for (String line : lines) {
         String trimmed = line.trim();
-        if (!trimmed.isEmpty()) out.add(trimmed);
+        if (!trimmed.isEmpty()) {
+          out.add(trimmed);
+          if (out.size() >= MAX_HINTS) break;
+        }
       }
       return out;
     } catch (IOException e) {
