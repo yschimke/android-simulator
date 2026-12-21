@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.18.0](https://github.com/yschimke/android-simulator/compare/v1.17.0...v1.18.0) (2026-12-21)
+
+
+### Bug Fixes
+
+* **service:** skip deferred devices in upfront prepare and record startDevice outcomes on /status ([#675](https://github.com/yschimke/android-simulator/issues/675)) ([8c94057](https://github.com/yschimke/android-simulator/commit/8c94057caf85ddc361b078e7afe684ceafa09022))
+
 ## [1.17.0](https://github.com/yschimke/android-simulator/compare/v1.16.0...v1.17.0) (2026-12-21)
 
 
