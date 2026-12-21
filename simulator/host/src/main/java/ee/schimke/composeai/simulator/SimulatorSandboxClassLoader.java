@@ -63,6 +63,7 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
   static final String[] RUNTIME_FIRST = LibraryRelocation.RUNTIME_FIRST;
 
   private volatile LazyDexClassProvider lazyDex;
+  private final InstrumentationConfiguration instrumentationConfig;
 
   public SimulatorSandboxClassLoader(
       InstrumentationConfiguration config,
@@ -70,10 +71,11 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       ClassInstrumentor classInstrumentor,
       JarCollection jarCollection) {
     super(config, runtimeSdk, classInstrumentor, jarCollection);
+    this.instrumentationConfig = config;
     if (LazyDexClassProvider.enabled() && jarCollection != null) {
       initLazyDexFromUrls(jarCollection.getUrls());
     }
-    preferApkOverSdkLibraries();
+    preferApkOverSdkLibraries(jarCollection);
     HotSwap.register(this, config);
   }
 
@@ -151,9 +153,12 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
 
   /**
    * Wraps the sandbox's reader of the SDK's jar, which it asks before the APK, so that for an
-   * {@link #APK_FIRST} class the APK has, it answers nothing and the APK's copy is read.
+   * {@link #APK_FIRST} class the APK has, it answers nothing and the APK's copy is read. When an
+   * offline-flattened framework jar ({@code composeai.simulator.flatFrameworkJar}) is active,
+   * framework {@code .class} entries are served from it while compiled resources stay on the
+   * untouched {@code android-all-instrumented} jar.
    */
-  private void preferApkOverSdkLibraries() {
+  private void preferApkOverSdkLibraries(JarCollection jarCollection) {
     try {
       java.lang.reflect.Field field =
           org.robolectric.internal.bytecode.SandboxClassLoader.class.getDeclaredField(
@@ -162,26 +167,90 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       ResourceProvider sdk = (ResourceProvider) field.get(this);
       if (sdk == null) return;
       sdkResources = sdk;
+      ResourceProvider flat = openFlatFramework(jarCollection);
+      flatResources = flat;
       field.set(
           this,
           new ResourceProvider() {
             @Override
             public URL getResource(String name) {
-              return apkFirst(name) && apkHas(name) ? null : sdk.getResource(name);
+              if (apkFirst(name) && apkHas(name)) return null;
+              if (flat != null && name.endsWith(".class")) {
+                URL u = flat.getResource(name);
+                if (u != null) return u;
+              }
+              return sdk.getResource(name);
             }
 
             @Override
             public InputStream getResourceAsStream(String name) {
-              return apkFirst(name) && apkHas(name) ? null : sdk.getResourceAsStream(name);
+              if (apkFirst(name) && apkHas(name)) return null;
+              if (flat != null && name.endsWith(".class")) {
+                InputStream in = flat.getResourceAsStream(name);
+                if (in != null) return in;
+              }
+              return sdk.getResourceAsStream(name);
             }
 
             @Override
             public void close() throws IOException {
-              sdk.close();
+              try {
+                if (flat != null) flat.close();
+              } finally {
+                sdk.close();
+              }
             }
           });
     } catch (ReflectiveOperationException | RuntimeException e) {
       System.err.println("android-simulator: the APK's own libraries cannot take precedence: " + e);
+    }
+  }
+
+  private ResourceProvider flatResources;
+
+  private static ResourceProvider openFlatFramework(JarCollection jarCollection) {
+    String disabledProp = System.getProperty("composeai.simulator.flatFramework");
+    String disabledEnv = System.getenv("ANDROID_SIMULATOR_FLAT_FRAMEWORK");
+    if ("false".equalsIgnoreCase(disabledProp)
+        || "0".equals(disabledProp)
+        || "off".equalsIgnoreCase(disabledProp)
+        || "false".equalsIgnoreCase(disabledEnv)
+        || "0".equals(disabledEnv)
+        || "off".equalsIgnoreCase(disabledEnv)) {
+      return null;
+    }
+    if (hasBundledPluginShadows(jarCollection)) {
+      return null;
+    }
+    String path = System.getProperty("composeai.simulator.flatFrameworkJar");
+    if (path == null || path.isBlank()) return null;
+    File jar = new File(path);
+    if (!jar.isFile()) return null;
+    try {
+      return new UrlResourceProvider(jar.toURI().toURL());
+    } catch (MalformedURLException e) {
+      System.err.println("android-simulator: ignoring flat framework jar " + path + ": " + e);
+      return null;
+    }
+  }
+
+  /**
+   * Whether the APK or extra jars carry a {@code SimulatorPlugin} or Robolectric {@code
+   * ShadowProvider} service entry: such launches may add shadows that the offline-flattened
+   * framework jar was not built against, so they fall back to the untouched framework jar.
+   */
+  private static boolean hasBundledPluginShadows(JarCollection jarCollection) {
+    if (jarCollection == null) return false;
+    URL[] urls = jarCollection.getUrls();
+    if (urls == null || urls.length == 0) return false;
+    try (UrlResourceProvider provider = new UrlResourceProvider(urls)) {
+      return provider.getResource(
+                  "META-INF/services/ee.schimke.composeai.simulator.plugin.SimulatorPlugin")
+              != null
+          || provider.getResource("META-INF/services/org.robolectric.internal.ShadowProvider")
+              != null;
+    } catch (IOException e) {
+      return false;
     }
   }
 
@@ -255,7 +324,9 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     if (name.startsWith("org/robolectric/") || name.startsWith("ee/schimke/composeai/simulator/")) {
       return true;
     }
-    return !apkFirst(name) && sdkResources != null && sdkResources.getResource(name) != null;
+    return !apkFirst(name)
+        && ((sdkResources != null && sdkResources.getResource(name) != null)
+            || (flatResources != null && flatResources.getResource(name) != null));
   }
 
   /**
@@ -306,13 +377,52 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     if (testFramework(name) && !testFrameworkVisibleToApp() && askedByApk()) {
       throw new ClassNotFoundException(name);
     }
-    Class<?> loaded = super.loadClass(name, resolve);
+    Class<?> loaded = defineFlatClass(name, resolve);
+    if (loaded == null) {
+      loaded = super.loadClass(name, resolve);
+    }
     if (recording && loaded.getClassLoader() == this) {
       synchronized (defined) {
         defined.add(name);
       }
     }
     return loaded;
+  }
+
+  /**
+   * Defines an already-instrumented, offline-flattened framework class directly without running
+   * Robolectric's {@code ClassInstrumentor} again (which would re-instrument subclasses whose
+   * duplicate {@code __robo_data__} / {@code $$robo$init} was pruned by {@code FrameworkFlattener}).
+   */
+  private Class<?> defineFlatClass(String name, boolean resolve) {
+    ResourceProvider flat = flatResources;
+    if (flat == null || !instrumentationConfig.shouldAcquire(name)) return null;
+    String resName = name.replace('.', '/') + ".class";
+    if (runtimeFirst(resName) || (apkFirst(resName) && apkHas(resName))) return null;
+    synchronized (getClassLoadingLock(name)) {
+      Class<?> existing = findLoadedClass(name);
+      if (existing != null) {
+        if (resolve) resolveClass(existing);
+        return existing;
+      }
+      byte[] bytes;
+      try (InputStream in = flat.getResourceAsStream(resName)) {
+        if (in == null) return null;
+        bytes = in.readAllBytes();
+      } catch (IOException e) {
+        return null;
+      }
+      int lastDot = name.lastIndexOf('.');
+      if (lastDot > 0) {
+        String pkg = name.substring(0, lastDot);
+        if (getDefinedPackage(pkg) == null) {
+          definePackage(pkg, null, null, null, null, null, null, null);
+        }
+      }
+      Class<?> definedClass = defineClass(name, bytes, 0, bytes.length);
+      if (resolve) resolveClass(definedClass);
+      return definedClass;
+    }
   }
 
   /**

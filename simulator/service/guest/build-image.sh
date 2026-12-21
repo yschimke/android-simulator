@@ -231,6 +231,7 @@ virt-customize -a "$work/root.qcow2" --no-network \
   --copy-in "$work/opt/android-all:/opt" \
   --copy-in "$work/opt/android-sdk:/opt" \
   --copy-in "$work/opt/host-natives:/opt" \
+  --run-command 'ANDROID_HOME=/opt/android-sdk COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR=/opt/android-all /opt/android-simulator/bin/android-simulator --flatten-framework --java /opt/java/bin/java --sdk 37 --flat-out /opt/android-simulator/android-all-flat-37.jar' \
   --run-command 'ANDROID_HOME=/opt/android-sdk COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR=/opt/android-all /opt/android-simulator/bin/android-simulator --train-aot --java /opt/java/bin/java --sdk 37 --max-heap 1536m --aot-out /opt/android-simulator/simulator-jdk24.aot && rm -f /opt/android-simulator/simulator-jdk24.aot.lock' \
   --run-command 'chown -R root:root /opt/java /opt/simulator-service /opt/android-simulator /opt/android-all /opt/android-sdk /opt/host-natives && chmod -R a+rX,go-w /opt' \
   --upload "$work/sim-guest-release:/etc/sim-guest-release" \

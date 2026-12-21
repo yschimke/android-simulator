@@ -867,6 +867,61 @@ class AndroidSimulatorCommand(
       return
     }
 
+    if ("--flatten-framework" in args) {
+      val requestedSdk =
+        args.flagValue("--sdk")?.let { value ->
+          val parsed = value.toIntOrNull() ?: fail("--sdk takes an API level, e.g. 37")
+          if (parsed !in SIMULATOR_MIN_SDK..SimulatorRuntimeSupport.MAX_SDK) {
+            fail(
+              "the simulator runs API $SIMULATOR_MIN_SDK to ${SimulatorRuntimeSupport.MAX_SDK}; " +
+                "--sdk $parsed is outside that",
+            )
+          }
+          parsed
+        }
+      val sdk =
+        (requestedSdk ?: SimulatorRuntimeSupport.DEFAULT_SDK).coerceIn(
+          SIMULATOR_MIN_SDK,
+          SimulatorRuntimeSupport.MAX_SDK,
+        )
+      val robolectricProperties = offline.ifEmpty { provisionAndroidAll(robolectricJars, sdk) }
+      val depsDir =
+        robolectricProperties["robolectric.dependency.dir"]?.let(::File)
+          ?: fail("--flatten-framework requires a provisioned android-all directory")
+      val jarName =
+        ee.schimke.composeai.simulator.launch.RobolectricAndroidAll.fileName(robolectricJars, sdk)
+          ?: fail("cannot resolve android-all jar name for API $sdk")
+      val frameworkJar = File(depsDir, jarName)
+      if (!frameworkJar.isFile) {
+        fail("android-all jar not found for API $sdk: ${frameworkJar.absolutePath}")
+      }
+      val outFile = args.flagValue("--flat-out")?.let { File(it).absoluteFile }
+      val flatClasspath = simulatorJars + robolectricJars + androidJar
+      val flattened =
+        try {
+          SimulatorJvm.flattenFramework(
+            java = java.binary,
+            classpath = flatClasspath,
+            frameworkJar = frameworkJar,
+            outFile = outFile,
+            sdk = sdk,
+          )
+        } catch (e: Exception) {
+          fail("--flatten-framework failed: ${e.message}")
+        }
+      println(
+        kotlinx.serialization.json
+          .buildJsonObject {
+            put("flatFramework", flattened.absolutePath)
+            put("bytes", flattened.length())
+            put("sdk", sdk)
+            put("source", frameworkJar.absolutePath)
+          }
+          .toString(),
+      )
+      return
+    }
+
     if ("--train-aot" in args) {
       val requestedSdk =
         args.flagValue("--sdk")?.let { value ->

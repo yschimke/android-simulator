@@ -14,10 +14,13 @@ plugins {
 
 dependencies {
   compileOnly(libs.asm)
+  compileOnly(libs.asm.commons)
   compileOnly(libs.robolectricSandbox) { isTransitive = false }
   compileOnly(libs.robolectricShadowapi) { isTransitive = false }
   compileOnly(libs.robolectricUtils) { isTransitive = false }
 
   testImplementation(libs.junit)
   testImplementation(libs.asm)
+  testImplementation(libs.asm.commons)
+  testImplementation(libs.robolectricShadowapi) { isTransitive = false }
 }
