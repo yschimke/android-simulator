@@ -184,6 +184,12 @@
   const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
   let fsOn = false, wakeLock = null, navTimer = 0;
   const SDKS = cfg.sdks || [];
+  // Keep visitors on the default API level (SDKS[0], API 37 — the pooled/AOT fast path).
+  // Non-default API levels stay reachable via ?sdk=<level> (or ?sdk=all) in the URL or the API.
+  const sdkParam = params.get('sdk');
+  const showSdkPicker = params.has('sdk');
+  const requestedSdk = sdkParam ? Number(sdkParam) : NaN;
+  const defaultSdk = SDKS.includes(requestedSdk) ? requestedSdk : SDKS[0];
   const DEVICES = ['phone', 'watch', 'tv', 'glimmer', 'xr', 'quest', 'car'];
   const PAIRED_DEVICES = ['phone', 'watch'];
   const NAMES = { phone: 'Phone', watch: 'Watch', tv: 'TV', glimmer: 'Glasses', xr: 'XR', quest: 'Quest', car: 'Car' };
@@ -210,7 +216,7 @@
         : wanted && available.includes(wanted) ? [wanted]
         : available.slice(0, 1);
     for (const d of available) {
-      const p = plan.get(d) || { profile: (profilesOf(d)[0] || {}).id, sdk: SDKS[0], state: 'idle', error: null };
+      const p = plan.get(d) || { profile: (profilesOf(d)[0] || {}).id, sdk: defaultSdk, state: 'idle', error: null };
       p.shown = shown.includes(d);
       plan.set(d, p);
     }
@@ -273,7 +279,7 @@
       sel.value = p.profile; sel.onchange = () => { p.profile = sel.value; renderPlan(); };
       opts.appendChild(sel);
     }
-    if (SDKS.length > 1) {
+    if (SDKS.length > 1 && (showSdkPicker || (p.sdk && p.sdk !== SDKS[0]))) {
       const sel = el('select'); sel.setAttribute('aria-label', NAMES[device] + ' Android version'); sel.disabled = !idle;
       SDKS.forEach((l) => { const opt = el('option', null, sdkLabel(l)); opt.value = String(l); sel.appendChild(opt); });
       sel.value = String(p.sdk); sel.onchange = () => { p.sdk = Number(sel.value); };

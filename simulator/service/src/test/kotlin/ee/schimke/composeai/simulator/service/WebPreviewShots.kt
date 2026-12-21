@@ -259,8 +259,25 @@ class WebPreviewShots {
 
     page.navigate("$base/simulator/demo")
     await(".device.pending.phone button.go")
+    assertEquals(
+      0,
+      page.locator(".device.pending.phone select[aria-label=\"Phone Android version\"]").count(),
+      "API level selector should be hidden by default",
+    )
     shot("viewer-start", "Viewer: the phone, not yet started")
 
+    page.navigate("$base/simulator/demo?sdk=35")
+    await(".device.pending.phone select[aria-label=\"Phone Android version\"]")
+    assertEquals(
+      "35",
+      page
+        .locator(".device.pending.phone select[aria-label=\"Phone Android version\"]")
+        .inputValue(),
+    )
+    shot("viewer-start-sdk", "Viewer: the phone with an explicit ?sdk=35 override")
+
+    page.navigate("$base/simulator/demo")
+    await(".device.pending.phone button.go")
     page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "foldable")
     shot("viewer-start-foldable", "Viewer: the phone switched to a foldable before it starts")
     page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "phone-large")

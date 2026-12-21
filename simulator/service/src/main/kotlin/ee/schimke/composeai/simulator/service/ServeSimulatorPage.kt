@@ -44,7 +44,10 @@ internal fun simulatorViewerBody(
    */
   repository: String? = null,
   packages: List<String> = emptyList(),
-  /** The API levels a device may run here, the default first ([SimulatorRuntime.sdks]). */
+  /**
+   * The API levels a device may run here, the default first ([SimulatorRuntime.sdks]). The viewer
+   * stays on the default (API 37) and hides the API level picker unless `?sdk=` is in the URL.
+   */
   sdks: List<Int> = emptyList(),
   /**
    * The app's startup screens this caller may load, by name, each when it was taken
