@@ -113,10 +113,39 @@ final class Startup {
       if (restoreError != null) out.put("restoreError", restoreError);
       String agent = System.getProperty(RESTORE_AGENT_PROPERTY);
       if (agent != null) out.put("restoreAgent", agent);
+      String dexJson = dexStatsJson();
+      if (dexJson != null) {
+        out.put("dexTranslator", "apksim");
+        out.put("dex", new JSONObject(dexJson));
+      } else {
+        String configured = System.getProperty("composeai.simulator.dexTranslator");
+        out.put("dexTranslator", configured != null && !configured.isBlank() ? configured : "dex2jar");
+      }
+      if (Boolean.getBoolean("composeai.simulator.singleShadowMap")
+          || "true".equalsIgnoreCase(System.getenv("ANDROID_SIMULATOR_SINGLE_SHADOW_MAP"))) {
+        out.put("singleShadowMap", true);
+      }
+      boolean aotActive =
+          ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
+              .anyMatch(arg -> arg.startsWith("-XX:AOTCache="));
+      if (aotActive) out.put("aotCache", true);
+      String flatJar = System.getProperty("composeai.simulator.flatFrameworkJar");
+      if (flatJar != null && !flatJar.isBlank()) out.put("flatFramework", true);
     } catch (JSONException e) {
       throw new IllegalStateException(e);
     }
     return out;
+  }
+
+  private static String dexStatsJson() {
+    try {
+      ClassLoader cl = Startup.class.getClassLoader();
+      if (cl == null) return null;
+      Object res = cl.getClass().getMethod("dexStatsJson").invoke(cl);
+      return res instanceof String s ? s : null;
+    } catch (Throwable ignored) {
+      return null;
+    }
   }
 
   private static long time(String name, long fallback) {

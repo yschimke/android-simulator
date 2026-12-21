@@ -117,6 +117,12 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     }
   }
 
+  /** JSON summary of lazy DEX translation stats, or null when lazy DEX is not active. */
+  public String dexStatsJson() {
+    LazyDexClassProvider provider = lazyDex;
+    return provider != null ? provider.statsJson() : null;
+  }
+
   /**
    * Libraries the simulated SDK's jar carries that a device keeps off an app's class path: Robolectric's
    * {@code android-all} merges the system server's and the platform tools' code into the framework's,

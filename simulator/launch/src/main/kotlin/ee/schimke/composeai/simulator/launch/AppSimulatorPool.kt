@@ -51,8 +51,18 @@ public class AppSimulatorPool(
     val stderr: StderrTail,
   )
 
+  /** Snapshot of pool sizing, ready idle JVMs, and take hit/miss counts. */
+  public data class Stats(
+    val configured: Map<Key, Int>,
+    val idle: Map<Key, Int>,
+    val hits: Long,
+    val misses: Long,
+  )
+
   private val idle = sizes.keys.associateWith { ArrayDeque<Jvm>() }
   private val failures = sizes.keys.associateWith { java.util.concurrent.atomic.AtomicInteger() }
+  private val hits = java.util.concurrent.atomic.AtomicLong()
+  private val misses = java.util.concurrent.atomic.AtomicLong()
   @Volatile private var closed = false
   private val filler = Executors.newSingleThreadScheduledExecutor {
     Thread(it, "app-simulator-pool").apply { isDaemon = true }
@@ -66,13 +76,24 @@ public class AppSimulatorPool(
     synchronized(jvms) { jvms.count { it.process.isAlive } }
   }
 
+  /** Current configured sizes, ready idle JVMs, and cumulative take hits/misses. */
+  public fun stats(): Stats = Stats(sizes, idle(), hits.get(), misses.get())
+
   /**
    * A JVM for [key] whose jail is [sandbox]'s (null for none), or null when the pool has none.
    * Taking one starts its replacement, once the launch it serves has had time to be ready.
    */
   internal fun take(key: Key, sandbox: AppSimulatorSandbox?): Jvm? {
-    if (closed || !compatible(sandbox)) return null
-    val jvms = idle[key] ?: return null
+    if (closed || !compatible(sandbox)) {
+      misses.incrementAndGet()
+      return null
+    }
+    val jvms =
+      idle[key]
+        ?: run {
+          misses.incrementAndGet()
+          return null
+        }
     val jvm =
       synchronized(jvms) {
         while (jvms.isNotEmpty()) {
@@ -82,6 +103,7 @@ public class AppSimulatorPool(
         }
         null
       }
+    if (jvm != null) hits.incrementAndGet() else misses.incrementAndGet()
     // Later, not now: the launch it serves is the one waited on, and a JVM preparing beside it
     // would take the cores it needs.
     refill(key, after = refillDelayMillis)

@@ -170,6 +170,12 @@ body:has(.sim.embed) .sim-footer,body.fs .sim-footer{display:none}
 .status .stat .key{color:var(--muted);font-size:12px}.status .stat .val{font-size:15px;margin-top:2px}
 .status .meter{height:6px;border-radius:3px;background:var(--edge);margin-top:8px;overflow:hidden}
 .status .meter span{display:block;height:100%;background:var(--accent)}
+.status .recent-launches{margin-top:18px}
+.status .recent-launches h2{font-size:14px;font-weight:600;margin:0 0 8px}
+.status .recent-launches table{width:100%;border-collapse:collapse;font-size:13px;background:var(--panel);border:1px solid var(--edge);border-radius:10px;overflow:hidden}
+.status .recent-launches th,.status .recent-launches td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--edge)}
+.status .recent-launches th{color:var(--muted);font-weight:500;font-size:12px}
+.status .recent-launches tr:last-child td{border-bottom:0}
 /* Logcat: the operator's view of each device's log. */
 .logcat-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
 .logcat-bar input{font:inherit;border:1px solid var(--edge);background:var(--panel);color:var(--fg);border-radius:8px;padding:6px 10px;min-width:200px;flex:1}

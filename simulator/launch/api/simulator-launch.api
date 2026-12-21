@@ -270,6 +270,7 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorPool : java
 	public final fun getSizes ()Ljava/util/Map;
 	public final fun idle ()Ljava/util/Map;
 	public final fun start ()Lee/schimke/composeai/simulator/launch/AppSimulatorPool;
+	public final fun stats ()Lee/schimke/composeai/simulator/launch/AppSimulatorPool$Stats;
 }
 
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorPool$Key {
@@ -286,6 +287,23 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorPool$Key {
 	public final fun getMaxHeap ()Ljava/lang/String;
 	public final fun getSdk ()I
 	public final fun getWebview ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/AppSimulatorPool$Stats {
+	public fun <init> (Ljava/util/Map;Ljava/util/Map;JJ)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun component2 ()Ljava/util/Map;
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun copy (Ljava/util/Map;Ljava/util/Map;JJ)Lee/schimke/composeai/simulator/launch/AppSimulatorPool$Stats;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorPool$Stats;Ljava/util/Map;Ljava/util/Map;JJILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorPool$Stats;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConfigured ()Ljava/util/Map;
+	public final fun getHits ()J
+	public final fun getIdle ()Ljava/util/Map;
+	public final fun getMisses ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

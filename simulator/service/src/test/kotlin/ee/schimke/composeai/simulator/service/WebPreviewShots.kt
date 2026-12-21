@@ -289,6 +289,36 @@ class WebPreviewShots {
     page.waitForTimeout(500.0)
     shot("viewer-live", "Viewer: the phone running, the tools panel closed until it is opened")
 
+    runtime.runtimeInfo =
+      SimulatorRuntimeStatusV1(
+        javaVersion = 24,
+        dexTranslator = "apksim",
+        aotCache = "simulator-jdk24.aot",
+        aotCacheBytes = 48L * 1024 * 1024,
+        pool =
+          SimulatorPoolStatusV1(
+            configured = mapOf("phone" to 2, "watch" to 1),
+            idle = mapOf("phone" to 1, "watch" to 1),
+            hits = 3,
+            misses = 0,
+          ),
+      )
+    val statusPage =
+      browser.newContext(contextOptions()).use { statusCtx ->
+        val sp = statusCtx.newPage()
+        watch(sp)
+        sp.navigate("$base/status")
+        sp.waitForSelector(".status .recent-launches table")
+        sp.screenshot(
+          Page.ScreenshotOptions()
+            .setPath(File(out, "status.png").toPath())
+            .setAnimations(ScreenshotAnimations.DISABLED)
+            .setCaret(ScreenshotCaret.HIDE),
+        )
+        shots +=
+          Shot("status", "Status: runtime fast-path, JVM pool, and recent launch diagnostics")
+      }
+
     page.selectOption("#sim-add select.add", "watch-small")
     await(".device.pending.watch .status:has-text(\"Booting the watch\")")
     shot("viewer-watch-starting", "Viewer: a small watch added to the running phone, booting")

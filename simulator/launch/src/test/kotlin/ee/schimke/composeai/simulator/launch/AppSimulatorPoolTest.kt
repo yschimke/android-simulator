@@ -98,6 +98,33 @@ class AppSimulatorPoolTest {
       slotDexCache.path,
       (props["composeai.simulator.dexTranslator.cacheDir"] as? JsonPrimitive)?.content,
     )
+    val pairedLine =
+      AppSimulatorLauncher.pooledBindLine(
+        environment = environment,
+        launch =
+          AppSimulatorLaunch(
+            mapOf(
+              AppSimulatorDevice.PHONE to apk,
+              AppSimulatorDevice.WATCH to File("/apps/watch.apk"),
+            ),
+            deferred = setOf(AppSimulatorDevice.WATCH),
+          ),
+        device = AppSimulatorDevice.PHONE,
+        apk = apk,
+        classes = apk,
+        apkIn = slotApk,
+        classesIn = null,
+        robolectricProperties = emptyMap(),
+        extraDeviceProperties = emptyMap(),
+        libraryPath = emptyList(),
+        dexCacheDir = slotDexCache,
+        hubAddress = "/jail/share/dl.sock",
+      )
+    val pairedProps =
+      Json.parseToJsonElement(pairedLine).jsonObject["bind"]!!.jsonObject["properties"]!!.jsonObject
+    for ((k, v) in SimulatorJvm.dataLayerProperties("/jail/share/dl.sock", "phone")) {
+      assertEquals(v, (pairedProps[k] as? JsonPrimitive)?.content, "expected $k=$v")
+    }
   }
 
   @Test

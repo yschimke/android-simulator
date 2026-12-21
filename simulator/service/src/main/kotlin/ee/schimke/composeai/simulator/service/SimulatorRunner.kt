@@ -195,6 +195,12 @@ class SimulatorRunner(
               buildJsonArray { runtime.hostRoots().forEach { add(JsonPrimitive(it)) } },
             )
             put("sdks", buildJsonArray { runtime.sdks().forEach { add(JsonPrimitive(it)) } })
+            runtime.runtimeStatus()?.let { rs ->
+              put(
+                "runtimeStatus",
+                RunnerWire.json.encodeToJsonElement(SimulatorRuntimeStatusV1.serializer(), rs),
+              )
+            }
           }
         // The Google Fonts this runner's simulators were handed, for sim-web to serve a player.
         "googleFontManifest" ->

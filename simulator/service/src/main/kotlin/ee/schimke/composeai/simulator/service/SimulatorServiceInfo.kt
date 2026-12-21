@@ -19,6 +19,43 @@ internal object SimulatorServiceInfo {
     } else null
 }
 
+@Serializable
+data class SimulatorPoolStatusV1(
+  val configured: Map<String, Int> = emptyMap(),
+  val idle: Map<String, Int> = emptyMap(),
+  val hits: Long = 0,
+  val misses: Long = 0,
+)
+
+@Serializable
+data class SimulatorRuntimeStatusV1(
+  val javaVersion: Int? = null,
+  val dexTranslator: String = "apksim",
+  val aotCache: String? = null,
+  val aotCacheBytes: Long? = null,
+  val flatFramework: String? = null,
+  val flatFrameworkBytes: Long? = null,
+  val pool: SimulatorPoolStatusV1? = null,
+)
+
+@Serializable
+data class SimulatorRecentLaunchV1(
+  val mode: String,
+  val outcome: String,
+  val totalMs: Long,
+  val pooled: Boolean? = null,
+  val dexTranslator: String? = null,
+  val singleShadowMap: Boolean? = null,
+  val aotCache: Boolean? = null,
+  val flatFramework: Boolean? = null,
+  val sandboxMs: Long? = null,
+  val applicationMs: Long? = null,
+  val firstActivityMs: Long? = null,
+  val dexDiskHits: Int? = null,
+  val dexTranslated: Int? = null,
+  val dexTranslateMs: Long? = null,
+)
+
 /** `GET /status.json`: what a monitor needs to know about this service, and nothing about apps. */
 @Serializable
 internal data class SimulatorStatusV1(
@@ -33,6 +70,8 @@ internal data class SimulatorStatusV1(
   /** The Android API levels a device may run. */
   val sdks: List<Int>,
   val jvm: SimulatorJvmStatusV1,
+  val runtime: SimulatorRuntimeStatusV1? = null,
+  val recentLaunches: List<SimulatorRecentLaunchV1> = emptyList(),
 )
 
 @Serializable
@@ -94,8 +133,37 @@ internal fun simulatorStatusBody(status: SimulatorStatusV1): String {
     if (status.sessions.isEmpty()) "none"
     else status.sessions.entries.joinToString(" · ") { (stage, n) -> "$n ${html(stage)}" }
   val jvm = status.jvm
+  val rt = status.runtime
+  val runtimeStats =
+    if (rt == null) emptyList()
+    else
+      buildList {
+        val parts = buildList {
+          rt.javaVersion?.let { add("JDK $it") }
+          add("DEX: ${rt.dexTranslator}")
+          rt.aotCache?.let { name ->
+            val size = rt.aotCacheBytes?.let { " (${mb(it)})" }.orEmpty()
+            add("AOT: $name$size")
+          } ?: add("AOT: none")
+          rt.flatFramework?.let { name ->
+            val size = rt.flatFrameworkBytes?.let { " (${mb(it)})" }.orEmpty()
+            add("Flat: $name$size")
+          }
+        }
+        add(stat("Runtime", html(parts.joinToString(" · "))))
+        rt.pool?.let { pool ->
+          val slots =
+            if (pool.configured.isEmpty()) "disabled"
+            else
+              pool.configured.entries.joinToString(" · ") { (dev, cap) ->
+                "$dev ${pool.idle[dev] ?: 0}/$cap"
+              }
+          val totals = "${pool.hits} hits · ${pool.misses} misses"
+          add(stat("JVM pool", html("$slots ($totals)")))
+        }
+      }
   val stats =
-    listOf(
+    (listOf(
         stat(
           "Simulator",
           if (!sim.enabled) "disabled"
@@ -113,16 +181,46 @@ internal fun simulatorStatusBody(status: SimulatorStatusV1): String {
         ),
         stat("Sessions", sessionsLine),
         stat("Android API levels", html(status.sdks.joinToString(", ").ifEmpty { "none" })),
-        stat(
-          "Heap",
-          "${mb(jvm.heapUsedBytes)} / ${mb(jvm.heapMaxBytes)}",
-          meter(jvm.heapUsedBytes, jvm.heapMaxBytes, "heap in use"),
-        ),
-        stat("Threads", "${jvm.threads} · ${jvm.processors} CPUs"),
-        stat("GC", "${jvm.gcCount} collections · ${jvm.gcTimeMillis / 1000}s"),
-        stat("Uptime", uptime(status.uptimeSeconds)),
-      )
+      ) +
+        runtimeStats +
+        listOf(
+          stat(
+            "Heap",
+            "${mb(jvm.heapUsedBytes)} / ${mb(jvm.heapMaxBytes)}",
+            meter(jvm.heapUsedBytes, jvm.heapMaxBytes, "heap in use"),
+          ),
+          stat("Threads", "${jvm.threads} · ${jvm.processors} CPUs"),
+          stat("GC", "${jvm.gcCount} collections · ${jvm.gcTimeMillis / 1000}s"),
+          stat("Uptime", uptime(status.uptimeSeconds)),
+        ))
       .joinToString("")
+  val recentSection =
+    if (status.recentLaunches.isEmpty()) ""
+    else {
+      val rows =
+        status.recentLaunches.joinToString("") { r ->
+          val mode = buildList {
+            add(if (r.pooled == true) "pooled" else "cold")
+            r.dexTranslator?.let { add(it) }
+            if (r.aotCache == true) add("AOT")
+            if (r.flatFramework == true) add("flat")
+          }
+            .joinToString(" · ")
+          val phases = buildList {
+            r.sandboxMs?.let { add("sandbox ${ms(it)}") }
+            r.applicationMs?.let { add("app ${ms(it)}") }
+            r.firstActivityMs?.let { add("ui ${ms(it)}") }
+          }
+            .joinToString(", ")
+          val dex =
+            if (r.dexDiskHits != null || r.dexTranslated != null) {
+              "${r.dexDiskHits ?: 0} hits / ${r.dexTranslated ?: 0} translated" +
+                (r.dexTranslateMs?.let { " (${ms(it)})" }.orEmpty())
+            } else "—"
+          """<tr><td>${html(r.mode)}</td><td>${html(r.outcome)}</td><td>${html(mode)}</td><td>${ms(r.totalMs)}</td><td>${html(phases.ifEmpty { "—" })}</td><td>${html(dex)}</td></tr>"""
+        }
+      """<section class="recent-launches"><h2>Recent launches</h2><table><thead><tr><th>Mode</th><th>Outcome</th><th>Path</th><th>Total</th><th>Phases</th><th>DEX cache</th></tr></thead><tbody>$rows</tbody></table></section>"""
+    }
   val version =
     SimulatorServiceInfo.releaseUrl?.let {
       """<a href="${html(it)}">v${html(status.version)}</a>"""
@@ -132,8 +230,12 @@ internal fun simulatorStatusBody(status: SimulatorStatusV1): String {
   <header class="bar"><a class="muted" href="/">All apps</a><strong>Server status</strong>$badge</header>
   <p class="muted">Android simulator $version · <a href="/status.json">/status.json</a> · <a href="/version">/version</a> · <a href="/healthz">/healthz</a></p>
   <div class="stats">$stats</div>
+  $recentSection
 </main>"""
 }
+
+private fun ms(millis: Long): String =
+  if (millis >= 1_000) "%.2fs".format(java.util.Locale.ROOT, millis / 1000.0) else "${millis}ms"
 
 private fun mb(bytes: Long): String =
   if (bytes < 0) "?" else "%.0f MB".format(java.util.Locale.ROOT, bytes / (1024.0 * 1024.0))
