@@ -1098,7 +1098,7 @@ public object AppSimulatorLauncher {
         pool != null &&
           i in firsts &&
           launch.installs[device].isNullOrEmpty() &&
-          apps.count { it.device == device } == 1 &&
+          apps.count { it.device == device && it.process == null } == 1 &&
           launch.plugins.isEmpty() &&
           launch.properties.keys.none(::fixedWhenPooled)
       }
