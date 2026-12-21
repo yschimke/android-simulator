@@ -132,6 +132,9 @@ public final class ApkAppLoader implements Runnable {
     if (Standby.enabled()) {
       StandbyWarmup.run(sandbox, configuration);
     }
+    // Android 15+ ProfilingManager reads ProfilingFrameworkInitializer.getProfilingServiceManager(),
+    // which Robolectric leaves null, causing NPEs in Firebase Crashlytics init on API 35+.
+    initProfilingServiceManager();
     sandbox.getTestEnvironment().setUpApplicationState("simulator", configuration, manifest);
     manifest.getAppComponentFactory(); // Parses the APK, if setup did not: its target SDK.
 
@@ -144,6 +147,20 @@ public final class ApkAppLoader implements Runnable {
       new Simulator(Class.forName(name).asSubclass(Activity.class)).start();
     } catch (Exception e) {
       throw new RuntimeException(e);
+    }
+  }
+
+  private static void initProfilingServiceManager() {
+    if (android.os.Build.VERSION.SDK_INT < 35) return;
+    try {
+      ClassLoader cl = ApkAppLoader.class.getClassLoader();
+      Class<?> initClass = Class.forName("android.os.ProfilingFrameworkInitializer", false, cl);
+      if (initClass.getMethod("getProfilingServiceManager").invoke(null) != null) return;
+      Class<?> mgrClass = Class.forName("android.os.ProfilingServiceManager", false, cl);
+      Object mgr = mgrClass.getDeclaredConstructor().newInstance();
+      initClass.getMethod("setProfilingServiceManager", mgrClass).invoke(null, mgr);
+    } catch (Throwable ignored) {
+      // Older API levels or frameworks without ProfilingFrameworkInitializer.
     }
   }
 

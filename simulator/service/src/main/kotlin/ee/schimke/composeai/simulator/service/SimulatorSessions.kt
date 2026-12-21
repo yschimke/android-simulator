@@ -1237,10 +1237,27 @@ class SimulatorSessions(
       .getOrNull()
       .orEmpty()
       .filter { it.isNotBlank() }
+    val nonSummary = lines.filterNot {
+      "  [app] " in it ||
+        "  [simulator] " in it ||
+        "android-simulator: errors this run:" in it ||
+        "android-simulator: dex-translator:" in it
+    }
+    val uncaughtIdx = nonSummary.indexOfLast { "Uncaught exception" in it }
     val raw =
-      lines.lastOrNull { "Caused by:" in it || "Exception" in it || "Error" in it || "FATAL" in it }
-        ?: lines.lastOrNull()
-        ?: return null
+      if (uncaughtIdx >= 0 && uncaughtIdx + 1 < nonSummary.size) {
+        "${nonSummary[uncaughtIdx].trim()} ${nonSummary[uncaughtIdx + 1].trim()}"
+      } else {
+        nonSummary.lastOrNull {
+          "Caused by:" in it || "Exception" in it || "Error" in it || "FATAL" in it
+        }
+          ?: lines.lastOrNull {
+            "Caused by:" in it || "Exception" in it || "Error" in it || "FATAL" in it
+          }
+          ?: nonSummary.lastOrNull()
+          ?: lines.lastOrNull()
+          ?: return null
+      }
     return (SimulatorControlPolicy.redact(JsonPrimitive(raw.trim()), runtime.hostRoots())
         as JsonPrimitive)
       .content
