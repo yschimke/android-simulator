@@ -48,9 +48,15 @@ data class SimulatorRecentLaunchV1(
   val singleShadowMap: Boolean? = null,
   val aotCache: Boolean? = null,
   val flatFramework: Boolean? = null,
+  val queuedMs: Long? = null,
+  val startingMs: Long? = null,
+  val convertingMs: Long? = null,
+  val bindWaitMs: Long? = null,
   val sandboxMs: Long? = null,
   val applicationMs: Long? = null,
   val firstActivityMs: Long? = null,
+  val setupMs: Long? = null,
+  val dexInitMs: Long? = null,
   val dexDiskHits: Int? = null,
   val dexTranslated: Int? = null,
   val dexTranslateMs: Long? = null,
@@ -208,15 +214,25 @@ internal fun simulatorStatusBody(status: SimulatorStatusV1): String {
           }
             .joinToString(" · ")
           val phases = buildList {
+            r.queuedMs?.takeIf { it > 0 }?.let { add("queue ${ms(it)}") }
+            r.startingMs?.takeIf { it > 0 }?.let { add("start ${ms(it)}") }
+            r.convertingMs?.takeIf { it > 0 }?.let { add("convert ${ms(it)}") }
+            r.bindWaitMs?.takeIf { it > 0 }?.let { add("wait ${ms(it)}") }
             r.sandboxMs?.let { add("sandbox ${ms(it)}") }
             r.applicationMs?.let { add("app ${ms(it)}") }
             r.firstActivityMs?.let { add("ui ${ms(it)}") }
+            r.setupMs?.takeIf { it > 0 }?.let { add("setup ${ms(it)}") }
           }
             .joinToString(", ")
           val dex =
             if (r.dexDiskHits != null || r.dexTranslated != null) {
+              val timing = buildList {
+                r.dexInitMs?.let { add("init ${ms(it)}") }
+                r.dexTranslateMs?.let { add("trans ${ms(it)}") }
+              }
+                .joinToString(", ")
               "${r.dexDiskHits ?: 0} hits / ${r.dexTranslated ?: 0} translated" +
-                (r.dexTranslateMs?.let { " (${ms(it)})" }.orEmpty())
+                (if (timing.isEmpty()) "" else " ($timing)")
             } else "—"
           val outcomeText = r.error?.let { "${r.outcome} ($it)" } ?: r.outcome
           """<tr><td>${html(r.mode)}</td><td>${html(outcomeText)}</td><td>${html(mode)}</td><td>${ms(r.totalMs)}</td><td>${html(phases.ifEmpty { "—" })}</td><td>${html(dex)}</td></tr>"""

@@ -242,6 +242,8 @@ class SimulatorSessions(
     internal val inFlight = AtomicInteger(0)
     internal val visibleSockets = AtomicInteger(0)
     internal val ready = ConcurrentHashMap.newKeySet<SimulatorDevice>()
+    internal val readyLock = java.util.concurrent.locks.ReentrantLock()
+    internal val readySignal: java.util.concurrent.locks.Condition = readyLock.newCondition()
     internal val frames = ConcurrentHashMap<SimulatorDevice, Frame>()
     internal val dirtyVersion = ConcurrentHashMap<SimulatorDevice, AtomicLong>()
     internal val capturedDirtyVersion = ConcurrentHashMap<SimulatorDevice, Long>()
@@ -962,8 +964,20 @@ class SimulatorSessions(
           )
           return
         }
-        Thread.sleep(BOOT_POLL_MILLIS)
+        session.readyLock.lock()
+        try {
+          if (session.ready.size < session.devices.size && !session.stage.ended) {
+            session.readySignal.await(BOOT_POLL_MILLIS, TimeUnit.MILLISECONDS)
+          }
+        } finally {
+          session.readyLock.unlock()
+        }
       }
+      val postReadyChanged =
+        session.fixture.any { it.device in session.devices } ||
+          session.restoreDisplay.isNotEmpty() ||
+          session.restore.isNotEmpty() ||
+          (!session.resuming && session.startLink != null)
       // The test devices and data before anything else: the app's restored screen, and the first
       // viewer, find the device already set up.
       applyFixture(session, process)?.let { problem ->
@@ -972,7 +986,11 @@ class SimulatorSessions(
       }
       restoreState(session)
       if (!session.resuming) openStartLink(session, process)
-      for (device in session.devices) runCatching { learnDisplay(session, device) }
+      for (device in session.devices) {
+        if (postReadyChanged || session.displays[device] == null) {
+          runCatching { learnDisplay(session, device) }
+        }
+      }
       if (!session.stage.ended) {
         // Everything going live sets is stamped with one time, and the stage is published last:
         // whoever sees LIVE (a sweep, a viewer, a test's clock) sees its times too, not a moment
@@ -1101,8 +1119,21 @@ class SimulatorSessions(
 
   private fun learnDisplay(session: Session, device: SimulatorDevice) {
     val info = session.process?.command(device, command("info"), INFO_TIMEOUT_MILLIS) as? JsonObject
+    if (applyDisplayInfo(session, device, info)) return
+    val round =
+      (info?.get("round") as? JsonPrimitive)?.booleanOrNull ?: (device == SimulatorDevice.WATCH)
+    val frame = frame(session, device, force = true) ?: return
+    session.displays[device] = Display(frame.widthPx, frame.heightPx, round)
+  }
+
+  private fun applyDisplayInfo(
+    session: Session,
+    device: SimulatorDevice,
+    info: JsonObject?,
+  ): Boolean {
+    if (info == null) return false
     val listed =
-      (info?.get("displays") as? kotlinx.serialization.json.JsonArray)
+      (info["displays"] as? kotlinx.serialization.json.JsonArray)
         ?.mapNotNull { it as? JsonObject }
         ?.mapNotNull { d ->
           val id = (d["id"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
@@ -1117,19 +1148,18 @@ class SimulatorSessions(
     val shown = session.viewDisplay[device]?.let { id -> listed.firstOrNull { it.id == id } }
     if (shown != null) {
       session.displays[device] = Display(shown.widthPx, shown.heightPx, false)
-      return
+      return true
     }
     session.viewDisplay.remove(device)
     val round =
-      (info?.get("round") as? JsonPrimitive)?.booleanOrNull ?: (device == SimulatorDevice.WATCH)
-    val width = (info?.get("width") as? JsonPrimitive)?.intOrNull
-    val height = (info?.get("height") as? JsonPrimitive)?.intOrNull
+      (info["round"] as? JsonPrimitive)?.booleanOrNull ?: (device == SimulatorDevice.WATCH)
+    val width = (info["width"] as? JsonPrimitive)?.intOrNull
+    val height = (info["height"] as? JsonPrimitive)?.intOrNull
     if (width != null && height != null) {
       session.displays[device] = Display(width, height, round)
-      return
+      return true
     }
-    val frame = frame(session, device, force = true) ?: return
-    session.displays[device] = Display(frame.widthPx, frame.heightPx, round)
+    return false
   }
 
   private fun onEvent(session: Session, device: SimulatorDevice, event: JsonObject) {
@@ -1144,9 +1174,16 @@ class SimulatorSessions(
         }
       "ready" -> {
         if (session.stage.booting) setStage(session, SimulatorStage.BOOTING)
+        applyDisplayInfo(session, device, event)
         session.ready += device
         (event["startup"] as? JsonObject)?.let { session.timeline.childStartup(device, it) }
         session.timeline.reach(device, SimulatorBootPhase.SETUP, session.devices, clock())
+        session.readyLock.lock()
+        try {
+          session.readySignal.signalAll()
+        } finally {
+          session.readyLock.unlock()
+        }
       }
     }
     session.responders?.let { engine ->
@@ -1288,6 +1325,7 @@ class SimulatorSessions(
     runCatching { timings.record(record) }.onFailure { onLog("serve: launch timing: $it") }
     val primary = childStartup.values.firstOrNull()
     val dex = primary?.get("dex") as? JsonObject
+    val phaseMs = phases.associate { it.phase to it.durationMillis }
     val summary =
       SimulatorRecentLaunchV1(
         mode = session.mode.id,
@@ -1303,9 +1341,15 @@ class SimulatorSessions(
           (primary?.get("aotCache") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull(),
         flatFramework =
           (primary?.get("flatFramework") as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull(),
+        queuedMs = phaseMs[SimulatorBootPhase.QUEUED.id]?.takeIf { it > 0 },
+        startingMs = phaseMs[SimulatorBootPhase.STARTING.id],
+        convertingMs = phaseMs[SimulatorBootPhase.CONVERTING.id],
+        bindWaitMs = (primary?.get("bindWaitMs") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 },
         sandboxMs = (primary?.get("sandboxMs") as? JsonPrimitive)?.longOrNull,
         applicationMs = (primary?.get("applicationMs") as? JsonPrimitive)?.longOrNull,
         firstActivityMs = (primary?.get("firstActivityMs") as? JsonPrimitive)?.longOrNull,
+        setupMs = phaseMs[SimulatorBootPhase.SETUP.id],
+        dexInitMs = (dex?.get("dexInitMs") as? JsonPrimitive)?.longOrNull,
         dexDiskHits = (dex?.get("diskCacheHits") as? JsonPrimitive)?.intOrNull,
         dexTranslated = (dex?.get("translatedClasses") as? JsonPrimitive)?.intOrNull,
         dexTranslateMs = (dex?.get("translateMs") as? JsonPrimitive)?.longOrNull,
@@ -1453,11 +1497,23 @@ class SimulatorSessions(
           check(clock() <= deadline) {
             "${device.id} did not reach its first frame in ${bootTimeoutMillis / 1000}s"
           }
-          Thread.sleep(BOOT_POLL_MILLIS)
+          session.readyLock.lock()
+          try {
+            if (device !in session.ready && !session.stage.ended) {
+              session.readySignal.await(BOOT_POLL_MILLIS, TimeUnit.MILLISECONDS)
+            }
+          } finally {
+            session.readyLock.unlock()
+          }
         }
         releaseBootSlot(session, device)
+        val setupStartAt = clock()
+        val hasDeviceFixture = session.fixture.any { it.device == device }
         applyFixture(session, process, listOf(device))?.let { error(it) }
-        runCatching { learnDisplay(session, device) }
+        if (hasDeviceFixture || session.displays[device] == null) {
+          runCatching { learnDisplay(session, device) }
+        }
+        val setupMs = (clock() - setupStartAt).coerceAtLeast(0)
         val startup = session.timeline.childStartup()[device.id]
         val dex = startup?.get("dex") as? JsonObject
         recordRecentLaunch(
@@ -1478,9 +1534,13 @@ class SimulatorSessions(
               (startup?.get("flatFramework") as? JsonPrimitive)
                 ?.contentOrNull
                 ?.toBooleanStrictOrNull(),
+            bindWaitMs =
+              (startup?.get("bindWaitMs") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 },
             sandboxMs = (startup?.get("sandboxMs") as? JsonPrimitive)?.longOrNull,
             applicationMs = (startup?.get("applicationMs") as? JsonPrimitive)?.longOrNull,
             firstActivityMs = (startup?.get("firstActivityMs") as? JsonPrimitive)?.longOrNull,
+            setupMs = setupMs,
+            dexInitMs = (dex?.get("dexInitMs") as? JsonPrimitive)?.longOrNull,
             dexDiskHits = (dex?.get("diskCacheHits") as? JsonPrimitive)?.intOrNull,
             dexTranslated = (dex?.get("translatedClasses") as? JsonPrimitive)?.intOrNull,
             dexTranslateMs = (dex?.get("translateMs") as? JsonPrimitive)?.longOrNull,

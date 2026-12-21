@@ -1343,4 +1343,62 @@ class SimulatorSessionsTest {
       hint,
     )
   }
+
+  @Test
+  fun `boot learns display from ready event without sending a redundant info command`() {
+    val sessions = pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = startBuild(null)
+    awaitStage(s, SimulatorStage.STARTING)
+    val process = processOf(s)
+    now.addAndGet(150)
+    process.emit(
+      SimulatorDevice.PHONE,
+      kotlinx.serialization.json.buildJsonObject {
+        put("event", JsonPrimitive("startup"))
+        put("phase", JsonPrimitive("launched"))
+      },
+    )
+    now.addAndGet(600)
+    process.emit(
+      SimulatorDevice.PHONE,
+      kotlinx.serialization.json.buildJsonObject {
+        put("event", JsonPrimitive("ready"))
+        put("width", JsonPrimitive(1080))
+        put("height", JsonPrimitive(2400))
+        put("round", JsonPrimitive(false))
+        put(
+          "startup",
+          kotlinx.serialization.json.buildJsonObject {
+            put("pooled", JsonPrimitive(true))
+            put("bindWaitMs", JsonPrimitive(45))
+            put("applicationMs", JsonPrimitive(320))
+            put("firstActivityMs", JsonPrimitive(210))
+            put("dexTranslator", JsonPrimitive("apksim"))
+            put(
+              "dex",
+              kotlinx.serialization.json.buildJsonObject {
+                put("dexInitMs", JsonPrimitive(25))
+                put("diskCacheHits", JsonPrimitive(500))
+                put("translatedClasses", JsonPrimitive(0))
+                put("translateMs", JsonPrimitive(0))
+              },
+            )
+          },
+        )
+      },
+    )
+    awaitStage(s, SimulatorStage.LIVE)
+    assertEquals(SimulatorSessions.Display(1080, 2400, false), s.displayOf(SimulatorDevice.PHONE))
+    assertTrue(
+      runtime.commands.none { (it.command["cmd"] as? JsonPrimitive)?.content == "info" },
+      "expected no redundant info command when ready already carried display dimensions",
+    )
+    val recent = sessions.recentLaunches().single()
+    assertEquals(150L, recent.startingMs)
+    assertEquals(45L, recent.bindWaitMs)
+    assertEquals(320L, recent.applicationMs)
+    assertEquals(210L, recent.firstActivityMs)
+    assertEquals(25L, recent.dexInitMs)
+    assertEquals(0L, recent.setupMs)
+  }
 }

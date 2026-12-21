@@ -67,6 +67,7 @@ public class PooledBindTest {
     assertTrue(startup.getBoolean("pooled"));
     assertFalse(startup.has("jvmMs"));
     assertEquals(2000, startup.getLong("preparedMs"));
+    assertEquals(10, startup.getLong("bindWaitMs"));
     assertEquals(1490, startup.getLong("applicationMs"));
     assertEquals(800, startup.getLong("firstActivityMs"));
     assertEquals(2300, startup.getLong("totalMs"));

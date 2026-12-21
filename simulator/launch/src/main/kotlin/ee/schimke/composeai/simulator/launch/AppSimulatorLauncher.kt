@@ -830,7 +830,7 @@ public object AppSimulatorLauncher {
     launchProperties: Map<String, String> = emptyMap(),
   ): File {
     val computeFrames = computeFramesEnabled(launchProperties)
-    val apkSha = ApkConversionCache.sha256(apk)
+    val apkSha = ApkConversionCache.rememberedSha256(apk)
     val apksimJar =
       environment.simulatorJars.firstOrNull { it.name.startsWith("simulator-aglose-apksim") }
     val stampInput =

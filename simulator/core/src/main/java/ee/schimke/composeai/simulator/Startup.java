@@ -88,6 +88,7 @@ final class Startup {
         long asked = time(PREFIX + "asked", boundAt);
         out.put("pooled", true);
         out.put("preparedMs", Math.max(0, time(PooledBind.POOLED, boundAt) - launched));
+        out.put("bindWaitMs", Math.max(0, boundAt - asked));
         out.put("applicationMs", Math.max(0, application - boundAt));
         out.put("firstActivityMs", Math.max(0, ready - application));
         out.put("totalMs", Math.max(0, ready - asked));

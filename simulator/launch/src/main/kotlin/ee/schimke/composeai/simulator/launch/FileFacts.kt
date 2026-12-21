@@ -20,16 +20,27 @@ public object FileFacts {
 
   private val root: File by lazy { File(composeAiCacheDir("simulator"), "facts") }
 
+  private val memory = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+  private const val MAX_MEMORY_ENTRIES = 512
+
   /** [kind] of [file] as [compute] works it out, from the store while [file] is unchanged. */
   public fun remember(file: File, kind: String, compute: () -> String): String {
     val stamp = stampOf(file) ?: return compute()
+    val memKey = "${file.absolutePath}\u0000$kind"
+    memory[memKey]?.let { (cachedStamp, cachedValue) ->
+      if (cachedStamp == stamp) return cachedValue
+    }
     val record = File(File(root, kind), key(file))
     runCatching {
       val lines = record.readLines()
-      if (lines.size == 2 && lines[0] == stamp) return lines[1]
+      if (lines.size == 2 && lines[0] == stamp) {
+        rememberInMemory(memKey, stamp, lines[1])
+        return lines[1]
+      }
     }
     val value = compute()
     if (value.contains('\n')) return value
+    rememberInMemory(memKey, stamp, value)
     runCatching {
       record.parentFile.mkdirs()
       val temp = File(record.parentFile, "${record.name}.${ProcessHandle.current().pid()}.tmp")
@@ -37,6 +48,11 @@ public object FileFacts {
       if (!temp.renameTo(record)) temp.delete()
     }
     return value
+  }
+
+  private fun rememberInMemory(key: String, stamp: String, value: String) {
+    if (memory.size >= MAX_MEMORY_ENTRIES) memory.clear()
+    memory[key] = stamp to value
   }
 
   /** Size, modification time and file key, or null when [file] cannot be read. */

@@ -228,7 +228,7 @@ class RemoteSimulatorRuntime(
 
   private fun shaOf(apk: File): String =
     apk.nameWithoutExtension.lowercase().takeIf { SHA256.matches(it) }
-      ?: SimulatorRunner.sha256(apk)
+      ?: ee.schimke.composeai.simulator.launch.ApkConversionCache.rememberedSha256(apk)
 
   /**
    * The runner has [apk] by its SHA-256, sent now in chunks if it had not. One check-and-upload at
