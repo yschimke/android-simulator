@@ -71,6 +71,7 @@ final class PackedClassCache {
   private final boolean[] present;
   private final ConcurrentHashMap<String, byte[]>[] fresh;
   private final Path hintFile;
+  private final Path completeFile;
   private final List<String> previousHints;
   private final Set<String> recordedHints = Collections.synchronizedSet(new LinkedHashSet<>());
   private final AtomicBoolean flushed = new AtomicBoolean();
@@ -88,7 +89,28 @@ final class PackedClassCache {
     loadPacksParallel();
     this.hintFile =
         (apkKey != null && !apkKey.isEmpty()) ? this.dir.resolve(apkKey + ".classes") : null;
+    this.completeFile =
+        (apkKey != null && !apkKey.isEmpty()) ? this.dir.resolve(apkKey + ".complete") : null;
     this.previousHints = readHints(this.hintFile);
+  }
+
+  boolean isComplete() {
+    return completeFile != null && Files.isRegularFile(completeFile);
+  }
+
+  void markComplete() {
+    if (completeFile == null) return;
+    try {
+      Files.createDirectories(dir);
+      Path tmp = Files.createTempFile(dir, ".complete-", ".tmp");
+      Files.writeString(tmp, "ok\n", StandardCharsets.UTF_8);
+      try {
+        Files.move(tmp, completeFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } catch (Exception ignored) {
+        Files.move(tmp, completeFile, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } catch (IOException ignored) {
+    }
   }
 
   private void loadPacksParallel() {
@@ -266,7 +288,9 @@ final class PackedClassCache {
       idx.position(idx.position() + nameLen);
       int dataOff = idx.getInt();
       int dataLen = idx.getInt();
-      if (dataOff < 16 || dataLen < 0 || dataOff + dataLen > indexOffset) return null;
+      if (dataOff < 16 || dataLen < 0 || dataOff > indexOffset || dataLen > indexOffset - dataOff) {
+        return null;
+      }
       map.put(name, new Slice(buf, dataOff, dataLen));
     }
     return map;
@@ -277,17 +301,17 @@ final class PackedClassCache {
     int pos = 12;
     byte[] nameScratch = new byte[256];
     for (int i = 0; i < count; i++) {
-      if (pos + 2 > size) return null;
+      if (size - pos < 2) return null;
       int nameLen = buf.getShort(pos) & 0xffff;
       pos += 2;
-      if (pos + nameLen + 4 > size) return null;
+      if (size - pos < 4 || nameLen > size - pos - 4) return null;
       if (nameLen > nameScratch.length) nameScratch = new byte[nameLen];
       buf.get(pos, nameScratch, 0, nameLen);
       String name = new String(nameScratch, 0, nameLen, StandardCharsets.UTF_8);
       pos += nameLen;
       int byteLen = buf.getInt(pos);
       pos += 4;
-      if (byteLen < 0 || pos + byteLen > size) return null;
+      if (byteLen < 0 || byteLen > size - pos) return null;
       map.put(name, new Slice(buf, pos, byteLen));
       pos += byteLen;
     }

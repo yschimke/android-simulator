@@ -220,5 +220,26 @@ public class LazyDexClassProviderTest {
         new PackedClassCache(root, "legacy-v1", "apk2", new String[] {"deadbeef-nf.pack"});
     assertTrue(v1Reader.allPacksPresent());
     org.junit.Assert.assertArrayEquals(new byte[] {9, 8, 7}, v1Reader.get(0, "com/example/Legacy"));
+
+    // Corrupt v2 and v1 packs with Integer.MAX_VALUE payload length must be rejected (no overflow).
+    Path badDir = root.resolve("corrupt");
+    Files.createDirectories(badDir);
+    Path badV2 = badDir.resolve("bad-v2.pack");
+    try (java.io.DataOutputStream out = new java.io.DataOutputStream(Files.newOutputStream(badV2))) {
+      out.writeInt(0x41504B43); // MAGIC
+      out.writeInt(2); // VERSION_V2
+      out.writeInt(1); // count
+      out.writeInt(20); // indexOffset
+      out.writeInt(0); // 4-byte dummy payload
+      byte[] nameBytes = "com/example/Bad".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      out.writeShort(nameBytes.length);
+      out.write(nameBytes);
+      out.writeInt(16); // dataOff
+      out.writeInt(Integer.MAX_VALUE); // dataLen overflow
+    }
+    PackedClassCache badV2Reader =
+        new PackedClassCache(root, "corrupt", "apk3", new String[] {"bad-v2.pack"});
+    assertFalse(badV2Reader.allPacksPresent());
+    org.junit.Assert.assertNull(badV2Reader.get(0, "com/example/Bad"));
   }
 }

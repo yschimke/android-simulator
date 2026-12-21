@@ -241,8 +241,7 @@ public final class LazyDexClassProvider implements Closeable {
         }
         String apkKey = dexFingerprint(dexCrcs);
         packCache = new PackedClassCache(cacheDir, translatorKey(computeFrames), apkKey, packNames);
-        if (Files.isRegularFile(cacheDir.resolve(DexPackPrebuilder.READY_MARKER))
-            && packCache.allPacksPresent()) {
+        if (packCache.isComplete() && packCache.allPacksPresent()) {
           Map<String, PackedClassCache.Slice> packedIndex = packCache.buildFlatIndex();
           long initNanos = System.nanoTime() - t0;
           return new LazyDexClassProvider(
@@ -590,6 +589,9 @@ public final class LazyDexClassProvider implements Closeable {
       }
     }
     flushCache();
+    if (packCache != null && ok.get() == classIndex.size()) {
+      packCache.markComplete();
+    }
     return ok.get();
   }
 
