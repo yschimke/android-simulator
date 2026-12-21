@@ -747,6 +747,10 @@ public object AppSimulatorLauncher {
    */
   public fun isPrepared(apk: File, host: AppSimulatorHost = AppSimulatorHost()): Boolean {
     val environment = resolveEnvironment(host = host).first ?: return false
+    if (useLazyApksimDex(AppSimulatorLaunch.DEFAULT_SDK)) {
+      if (host.sandbox == null) return true
+      return isApksimPackReady(apksimPackDir(host, environment, apk.absoluteFile))
+    }
     return cache(host).has(apk.absoluteFile, converterStamp(environment))
   }
 
@@ -811,6 +815,85 @@ public object AppSimulatorLauncher {
     }
   }
 
+  internal fun computeFramesEnabled(launchProperties: Map<String, String> = emptyMap()): Boolean {
+    val configured =
+      launchProperties["composeai.simulator.dexTranslator.computeFrames"]
+        ?: System.getProperty("composeai.simulator.dexTranslator.computeFrames")
+        ?: System.getenv("ANDROID_SIMULATOR_DEX_COMPUTE_FRAMES")
+    return configured.equals("true", ignoreCase = true)
+  }
+
+  internal fun apksimPackDir(
+    host: AppSimulatorHost,
+    environment: Environment,
+    apk: File,
+    launchProperties: Map<String, String> = emptyMap(),
+  ): File {
+    val computeFrames = computeFramesEnabled(launchProperties)
+    val apkSha = ApkConversionCache.sha256(apk)
+    val apksimJar =
+      environment.simulatorJars.firstOrNull { it.name.startsWith("simulator-aglose-apksim") }
+    val stampInput =
+      "${apksimJar?.name.orEmpty()}:${apksimJar?.length() ?: 0}:${apksimJar?.lastModified() ?: 0}:${if (computeFrames) "f" else "nf"}"
+    val stamp =
+      java.security.MessageDigest.getInstance("SHA-256")
+        .digest(stampInput.toByteArray())
+        .take(8)
+        .joinToString("") { "%02x".format(it) }
+    return File(cacheRoot(host), "apksim-packs/$apkSha/$stamp")
+  }
+
+  internal fun isApksimPackReady(packDir: File): Boolean = File(packDir, ".ready").isFile
+
+  private fun prebuildApksimPack(
+    environment: Environment,
+    host: AppSimulatorHost,
+    apk: File,
+    packDir: File,
+    computeFrames: Boolean,
+  ): Boolean {
+    if (isApksimPackReady(packDir)) return true
+    val sandbox = host.sandbox
+    val readyFile = File(packDir, ".ready")
+    packDir.mkdirs()
+    val prebuildCp = environment.simulatorJars + environment.robolectricJars
+    val cmd =
+      listOf(
+        environment.java.path,
+        "-Xmx1g",
+        "-XX:TieredStopAtLevel=1",
+        "-Dcomposeai.simulator.dexTranslator.computeFrames=$computeFrames",
+        "-cp",
+        prebuildCp.joinToString(File.pathSeparator) { it.path },
+        "ee.schimke.composeai.simulator.aglose.DexPackPrebuilder",
+        apk.path,
+        packDir.path,
+        environment.androidJar.path,
+      )
+    val wrapped =
+      if (sandbox == null) cmd
+      else {
+        val reads =
+          setOfNotNull(SandboxPolicy.jdkOf(environment.java), apk, environment.androidJar) +
+            prebuildCp
+        sandbox.converter(cmd, readyFile, reads)
+      }
+    return runCatching {
+        val proc = host.processBuilder(wrapped).redirectErrorStream(true).start()
+        val output = proc.inputStream.bufferedReader().readText()
+        val exit = proc.waitFor()
+        if (exit != 0) {
+          System.err.println(
+            "android-simulator: .pack prebuild skipped (exit $exit): " +
+              output.lines().takeLast(5).joinToString(" | "),
+          )
+        }
+        exit == 0 && isApksimPackReady(packDir)
+      }
+      .onFailure { System.err.println("android-simulator: .pack prebuild skipped: ${it.message}") }
+      .getOrDefault(false)
+  }
+
   private fun convert(
     environment: Environment,
     host: AppSimulatorHost,
@@ -820,10 +903,27 @@ public object AppSimulatorLauncher {
     launchProperties: Map<String, String> = emptyMap(),
   ): ApkConversionCache.Entry {
     if (useLazyApksimDex(sdk, launchProperties)) {
+      val cached =
+        if (host.sandbox != null) {
+          val packDir = apksimPackDir(host, environment, apk, launchProperties)
+          val already = isApksimPackReady(packDir)
+          if (!already) {
+            prebuildApksimPack(
+              environment,
+              host,
+              apk,
+              packDir,
+              computeFramesEnabled(launchProperties),
+            )
+          }
+          already
+        } else {
+          false
+        }
       return ApkConversionCache.Entry(
         apk,
         "{\"translator\":\"apksim\",\"lazy\":true}",
-        cached = false,
+        cached = cached,
       )
     }
     val converterJars =
@@ -1085,6 +1185,12 @@ public object AppSimulatorLauncher {
             (if (host.sandbox == null) emptyMap()
             else mapOf(PROPERTY_PID to "${jailPids.getAndIncrement()}"))
         val classes = conversion(i).classesJar
+        val dexPackDir =
+          if (
+            host.sandbox != null && useLazyApksimDex(launchNow.sdkOf(device), launchNow.properties)
+          ) {
+            apksimPackDir(host, environment, apk, launchNow.properties).takeIf(::isApksimPackReady)
+          } else null
         val natives = hostNatives(host, apk, launchNow.sdkOf(device), launchNow.properties)
         // Only the first start of the pooled app: a restart is a JVM of its own.
         if (i == pooledIndex) {
@@ -1103,6 +1209,7 @@ public object AppSimulatorLauncher {
               face = faces[device to apk],
               libraryPath = libraryPath(natives),
               network = host.sandbox?.network,
+              dexPackDir = dexPackDir,
             )
           }
         }
@@ -1118,6 +1225,8 @@ public object AppSimulatorLauncher {
           val jailProperties =
             jail?.properties.orEmpty() +
               (mavenDir?.let { mapOf(MAVEN_REPO_PROPERTY to mavenRepository(it).path) }
+                ?: emptyMap()) +
+              (dexPackDir?.let { mapOf("composeai.simulator.dexTranslator.cacheDir" to it.path) }
                 ?: emptyMap())
           val pluginJars = SimulatorJvm.resolvePluginJars(launch.plugins)
           val command =
@@ -1145,6 +1254,7 @@ public object AppSimulatorLauncher {
                   SandboxPolicy.jdkOf(environment.java),
                   apk,
                   classes,
+                  dexPackDir,
                   environment.androidJar,
                   mavenDir,
                   robolectric["robolectric.dependency.dir"]?.let(::File),
@@ -1451,6 +1561,13 @@ public object AppSimulatorLauncher {
           key.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
           putAll(jailProperties)
           putAll(robolectricProperties)
+          if (useLazyApksimDex(key.sdk)) {
+            val singleShadow =
+              this["composeai.simulator.singleShadowMap"]
+                ?: System.getProperty("composeai.simulator.singleShadowMap")
+                ?: System.getenv("ANDROID_SIMULATOR_SINGLE_SHADOW_MAP")
+            put("composeai.simulator.singleShadowMap", singleShadow ?: "true")
+          }
         },
       maxHeap = key.maxHeap ?: SimulatorJvm.defaultMaxHeap(physicalMemoryBytes),
       headless = true,
@@ -1483,6 +1600,7 @@ public object AppSimulatorLauncher {
     robolectricProperties: Map<String, String>,
     extraDeviceProperties: Map<String, String>,
     libraryPath: List<String>,
+    dexCacheDir: File? = null,
   ): String {
     val lazyApksimDex = classes.absoluteFile == apk.absoluteFile
     val lazyDexProperties =
@@ -1493,7 +1611,8 @@ public object AppSimulatorLauncher {
           (System.getProperty("composeai.simulator.dexTranslator.computeFrames")
               ?: System.getenv("ANDROID_SIMULATOR_DEX_COMPUTE_FRAMES"))
             ?.let { put("composeai.simulator.dexTranslator.computeFrames", it) }
-          (System.getProperty("composeai.simulator.dexTranslator.cacheDir")
+          (dexCacheDir?.path
+              ?: System.getProperty("composeai.simulator.dexTranslator.cacheDir")
               ?: System.getenv("ANDROID_SIMULATOR_DEX_CACHE_DIR"))
             ?.let { put("composeai.simulator.dexTranslator.cacheDir", it) }
           (System.getProperty("composeai.simulator.dexTranslator.pretranslate")
@@ -1530,6 +1649,7 @@ public object AppSimulatorLauncher {
     face: File?,
     libraryPath: List<String>,
     network: AppSimulatorNetwork?,
+    dexPackDir: File? = null,
   ): DeviceProcess {
     val jail = jvm.jail
     try {
@@ -1541,6 +1661,12 @@ public object AppSimulatorLauncher {
       val classesIn =
         if (lazyApksimDex) null
         else slot?.let { SlotFiles.link(classes, File(it, "classes.jar")) } ?: classes
+      val dexCacheIn =
+        if (lazyApksimDex) {
+          dexPackDir?.let { dir ->
+            slot?.let { SlotFiles.linkTree(dir, File(it, "dex-cache")) } ?: dir
+          }
+        } else null
       val restoreIn = restore?.let { dir ->
         slot?.let { SlotFiles.linkTree(dir, File(it, "restore")) } ?: dir
       }
@@ -1566,6 +1692,7 @@ public object AppSimulatorLauncher {
           robolectricProperties = robolectricProperties,
           extraDeviceProperties = extraDeviceProperties,
           libraryPath = libraryPath,
+          dexCacheDir = dexCacheIn,
         ),
       )
       return process

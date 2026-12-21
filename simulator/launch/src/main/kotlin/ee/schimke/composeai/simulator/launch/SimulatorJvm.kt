@@ -471,6 +471,12 @@ public object SimulatorJvm {
             LinkedHashMap<String, String>().apply {
               putAll(baseProperties(sdk, "w360dp-h640dp-hdpi", "phone"))
               putAll(properties)
+              if (sdk == 37 && "composeai.simulator.singleShadowMap" !in this) {
+                val singleShadow =
+                  System.getProperty("composeai.simulator.singleShadowMap")
+                    ?: System.getenv("ANDROID_SIMULATOR_SINGLE_SHADOW_MAP")
+                put("composeai.simulator.singleShadowMap", singleShadow ?: "true")
+              }
               put("composeai.simulator.trainAot", "true")
               put("composeai.simulator.aotCache", "off")
             }

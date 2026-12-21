@@ -146,4 +146,34 @@ public class LazyDexClassProviderTest {
       assertEquals(0, unframed.diskCacheHits());
     }
   }
+
+  @Test
+  public void defaultsComputeFramesToFalseAndPrebuildsPackForDiskHits() throws Exception {
+    String prev = System.getProperty(LazyDexClassProvider.COMPUTE_FRAMES_PROPERTY);
+    try {
+      System.clearProperty(LazyDexClassProvider.COMPUTE_FRAMES_PROPERTY);
+      assertFalse(LazyDexClassProvider.computeFramesEnabled());
+      System.setProperty(LazyDexClassProvider.COMPUTE_FRAMES_PROPERTY, "true");
+      assertTrue(LazyDexClassProvider.computeFramesEnabled());
+    } finally {
+      if (prev == null) System.clearProperty(LazyDexClassProvider.COMPUTE_FRAMES_PROPERTY);
+      else System.setProperty(LazyDexClassProvider.COMPUTE_FRAMES_PROPERTY, prev);
+    }
+
+    Path apk = findFixture("samples/sysui/build/outputs/apk/debug/sysui-debug.apk");
+    if (apk == null) return;
+    Path packDir = tmp.newFolder("prebuild-pack").toPath();
+    String stats = DexPackPrebuilder.prebuild(apk, packDir, null, false);
+    assertTrue(Files.isRegularFile(packDir.resolve(DexPackPrebuilder.READY_MARKER)));
+    assertTrue(stats.contains("\"computeFrames\":false"));
+
+    String target = "ee/schimke/composeai/samples/sysui/MainActivity.class";
+    try (LazyDexClassProvider warm =
+        LazyDexClassProvider.open(
+            apk, null, LazyDexClassProviderTest.class.getClassLoader(), false, packDir)) {
+      assertNotNull(warm.classBytes(target));
+      assertEquals(0, warm.translatedCount());
+      assertEquals(1, warm.diskCacheHits());
+    }
+  }
 }
