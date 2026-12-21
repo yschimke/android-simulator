@@ -26,17 +26,40 @@ internal object ApkPackage {
   class ManifestTooLarge(apk: File) :
     IllegalArgumentException("${apk.name}'s manifest is over $MAX_MANIFEST_BYTES bytes")
 
+  private val manifestCache =
+    java.util.concurrent.ConcurrentHashMap<String, Pair<String, ByteArray>>()
+  private const val MAX_MANIFEST_CACHE_ENTRIES = 128
+
   /** [apk]'s binary manifest, at most [MAX_MANIFEST_BYTES]; null when it has none to read. */
-  private fun <T> withManifest(apk: File, read: (ByteArray) -> T): T? = runCatching {
-    ZipFile(apk).use { zip ->
-      val entry = zip.getEntry("AndroidManifest.xml") ?: return@use null
-      if (entry.size > MAX_MANIFEST_BYTES) throw ManifestTooLarge(apk)
-      val bytes = zip.getInputStream(entry).use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
-      if (bytes.size > MAX_MANIFEST_BYTES) throw ManifestTooLarge(apk)
-      read(bytes)
-    }
+  private fun <T> withManifest(apk: File, read: (ByteArray) -> T): T? {
+    val bytes = readManifestBytes(apk) ?: return null
+    return runCatching { read(bytes) }.getOrNull()
   }
-    .getOrElse { if (it is ManifestTooLarge) throw it else null }
+
+  private fun readManifestBytes(apk: File): ByteArray? {
+    val stamp = FileFacts.stampOf(apk)
+    val key = apk.absolutePath
+    if (stamp != null) {
+      manifestCache[key]?.let { (cachedStamp, cachedBytes) ->
+        if (cachedStamp == stamp) return cachedBytes
+      }
+    }
+    val bytes = runCatching {
+      ZipFile(apk).use { zip ->
+        val entry = zip.getEntry("AndroidManifest.xml") ?: return@use null
+        if (entry.size > MAX_MANIFEST_BYTES) throw ManifestTooLarge(apk)
+        val data = zip.getInputStream(entry).use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
+        if (data.size > MAX_MANIFEST_BYTES) throw ManifestTooLarge(apk)
+        data
+      }
+    }
+      .getOrElse { if (it is ManifestTooLarge) throw it else null }
+    if (bytes != null && stamp != null) {
+      if (manifestCache.size >= MAX_MANIFEST_CACHE_ENTRIES) manifestCache.clear()
+      manifestCache[key] = stamp to bytes
+    }
+    return bytes
+  }
 
   /** [apk]'s package, or null when it has no manifest to read. */
   fun name(apk: File): String? = withManifest(apk, ::name)?.ifEmpty { null }
@@ -52,13 +75,19 @@ internal object ApkPackage {
    * android:hasCode="false">`, as an Android Gradle plugin debug build of a face keeps a small
    * `classes.dex`). False when it cannot be read.
    */
-  fun isWatchFaceFormat(apk: File): Boolean = runCatching {
-    val names = ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
-    val manifest = withManifest(apk) { it } ?: return@runCatching false
-    (containsString(manifest, WATCH_FACE_FORMAT) || WATCH_FACE_XML in names) &&
-      (names.none { DEX.matches(it) } || !hasCode(manifest))
-  }
-    .getOrDefault(false)
+  fun isWatchFaceFormat(apk: File): Boolean =
+    FileFacts.remember(apk, "is-wff") {
+        runCatching {
+            val names =
+              ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
+            val manifest = readManifestBytes(apk) ?: return@runCatching false
+            (containsString(manifest, WATCH_FACE_FORMAT) || WATCH_FACE_XML in names) &&
+              (names.none { DEX.matches(it) } || !hasCode(manifest))
+          }
+          .getOrDefault(false)
+          .toString()
+      }
+      .toBoolean()
 
   /**
    * The service actions of a Wear app's complication data sources and Wear Widgets, which a watch's

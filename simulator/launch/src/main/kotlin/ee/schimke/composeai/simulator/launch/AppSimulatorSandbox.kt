@@ -163,7 +163,13 @@ public class AppSimulatorSandbox(
       is Bubblewrap ->
         if (!System.getProperty("os.name").orEmpty().startsWith("Linux")) {
           "bubblewrap is Linux's"
-        } else Bubblewrap.probe(sandbox.binary)
+        } else if (probedBubblewrap.contains(sandbox.binary)) {
+          null
+        } else {
+          Bubblewrap.probe(sandbox.binary).also {
+            if (it == null) probedBubblewrap.add(sandbox.binary)
+          }
+        }
       is Seatbelt -> Seatbelt.probe(sandbox.binary)
       else -> null
     }
@@ -325,6 +331,8 @@ public class AppSimulatorSandbox(
   }
 
   public companion object {
+    private val probedBubblewrap = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /** What a JVM needs of an environment and nothing else: `PATH`, the locale and time zone. */
     public fun defaultEnvironment(env: Map<String, String> = System.getenv()): Map<String, String> =
       buildMap {
