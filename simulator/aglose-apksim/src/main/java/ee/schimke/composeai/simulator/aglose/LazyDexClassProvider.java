@@ -101,7 +101,9 @@ public final class LazyDexClassProvider implements Closeable {
   }
 
   public static boolean computeFramesEnabled() {
-    return Boolean.parseBoolean(config(COMPUTE_FRAMES_PROPERTY, COMPUTE_FRAMES_ENV, "true"));
+    // SimulatorJvm passes -XX:-BytecodeVerificationRemote, so stack-map frames are not needed at
+    // runtime and skipping ASM COMPUTE_FRAMES avoids expensive hierarchy walks during translation.
+    return Boolean.parseBoolean(config(COMPUTE_FRAMES_PROPERTY, COMPUTE_FRAMES_ENV, "false"));
   }
 
   public static boolean pretranslateEnabled() {
@@ -473,6 +475,49 @@ public final class LazyDexClassProvider implements Closeable {
         + ",\"translateMs\":"
         + translateMillis()
         + "}";
+  }
+
+  /**
+   * Translates every class in the APK in parallel into the configured {@link PackedClassCache} and
+   * flushes the resulting {@code .pack} files. Individual translation errors are skipped so a
+   * single unusual DEX class never aborts prebuilding.
+   */
+  int prebuildAll(int threads) {
+    if (classIndex.isEmpty()) return 0;
+    int workerCount = Math.max(1, Math.min(threads, classIndex.size()));
+    ConcurrentLinkedQueue<String> queue = new ConcurrentLinkedQueue<>(classIndex.keySet());
+    AtomicInteger ok = new AtomicInteger();
+    Thread[] workers = new Thread[workerCount];
+    for (int i = 0; i < workerCount; i++) {
+      Thread t =
+          new Thread(
+              () -> {
+                String cls;
+                while ((cls = queue.poll()) != null) {
+                  try {
+                    if (translateOrFetch(cls, true) != null) {
+                      ok.incrementAndGet();
+                    }
+                  } catch (Throwable ignored) {
+                    // Skip classes that fail ahead-of-time translation; runtime will surface if used.
+                  }
+                }
+              },
+              "aglose-pack-prebuild-" + i);
+      t.setDaemon(true);
+      workers[i] = t;
+      t.start();
+    }
+    for (Thread w : workers) {
+      try {
+        w.join();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        break;
+      }
+    }
+    flushCache();
+    return ok.get();
   }
 
   public byte[] classBytes(String classResName) {
