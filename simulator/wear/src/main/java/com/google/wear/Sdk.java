@@ -133,7 +133,8 @@ public final class Sdk {
    * The Wear SDK services the simulator has: the ambient service ({@link
    * com.google.wear.services.ambient.AmbientManager}), which Wear Compose's {@code
    * rememberAmbientModeManager()} uses whatever {@code WEAR_SDK_INT} says, and {@code
-   * RemoteInteractionsManager} ({@code RemoteActivityHelper} needs it on API 34+); null for any
+   * RemoteInteractionsManager} ({@code RemoteActivityHelper} needs it on API 34+), watch face push,
+   * and {@code TilesManager} (Glance Wear lists an app's widgets with it on API 34+); null for any
    * other.
    */
   public static <T> T getWearManager(android.content.Context context, Class<T> type) {
@@ -149,6 +150,9 @@ public final class Sdk {
         == com.google.wear.services.watchfaces.watchfacepush.WatchFacePushManager.class) {
       return type.cast(
           new com.google.wear.services.watchfaces.watchfacepush.WatchFacePushManager(context));
+    }
+    if (type == com.google.wear.services.tiles.TilesManager.class) {
+      return type.cast(new com.google.wear.services.tiles.TilesManager());
     }
     // Services plugins add, such as wear-complications' ComplicationsManager.
     return ee.schimke.composeai.simulator.WearManagers.get(context, type);

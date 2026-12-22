@@ -197,6 +197,17 @@ def main() -> int:
             for name in ("Correct", "LateText"):
                 results[name].update(first_draw(sim, host, name, out))
                 expect(f"{host}/{name} lateText", results[name]["lateText"], name == "LateText")
+        # The widget shows the count of the document it has: the app has it updated, or not.
+        show = {"op": "show", "component": f"{PKG}.CounterWidget"}
+        for update, count in (("none", 0), ("one", 2), ("all", 3)):
+            sim.command("tiles", **show)
+            time.sleep(SETTLE_S)
+            sim.command("startActivity",
+                        intent={"component": f"{PKG}/.MainActivity", "extras": {"update": update}})
+            time.sleep(SETTLE_S)
+            sim.command("tiles", **show)
+            _, texts = widget_of(sim.command("hierarchy"), "Counter")
+            expect(f"Counter after update {update}", list(texts), [f"Count {count}"])
     finally:
         report["problems"] = problems
         (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")

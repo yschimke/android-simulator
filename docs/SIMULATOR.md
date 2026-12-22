@@ -4930,6 +4930,11 @@ value:base`, the default, lists Glance Wear's own fallback (renderer 1.6.0). Tha
 Wear OS 7.0 and 7.1 images as shipped, which send no list: `RemoteModifier.alpha` fails there with "Operation 224 is not
 supported for this version". `value:latest` lists what the Play Store's renderer (1.6.5.46)
 does on Wear OS 7.1, graphics layers and core text among them, less the few operations the player here lacks.
+An app that asks for an update gets one: `TileService.getUpdater().requestUpdate` and Glance Wear's
+`triggerUpdate` / `triggerUpdateAll` have the tile or widget asked again, and from API 37 Glance Wear pushes the
+widget's new document instead (`requests` and `pushes` in `tiles op:list`). `GlanceWearWidgetManager.fetchActiveWidgets`
+lists the carousel. Every update is taken at once: Wear OS 7 asks a widget at most every 20 seconds, merging what
+comes between, and not while the screen is off.
 Both get the watch's system data: `health` sets the Wear Health Services values tiles read
 through `PlatformHealthSources` and widgets through Glance Wear's `HealthData`.
 
