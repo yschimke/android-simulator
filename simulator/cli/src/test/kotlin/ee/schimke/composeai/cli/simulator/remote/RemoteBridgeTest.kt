@@ -92,7 +92,7 @@ class RemoteBridgeTest {
         val stage = if (statusCalls.incrementAndGet() < 2) "booting" else "live"
         json(
           200,
-          """{"stage":"$stage","label":"x","displays":{"phone":{"widthPx":540,"heightPx":960,
+          """{"stage":"$stage","label":"x","devices":["phone","watch"],"displays":{"phone":{"widthPx":540,"heightPx":960,
              "round":false},"watch":{"widthPx":454,"heightPx":454,"round":true}}}""",
         )
       }
@@ -396,5 +396,30 @@ class RemoteBridgeTest {
     runner.join(10_000)
     assertFalse(runner.isAlive)
     assertEquals(0, deleted.get(), "the person's session is left running")
+  }
+
+  @Test
+  fun `commands piped into a shared session are answered before it is left`() {
+    val out = ByteArrayOutputStream()
+    val input =
+      listOf(
+        "$base/agent#abc.s3cret",
+        """{"id":1,"cmd":"tap","x":1,"y":2}""",
+        """{"id":2,"cmd":"screenshot"}""",
+        """{"id":3,"cmd":"screenshot","vision":"deuteranopia"}""",
+      )
+    RemoteCommand(emptyList()) { error("nothing runs here") }
+      .attach(listOf("-"), input.joinToString("\n").reader().buffered(), PrintStream(out, true))
+    val replies =
+      out
+        .toString(Charsets.UTF_8)
+        .lines()
+        .filter { it.isNotBlank() }
+        .map { RemoteServer.parse(it).jsonObject }
+        .filter { "id" in it }
+        .associate { it["id"]!!.jsonPrimitive.content to it["ok"]!!.jsonPrimitive.content }
+    // The server's screenshot has no such filter, so an ordinary one is not given for it.
+    assertEquals(mapOf("1" to "true", "2" to "true", "3" to "false"), replies.toSortedMap())
+    assertEquals(0, deleted.get())
   }
 }

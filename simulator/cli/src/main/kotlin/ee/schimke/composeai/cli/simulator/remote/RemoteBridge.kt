@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -67,6 +68,8 @@ internal class RemoteBridge(
   private val nextWireId = AtomicLong(1)
   /** Wire id → the caller's id and device. */
   private val pending = ConcurrentHashMap<Long, Pair<JsonElement, String?>>()
+  /** Commands read whose replies are not out yet. */
+  private val owed = AtomicInteger(0)
   private val outLock = Any()
   private val ended = CountDownLatch(1)
   private val exitCode = AtomicInteger(0)
@@ -181,6 +184,13 @@ internal class RemoteBridge(
       } catch (_: Exception) {
         // stdin closed.
       }
+      // Commands piped into someone's session: they are done, and answered, before it is left.
+      if (attach != null) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(OWED_MILLIS)
+        while (owed.get() > 0 && ended.count > 0 && System.nanoTime() < deadline) {
+          Thread.sleep(OWED_POLL_MILLIS)
+        }
+      }
       finish(0, "input closed")
     }
     ended.await()
@@ -207,13 +217,32 @@ internal class RemoteBridge(
         return
       }
       "screenshot" -> {
+        // The service gives a device's own screen as it is: another picture is not passed off as
+        // the one asked for.
+        val other = SCREENSHOT_OPTIONS.filter { key ->
+          command[key]?.let { it != JsonNull && it.toString() !in listOf("0", "false") } == true
+        }
+        if (other.isNotEmpty()) {
+          return reply(
+            id,
+            device,
+            ok = false,
+            body =
+              "error" to
+                JsonPrimitive(
+                  "screenshot: a session on a server does not take ${other.joinToString(", ")}",
+                ),
+          )
+        }
         val path = command.string("path") ?: command.string("out")
         if (path != null) {
-          thread(name = "remote-screenshot", isDaemon = true) { screenshot(id, device, path) }
+          owed.incrementAndGet()
+          answering("remote-screenshot") { screenshot(id, device, path) }
           return
         }
       }
     }
+    owed.incrementAndGet()
     // Over REST, once the session has been live, a command goes straight on: the service wakes a
     // hibernated session for it and answers "resuming" until then, which restCommand waits out.
     if (!live.get() && !(rest && announced.get())) {
@@ -233,17 +262,28 @@ internal class RemoteBridge(
     forward(command)
   }
 
+  /** [answer] on a thread of its own; its command is no longer [owed] a reply once it is done. */
+  private fun answering(name: String, answer: () -> Unit) {
+    thread(name = name, isDaemon = true) {
+      try {
+        answer()
+      } finally {
+        owed.decrementAndGet()
+      }
+    }
+  }
+
   private fun forward(command: JsonObject) {
     if (command.string("cmd") == "screenshot") {
       // The service has no screenshot command: its route gives the picture, in the reply here as a
       // local simulator's is.
-      thread(name = "remote-screenshot", isDaemon = true) {
+      answering("remote-screenshot") {
         screenshot(command["id"], command.string("device"), path = null)
       }
       return
     }
     if (rest) {
-      thread(name = "remote-command", isDaemon = true) { restCommand(command) }
+      answering("remote-command") { restCommand(command) }
       return
     }
     val wireId = nextWireId.getAndIncrement()
@@ -259,12 +299,14 @@ internal class RemoteBridge(
         },
       )
     send(message)
+    // No answer comes to one with no id.
+    if ("id" !in command) owed.decrementAndGet()
   }
 
   private fun screenshot(id: JsonElement?, device: String?, path: String?) {
     val s = session ?: return
-    val target = device ?: s.devices.first()
     try {
+      val target = device ?: s.devices.firstOrNull() ?: error("name the device")
       val png = server.screenshot(s, target)
       val file = path?.let { File(it).absoluteFile }
       file?.parentFile?.mkdirs()
@@ -315,6 +357,7 @@ internal class RemoteBridge(
           if (ok) "result" to (message["result"] ?: JsonPrimitive(true))
           else "error" to (message["error"] ?: JsonPrimitive("failed")),
         )
+        owed.decrementAndGet()
       }
       "ended" -> {
         val stage = message.string("stage") ?: "ended"
@@ -728,6 +771,11 @@ internal class RemoteBridge(
     private const val VIEWER_POLL_MILLIS = 300L
     /** REST mode: a live session's status, often enough to keep it from being abandoned. */
     private const val KEEPALIVE_MILLIS = 15_000L
+    /** How long commands still running are waited for once their input has ended. */
+    private const val OWED_MILLIS = 60_000L
+    private const val OWED_POLL_MILLIS = 20L
+    /** What a local simulator's `screenshot` takes that the service's does not. */
+    private val SCREENSHOT_OPTIONS = listOf("vision", "radius", "display", "square", "app")
 
     /** A PNG's width and height, from its IHDR; zeros for anything else. */
     fun pngSize(png: ByteArray): Pair<Int, Int> {
