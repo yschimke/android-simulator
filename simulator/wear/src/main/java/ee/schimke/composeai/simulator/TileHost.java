@@ -59,6 +59,11 @@ final class TileHost {
 
   static final String LAYOUT_TILES = "tiles";
 
+  /** Widgets are held to the first renderer's operations: {@link WidgetClient#latestRenderer}. */
+  static final String RENDERER_BASE = "base";
+
+  static final String RENDERER_LATEST = "latest";
+
   /** One tile or widget the app provides. */
   static final class Item {
     final ComponentName component;
@@ -105,6 +110,7 @@ final class TileHost {
   private int nextTileId = 1;
   private int index;
   private String widgetLayout = LAYOUT_LIST;
+  private String widgetRenderer = RENDERER_BASE;
 
   TileHost(
       Application app,
@@ -430,10 +436,11 @@ final class TileHost {
           // The tile still renders; the event is best effort, as on a watch.
         }
       } else {
-        widgetClients.put(
-            item.key(),
+        WidgetClient client =
             new WidgetClient(
-                app, navigator, systemData, item.component, nextTileId++, widgetListener));
+                app, navigator, systemData, item.component, nextTileId++, widgetListener);
+        client.latestRenderer(widgetRenderer.equals(RENDERER_LATEST));
+        widgetClients.put(item.key(), client);
       }
     }
     index = pages().indexOf(pageOf(item));
@@ -465,6 +472,20 @@ final class TileHost {
   private static String layout(String value) {
     if (LAYOUT_LIST.equals(value) || LAYOUT_TILES.equals(value)) return value;
     throw new IllegalArgumentException("the widget layout is list or tiles, not " + value);
+  }
+
+  String widgetRenderer() {
+    return widgetRenderer;
+  }
+
+  void widgetRenderer(String value) {
+    if (!RENDERER_BASE.equals(value) && !RENDERER_LATEST.equals(value)) {
+      throw new IllegalArgumentException("renderer is base or latest, not " + value);
+    }
+    widgetRenderer = value;
+    for (WidgetClient client : widgetClients.values()) {
+      client.latestRenderer(value.equals(RENDERER_LATEST));
+    }
   }
 
   String widgetLayout() {
@@ -595,6 +616,7 @@ final class TileHost {
         .put("index", index())
         .put("page", pages.opt(index()))
         .put("widgetLayout", widgetLayout)
+        .put("widgetRenderer", widgetRenderer)
         .put("available", all)
         .put("systemData", systemData.describe())
         .object();

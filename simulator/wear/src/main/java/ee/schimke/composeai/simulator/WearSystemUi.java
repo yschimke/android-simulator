@@ -571,6 +571,13 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
         if (!before.equals(tiles.widgetLayout())) widgetFrames.clear();
         if (showing) buildCarousel();
         break;
+      case "renderer":
+        // What a widget may draw differs between the two, so each asks again.
+        String renderer = tiles.widgetRenderer();
+        tiles.widgetRenderer(c.getString("value"));
+        if (!renderer.equals(tiles.widgetRenderer())) widgetFrames.clear();
+        if (showing) buildCarousel();
+        break;
       case "refresh":
         {
           TileHost.Item item =
@@ -586,7 +593,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
         }
       default:
         throw new IllegalArgumentException(
-            "tiles op is list, add, remove, show, next, prev, refresh or layout, not " + op);
+            "tiles op is list, add, remove, show, next, prev, refresh, layout or renderer, not " + op);
     }
     JSONObject result = tiles.list();
     result.put("surface", surface());

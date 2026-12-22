@@ -73,8 +73,8 @@ abstract class FixtureWidget : GlanceWearWidget() {
 }
 
 /**
- * [textAlpha] fades the texts through their colour: `RemoteModifier.alpha` writes an operation the
- * renderer on Wear OS 7's emulator image does not support, and Glance Wear throws for it.
+ * [textAlpha] fades the texts through their colour: `RemoteModifier.alpha` writes a graphics layer,
+ * which the first renderers with widgets do not list, and Glance Wear throws for it.
  */
 @RemoteComposable
 @Composable

@@ -37,11 +37,7 @@ final class WidgetClient {
     void rendered(WidgetClient widget, View view, String error);
   }
 
-  /**
-   * {@code MODIFIER_GRAPHICS_LAYER}, what {@code RemoteModifier.alpha} writes. The renderer on Wear
-   * OS 7's emulator image (1.6.1) does not list it, though AndroidX's Wear Widgets profile does:
-   * the app's Glance Wear throws "Operation 224 is not supported for this version" there.
-   */
+  /** {@code MODIFIER_GRAPHICS_LAYER}, what {@code RemoteModifier.alpha} writes. */
   private static final int GRAPHICS_LAYER = 224;
 
   private static final String PARCEL = "androidx.glance.wear.parcel.";
@@ -181,6 +177,7 @@ final class WidgetClient {
   private Context context;
   private ViewGroup parent;
   private Container container = Container.of(LARGE, true, 227);
+  private boolean latestRenderer;
   private int requests;
 
   WidgetClient(
@@ -212,6 +209,17 @@ final class WidgetClient {
     this.context = context;
     this.parent = parent;
     this.container = container;
+  }
+
+  /**
+   * Which renderer the widget is told draws it, by the operations its host lists: the first one
+   * with widgets (1.6.0, what Glance Wear assumes of a host that lists none), or one with all
+   * the operations of the player here. Glance Wear keeps a document to those listed, and throws for
+   * any other: "Operation 224 is not supported for this version" for {@code RemoteModifier.alpha}
+   * on the first.
+   */
+  void latestRenderer(boolean latest) {
+    latestRenderer = latest;
   }
 
   Container container() {
@@ -267,8 +275,9 @@ final class WidgetClient {
       int[] version = rendererVersion();
       Class<?> operation = load(PROTO + "PlayerOperation");
       List<Object> operations = new ArrayList<>();
+      Object baseOperations = baseOperations();
       for (Object code : (java.util.Set<?>) known.getClass().getMethod("keySet").invoke(known)) {
-        if (code.equals(GRAPHICS_LAYER)) continue;
+        if (!latestRenderer && !inBase((Integer) code, baseOperations)) continue;
         operations.add(
             operation.getConstructor(int.class, byteString).newInstance((Integer) code, empty));
       }
@@ -311,6 +320,27 @@ final class WidgetClient {
     } catch (ReflectiveOperationException | RuntimeException e) {
       fail(e);
     }
+  }
+
+  /**
+   * Glance Wear's fallback set, what a widget may use on a renderer that lists nothing newer; null
+   * when the app's Glance Wear has no such set.
+   */
+  private Object baseOperations() {
+    try {
+      return load("androidx.glance.wear.core.RendererVersion")
+          .getMethod("access$getSAFE_FALLBACK_SUPPORTED_OPERATIONS$cp")
+          .invoke(null);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  private static boolean inBase(int code, Object baseOperations)
+      throws ReflectiveOperationException {
+    if (baseOperations == null) return code != GRAPHICS_LAYER;
+    return (Boolean)
+        baseOperations.getClass().getMethod("contains", int.class).invoke(baseOperations, code);
   }
 
   /** {@code RendererVersion.MAX_RENDERER_VERSION} of the app's Glance Wear, else 1.6.0. */
