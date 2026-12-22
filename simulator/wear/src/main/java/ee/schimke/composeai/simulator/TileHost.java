@@ -54,8 +54,8 @@ final class TileHost {
    * Samsung's watches do; {@link #LAYOUT_TILES} gives each its own carousel page, as Wear OS shows
    * a widget in tiles' place (the compatibility mode): the widget is asked for a document for the
    * {@link WidgetClient#TILE_COMPAT} container, not for its small or large one. {@link
-   * #LAYOUT_PAGES} gives each its own page too, in its small or large container, as Wear OS 7 shows
-   * a widget that declares one.
+   * #LAYOUT_PAGES} gives each its own page too, in its small or large container, as Wear OS 7
+   * shows a widget added with one (its emulator image does so only by its debug commands).
    */
   static final String LAYOUT_LIST = "list";
 
@@ -550,6 +550,53 @@ final class TileHost {
     }
   }
 
+  /**
+   * Asks [component]'s provider again for each of its tiles or widgets, or for the one with [id], as
+   * {@link TileUpdates} was asked to. One that has not been shown yet is asked when it is.
+   */
+  void requestUpdate(ComponentName component, int id) {
+    for (TileClient client : clients.values()) {
+      if (client.component.equals(component)
+          && (id == TileUpdates.EVERY_INSTANCE || id == client.tileId)
+          && client.attached()) {
+        client.request();
+      }
+    }
+    for (WidgetClient widget : widgetClients.values()) {
+      if (widget.component.equals(component)
+          && (id == TileUpdates.EVERY_INSTANCE || id == widget.instanceId)
+          && widget.attached()) {
+        widget.request();
+      }
+    }
+  }
+
+  /** Shows the document the app pushed for the widget with [id]; false when there is none. */
+  boolean pushUpdate(int id, byte[] content) {
+    for (WidgetClient widget : widgetClients.values()) {
+      if (widget.instanceId != id) continue;
+      if (widget.attached()) widget.push(content);
+      return true;
+    }
+    return false;
+  }
+
+  /** The carousel's tiles and widgets, in the order they were added. */
+  List<TileUpdates.Active> active() {
+    List<TileUpdates.Active> active = new ArrayList<>();
+    for (Item item : added.values()) {
+      boolean compat = item.tile() || LAYOUT_TILES.equals(widgetLayout);
+      active.add(
+          new TileUpdates.Active(
+              item.component,
+              item.tile()
+                  ? clients.get(item.key()).tileId
+                  : widgetClients.get(item.key()).instanceId,
+              compat ? WidgetClient.TILE_COMPAT : item.containerType));
+    }
+    return active;
+  }
+
   boolean next() {
     if (index() + 1 >= pages().size()) return false;
     index = index() + 1;
@@ -603,6 +650,8 @@ final class TileHost {
     if (widget != null) {
       json.put("instanceId", widget.instanceId)
           .put("rendered", widget.view() != null)
+          .put("requests", widget.requests())
+          .put("pushes", widget.pushes())
           .put("frame", widget.attached() ? widget.container().describe() : null)
           .put("error", widget.error());
     }

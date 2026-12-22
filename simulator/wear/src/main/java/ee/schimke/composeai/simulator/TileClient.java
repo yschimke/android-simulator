@@ -260,6 +260,11 @@ final class TileClient {
     this.parent = parent;
   }
 
+  /** Whether the tile has a page to be drawn on yet. */
+  boolean attached() {
+    return parent != null;
+  }
+
   private void render() throws ReflectiveOperationException {
     if (context == null || parent == null) return;
     Executor direct = Runnable::run;

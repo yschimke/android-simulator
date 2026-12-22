@@ -4903,10 +4903,12 @@ document for the `CONTAINER_TYPE_TILE_COMPAT` container, and drawn larger than t
 by the 8dp padding on each side, with 26dp corners. The sizes are those of Wear OS 7's emulator image
 (API 37): 165.6x114.2272dp reported and 181.6x130.2272dp drawn on a 227dp screen, 156.8x109.0576dp and
 172.8x125.0576dp on a 216dp one, and other screens on the line through those. `value:pages` is
-Wear OS 7's own way to show a widget that declares a small or large container, sized from the same
+how Wear OS 7 shows a widget in its small or large container, sized from the same
 image: each has a page to itself, centred, with no label or page indicator, small ones too. It is
 asked for 187.392dp by 112dp (large) or 72dp (small) on a 227dp screen, 177.536dp by 96dp or 72dp on a 216dp
-one, with 8dp of padding, and drawn larger by that padding with 26dp corners. `tiles op:list` gives each widget's `frame` (what it was asked for, and `drawnWidthDp` /
+one, with 8dp of padding, and drawn larger by that padding with 26dp corners. On that image only its debug commands
+add a widget that way: the watch's own **Add new** screen added one as a compatibility tile, so `tiles` is what a
+person sees there. `tiles op:list` gives each widget's `frame` (what it was asked for, and `drawnWidthDp` /
 `drawnHeightDp`) and `tileCompatProblem`, why a watch that shows widgets as tiles would not offer it
 (no `BIND_TILE_PROVIDER` filter, or no `tiles_schema_*_version` of 1.600), or null. `tiles op:show
 component:<widget>` centres that widget in the list. A page indicator follows the bottom edge of a
@@ -4921,9 +4923,8 @@ player. A widget is shown as a watch shows it: just its container, the provider'
 `preferredType` (small, 2x1, or large, 2x2), with no card or label around it. The document
 paints its own background and the host only masks it to the container's shape: on a round
 watch a stadium (large 160x136dp, small 200x60dp; 150x120dp and 182x54dp on a 216dp screen), on a square one a 26dp-cornered squircle
-(200x108dp, 200x60dp), the sizes Glance Wear's own previews use. Wear OS 7's emulator image shows a large
-widget in another slot, which the simulator does not have: 187.392x112dp reported on a 227dp screen, drawn
-8dp larger on each side with 26dp corners, so a fault in the list need not show there. Glance Wear
+(200x108dp, 200x60dp), the sizes Glance Wear's own previews use. Wear OS 7 gives a widget
+another slot (`value:pages`), so a fault in the list need not show there. Glance Wear
 keeps a widget to the operations its watch's renderer lists, and throws for any other. `tiles op:renderer
 value:base`, the default, lists Glance Wear's own fallback (renderer 1.6.0). That is all a widget gets on the
 Wear OS 7.0 and 7.1 images as shipped, which send no list: `RemoteModifier.alpha` fails there with "Operation 224 is not

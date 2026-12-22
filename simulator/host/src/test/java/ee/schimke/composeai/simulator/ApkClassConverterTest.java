@@ -1272,7 +1272,7 @@ public class ApkClassConverterTest {
     // A shared-library class the simulator does not provide stays the APK's.
     assertFalse(
         ApkClassConverter.providedBySimulator(
-            "com/google/wear/services/tiles/TilesManager.class", host));
+            "com/google/wear/services/missing/MissingManager.class", host));
     // Outside the libraries' packages nothing is dropped, nor anything that is not a class.
     assertFalse(
         ApkClassConverter.providedBySimulator(

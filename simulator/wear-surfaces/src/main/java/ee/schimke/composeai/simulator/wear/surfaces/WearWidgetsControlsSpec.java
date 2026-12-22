@@ -25,7 +25,7 @@ public final class WearWidgetsControlsSpec {
   /**
    * How widgets are laid out: {@code list}, one scrolling page as Samsung's watches show them;
    * {@code tiles}, a carousel page each as Wear OS shows widgets in tiles' place; or {@code pages},
-   * a page each in the widget's own container, as Wear OS 7 shows them.
+   * a page each in the widget's own container, as Wear OS 7 draws one.
    */
   public static final String LAYOUT = "layout";
 
