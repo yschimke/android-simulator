@@ -645,11 +645,21 @@ object SimulatorControlPolicy {
           mapOf(
             "op" to
               Arg.Text(
-                6,
-                setOf("list", "add", "remove", "show", "next", "prev", "refresh", "layout"),
+                8,
+                setOf(
+                  "list",
+                  "add",
+                  "remove",
+                  "show",
+                  "next",
+                  "prev",
+                  "refresh",
+                  "layout",
+                  "renderer",
+                ),
               ),
             "index" to Arg.Whole(0, 50),
-            "value" to Arg.Text(5, setOf("list", "tiles")),
+            "value" to Arg.Text(6, setOf("list", "tiles", "base", "latest")),
             // The carousel's own: a tile or widget service the installed app declares, which
             // the simulator looks up by class name, never an arbitrary intent.
             "component" to Arg.Matching(COMPONENT, 300),

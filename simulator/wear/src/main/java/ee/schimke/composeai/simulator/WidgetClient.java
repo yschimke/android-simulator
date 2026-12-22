@@ -37,6 +37,9 @@ final class WidgetClient {
     void rendered(WidgetClient widget, View view, String error);
   }
 
+  /** {@code MODIFIER_GRAPHICS_LAYER}, what {@code RemoteModifier.alpha} writes. */
+  private static final int GRAPHICS_LAYER = 224;
+
   private static final String PARCEL = "androidx.glance.wear.parcel.";
   private static final String PROTO = "androidx.glance.wear.proto.";
   /** {@code ContainerInfo.CONTAINER_TYPE_LARGE} / {@code _SMALL}. */
@@ -92,14 +95,15 @@ final class WidgetClient {
     }
 
     /**
-     * The slot of a widget shown as a tile. Measured on an API 37 host whose screen is 227dp
-     * across: the request reports 165.6 x 114.2272dp with 8dp of padding, and the document is
-     * drawn over 181.6 x 130.2272dp, the reported size and that padding again. Other screens are
-     * scaled from it, and the 26dp corners are Glance Wear's squircle: neither has been measured.
+     * The slot of a widget shown as a tile, as Wear OS 7's emulator image (API 37, renderer
+     * 1.6.1) asks for and draws it. Its requests report 165.6 x 114.2272dp on a 227dp screen and
+     * 156.8 x 109.0576dp on a 216dp one, each with 8dp of padding and 26dp corners, and the
+     * document is drawn over the reported size and that padding again. Sizes for other screens
+     * are on the line through those two.
      */
     static Container tileCompat(int screenWidthDp) {
-      float width = screenWidthDp * (181.6f / 227f);
-      float height = screenWidthDp * (130.2272f / 227f);
+      float width = screenWidthDp * 0.8f;
+      float height = screenWidthDp * 0.47f + 23.5372f;
       float padding = 8;
       return new Container(
           TILE_COMPAT,
@@ -110,6 +114,14 @@ final class WidgetClient {
           26,
           width,
           height);
+    }
+
+    /**
+     * The space under a compatibility tile, so that it sits below the screen's centre, under its
+     * label: a sixth of the screen, by the tile's place on the same two screens.
+     */
+    static float tileCompatBottomDp(int screenWidthDp) {
+      return screenWidthDp / 6f;
     }
 
     static Container of(int type, boolean round, int screenWidthDp) {
@@ -165,6 +177,7 @@ final class WidgetClient {
   private Context context;
   private ViewGroup parent;
   private Container container = Container.of(LARGE, true, 227);
+  private boolean latestRenderer;
   private int requests;
 
   WidgetClient(
@@ -196,6 +209,17 @@ final class WidgetClient {
     this.context = context;
     this.parent = parent;
     this.container = container;
+  }
+
+  /**
+   * Which renderer the widget is told draws it, by the operations its host lists: the first one
+   * with widgets (1.6.0, what Glance Wear assumes of a host that lists none), or one with all
+   * the operations of the player here. Glance Wear keeps a document to those listed, and throws for
+   * any other: "Operation 224 is not supported for this version" for {@code RemoteModifier.alpha}
+   * on the first.
+   */
+  void latestRenderer(boolean latest) {
+    latestRenderer = latest;
   }
 
   Container container() {
@@ -251,7 +275,9 @@ final class WidgetClient {
       int[] version = rendererVersion();
       Class<?> operation = load(PROTO + "PlayerOperation");
       List<Object> operations = new ArrayList<>();
+      Object baseOperations = baseOperations();
       for (Object code : (java.util.Set<?>) known.getClass().getMethod("keySet").invoke(known)) {
+        if (!latestRenderer && !inBase((Integer) code, baseOperations)) continue;
         operations.add(
             operation.getConstructor(int.class, byteString).newInstance((Integer) code, empty));
       }
@@ -294,6 +320,27 @@ final class WidgetClient {
     } catch (ReflectiveOperationException | RuntimeException e) {
       fail(e);
     }
+  }
+
+  /**
+   * Glance Wear's fallback set, what a widget may use on a renderer that lists nothing newer; null
+   * when the app's Glance Wear has no such set.
+   */
+  private Object baseOperations() {
+    try {
+      return load("androidx.glance.wear.core.RendererVersion")
+          .getMethod("access$getSAFE_FALLBACK_SUPPORTED_OPERATIONS$cp")
+          .invoke(null);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  private static boolean inBase(int code, Object baseOperations)
+      throws ReflectiveOperationException {
+    if (baseOperations == null) return code != GRAPHICS_LAYER;
+    return (Boolean)
+        baseOperations.getClass().getMethod("contains", int.class).invoke(baseOperations, code);
   }
 
   /** {@code RendererVersion.MAX_RENDERER_VERSION} of the app's Glance Wear, else 1.6.0. */

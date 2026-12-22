@@ -169,6 +169,11 @@ def main() -> int:
                     # Only a compatibility tile is drawn larger than the size it reports.
                     expect(f"{host}/{name} drawn past its reported size",
                            results[name]["outsidePixels"] > 0, host == "tiles")
+                    if host == "tiles":
+                        # Wear OS 7's emulator leaves a sixth of the screen under the tile.
+                        gap = image.height - bounds[3]
+                        expect("tiles/Frame sits below the centre",
+                               abs(gap - image.height / 6) <= 1, True)
                     continue
                 results[name] = measure(image, bounds, texts)
                 for fault in ("clippedLabel", "curvedEdge"):
