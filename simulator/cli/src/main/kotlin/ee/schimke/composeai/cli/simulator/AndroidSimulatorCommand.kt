@@ -31,6 +31,7 @@ import ee.schimke.composeai.simulator.launch.ApkConversionCache
 import ee.schimke.composeai.simulator.launch.ApkConverter
 import ee.schimke.composeai.simulator.launch.BionicLibraries
 import ee.schimke.composeai.simulator.launch.DataLayerHub
+import ee.schimke.composeai.simulator.launch.ElfLoader
 import ee.schimke.composeai.simulator.launch.FileFacts
 import ee.schimke.composeai.simulator.launch.LaunchManifest
 import ee.schimke.composeai.simulator.launch.SimulatorJvm
@@ -2238,12 +2239,15 @@ class AndroidSimulatorCommand(
     val conversion = conversionOf(effectiveHostApk)
     // What the APK uses that the simulator cannot run, or only simulates: before it starts.
     val blockers by lazy {
+      val natives = hostNatives(conversion.apk, options)
       ApkBlockers.of(
         conversion.apk,
         conversion.baseJar,
-        ApkBlockers.hostLibrariesIn(
-          hostNatives(conversion.apk, options).libraryPath.map(::File).filter(File::isDirectory),
-        ),
+        ApkBlockers.hostLibrariesIn(natives.libraryPath.map(::File).filter(File::isDirectory)) +
+          natives.properties[ElfLoader.PROPERTY]
+            ?.let { ElfLoader.served(File(it)) }
+            .orEmpty()
+            .map { it.removePrefix("lib").removeSuffix(".so") },
       )
     }
     if ("--blockers" in args) {
@@ -3634,24 +3638,41 @@ class AndroidSimulatorCommand(
         fetcher,
         noNetwork = environment.isOffline(),
       )
-    // The APK's other x86_64 libraries (its own C or C++), readied for glibc beside them.
-    val rest =
-      BionicLibraries.standInsForRest(bundled = ::bionicSidecar)?.let { standIns ->
-        BionicLibraries.prepare(
+    // Never Flutter's Android engine, which needs the device's GPU drivers (libGLESv2): it runs as
+    // the host engine above or not at all, as --blockers then says.
+    val engine =
+      if (FlutterHostEngine.isFlutter(apk)) setOf(FlutterHostEngine.LIBRARY) else emptySet()
+    // The APK's other libraries (its own C or C++): on a Mac, or when asked, as they are, in the
+    // ELF loader; else its x86_64 ones, readied for glibc beside the host builds.
+    val elf =
+      ElfLoader.loaderFor(
           apk,
-          standIns,
-          HostNativesProvision.cacheRoot(),
-          // Never Flutter's Android engine, which needs the device's GPU drivers (libGLESv2): it
-          // runs as the host engine above or not at all, as --blockers then says.
-          skip =
-            resolved.served +
-              if (FlutterHostEngine.isFlutter(apk)) setOf(FlutterHostEngine.LIBRARY)
-              else emptySet(),
+          bundled = { SimulatorRuntimeSupport.locateSidecarDir(ElfLoader.SIDECAR) },
         )
-      }
+        ?.let { loader ->
+          ElfLoader.prepare(
+            apk,
+            loader,
+            HostNativesProvision.cacheRoot(),
+            skip = resolved.served,
+            exclude = engine,
+          )
+        }
+    val rest =
+      if (elf != null) null
+      else
+        BionicLibraries.standInsForRest(bundled = ::bionicSidecar)?.let { standIns ->
+          BionicLibraries.prepare(
+            apk,
+            standIns,
+            HostNativesProvision.cacheRoot(),
+            skip = resolved.served + engine,
+          )
+        }
     val dirs = listOfNotNull(flutter?.shimDir) + resolved.dirs + listOfNotNull(rest)
-    if (dirs.isEmpty()) return HostNatives(emptyList(), emptyMap())
+    if (dirs.isEmpty() && elf == null) return HostNatives(emptyList(), emptyMap())
     var properties = resolved.properties
+    if (elf != null) properties = properties + ElfLoader.properties(elf)
     if (rest != null) {
       properties =
         ee.schimke.composeai.simulator.launch.HostNatives.joinProperties(
@@ -3663,7 +3684,8 @@ class AndroidSimulatorCommand(
       properties = properties + (FlutterHostEngine.PROPERTY to flutter.engineDir.absolutePath)
     }
     return HostNatives(
-      withJvmLibraryPath(dirs, System.getProperty("java.library.path")),
+      if (dirs.isEmpty()) emptyList()
+      else withJvmLibraryPath(dirs, System.getProperty("java.library.path")),
       properties,
     )
   }

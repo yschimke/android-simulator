@@ -276,6 +276,18 @@ public object SimulatorJvm {
       ?.parentFile
       ?.resolveSibling("lib-extractors")
 
+  /** The EGL that LWJGL loads for `:simulator-core`'s `HostGl`. */
+  internal const val PROPERTY_EGL_LIBRARY: String = "org.lwjgl.egl.libname"
+
+  /**
+   * The distribution's own `libEGL` for [platform] ([HostNatives.platformToken]), beside the
+   * `lib-simulator/` on [classpath]: ANGLE on macOS, which has no EGL. Null where there is none.
+   */
+  internal fun angleLibrary(classpath: List<File>, platform: String?): File? =
+    platform
+      ?.let { extractorsDir(classpath)?.resolveSibling("lib-angle/$it/libEGL.dylib") }
+      ?.takeIf { it.isFile }
+
   /**
    * The launched JVM's command line. Pure, for tests.
    *
@@ -744,6 +756,15 @@ public object SimulatorJvm {
     }
     if (PROPERTY_EXTRACTORS_DIR !in properties) {
       extractorsDir(classpath)?.let { add("-D$PROPERTY_EXTRACTORS_DIR=${it.path}") }
+    }
+    // One the caller names (`--jvm-opt`) is the one used.
+    if (
+      PROPERTY_EGL_LIBRARY !in properties &&
+        jvmOptions.none { it.startsWith("-D$PROPERTY_EGL_LIBRARY=") }
+    ) {
+      angleLibrary(classpath, HostNatives.currentPlatformToken())?.let {
+        add("-D$PROPERTY_EGL_LIBRARY=${it.path}")
+      }
     }
     add("-cp")
     add(classpath.joinToString(File.pathSeparator) { it.path })

@@ -1,0 +1,189 @@
+package ee.schimke.composeai.simulator.launch
+
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ElfLoaderTest {
+  private val root = createTempDirectory("elf-loader").toFile()
+  private val logs = mutableListOf<String>()
+
+  /** `:simulator-host`'s Android libraries, as its ElfLibrariesTest runs them. */
+  private val fixture = File("../host/src/test/resources/elf-fixture/arm64-v8a")
+
+  @AfterTest
+  fun clean() {
+    root.deleteRecursively()
+  }
+
+  private fun apk(vararg entries: String, name: String = "app.apk"): File {
+    val apk = File(root, name)
+    ZipOutputStream(apk.outputStream()).use { zip ->
+      for (entry in entries) {
+        zip.putNextEntry(ZipEntry(entry))
+        zip.write(entry.toByteArray())
+      }
+    }
+    return apk
+  }
+
+  private fun sidecar(): File {
+    for (path in listOf("macos-arm64/libelfloader.dylib", "linux-x86_64/libelfloader.so")) {
+      File(root, "lib-elfloader/$path").apply { parentFile.mkdirs() }.writeText(path)
+    }
+    return File(root, "lib-elfloader")
+  }
+
+  private fun loader(setting: String?, platform: String?, apk: File = apk("lib/x86_64/liba.so")) =
+    ElfLoader.loaderFor(
+      apk,
+      { if (it == ElfLoader.ENV) setting else null },
+      ::sidecar,
+      logs::add,
+      platform,
+    )
+
+  @Test
+  fun aMacTakesItUnlessToldNotTo() {
+    assertEquals("libelfloader.dylib", loader(null, "macos-arm64")?.name)
+    assertNull(loader("off", "macos-arm64"))
+    assertEquals(emptyList(), logs)
+  }
+
+  @Test
+  fun linuxTakesItOnlyWhenAsked() {
+    assertNull(loader(null, "linux-x86_64"))
+    assertNull(loader("", "linux-x86_64"))
+    assertNull(loader("off", "linux-x86_64"))
+    assertEquals("libelfloader.so", loader("on", "linux-x86_64")?.name)
+    assertEquals(emptyList(), logs)
+  }
+
+  @Test
+  fun aHostWithoutOneSaysSoWhenAsked() {
+    assertNull(loader(null, "windows-x86_64"))
+    assertEquals(emptyList(), logs)
+    assertNull(loader("on", "windows-x86_64"))
+    assertTrue(logs.single().contains("windows-x86_64"), logs.toString())
+  }
+
+  @Test
+  fun aDirectoryNamesAnotherBuild() {
+    val built = File(root, "built").apply { mkdirs() }
+    assertNull(loader(built.path, "linux-x86_64"))
+    assertTrue(logs.single().contains("has no libelfloader.so"), logs.toString())
+    File(built, "libelfloader.so").writeText("mine")
+    assertEquals("mine", loader(built.path, "linux-x86_64")?.readText())
+  }
+
+  @Test
+  fun aReactNativeAppKeepsItsOwnRoute() {
+    val app = apk("lib/arm64-v8a/libreactnative.so", "lib/arm64-v8a/liba.so")
+    assertNull(loader(null, "macos-arm64", app))
+    assertEquals(emptyList(), logs)
+  }
+
+  @Test
+  fun readiesThisHostsLibrariesOnceAndWithTheLoader() {
+    val app =
+      apk(
+        "lib/arm64-v8a/liba.so",
+        "lib/arm64-v8a/libhosted.so",
+        "lib/arm64-v8a/libflutter.so",
+        "lib/arm64-v8a/notes.txt",
+        "lib/x86_64/liba.so",
+      )
+    val loader = File(sidecar(), "macos-arm64/libelfloader.dylib")
+    fun ready() =
+      ElfLoader.prepare(
+        app,
+        loader,
+        File(root, "cache"),
+        logs::add,
+        "macos-arm64",
+        skip = setOf("libhosted.so"),
+        exclude = setOf("libflutter.so"),
+      )
+    val dir = assertNotNull(ready())
+    // One a host build stands in for is there for the APK's libraries that link it.
+    assertEquals(
+      listOf(".extracted", "liba.so", "libhosted.so"),
+      File(dir, "lib").list()!!.sorted(),
+    )
+    assertEquals("lib/arm64-v8a/liba.so", File(dir, "lib/liba.so").readText())
+    assertEquals(loader.readText(), File(dir, "runtime/libelfloader.dylib").readText())
+    val made = File(dir, "lib/liba.so").lastModified()
+    assertEquals(dir, ready())
+    assertEquals(made, File(dir, "lib/liba.so").lastModified())
+    loader.writeText("rebuilt")
+    assertNotEquals(dir, ready())
+    assertEquals(emptyList(), logs)
+  }
+
+  @Test
+  fun readiesNothingWithoutALibraryToRun() {
+    val cache = File(root, "cache")
+    val loader = File(sidecar(), "macos-arm64/libelfloader.dylib")
+    fun ready(app: File) =
+      ElfLoader.prepare(app, loader, cache, logs::add, "macos-arm64", skip = setOf("libhosted.so"))
+    assertNull(ready(apk("classes.dex")))
+    assertNull(ready(apk("lib/arm64-v8a/libhosted.so")))
+    assertEquals(emptyList(), logs)
+    assertNull(ready(apk("lib/armeabi-v7a/liba.so", "lib/x86_64/liba.so")))
+    assertTrue(logs.single().contains("only armeabi-v7a, x86_64"), logs.toString())
+  }
+
+  @Test
+  fun aSessionRunsTheLibrariesThatNoHostBuildServes() {
+    sidecar()
+    val cache = File(root, "cache/composeai/apks")
+    val host = AppSimulatorHost(home = root, cacheDir = cache)
+    val app = apk("lib/x86_64/liba.so", "lib/x86_64/libhosted.so")
+    fun natives(setting: String?) =
+      AppSimulatorLauncher.elfNatives(
+        host,
+        app,
+        setOf("libhosted.so"),
+        emptySet(),
+        { setting.takeIf { _ -> it == ElfLoader.ENV } },
+        logs::add,
+        "linux-x86_64",
+      )
+    assertNull(natives(null))
+    val natives = assertNotNull(natives("on"))
+    val dir = natives.dirs.single()
+    assertEquals(mapOf(ElfLoader.PROPERTY to dir.path), natives.properties)
+    assertTrue(File(dir, "lib/liba.so").isFile)
+    assertEquals(emptyList(), dir.listFiles { f -> f.name.endsWith(".so") }!!.toList())
+    assertEquals(emptyList(), logs)
+  }
+
+  @Test
+  fun aReportCountsOutWhatNeedsGraphicsOrAudio() {
+    val dir = File(root, "readied")
+    fixture.copyRecursively(File(dir, "lib"))
+    File(dir, "lib/libtext.so").writeText("not a library")
+    assertEquals(
+      setOf(
+        "libelfcalledback.so", // these four the loader refuses as the app loads one
+        "libelfcallsback.so",
+        "libelfcirclea.so",
+        "libelfcircleb.so",
+        "libelffixture.so",
+        "libelffixturedep.so",
+        "libelfonloadfails.so", // only running it says that it fails
+        "libelfonloadthrows.so", // likewise
+        "libelfopened.so",
+      ),
+      ElfLoader.served(dir),
+    )
+  }
+}

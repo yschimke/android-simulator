@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.hotswap;
 
+import ee.schimke.composeai.simulator.LoadLibraryHook;
 import java.io.File;
 import java.io.IOException;
 import java.lang.instrument.ClassDefinition;
@@ -106,6 +107,8 @@ public final class HotSwap {
       Class<?> type = loaded.get(name.replace('/', '.'));
       if (type == null) continue; // Not loaded yet: it loads from overlayFiles.
       if (!inst.isModifiableClass(type)) throw new Refused(name + " cannot be redefined");
+      // As the class loader read it: with its library loads going through the ELF loader.
+      if (LoadLibraryHook.active()) bytes = LoadLibraryHook.rewrite(bytes);
       definitions.add(new ClassDefinition(type, bytes));
     }
     if (!definitions.isEmpty()) {

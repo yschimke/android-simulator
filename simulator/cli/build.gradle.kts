@@ -5,8 +5,11 @@
 // `android-simulator` distribution (`installDist` / `distTar`) with `lib-simulator/`,
 // `lib-robolectric/` and `lib-dex2jar/` staged alongside its `bin/` and `lib/`, and with
 // `-Pandroid-simulator.systemApps=true` the system apps' bundles in `lib-apps/`.
+import java.io.IOException
+import java.net.URI
 import java.nio.file.FileSystems
 import java.nio.file.Files as NioFiles
+import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.ZipFile
 import javax.inject.Inject
@@ -47,6 +50,14 @@ val simulatorSidecar =
 // own keeps the two Robolectric versions from drifting apart.
 val simulatorRobolectric =
   configurations.create("simulatorRobolectric") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+  }
+
+// The ELF loader (`:simulator-aglose-apksim:buildElfLoader`), as `lib-elfloader/`: built for the
+// machine building the distribution, and only on macOS arm64 and Linux x86_64.
+val simulatorElfLoader =
+  configurations.create("simulatorElfLoader") {
     isCanBeResolved = true
     isCanBeConsumed = false
   }
@@ -150,6 +161,7 @@ dependencies {
   ) {
     isTransitive = false
   }
+  add("simulatorElfLoader", project(path = ":simulator-aglose-apksim", configuration = "elfLoader"))
   add("simulatorDex2jar", libs.dex2jar.tools)
   providers
     .gradleProperty("composeai.extractorsVersion")
@@ -489,6 +501,68 @@ val stageFlutter =
     commandLine("bash", script.absolutePath, out.get().asFile.absolutePath)
   }
 
+/**
+ * ANGLE for macOS, OpenGL ES over Metal, as macOS has no EGL of its own: the archive the version
+ * catalog pins, downloaded from the release `angle.yml` published it as, checked and unpacked.
+ * Prebuilt, so a distribution built on Linux has it too. Downloaded here rather than resolved as a
+ * dependency, which asks for its HEAD first: a proxy that signs release downloads refuses that.
+ */
+@CacheableTask
+abstract class StageAngleTask
+@Inject
+constructor(private val files: FileSystemOperations, private val archives: ArchiveOperations) :
+  DefaultTask() {
+  @get:Input abstract val release: Property<String>
+
+  @get:Input abstract val sha256: Property<String>
+
+  @get:OutputDirectory abstract val output: DirectoryProperty
+
+  @TaskAction
+  fun stage() {
+    val url =
+      "https://github.com/yschimke/android-simulator/releases/download/${release.get()}/" +
+        "angle-macos-arm64.tar.gz"
+    val archive = download(URI(url))
+    val actual =
+      MessageDigest.getInstance("SHA-256").digest(archive).joinToString("") { "%02x".format(it) }
+    check(actual == sha256.get()) { "$url has SHA-256 $actual, not the pinned ${sha256.get()}" }
+    val tar = File(temporaryDir, "angle.tar.gz").apply { writeBytes(archive) }
+    files.sync {
+      from(archives.tarTree(archives.gzip(tar))) {
+        include("libEGL.dylib", "libGLESv2.dylib", "LICENSE")
+      }
+      into(output.dir("macos-arm64"))
+    }
+  }
+
+  private fun download(uri: URI): ByteArray {
+    repeat(3) { attempt ->
+      try {
+        return read(uri)
+      } catch (e: IOException) {
+        logger.info("$uri, attempt ${attempt + 1}: $e")
+        Thread.sleep(2_000L shl attempt)
+      }
+    }
+    return read(uri)
+  }
+
+  private fun read(uri: URI): ByteArray {
+    val connection = uri.toURL().openConnection()
+    connection.connectTimeout = 30_000
+    connection.readTimeout = 60_000
+    return connection.getInputStream().use { it.readBytes() }
+  }
+}
+
+val stageAngle =
+  tasks.register<StageAngleTask>("stageAngle") {
+    release.set(libs.versions.angle)
+    sha256.set(libs.versions.angleSha256)
+    output.set(layout.buildDirectory.dir("angle"))
+  }
+
 distributions {
   main {
     distributionBaseName.set("android-simulator")
@@ -503,6 +577,10 @@ distributions {
       if (includeSystemApps) into("lib-apps") { from(stageSystemApps) }
       if (includeBionic) into("lib-bionic") { from(stageBionic) }
       if (includeBionic) into("lib-flutter") { from(stageFlutter) }
+      // Empty, and so left out, where the loader is not built.
+      into("lib-elfloader") { from(simulatorElfLoader) }
+      // macOS's EGL: SimulatorJvm names it to LWJGL there.
+      into("lib-angle") { from(stageAngle) }
     }
   }
 }
@@ -638,8 +716,9 @@ abstract class PackageInstallerTask : DefaultTask() {
           "--app-content",
           // `lib-apps/` too when the distribution has the system apps
           // (`android-simulator.systemApps`), and `lib-bionic/` its stand-ins and `lib-flutter/`
-          // the host Flutter shim (`android-simulator.bionic`).
-          listOf(
+          // the host Flutter shim (`android-simulator.bionic`), and `lib-elfloader/` the ELF
+          // loader (`android-simulator.elfLoader`). `lib-angle/` is macOS's alone.
+          listOfNotNull(
               "lib-simulator",
               "lib-robolectric",
               "lib-dex2jar",
@@ -649,6 +728,8 @@ abstract class PackageInstallerTask : DefaultTask() {
               "lib-apps",
               "lib-bionic",
               "lib-flutter",
+              "lib-elfloader",
+              "lib-angle".takeIf { os.get() == "mac" },
             )
             .map { File(dist, it) }
             .filter { it.isDirectory }

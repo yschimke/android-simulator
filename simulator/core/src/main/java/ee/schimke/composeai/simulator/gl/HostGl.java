@@ -27,11 +27,10 @@ import org.lwjgl.system.SharedLibrary;
  * SimulatorShadowGLES20}); and a swap reads the frame back for the window ({@link #readFrame}).
  *
  * <p>The host's EGL is Mesa's on Linux (its surfaceless platform, so no display server is needed;
- * llvmpipe draws where there is no GPU), or whatever {@code libEGL} and {@code libGLESv2} LWJGL
- * finds ({@code -Dorg.lwjgl.egl.libname}, {@code -Dorg.lwjgl.opengles.libname}). Where there is
- * none (macOS without ANGLE on the library path, a host without Mesa's EGL), or with {@code
- * ANDROID_SIMULATOR_GL=off}, {@link #available} is false and the simulator answers OpenGL ES with
- * no GPU, as before ({@link NoGpuGles}).
+ * llvmpipe draws where there is no GPU) and the distribution's ANGLE on macOS ({@code lib-angle/}),
+ * or whichever {@code -Dorg.lwjgl.egl.libname} names. Where there is none (a host without Mesa's
+ * EGL), or with {@code ANDROID_SIMULATOR_GL=off}, {@link #available} is false and the simulator
+ * answers OpenGL ES with no GPU, as before ({@link NoGpuGles}).
  *
  * <p>Handles here are the host's: {@code EGLDisplay}, {@code EGLConfig}, {@code EGLContext} and
  * {@code EGLSurface} pointers.

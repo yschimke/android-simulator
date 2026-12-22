@@ -46,7 +46,8 @@ import org.robolectric.simulator.SimulatorClassLoader;
  * not exist ({@code LayoutInflater} tries {@code android.widget.ViewStub}) and must be told so.
  *
  * <p>OkHttp 5's {@code RealCall} is served with its interceptor chain routed through the network
- * inspector ({@link OkHttpHook}); every other class, and every other OkHttp, as the APK has it.
+ * inspector ({@link OkHttpHook}); every other class, and every other OkHttp, as the APK has it. In
+ * a launch with the ELF loader, the app's library loads go through it ({@link LoadLibraryHook}).
  *
  * <p>Ranked above the simulator's own loader by {@link Priority}.
  */
@@ -506,7 +507,8 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
         ee.schimke.composeai.simulator.net.DataStoreHook.wants(classResName);
     boolean wantNavigation = NavigationHook.wants(classResName);
     boolean wantRoom = ee.schimke.composeai.simulator.net.RoomHook.wants(classResName);
-    if (!wantOkHttp && !wantDataStore && !wantNavigation && !wantRoom) return app;
+    boolean wantLoads = classResName.endsWith(".class") && LoadLibraryHook.active();
+    if (!wantOkHttp && !wantDataStore && !wantNavigation && !wantRoom && !wantLoads) return app;
     try (InputStream in = app) {
       byte[] bytes = in.readAllBytes();
       if (wantOkHttp) {
@@ -521,6 +523,9 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       }
       if (wantRoom) {
         bytes = ee.schimke.composeai.simulator.net.RoomHook.rewrite(bytes);
+      }
+      if (wantLoads) {
+        bytes = LoadLibraryHook.rewrite(bytes);
       }
       return new ByteArrayInputStream(bytes);
     } catch (IOException e) {

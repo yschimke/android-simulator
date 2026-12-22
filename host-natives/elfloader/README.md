@@ -1,0 +1,34 @@
+# ELF loader
+
+`libelfloader` maps and links an APK's own Android libraries inside the simulator's JVM. What it is
+for and how a launch uses it:
+[`docs/design/SIMULATOR_NATIVE_LIBRARIES.md`](../../docs/design/SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader).
+
+It is [apksim](https://github.com/aglose/apksim)'s (Apache-2.0, `upstream/LICENSE`):
+
+- `upstream/` holds unmodified copies of its `native/` files, and
+  `simulator/aglose-apksim/src/main/java/dev/apksim/` those of its Java side.
+  [`sources.sha256`](sources.sha256) records the commit and each file; `host-natives/test_elfloader.py`
+  fails on a copy that differs.
+- `simulator.c` is ours: it stands in for the files left out below, and answers which imports the
+  loader has nothing for. So is `dlopen.c`, which includes `bionic_common.c` with its `elf_load`
+  renamed, so that native code's `dlopen` asks the same, and `onload.c`, which includes the JNI
+  bridge with its `elf_find` renamed, so that a library whose `JNI_OnLoad` fails does not load.
+- The Java classes that the copies call but that are not copies are stand-ins of ours, listed in
+  [`simulator/aglose-apksim/NOTICE`](../../simulator/aglose-apksim/NOTICE).
+- `build.sh <out>` builds it for the machine it runs on: macOS arm64 or Linux x86_64.
+
+To take a newer apksim, run `sync.sh <apksim checkout> [<commit>]`, then build and run
+`./gradlew :simulator-host:test --tests '*ElfLibrariesTest'`.
+
+## Left out
+
+| Upstream file | What it does | Here |
+| --- | --- | --- |
+| `nativegl.c`, `NativeWindows` | native EGL and `ANativeWindow_*` on ANGLE (macOS) | not served |
+| `aaudio.c` | AAudio over AudioToolbox (macOS) | not served |
+| `devicepaths.c`, `DevicePaths` | `/system/fonts`, `/proc`, `/sys` and `/sdcard` as a device has them | the host's |
+| `linux/rawslot.c` | libraries that make their own system calls, on arm64 Linux | no build for that host |
+
+`assets.c`, `alooper.c`, `jnigraphics.c` and `atrace.c` are built, as the copied files call them.
+Tracing is always off.

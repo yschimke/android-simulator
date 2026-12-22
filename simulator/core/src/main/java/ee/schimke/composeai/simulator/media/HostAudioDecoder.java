@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.media;
 
+import ee.schimke.composeai.simulator.errors.ErrorReport;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -18,12 +19,13 @@ import javax.sound.sampled.UnsupportedAudioFileException;
 /**
  * Decodes audio files, streams and byte buffers to 16-bit signed little-endian PCM for {@code
  * MediaPlayer} and {@code SoundPool}, using the host's {@code ffmpeg} when present and falling back
- * to JDK {@link AudioSystem} (WAV/AIFF/AU) otherwise.
+ * to {@link Vorbis} (Ogg Vorbis) and JDK {@link AudioSystem} (WAV/AIFF/AU) otherwise.
  */
 public final class HostAudioDecoder {
 
   public static final int DEFAULT_SAMPLE_RATE = 44_100;
   public static final int DEFAULT_CHANNELS = 2;
+  private static final int SILENCE_SAMPLE_RATE = 8_000;
 
   /** Decoded PCM buffer held in memory (for {@code SoundPool} or short clips). */
   public record DecodedPcm(byte[] pcm16, int sampleRate, int channels) {
@@ -45,7 +47,11 @@ public final class HostAudioDecoder {
       DecodedPcm decoded = decodeWithFfmpeg(ffmpeg, "pipe:0", bytes, maxOutputBytes);
       if (decoded != null) return decoded;
     }
-    return decodeWithAudioSystem(new ByteArrayInputStream(bytes), maxOutputBytes);
+    try {
+      return decodeWithoutFfmpeg(new ByteArrayInputStream(bytes), maxOutputBytes);
+    } catch (IOException e) {
+      return null;
+    }
   }
 
   /** Decodes a local file into 16-bit LE PCM, or null when unreadable. */
@@ -56,11 +62,44 @@ public final class HostAudioDecoder {
       DecodedPcm decoded = decodeWithFfmpeg(ffmpeg, file.getAbsolutePath(), null, maxOutputBytes);
       if (decoded != null) return decoded;
     }
-    try (InputStream in = java.nio.file.Files.newInputStream(file.toPath())) {
-      return decodeWithAudioSystem(in, maxOutputBytes);
+    try (InputStream in = new BufferedInputStream(new java.io.FileInputStream(file))) {
+      return decodeWithoutFfmpeg(in, maxOutputBytes);
     } catch (IOException e) {
       return null;
     }
+  }
+
+  /** Only a Vorbis file is read whole; another streams, as far as [maxOutputBytes]. */
+  private static DecodedPcm decodeWithoutFfmpeg(InputStream in, int maxOutputBytes)
+      throws IOException {
+    in.mark(Vorbis.HEADER_BYTES);
+    byte[] header = in.readNBytes(Vorbis.HEADER_BYTES);
+    in.reset();
+    if (!Vorbis.is(header)) return decodeWithAudioSystem(in, maxOutputBytes);
+    try {
+      return Vorbis.decode(in.readAllBytes(), maxOutputBytes);
+    } catch (LinkageError e) {
+      return null; // no LWJGL natives for this host
+    }
+  }
+
+  /**
+   * What stands in for a sound of the app's that nothing here decodes, so that it plays (and ends)
+   * unheard rather than failing: [durationMs] of silence, or a second when that is not known. Says
+   * so in the {@link ErrorReport}.
+   */
+  public static DecodedPcm silence(String what, int durationMs, int maxOutputBytes) {
+    ErrorReport.simulator(
+        "audio",
+        "cannot decode "
+            + what
+            + ", so it plays as silence"
+            + (HostCodecs.ffmpegPath() == null ? "; install ffmpeg to hear it" : ""));
+    long bytes = 2L * SILENCE_SAMPLE_RATE * (durationMs > 0 ? durationMs : 1000) / 1000;
+    return new DecodedPcm(
+        new byte[(int) Math.max(2, Math.min(bytes, maxOutputBytes) / 2 * 2)],
+        SILENCE_SAMPLE_RATE,
+        1);
   }
 
   /**

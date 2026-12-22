@@ -322,6 +322,41 @@ class SimulatorLaunchTest {
   }
 
   @Test
+  fun `the distribution's EGL is the simulator's, unless one is named`() {
+    val dir = java.nio.file.Files.createTempDirectory("sim-angle").toFile()
+    try {
+      val classpath = listOf(File(dir, "lib-simulator/simulator-host-1.jar"))
+      assertEquals(null, SimulatorJvm.angleLibrary(classpath, "macos-arm64"))
+      // As if built for this host, whichever it is.
+      val host = HostNatives.currentPlatformToken() ?: return
+      val egl = File(dir, "lib-angle/$host/libEGL.dylib")
+      egl.parentFile.mkdirs()
+      egl.writeText("")
+      assertEquals(egl, SimulatorJvm.angleLibrary(classpath, host))
+      assertEquals(null, SimulatorJvm.angleLibrary(classpath, "another-host"))
+      assertEquals(null, SimulatorJvm.angleLibrary(classpath, null))
+
+      fun named(properties: Map<String, String>, jvmOptions: List<String>) =
+        SimulatorJvm.command(
+            java = File("/jdk/bin/java"),
+            classpath = classpath,
+            apk = File("/a.apk"),
+            classes = emptyList(),
+            robolectricJvmArgs = emptyList(),
+            properties = properties,
+            jvmOptions = jvmOptions,
+          )
+          .filter { it.startsWith("-Dorg.lwjgl.egl.libname=") }
+      val x = "-Dorg.lwjgl.egl.libname=/x"
+      assertEquals(listOf("-Dorg.lwjgl.egl.libname=${egl.path}"), named(emptyMap(), emptyList()))
+      assertEquals(listOf(x), named(emptyMap(), listOf(x)))
+      assertEquals(listOf(x), named(mapOf("org.lwjgl.egl.libname" to "/x"), emptyList()))
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
   fun `resolvePluginJars accepts jars and directories and rejects invalid paths`() {
     val dir = java.nio.file.Files.createTempDirectory("sim-plugins-resolve").toFile()
     try {

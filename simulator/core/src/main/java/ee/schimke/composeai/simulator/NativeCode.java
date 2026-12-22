@@ -24,13 +24,27 @@ final class NativeCode {
     String framework = framework(message);
     return "compose-preview launch: cannot load Android native code ("
         + message
-        + "). The simulator runs on the host JVM and cannot load an APK's bionic libraries (.so)."
+        + "). "
+        + why()
         + (framework == null
             ? ""
             : " This is a "
                 + framework
                 + " app, whose UI comes from that native engine."
                 + route(framework));
+  }
+
+  /**
+   * Set (to {@code ElfLibraries.PROPERTY}'s directory) in a launch whose ELF loader does load the
+   * APK's libraries, where the message has said what it could not do.
+   */
+  static final String ELF_LOADER = "composeai.simulator.elf.dir";
+
+  private static String why() {
+    return System.getProperty(ELF_LOADER, "").isEmpty()
+        ? "The simulator runs on the host JVM and cannot load an APK's bionic libraries (.so)."
+        : "This launch runs an APK's own libraries with the ELF loader, which serves plain JNI"
+            + " libraries but no native graphics or audio (design/SIMULATOR_NATIVE_LIBRARIES.md).";
   }
 
   /**

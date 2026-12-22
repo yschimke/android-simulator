@@ -68,23 +68,23 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
   private static MediaPlayer createFromResource(
       Context context, int resid, AudioAttributes attrs, int sessionId) {
     byte[] raw = readRawResource(context, resid);
-    if (raw != null) {
-      HostAudioDecoder.DecodedPcm pcm = HostAudioDecoder.decodeBytes(raw, MAX_MEMORY_PCM_BYTES);
-      if (pcm != null) {
-        MediaPlayer mp = new MediaPlayer();
-        if (attrs != null) mp.setAudioAttributes(attrs);
-        if (sessionId > 0) mp.setAudioSessionId(sessionId);
-        SimulatorShadowMediaPlayer shadow = Shadow.extract(mp);
-        shadow.memoryPcm = pcm;
-        shadow.hostManaged = true;
-        shadow.hostDurationMs = pcm.durationMs();
-        shadow.hostPrepared = true;
-        return mp;
-      }
+    HostAudioDecoder.DecodedPcm pcm =
+        raw == null ? null : HostAudioDecoder.decodeBytes(raw, MAX_MEMORY_PCM_BYTES);
+    if (pcm == null) {
+      MediaPlayer registered =
+          attrs == null
+              ? ShadowMediaPlayer.create(context, resid)
+              : ShadowMediaPlayer.create(context, resid, attrs, sessionId);
+      if (registered != null || raw == null) return registered;
+      pcm = HostAudioDecoder.silence("the sound resource " + resid, -1, MAX_MEMORY_PCM_BYTES);
     }
-    return attrs == null
-        ? ShadowMediaPlayer.create(context, resid)
-        : ShadowMediaPlayer.create(context, resid, attrs, sessionId);
+    MediaPlayer mp = new MediaPlayer();
+    if (attrs != null) mp.setAudioAttributes(attrs);
+    if (sessionId > 0) mp.setAudioSessionId(sessionId);
+    SimulatorShadowMediaPlayer shadow = Shadow.extract(mp);
+    shadow.bindPcm(pcm);
+    shadow.hostPrepared = true;
+    return mp;
   }
 
   private static byte[] readRawResource(Context context, int resid) {
@@ -100,21 +100,21 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
   @Override
   protected void setDataSource(String path) throws IOException {
     if (tryBindSource(path)) return;
-    super.setDataSource(path);
+    orSilence(() -> super.setDataSource(path), isRemote(path), "" + path);
   }
 
   @Implementation
   @Override
   protected void setDataSource(String path, Map<String, String> headers) throws IOException {
     if (tryBindSource(path)) return;
-    super.setDataSource(path, headers);
+    orSilence(() -> super.setDataSource(path, headers), isRemote(path), "" + path);
   }
 
   @Implementation
   @Override
   protected void setDataSource(Context context, Uri uri) throws IOException {
     if (tryBindUri(context, uri)) return;
-    super.setDataSource(context, uri);
+    orSilence(() -> super.setDataSource(context, uri), isReal(context, uri), "" + uri);
   }
 
   @Implementation
@@ -122,30 +122,22 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
   protected void setDataSource(Context context, Uri uri, Map<String, String> headers)
       throws IOException {
     if (tryBindUri(context, uri)) return;
-    super.setDataSource(context, uri, headers);
+    orSilence(() -> super.setDataSource(context, uri, headers), isReal(context, uri), "" + uri);
   }
 
   @Implementation
   @Override
   protected void setDataSource(AssetFileDescriptor afd) throws IOException {
+    boolean read = false;
     if (afd != null) {
       try (InputStream in = afd.createInputStream()) {
         byte[] bytes = in.readAllBytes();
-        HostAudioDecoder.DecodedPcm pcm = HostAudioDecoder.decodeBytes(bytes, MAX_MEMORY_PCM_BYTES);
-        if (pcm != null) {
-          stopPlaybackLocked();
-          memoryPcm = pcm;
-          hostSource = null;
-          hostManaged = true;
-          hostDurationMs = pcm.durationMs();
-          hostPrepared = false;
-          hostBasePositionMs = 0;
-          return;
-        }
+        if (bindMemory(bytes)) return;
+        read = bytes.length > 0;
       } catch (IOException | RuntimeException ignored) {
       }
     }
-    super.setDataSource(afd);
+    orSilence(() -> super.setDataSource(afd), read, "a sound of the app's");
   }
 
   /**
@@ -156,6 +148,7 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
   @Override
   protected void setDataSource(java.io.FileDescriptor fd, long offset, long length)
       throws IOException {
+    boolean read = false;
     if (fd != null && fd.valid() && length > 0 && length <= Integer.MAX_VALUE) {
       // Positional reads through a stream that is never closed: the descriptor is the app's, which
       // may read other slices from it, and closing a stream over it would close it.
@@ -164,15 +157,21 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
         java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate((int) length);
         while (bytes.hasRemaining() && channel.read(bytes, offset + bytes.position()) > 0) {}
         if (bindMemory(bytes.array())) return;
+        read = bytes.position() > 0;
       } catch (IOException | RuntimeException ignored) {
       }
     }
-    super.setDataSource(fd, offset, length);
+    orSilence(() -> super.setDataSource(fd, offset, length), read, "a sound of the app's");
   }
 
   private boolean bindMemory(byte[] bytes) {
     HostAudioDecoder.DecodedPcm pcm = HostAudioDecoder.decodeBytes(bytes, MAX_MEMORY_PCM_BYTES);
     if (pcm == null) return false;
+    bindPcm(pcm);
+    return true;
+  }
+
+  private synchronized void bindPcm(HostAudioDecoder.DecodedPcm pcm) {
     stopPlaybackLocked();
     memoryPcm = pcm;
     hostSource = null;
@@ -180,7 +179,28 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
     hostDurationMs = pcm.durationMs();
     hostPrepared = false;
     hostBasePositionMs = 0;
-    return true;
+  }
+
+  private interface Source {
+    void set() throws IOException;
+  }
+
+  /**
+   * Hands Robolectric a source the host did not decode, for the synthetic ones a test registers.
+   * One it knows nothing of either plays as silence when it is [real]: Robolectric would refuse it
+   * here, and an app that carries on then fails in {@code start()}, where a device plays the sound.
+   */
+  private void orSilence(Source robolectric, boolean real, String what) throws IOException {
+    try {
+      robolectric.set();
+    } catch (IllegalArgumentException e) {
+      if (!real) throw e;
+      bindPcm(HostAudioDecoder.silence(what, -1, MAX_MEMORY_PCM_BYTES));
+    }
+  }
+
+  private static boolean isRemote(String source) {
+    return source != null && (source.startsWith("http://") || source.startsWith("https://"));
   }
 
   private boolean tryBindUri(Context context, Uri uri) {
@@ -195,21 +215,7 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
     if ("content".equals(scheme) || "android.resource".equals(scheme)) {
       if (context != null) {
         try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-          if (in != null) {
-            byte[] bytes = in.readAllBytes();
-            HostAudioDecoder.DecodedPcm pcm =
-                HostAudioDecoder.decodeBytes(bytes, MAX_MEMORY_PCM_BYTES);
-            if (pcm != null) {
-              stopPlaybackLocked();
-              memoryPcm = pcm;
-              hostSource = null;
-              hostManaged = true;
-              hostDurationMs = pcm.durationMs();
-              hostPrepared = false;
-              hostBasePositionMs = 0;
-              return true;
-            }
-          }
+          if (in != null && bindMemory(in.readAllBytes())) return true;
         } catch (IOException | RuntimeException ignored) {
         }
       }
@@ -217,9 +223,21 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
     return false;
   }
 
+  /** Whether [uri] is on the network or has content to read. */
+  private static boolean isReal(Context context, Uri uri) {
+    if (uri == null) return false;
+    if (isRemote(uri.toString())) return true;
+    if (context == null) return false;
+    try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+      return in != null && in.read() >= 0;
+    } catch (IOException | RuntimeException e) {
+      return false;
+    }
+  }
+
   private synchronized boolean tryBindSource(String source) {
     if (source == null || source.isEmpty()) return false;
-    boolean isHttp = source.startsWith("http://") || source.startsWith("https://");
+    boolean isHttp = isRemote(source);
     File local = isHttp ? null : new File(source);
     if (!isHttp && (local == null || !local.isFile())) return false;
     if (isHttp && ee.schimke.composeai.simulator.media.HostCodecs.ffmpegPath() == null) {
@@ -268,11 +286,13 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
   private void ensureFallbackDecodedLocked() {
     if (memoryPcm == null
         && hostSource != null
-        && !hostSource.startsWith("http://")
-        && !hostSource.startsWith("https://")
+        && !isRemote(hostSource)
         && ee.schimke.composeai.simulator.media.HostCodecs.ffmpegPath() == null) {
       memoryPcm = HostAudioDecoder.decodeFile(new File(hostSource), MAX_MEMORY_PCM_BYTES);
-      if (memoryPcm != null) hostDurationMs = memoryPcm.durationMs();
+      if (memoryPcm == null) {
+        memoryPcm = HostAudioDecoder.silence(hostSource, hostDurationMs, MAX_MEMORY_PCM_BYTES);
+      }
+      hostDurationMs = memoryPcm.durationMs();
     }
   }
 

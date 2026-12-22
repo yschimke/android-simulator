@@ -326,6 +326,37 @@ public class SimulatorAudioShadowsTest {
     }
   }
 
+  /** An Ogg asset with no ffmpeg on the host, as a game's sounds are on many a Mac. */
+  @Test
+  public void aSoundNothingDecodesPlaysAsSilence() throws Exception {
+    String prev = System.getProperty("composeai.simulator.ffmpeg");
+    System.setProperty("composeai.simulator.ffmpeg", "none");
+    File sound = new File(tmp.getRoot(), "sound.opus");
+    java.nio.file.Files.write(sound.toPath(), new byte[] {1, 2, 3, 4});
+    AtomicInteger completions = new AtomicInteger();
+    MediaPlayer mp = new MediaPlayer();
+    try (java.io.FileInputStream in = new java.io.FileInputStream(sound)) {
+      mp.setOnCompletionListener(p -> completions.incrementAndGet());
+      mp.setDataSource(in.getFD(), 0, sound.length());
+      mp.prepare();
+      assertEquals(1000, mp.getDuration());
+      mp.start();
+      assertTrue(mp.isPlaying());
+      awaitCondition(
+          () -> {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            return completions.get() == 1;
+          },
+          5_000);
+      assertEquals("it ends, as a sound does", 1, completions.get());
+      assertEquals(0, HostAudio.get().status().totalNonSilentFrames());
+    } finally {
+      mp.release();
+      if (prev == null) System.clearProperty("composeai.simulator.ffmpeg");
+      else System.setProperty("composeai.simulator.ffmpeg", prev);
+    }
+  }
+
   @Test
   public void mediaPlayerStreamingRestartsAndResumesWithoutDroppingPcm() throws Exception {
     String ffmpeg = HostCodecs.ffmpegPath();
