@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.22.0](https://github.com/yschimke/android-simulator/compare/v1.21.0...v1.22.0) (2026-12-22)
+
+
+### Features
+
+* **launch:** run APK native libraries on Apple silicon Macs, with OpenGL ES and sound ([#694](https://github.com/yschimke/android-simulator/issues/694)) ([73a64b4](https://github.com/yschimke/android-simulator/commit/73a64b4f831625dcda775b27bc3ca05e3dfcf0c2))
+* **service:** hold Shift on the index to start the watch without its phone ([#695](https://github.com/yschimke/android-simulator/issues/695)) ([a983e74](https://github.com/yschimke/android-simulator/commit/a983e74c789c0da0fb9e53473a749024d28af257))
+* **simulator:** let an agent join a session a person has open ([#691](https://github.com/yschimke/android-simulator/issues/691)) ([b7f2e68](https://github.com/yschimke/android-simulator/commit/b7f2e687d130ddfcf4c18e0f2fda751fb6860b6a))
+* **wear:** show widgets on pages of their own, as Wear OS 7 does ([#690](https://github.com/yschimke/android-simulator/issues/690)) ([c9c648b](https://github.com/yschimke/android-simulator/commit/c9c648bf8c7c822419345680b448ac1d025c20b9))
+* **wear:** take the updates an app asks for its tiles and widgets ([#693](https://github.com/yschimke/android-simulator/issues/693)) ([214d2d4](https://github.com/yschimke/android-simulator/commit/214d2d4b91a5ad9bfa933ac9be3f8a31356a0317))
+
 ## [1.21.0](https://github.com/yschimke/android-simulator/compare/v1.20.0...v1.21.0) (2026-12-22)
 
 
