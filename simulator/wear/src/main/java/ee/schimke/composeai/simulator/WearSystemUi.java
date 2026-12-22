@@ -565,7 +565,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
         else show(Surface.TILES);
         break;
       case "layout":
-        // A widget's slot differs between the two, so each asks again for a document of its own.
+        // A widget's slot differs between them, so each asks again for a document of its own.
         String before = tiles.widgetLayout();
         tiles.widgetLayout(c.getString("value"));
         if (!before.equals(tiles.widgetLayout())) widgetFrames.clear();
@@ -997,13 +997,16 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
       leaveTile();
       carousel.addView(page.equals(TileHost.WIDGETS_PAGE) ? widgetsPage() : addPage(), matchParent());
     }
+    // Wear OS 7 shows a widget in its own container with nothing around it.
+    if (item != null && !item.tile() && pagesLayout()) return;
     carousel.addView(
         new PageIndicator(context, tiles.pages().size(), tiles.index()), matchParent());
   }
 
   /**
-   * One Wear Widget in a tile's place, as Wear OS shows widgets in the tiles carousel: its
-   * container a little below the page's centre, under the widget's label, the rest of the screen black.
+   * One Wear Widget on a page of its own, the rest of the screen black. In a tile's place, as Wear
+   * OS shows widgets in the tiles carousel, its container is a little below the page's centre, under
+   * the widget's label; in its own container, as Wear OS 7 shows it, it is centred, with no label.
    */
   private View widgetTilePage(TileHost.Item item) {
     FrameLayout page = new FrameLayout(context);
@@ -1018,7 +1021,11 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
         new FrameLayout.LayoutParams(
             dp(container.drawnWidthDp),
             dp(container.drawnHeightDp),
-            Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            pagesLayout() ? Gravity.CENTER : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+    if (pagesLayout()) {
+      page.addView(frame, frameParams);
+      return page;
+    }
     frameParams.bottomMargin =
         dp(
             WidgetClient.Container.tileCompatBottomDp(
@@ -1034,6 +1041,11 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     labelParams.topMargin = dp(22);
     page.addView(label, labelParams);
     return page;
+  }
+
+  /** Whether each widget has a page of its own, in its small or large container. */
+  private boolean pagesLayout() {
+    return tiles.widgetLayout().equals(TileHost.LAYOUT_PAGES);
   }
 
   /** [item]'s page: the renderer's view once it has drawn, a placeholder until then. */
@@ -1157,17 +1169,18 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
 
   /**
    * The host slot [item] gets on this watch: a compatibility tile's when widgets are shown as
-   * tiles, else its container type's on this display's shape.
+   * tiles, else its container type's, on a page of its own or in the list.
    */
   private WidgetClient.Container container(TileHost.Item item) {
-    if (tiles.widgetLayout().equals(TileHost.LAYOUT_TILES)) {
-      return WidgetClient.Container.tileCompat(
-          app.getResources().getConfiguration().screenWidthDp);
+    int screenWidthDp = app.getResources().getConfiguration().screenWidthDp;
+    switch (tiles.widgetLayout()) {
+      case TileHost.LAYOUT_TILES:
+        return WidgetClient.Container.tileCompat(screenWidthDp);
+      case TileHost.LAYOUT_PAGES:
+        return WidgetClient.Container.page(item.containerType, screenWidthDp);
+      default:
+        return WidgetClient.Container.of(item.containerType, FormFactor.isRound(), screenWidthDp);
     }
-    return WidgetClient.Container.of(
-        item.containerType,
-        FormFactor.isRound(),
-        app.getResources().getConfiguration().screenWidthDp);
   }
 
   /** [item]'s frame: its document once played, its preview image until then. */

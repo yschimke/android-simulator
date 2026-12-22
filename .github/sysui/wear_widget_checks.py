@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Checks that the simulator shows a Wear Widget's layout faults, on both hosts a watch has: the
-compatibility tile, and the scrolling list of widgets Samsung's watches have.
+"""Checks that the simulator shows a Wear Widget's layout faults, on each host a watch has: the
+compatibility tile, Wear OS 7's page per widget, and the scrolling list of widgets Samsung's watches
+have.
 
     wear_widget_checks.py --cli <android-simulator> --apk <wearwidgets.apk> [--java <JDK 21>]
                           [--sdk 36] [--screen 227] [--renderer base] [--out DIR]
@@ -27,7 +28,8 @@ from simulator_smoke import Simulator, decode_png  # noqa: E402
 
 PKG = "ee.schimke.composeai.samples.wearwidgets"
 WIDGETS = ["Correct", "ClippedLabel", "CurvedEdge", "LateText", "Frame"]
-HOSTS = {"list": "the widgets list", "tiles": "compatibility tiles"}
+HOSTS = {"list": "the widgets list", "tiles": "compatibility tiles",
+         "pages": "a page for each widget"}
 SETTLE_S = 2.0
 # LateText shows its text four to five seconds after it is asked for.
 LATE_SETTLE_S = 7.0
@@ -170,14 +172,20 @@ def main() -> int:
                 image = Image(shot)
                 if name == "Frame":
                     results[name] = frame_ring(image, bounds)
-                    # Only a compatibility tile is drawn larger than the size it reports.
+                    # A widget with a page of its own is drawn larger than the size it reports.
                     expect(f"{host}/{name} drawn past its reported size",
-                           results[name]["outsidePixels"] > 0, host == "tiles")
+                           results[name]["outsidePixels"] > 0, host != "list")
                     if host == "tiles":
                         # Wear OS 7's emulator leaves a sixth of the screen under the tile.
                         gap = image.height - bounds[3]
                         expect("tiles/Frame sits below the centre",
                                abs(gap - image.height / 6) <= 1, True)
+                    if host == "pages":
+                        # Wear OS 7's emulator centres it, to within a pixel of rounding.
+                        gaps = [bounds[0] - (image.width - bounds[2]),
+                                bounds[1] - (image.height - bounds[3])]
+                        expect("pages/Frame is centred",
+                               all(abs(gap) <= 2 for gap in gaps), True)
                     continue
                 results[name] = measure(image, bounds, texts)
                 for fault in ("clippedLabel", "curvedEdge"):

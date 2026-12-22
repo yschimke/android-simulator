@@ -122,12 +122,15 @@ public final class WearSurfaces {
     }
   }
 
-  /** How Wear Widgets are laid out in the carousel: {@code list} or {@code tiles}. */
+  /** How Wear Widgets are laid out in the carousel: {@code list}, {@code tiles} or {@code pages}. */
   public static String widgetLayout() {
     return available() ? ui().tiles().widgetLayout() : "list";
   }
 
-  /** Lays Wear Widgets out as one scrolling list ({@code list}) or a page each ({@code tiles}). */
+  /**
+   * Lays Wear Widgets out as one scrolling list ({@code list}), or a page each: in a tile's place
+   * ({@code tiles}), or in their own small or large container ({@code pages}).
+   */
   public static void setWidgetLayout(String layout) throws JSONException {
     ui().command("tiles", new JSONObject().put("op", "layout").put("value", layout));
   }

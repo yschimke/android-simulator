@@ -659,7 +659,7 @@ object SimulatorControlPolicy {
                 ),
               ),
             "index" to Arg.Whole(0, 50),
-            "value" to Arg.Text(6, setOf("list", "tiles", "base", "latest")),
+            "value" to Arg.Text(6, setOf("list", "tiles", "pages", "base", "latest")),
             // The carousel's own: a tile or widget service the installed app declares, which
             // the simulator looks up by class name, never an arbitrary intent.
             "component" to Arg.Matching(COMPONENT, 300),

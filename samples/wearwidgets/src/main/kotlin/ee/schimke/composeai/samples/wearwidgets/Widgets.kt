@@ -34,7 +34,6 @@ import androidx.glance.wear.GlanceWearWidget
 import androidx.glance.wear.GlanceWearWidgetService
 import androidx.glance.wear.WearWidgetData
 import androidx.glance.wear.WearWidgetDocument
-import androidx.glance.wear.core.ContainerInfo
 import androidx.glance.wear.core.WearWidgetParams
 import java.time.LocalTime
 
@@ -115,19 +114,14 @@ class Correct : FixtureWidget() {
 }
 
 /**
- * The same rows with padding added after their number was chosen: the column that holds them cuts
- * the last label through its letters, with blank space still below it.
+ * The same rows in a box a little too short for them: the column that holds them cuts the last
+ * label through its letters, with blank space still below it.
  */
 class ClippedLabel : FixtureWidget() {
-  override fun document(params: WearWidgetParams): WearWidgetData {
-    // A compatibility tile (container type 0) is drawn larger than it says, by its padding.
-    val tile = params.containerType == ContainerInfo.CONTAINER_TYPE_TILE_COMPAT
-    val content = params.heightDp - if (tile) 0f else 2 * params.verticalPaddingDp
-    val extra = (content - ROWS_DP + 6f).coerceAtLeast(0f)
-    return WearWidgetDocument(background = Surface.fill()) {
-      RemoteBox(RemoteModifier.fillMaxSize().padding(bottom = extra.rdp)) { Rows() }
+  override fun document(params: WearWidgetParams) =
+    WearWidgetDocument(background = Surface.fill()) {
+      RemoteBox(RemoteModifier.fillMaxWidth().height((ROWS_DP - 6f).rdp)) { Rows() }
     }
-  }
 }
 
 /** The last row starts at the container's edge, so its image crosses the rounded corner. */
