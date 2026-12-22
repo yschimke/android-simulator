@@ -69,6 +69,7 @@ public final class WearPlatformServices {
         weatherIntent, weather, new WeatherProviderBinder(app));
     Navigator.registerForeignBind(weatherIntent);
 
+    TileUpdates.install(app);
     WearHealthServices.install(app);
   }
 
