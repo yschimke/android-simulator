@@ -93,7 +93,14 @@ def main() -> int:
         sim.command("tiles", op="layout", value="tiles")
         sim.command("tiles", op="show", component=f"{PKG}/.NextTaskWidget")
         shot("wear-widget-tile", "Wear: a widget as a compatibility tile")
+        # What a renderer updated from the Play Store lists: core text, for one.
+        sim.command("tiles", op="renderer", value="latest")
+        shot("wear-widget-tile-latest", "Wear: a compatibility tile, latest renderer")
         sim.command("tiles", op="layout", value="list")
+        pages = sim.command("tiles", op="list")["pages"]
+        sim.command("tiles", op="show", index=pages.index("widgets"))
+        shot("wear-widgets-latest", "Wear: the app's widgets, latest renderer")
+        sim.command("tiles", op="renderer", value="base")
         sim.command("tiles", op="add", component=f"{PKG}/.TasksTile")
         sim.command("tiles", op="show", component=f"{PKG}/.TasksTile")
         shot("wear-tile", "Wear: the app's tile")
