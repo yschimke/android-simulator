@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.21.0](https://github.com/yschimke/android-simulator/compare/v1.20.0...v1.21.0) (2026-12-22)
+
+
+### Features
+
+* **firebase:** built-in Auth emulator, switchable in a running session ([#689](https://github.com/yschimke/android-simulator/issues/689)) ([9b5c8cd](https://github.com/yschimke/android-simulator/commit/9b5c8cde4e46d4e1d4cecff3871c7bd63fb1a835))
+* **service:** start an app by clicking its display on the index ([#687](https://github.com/yschimke/android-simulator/issues/687)) ([47b18d2](https://github.com/yschimke/android-simulator/commit/47b18d2fee28ae59f17d6ca72f6c3c40bf62d212))
+* **wear:** show widgets as compatibility tiles at the frame a watch gives them ([#684](https://github.com/yschimke/android-simulator/issues/684)) ([65b440e](https://github.com/yschimke/android-simulator/commit/65b440ef72f53085b77fd1952bbd4305f41518ee))
+
+
+### Bug Fixes
+
+* **wear:** list the operations the latest watch renderer has ([#688](https://github.com/yschimke/android-simulator/issues/688)) ([dc1d912](https://github.com/yschimke/android-simulator/commit/dc1d9124e2cb46949abeb9e2eed85bd38afd3323))
+* **wear:** match widget tiles to Wear OS 7's emulator ([#686](https://github.com/yschimke/android-simulator/issues/686)) ([2d54e1e](https://github.com/yschimke/android-simulator/commit/2d54e1e087e00eca7024714850e226418fe964a7))
+
 ## [1.20.0](https://github.com/yschimke/android-simulator/compare/v1.19.0...v1.20.0) (2026-12-21)
 
 
