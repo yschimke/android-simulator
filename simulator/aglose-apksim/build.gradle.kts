@@ -72,9 +72,13 @@ dependencies {
 // It comes from the release the version catalog pins, for both hosts, so neither a compiler nor the
 // other host is needed. Where host-natives/elfloader differs from that release's sources, it is
 // compiled instead (build.sh), for the machine building it alone. `-Pandroid-simulator.elfLoader`
-// is `auto` (that, the default), `released` (a distribution to publish: fails where the pinned
-// release is not of these sources), `build` (always compiled), or `none`.
-val elfLoaderMode = providers.gradleProperty("android-simulator.elfLoader").getOrElse("auto")
+// is `auto` (that), `released` (a distribution to publish: fails where the pinned release is not of
+// these sources), `build` (always compiled), or `none`. The default is `auto`, and `none` on
+// Windows, which may have no bash to run tag.sh with.
+val elfLoaderMode =
+  providers
+    .gradleProperty("android-simulator.elfLoader")
+    .getOrElse(if (System.getProperty("os.name").startsWith("Windows")) "none" else "auto")
 
 check(elfLoaderMode in setOf("auto", "released", "build", "none")) {
   "android-simulator.elfLoader is auto, released, build or none, not $elfLoaderMode"
