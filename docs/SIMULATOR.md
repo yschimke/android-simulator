@@ -4898,7 +4898,14 @@ integrates with:
 shrink and fade toward the round screen's edges as a `TransformingLazyColumn`'s do, as Samsung's
 watches show them. `tiles op:layout value:tiles` (or the panel's **Widgets as** choice) switches to
 Wear OS's compatibility mode instead: each widget is a carousel page of its own in a tile's place,
-its container centred; `value:list` switches back. A page indicator follows the bottom edge of a
+its container centred under its label; `value:list` switches back. A widget is then asked for a
+document for the `CONTAINER_TYPE_TILE_COMPAT` container, and drawn larger than the size it was told,
+by the 8dp padding on each side, as measured on an API 37 host with a 227dp screen (165.6x114.2272dp
+reported, 181.6x130.2272dp drawn; other screens are scaled from that, and the 26dp corners are
+assumed). `tiles op:list` gives each widget's `frame` (what it was asked for, and `drawnWidthDp` /
+`drawnHeightDp`) and `tileCompatProblem`, why a watch that shows widgets as tiles would not offer it
+(no `BIND_TILE_PROVIDER` filter, or no `tiles_schema_*_version` of 1.600), or null. `tiles op:show
+component:<widget>` centres that widget in the list. A page indicator follows the bottom edge of a
 round screen, as Wear Compose's `HorizontalPageIndicator` curves it, the current page a wider white
 pill. Tiles are
 bound by `BIND_TILE_PROVIDER` and spoken to over their AIDL (request, resources, add / enter /
@@ -4909,7 +4916,7 @@ asked for a document of their container's size and played with the View-based Re
 player. A widget is shown as a watch shows it: just its container, the provider's
 `preferredType` (small, 2x1, or large, 2x2), with no card or label around it. The document
 paints its own background and the host only masks it to the container's shape: on a round
-watch a stadium (large 160x136dp, small 200x60dp), on a square one a 26dp-cornered squircle
+watch a stadium (large 160x136dp, small 200x60dp; 150x120dp and 182x54dp on a 216dp screen), on a square one a 26dp-cornered squircle
 (200x108dp, 200x60dp), the sizes Glance Wear's own previews use. Both get the watch's system data: `health` sets the Wear Health Services values tiles read
 through `PlatformHealthSources` and widgets through Glance Wear's `HealthData`.
 

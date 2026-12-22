@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the next-task widget shows, in its large container: a label, the task, what is left. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp" android:height="96dp"
+    android:viewportWidth="96" android:viewportHeight="96">
+  <path android:fillColor="#2B2930"
+      android:pathData="M24,0h48a24,24 0,0 1,24 24v48a24,24 0,0 1,-24 24h-48a24,24 0,0 1,-24 -24v-48a24,24 0,0 1,24 -24z" />
+  <path android:fillColor="#D0BCFF" android:pathData="M36,30h24a3,3 0,0 1,0 6h-24a3,3 0,0 1,0 -6z" />
+  <path android:fillColor="#E6E0E9" android:pathData="M20,43h56a5,5 0,0 1,0 10h-56a5,5 0,0 1,0 -10z" />
+  <path android:fillColor="#CAC4D0" android:pathData="M30,60h36a3,3 0,0 1,0 6h-36a3,3 0,0 1,0 -6z" />
+</vector>

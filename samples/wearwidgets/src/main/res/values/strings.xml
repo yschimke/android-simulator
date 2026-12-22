@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="correct_label">Correct</string>
+  <string name="clipped_label_label">Clipped label</string>
+  <string name="curved_edge_label">Curved edge</string>
+  <string name="late_text_label">Late text</string>
+  <string name="frame_label">Frame</string>
+</resources>

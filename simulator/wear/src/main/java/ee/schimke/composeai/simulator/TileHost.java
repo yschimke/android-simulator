@@ -52,7 +52,8 @@ final class TileHost {
   /**
    * How Wear Widgets are laid out: {@link #LAYOUT_LIST} gathers them on one scrolling page, as
    * Samsung's watches do; {@link #LAYOUT_TILES} gives each its own carousel page, as Wear OS shows
-   * a widget in tiles' place (the compatibility mode).
+   * a widget in tiles' place (the compatibility mode): the widget is asked for a document for the
+   * {@link WidgetClient#TILE_COMPAT} container, not for its small or large one.
    */
   static final String LAYOUT_LIST = "list";
 
@@ -69,6 +70,12 @@ final class TileHost {
 
     /** A widget's container ({@code preferredType}, else its only {@code <container>}). */
     int containerType = WidgetClient.LARGE;
+
+    /**
+     * Why a watch that shows widgets as tiles would not offer this widget, or null: it finds them
+     * by the tile action, and skips one that does not ask for a renderer of 1.6.
+     */
+    String tileCompatProblem;
 
     Item(ComponentName component, String kind, String label, String description, int preview) {
       this.component = component;
@@ -270,12 +277,26 @@ final class TileHost {
             label != null ? label : label(service),
             description,
             preview);
+    item.tileCompatProblem = tileCompatProblem(service);
     // As Glance Wear's parser: preferredType, else small; a provider with one container has that.
     item.containerType =
         preferred != null
             ? preferred
             : containers.size() == 1 ? containers.get(0) : WidgetClient.SMALL;
     return item;
+  }
+
+  private String tileCompatProblem(ServiceInfo service) {
+    boolean tile = false;
+    for (ResolveInfo info : services(TILE_ACTION)) tile |= info.serviceInfo.name.equals(service.name);
+    if (!tile) return "no " + TILE_ACTION + " intent filter";
+    Bundle meta = service.metaData;
+    int major = meta == null ? 0 : meta.getInt("tiles_schema_major_version", 0);
+    int minor = meta == null ? 0 : meta.getInt("tiles_schema_minor_version", 0);
+    if (major < 1 || (major == 1 && minor < 600)) {
+      return "tiles_schema_major_version and tiles_schema_minor_version are not 1 and 600 or more";
+    }
+    return null;
   }
 
   /**
@@ -487,6 +508,11 @@ final class TileHost {
     index = pages().indexOf(pageOf(item));
   }
 
+  /** The added item [component] names. */
+  Item shown(String component) {
+    return added.get(find(component).key());
+  }
+
   /** Re-requests every added tile and Wear Widget (for example when dynamic theme colors change). */
   void refreshAll() {
     for (TileClient client : clients.values()) {
@@ -537,6 +563,7 @@ final class TileHost {
             .put("description", item.description)
             .put("preview", item.preview != 0)
             .put("container", item.tile() ? null : item.containerType == WidgetClient.SMALL ? "small" : "large")
+            .put("tileCompatProblem", item.tileCompatProblem)
             .put("added", added.containsKey(item.key()));
     TileClient client = clients.get(item.key());
     if (client != null) {
@@ -549,6 +576,7 @@ final class TileHost {
     if (widget != null) {
       json.put("instanceId", widget.instanceId)
           .put("rendered", widget.view() != null)
+          .put("frame", widget.attached() ? widget.container().describe() : null)
           .put("error", widget.error());
     }
     return json.object();

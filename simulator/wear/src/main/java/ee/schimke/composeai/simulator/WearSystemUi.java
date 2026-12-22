@@ -553,6 +553,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
         if (c.has("component")) tiles.show(c.getString("component"));
         else tiles.show(c.optInt("index", 0));
         show(Surface.TILES);
+        if (c.has("component")) scrollToWidget(tiles.shown(c.getString("component")));
         break;
       case "next":
         if (showing) tiles.next();
@@ -564,7 +565,10 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
         else show(Surface.TILES);
         break;
       case "layout":
+        // A widget's slot differs between the two, so each asks again for a document of its own.
+        String before = tiles.widgetLayout();
         tiles.widgetLayout(c.getString("value"));
+        if (!before.equals(tiles.widgetLayout())) widgetFrames.clear();
         if (showing) buildCarousel();
         break;
       case "refresh":
@@ -992,7 +996,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
 
   /**
    * One Wear Widget in a tile's place, as Wear OS shows widgets in the tiles carousel: its
-   * container centred on the page, the rest of the screen black.
+   * container centred on the page under the widget's label, the rest of the screen black.
    */
   private View widgetTilePage(TileHost.Item item) {
     FrameLayout page = new FrameLayout(context);
@@ -1006,7 +1010,16 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     page.addView(
         frame,
         new FrameLayout.LayoutParams(
-            dp(container.widthDp), dp(container.heightDp), Gravity.CENTER));
+            dp(container.drawnWidthDp), dp(container.drawnHeightDp), Gravity.CENTER));
+    TextView label = text(item.label, 13, 0xFFE8EAED, false);
+    label.setGravity(Gravity.CENTER);
+    label.setMaxLines(1);
+    tag(label, "widget_label", item.component.getClassName());
+    FrameLayout.LayoutParams labelParams =
+        new FrameLayout.LayoutParams(
+            dp(110), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+    labelParams.topMargin = dp(22);
+    page.addView(label, labelParams);
     return page;
   }
 
@@ -1106,8 +1119,38 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     return scroll;
   }
 
-  /** The host slot [item] gets on this watch: its container type, on this display's shape. */
+  /** Centres [item] in the widgets list before the list is first drawn. */
+  private void scrollToWidget(TileHost.Item item) {
+    ScrollView scroll = carouselScroll;
+    if (scroll == null || item == null || !tiles.page().equals(TileHost.WIDGETS_PAGE)) return;
+    FrameLayout frame = widgetFrames.get(item.key());
+    if (frame == null) return;
+    // Laid out by then, whichever pass that takes; the list is never seen at its top first.
+    scroll
+        .getViewTreeObserver()
+        .addOnPreDrawListener(
+            new android.view.ViewTreeObserver.OnPreDrawListener() {
+              @Override
+              public boolean onPreDraw() {
+                if (scroll.getViewTreeObserver().isAlive()) {
+                  scroll.getViewTreeObserver().removeOnPreDrawListener(this);
+                }
+                scroll.scrollTo(0, frame.getTop() + frame.getHeight() / 2 - scroll.getHeight() / 2);
+                return true;
+              }
+            });
+    scroll.invalidate();
+  }
+
+  /**
+   * The host slot [item] gets on this watch: a compatibility tile's when widgets are shown as
+   * tiles, else its container type's on this display's shape.
+   */
   private WidgetClient.Container container(TileHost.Item item) {
+    if (tiles.widgetLayout().equals(TileHost.LAYOUT_TILES)) {
+      return WidgetClient.Container.tileCompat(
+          app.getResources().getConfiguration().screenWidthDp);
+    }
     return WidgetClient.Container.of(
         item.containerType,
         FormFactor.isRound(),

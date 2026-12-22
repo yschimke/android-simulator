@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import org.json.JSONObject;
 
 /**
  * One Wear Widget, as the watch's widget host drives it: binds the app's Glance Wear widget
@@ -43,13 +44,19 @@ final class WidgetClient {
 
   static final int SMALL = 2;
 
+  /** {@code ContainerInfo.CONTAINER_TYPE_TILE_COMPAT}: a widget shown in a tile's place. */
+  static final int TILE_COMPAT = 0;
+
   /**
    * The slot a watch's host gives a widget: its size, the padding it keeps inside, and the corner
    * radius it masks the widget's background to. The document paints its own background over the
    * whole slot (Glance Wear's container), so the host draws nothing around it. Values are Glance
    * Wear's own preview parameters for each host shape: a round watch's stadium (corners of 999dp,
    * clamped to a pill) and a square watch's squircle (26dp), each sized for a large screen
-   * (227dp across) or a small one.
+   * (227dp across) or a small one: 216dp for Glance Wear's round host, 204dp for its squircle one.
+   *
+   * <p>A compatibility tile ({@link #tileCompat}) is drawn larger than the size its request
+   * reports, so {@link #drawnWidthDp} and {@link #drawnHeightDp} are the slot on screen.
    */
   static final class Container {
     final int type;
@@ -58,18 +65,55 @@ final class WidgetClient {
     final float horizontalPaddingDp;
     final float verticalPaddingDp;
     final float cornerRadiusDp;
+    final float drawnWidthDp;
+    final float drawnHeightDp;
 
     Container(int type, float w, float h, float hPad, float vPad, float corner) {
+      this(type, w, h, hPad, vPad, corner, w, h);
+    }
+
+    private Container(
+        int type,
+        float w,
+        float h,
+        float hPad,
+        float vPad,
+        float corner,
+        float drawnWidth,
+        float drawnHeight) {
       this.type = type;
       this.widthDp = w;
       this.heightDp = h;
       this.horizontalPaddingDp = hPad;
       this.verticalPaddingDp = vPad;
       this.cornerRadiusDp = corner;
+      this.drawnWidthDp = drawnWidth;
+      this.drawnHeightDp = drawnHeight;
+    }
+
+    /**
+     * The slot of a widget shown as a tile. Measured on an API 37 host whose screen is 227dp
+     * across: the request reports 165.6 x 114.2272dp with 8dp of padding, and the document is
+     * drawn over 181.6 x 130.2272dp, the reported size and that padding again. Other screens are
+     * scaled from it, and the 26dp corners are Glance Wear's squircle: neither has been measured.
+     */
+    static Container tileCompat(int screenWidthDp) {
+      float width = screenWidthDp * (181.6f / 227f);
+      float height = screenWidthDp * (130.2272f / 227f);
+      float padding = 8;
+      return new Container(
+          TILE_COMPAT,
+          width - 2 * padding,
+          height - 2 * padding,
+          padding,
+          padding,
+          26,
+          width,
+          height);
     }
 
     static Container of(int type, boolean round, int screenWidthDp) {
-      boolean large = screenWidthDp >= 210;
+      boolean large = screenWidthDp >= (round ? 220 : 210);
       if (round) {
         if (type == SMALL) {
           return large
@@ -91,7 +135,20 @@ final class WidgetClient {
     }
 
     String name() {
-      return type == SMALL ? "small" : "large";
+      return type == SMALL ? "small" : type == LARGE ? "large" : "tileCompat";
+    }
+
+    JSONObject describe() {
+      return new Protocol.Json()
+          .put("type", name())
+          .put("widthDp", widthDp)
+          .put("heightDp", heightDp)
+          .put("horizontalPaddingDp", horizontalPaddingDp)
+          .put("verticalPaddingDp", verticalPaddingDp)
+          .put("cornerRadiusDp", cornerRadiusDp)
+          .put("drawnWidthDp", drawnWidthDp)
+          .put("drawnHeightDp", drawnHeightDp)
+          .object();
     }
   }
 
@@ -108,6 +165,7 @@ final class WidgetClient {
   private Context context;
   private ViewGroup parent;
   private Container container = Container.of(LARGE, true, 227);
+  private int requests;
 
   WidgetClient(
       Application app,
@@ -142,6 +200,11 @@ final class WidgetClient {
 
   Container container() {
     return container;
+  }
+
+  /** Whether [container] is a slot on a page, rather than the default no page has set yet. */
+  boolean attached() {
+    return parent != null;
   }
 
   private Object provider() throws ReflectiveOperationException {
@@ -217,7 +280,14 @@ final class WidgetClient {
       Object parcel = parcelType.getConstructor().newInstance();
       parcelType.getField("payload").set(parcel, payload);
       Class<?> callbackType = load(PARCEL + "IWearWidgetCallback");
-      Object callback = callback(callbackType, this::content);
+      // An answer to an earlier request, for another container, is not played in this one's place.
+      int serial = ++requests;
+      Object callback =
+          callback(
+              callbackType,
+              content -> {
+                if (serial == requests) content(content);
+              });
       load(PARCEL + "IWearWidgetProvider")
           .getMethod("onWidgetRequest", parcelType, callbackType)
           .invoke(provider(), parcel, callback);
