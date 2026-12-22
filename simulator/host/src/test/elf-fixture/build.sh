@@ -22,6 +22,7 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   lib libelffixture.so "$here/fixture.c" -lelffixturedep -llog -lm
   # One that nothing needs, for the fixture to dlopen.
   lib libelfopened.so "$here/dep.c"
+  lib libelfonloadfails.so "$here/onloadfails.c"
   lib libelfunserved.so "$here/unserved.c" -lGLESv2 -laaudio
   lib libelfneedsunserved.so "$here/needsunserved.c" -lelfunserved
 done

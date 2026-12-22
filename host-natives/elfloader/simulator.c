@@ -6,9 +6,11 @@
 //   a Mac without ANGLE, so an import of theirs stays unserved;
 // - dev.apksim.ElfLoaderBridge.nativeUnserved, by which Java learns what a library needs that the
 //   loader has no implementation of before the library is loaded;
-// - simulator_dlopen, by which a library that native code opens is checked the same way (dlopen.c).
+// - simulator_dlopen, by which a library that native code opens is checked the same way (dlopen.c);
+// - simulator_elf_find, by which a library whose JNI_OnLoad fails fails to load (onload.c).
 #include <jni.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -59,6 +61,31 @@ JNIEXPORT jobjectArray JNICALL Java_dev_apksim_ElfLoaderBridge_nativeUnserved(
     (*env)->DeleteLocalRef(env, name);
   }
   return found;
+}
+
+// The JNI_OnLoad that checked_onload is to run: nativeLoad looks it up right before calling it.
+static __thread jint (*library_onload)(JavaVM *, void *);
+
+// A library's JNI_OnLoad, whose answer ART checks and upstream's nativeLoad drops: one that is no
+// version Android has, JNI_ERR above all, fails the load. nativeLoad's caller gets the exception.
+static jint checked_onload(JavaVM *jvm, void *reserved) {
+  jint version = library_onload(jvm, reserved);
+  if (version == JNI_VERSION_1_2 || version == JNI_VERSION_1_4 || version == JNI_VERSION_1_6) return version;
+  JNIEnv *env = NULL;
+  if ((*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || (*env)->ExceptionCheck(env)) return version;
+  char why[96];
+  if (version == JNI_ERR) snprintf(why, sizeof why, "JNI_ERR returned from JNI_OnLoad");
+  else snprintf(why, sizeof why, "Bad JNI version returned from JNI_OnLoad: %d", (int)version);
+  jclass error = (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError");
+  if (error) (*env)->ThrowNew(env, error, why);
+  return version;
+}
+
+void *simulator_elf_find(Module *m, const char *name) {
+  void *found = elf_find(m, name);
+  if (!found || strcmp(name, "JNI_OnLoad")) return found;
+  library_onload = found;
+  return checked_onload;
 }
 
 // elf_load for native code's dlopen, on whatever thread that is.

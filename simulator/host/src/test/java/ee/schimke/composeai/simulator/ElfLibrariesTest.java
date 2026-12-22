@@ -42,7 +42,7 @@ public class ElfLibrariesTest {
 
   private static final String[] LIBRARIES = {
     "libelffixture.so", "libelffixturedep.so", "libelfunserved.so", "libelfneedsunserved.so",
-    "libelfopened.so",
+    "libelfopened.so", "libelfonloadfails.so",
   };
 
   private static File readied;
@@ -92,6 +92,17 @@ public class ElfLibrariesTest {
     assertEquals(3, ElfFixture.size(new int[3]));
     assertTrue("its constructors ran", ElfFixture.constructed());
     assertEquals("a function of a library it needs", 42, ElfFixture.twice(21));
+  }
+
+  @Test
+  public void aLibraryWhoseJniOnLoadFailsIsNotLoaded() {
+    for (int attempt = 0; attempt < 2; attempt++) {
+      UnsatisfiedLinkError error =
+          assertThrows(
+              UnsatisfiedLinkError.class, () -> ElfLibraries.loadLibrary("elfonloadfails"));
+      assertTrue(
+          error.getMessage(), error.getMessage().contains("JNI_ERR returned from JNI_OnLoad"));
+    }
   }
 
   @Test

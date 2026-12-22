@@ -42,6 +42,9 @@ public final class ElfLibraries {
   /** The libraries loaded for the app, by file name. */
   private static final Set<String> LOADED = ConcurrentHashMap.newKeySet();
 
+  /** Why each library whose JNI_OnLoad failed did, by path: ART does not run it a second time. */
+  private static final Map<String, String> FAILED = new ConcurrentHashMap<>();
+
   /** What the libraries loaded so far define, and so serve to a later one. */
   private static final Set<String> EXPORTS = ConcurrentHashMap.newKeySet();
 
@@ -146,6 +149,8 @@ public final class ElfLibraries {
    */
   private static void loadElf(File library, boolean fromApk) {
     if (fromApk && LOADED.contains(library.getName())) return;
+    String failure = FAILED.get(library.getPath());
+    if (failure != null) throw new UnsatisfiedLinkError(failure);
     try {
       ElfLoaderBridge.check(ElfLibraries::refusal);
       ElfLoaderBridge.open(Path.of(System.getProperty(PROPERTY)));
@@ -162,6 +167,10 @@ public final class ElfLibraries {
       if (message.startsWith(REFUSED)) throw e;
       if (message.contains("--move-shared-data")) {
         message += " (here: --jvm-opt -Dapksim.moveSharedData=true)";
+      }
+      if (message.contains("returned from JNI_OnLoad")) {
+        message = library.getName() + ": " + message;
+        FAILED.put(library.getPath(), REFUSED + message);
       }
       throw refused(message);
     }

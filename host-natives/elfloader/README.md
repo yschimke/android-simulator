@@ -12,7 +12,8 @@ It is [apksim](https://github.com/aglose/apksim)'s (Apache-2.0, `upstream/LICENS
   fails on a copy that differs.
 - `simulator.c` is ours: it stands in for the files left out below, and answers which imports the
   loader has nothing for. So is `dlopen.c`, which includes `bionic_common.c` with its `elf_load`
-  renamed, so that native code's `dlopen` asks the same.
+  renamed, so that native code's `dlopen` asks the same, and `onload.c`, which includes the JNI
+  bridge with its `elf_find` renamed, so that a library whose `JNI_OnLoad` fails does not load.
 - The Java classes that the copies call but that are not copies are stand-ins of ours, listed in
   [`simulator/aglose-apksim/NOTICE`](../../simulator/aglose-apksim/NOTICE).
 - `build.sh <out>` builds it for the machine it runs on: macOS arm64 or Linux x86_64.
