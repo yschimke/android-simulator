@@ -6,6 +6,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -224,31 +225,71 @@ public final class ElfLibraries {
     return found;
   }
 
-  /** Throws for imports of [libraries] that neither one of them, a loaded one nor the loader has. */
+  /**
+   * Throws for imports of [libraries] that the loader would leave as stubs: those that neither the
+   * loader nor a library loaded by then has. The loader binds a library's imports as it loads it,
+   * after the libraries it needs, so one that calls back into the library that needs it finds
+   * nothing there, though Android's linker would.
+   */
   private static void check(File library, Map<String, ElfFile> libraries) {
+    Map<String, ElfFile> ordered = new LinkedHashMap<>();
+    order(library.getName(), libraries, ordered, new LinkedHashSet<>());
     Set<String> served = new HashSet<>(EXPORTS);
-    for (ElfFile elf : libraries.values()) served.addAll(elf.exports);
-    StringBuilder problems = new StringBuilder();
-    for (Map.Entry<String, ElfFile> entry : libraries.entrySet()) {
+    List<String> problems = new ArrayList<>();
+    for (Map.Entry<String, ElfFile> entry : ordered.entrySet()) {
+      served.addAll(entry.getValue().exports);
       Set<String> imports = new LinkedHashSet<>(entry.getValue().imports);
       imports.removeAll(served);
       List<String> missing = ElfLoaderBridge.unserved(List.copyOf(imports));
       if (missing.isEmpty()) continue;
-      problems.append(problems.length() > 0 ? "; " : library.getName() + ": ");
-      problems.append(
+      String who =
           entry.getKey().equals(library.getName())
               ? "it"
-              : entry.getKey() + ", which it needs,");
-      problems
-          .append(" uses ")
-          .append(missing.size())
-          .append(missing.size() == 1 ? " function" : " functions")
-          .append(" of Android's that the loader has no implementation of: ")
-          .append(String.join(", ", missing.subList(0, Math.min(LISTED, missing.size()))));
-      if (missing.size() > LISTED) {
-        problems.append(" and ").append(missing.size() - LISTED).append(" more");
+              : entry.getKey() + ", which it needs,";
+      List<String> later = new ArrayList<>();
+      List<String> nowhere = new ArrayList<>();
+      for (String name : missing) {
+        boolean has = libraries.values().stream().anyMatch(elf -> elf.exports.contains(name));
+        (has ? later : nowhere).add(name);
+      }
+      if (!nowhere.isEmpty()) {
+        problems.add(
+            who + uses(nowhere) + " of Android's that the loader has no implementation of: "
+                + listed(nowhere));
+      }
+      if (!later.isEmpty()) {
+        problems.add(
+            who + uses(later) + " of a library that the loader only loads after it: "
+                + listed(later));
       }
     }
-    if (problems.length() > 0) throw refused(problems.toString());
+    if (!problems.isEmpty()) {
+      throw refused(library.getName() + ": " + String.join("; ", problems));
+    }
+  }
+
+  private static String uses(List<String> names) {
+    return " uses " + names.size() + (names.size() == 1 ? " function" : " functions");
+  }
+
+  private static String listed(List<String> names) {
+    String listed = String.join(", ", names.subList(0, Math.min(LISTED, names.size())));
+    return names.size() > LISTED ? listed + " and " + (names.size() - LISTED) + " more" : listed;
+  }
+
+  /**
+   * Puts [name] and what it needs in [ordered] as the loader loads them, each after its own needs.
+   * Throws for libraries that need each other, over which the loader would recurse until it crashed.
+   */
+  private static void order(
+      String name, Map<String, ElfFile> libraries, Map<String, ElfFile> ordered, Set<String> asking) {
+    ElfFile elf = libraries.get(name);
+    if (elf == null || ordered.containsKey(name)) return;
+    if (!asking.add(name)) {
+      throw refused(name + ": it needs itself, through " + String.join(", ", asking));
+    }
+    for (String needed : elf.needed) order(needed, libraries, ordered, asking);
+    asking.remove(name);
+    ordered.put(name, elf);
   }
 }

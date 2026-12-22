@@ -43,6 +43,7 @@ public class ElfLibrariesTest {
   private static final String[] LIBRARIES = {
     "libelffixture.so", "libelffixturedep.so", "libelfunserved.so", "libelfneedsunserved.so",
     "libelfopened.so", "libelfonloadfails.so", "libelfonloadthrows.so",
+    "libelfcallsback.so", "libelfcalledback.so", "libelfcirclea.so", "libelfcircleb.so",
   };
 
   private static File readied;
@@ -175,6 +176,27 @@ public class ElfLibrariesTest {
     assertTrue(
         error.getMessage(),
         error.getMessage().contains("libelfneedsunserved.so: libelfunserved.so, which it needs, uses 2"));
+  }
+
+  /** The loader would bind the dependency's call to a stub, which answers 0 or worse. */
+  @Test
+  public void refusesALibraryThatItsDependencyCallsBack() {
+    UnsatisfiedLinkError error =
+        assertThrows(UnsatisfiedLinkError.class, () -> ElfLibraries.loadLibrary("elfcalledback"));
+    assertTrue(
+        error.getMessage(),
+        error
+            .getMessage()
+            .contains(
+                "libelfcallsback.so, which it needs, uses 1 function of a library that the loader"
+                    + " only loads after it: fixture_caller_value"));
+  }
+
+  @Test
+  public void refusesLibrariesThatNeedEachOther() {
+    UnsatisfiedLinkError error =
+        assertThrows(UnsatisfiedLinkError.class, () -> ElfLibraries.loadLibrary("elfcirclea"));
+    assertTrue(error.getMessage(), error.getMessage().contains("it needs itself, through"));
   }
 
   @Test

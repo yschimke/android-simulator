@@ -24,6 +24,11 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   lib libelfopened.so "$here/dep.c"
   lib libelfonloadfails.so "$here/onloadfails.c"
   lib libelfonloadthrows.so "$here/onloadthrows.c"
+  lib libelfcallsback.so "$here/callsback.c"
+  lib libelfcalledback.so "$here/calledback.c" -lelfcallsback
+  lib libelfcirclea.so "$here/circle.c"
+  lib libelfcircleb.so "$here/circle.c" -lelfcirclea
+  lib libelfcirclea.so "$here/circle.c" -lelfcircleb
   lib libelfunserved.so "$here/unserved.c" -lGLESv2 -laaudio
   lib libelfneedsunserved.so "$here/needsunserved.c" -lelfunserved
 done

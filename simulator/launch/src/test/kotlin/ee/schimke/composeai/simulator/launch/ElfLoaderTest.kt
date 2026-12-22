@@ -173,6 +173,10 @@ class ElfLoaderTest {
     File(dir, "lib/libtext.so").writeText("not a library")
     assertEquals(
       setOf(
+        "libelfcalledback.so", // these four the loader refuses as the app loads one
+        "libelfcallsback.so",
+        "libelfcirclea.so",
+        "libelfcircleb.so",
         "libelffixture.so",
         "libelffixturedep.so",
         "libelfonloadfails.so", // only running it says that it fails
