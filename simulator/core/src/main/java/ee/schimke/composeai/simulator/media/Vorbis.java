@@ -15,11 +15,14 @@ import org.lwjgl.system.MemoryUtil;
  * carries for each host the simulator runs on.
  */
 final class Vorbis {
+  /** As much of a file as {@link #is} looks at: an Ogg page's longest header, and what follows. */
+  static final int HEADER_BYTES = 27 + 255 + 7;
+
   private static final int FRAMES = 4096;
 
   private Vorbis() {}
 
-  /** Whether [bytes] are an Ogg file whose first stream is Vorbis (not Opus or FLAC). */
+  /** Whether [bytes], a file or its first {@link #HEADER_BYTES}, are an Ogg file whose first stream is Vorbis (not Opus or FLAC). */
   static boolean is(byte[] bytes) {
     if (bytes.length < 35 || bytes[0] != 'O' || bytes[1] != 'g' || bytes[2] != 'g' || bytes[3] != 'S') {
       return false;

@@ -47,7 +47,11 @@ public final class HostAudioDecoder {
       DecodedPcm decoded = decodeWithFfmpeg(ffmpeg, "pipe:0", bytes, maxOutputBytes);
       if (decoded != null) return decoded;
     }
-    return decodeWithoutFfmpeg(bytes, maxOutputBytes);
+    try {
+      return decodeWithoutFfmpeg(new ByteArrayInputStream(bytes), maxOutputBytes);
+    } catch (IOException e) {
+      return null;
+    }
   }
 
   /** Decodes a local file into 16-bit LE PCM, or null when unreadable. */
@@ -58,22 +62,25 @@ public final class HostAudioDecoder {
       DecodedPcm decoded = decodeWithFfmpeg(ffmpeg, file.getAbsolutePath(), null, maxOutputBytes);
       if (decoded != null) return decoded;
     }
-    try {
-      return decodeWithoutFfmpeg(java.nio.file.Files.readAllBytes(file.toPath()), maxOutputBytes);
+    try (InputStream in = new BufferedInputStream(new java.io.FileInputStream(file))) {
+      return decodeWithoutFfmpeg(in, maxOutputBytes);
     } catch (IOException e) {
       return null;
     }
   }
 
-  private static DecodedPcm decodeWithoutFfmpeg(byte[] bytes, int maxOutputBytes) {
-    if (Vorbis.is(bytes)) {
-      try {
-        return Vorbis.decode(bytes, maxOutputBytes);
-      } catch (LinkageError e) {
-        return null; // no LWJGL natives for this host
-      }
+  /** Only a Vorbis file is read whole; another streams, as far as [maxOutputBytes]. */
+  private static DecodedPcm decodeWithoutFfmpeg(InputStream in, int maxOutputBytes)
+      throws IOException {
+    in.mark(Vorbis.HEADER_BYTES);
+    byte[] header = in.readNBytes(Vorbis.HEADER_BYTES);
+    in.reset();
+    if (!Vorbis.is(header)) return decodeWithAudioSystem(in, maxOutputBytes);
+    try {
+      return Vorbis.decode(in.readAllBytes(), maxOutputBytes);
+    } catch (LinkageError e) {
+      return null; // no LWJGL natives for this host
     }
-    return decodeWithAudioSystem(new ByteArrayInputStream(bytes), maxOutputBytes);
   }
 
   /**
