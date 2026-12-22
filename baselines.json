@@ -276,7 +276,7 @@
     "functionName": "WidgetsPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "WidgetsPanelPreview_Tiles_widgets-340bf425.png",
-    "sha256": "4e4a3ab003d801ad7e4cd26f8efc6309fae02707a114b4d2f2e33163a1feff33",
+    "sha256": "f2fe7308e614dc5cdc4016178e8e27d912945677a587604d485c724b36b6262f",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.XrPanelPreview_Android XR": {
