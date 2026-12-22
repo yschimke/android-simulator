@@ -7639,8 +7639,8 @@ MeshCore run too. Renders are in
 
 What does not, or not yet:
 
-- **Native code.** `.so` files are built for Android (bionic). Unless a host build or the bionic
-  route below serves a library, `System.loadLibrary` throws `UnsatisfiedLinkError`; the simulator
+- **Native code.** `.so` files are built for Android (bionic). Unless a host build, the
+  bionic route or the ELF loader below serves a library, `System.loadLibrary` throws `UnsatisfiedLinkError`; the simulator
   names the library and, on the control channel, sends an `error` event with `kind` `native`
   instead of exiting with no message. `Build.SUPPORTED_ABIS` leads with the host ABI, and
   `nativeLibraryDir` is a real directory. The first exception is a library with a host build in
@@ -7675,7 +7675,14 @@ What does not, or not yet:
   and what it covers:
   [`design/SIMULATOR_BIONIC.md`](design/SIMULATOR_BIONIC.md).
 
-  The third is a Flutter debug APK on a Linux x86_64 host. Its `libflutter.so` is not loaded: the
+  On a Mac with Apple silicon, an APK's own `lib/arm64-v8a` libraries that no host build serves run
+  in the [ELF loader](design/SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader): plain JNI libraries,
+  with no native graphics or audio, and not React Native or Flutter. One it cannot serve fails with
+  an `UnsatisfiedLinkError` that names what it needs. This has not been run on a Mac yet.
+  `ANDROID_SIMULATOR_ELF_LOADER=off` turns it off; `on` has a Linux x86_64 host use it in place of
+  the bionic route.
+
+  The next is a Flutter debug APK on a Linux x86_64 host. Its `libflutter.so` is not loaded: the
   distribution's `lib-flutter/libflutter.so` stands in for it, a shim that implements the Android
   embedding's `FlutterJNI` natives over Flutter's Linux embedder engine. `launch` reads the engine
   revision from the APK, downloads that revision's `linux-x64-embedder.zip` from Flutter's storage

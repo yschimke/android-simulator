@@ -44,7 +44,7 @@ Recorded in #6342 and handled by `simulator/host/.../NativeCode.java`:
 
 - **Where the lookup happens:** an app's `System.loadLibrary("x")` searches the simulator JVM's real
   `java.library.path`. The APK's classes are converted from dex but not rewritten around library
-  loading.
+  loading, except in a launch with the [ELF loader](#the-elf-loader).
 - **What is on that path:** the host builds `launch` provisions for the APK, ahead of the JVM's
   default ([how](#how-launch-serves-host-builds)).
 - **When it fails:** `UnsatisfiedLinkError`. The simulator names the library on stderr. On the
@@ -285,6 +285,75 @@ versions.
   released CLI's model.
 
 The [release line](../RELEASING.md#the-host-natives-binaries) has the operational detail.
+
+## The ELF loader
+
+A library with no host build can still run as it is: its machine code is the host's own, and only
+the C library and the linker under it differ. On Linux x86_64 the
+[bionic route](SIMULATOR_BIONIC.md) has glibc's linker load it. macOS's linker takes no ELF file at
+all, so on Apple silicon the simulator uses [apksim](https://github.com/aglose/apksim)'s loader
+([`host-natives/elfloader`](../../host-natives/elfloader/README.md)). It maps the APK's
+`arm64-v8a` library in the JVM's own process, applies its relocations and binds its imports to an
+Android C library written over the host's.
+
+| Host | Default | Libraries it runs |
+| --- | --- | --- |
+| macOS arm64 | on | `lib/arm64-v8a` ones that no host build serves |
+| Linux x86_64 | off; the bionic route serves them | with `on`, `lib/x86_64` ones, in place of the bionic route |
+
+`ANDROID_SIMULATOR_ELF_LOADER` is `on`, `off`, or a directory `host-natives/elfloader/build.sh <dir>`
+wrote. The distribution carries the loader as `lib-elfloader/<platform>/`, for the machine that
+built it: a Mac's comes in the `.dmg` or a build made on a Mac, not in the release tarball, which
+is built on Linux.
+
+What a launch does:
+
+1. `ElfLoader.prepare` (`:simulator-launch`) extracts the APK's libraries for the host's ABI,
+   unmodified, into a cached directory with a copy of the loader. The directory's path is the
+   simulator's `composeai.simulator.elf.dir`.
+2. `LoadLibraryHook` redirects the app's calls of `System.loadLibrary`, `System.load`,
+   `System.mapLibraryName` and `Runtime`'s two to `ElfLibraries`, as the sandbox's class loader
+   reads the app's classes. Without the property, no class is rewritten.
+3. `ElfLibraries` takes a host build on `java.library.path` first, then the APK's own library
+   through the loader, then the JVM's own load, whose error the app gets.
+4. The loader runs `JNI_OnLoad`, and registers each exported `Java_*` function with its class.
+
+Before it loads a library, `ElfLibraries` checks its imports, and those of the libraries it needs,
+against what the loader implements. One that needs more is refused: the app gets an
+`UnsatisfiedLinkError` naming the functions, and the [error report](SIMULATOR_ERRORS.md) an entry
+under `native library`. A library that native code opens with `dlopen` is checked the same way:
+`dlopen` answers NULL, and `dlerror` gives the message. (Upstream binds such an import to a stub that logs and answers 0.)
+
+What it does not do:
+
+- **Graphics, audio, media and camera from native code:** `gl*`, `egl*`, `vk*`, `AAudio*`,
+  OpenSL ES, `ANativeWindow_*`, `AMedia*` and `ACamera*` are refused. Java's OpenGL ES is not
+  affected.
+- **React Native and Flutter:** a React Native APK never takes the loader, and Flutter's Android
+  engine is left out of it.
+- **JNA:** it opens libraries itself, so only its host builds load.
+- **Calls the hook cannot see:** a library loaded by reflection, or through a method reference.
+- **The device around it:** native code sees no system properties and always API level 37. Its own
+  sockets are the host's, so `network offline` and proxies do not apply. `/proc`, `/system` and
+  `/sdcard` are the host's.
+- **Data sharing a page with code:** macOS has 16 KB pages, never writable and executable at once,
+  so a library built for 4 KB pages can be refused with a message that says so.
+  `--jvm-opt -Dapksim.moveSharedData=true` has the loader move the data instead.
+
+What has been run:
+
+| | Linux x86_64 (`on`) | macOS arm64 |
+| --- | --- | --- |
+| `ElfLibrariesTest`: by-name and registered natives, varargs, stack arguments, threads, TLS, errno, files, refusals | passes | not run |
+| Antimine 17.6.3: `libsgtatham` generates the board, `libgdx` | plays | not run |
+| MMKV 2.4.3: plain, encrypted and multi-process stores | works | not run |
+
+Antimine needs `ANDROID_SIMULATOR_DEX_TRANSLATOR=dex2jar`: on API 37 the default DEX translator fails
+on one of its classes, with or without the loader.
+
+The macOS build has been compiled and linked by cross-compiler only. It needs the macOS 14.4 SDK
+or later. The tests' Android libraries are checked in for both ABIs
+(`simulator/host/src/test/elf-fixture`).
 
 ## The test app
 

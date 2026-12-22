@@ -116,4 +116,4 @@ scripts/run-at.sh HEAD~1 host-natives --with host-natives/test_bionic_libc.py --
 
 `release-please` cuts a draft release from the PR titles; `release.yml` builds and attaches
 `android-simulator-<version>.tar.gz` (containing `bin/android-simulator`, `lib/`, `lib-simulator/`,
-`lib-dex2jar/`, `lib-bionic/`, and `lib-flutter/`), then publishes the release.
+`lib-dex2jar/`, `lib-bionic/`, `lib-flutter/`, and `lib-elfloader/`), then publishes the release.
