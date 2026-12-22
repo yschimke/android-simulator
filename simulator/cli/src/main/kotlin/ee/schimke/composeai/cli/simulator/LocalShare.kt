@@ -16,6 +16,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
@@ -83,8 +84,35 @@ internal class LocalShare(
       if (!out.offer(line)) runCatching { channel.close() }
     }
 
-    fun write() {
-      while (channel.isOpen) channel.send("${out.take()}\n".toByteArray())
+    private val writer =
+      thread(name = "share-client-out", isDaemon = true, start = false) {
+        runCatching {
+          while (true) {
+            val line = out.take()
+            if (line === LAST_LINE) break
+            channel.send("$line\n".toByteArray())
+          }
+        }
+      }
+
+    fun start() = writer.start()
+
+    /** Ends the writer where it waits: closing the socket does not wake it from its queue. */
+    fun stop() = writer.interrupt()
+
+    /**
+     * Its input has ended, which a client that only piped its commands in says at once: the replies
+     * it is still owed go out, then the writer ends.
+     */
+    fun finish() {
+      val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(OWED_MILLIS)
+      while (
+        writer.isAlive && pending.values.any { it.client === this } && System.nanoTime() < deadline
+      ) {
+        Thread.sleep(OWED_POLL_MILLIS)
+      }
+      out.offer(LAST_LINE)
+      writer.join(FLUSH_MILLIS)
     }
   }
 
@@ -124,7 +152,7 @@ internal class LocalShare(
       val lines = Channels.newInputStream(channel).bufferedReader(Charsets.UTF_8)
       val hello = lines.readLine()?.let(::parse) ?: return
       client.name = cleanName(hello.text("name")) ?: AGENT
-      thread(name = "share-client-out", isDaemon = true) { runCatching { client.write() } }
+      client.start()
       synchronized(replay) {
         replay.values.forEach(client::send)
         clients += client
@@ -134,11 +162,13 @@ internal class LocalShare(
         val line = lines.readLine() ?: break
         if (line.isNotBlank() && !command(client, line)) break
       }
+      client.finish()
     } catch (_: java.io.IOException) {
       // The client went away.
     } finally {
       if (clients.remove(client)) announce(client, joined = false)
       pending.values.removeIf { it.client === client }
+      client.stop()
       runCatching { channel.close() }
     }
   }
@@ -173,8 +203,6 @@ internal class LocalShare(
         }
           .toString(),
       )
-      // The writer sends it before the socket closes.
-      Thread.sleep(DETACH_MILLIS)
       return false
     }
     if (command.text("cmd") == "hosts" && HOST_ANSWERS.any { it in command }) {
@@ -225,8 +253,10 @@ internal class LocalShare(
       val asked = reply?.text("id")?.takeIf { it.startsWith(ID_PREFIX) }
       if (reply != null && asked != null) {
         // Answered after its client left: nobody's.
-        val p = pending.remove(asked) ?: return true
+        val p = pending[asked] ?: return true
         if (p.id != null) p.client?.send(JsonObject(reply + ("id" to p.id)).toString())
+        // Only once its reply is queued: a client that is leaving waits for this.
+        pending.remove(asked)
         if (reply.ok()) tell(p.client, AGENT_BY, p.command, reply)
         return true
       }
@@ -427,7 +457,12 @@ internal class LocalShare(
       )
     private const val MAX_QUEUED = 10_000
     private const val MAX_NAME = 40
-    private const val DETACH_MILLIS = 100L
+    /** How long a client whose input ended is kept for the replies it is owed. */
+    private const val OWED_MILLIS = 60_000L
+    private const val OWED_POLL_MILLIS = 20L
+    private const val FLUSH_MILLIS = 2_000L
+    /** Ends a client's writer; compared by identity, so no line is taken for it. */
+    private val LAST_LINE = String(charArrayOf())
     private val END = ByteArray(0)
     private val REPLAYED =
       setOf("launch", "started", "ready", "device", "installed", "installFailed", "exited")

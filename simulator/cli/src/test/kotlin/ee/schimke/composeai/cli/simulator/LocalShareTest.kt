@@ -114,6 +114,26 @@ class LocalShareTest {
   }
 
   @Test
+  fun `a client whose input ends still gets its replies, and leaves no thread behind`() {
+    fun writers() =
+      Thread.getAllStackTraces().keys.filter { it.name == "share-client-out" && it.isAlive }
+    val before = writers().toSet()
+    val (share, simulator) = open()
+    val agent = Client("Claude")
+    shown.next()
+    agent.send("""{"id":1,"cmd":"info"}""")
+    agent.channel.shutdownOutput()
+    val wire = Json.parseToJsonElement(simulator.readLine()).jsonObject.text("id")
+    Thread.sleep(200)
+    share.line("""{"id":"$wire","ok":true,"result":{"x":1}}""")
+    assertThat(agent.next().text("id")).isEqualTo("1")
+    assertThat(shown.next().text("state")).isEqualTo("left")
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    while ((writers() - before).isNotEmpty() && System.nanoTime() < deadline) Thread.sleep(20)
+    assertThat(writers() - before).isEmpty()
+  }
+
+  @Test
   fun `clients are told what the launcher and the window's person did`() {
     val (share, simulator) = open()
     val agent = Client("Claude")
