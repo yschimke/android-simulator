@@ -151,12 +151,20 @@
     "sha256": "3e632448bc7607a7ccf87af4ad077b7ec9b83790522aa3ac35dcd2f777e286d7",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.FirebaseAuthEmulatorOffPanelPreview_Firebase, Auth emulator off": {
+    "captureLabel": "",
+    "functionName": "FirebaseAuthEmulatorOffPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "FirebaseAuthEmulatorOffPanelPreview_Firebase_Auth_emulator_off-1405b7f5.png",
+    "sha256": "9fb7b4887a7f7d5bbe55ec306dc1c8420f56e455074b3f0dba07778b46cf673c",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.FirebasePanelPreview_Firebase": {
     "captureLabel": "",
     "functionName": "FirebasePanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "FirebasePanelPreview_Firebase-a2d66030.png",
-    "sha256": "1f7efbba157b48b67afb9ba3ee953fa8470490ad4b1054786866241f088b7595",
+    "sha256": "35247c11d171706e825b2a8eb0a9df24dcb56572be6b54d74b5f079eb82c831f",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.FusedLocationPanelPreview_Fused location": {
