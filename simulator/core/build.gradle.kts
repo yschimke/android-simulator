@@ -82,9 +82,12 @@ dependencies {
   implementation(libs.lwjgl)
   implementation(libs.lwjgl.egl)
   implementation(libs.lwjgl.opengles)
+  // Ogg Vorbis for a host with no ffmpeg (media/Vorbis).
+  implementation(libs.lwjgl.stb)
   for (natives in listOf("linux", "linux-arm64", "macos", "macos-arm64", "windows")) {
     runtimeOnly(variantOf(libs.lwjgl) { classifier("natives-$natives") })
     runtimeOnly(variantOf(libs.lwjgl.opengles) { classifier("natives-$natives") })
+    runtimeOnly(variantOf(libs.lwjgl.stb) { classifier("natives-$natives") })
   }
   // The network inspector's interceptor links against the app's own OkHttp 5 at run time.
   compileOnly(libs.okhttp)
@@ -180,10 +183,12 @@ testing {
         implementation(libs.lwjgl)
         implementation(libs.lwjgl.egl)
         implementation(libs.lwjgl.opengles)
+        implementation(libs.lwjgl.stb)
         val lwjgl = libs.versions.lwjgl.get()
         for (natives in listOf("linux", "linux-arm64", "macos", "macos-arm64")) {
           runtimeOnly("org.lwjgl:lwjgl:$lwjgl:natives-$natives")
           runtimeOnly("org.lwjgl:lwjgl-opengles:$lwjgl:natives-$natives")
+          runtimeOnly("org.lwjgl:lwjgl-stb:$lwjgl:natives-$natives")
         }
         // WorldServicesTest: the CLI's hub and the device's world, in the test's own JVM.
         implementation(project(":simulator-launch"))

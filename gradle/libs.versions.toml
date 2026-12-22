@@ -33,6 +33,10 @@ ktfmt = "0.28.0"
 ktor = "3.6.1"
 # :simulator-core's host OpenGL ES (HostGl): EGL and OpenGL ES bindings over the host's Mesa.
 lwjgl = "3.4.3"
+# The release of host-natives/angle that the distribution carries for macOS (`lib-angle/`), and its
+# archive's SHA-256 from the release's SHA256SUMS. Bump both together, once angle.yml has published.
+angle = "angle-df9c59dcacff-2"
+angleSha256 = "21c8522bd656cf9aca18709ea2a8390be64753bb13af9d83e4b39051e404160f"
 maven-publish = "0.37.0"
 okhttp = "5.5.1"
 shark = "2.14"
@@ -115,6 +119,7 @@ junit = { module = "junit:junit", version.ref = "junit" }
 lwjgl = { module = "org.lwjgl:lwjgl", version.ref = "lwjgl" }
 lwjgl-egl = { module = "org.lwjgl:lwjgl-egl", version.ref = "lwjgl" }
 lwjgl-opengles = { module = "org.lwjgl:lwjgl-opengles", version.ref = "lwjgl" }
+lwjgl-stb = { module = "org.lwjgl:lwjgl-stb", version.ref = "lwjgl" }
 mcp-kotlin-sdk-server = { module = "io.modelcontextprotocol:kotlin-sdk-server", version.ref = "mcp-kotlin-sdk" }
 truth = { module = "com.google.truth:truth", version.ref = "truth" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }

@@ -222,6 +222,32 @@ public class HostAudioTest {
     }
   }
 
+  /** tone.ogg: half a second of a 440 Hz tone, 22050 Hz mono Vorbis. */
+  @Test
+  public void audioDecoderReadsOggVorbisWithoutFfmpeg() throws Exception {
+    String prev = System.getProperty("composeai.simulator.ffmpeg");
+    System.setProperty("composeai.simulator.ffmpeg", "none");
+    try (java.io.InputStream in = HostAudioTest.class.getResourceAsStream("/media/tone.ogg")) {
+      byte[] ogg = in.readAllBytes();
+      HostAudioDecoder.DecodedPcm decoded = HostAudioDecoder.decodeBytes(ogg, 1024 * 1024);
+      assertNotNull(decoded);
+      assertEquals(22_050, decoded.sampleRate());
+      assertEquals(1, decoded.channels());
+      assertEquals(500, decoded.durationMs(), 30);
+      int peak = 0;
+      java.nio.ShortBuffer samples =
+          java.nio.ByteBuffer.wrap(decoded.pcm16())
+              .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+              .asShortBuffer();
+      while (samples.hasRemaining()) peak = Math.max(peak, Math.abs(samples.get()));
+      assertTrue("the tone is heard, peak " + peak, peak > 2000);
+      assertEquals(1000, HostAudioDecoder.decodeBytes(ogg, 1000).pcm16().length);
+    } finally {
+      if (prev == null) System.clearProperty("composeai.simulator.ffmpeg");
+      else System.setProperty("composeai.simulator.ffmpeg", prev);
+    }
+  }
+
   @Test
   public void streamPullPlaysPrebufferedPcmOnlyWhenPlayingAndMixesConcurrentTracks() {
     AtomicLong clock = new AtomicLong(1_000_000_000L);
