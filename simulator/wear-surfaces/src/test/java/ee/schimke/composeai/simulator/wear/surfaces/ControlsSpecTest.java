@@ -37,6 +37,7 @@ public class ControlsSpecTest {
     ControlSpec layout = spec.control(WearWidgetsControlsSpec.LAYOUT);
     assertEquals(ControlSpec.Type.CHOICE, layout.type());
     assertEquals("tiles", layout.coerce("tiles"));
+    assertEquals("pages", layout.coerce("pages"));
   }
 
   @Test

@@ -53,11 +53,15 @@ final class TileHost {
    * How Wear Widgets are laid out: {@link #LAYOUT_LIST} gathers them on one scrolling page, as
    * Samsung's watches do; {@link #LAYOUT_TILES} gives each its own carousel page, as Wear OS shows
    * a widget in tiles' place (the compatibility mode): the widget is asked for a document for the
-   * {@link WidgetClient#TILE_COMPAT} container, not for its small or large one.
+   * {@link WidgetClient#TILE_COMPAT} container, not for its small or large one. {@link
+   * #LAYOUT_PAGES} gives each its own page too, in its small or large container, as Wear OS 7
+   * shows a widget added with one (its emulator image does so only by its debug commands).
    */
   static final String LAYOUT_LIST = "list";
 
   static final String LAYOUT_TILES = "tiles";
+
+  static final String LAYOUT_PAGES = "pages";
 
   /** Widgets are held to the first renderer's operations: {@link WidgetClient#latestRenderer}. */
   static final String RENDERER_BASE = "base";
@@ -383,12 +387,12 @@ final class TileHost {
   }
 
   /**
-   * The pages: {@link #WIDGETS_PAGE} and each tile's component key, or in the tiles layout every
+   * The pages: {@link #WIDGETS_PAGE} and each tile's component key, or outside the list layout every
    * added tile's and widget's, then {@link #ADD_PAGE}.
    */
   List<String> pages() {
     List<String> pages = new ArrayList<>();
-    if (tilesLayout()) {
+    if (!listLayout()) {
       for (Item item : added.values()) pages.add(item.key());
     } else {
       if (!widgets().isEmpty()) pages.add(WIDGETS_PAGE);
@@ -460,18 +464,20 @@ final class TileHost {
     return item;
   }
 
-  private boolean tilesLayout() {
-    return LAYOUT_TILES.equals(widgetLayout);
+  private boolean listLayout() {
+    return LAYOUT_LIST.equals(widgetLayout);
   }
 
   /** The page [item] is shown on: its own, or the widgets list. */
   private String pageOf(Item item) {
-    return item.tile() || tilesLayout() ? item.key() : WIDGETS_PAGE;
+    return item.tile() || !listLayout() ? item.key() : WIDGETS_PAGE;
   }
 
   private static String layout(String value) {
-    if (LAYOUT_LIST.equals(value) || LAYOUT_TILES.equals(value)) return value;
-    throw new IllegalArgumentException("the widget layout is list or tiles, not " + value);
+    if (LAYOUT_LIST.equals(value) || LAYOUT_TILES.equals(value) || LAYOUT_PAGES.equals(value)) {
+      return value;
+    }
+    throw new IllegalArgumentException("the widget layout is list, tiles or pages, not " + value);
   }
 
   String widgetRenderer() {
@@ -493,7 +499,7 @@ final class TileHost {
   }
 
   /**
-   * Lays widgets out as a list or as tiles, staying on what was showing: a widget's own page
+   * Lays widgets out as a list, as tiles or as pages, staying on what was showing: a widget's own page
    * becomes the list, and the list the first widget's page.
    */
   void widgetLayout(String value) {

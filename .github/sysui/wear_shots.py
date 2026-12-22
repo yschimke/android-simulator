@@ -96,6 +96,14 @@ def main() -> int:
         # What a renderer updated from the Play Store lists: core text, for one.
         sim.command("tiles", op="renderer", value="latest")
         shot("wear-widget-tile-latest", "Wear: a compatibility tile, latest renderer")
+        # The same widget as Wear OS 7 shows one that declares a large container.
+        sim.command("tiles", op="renderer", value="base")
+        sim.command("tiles", op="layout", value="pages")
+        sim.command("tiles", op="show", component=f"{PKG}/.NextTaskWidget")
+        shot("wear-widget-page", "Wear: a large widget on its own page")
+        sim.command("tiles", op="show", component=f"{PKG}/.ProgressWidget")
+        shot("wear-widget-page-small", "Wear: a small widget on its own page")
+        sim.command("tiles", op="renderer", value="latest")
         sim.command("tiles", op="layout", value="list")
         pages = sim.command("tiles", op="list")["pages"]
         sim.command("tiles", op="show", index=pages.index("widgets"))

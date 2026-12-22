@@ -4902,7 +4902,13 @@ its container a little below the centre, under its label; `value:list` switches 
 document for the `CONTAINER_TYPE_TILE_COMPAT` container, and drawn larger than the size it was told,
 by the 8dp padding on each side, with 26dp corners. The sizes are those of Wear OS 7's emulator image
 (API 37): 165.6x114.2272dp reported and 181.6x130.2272dp drawn on a 227dp screen, 156.8x109.0576dp and
-172.8x125.0576dp on a 216dp one, and other screens on the line through those. `tiles op:list` gives each widget's `frame` (what it was asked for, and `drawnWidthDp` /
+172.8x125.0576dp on a 216dp one, and other screens on the line through those. `value:pages` is
+how Wear OS 7 shows a widget in its small or large container, sized from the same
+image: each has a page to itself, centred, with no label or page indicator, small ones too. It is
+asked for 187.392dp by 112dp (large) or 72dp (small) on a 227dp screen, 177.536dp by 96dp or 72dp on a 216dp
+one, with 8dp of padding, and drawn larger by that padding with 26dp corners. On that image only its debug commands
+add a widget that way: the watch's own **Add new** screen added one as a compatibility tile, so `tiles` is what a
+person sees there. `tiles op:list` gives each widget's `frame` (what it was asked for, and `drawnWidthDp` /
 `drawnHeightDp`) and `tileCompatProblem`, why a watch that shows widgets as tiles would not offer it
 (no `BIND_TILE_PROVIDER` filter, or no `tiles_schema_*_version` of 1.600), or null. `tiles op:show
 component:<widget>` centres that widget in the list. A page indicator follows the bottom edge of a
@@ -4917,9 +4923,8 @@ player. A widget is shown as a watch shows it: just its container, the provider'
 `preferredType` (small, 2x1, or large, 2x2), with no card or label around it. The document
 paints its own background and the host only masks it to the container's shape: on a round
 watch a stadium (large 160x136dp, small 200x60dp; 150x120dp and 182x54dp on a 216dp screen), on a square one a 26dp-cornered squircle
-(200x108dp, 200x60dp), the sizes Glance Wear's own previews use. Wear OS 7's emulator image shows a large
-widget in another slot, which the simulator does not have: 187.392x112dp reported on a 227dp screen, drawn
-8dp larger on each side with 26dp corners, so a fault in the list need not show there. Glance Wear
+(200x108dp, 200x60dp), the sizes Glance Wear's own previews use. Wear OS 7 gives a widget
+another slot (`value:pages`), so a fault in the list need not show there. Glance Wear
 keeps a widget to the operations its watch's renderer lists, and throws for any other. `tiles op:renderer
 value:base`, the default, lists Glance Wear's own fallback (renderer 1.6.0). That is all a widget gets on the
 Wear OS 7.0 and 7.1 images as shipped, which send no list: `RemoteModifier.alpha` fails there with "Operation 224 is not
@@ -5009,7 +5014,7 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
 | `notifications` | `op`? (`open` / `close` / `clear`) | without `op`, every active notification with its `package`, key, channel, category, extras, actions, `ongoingActivity`, and `shown: false` plus `hiddenBecause` for one a watch would drop (blocked channel, `POST_NOTIFICATIONS` denied; a media session's player is shown without it, as Android 13 exempts it). The other apps' too, as their posts (not with `--no-world`). `clear` reports this app's `cleared` keys and the others' it `sent` to their owners |
 | `notification` | `key`, `package`?, `node`?, `op` (`tap` / `action` / `reply` / `dismiss` / `snooze`), `index`?, `text`?, `ms`? | with another app's `package`, sends the act to that app (with a bridged notification's `node`, to that paired device's app), which answers with a `notificationAct` event (`started`, or the `error` it failed with: `code`, `message`); snooze is the app's own. Otherwise sends its content intent (auto-cancel honored), presses action `index`, fills the action's `RemoteInput` with `text` (the first reply action without `index`), sends the delete intent and cancels (not when ongoing), or snoozes for `ms`. Activities land on the back stack, broadcasts reach manifest receivers, services start; an immutable `PendingIntent` drops a reply as on a device (`fillInDropped`) |
 | `ongoing` | `op`? (`list` / `tap`), `index`? | the ongoing activities, or sends one's touch intent |
-| `tiles` | `op` (`list` / `add` / `remove` / `show` / `next` / `prev` / `refresh` / `layout` / `renderer`), `component`?, `index`?, `value`? | the carousel: its pages, what the app offers (a widget with its `container`), each tile's and widget's render state, `widgetLayout` and `widgetRenderer`; `show` takes a page index or a component; `layout` takes `value` `list` (the widgets on one scrolling page) or `tiles` (a page each); `renderer` takes `base` or `latest`, the operations widgets may use |
+| `tiles` | `op` (`list` / `add` / `remove` / `show` / `next` / `prev` / `refresh` / `layout` / `renderer`), `component`?, `index`?, `value`? | the carousel: its pages, what the app offers (a widget with its `container`), each tile's and widget's render state, `widgetLayout` and `widgetRenderer`; `show` takes a page index or a component; `layout` takes `value` `list` (the widgets on one scrolling page), `tiles` (a page each, as compatibility tiles) or `pages` (a page each, in their own containers); `renderer` takes `base` or `latest`, the operations widgets may use |
 | `watchface` | `op` (`status` / `set` / `unset` / `render` / `config` / `complication` / `uncomplication` / `tap` / `theme` / `push` / `pushed` / `removePush`), `component`?, `watchface`?, `slot`?, `type`?, `config`?, `flavor`?, `apk`?, `token`?, `slotId`?, `themeFromWatchface`? | hosts androidx and Declarative / WFF watch faces, binds local or `--install` cross-app complication providers or inline fake complications (`text`, `title`, `value`, `min`, `max`), updates user style / `ColorConfiguration` / `BooleanConfiguration` options and flavors, triggers complication tap actions, toggles dynamic Material 3 theming from the face's palette, and manages Watch Face Push slots |
 | `clock` | `time`? (ISO-8601 or `HH:mm[:ss]`), `timeMillis`?, `timeZone`?, `is24Hour`?, `frozen`?, `rate`?, `dstMode`?, `reset`? | pins, scales or resets the simulated watch clock, broadcasting `ACTION_TIME_CHANGED` / `ACTION_TIMEZONE_CHANGED` and redrawing the watch face |
 | `health` | `heartRate`?, `heartRateAccuracy`? (`unknown` … `high`), `steps`?, `stepGoal`?, `distanceMeters`?, `calories`?, `floors`? | sets the simulated health data, delivering `SensorManager` events (`TYPE_HEART_RATE`, `TYPE_STEP_COUNTER`), pushing updates to Wear Health Services (`PassiveMonitoringClient`, `MeasureClient`, active `ExerciseClient`), and redrawing watch faces, tiles and widgets |

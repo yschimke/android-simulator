@@ -58,8 +58,8 @@ final class WidgetClient {
    * clamped to a pill) and a square watch's squircle (26dp), each sized for a large screen
    * (227dp across) or a small one: 216dp for Glance Wear's round host, 204dp for its squircle one.
    *
-   * <p>A compatibility tile ({@link #tileCompat}) is drawn larger than the size its request
-   * reports, so {@link #drawnWidthDp} and {@link #drawnHeightDp} are the slot on screen.
+   * <p>A widget with a page of its own ({@link #tileCompat}, {@link #page}) is drawn larger than
+   * the size its request reports, so {@link #drawnWidthDp} and {@link #drawnHeightDp} are the slot on screen.
    */
   static final class Container {
     final int type;
@@ -122,6 +122,29 @@ final class WidgetClient {
      */
     static float tileCompatBottomDp(int screenWidthDp) {
       return screenWidthDp / 6f;
+    }
+
+    /**
+     * The slot of a small or large widget on a carousel page of its own, as Wear OS 7's emulator
+     * image (API 37, renderer 1.6.1) asks for and draws it: 187.392dp wide on a 227dp screen and
+     * 177.536dp on a 216dp one, 72dp high when small and 112dp or 96dp when large, with 8dp of
+     * padding and 26dp corners, drawn over the reported size and that padding again. Widths for
+     * other screens are on the line through those two; the large height is assumed to change at
+     * Wear's 225dp breakpoint.
+     */
+    static Container page(int type, int screenWidthDp) {
+      float width = screenWidthDp * 0.896f;
+      float height = type == SMALL ? 88 : screenWidthDp >= 225 ? 128 : 112;
+      float padding = 8;
+      return new Container(
+          type,
+          width - 2 * padding,
+          height - 2 * padding,
+          padding,
+          padding,
+          26,
+          width,
+          height);
     }
 
     static Container of(int type, boolean round, int screenWidthDp) {

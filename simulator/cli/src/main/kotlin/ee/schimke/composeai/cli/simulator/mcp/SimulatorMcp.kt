@@ -2039,7 +2039,8 @@ class SimulatorMcp(
           "with hiddenBecause when a watch would drop it); notification {key, op: tap|action|" +
           "reply|dismiss|snooze, index?, text?, ms?} (any form factor; reply fills the " +
           "action's RemoteInput with text); ongoing {op?: list|tap, index?}; tiles {op: list|" +
-          "add|remove|show|next|prev|refresh, component?, index?} (the carousel; tiles are " +
+          "add|remove|show|next|prev|refresh|layout|renderer, component?, index?, value?} (the " +
+          "carousel; layout value list, tiles or pages; renderer value base or latest; tiles are " +
           "rendered by the protolayout renderer, widgets by the Remote Compose player); " +
           "watchface {op?: status|set|unset|render|config|complication|uncomplication|tap|theme|" +
           "push|pushed|removePush, component?, watchface?, slot?, type?, text?, title?, value?, " +

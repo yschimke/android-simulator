@@ -23,13 +23,15 @@ public final class WearWidgetsControlsSpec {
   public static final String SHOW = "show";
 
   /**
-   * How widgets are laid out: {@code list}, one scrolling page as Samsung's watches show them, or
-   * {@code tiles}, a carousel page each as Wear OS shows widgets in tiles' place.
+   * How widgets are laid out: {@code list}, one scrolling page as Samsung's watches show them;
+   * {@code tiles}, a carousel page each as Wear OS shows widgets in tiles' place; or {@code pages},
+   * a page each in the widget's own container, as Wear OS 7 draws one.
    */
   public static final String LAYOUT = "layout";
 
   public static final String LAYOUT_LIST = "list";
   public static final String LAYOUT_TILES = "tiles";
+  public static final String LAYOUT_PAGES = "pages";
 
   /** One tile or widget, as the app's manifest labels it. */
   public static final class Item {
@@ -71,7 +73,8 @@ public final class WearWidgetsControlsSpec {
       controls.add(ControlSpec.toggle(key(i), label).inGroup(tile ? "Tiles" : "Widgets"));
     }
     if (widgets > 0) {
-      controls.add(ControlSpec.choice(LAYOUT, "Widgets as", LAYOUT_LIST, LAYOUT_TILES));
+      controls.add(
+          ControlSpec.choice(LAYOUT, "Widgets as", LAYOUT_LIST, LAYOUT_TILES, LAYOUT_PAGES));
     }
     controls.add(ControlSpec.status(CAROUSEL, "Carousel"));
     controls.add(ControlSpec.action(SHOW, "Show carousel"));
