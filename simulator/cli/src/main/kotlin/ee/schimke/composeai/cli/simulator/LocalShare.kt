@@ -254,7 +254,9 @@ internal class LocalShare(
       if (reply != null && asked != null) {
         // Answered after its client left: nobody's.
         val p = pending[asked] ?: return true
-        if (p.id != null) p.client?.send(JsonObject(reply + ("id" to p.id)).toString())
+        // With the client's own id, or with none where it gave none.
+        val own = if (p.id != null) reply + ("id" to p.id) else reply - "id"
+        p.client?.send(JsonObject(own).toString())
         // Only once its reply is queued: a client that is leaving waits for this.
         pending.remove(asked)
         if (reply.ok()) tell(p.client, AGENT_BY, p.command, reply)

@@ -2131,6 +2131,43 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `an agent's scenario sees nothing once the person stops sharing`() {
+    start()
+    registerPair()
+    val started = startSession("phone").second
+    awaitLive(started)
+    val token = share(started).second
+    val process = runtime.processes.last()
+    val stopping = Thread {
+      Thread.sleep(500)
+      call(
+        started.text("statusPath") + "/agent",
+        "DELETE",
+        headers = mapOf(SIMULATOR_SECRET_HEADER to started.text("secret")!!),
+      )
+      process.emit(
+        SimulatorDevice.PHONE,
+        json("""{"event":"http","method":"GET","url":"https://later.example/"}"""),
+      )
+    }
+    stopping.start()
+    val (ok, result) =
+      scenario(
+        JsonObject(started + ("secret" to JsonPrimitive(token))),
+        """{"steps": [
+             {"snapshot": "before"},
+             {"sleep": 1500, "expect": {"events.0": null}},
+             {"snapshot": "after"}
+           ]}""",
+      )
+    stopping.join()
+    assertEquals(200, ok, "$result")
+    assertEquals(setOf("before"), result["snapshots"]!!.jsonObject.keys, "$result")
+    assertContains(result.toString(), "stopped sharing")
+    assertTrue("later.example" !in result.toString(), "$result")
+  }
+
+  @Test
   fun `a person and an agent see each other's input`() {
     start()
     registerPair()

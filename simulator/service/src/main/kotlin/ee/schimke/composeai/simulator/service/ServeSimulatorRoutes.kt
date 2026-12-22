@@ -1591,7 +1591,7 @@ internal fun Route.installSimulatorRoutes(
     call.json(HttpStatusCode.OK, result.toString())
   }
   get("$SIMULATOR_API/sessions/{sessionId}/screenshot") {
-    val (session) =
+    val (session, actor) =
       call.caller()
         ?: return@get call.problem(
           HttpStatusCode.NotFound,
@@ -1616,6 +1616,13 @@ internal fun Route.installSimulatorRoutes(
           "simulator_no_frame",
           "the simulator returned no screenshot",
         )
+    if (session.sharing.revoked(actor)) {
+      return@get call.problem(
+        HttpStatusCode.NotFound,
+        "simulator_session_unknown",
+        "no such session",
+      )
+    }
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
     call.respondBytes(frame.bytes, ContentType.Image.PNG)
   }
@@ -2293,6 +2300,9 @@ internal fun runCommand(
               simulator.sessions.command(session, it)
             }
           } else result
+        if (session.sharing.revoked(actor)) {
+          return reply(false, "error" to JsonPrimitive(SimulatorSharing.REVOKED))
+        }
         if (actor != null) session.sharing.input(actor, decision.device, message, result)
         reply(true, "result" to (completed ?: JsonNull))
       } catch (e: SimulatorCommandException) {

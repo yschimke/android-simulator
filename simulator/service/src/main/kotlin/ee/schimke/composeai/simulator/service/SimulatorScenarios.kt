@@ -144,8 +144,10 @@ internal object SimulatorScenarios {
     private var shots = 0
     // What the session's socket would show its tier, and nothing more: a viewer's scenario could
     // otherwise print an event it may not see into an expectation's `actual`.
+    // Nor what happens once an agent whose run it is may no longer look.
     private val listener: (SimulatorDevice, JsonObject) -> Unit = { device, event ->
       SimulatorControlPolicy.event(event, session.tier, simulator.sessions.runtime.hostRoots())
+        ?.takeUnless { session.sharing.revoked(actor) }
         ?.let { shown ->
           synchronized(events) {
             events.addLast(JsonObject(shown + ("device" to JsonPrimitive(device.id))))
@@ -173,6 +175,7 @@ internal object SimulatorScenarios {
     override fun send(command: JsonObject, timeoutMs: Long): JsonObject {
       if (clock() > deadline) return failed("the scenario ran out of time")
       val cmd = (command["cmd"] as? JsonPrimitive)?.contentOrNull
+      if (session.sharing.revoked(actor)) return failed(SimulatorSharing.REVOKED)
       if (cmd == "screenshot") return screenshot(command)
       return try {
         runCommand(simulator, session, command, actor)
@@ -209,6 +212,7 @@ internal object SimulatorScenarios {
       val frame =
         runCatching { simulator.sessions.frame(session, device, force = true) }.getOrNull()
           ?: return failed("the simulator returned no screenshot")
+      if (session.sharing.revoked(actor)) return failed(SimulatorSharing.REVOKED)
       out.writeBytes(Base64.getDecoder().decode(frame.pngBase64))
       return shot(frame.widthPx, frame.heightPx, null)
     }
@@ -239,6 +243,7 @@ internal object SimulatorScenarios {
         (result["data"] as? JsonPrimitive)?.contentOrNull
           ?: (result["png"] as? JsonPrimitive)?.contentOrNull
           ?: return failed("the simulator returned no screenshot")
+      if (session.sharing.revoked(actor)) return failed(SimulatorSharing.REVOKED)
       out.writeBytes(Base64.getDecoder().decode(data))
       fun int(key: String) = (result[key] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
       return shot(int("width"), int("height"), result["vision"])

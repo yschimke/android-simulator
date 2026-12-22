@@ -114,6 +114,17 @@ class LocalShareTest {
   }
 
   @Test
+  fun `a command sent with no id is answered with none`() {
+    val (share, simulator) = open()
+    val agent = Client("Claude")
+    shown.next()
+    agent.send("""{"cmd":"info"}""")
+    val wire = Json.parseToJsonElement(simulator.readLine()).jsonObject.text("id")
+    share.line("""{"id":"$wire","ok":true,"result":{"x":1}}""")
+    assertThat(agent.next()).isEqualTo(Json.parseToJsonElement("""{"ok":true,"result":{"x":1}}"""))
+  }
+
+  @Test
   fun `a client whose input ends still gets its replies, and leaves no thread behind`() {
     fun writers() =
       Thread.getAllStackTraces().keys.filter { it.name == "share-client-out" && it.isAlive }

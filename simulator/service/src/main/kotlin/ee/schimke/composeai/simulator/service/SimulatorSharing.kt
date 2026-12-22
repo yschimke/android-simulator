@@ -117,7 +117,7 @@ internal class SimulatorSharing(private val clock: () -> Long = System::currentT
   /** Why [actor] may not send [message], whatever the session's tier; null when it may. */
   fun refusal(actor: SimulatorActor?, message: JsonObject): String? {
     if (actor?.agent != true) return null
-    if (!admits(actor.token)) return "the person stopped sharing this session"
+    if (revoked(actor)) return REVOKED
     if (
       message.text("cmd") == SimulatorHostApprovals.COMMAND &&
         listOf("allow", "deny", "forget").any { it in message }
@@ -168,8 +168,15 @@ internal class SimulatorSharing(private val clock: () -> Long = System::currentT
     others.values.forEach { runCatching { it.deliver(event) } }
   }
 
+  /**
+   * Whether [actor] is an agent the person has stopped sharing with. Asked again after anything
+   * that takes a while: what it read since is not the agent's to see.
+   */
+  fun revoked(actor: SimulatorActor?): Boolean = actor?.agent == true && !admits(actor.token)
+
   companion object {
     const val AGENT = "Agent"
+    const val REVOKED = "the person stopped sharing this session"
     private const val TOKEN_BYTES = 32
     private const val MAX_CALLERS = 32
     /** A REST agent is shown as here this long after its last request. */
