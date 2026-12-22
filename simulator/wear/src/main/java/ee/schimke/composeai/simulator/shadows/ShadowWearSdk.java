@@ -52,9 +52,6 @@ public final class ShadowWearSdk {
       return type.cast(
           new com.google.wear.services.watchfaces.watchfacepush.WatchFacePushManager(context));
     }
-    if (type == com.google.wear.services.tiles.TilesManager.class) {
-      return type.cast(new com.google.wear.services.tiles.TilesManager());
-    }
     // Services plugins add, such as wear-complications' ComplicationsManager.
     return ee.schimke.composeai.simulator.WearManagers.get(context, type);
   }

@@ -173,25 +173,6 @@ class Frame : FixtureWidget() {
     }
 }
 
-/**
- * How often the app has changed it, on a document asked for (or pushed) since: it is out of date
- * until the app has the widget updated, which [MainActivity] does.
- */
-class Counter : FixtureWidget() {
-  override fun document(params: WearWidgetParams): WearWidgetData {
-    val text = "Count $count"
-    return WearWidgetDocument(background = Surface.fill()) {
-      RemoteBox(RemoteModifier.fillMaxSize(), contentAlignment = RemoteAlignment.Center) {
-        RemoteText(text.rs, color = OnSurface.rc, fontSize = 16.rsp)
-      }
-    }
-  }
-
-  companion object {
-    @Volatile var count = 0
-  }
-}
-
 private fun Color.fill(): @RemoteComposable @Composable () -> Unit = {
   RemoteBox(RemoteModifier.fillMaxSize().background(this@fill.rc))
 }
@@ -219,9 +200,4 @@ class LateTextWidget : GlanceWearWidgetService() {
 @AssociateWithGlanceWearWidget(Frame::class)
 class FrameWidget : GlanceWearWidgetService() {
   override val widget: GlanceWearWidget = Frame()
-}
-
-@AssociateWithGlanceWearWidget(Counter::class)
-class CounterWidget : GlanceWearWidgetService() {
-  override val widget: GlanceWearWidget = Counter()
 }

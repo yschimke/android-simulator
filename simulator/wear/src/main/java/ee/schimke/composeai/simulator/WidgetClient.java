@@ -42,10 +42,6 @@ final class WidgetClient {
 
   private static final String PARCEL = "androidx.glance.wear.parcel.";
   private static final String PROTO = "androidx.glance.wear.proto.";
-
-  /** {@code WidgetInstanceId.WIDGET_CAROUSEL_NAMESPACE}: Glance Wear looks widgets up by it. */
-  private static final String NAMESPACE = "tiles";
-
   /** {@code ContainerInfo.CONTAINER_TYPE_LARGE} / {@code _SMALL}. */
   static final int LARGE = 1;
 
@@ -206,10 +202,6 @@ final class WidgetClient {
   private Container container = Container.of(LARGE, true, 227);
   private boolean latestRenderer;
   private int requests;
-  private int pushes;
-
-  /** Of the latest document asked for or pushed: an answer to an earlier request is stale. */
-  private int serial;
 
   WidgetClient(
       Application app,
@@ -260,14 +252,6 @@ final class WidgetClient {
   /** Whether [container] is a slot on a page, rather than the default no page has set yet. */
   boolean attached() {
     return parent != null;
-  }
-
-  int requests() {
-    return requests;
-  }
-
-  int pushes() {
-    return pushes;
   }
 
   private Object provider() throws ReflectiveOperationException {
@@ -329,7 +313,7 @@ final class WidgetClient {
                   byteString)
               .newInstance(
                   instanceId,
-                  NAMESPACE,
+                  "simulator",
                   container.widthDp,
                   container.heightDp,
                   container.type,
@@ -347,13 +331,12 @@ final class WidgetClient {
       parcelType.getField("payload").set(parcel, payload);
       Class<?> callbackType = load(PARCEL + "IWearWidgetCallback");
       // An answer to an earlier request, for another container, is not played in this one's place.
-      requests++;
-      int asked = ++serial;
+      int serial = ++requests;
       Object callback =
           callback(
               callbackType,
               content -> {
-                if (asked == serial) content(content);
+                if (serial == requests) content(content);
               });
       load(PARCEL + "IWearWidgetProvider")
           .getMethod("onWidgetRequest", parcelType, callbackType)
@@ -402,22 +385,7 @@ final class WidgetClient {
 
   private void content(Object rawContent) {
     try {
-      show((byte[]) rawContent.getClass().getField("payload").get(rawContent));
-    } catch (ReflectiveOperationException | RuntimeException e) {
-      fail(e);
-    }
-  }
-
-  /** Shows the document the app made on its own, in place of any it was asked for and still owes. */
-  void push(byte[] payload) {
-    serial++;
-    pushes++;
-    show(payload);
-  }
-
-  /** Plays the document in [payload], a {@code WearWidgetRawContentProto}. */
-  private void show(byte[] payload) {
-    try {
+      byte[] payload = (byte[]) rawContent.getClass().getField("payload").get(rawContent);
       Class<?> contentType = load(PROTO + "WearWidgetRawContentProto");
       Object adapter = contentType.getField("ADAPTER").get(null);
       Object proto = adapter.getClass().getMethod("decode", byte[].class).invoke(adapter, payload);

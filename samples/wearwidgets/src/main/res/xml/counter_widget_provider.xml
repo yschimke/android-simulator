@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<wearwidget-provider label="@string/counter_label" description="@string/counter_label"
-    preferredType="@integer/glance_wear_container_type_large">
-  <container type="@integer/glance_wear_container_type_large"
-      previewImage="@drawable/widget_preview_large" />
-</wearwidget-provider>
