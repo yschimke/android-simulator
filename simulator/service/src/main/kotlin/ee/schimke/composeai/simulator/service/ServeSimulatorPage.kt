@@ -421,8 +421,23 @@ private fun simulatorRepoGroups(
  * with a badge in the corner for each other device it runs on: that device's own startup screen
  * once a session has taken one, else the device's icon. A placeholder shaped like the first device
  * stands in for its screen until a session has booted it.
+ *
+ * Each display is a link that starts the app on it straight away, and says so while it is pointed
+ * at or focused ([simulatorStartCue]). The watch beside a phone starts the two of them, paired.
+ * [focusable] is false where other controls already start each mode.
  */
-private fun simulatorThumb(app: SimulatorAppSummaryV1, taken: Map<String, Long>): String {
+private fun simulatorThumb(
+  app: SimulatorAppSummaryV1,
+  taken: Map<String, Long>,
+  focusable: Boolean = true,
+): String {
+  fun start(mode: String, display: String): String {
+    val tab = if (focusable) "" else """ tabindex="-1""""
+    if (mode !in app.modes) return """<span class="run">$display</span>"""
+    return """<a class="run" data-mode="${html(mode)}" href="${simulatorStartPath(app, mode)}" """ +
+      """aria-label="${html(simulatorStartLabel(app, mode))}"$tab>$display""" +
+      """${simulatorStartCue(mode)}</a>"""
+  }
   fun img(device: String, cls: String) =
     """<img class="$cls $device" loading="lazy" alt="" """ +
       """src="/simulator/${html(app.appId)}/startup/$device.png?t=${taken.getValue(device)}">"""
@@ -433,21 +448,49 @@ private fun simulatorThumb(app: SimulatorAppSummaryV1, taken: Map<String, Long>)
       "watch" in runsOn -> "watch"
       else -> runsOn.firstOrNull { it in taken } ?: runsOn.firstOrNull() ?: "phone"
     }
-  val main =
+  val screen =
     if (primary in taken) img(primary, "shot")
     else """<span class="shot $primary none">${html(app.label.take(1).uppercase())}</span>"""
+  val main = start(primary, screen)
   val badges =
     runsOn
       .filter { it != primary && it in SIMULATOR_BADGE_DEVICES }
       .joinToString("") { d ->
-        if (d in taken) img(d, "badge")
-        else
-          """<span class="badge $d icon" title="${html(SIMULATOR_MODE_BUTTONS[d] ?: d)}">""" +
-            """${SIMULATOR_MODE_ICONS[d].orEmpty()}</span>"""
+        val pairs = d == "watch" && primary == "phone" && "paired" in app.modes
+        start(
+          if (pairs) "paired" else d,
+          if (d in taken) img(d, "badge")
+          else """<span class="badge $d icon">${SIMULATOR_MODE_ICONS[d].orEmpty()}</span>""",
+        )
       }
   val corner = if (badges.isEmpty()) "" else """<span class="badges">$badges</span>"""
-  return """<span class="thumb $primary" aria-hidden="true">$main$corner</span>"""
+  return """<span class="thumb $primary">$main$corner</span>"""
 }
+
+/** The app's page, starting a session on [mode] as it opens. */
+private fun simulatorStartPath(app: SimulatorAppSummaryV1, mode: String): String =
+  "/simulator/${html(app.appId)}?mode=${html(mode)}&amp;run=1"
+
+/** What a link that starts [app] on [mode] is called to a screen reader. */
+private fun simulatorStartLabel(app: SimulatorAppSummaryV1, mode: String): String =
+  "Start ${app.label} on " +
+    if (mode == "paired") "phone and watch, paired" else simulatorDeviceName(mode)
+
+/** What pointing at a start link shows: a play button over the display, and what it starts. */
+private fun simulatorStartCue(mode: String): String =
+  """<span class="play" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M6 3.5v13l11-6.5z" """ +
+    """fill="currentColor"/></svg></span>${simulatorStartTip(mode)}"""
+
+private fun simulatorStartTip(mode: String): String {
+  val what = if (mode == "paired") "phone + watch" else simulatorDeviceName(mode)
+  return """<span class="start-tip" aria-hidden="true">Start ${html(what)}</span>"""
+}
+
+/** A device mode's name inside a sentence: "phone", but "TV", "XR" and "Quest" as they are. */
+private fun simulatorDeviceName(mode: String): String =
+  (SIMULATOR_MODE_BUTTONS[mode] ?: mode).let {
+    if (mode in setOf("tv", "xr", "quest")) it else it.lowercase()
+  }
 
 /** The devices [app] runs on, in [SimulatorDevice] order: its APKs' and its modes'. */
 private fun simulatorRunsOn(app: SimulatorAppSummaryV1): List<String> =
@@ -523,11 +566,14 @@ private fun simulatorFilterBar(apps: List<SimulatorAppSummaryV1>): String {
 /** The devices an app's thumbnail marks with a corner badge when it also runs on them. */
 private val SIMULATOR_BADGE_DEVICES = setOf("watch", "tv", "car", "glimmer", "xr")
 
-/** One app in a collapsed repository's row: its startup screen and name, linked to its page. */
+/**
+ * One app in a collapsed repository's row: its startup screens, which start it ([simulatorThumb]),
+ * and its name, linked to its page without starting anything.
+ */
 private fun simulatorAppTile(app: SimulatorAppSummaryV1, taken: Map<String, Long>): String =
-  """<li class="tile" data-app="${html(app.appId)}"${simulatorFilterAttributes(app)}><a href="/simulator/${html(app.appId)}" """ +
-    """title="${html(app.description ?: app.label)}">${simulatorThumb(app, taken)}""" +
-    """<span class="tname">${html(app.label)}</span></a>${simulatorAppStar(app)}</li>"""
+  """<li class="tile" data-app="${html(app.appId)}"${simulatorFilterAttributes(app)}>""" +
+    """${simulatorThumb(app, taken)}<a class="tname" href="/simulator/${html(app.appId)}" """ +
+    """title="${html(app.description ?: app.label)}">${html(app.label)}</a>${simulatorAppStar(app)}</li>"""
 
 private fun simulatorAppStar(app: SimulatorAppSummaryV1): String =
   """<button class="fav app-fav" type="button" aria-pressed="false" data-app="${html(app.appId)}" """ +
@@ -541,11 +587,9 @@ private fun simulatorAppItem(app: SimulatorAppSummaryV1, taken: Map<String, Long
   val path = "/simulator/${html(app.appId)}"
   val launch =
     app.modes.joinToString("", """<span class="launch">""", "</span>") { mode ->
-      val name = SIMULATOR_MODE_BUTTONS[mode] ?: mode
-      val icon = SIMULATOR_MODE_ICONS[mode]
-      """<a class="button icon" href="$path?mode=${html(mode)}&amp;run=1" """ +
-        """title="Run on ${html(name.lowercase())}" aria-label="Run ${html(app.label)} on """ +
-        """${html(name.lowercase())}">${icon ?: html(name)}</a>"""
+      val icon = SIMULATOR_MODE_ICONS[mode] ?: html(SIMULATOR_MODE_BUTTONS[mode] ?: mode)
+      """<a class="button icon" href="${simulatorStartPath(app, mode)}" """ +
+        """aria-label="${html(simulatorStartLabel(app, mode))}">$icon${simulatorStartTip(mode)}</a>"""
     }
   val description = app.description?.let { "<p>${html(it)}</p>" }.orEmpty()
   val repo = app.repository
@@ -579,8 +623,8 @@ private fun simulatorAppItem(app: SimulatorAppSummaryV1, taken: Map<String, Long
     details.joinToString("", """<dl class="details">""", "</dl>") { (k, v) ->
       "<dt>${html(k)}</dt><dd>$v</dd>"
     }
-  return """<li class="app" data-app="${html(app.appId)}"${simulatorFilterAttributes(app)}><a class="thumb-link" href="$path" """ +
-    """tabindex="-1">${simulatorThumb(app, taken)}</a><div class="body"><div class="head">""" +
+  return """<li class="app" data-app="${html(app.appId)}"${simulatorFilterAttributes(app)}><span class="thumb-link">""" +
+    """${simulatorThumb(app, taken, focusable = false)}</span><div class="body"><div class="head">""" +
     """${simulatorAppStar(app)}<a href="$path"><strong>${html(app.label)}</strong></a>""" +
     """$launch</div>$description$dl</div></li>"""
 }
