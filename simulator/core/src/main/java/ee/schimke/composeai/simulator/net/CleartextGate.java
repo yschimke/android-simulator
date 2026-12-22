@@ -10,6 +10,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 
@@ -39,6 +41,9 @@ public final class CleartextGate {
   private static volatile NetworkSecurityConfig config;
   private static volatile boolean enforce = true;
   private static volatile Predicate<Class<?>> appCode;
+  /** {@code host:port}s plain HTTP may always go to ({@link #permit}). */
+  private static final Set<String> permitted = new ConcurrentSkipListSet<>();
+
   private static final AtomicLong refused = new AtomicLong();
   private static final Deque<Map<String, Object>> recent = new ArrayDeque<>();
   private static final int RECENT = 20;
@@ -74,10 +79,36 @@ public final class CleartextGate {
     CleartextGate.appCode = appCode;
   }
 
-  /** {@code NetworkSecurityPolicy.isCleartextTrafficPermitted(host)}: true with no configuration. */
+  /**
+   * Lets plain HTTP through to [host] at [port] whatever the app's configuration says: a server the
+   * person running the simulator put there for the app (a Firebase emulator), which a device build
+   * would list in its config. Nothing else at [host] is let through.
+   */
+  public static void permit(String host, int port) {
+    permitted.add(hostOf(host) + ":" + port);
+  }
+
+  /** Forgets every {@link #permit}. */
+  static void clearPermitted() {
+    permitted.clear();
+  }
+
+  private static boolean permitted(String host, int port) {
+    return port > 0 && permitted.contains(host + ":" + port);
+  }
+
+  /**
+   * {@code NetworkSecurityPolicy.isCleartextTrafficPermitted(host)}: true with no configuration. It
+   * names no port, so a host with one {@link #permit permitted} port is permitted here (OkHttp asks
+   * before it connects) and its other ports are refused at the socket.
+   */
   public static boolean isCleartextTrafficPermitted(String host) {
     NetworkSecurityConfig c = config;
-    return c == null || c.isCleartextTrafficPermitted(host);
+    if (c == null || c.isCleartextTrafficPermitted(host)) return true;
+    if (host == null || permitted.isEmpty()) return false;
+    String prefix = hostOf(host) + ":";
+    return permitted.stream()
+        .anyMatch(p -> p.startsWith(prefix) && p.lastIndexOf(':') == prefix.length() - 1);
   }
 
   /** {@code NetworkSecurityPolicy.isCleartextTrafficPermitted()}: true with no configuration. */
@@ -89,10 +120,12 @@ public final class CleartextGate {
   /**
    * The exception a cleartext HTTP request for [host] ({@link #cleartextHttpHost}) fails with, or
    * null when it may go: when it is from the app and the host's configuration forbids cleartext.
+   * [port] is the one it goes to, or -1 when that is not known.
    */
-  static IOException refusal(String host) {
+  static IOException refusal(String host, int port) {
     NetworkSecurityConfig c = config;
     if (c == null || !enforce || host == null || c.isCleartextTrafficPermitted(host)) return null;
+    if (permitted(host, port)) return null;
     Caller caller = caller();
     if (!caller.app) return null;
     return refused(c, host, caller);
@@ -112,6 +145,7 @@ public final class CleartextGate {
     }
     String host = uri.getHost();
     if (host == null || c.isCleartextTrafficPermitted(hostOf(host))) return null;
+    if (permitted(hostOf(host), uri.getPort() < 0 ? 80 : uri.getPort())) return null;
     Caller caller = caller();
     if (!caller.app || caller.okhttp) return null;
     return refused(c, hostOf(host), caller);
@@ -138,6 +172,7 @@ public final class CleartextGate {
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("enforce", enforce);
     out.put("refused", refused.get());
+    if (!permitted.isEmpty()) out.put("permitted", new ArrayList<Object>(permitted));
     List<Object> last;
     synchronized (recent) {
       last = new ArrayList<>(recent);

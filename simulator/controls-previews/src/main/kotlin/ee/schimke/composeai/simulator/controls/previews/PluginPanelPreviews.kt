@@ -281,6 +281,7 @@ fun FirebasePanelPreview() {
       mapOf(
         "project" to "demo-project",
         "emulators" to "auth, firestore",
+        "authEmulator" to true,
         "fcmToken" to "sim-fcm-token:com.example:1...",
         "remoteConfig" to "3",
         "analyticsEvents" to "27",

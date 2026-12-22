@@ -99,6 +99,9 @@ public object SimulatorJvm {
 
   /** Default startup location: a city name (e.g. `London`), `lat,lng`, or `none`. */
   public const val PROPERTY_LOCATION: String = "composeai.simulator.location"
+
+  /** `--firebase-emulator`: the Firebase emulators the app's SDKs use, as that flag names them. */
+  public const val PROPERTY_FIREBASE_EMULATORS: String = "composeai.simulator.firebase.emulators"
   public const val PROPERTY_LAUNCHER: String = "composeai.simulator.launcher"
   public const val PROPERTY_WEBVIEW: String = "composeai.simulator.webview"
   public const val PROPERTY_NO_LAUNCH: String = "composeai.simulator.noLaunch"

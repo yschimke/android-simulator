@@ -621,6 +621,7 @@ class SimulatorSessions(
                 memoryMb = app.config.memoryMb,
                 httpProxy = app.config.httpProxy,
                 proxyCaPem = app.config.proxyCaPem,
+                firebaseAuthEmulator = app.config.firebaseAuthEmulator,
                 setups = setups,
                 deferred = deferred,
                 restoreData = resume.mapNotNull { (d, h) -> h.data?.let { d to it } }.toMap(),

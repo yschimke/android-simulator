@@ -29,6 +29,9 @@ public final class FirebaseEmulatorConfig {
 
   public static final int DEFAULT_HUB_PORT = 4400;
 
+  /** {@code auth=builtin}: the simulator's own {@link BuiltInAuthEmulator}, not one at an address. */
+  public static final String BUILT_IN = "builtin";
+
   /** Firebase products supported by the official Local Emulator Suite. */
   public enum Service {
     AUTH("auth", 9099),
@@ -101,9 +104,20 @@ public final class FirebaseEmulatorConfig {
   private final HostPort hub;
   private final boolean discoverHub;
   private final Map<Service, HostPort> services;
+  private final boolean builtInAuth;
 
   public FirebaseEmulatorConfig(
       String projectId, HostPort hub, boolean discoverHub, Map<Service, HostPort> services) {
+    this(projectId, hub, discoverHub, services, false);
+  }
+
+  public FirebaseEmulatorConfig(
+      String projectId,
+      HostPort hub,
+      boolean discoverHub,
+      Map<Service, HostPort> services,
+      boolean builtInAuth) {
+    this.builtInAuth = builtInAuth;
     this.projectId = projectId == null || projectId.trim().isEmpty() ? null : projectId.trim();
     this.hub = hub;
     this.discoverHub = discoverHub;
@@ -128,6 +142,19 @@ public final class FirebaseEmulatorConfig {
     return discoverHub;
   }
 
+  /** Whether Auth is the simulator's own emulator, started with the app ({@link #BUILT_IN}). */
+  public boolean builtInAuth() {
+    return builtInAuth;
+  }
+
+  /** This config with [service] at [address]. */
+  public FirebaseEmulatorConfig with(Service service, HostPort address) {
+    EnumMap<Service, HostPort> map = new EnumMap<>(Service.class);
+    map.putAll(services);
+    map.put(service, address);
+    return new FirebaseEmulatorConfig(projectId, hub, discoverHub, map, builtInAuth);
+  }
+
   public Map<Service, HostPort> services() {
     return services;
   }
@@ -137,7 +164,7 @@ public final class FirebaseEmulatorConfig {
   }
 
   public boolean isEmpty() {
-    return !discoverHub && services.isEmpty();
+    return !discoverHub && !builtInAuth && services.isEmpty();
   }
 
   /** Merges discovered/override services on top of this config without losing explicit overrides. */
@@ -149,7 +176,11 @@ public final class FirebaseEmulatorConfig {
     String effectiveProject = this.projectId != null ? this.projectId : discovered.projectId;
     HostPort effectiveHub = this.hub != null ? this.hub : discovered.hub;
     return new FirebaseEmulatorConfig(
-        effectiveProject, effectiveHub, this.discoverHub || discovered.discoverHub, merged);
+        effectiveProject,
+        effectiveHub,
+        this.discoverHub || discovered.discoverHub,
+        merged,
+        this.builtInAuth || discovered.builtInAuth);
   }
 
   public JSONObject toJson() {
@@ -163,6 +194,7 @@ public final class FirebaseEmulatorConfig {
         root.put("hub", h);
       }
       if (discoverHub) root.put("discoverHub", true);
+      if (builtInAuth) root.put("builtInAuth", true);
       JSONObject svcs = new JSONObject();
       for (Map.Entry<Service, HostPort> entry : services.entrySet()) {
         JSONObject hp = new JSONObject();
@@ -190,7 +222,8 @@ public final class FirebaseEmulatorConfig {
         if (hp != null) map.put(s, hp);
       }
     }
-    return new FirebaseEmulatorConfig(projectId, hub, discover, map);
+    return new FirebaseEmulatorConfig(
+        projectId, hub, discover, map, root.optBoolean("builtInAuth", false));
   }
 
   /**
@@ -252,6 +285,7 @@ public final class FirebaseEmulatorConfig {
    *   <li>{@code hub=host:port} — discover from a custom Hub address;
    *   <li>{@code auth=127.0.0.1:9099,firestore=8080,...} — explicit service endpoints (host
    *       defaults to {@code 127.0.0.1});
+   *   <li>{@code auth=builtin} — the simulator's own Auth emulator ({@link BuiltInAuthEmulator});
    *   <li>a JSON object string (as serialized by {@link #toJson()}).
    * </ul>
    */
@@ -266,7 +300,11 @@ public final class FirebaseEmulatorConfig {
             obj.has("emulators") ? fromFirebaseJson(obj, projectId) : fromJson(obj);
         if (projectId != null && parsed.projectId() == null) {
           return new FirebaseEmulatorConfig(
-              projectId, parsed.hub(), parsed.discoverHub(), parsed.services());
+              projectId,
+              parsed.hub(),
+              parsed.discoverHub(),
+              parsed.services(),
+              parsed.builtInAuth());
         }
         return parsed;
       } catch (JSONException e) {
@@ -279,6 +317,7 @@ public final class FirebaseEmulatorConfig {
     }
     HostPort hub = null;
     boolean discover = false;
+    boolean builtInAuth = false;
     EnumMap<Service, HostPort> map = new EnumMap<>(Service.class);
     for (String token : trimmed.split(",")) {
       String part = token.trim();
@@ -306,10 +345,18 @@ public final class FirebaseEmulatorConfig {
                   + key
                   + "\" (expected hub, auth, firestore, database, storage, functions, dataconnect)");
         }
-        map.put(service, parseHostPortString(value, service.defaultPort));
+        if (BUILT_IN.equalsIgnoreCase(value)) {
+          if (service != Service.AUTH) {
+            throw new IllegalArgumentException(
+                "only auth has a built-in emulator, not \"" + service.key + "\"");
+          }
+          builtInAuth = true;
+        } else {
+          map.put(service, parseHostPortString(value, service.defaultPort));
+        }
       }
     }
-    return new FirebaseEmulatorConfig(projectId, hub, discover, map);
+    return new FirebaseEmulatorConfig(projectId, hub, discover, map, builtInAuth);
   }
 
   /** Reads the launch configuration from JVM system properties, or {@link #empty()} when unset. */

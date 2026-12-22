@@ -1,8 +1,12 @@
 package ee.schimke.composeai.simulator.firebase;
 
 import android.app.Application;
+import ee.schimke.composeai.simulator.plugin.PersistentStore;
+import ee.schimke.composeai.simulator.plugin.PluginStartupContext;
 import java.io.IOException;
 import java.util.Locale;
+import java.util.function.BiConsumer;
+import java.util.function.LongSupplier;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -31,8 +35,23 @@ public final class FirebaseServices {
   private volatile String lastDiscoveryError;
   private boolean installed;
 
+  /** Lets the app send plain HTTP to an emulator, whatever its network security config says. */
+  private final BiConsumer<String, Integer> permitCleartext;
+
+  private final BuiltInAuthEmulator authEmulator;
+
+  /** Whether the app's Auth is, or on install is to be, wired to {@link #authEmulator}. */
+  private boolean authEmulatorWired;
+
   public FirebaseServices(Application app) {
+    this(app, (host, port) -> {}, System::currentTimeMillis);
+  }
+
+  FirebaseServices(
+      Application app, BiConsumer<String, Integer> permitCleartext, LongSupplier clock) {
     this.app = app;
+    this.permitCleartext = permitCleartext;
+    this.authEmulator = new BuiltInAuthEmulator(() -> resolveProjectId(null), clock);
     this.messaging = new FirebaseMessagingHost(app);
     this.config = FirebaseEmulatorConfig.fromSystemProperties();
   }
@@ -43,8 +62,12 @@ public final class FirebaseServices {
    * Application.onCreate()}, so {@code useEmulator()} runs before app code starts Firestore/Auth
    * operations.
    */
-  public static synchronized FirebaseServices installEarly(Application app) {
-    FirebaseServices services = new FirebaseServices(app);
+  public static synchronized FirebaseServices installEarly(PluginStartupContext context) {
+    FirebaseServices services =
+        new FirebaseServices(
+            context.application(), context::permitCleartext, context::currentTimeMillis);
+    // Before install: what it restores decides whether the app is wired to the Auth emulator.
+    context.registerPersistentStore("firebaseAuth", services.authEmulatorStore());
     services.install();
     current = services;
     return services;
@@ -71,7 +94,7 @@ public final class FirebaseServices {
     if (installed) return;
     installed = true;
     messaging.install();
-    if (!config.isEmpty()) {
+    if (!config.isEmpty() || authEmulatorWired) {
       resolveAndWire(config);
     } else {
       FirebaseEmulatorWiring.setActiveFunctionsEndpoint(null);
@@ -134,10 +157,81 @@ public final class FirebaseServices {
         lastDiscoveryError = e.getMessage();
       }
     }
+    // An address given for Auth wins over the built-in emulator.
+    if (effective.service(FirebaseEmulatorConfig.Service.AUTH) != null) {
+      authEmulatorWired = false;
+    } else if (effective.builtInAuth() || authEmulatorWired) {
+      try {
+        effective = effective.with(FirebaseEmulatorConfig.Service.AUTH, authEmulator.start());
+        authEmulatorWired = true;
+      } catch (IOException e) {
+        lastDiscoveryError = "the built-in Auth emulator did not start: " + e.getMessage();
+        authEmulatorWired = false;
+      }
+    }
     this.config = effective;
+    for (FirebaseEmulatorConfig.HostPort at : effective.services().values()) {
+      permitCleartext.accept(at.host, at.port);
+    }
     ClassLoader loader = app != null ? app.getClassLoader() : getClass().getClassLoader();
     this.lastWiring = FirebaseEmulatorWiring.wireAll(app, loader, effective);
     return statusJson();
+  }
+
+  /** Whether the app signs in to the simulator's own Auth emulator. */
+  private boolean authEmulatorOn() {
+    return authEmulatorWired && authEmulator.enabled();
+  }
+
+  /**
+   * Turns the simulator's own Auth emulator on or off while the app runs. The first time on, the
+   * app's {@code FirebaseAuth} is pointed at it; Firebase has no way back, so off leaves it there,
+   * refusing new sign-ins.
+   */
+  private synchronized void setAuthEmulator(boolean on) throws IOException, JSONException {
+    if (!on) {
+      if (authEmulatorWired) authEmulator.setEnabled(false);
+      return;
+    }
+    if (!authEmulatorWired) {
+      FirebaseEmulatorConfig.HostPort other = config.service(FirebaseEmulatorConfig.Service.AUTH);
+      if (other != null) {
+        throw new IllegalStateException(
+            "Firebase Auth is already on the emulator at " + other.authority());
+      }
+      FirebaseEmulatorConfig.HostPort at = authEmulator.start();
+      permitCleartext.accept(at.host, at.port);
+      ClassLoader loader = app != null ? app.getClassLoader() : getClass().getClassLoader();
+      JSONObject wired =
+          FirebaseEmulatorWiring.wireOne(
+              app, loader, FirebaseEmulatorConfig.Service.AUTH, at);
+      String status = wired == null ? "notInApp" : wired.optString("status");
+      if (!"wired".equals(status)) {
+        authEmulator.stop();
+        throw new IllegalStateException(
+            "the app's Firebase Auth could not be pointed at the emulator: " + status);
+      }
+      lastWiring.put(FirebaseEmulatorConfig.Service.AUTH.key, wired);
+      config = config.with(FirebaseEmulatorConfig.Service.AUTH, at);
+      authEmulatorWired = true;
+    }
+    authEmulator.setEnabled(true);
+  }
+
+  /** The Auth emulator's accounts, and whether it is on, follow the app through a restart. */
+  private PersistentStore authEmulatorStore() {
+    return new PersistentStore() {
+      @Override
+      public JSONObject save(DataMove move) throws JSONException {
+        return authEmulatorWired ? authEmulator.save() : null;
+      }
+
+      @Override
+      public void load(JSONObject saved) throws JSONException {
+        authEmulator.load(saved);
+        authEmulatorWired = true;
+      }
+    };
   }
 
   /**
@@ -161,8 +255,12 @@ public final class FirebaseServices {
    *   <li>{@code analyticsEvents}, {@code analyticsClear}
    *   <li>{@code crashlytics}, {@code crashlyticsClear}
    * </ul>
+   *
+   * <p>{@code authEmulator} (true or false), with or without an action, first turns the
+   * simulator's own Auth emulator on or off.
    */
   public JSONObject handleCommand(JSONObject cmd) throws IOException, JSONException {
+    if (cmd.has("authEmulator")) setAuthEmulator(cmd.getBoolean("authEmulator"));
     String action = cmd.optString("action", "status").trim();
     if (action.isEmpty()) action = "status";
     ClassLoader loader = app != null ? app.getClassLoader() : getClass().getClassLoader();
@@ -342,6 +440,7 @@ public final class FirebaseServices {
       out.put("projectId", resolveProjectId(null));
       out.put("emulators", config.toJson());
       out.put("wiring", lastWiring);
+      out.put("authEmulator", authEmulatorOn());
       if (lastDiscoveryError != null) out.put("discoveryError", lastDiscoveryError);
       if (appOptions.length() > 0) out.put("appOptions", appOptions);
       out.put("fcm", messaging.statusJson());

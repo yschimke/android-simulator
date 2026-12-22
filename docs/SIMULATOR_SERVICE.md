@@ -145,6 +145,13 @@ That host-side proxy is `simulator-service egress`: the same `SandboxProxy`, ser
 resolving each name itself and refusing private, link-local, shared and local addresses and every
 port but 80 and 443. It holds no secret.
 
+**Signing in through Firebase.** Firebase refuses the simulated Google account, whose ID token
+Google did not sign, so an app that hands it to `FirebaseAuth` stays signed out, whatever hosts it
+may reach. `config.firebaseAuthEmulator` starts the app on the simulator's own Auth emulator
+([SIMULATOR.md](SIMULATOR.md#sign-in-with-google-into-firebase-auth)), which runs in the session's
+JVM: it needs no `network`, `allowHosts` or egress. Off by default. Either way, **Auth emulator** in
+the viewer's Firebase panel turns it on or off in a running session, for that session.
+
 ## Apps with native code
 
 A jailed simulator has no network to download host builds of an app's native libraries (AndroidX

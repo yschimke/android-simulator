@@ -68,6 +68,7 @@ class SimulatorRunnerTest {
       launcher = false,
       allowHosts = setOf("sessionize.com", "confetti-app.dev"),
       hostApproval = true,
+      firebaseAuthEmulator = true,
     )
 
   @Test
@@ -86,6 +87,7 @@ class SimulatorRunnerTest {
     val started = fake.launches.single()
     assertEquals(setOf("confetti-app.dev", "sessionize.com"), started.allowHosts, "over the wire")
     assertTrue(started.hostApproval, "over the wire")
+    assertTrue(started.firebaseAuthEmulator, "over the wire")
     assertEquals(
       apk.readBytes().toList(),
       started.apks.getValue(SimulatorDevice.PHONE).readBytes().toList(),
