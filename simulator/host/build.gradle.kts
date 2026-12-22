@@ -37,7 +37,16 @@ val androidJar: Provider<File> =
         )
     }
 
+// The ELF loader's native side (`:simulator-aglose-apksim:buildElfLoader`), for ElfLibrariesTest;
+// empty on a machine that does not build it, where the test skips.
+val elfLoader =
+  configurations.create("elfLoader") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+  }
+
 dependencies {
+  elfLoader(project(path = ":simulator-aglose-apksim", configuration = "elfLoader"))
   api(project(":simulator-plugin-api"))
   api(project(":simulator-core"))
   api(project(":simulator-aglose-apksim"))
@@ -113,4 +122,15 @@ tasks.named<Jar>("jar") {
       "Can-Redefine-Classes" to "true",
     )
   }
+}
+
+tasks.withType<Test>().configureEach {
+  val loader: FileCollection = elfLoader
+  inputs.files(loader).withPropertyName("elfLoader").withPathSensitivity(PathSensitivity.RELATIVE)
+  // Resolved as the test starts, not as it is configured.
+  jvmArgumentProviders.add(
+    CommandLineArgumentProvider {
+      loader.files.map { "-Dcomposeai.simulator.test.elfLoader=${it.absolutePath}" }
+    },
+  )
 }

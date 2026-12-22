@@ -1,0 +1,238 @@
+package ee.schimke.composeai.simulator;
+
+import dev.apksim.ElfLoaderBridge;
+import ee.schimke.composeai.simulator.errors.ErrorReport;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Where the app's {@code System.loadLibrary} and {@code System.load} go in a launch with the ELF
+ * loader ({@link LoadLibraryHook} redirects them): to a host build on {@code java.library.path} if
+ * there is one, else to the APK's own library, mapped and linked in this process by apksim's loader
+ * ({@link ElfLoaderBridge}, docs/design/SIMULATOR_NATIVE_LIBRARIES.md), else to the JVM, whose error the
+ * app then gets.
+ *
+ * <p>A library that needs something the loader has no implementation of is refused before any of
+ * it runs, with an {@link UnsatisfiedLinkError} and an entry in the {@link ErrorReport} naming what
+ * it needs. Left to itself the loader binds such an import to a stub that logs and answers 0.
+ */
+public final class ElfLibraries {
+
+  /**
+   * The directory the launcher readied (its {@code ElfLoader}): the APK's libraries in {@code lib/}
+   * and the loader in {@code runtime/}. Unset in a launch without the loader.
+   */
+  public static final String PROPERTY = "composeai.simulator.elf.dir";
+
+  private static final String AREA = "native library";
+
+  /** Names an error lists before "and N more". */
+  private static final int LISTED = 12;
+
+  /** The libraries loaded for the app, by file name. */
+  private static final Set<String> LOADED = ConcurrentHashMap.newKeySet();
+
+  /** What the libraries loaded so far define, and so serve to a later one. */
+  private static final Set<String> EXPORTS = ConcurrentHashMap.newKeySet();
+
+  private ElfLibraries() {}
+
+  /** Whether this launch has the ELF loader. */
+  static boolean active() {
+    return !System.getProperty(PROPERTY, "").isEmpty();
+  }
+
+  /** The APK's libraries as the launcher extracted them, or null without the loader. */
+  static File libraryDir() {
+    return active() ? new File(System.getProperty(PROPERTY), "lib") : null;
+  }
+
+  /** {@code System.loadLibrary}. */
+  public static void loadLibrary(String name) {
+    if (hostBuild(name) == null && active()) {
+      File library = new File(libraryDir(), mapLibraryName(name));
+      if (name.indexOf('/') < 0 && library.isFile()) {
+        loadElf(library, true);
+        return;
+      }
+    }
+    System.loadLibrary(name);
+  }
+
+  /** {@code Runtime.loadLibrary}. */
+  public static void loadLibrary(Runtime runtime, String name) {
+    runtime.getClass(); // a null receiver throws, as the call it replaces would
+    loadLibrary(name);
+  }
+
+  /**
+   * {@code System.load}. A path into {@code nativeLibraryDir}, or to a file that is not there (one
+   * built from a device's folders), means the APK's library of that name; any other Android library
+   * (one the app unpacked itself) is loaded from where it is.
+   */
+  public static void load(String path) {
+    File file = new File(path);
+    String fileName = file.getName();
+    if (active() && fileName.startsWith("lib") && fileName.endsWith(".so")) {
+      String name = fileName.substring(3, fileName.length() - 3);
+      File own = new File(libraryDir(), fileName);
+      if (own.isFile() && (!file.exists() || same(file, own))) {
+        loadLibrary(name);
+        return;
+      }
+      if (file.isFile() && android(file)) {
+        String host = hostBuild(name);
+        if (host != null) System.load(host);
+        else loadElf(file, false);
+        return;
+      }
+    }
+    System.load(path);
+  }
+
+  /** {@code Runtime.load}. */
+  public static void load(Runtime runtime, String path) {
+    runtime.getClass();
+    load(path);
+  }
+
+  /** {@code System.mapLibraryName}, as Android has it whatever the host calls its libraries. */
+  public static String mapLibraryName(String name) {
+    return "lib" + name.toString() + ".so";
+  }
+
+  /** The host build of [name] on {@code java.library.path}, or null. */
+  private static String hostBuild(String name) {
+    String fileName = System.mapLibraryName(name);
+    for (String dir : System.getProperty("java.library.path", "").split(File.pathSeparator)) {
+      if (dir.isEmpty()) continue;
+      File library = new File(dir, fileName);
+      if (library.isFile()) return library.getAbsolutePath();
+    }
+    return null;
+  }
+
+  private static boolean same(File a, File b) {
+    try {
+      return a.getCanonicalFile().equals(b.getCanonicalFile());
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  /** Whether [file] is an ELF library that is not this (glibc) host's own. */
+  private static boolean android(File file) {
+    try {
+      ElfFile elf = ElfFile.read(file);
+      return elf != null && !elf.needed.contains("libc.so.6");
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Takes no lock of its own: a library's JNI_OnLoad may wait for a thread that opens another. The
+   * loader loads one at a time.
+   */
+  private static void loadElf(File library, boolean fromApk) {
+    if (fromApk && LOADED.contains(library.getName())) return;
+    try {
+      ElfLoaderBridge.check(ElfLibraries::refusal);
+      ElfLoaderBridge.open(Path.of(System.getProperty(PROPERTY)));
+      Map<String, ElfFile> libraries = withDependencies(library);
+      check(library, libraries);
+      if (fromApk) ElfLoaderBridge.load(library.getName());
+      else ElfLoaderBridge.loadFile(library.getPath());
+      for (ElfFile elf : libraries.values()) EXPORTS.addAll(elf.exports);
+      if (fromApk) LOADED.add(library.getName());
+    } catch (IOException e) {
+      throw refused(library.getName() + ": " + e.getMessage());
+    } catch (UnsatisfiedLinkError e) {
+      String message = String.valueOf(e.getMessage());
+      if (message.startsWith(REFUSED)) throw e;
+      if (message.contains("--move-shared-data")) {
+        message += " (here: --jvm-opt -Dapksim.moveSharedData=true)";
+      }
+      throw refused(message);
+    }
+  }
+
+  /** Why native code's {@code dlopen} is not to load the library at [path], or null to load it. */
+  private static String refusal(String path) {
+    try {
+      File library = new File(path);
+      Map<String, ElfFile> libraries = withDependencies(library);
+      check(library, libraries);
+      for (ElfFile elf : libraries.values()) EXPORTS.addAll(elf.exports);
+      return null;
+    } catch (IOException e) {
+      return null; // for the loader to say
+    } catch (UnsatisfiedLinkError e) {
+      return e.getMessage();
+    }
+  }
+
+  private static final String REFUSED = "the ELF loader refused ";
+
+  private static UnsatisfiedLinkError refused(String why) {
+    String message = REFUSED + why;
+    ErrorReport.simulator(AREA, message);
+    return new UnsatisfiedLinkError(message);
+  }
+
+  /** [library] and those of the APK's that it needs, however indirectly, by file name. */
+  private static Map<String, ElfFile> withDependencies(File library) throws IOException {
+    Map<String, ElfFile> found = new LinkedHashMap<>();
+    Deque<File> left = new ArrayDeque<>(List.of(library));
+    while (!left.isEmpty()) {
+      File file = left.remove();
+      if (found.containsKey(file.getName())) continue;
+      ElfFile elf = ElfFile.read(file);
+      if (elf == null) throw new IOException(file.getName() + " is not a 64-bit ELF library");
+      found.put(file.getName(), elf);
+      for (String needed : elf.needed) {
+        File dependency = new File(libraryDir(), needed);
+        if (dependency.isFile()) left.add(dependency);
+      }
+    }
+    return found;
+  }
+
+  /** Throws for imports of [libraries] that neither one of them, a loaded one nor the loader has. */
+  private static void check(File library, Map<String, ElfFile> libraries) {
+    Set<String> served = new HashSet<>(EXPORTS);
+    for (ElfFile elf : libraries.values()) served.addAll(elf.exports);
+    StringBuilder problems = new StringBuilder();
+    for (Map.Entry<String, ElfFile> entry : libraries.entrySet()) {
+      Set<String> imports = new LinkedHashSet<>(entry.getValue().imports);
+      imports.removeAll(served);
+      List<String> missing = ElfLoaderBridge.unserved(List.copyOf(imports));
+      if (missing.isEmpty()) continue;
+      problems.append(problems.length() > 0 ? "; " : library.getName() + ": ");
+      problems.append(
+          entry.getKey().equals(library.getName())
+              ? "it"
+              : entry.getKey() + ", which it needs,");
+      problems
+          .append(" uses ")
+          .append(missing.size())
+          .append(missing.size() == 1 ? " function" : " functions")
+          .append(" of Android's that the loader has no implementation of: ")
+          .append(String.join(", ", missing.subList(0, Math.min(LISTED, missing.size()))));
+      if (missing.size() > LISTED) {
+        problems.append(" and ").append(missing.size() - LISTED).append(" more");
+      }
+    }
+    if (problems.length() > 0) throw refused(problems.toString());
+  }
+}

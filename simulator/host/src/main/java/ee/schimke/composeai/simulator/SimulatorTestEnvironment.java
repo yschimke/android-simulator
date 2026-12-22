@@ -357,7 +357,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
    * ReLinker look their libraries up by that path; give them a real directory. On the bionic route
    * it holds the APK's own libraries, as a device's does: links to the readied copies ({@link
    * SoLoaderHost#BIONIC_DIR}), which the dynamic linker takes as the ones already loaded. Unity's
-   * {@code libmain.so} opens {@code libunity.so} there by its full path.
+   * {@code libmain.so} opens {@code libunity.so} there by its full path. So it does with the ELF
+   * loader ({@link ElfLibraries}).
    */
   static void nativeLibraryDir(Application app) {
     if (app.getApplicationInfo().nativeLibraryDir != null
@@ -373,6 +374,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
     lib.mkdirs();
     app.getApplicationInfo().nativeLibraryDir = lib.getAbsolutePath();
     SoLoaderHost.linkBionicLibraries(lib, System.getProperty(SoLoaderHost.BIONIC_DIR, ""));
+    File elf = ElfLibraries.libraryDir();
+    if (elf != null) SoLoaderHost.linkBionicLibraries(lib, elf.getPath());
   }
 
   /**
