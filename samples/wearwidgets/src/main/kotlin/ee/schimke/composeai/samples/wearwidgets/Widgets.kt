@@ -52,6 +52,9 @@ private const val ROW_DP = 26f
 private const val GAP_DP = 4f
 private const val ROWS_DP = 3 * ROW_DP + 2 * GAP_DP
 
+/** The Remote Compose operation that later renderers draw text with. */
+private const val CORE_TEXT = 239
+
 private const val LATE_S = 4
 
 /** Logs the request, so that a run on a watch or an emulator records what its host sent. */
@@ -65,7 +68,10 @@ abstract class FixtureWidget : GlanceWearWidget() {
       "${javaClass.simpleName} type=${params.containerType} " +
         "size=${params.widthDp}x${params.heightDp} " +
         "padding=${params.horizontalPaddingDp}x${params.verticalPaddingDp} " +
-        "radius=${params.cornerRadiusDp} density=${context.resources.displayMetrics.density}",
+        "radius=${params.cornerRadiusDp} density=${context.resources.displayMetrics.density} " +
+        "renderer=${params.rendererVersion.major}.${params.rendererVersion.minor}." +
+        "${params.rendererVersion.revision} " +
+        "coreText=${params.rendererVersion.supportedOperations.contains(CORE_TEXT)}",
     )
     return document(params)
   }
@@ -176,27 +182,24 @@ class Frame : FixtureWidget() {
 }
 
 /**
- * One line of text four ways, from the top: centred across the whole width, centred in a box that
- * wraps it, end-aligned in such a box, and long enough to wrap onto a second line. Remote Compose
- * players before 1.0.0-alpha18, a watch's renderer among them, draw the wrapped ones off to the
- * right.
+ * Aligned text, mostly in a box that wraps it: each says how it is laid out. Remote Compose players
+ * before 1.0.0-alpha18, a watch's renderer among them, lay it out across the whole width and draw
+ * it that far to the right of its box, which cuts it. The first line fills the width, and is safe.
  */
 class CenteredText : FixtureWidget() {
   override fun document(params: WearWidgetParams) =
     WearWidgetDocument(background = Surface.fill()) {
       RemoteColumn(
         RemoteModifier.fillMaxSize(),
-        verticalArrangement = RemoteArrangement.spacedBy(GAP_DP.rdp),
+        verticalArrangement = RemoteArrangement.spacedBy(3.rdp),
         horizontalAlignment = RemoteAlignment.CenterHorizontally,
       ) {
-        Line("Filled for width", RemoteTextAlign.Center, RemoteModifier.fillMaxWidth())
-        Line("Centred in wrap", RemoteTextAlign.Center)
-        Line("End of the wrap", RemoteTextAlign.End)
-        Line(
-          "Centred text that is too long for a single line",
-          RemoteTextAlign.Center,
-          maxLines = 2,
-        )
+        Line("Filled for width", RemoteModifier.fillMaxWidth())
+        Line("Ellipsis one line")
+        Line("Ellipsis two lines", maxLines = 2)
+        Line("Clip one line", overflow = RemoteTextOverflow.Clip)
+        Line("Ellipsis at end", align = RemoteTextAlign.End)
+        Line("Ellipsis for text that is too long to fit on one line here", maxLines = 2)
       }
     }
 }
@@ -205,17 +208,18 @@ class CenteredText : FixtureWidget() {
 @Composable
 private fun Line(
   text: String,
-  align: RemoteTextAlign,
   modifier: RemoteModifier = RemoteModifier,
+  align: RemoteTextAlign = RemoteTextAlign.Center,
+  overflow: RemoteTextOverflow = RemoteTextOverflow.Ellipsis,
   maxLines: Int = 1,
 ) {
   RemoteText(
     text.rs,
     modifier = modifier,
     color = OnSurface.rc,
-    fontSize = 11.rsp,
+    fontSize = 9.rsp,
     textAlign = align,
-    overflow = RemoteTextOverflow.Ellipsis,
+    overflow = overflow,
     maxLines = maxLines,
   )
 }
