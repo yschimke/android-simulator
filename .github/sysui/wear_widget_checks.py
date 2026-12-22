@@ -206,6 +206,8 @@ def main() -> int:
                         intent={"component": f"{PKG}/.MainActivity", "extras": {"update": update}})
             time.sleep(SETTLE_S)
             sim.command("tiles", **show)
+            time.sleep(SETTLE_S)
+            sim.command("screenshot", path=str(out / f"Counter-update-{update}.png"))
             _, texts = widget_of(sim.command("hierarchy"), "Counter")
             expect(f"Counter after update {update}", list(texts), [f"Count {count}"])
     finally:
