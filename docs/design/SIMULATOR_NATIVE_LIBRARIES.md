@@ -344,15 +344,22 @@ What has been run:
 
 | | Linux x86_64 (`on`) | macOS arm64 |
 | --- | --- | --- |
-| `ElfLibrariesTest`: by-name and registered natives, varargs, stack arguments, threads, TLS, errno, files, refusals | passes | not run |
-| Antimine 17.6.3: `libsgtatham` generates the board, `libgdx` | plays | not run |
-| MMKV 2.4.3: plain, encrypted and multi-process stores | works | not run |
+| `ElfLibrariesTest`: by-name and registered natives, varargs, stack arguments, threads, TLS, errno, files, refusals | passes | passes |
+| Antimine 17.6.3: `libsgtatham` generates the board, `libgdx` | plays | plays, with a host EGL and its sounds off |
+| MMKV 2.4.3: plain, encrypted and multi-process stores | works | works, and after a restart |
 
 Antimine needs `ANDROID_SIMULATOR_DEX_TRANSLATOR=dex2jar`: on API 37 the default DEX translator fails
 on one of its classes, with or without the loader.
 
-The macOS build has been compiled and linked by cross-compiler only. It needs the macOS 14.4 SDK
-or later. The tests' Android libraries are checked in for both ABIs
+The Mac was an M4 with macOS 26.5. Two things outside the loader stop Antimine there as it ships:
+
+- **No host EGL:** its board stays blank, as macOS has none. It drew with LWJGL pointed at a copy of
+  ANGLE.
+- **Its sounds:** the first tap hung the simulator. `ShadowMediaPlayer` threw a
+  `NullPointerException`, probably because that Mac had no `ffmpeg` to decode them. Turning them off
+  in the game's settings avoids it.
+
+The macOS build needs the macOS 14.4 SDK or later. The tests' Android libraries are checked in for both ABIs
 (`simulator/host/src/test/elf-fixture`).
 
 ## The test app

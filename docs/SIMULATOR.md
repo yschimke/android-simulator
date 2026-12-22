@@ -7678,7 +7678,8 @@ What does not, or not yet:
   On a Mac with Apple silicon, an APK's own `lib/arm64-v8a` libraries that no host build serves run
   in the [ELF loader](design/SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader): plain JNI libraries,
   with no native graphics or audio, and not React Native or Flutter. One it cannot serve fails with
-  an `UnsatisfiedLinkError` that names what it needs. This has not been run on a Mac yet.
+  an `UnsatisfiedLinkError` that names what it needs. Antimine and MMKV run
+  this way on an M4 Mac.
   `ANDROID_SIMULATOR_ELF_LOADER=off` turns it off; `on` has a Linux x86_64 host use it in place of
   the bionic route.
 
