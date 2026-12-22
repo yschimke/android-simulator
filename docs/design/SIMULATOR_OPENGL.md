@@ -1,7 +1,9 @@
 # OpenGL ES in the simulator: one host EGL, one way to the screen
 
 An app reaches OpenGL ES in four ways. All four draw with the host's own OpenGL ES: Mesa on Linux,
-where llvmpipe draws when there is no GPU. Each needs an EGL front end in the shape the app calls.
+where llvmpipe draws when there is no GPU, and on Apple silicon Macs ANGLE over Metal, which the
+distribution carries (`lib-angle/`, the release of `host-natives/angle` that the version catalog
+pins). Each needs an EGL front end in the shape the app calls.
 Two parts are shared and are not written again for each front end:
 
 - **`HostGl`** (`simulator/core/.../gl/HostGl.java`) is the one host EGL. It loads `libEGL` through

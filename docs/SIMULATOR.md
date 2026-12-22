@@ -7185,7 +7185,11 @@ answers all three:
 
 - **Playback (`AudioTrack`, `MediaPlayer`, `SoundPool`).** PCM written to `AudioTrack` (such as from
   Media3 / ExoPlayer's `DefaultAudioSink`), as well as real files, URIs and raw resources played
-  through `MediaPlayer` and `SoundPool`, flow through `HostAudio`:
+  through `MediaPlayer` and `SoundPool`, flow through `HostAudio`. Files are decoded by the host's
+  `ffmpeg` ([codecs](#audio-playback-files-and-codecs) below), or without one by the simulator
+  itself: Ogg Vorbis, WAV, AIFF and AU. One nothing decodes plays in `MediaPlayer` as silence (a
+  second of it where its length is not known), and the [error report](design/SIMULATOR_ERRORS.md)
+  says so:
   - **Real-time pacing and backpressure.** `getPlaybackHeadPosition()` and `getTimestamp()` advance
     at the track's sample rate while playing, freeze on `pause()`, and reset on `flush()` / `stop()`.
     `WRITE_NON_BLOCKING` respects the track's buffer capacity so ExoPlayer streams smoothly in real
@@ -7707,15 +7711,16 @@ What does not, or not yet:
   `EGL10`, a display, the config it asks for, a context and a window surface; an OpenGL ES 2 or 3
   context is a real one on the host's EGL (Mesa's, headless, on Linux: llvmpipe draws where there
   is no GPU; the host needs `libEGL.so.1` and Mesa's EGL, `libegl1 libegl-mesa0 libgles2` on
-  Ubuntu), each surface a pbuffer at its size, and `GLES20` and `GLES30` calls go to it through
+  Ubuntu; on an Apple silicon Mac, ANGLE over Metal, which the distribution carries in
+  `lib-angle/`; `--jvm-opt -Dorg.lwjgl.egl.libname=<libEGL>` names another), each surface a pbuffer at its size, and `GLES20` and `GLES30` calls go to it through
   LWJGL. Each `eglSwapBuffers`, paced at 60 frames a second, reads the frame back into the window:
   the `SurfaceView`'s surface, under the window through its hole, or a `TextureView`'s.
   `samples/gl` draws its triangle this way, and so does Shattered Pixel Dungeon (libGDX 1.14.1,
   from F-Droid), title screen to the first floor, its `libgdx` and `libgdx-freetype` served as
   libGDX's own desktop builds ([host builds](design/SIMULATOR_NATIVE_LIBRARIES.md#how-launch-serves-host-builds)).
   The log says which at the first EGL use
-  (`android-simulator: OpenGL ES on the host: llvmpipe …`). Where the host has no EGL (macOS for
-  now, a Linux host without Mesa's EGL) or with `ANDROID_SIMULATOR_GL=off`, and for an OpenGL ES 1
+  (`android-simulator: OpenGL ES on the host: llvmpipe …`). Where the host has no EGL (a Linux
+  host without Mesa's) or with `ANDROID_SIMULATOR_GL=off`, and for an OpenGL ES 1
   context, the calls answer as a small GPU would (a version string, limits, names, compiled
   shaders and linked programs) and draw nothing: the game's loop, input, audio and lifecycle still
   work on a black screen. `EGL14` from Java still

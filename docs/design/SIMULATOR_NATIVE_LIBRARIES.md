@@ -580,7 +580,7 @@ A host library loads, but these apps then need something the simulator does not 
   (`NoGpuGles`). `eglSwapBuffers` reads the frame back (BGRA where the driver reads it, so with no
   swizzle) and posts it to the `SurfaceView`'s holder as one of its frames. Not yet: `EGL14` from
   Java (tokens for Rive's host build, no context), sharing a context with an APK's own native
-  OpenGL ES, and macOS (ANGLE is shipped only beside Filament's and Rive's host builds).
+  OpenGL ES. On macOS the host EGL is ANGLE, in the distribution's `lib-angle/`.
   Filament renders into that surface through [`host-natives/filament`](../../host-natives/filament)
   ([#6428](https://github.com/yschimke/compose-ai-tools/issues/6428)): `filament-jni` built from
   Filament's sources with the OpenGL backend on headless EGL (Mesa's software drivers, or the host
