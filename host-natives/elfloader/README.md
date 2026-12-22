@@ -17,6 +17,9 @@ It is [apksim](https://github.com/aglose/apksim)'s (Apache-2.0, `upstream/LICENS
 - The Java classes that the copies call but that are not copies are stand-ins of ours, listed in
   [`simulator/aglose-apksim/NOTICE`](../../simulator/aglose-apksim/NOTICE).
 - `build.sh <out>` builds it for the machine it runs on: macOS arm64 or Linux x86_64.
+  `compat.h` has what a glibc older than 2.38 lacks.
+- `.github/workflows/elfloader.yml` publishes both builds as the release `tag.sh` names, a hash of
+  the sources, whenever they change on `main`.
 
 To take a newer apksim, run `sync.sh <apksim checkout> [<commit>]`, then build and run
 `./gradlew :simulator-host:test --tests '*ElfLibrariesTest'`.

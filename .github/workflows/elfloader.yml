@@ -1,0 +1,122 @@
+name: ELF loader
+
+# Builds the ELF loader (host-natives/elfloader) for macOS arm64 and Linux x86_64 once per change to
+# its sources and publishes it, so that a distribution can carry both wherever it is built: a
+# release tarball, built on Linux, has the Mac's too.
+#
+# The release is `elfloader-<hash of the sources>` (host-natives/elfloader/tag.sh), a prerelease
+# never marked latest, holding elfloader-<platform>.tar.gz for each platform and SHA256SUMS. A tag
+# that exists is never replaced.
+#
+# Pull requests that change it build it here without publishing; the push to main publishes it.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'host-natives/elfloader/**'
+      - '.github/workflows/elfloader.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'host-natives/elfloader/**'
+      - '.github/workflows/elfloader.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    # Linux builds against an old glibc, so that the loader loads on any host from it on (Ubuntu
+    # 22.04's 2.35 included). Not manylinux_2_28: the loader calls pthread_cond_clockwait, of 2.30.
+    container: ${{ matrix.container }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+            container: quay.io/pypa/manylinux_2_34_x86_64
+          - platform: macos-arm64
+            runner: macos-latest
+            container: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # For <jni.h> and <jvmti.h>.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Build
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          host-natives/elfloader/build.sh "$PWD/build/elfloader"
+          cp host-natives/elfloader/upstream/LICENSE build/elfloader/LICENSE
+          if [[ "$PLATFORM" == linux-* ]]; then
+            newest="$(objdump -T build/elfloader/libelfloader.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
+            echo "needs $newest"
+            [[ "$(printf '%s\n' "$newest" GLIBC_2.34 | sort -V | tail -1)" == GLIBC_2.34 ]]
+          else
+            test "$(lipo -archs build/elfloader/libelfloader.dylib)" = arm64
+          fi
+          mkdir -p dist
+          tar -czf "dist/elfloader-$PLATFORM.tar.gz" -C build/elfloader .
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: elfloader-${{ matrix.platform }}
+          path: dist
+
+  publish:
+    name: Publish
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: elfloader-*
+          merge-multiple: true
+          path: dist
+
+      # GitHub can refuse this on the push of a commit that also changed workflow files, as it did
+      # for angle.yml. Then run this workflow by hand on a later main commit.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$(host-natives/elfloader/tag.sh)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already published"
+            exit 0
+          fi
+          (cd dist && sha256sum elfloader-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          gh release create "$tag" dist/elfloader-*.tar.gz dist/SHA256SUMS \
+            --target "$GITHUB_SHA" \
+            --title "ELF loader ${tag#elfloader-}" \
+            --notes "The ELF loader (\`host-natives/elfloader\`) for macOS arm64 and Linux x86_64, built by \`elfloader.yml\` at $GITHUB_SHA. Not an android-simulator release: its distributions carry it as \`lib-elfloader/\`." \
+            --prerelease \
+            --latest=false

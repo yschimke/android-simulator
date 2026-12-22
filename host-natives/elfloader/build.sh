@@ -42,7 +42,7 @@ case "$os-$arch" in
   Linux-x86_64)
     linux=(linux/bionic_linux.c)
     # shellcheck disable=SC2086
-    ${CC:-gcc} -O2 -shared -fPIC -D_GNU_SOURCE -I"$java_home/include" -I"$java_home/include/linux" \
+    ${CC:-gcc} -O2 -shared -fPIC -D_GNU_SOURCE -include "$here/compat.h" -I"$java_home/include" -I"$java_home/include/linux" \
       -Wl,-soname,libelfloader.so -o "$out/libelfloader.so" \
       "${common[@]/#/$up/}" "${linux[@]/#/$up/}" "$here/simulator.c" "$here/dlopen.c" "$here/onload.c" -ldl -lm -lpthread
     ;;
