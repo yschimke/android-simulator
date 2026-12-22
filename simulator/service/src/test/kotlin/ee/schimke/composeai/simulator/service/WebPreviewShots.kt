@@ -584,6 +584,38 @@ class WebPreviewShots {
     await("#sim-handoff .choice")
     shot("viewer-handoff", "Viewer: continue on the desktop, streamed or resumed there")
     page.keyboard().press("Escape")
+    // Shared with an agent: the link, the agent here, and where it tapped.
+    page.click("#sim-agent")
+    await("#sim-share-link")
+    page.evaluate(
+      """() => new Promise((resolve) => {
+        const [id, token] = document.getElementById('sim-share-link').textContent.split('#')[1].split('.');
+        const ws = window.agent = new WebSocket('ws://' + location.host + '/api/simulator/v1/sessions/' + id + '/ws?secret=' + token);
+        ws.onopen = () => { ws.send(JSON.stringify({ type: 'hello', name: 'Claude' })); resolve(); };
+      })""",
+    )
+    await("#sim-share-who:has-text(\"Here now: Claude\")")
+    // The link's own characters differ each time.
+    page.evaluate(
+      "() => { document.getElementById('sim-share-link').textContent = " +
+        "'https://sim.coo.ee/agent#4fZ0m1xQ.pN7wRr2vKc9TqYbL8sJd3hUe'; }",
+    )
+    shot("viewer-share", "Viewer: a session shared with an agent, which is here")
+    page.keyboard().press("Escape")
+    page.waitForSelector(
+      "#sim-toast",
+      Page.WaitForSelectorOptions().setState(WaitForSelectorState.HIDDEN),
+    )
+    // Its mark stays for the picture, as it is before it fades.
+    page.addStyleTag(
+      Page.AddStyleTagOptions().setContent(".agent-mark{animation:none!important}"),
+    )
+    page.evaluate(
+      "() => window.agent.send(JSON.stringify({ type: 'command', id: 1, cmd: 'tap', x: 270, y: 480 }))",
+    )
+    await(".agent-mark.tap")
+    shot("viewer-agent-tap", "Viewer: where an agent sharing the session tapped")
+    page.evaluate("() => window.agent.close()")
     controls.close()
     runtime.answers.remove("controls")
 

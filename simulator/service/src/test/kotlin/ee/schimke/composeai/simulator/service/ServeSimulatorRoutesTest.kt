@@ -2037,4 +2037,229 @@ class ServeSimulatorRoutesTest {
     val (signedInCode, signedInBody) = call("$SIMULATOR_API/apps/demo/handoffs", "POST", payload)
     assertEquals(201, signedInCode, signedInBody)
   }
+
+  /** A socket to [started]'s session, by its secret or an agent's token, and what it is sent. */
+  private fun socket(
+    started: JsonObject,
+    secret: String,
+  ): Pair<WebSocket, LinkedBlockingQueue<JsonObject>> {
+    val messages = LinkedBlockingQueue<JsonObject>()
+    val path = started["socketPath"]!!.jsonPrimitive.content
+    val socket =
+      client.newWebSocket(
+        Request.Builder().url("ws://127.0.0.1:$port$path?secret=$secret").build(),
+        object : WebSocketListener() {
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            messages += json(text)
+          }
+        },
+      )
+    return socket to messages
+  }
+
+  private fun LinkedBlockingQueue<JsonObject>.await(
+    what: String,
+    matches: (JsonObject) -> Boolean,
+  ): JsonObject {
+    val until = System.currentTimeMillis() + 10_000
+    while (System.currentTimeMillis() < until) {
+      poll(100, TimeUnit.MILLISECONDS)?.takeIf(matches)?.let {
+        return it
+      }
+    }
+    error("never saw $what")
+  }
+
+  private fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.content
+
+  private fun JsonObject.input() =
+    (this["event"] as? JsonObject)?.takeIf { it.text("event") == "input" }
+
+  /** The person's link for an agent: its session's id and token. */
+  private fun share(started: JsonObject): Pair<String, String> {
+    val (code, text) =
+      call(
+        started.text("statusPath") + "/agent",
+        "POST",
+        headers = mapOf(SIMULATOR_SECRET_HEADER to started.text("secret")!!),
+      )
+    assertEquals(200, code, text)
+    val (id, token) = json(text).text("path")!!.removePrefix("/agent#").split('.')
+    return id to token
+  }
+
+  @Test
+  fun `an agent with the link drives the session but does not own it`() {
+    start()
+    registerPair()
+    val started = startSession("phone").second
+    awaitLive(started)
+    val path = started.text("statusPath")!!
+    val owner = mapOf(SIMULATOR_SECRET_HEADER to started.text("secret")!!)
+    // Not shared until the person makes a link, and the same link until they stop.
+    val (id, token) = share(started)
+    assertEquals(started.text("sessionId"), id)
+    assertTrue(token != started.text("secret"))
+    assertEquals(token, share(started).second)
+    val agent = mapOf(SIMULATOR_SECRET_HEADER to token, SIMULATOR_AGENT_NAME_HEADER to "Claude")
+
+    val (code, status) = call(path, headers = agent)
+    assertEquals(200, code, status)
+    assertFalse(started.text("secret")!! in status, "the secret is never told")
+    assertEquals("operator", json(status).text("tier"))
+    val tap = """{"cmd":"tap","x":10,"y":20}""".toByteArray()
+    assertEquals(200, call("$path/commands", "POST", tap, headers = agent).first)
+    assertEquals(200, call("$path/screenshot", headers = agent).first)
+
+    // Ending it, handing it over, sharing it on and answering for the person are the person's.
+    assertEquals(403, call(path, "DELETE", headers = agent).first)
+    assertEquals(403, call("$path/handoff", "POST", headers = agent).first)
+    assertEquals(403, call("$path/agent", "POST", headers = agent).first)
+    assertEquals(403, call("$path/agent", "DELETE", headers = agent).first)
+    val hosts = """{"cmd":"hosts","allow":["example.com"]}""".toByteArray()
+    val (refused, why) = call("$path/commands", "POST", hosts, headers = agent)
+    assertEquals(422, refused)
+    assertContains(why, "for the person")
+
+    assertEquals(204, call("$path/agent", "DELETE", headers = owner).first)
+    assertEquals(404, call(path, headers = agent).first)
+    assertEquals(404, call("$path/commands", "POST", tap, headers = agent).first)
+    assertEquals(200, call(path, headers = owner).first)
+    // Shared again, it is another link.
+    assertTrue(token != share(started).second)
+    assertEquals(404, call(path, headers = agent).first)
+  }
+
+  @Test
+  fun `an agent's scenario sees nothing once the person stops sharing`() {
+    start()
+    registerPair()
+    val started = startSession("phone").second
+    awaitLive(started)
+    val token = share(started).second
+    val process = runtime.processes.last()
+    val stopping = Thread {
+      Thread.sleep(500)
+      call(
+        started.text("statusPath") + "/agent",
+        "DELETE",
+        headers = mapOf(SIMULATOR_SECRET_HEADER to started.text("secret")!!),
+      )
+      process.emit(
+        SimulatorDevice.PHONE,
+        json("""{"event":"http","method":"GET","url":"https://later.example/"}"""),
+      )
+    }
+    stopping.start()
+    val (ok, result) =
+      scenario(
+        JsonObject(started + ("secret" to JsonPrimitive(token))),
+        """{"steps": [
+             {"snapshot": "before"},
+             {"sleep": 1500, "expect": {"events.0": null}},
+             {"snapshot": "after"}
+           ]}""",
+      )
+    stopping.join()
+    assertEquals(200, ok, "$result")
+    assertEquals(setOf("before"), result["snapshots"]!!.jsonObject.keys, "$result")
+    assertContains(result.toString(), "stopped sharing")
+    assertTrue("later.example" !in result.toString(), "$result")
+  }
+
+  @Test
+  fun `a person and an agent see each other's input`() {
+    start()
+    registerPair()
+    val started = startSession("phone").second
+    awaitLive(started)
+    val token = share(started).second
+    val (page, toPage) = socket(started, started.text("secret")!!)
+    val (agent, toAgent) = socket(started, token)
+    try {
+      toPage.await("the page's lane") { it.text("type") == "lane" }
+      toAgent.await("the agent's lane") { it.text("type") == "lane" }
+      agent.send("""{"type":"hello","name":"Claude\u0007 "}""")
+      toPage.await("the agent's name") {
+        it.text("type") == "agents" &&
+          it["agents"]!!.jsonArray.map { a -> a.jsonPrimitive.content } == listOf("Claude")
+      }
+
+      agent.send("""{"type":"command","id":1,"cmd":"tap","x":100,"y":200}""")
+      val seen = toPage.await("the agent's tap") { it.input() != null }
+      assertEquals("phone", seen.text("device"))
+      assertEquals("agent", seen.input()!!.text("by"))
+      assertEquals("Claude", seen.input()!!.text("name"))
+      assertEquals("tap", seen.input()!!.text("cmd"))
+      assertEquals("100", seen.input()!!.text("x"))
+
+      // A person's touches are told as what they made; what they typed only as its length.
+      page.send("""{"type":"command","cmd":"touch","action":"down","x":50,"y":500}""")
+      page.send("""{"type":"command","cmd":"touch","action":"move","x":50,"y":300}""")
+      page.send("""{"type":"command","cmd":"touch","action":"up","x":50,"y":100}""")
+      page.send("""{"type":"command","cmd":"text","text":"hunter2"}""")
+      page.send("""{"type":"command","cmd":"uimode"}""")
+      page.send("""{"type":"command","cmd":"back"}""")
+      val told = List(3) { toAgent.await("the person's input") { it.input() != null }.input()!! }
+      assertEquals(listOf("swipe", "text", "back"), told.map { it.text("cmd") })
+      assertTrue(told.all { it.text("by") == "person" })
+      assertEquals("100.0", told[0].text("y2"))
+      assertEquals("7", told[1].text("length"))
+      assertFalse("hunter2" in told.toString())
+
+      call(
+        started.text("statusPath") + "/agent",
+        "DELETE",
+        headers = mapOf(SIMULATOR_SECRET_HEADER to started.text("secret")!!),
+      )
+      val ended = toAgent.await("the end") { it.text("type") == "ended" }
+      assertEquals("simulator_share_stopped", ended.text("code"))
+      toPage.await("nobody here") {
+        it.text("type") == "agents" && it["agents"]!!.jsonArray.isEmpty()
+      }
+    } finally {
+      page.cancel()
+      agent.cancel()
+    }
+  }
+
+  @Test
+  fun `a member reads their session's log and so does their agent, but an embed's visitor may not`() {
+    start()
+    registerPair(
+      config =
+        """{"access":"signed-in","embed":{"enabled":true,"anonymous":true,"origins":["https://docs.example"]}}""",
+    )
+    signedIn = "github:octocat"
+    val started = startSession("phone", admin = false).second
+    awaitLive(started)
+    val path = started.text("statusPath")!!
+    val dump = """{"cmd":"logcat","op":"dump","tail":10}""".toByteArray()
+    val clear = """{"cmd":"logcat","op":"clear"}""".toByteArray()
+    for (secret in listOf(started.text("secret")!!, share(started).second)) {
+      val headers = mapOf(SIMULATOR_SECRET_HEADER to secret)
+      val (code, text) = call("$path/commands", "POST", dump, headers = headers)
+      assertEquals(200, code, text)
+      assertContains(call("$path/commands", "POST", clear, headers = headers).second, "operator")
+    }
+
+    signedIn = null
+    val embed = startSession("phone", admin = false, extra = ""","embed":true""").second
+    awaitLive(embed)
+    val headers = mapOf(SIMULATOR_SECRET_HEADER to embed.text("secret")!!)
+    val (refused, why) =
+      call(embed.text("statusPath") + "/commands", "POST", dump, headers = headers)
+    assertEquals(422, refused, why)
+    val (shareCode, _) = call(embed.text("statusPath") + "/agent", "POST", headers = headers)
+    assertEquals(403, shareCode)
+  }
+
+  @Test
+  fun `the link's page tells an agent how to use it`() {
+    start()
+    val (code, text) = call("/agent")
+    assertEquals(200, code)
+    assertContains(text, "simulator_attach")
+    assertContains(text, "API=\"\$HOST$SIMULATOR_API/sessions/")
+  }
 }

@@ -889,9 +889,14 @@ object SimulatorControlPolicy {
   /** The most microphone samples a viewer sends at once: about a second at 48 kHz. */
   const val MICROPHONE_SAMPLES_BYTES = 128 * 1024
 
-  /** Command names [tier] may send, for the lane message and the API's discovery. */
-  fun commands(tier: Tier): List<String> =
-    SPECS.filterValues { allows(tier, it.tier) }.keys.sorted()
+  /**
+   * Command names [tier] may send, for the lane message and the API's discovery; [logs] as [check]
+   * takes it.
+   */
+  fun commands(tier: Tier, logs: Boolean = false): List<String> =
+    SPECS.filter { (cmd, spec) -> allows(tier, spec.tier) || (logs && cmd == LOGCAT) }.keys.sorted()
+
+  private const val LOGCAT = "logcat"
 
   private fun allows(caller: Tier, needed: Tier) = caller == Tier.OPERATOR || needed == Tier.VIEWER
 
@@ -899,13 +904,24 @@ object SimulatorControlPolicy {
    * Check [message] (`{"cmd":…, "device"?:…, …args}`) for a session running [devices] by a caller
    * of [tier]. Unknown keys are dropped; a known key with a bad value refuses the whole command, so
    * a typo is reported rather than silently sent without it.
+   *
+   * [logs] lets a viewer read the log ([SimulatorSessions.Session.readsLogs]), not clear it.
    */
-  fun check(message: JsonObject, devices: List<SimulatorDevice>, tier: Tier): Decision {
+  fun check(
+    message: JsonObject,
+    devices: List<SimulatorDevice>,
+    tier: Tier,
+    logs: Boolean = false,
+  ): Decision {
     val cmd =
       (message["cmd"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         ?: return Decision.Refused("a command needs a \"cmd\"")
     val spec = SPECS[cmd] ?: return Decision.Refused("\"$cmd\" is not a command this server offers")
-    if (!allows(tier, spec.tier)) {
+    val readsLog =
+      logs &&
+        cmd == LOGCAT &&
+        (message["op"] as? JsonPrimitive)?.contentOrNull.let { it == null || it == "dump" }
+    if (!allows(tier, spec.tier) && !readsLog) {
       return Decision.Refused("\"$cmd\" needs operator access")
     }
     val named = (message["device"] as? JsonPrimitive)?.contentOrNull

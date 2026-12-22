@@ -1029,6 +1029,7 @@ internal object SimulatorSession {
           Daemon(sessionName, socketPath) {
             ProcessBuilder(childCommand)
               .directory(File(System.getProperty("user.dir") ?: "."))
+              .apply { environment()[LocalShare.NAME_ENV] = sessionName }
               .start()
           }
         Runtime.getRuntime().addShutdownHook(Thread { daemon.close() })

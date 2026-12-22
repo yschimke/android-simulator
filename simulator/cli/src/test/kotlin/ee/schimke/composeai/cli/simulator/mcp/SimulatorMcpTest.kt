@@ -2126,4 +2126,96 @@ class SimulatorMcpTest {
       idleMcp.shutdown()
     }
   }
+
+  /** A child that carries someone else's session: its log is on the device, not its stderr. */
+  private val joined =
+    """
+    echo '{"event":"launch","apps":["phone"]}'
+    echo '{"event":"ready","device":"phone","package":"com.example"}'
+    while read -r line; do
+      id=${'$'}(echo "${'$'}line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      echo "{\"id\":${'$'}id,\"ok\":true,\"result\":{\"entries\":[{\"time\":\"10:00\",\"level\":\"E\",\"tag\":\"App\",\"message\":\"boom\"}]}}"
+    done
+    """
+      .trimIndent()
+
+  private fun joining(
+    starts: MutableList<List<String>>,
+    children: MutableList<Process>,
+    script: String = joined,
+    idleTimeoutMs: Long = 0,
+  ) =
+    SimulatorMcp(
+      start = { args, _ ->
+        starts += args
+        ProcessBuilder("bash", "-c", script).start().also { children += it }
+      },
+      commandTimeoutMs = 10_000,
+      bridgeFile = null,
+      idleTimeoutMs = idleTimeoutMs,
+    )
+
+  @Test
+  fun `attach joins a shared link with its token off the command line, and stop only leaves`() {
+    val starts = mutableListOf<List<String>>()
+    val children = mutableListOf<Process>()
+    val heard = tmp.newFile("link")
+    val mcp = joining(starts, children, "read -r link; echo \"\$link\" > $heard\n$joined", 1)
+    try {
+      runBlocking {
+        val link = "https://sim.coo.ee/agent#session1.secret-token"
+        val result =
+          mcp.handle(
+            SimulatorMcp.ATTACH,
+            buildJsonObject {
+              put("link", link)
+              put("name", "Claude")
+            },
+          )!!
+        assertThat(result.isError).isNull()
+        assertThat(starts.single())
+          .containsExactly("remote", "attach", "-", "--name", "Claude")
+          .inOrder()
+        assertThat(heard.readText().trim()).isEqualTo(link)
+        assertThat(result.content.toString()).doesNotContain("secret-token")
+        // Someone else's session is not this server's to reap.
+        assertThat(mcp.reapIdleSimulators(System.nanoTime() + 1_000_000_000_000)).isEqualTo(0)
+        val logs = mcp.handle(SimulatorMcp.LOGS, JsonObject(emptyMap()))!!
+        assertThat((logs.content.first() as ContentBlock.Text).text).isEqualTo("10:00 E/App: boom")
+        val stopped = mcp.handle(SimulatorMcp.STOP, JsonObject(emptyMap()))!!
+        assertThat(stopped.structuredContent!!["sessionStillRunning"]!!.jsonPrimitive.boolean)
+          .isTrue()
+        assertThat(children.single().isAlive).isFalse()
+      }
+    } finally {
+      mcp.shutdown()
+    }
+  }
+
+  @Test
+  fun `attach joins the only other session here, and lists them when there are more`() {
+    val starts = mutableListOf<List<String>>()
+    val mcp = joining(starts, mutableListOf())
+    // Its own children are not someone else's: this JVM's child stands for one.
+    val own = ProcessBuilder("sleep", "30").start()
+    fun session(pid: Long, name: String) =
+      ee.schimke.composeai.cli.simulator.LocalShare.Running(pid, name, null, null)
+    try {
+      runBlocking {
+        mcp.localSessions = { listOf(session(own.pid(), "mine"), session(1, "ide")) }
+        assertThat(mcp.handle(SimulatorMcp.ATTACH, JsonObject(emptyMap()))!!.isError).isNull()
+        assertThat(starts.single().take(2)).containsExactly("attach", "1").inOrder()
+
+        mcp.localSessions = { listOf(session(1, "ide"), session(2, "desktop")) }
+        val several = mcp.handle(SimulatorMcp.ATTACH, JsonObject(emptyMap()))!!
+        assertThat(several.isError).isTrue()
+        assertThat(several.structuredContent!!["sessions"]!!.jsonArray).hasSize(2)
+        val bad = buildJsonObject { put("link", "https://example.com/nope") }
+        assertThat(mcp.handle(SimulatorMcp.ATTACH, bad)!!.isError).isTrue()
+      }
+    } finally {
+      own.destroy()
+      mcp.shutdown()
+    }
+  }
 }

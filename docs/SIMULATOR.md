@@ -992,6 +992,36 @@ once for each stall, and commands answer again when the main thread is free. `--
 instruments a class the app loads does not count. The [`anr.*` findings](#runtime-findings---findings)
 are the earlier, opt-in warnings (2 s, and any blocking call).
 
+### Sharing a session
+
+A person and an agent can use the same simulator at once. A simulator whose control channel is on
+stdio (an IDE's, `start`'s, the MCP server's, with or without `--adb`) and a `--desktop` window can
+be joined from the same account on the same machine:
+
+```sh
+android-simulator attach --list           # the sessions here, as JSON
+android-simulator attach                  # join the only one; or name it: attach <name|pid>
+```
+
+`attach` is `--control stdio` again: commands on stdin, replies (with your own `id`s) and events on
+stdout, starting with the `ready` of each app. Its end leaves the session running, as `quit` sent
+through it does. An agent does the same with the MCP tool `simulator_attach`, and then
+`simulator_command`, `simulator_screenshot` and `simulator_logs` as for a simulator it launched;
+`simulator_stop` only leaves.
+
+Each side hears what the other did, as an `input` event:
+`{"event":"input","by":"agent","name":"Claude","cmd":"tap","x":183,"y":348}`. `by` is `person` (the
+window), `agent` (joined) or `host` (whoever launched it). A touch is told once, as the tap, long
+press or swipe it made; typed text by its `length` alone; reads not at all. `agent` events (`state`
+`joined` or `left`) say who is there, and the desktop window shows them.
+
+Each session listens on a Unix socket under the cache directory (`simulator/shared`) that only its
+own user can open. Whoever joins can do everything the control channel can, as that user already
+could. `ANDROID_SIMULATOR_SHARE=0` in a launch's environment turns it off, and
+`ANDROID_SIMULATOR_SESSION_NAME` names the session. A plain windowed launch, with neither
+`--desktop` nor `--control stdio`, has no channel to join. For a session on a server, see
+[Joining a session someone shared](#joining-a-session-someone-shared).
+
 Each command's arguments are in a JSON Schema,
 [`docs/schema/android-simulator-control.schema.json`](schema/android-simulator-control.schema.json),
 which this table and the Python client's `sim.commands` methods are generated from
@@ -5858,6 +5888,23 @@ app's APKs and keeps each only if its SHA-256 is the one the service sent. `remo
 <phone.apk> [--pair <watch.apk>] [launch flags…]` would. Nothing is converted on the service: the
 local simulator converts and caches the APKs as it does any other. An app's operator decides whether
 it may be downloaded (its config's `"download": true`); the operator always may.
+
+#### Joining a session someone shared
+
+On a session's page, **Share with an agent** makes a link, `https://<server>/agent#<session>.<token>`.
+Give it to the MCP tool `simulator_attach` (`link`), or:
+
+```sh
+android-simulator remote attach - --name Claude   # reads the link from stdin's first line
+```
+
+It then speaks `--control stdio` as `remote run` does, beside the person at the page: they see who
+joined and where it taps, and what they do arrives as [`input` events](#sharing-a-session). The link
+is all it needs, so no sign-in of yours is sent. It allows the commands the session itself does, and
+its end leaves the session running. What the link may do is in
+[SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md#sharing-a-session-with-an-agent).
+
+#### Signing in
 
 **Who you are.** `remote login` opens the service's sign-in in the browser, and the service hands
 this machine a token, good for a week, kept in `remote.json` under the per-user config directory

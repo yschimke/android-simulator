@@ -54,6 +54,7 @@ internal class RemoteCommand(
         "pull" -> pull(rest)
         "local" -> local(rest)
         "handoff" -> exitProcess(handoff(rest))
+        "attach" -> exitProcess(attach(rest))
         else -> fail("unknown remote command: $verb\n\n$USAGE")
       }
     } catch (e: RemoteServer.RemoteException) {
@@ -382,6 +383,58 @@ internal class RemoteCommand(
     }
   }
 
+  /**
+   * `remote attach <link>`: drive a session its person shared ("Share with an agent" on its page)
+   * beside them. `-` reads the link from the first line of stdin, which keeps its token off the
+   * command line. The link is all it takes: this machine's own sign-in is not sent to its server.
+   */
+  fun attach(
+    rest: List<String>,
+    input: java.io.BufferedReader = System.`in`.bufferedReader(Charsets.UTF_8),
+    out: java.io.PrintStream = System.out,
+  ): Int {
+    val arg =
+      parse(rest).appId ?: fail("remote attach takes the link the session's page gave\n\n$USAGE")
+    val link = if (arg == "-") input.readLine() ?: fail("no link on stdin") else arg
+    val (url, id, token) = RemoteServer.agentLink(link)
+    val server = RemoteServer(url, RemoteAuth.Anonymous)
+    val asked =
+      RemoteServer.Session(
+        id = id,
+        secret = token,
+        appId = "",
+        mode = "",
+        devices = emptyList(),
+        tier = "viewer",
+        version = null,
+        agentName = rest.option("--name") ?: "Agent",
+      )
+    val status =
+      try {
+        server.status(asked)
+      } catch (e: RemoteServer.RemoteException) {
+        if (e.status != 404) throw e
+        fail("that session has ended, or the person stopped sharing it; ask them for a new link")
+      }
+    val session =
+      asked.copy(
+        appId = status.string("appId").orEmpty(),
+        mode = status.string("mode").orEmpty(),
+        devices =
+          status["devices"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
+        tier = status.string("tier") ?: "viewer",
+        version = status.string("version"),
+      )
+    return RemoteBridge(
+        server,
+        out = out,
+        err = System.err,
+        window = "--window" in rest,
+        keep = true,
+      )
+      .run(session.appId, null, null, input, attach = session)
+  }
+
   /** A handoff link's server (absent for a bare code) and code. */
   private fun handoffLink(arg: String): Pair<String?, String> {
     if (!arg.startsWith("$HANDOFF_SCHEME://")) return null to arg
@@ -599,7 +652,8 @@ internal class RemoteCommand(
         // `remote run` is the control channel already; a local launch takes them as they are.
         !passThrough && (arg == "--headless" || arg.startsWith("--control=")) -> i++
         !passThrough && arg == "--control" -> i += 2
-        appId == null && !arg.startsWith("-") -> {
+        // A bare `-` is stdin, where `attach` reads its link.
+        appId == null && (arg == "-" || !arg.startsWith("-")) -> {
           appId = arg
           i++
         }
@@ -667,6 +721,7 @@ internal class RemoteCommand(
         "--mode",
         "--version",
         "--device",
+        "--name",
         "--transport",
         "-o",
         "--out",
@@ -701,6 +756,11 @@ internal class RemoteCommand(
         handoff <link>              continue a session the web viewer handed over ("Continue on
                                     desktop"): android-simulator://handoff?server=…&code=…;
                                     streamed in a window, or resumed here from its state
+        attach <link|-> [--name <what to call you>] [--window]
+                                    join a session its person shared with "Share with an agent"
+                                    (https://<server>/agent#…) and drive it beside them, as `run`
+                                    does; what they do arrives as `input` events. The end of
+                                    stdin leaves it running. `-` reads the link from stdin.
 
       Credentials, first match wins: --admin-token-file <file> or ANDROID_SIMULATOR_ADMIN_TOKEN
       (the operator), ANDROID_SIMULATOR_TOKEN (a token from login), then the one `remote login`

@@ -621,7 +621,7 @@
   function attachSession(body) {
     session = body;
     audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
-    $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true; $('sim-live').hidden = false; $('sim-desktop').hidden = !!cfg.embed; liveStage(null);
+    $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true; $('sim-live').hidden = false; $('sim-desktop').hidden = !!cfg.embed; $('sim-agent').hidden = !!cfg.embed; liveStage(null);
     sessionDevices = (body.devices || []).concat(body.pending || []);
     renderPlan();
     connect();
@@ -1088,6 +1088,7 @@
         if (e.event === 'camera') cameraEvent(m.device, e);
         if (e.event === 'microphone') micEvent(m.device, e);
         if (e.event === 'hostRequest') hostRequest(e);
+        if (e.event === 'input') agentInput(m.device, e);
         log('[' + m.device + '] ' + (e.event || '?') + ' ' + JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'event'))));
         toParent('event', { device: m.device, event: e });
         break;
@@ -1097,6 +1098,7 @@
         else if (!m.ok) log('error: ' + m.error);
         break;
       }
+      case 'agents': agentsHere(m); break;
       case 'error': log('error: ' + (m.message || '')); break;
       case 'ended': if (session) forgetLaunch(session.sessionId); ended(m); break;
     }
@@ -2243,7 +2245,7 @@
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     if (fsOn) exitFull();
-    stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; $('sim-desktop').hidden = true; sideReset(); closeMenus();
+    stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; $('sim-desktop').hidden = true; sharingReset(); sideReset(); closeMenus();
     $('sim-audio').hidden = true; $('sim-stop').hidden = true; $('sim-start').hidden = false; $('sim-start').disabled = false;
     lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); rcDropAll();
     resetPlan();
@@ -3470,6 +3472,7 @@
       on && tabButton('events') && { group: 'View', label: 'Events', run: () => openTab('events') },
       !$('sim-full').hidden && { group: 'View', label: 'Full screen', run: enterFull },
       on && { group: 'Session', label: audioEnabled ? 'Mute sound' : 'Unmute sound', keys: 'Alt+KeyM', run: toggleAudio },
+      on && !cfg.embed && { group: 'Session', label: 'Share with an agent…', run: openShare },
       on && !cfg.embed && { group: 'Session', label: 'Continue on desktop…', keys: 'Alt+KeyD', run: openHandoff },
       on && { group: 'Session', label: 'End session', run: stop },
       !on && !$('sim-start').disabled && { group: 'Session', label: 'Start', run: () => startDevices(available.filter((d) => plan.get(d).shown && plan.get(d).state === 'idle')) },
@@ -3573,6 +3576,99 @@
     const items = globalActions().filter((a) => a.group !== 'Capture' && a.label !== 'End session' && !/sound$/.test(a.label)).map((a) => ({ label: a.label, hint: a.keys, run: a.run }));
     openMenu($('sim-more'), items);
   };
+
+  // ---- Sharing the session with an agent ---------------------------------------------------------
+  // The person makes a link (POST …/agent) and gives it to an agent, which then drives this same
+  // session while they carry on; it works until they stop sharing or the session ends. The server
+  // says who is here (`agents`) and what each agent does (`input` events), shown where it did it.
+  const sharing = { shared: false, agents: [] };
+  function agentRequest(method) {
+    return fetch(cfg.api + '/sessions/' + encodeURIComponent(session.sessionId) + '/agent', {
+      method, credentials: 'same-origin', headers: { 'X-Simulator-Session-Secret': session.secret },
+    });
+  }
+  async function openShare() {
+    closeMenus();
+    if (!session || cfg.embed) return;
+    const body = $('sim-share-body'); body.innerHTML = '';
+    body.appendChild(el('p', null, 'Making the link…'));
+    if (!$('sim-share').open) $('sim-share').showModal();
+    let r = null, res = {};
+    try { r = await agentRequest('POST'); res = await r.json().catch(() => ({})); } catch (_) { res = { reason: 'Could not reach the server.' }; }
+    body.innerHTML = '';
+    if (!r || !r.ok) { body.appendChild(el('p', 'error', res.reason || 'Could not share the session.')); return; }
+    const link = location.origin + res.path;
+    body.appendChild(el('p', 'muted', 'Give this link to your agent. It drives this same session, and you can both use it at once.'));
+    const code = el('code', 'cmd', link); code.id = 'sim-share-link'; body.appendChild(code);
+    const row = el('div', 'row2');
+    const copy = el('button', 'primary', 'Copy for an agent'); copy.type = 'button';
+    copy.onclick = async () => {
+      const text = 'Join the Android simulator session I have open, and drive it with me: ' + link
+        + '\nUse simulator_attach with that link if you have the android-simulator tools; otherwise read ' + location.origin + '/agent';
+      try { await navigator.clipboard.writeText(text); toast('Copied. Paste it to your agent'); } catch (_) { toast('The browser did not let the page copy; select the link instead.'); }
+    };
+    const stopIt = el('button', null, 'Stop sharing'); stopIt.type = 'button';
+    stopIt.onclick = async () => {
+      let done = false;
+      try { done = (await agentRequest('DELETE')).ok; } catch (_) {}
+      if (!done) { toast('Could not stop sharing: the server did not answer.'); return; }
+      $('sim-share').close(); toast('Stopped sharing; the link no longer works');
+    };
+    row.append(copy, stopIt); body.appendChild(row);
+    const who = el('p', 'share-who'); who.id = 'sim-share-who'; who.setAttribute('role', 'status'); body.appendChild(who);
+    body.appendChild(el('p', 'muted small', 'Anyone with the link can see the screen and control the app' + (res.logs ? ', and read its log,' : '')
+      + ' until you stop sharing or the session ends. They cannot end the session or let the app reach new hosts.'));
+    agentsShown();
+    copy.focus();
+  }
+  function agentsHere(m) {
+    const was = sharing.agents;
+    sharing.shared = !!m.shared; sharing.agents = Array.isArray(m.agents) ? m.agents.map(String) : [];
+    const came = sharing.agents.filter((a) => !was.includes(a)), left = was.filter((a) => !sharing.agents.includes(a));
+    if (came.length) toast(came.join(', ') + ' joined this session');
+    else if (left.length && sharing.shared) toast(left.join(', ') + ' left');
+    agentsShown();
+  }
+  function agentsShown() {
+    const n = sharing.agents.length, b = $('sim-agent'), who = $('sim-agent-who');
+    b.classList.toggle('on', n > 0);
+    who.hidden = !n; who.textContent = n === 1 ? sharing.agents[0] : n + ' agents';
+    b.title = n ? sharing.agents.join(', ') + (n === 1 ? ' is' : ' are') + ' in this session' : 'Share this session with an agent, which drives it with you';
+    b.setAttribute('aria-label', n ? b.title : 'Share with an agent');
+    const line = $('sim-share-who');
+    if (line) line.textContent = n ? 'Here now: ' + sharing.agents.join(', ') : 'Waiting for an agent to join…';
+  }
+  function sharingReset() {
+    sharing.shared = false; sharing.agents = []; agentsShown(); $('sim-agent').hidden = true;
+    if ($('sim-share').open) $('sim-share').close();
+  }
+  // An agent's input, where it landed: a ring for a tap, a line for a swipe, else a caption.
+  function agentInput(device, e) {
+    if (e.by !== 'agent') return;
+    const s = screens.get(screenKey(device, e.display)) || screens.get(screenKey(device));
+    if (!s || !s.screen || !s.w || !s.h) return;
+    const pct = (x, y) => [100 * Number(x) / s.w, 100 * Number(y) / s.h];
+    const name = e.name || 'Agent';
+    let mark, at = null;
+    if (e.cmd === 'swipe' && e.x1 != null && e.x2 != null) {
+      const [x1, y1] = pct(e.x1, e.y1), [x2, y2] = pct(e.x2, e.y2);
+      const NS = 'http://www.w3.org/2000/svg';
+      mark = document.createElementNS(NS, 'svg'); mark.setAttribute('class', 'agent-mark swipe');
+      const line = document.createElementNS(NS, 'line');
+      line.setAttribute('x1', x1 + '%'); line.setAttribute('y1', y1 + '%'); line.setAttribute('x2', x2 + '%'); line.setAttribute('y2', y2 + '%');
+      mark.appendChild(line); at = [x2, y2];
+    } else if ((e.cmd === 'tap' || e.cmd === 'longPress') && e.x != null && e.y != null) {
+      at = pct(e.x, e.y); mark = el('div', 'agent-mark tap'); mark.style.left = at[0] + '%'; mark.style.top = at[1] + '%';
+    }
+    const what = e.cmd === 'text' ? 'typed' : e.cmd === 'key' ? 'pressed ' + [].concat(e.key).join(' ') : at ? '' : e.cmd;
+    const label = el('div', 'agent-mark label' + (at ? '' : ' low'), name + (what ? ': ' + what : ''));
+    if (at) { label.style.left = Math.min(80, Math.max(20, at[0])) + '%'; label.style.top = Math.min(92, at[1]) + '%'; }
+    s.screen.querySelectorAll('.agent-mark').forEach((o) => o.remove());
+    const marks = mark ? [mark, label] : [label];
+    marks.forEach((o) => { o.setAttribute('aria-hidden', 'true'); s.screen.appendChild(o); });
+    setTimeout(() => marks.forEach((o) => o.remove()), 1600);
+  }
+  $('sim-agent').onclick = openShare;
 
   // ---- Moving to and from the desktop app -------------------------------------------------------
   // "Continue on desktop" makes a one-time code (POST …/handoff) and opens the desktop app with
