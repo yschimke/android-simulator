@@ -12,7 +12,6 @@ import androidx.compose.remote.creation.compose.layout.RemoteRow
 import androidx.compose.remote.creation.compose.layout.RemoteText
 import androidx.compose.remote.creation.compose.layout.RemoteTime
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
-import androidx.compose.remote.creation.compose.modifier.alpha
 import androidx.compose.remote.creation.compose.modifier.background
 import androidx.compose.remote.creation.compose.modifier.clip
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
@@ -73,14 +72,19 @@ abstract class FixtureWidget : GlanceWearWidget() {
   abstract fun document(params: WearWidgetParams): WearWidgetData
 }
 
+/**
+ * [textAlpha] fades the texts through their colour: `RemoteModifier.alpha` writes an operation the
+ * renderer on Wear OS 7's emulator image does not support, and Glance Wear throws for it.
+ */
 @RemoteComposable
 @Composable
 private fun Rows(
   lastInsetDp: Float = 0f,
   insetDp: Float = 0f,
-  textAlpha: RemoteFloat = 1f.rf,
+  textAlpha: RemoteFloat? = null,
   alignment: RemoteAlignment.Vertical = RemoteAlignment.Top,
 ) {
+  val textColor = textAlpha?.let { OnSurface.rc.copy(alpha = it) } ?: OnSurface.rc
   RemoteColumn(
     modifier = RemoteModifier.fillMaxSize().clip(),
     verticalArrangement = RemoteArrangement.spacedBy(GAP_DP.rdp, alignment),
@@ -95,9 +99,9 @@ private fun Rows(
         verticalAlignment = RemoteAlignment.CenterVertically,
       ) {
         RemoteBox(RemoteModifier.size(18.rdp).clip(RemoteCircleShape).background(Avatars[i].rc))
-        RemoteColumn(RemoteModifier.alpha(textAlpha)) {
-          RemoteText("Title ${i + 1}".rs, color = OnSurface.rc, fontSize = 11.rsp, maxLines = 1)
-          RemoteText("Room ${i + 1}".rs, color = OnSurface.rc, fontSize = 9.rsp, maxLines = 1)
+        RemoteColumn {
+          RemoteText("Title ${i + 1}".rs, color = textColor, fontSize = 11.rsp, maxLines = 1)
+          RemoteText("Room ${i + 1}".rs, color = textColor, fontSize = 9.rsp, maxLines = 1)
         }
       }
     }

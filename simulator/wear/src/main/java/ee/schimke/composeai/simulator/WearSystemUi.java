@@ -996,7 +996,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
 
   /**
    * One Wear Widget in a tile's place, as Wear OS shows widgets in the tiles carousel: its
-   * container centred on the page under the widget's label, the rest of the screen black.
+   * container a little below the page's centre, under the widget's label, the rest of the screen black.
    */
   private View widgetTilePage(TileHost.Item item) {
     FrameLayout page = new FrameLayout(context);
@@ -1007,10 +1007,16 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     frame.setScaleX(1f);
     frame.setScaleY(1f);
     frame.setAlpha(1f);
-    page.addView(
-        frame,
+    FrameLayout.LayoutParams frameParams =
         new FrameLayout.LayoutParams(
-            dp(container.drawnWidthDp), dp(container.drawnHeightDp), Gravity.CENTER));
+            dp(container.drawnWidthDp),
+            dp(container.drawnHeightDp),
+            Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+    frameParams.bottomMargin =
+        dp(
+            WidgetClient.Container.tileCompatBottomDp(
+                app.getResources().getConfiguration().screenWidthDp));
+    page.addView(frame, frameParams);
     TextView label = text(item.label, 13, 0xFFE8EAED, false);
     label.setGravity(Gravity.CENTER);
     label.setMaxLines(1);

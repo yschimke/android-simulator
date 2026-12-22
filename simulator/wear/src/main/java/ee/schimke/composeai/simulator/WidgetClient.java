@@ -37,6 +37,13 @@ final class WidgetClient {
     void rendered(WidgetClient widget, View view, String error);
   }
 
+  /**
+   * {@code MODIFIER_GRAPHICS_LAYER}, what {@code RemoteModifier.alpha} writes. The renderer on Wear
+   * OS 7's emulator image (1.6.1) does not list it, though AndroidX's Wear Widgets profile does:
+   * the app's Glance Wear throws "Operation 224 is not supported for this version" there.
+   */
+  private static final int GRAPHICS_LAYER = 224;
+
   private static final String PARCEL = "androidx.glance.wear.parcel.";
   private static final String PROTO = "androidx.glance.wear.proto.";
   /** {@code ContainerInfo.CONTAINER_TYPE_LARGE} / {@code _SMALL}. */
@@ -92,14 +99,15 @@ final class WidgetClient {
     }
 
     /**
-     * The slot of a widget shown as a tile. Measured on an API 37 host whose screen is 227dp
-     * across: the request reports 165.6 x 114.2272dp with 8dp of padding, and the document is
-     * drawn over 181.6 x 130.2272dp, the reported size and that padding again. Other screens are
-     * scaled from it, and the 26dp corners are Glance Wear's squircle: neither has been measured.
+     * The slot of a widget shown as a tile, as Wear OS 7's emulator image (API 37, renderer
+     * 1.6.1) asks for and draws it. Its requests report 165.6 x 114.2272dp on a 227dp screen and
+     * 156.8 x 109.0576dp on a 216dp one, each with 8dp of padding and 26dp corners, and the
+     * document is drawn over the reported size and that padding again. Sizes for other screens
+     * are on the line through those two.
      */
     static Container tileCompat(int screenWidthDp) {
-      float width = screenWidthDp * (181.6f / 227f);
-      float height = screenWidthDp * (130.2272f / 227f);
+      float width = screenWidthDp * 0.8f;
+      float height = screenWidthDp * 0.47f + 23.5372f;
       float padding = 8;
       return new Container(
           TILE_COMPAT,
@@ -110,6 +118,14 @@ final class WidgetClient {
           26,
           width,
           height);
+    }
+
+    /**
+     * The space under a compatibility tile, so that it sits below the screen's centre, under its
+     * label: a sixth of the screen, by the tile's place on the same two screens.
+     */
+    static float tileCompatBottomDp(int screenWidthDp) {
+      return screenWidthDp / 6f;
     }
 
     static Container of(int type, boolean round, int screenWidthDp) {
@@ -252,6 +268,7 @@ final class WidgetClient {
       Class<?> operation = load(PROTO + "PlayerOperation");
       List<Object> operations = new ArrayList<>();
       for (Object code : (java.util.Set<?>) known.getClass().getMethod("keySet").invoke(known)) {
+        if (code.equals(GRAPHICS_LAYER)) continue;
         operations.add(
             operation.getConstructor(int.class, byteString).newInstance((Integer) code, empty));
       }
