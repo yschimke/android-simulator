@@ -4922,8 +4922,9 @@ widget in another slot, which the simulator does not have: 187.392x112dp reporte
 8dp larger on each side with 26dp corners, so a fault in the list need not show there. Glance Wear
 keeps a widget to the operations its watch's renderer lists, and throws for any other. `tiles op:renderer
 value:base`, the default, lists Glance Wear's own fallback (renderer 1.6.0). That is all a widget gets on the
-Wear OS 7.0 and 7.1 images, which send no list: `RemoteModifier.alpha` fails there with "Operation 224 is not
-supported for this version". `value:latest` lists everything the player here has, for a watch that lists more.
+Wear OS 7.0 and 7.1 images as shipped, which send no list: `RemoteModifier.alpha` fails there with "Operation 224 is not
+supported for this version". `value:latest` lists what the Play Store's renderer (1.6.5.46)
+does on Wear OS 7.1, graphics layers and core text among them, less the few operations the player here lacks.
 Both get the watch's system data: `health` sets the Wear Health Services values tiles read
 through `PlatformHealthSources` and widgets through Glance Wear's `HealthData`.
 

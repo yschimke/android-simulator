@@ -3,7 +3,7 @@
 compatibility tile, and the scrolling list of widgets Samsung's watches have.
 
     wear_widget_checks.py --cli <android-simulator> --apk <wearwidgets.apk> [--java <JDK 21>]
-                          [--sdk 36] [--screen 227] [--out DIR]
+                          [--sdk 36] [--screen 227] [--renderer base] [--out DIR]
 
 samples/wearwidgets has a correct widget, one widget per fault, and one that draws the frame its
 host reported. Each fault must be measured in its widget and in no other, from the screenshot: the
@@ -131,6 +131,8 @@ def main() -> int:
     ap.add_argument("--java")
     ap.add_argument("--sdk", default="36")
     ap.add_argument("--screen", type=int, default=227, help="the round screen's size in dp")
+    ap.add_argument("--renderer", choices=("base", "latest"), default="base",
+                    help="the watch renderer whose operations the widgets may use")
     ap.add_argument("--out", default="build/wear-widget-checks")
     args = ap.parse_args()
     out = Path(args.out).absolute()
@@ -142,7 +144,8 @@ def main() -> int:
     if args.java:
         command += ["--java", args.java]
     sim = Simulator(command, out / "simulator.stderr.log", dict(os.environ))
-    report: dict = {"screenDp": args.screen, "sdk": args.sdk, "hosts": {}}
+    report: dict = {"screenDp": args.screen, "sdk": args.sdk, "renderer": args.renderer,
+                    "hosts": {}}
     problems: list[str] = []
 
     def expect(what: str, actual, wanted) -> None:
@@ -153,6 +156,7 @@ def main() -> int:
 
     try:
         sim.wait_for(lambda o: o.get("event") == "ready", 300, "ready")
+        sim.command("tiles", op="renderer", value=args.renderer)
         for host in HOSTS:
             results: dict = {}
             report["hosts"][host] = results

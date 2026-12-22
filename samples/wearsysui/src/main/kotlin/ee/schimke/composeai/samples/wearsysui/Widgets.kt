@@ -11,6 +11,7 @@ import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rs
 import androidx.compose.remote.creation.compose.state.rsp
 import androidx.compose.remote.creation.compose.text.RemoteFontWeight
+import androidx.compose.remote.creation.compose.text.RemoteTextStyle
 import androidx.glance.wear.AssociateWithGlanceWearWidget
 import androidx.glance.wear.GlanceWearWidget
 import androidx.glance.wear.GlanceWearWidgetService
@@ -38,7 +39,13 @@ class NextTask : GlanceWearWidget() {
       verticalArrangement = RemoteArrangement.Center,
       horizontalAlignment = RemoteAlignment.CenterHorizontally,
     ) {
-      RemoteText("Next".rs, color = PRIMARY.rc, fontSize = 13.rsp)
+      // Letter spacing is one of the things only a newer renderer's core text draws.
+      RemoteText(
+        "Next".rs,
+        color = PRIMARY.rc,
+        fontSize = 13.rsp,
+        style = RemoteTextStyle(letterSpacing = 2.rsp),
+      )
       RemoteText(
         MainActivity.TASKS.first().rs,
         color = ON_SURFACE.rc,

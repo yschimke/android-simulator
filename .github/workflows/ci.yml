@@ -160,10 +160,12 @@ jobs:
           - name: wear-widgets
             build: :simulator-cli:installDist :samples:wearwidgets:assembleDebug
             run: |
-              for screen in 227 216; do
+              for run in "227 base" "216 base" "227 latest"; do
+                read -r screen renderer <<< "$run"
                 python3 .github/sysui/wear_widget_checks.py --cli "$CLI" \
                   --apk samples/wearwidgets/build/outputs/apk/debug/wearwidgets-debug.apk \
-                  --screen "$screen" --java "$JAVA_HOME_21_X64" --out "build/wear-widget-checks/$screen"
+                  --screen "$screen" --renderer "$renderer" --java "$JAVA_HOME_21_X64" \
+                  --out "build/wear-widget-checks/$screen-$renderer"
               done
     env:
       CLI: simulator/cli/build/install/android-simulator/bin/android-simulator
