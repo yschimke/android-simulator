@@ -37,6 +37,7 @@ import kotlinx.serialization.json.jsonPrimitive
 class RemoteBridgeTest {
   private val dir: File = Files.createTempDirectory("remote").toFile()
   private val commands = CopyOnWriteArrayList<JsonObject>()
+  private val agentNames = CopyOnWriteArrayList<String?>()
   private val deleted = AtomicInteger()
   private val statusCalls = AtomicInteger()
   private var apkSha: String? = null
@@ -102,6 +103,7 @@ class RemoteBridgeTest {
       method == "POST" && path == "$api/sessions/abc/commands" && secretOk -> {
         val command = RemoteServer.parse(ex.requestBody.readBytes().decodeToString()).jsonObject
         commands += command
+        agentNames += ex.requestHeaders.getFirst(RemoteServer.AGENT_NAME_HEADER)
         if (command["cmd"]?.jsonPrimitive?.content == "shell") {
           json(422, """{"type":"result","ok":false,"error":"\"shell\" is not a command"}""")
         } else {
@@ -200,6 +202,10 @@ class RemoteBridgeTest {
     assertEquals("true", shotReply["ok"]!!.jsonPrimitive.content, shotReply.toString())
     assertEquals("4", shotReply["result"]!!.jsonObject["width"]!!.jsonPrimitive.content)
     assertContentEquals(png, shot.readBytes())
+    // And with no path it is in the reply, as a local simulator's.
+    send("""{"id":11,"cmd":"screenshot"}""")
+    val inline = stdout.until { "id" in it }["result"]!!.jsonObject["png"]!!.jsonPrimitive.content
+    assertContentEquals(png, java.util.Base64.getDecoder().decode(inline))
     assertTrue(commands.none { it["cmd"]?.jsonPrimitive?.content == "screenshot" })
 
     send("""{"id":10,"cmd":"quit"}""")
@@ -349,5 +355,46 @@ class RemoteBridgeTest {
     assertFalse(credentials.remove("https://sim.example"))
     assertNull(credentials.entry("https://sim.example"))
     assertEquals("https://sim.example", credentials.defaultServer())
+  }
+
+  @Test
+  fun `a shared session's link is its server, session and token, and nothing else is one`() {
+    assertEquals(
+      Triple("https://sim.coo.ee", "abc-1", "tok_2"),
+      RemoteServer.agentLink(" https://sim.coo.ee/agent#abc-1.tok_2\n"),
+    )
+    for (bad in
+      listOf(
+        "https://sim.coo.ee/agent",
+        "https://sim.coo.ee/agent#abc",
+        "https://sim.coo.ee/session/abc",
+        "https://a@evil.example/x/agent#abc.tok",
+        "http://sim.coo.ee/agent#abc.tok",
+      )) {
+      assertFailsWith<IllegalArgumentException>(bad) { RemoteServer.agentLink(bad) }
+    }
+  }
+
+  @Test
+  fun `attaching by link drives the shared session and leaves it running`() {
+    val stdout = Lines()
+    val input = PipedWriter()
+    val reader = PipedReader(input).buffered()
+    val runner = thread {
+      RemoteCommand(emptyList()) { error("nothing runs here") }
+        .attach(listOf("-", "--name", "Claude"), reader, PrintStream(stdout, true))
+    }
+    input.write("$base/agent#abc.s3cret\n")
+    input.write("""{"id":7,"cmd":"tap","x":1,"y":2}""" + "\n")
+    input.flush()
+    val reply = stdout.until { "id" in it }
+    assertEquals("7", reply["id"]!!.jsonPrimitive.content)
+    assertEquals("true", reply["ok"]!!.jsonPrimitive.content, reply.toString())
+    assertEquals("tap", commands.single()["cmd"]?.jsonPrimitive?.content)
+    assertEquals(listOf<String?>("Claude"), agentNames.distinct())
+    input.close()
+    runner.join(10_000)
+    assertFalse(runner.isAlive)
+    assertEquals(0, deleted.get(), "the person's session is left running")
   }
 }

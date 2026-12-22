@@ -53,6 +53,8 @@ internal class RemoteServer(
     val devices: List<String>,
     val tier: String,
     val version: String?,
+    /** Joined with an agent's link (`remote attach`): what the person there sees it called. */
+    val agentName: String? = null,
   )
 
   /** A downloaded APK, checked against the hash the service sent with it. */
@@ -232,8 +234,10 @@ internal class RemoteServer(
       .header("Accept", "application/json")
       .also { builder ->
         // A session's routes need only its secret; the account's credential goes no further.
-        if (session != null) builder.header(SECRET_HEADER, session.secret)
-        else
+        if (session != null) {
+          builder.header(SECRET_HEADER, session.secret)
+          session.agentName?.let { builder.header(AGENT_NAME_HEADER, headerValue(it)) }
+        } else
           when (auth) {
             is RemoteAuth.Operator -> builder.header(ADMIN_HEADER, auth.token)
             is RemoteAuth.Bearer -> builder.header("Authorization", "Bearer ${auth.token}")
@@ -265,6 +269,7 @@ internal class RemoteServer(
     const val DEFAULT_SERVER = "https://sim.coo.ee"
     const val API = "/api/simulator/v1"
     const val SECRET_HEADER = "X-Simulator-Session-Secret"
+    const val AGENT_NAME_HEADER = "X-Simulator-Agent-Name"
     const val ADMIN_HEADER = "X-Simulator-Admin-Token"
     const val APK_SHA256_HEADER = "X-Simulator-Apk-Sha256"
     const val APK_PACKAGE_HEADER = "X-Simulator-Apk-Package"
@@ -300,6 +305,27 @@ internal class RemoteServer(
       }
       return "$scheme://$host" + if (uri.port >= 0) ":${uri.port}" else ""
     }
+
+    /** [name] as a header may carry it: printable ASCII. */
+    private fun headerValue(name: String) =
+      name.map { if (it in ' '..'~') it else '?' }.joinToString("")
+
+    /**
+     * An agent's link, `https://<server>/agent#<session>.<token>`, as its server, session and
+     * token.
+     */
+    fun agentLink(link: String): Triple<String, String, String> {
+      val match =
+        AGENT_LINK.matchEntire(link.trim())
+          ?: throw IllegalArgumentException(
+            "not a link to a shared session (https://<server>/agent#<session>.<token>); copy it " +
+              "from \"Share with an agent\" on the session's page",
+          )
+      val (server, id, token) = match.destructured
+      return Triple(normalizeUrl(server), id, token)
+    }
+
+    private val AGENT_LINK = Regex("(https?://[^/#?]+)/agent#([A-Za-z0-9_-]+)\\.([A-Za-z0-9_-]+)")
 
     fun parse(text: String): JsonElement = json.parseToJsonElement(text)
 

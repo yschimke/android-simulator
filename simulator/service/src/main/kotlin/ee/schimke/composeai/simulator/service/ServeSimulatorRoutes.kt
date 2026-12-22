@@ -29,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -150,6 +151,9 @@ class ServeSimulator(
 
 internal const val SIMULATOR_API = "/api/simulator/v1"
 internal const val SIMULATOR_SECRET_HEADER = "X-Simulator-Session-Secret"
+
+/** What an agent sharing a session calls itself, for the person to see. */
+internal const val SIMULATOR_AGENT_NAME_HEADER = "X-Simulator-Agent-Name"
 
 /** A downloaded APK's SHA-256 (hex), package and release, for the client to check and name it. */
 internal const val SIMULATOR_APK_SHA256_HEADER = "X-Simulator-Apk-Sha256"
@@ -403,6 +407,7 @@ private const val MAX_COMMAND_BYTES = 6 * 1024 * 1024
  * |`GET /api/simulator/v1/status`, `GET …/apps`                                             |anyone; apps listed are the ones the caller could start                                                                                |
  * |`POST …/apps/{appId}/sessions`                                                           |the operator; a signed-in account for an app whose `access` is `signed-in`; an embed with a valid token, or of an `anonymous` embed app|
  * |`…/sessions/{id}` status, commands, scenario, screenshot, socket, `DELETE`               |the session's secret, which only its starter holds                                                                                     |
+ * |the same but `DELETE`, `POST …/handoff` and `…/agent`                                    |an agent, by the token of the link the starter made (`POST …/agent`), until they stop sharing (`DELETE …/agent`)                       |
  *
  * [isOperator] checks the admin token; [signedInActor] names the signed-in account, or null;
  * [clientAddress] keys embed rate limits; [enabled] is `features.simulator`. `GET /` lists the apps
@@ -1113,17 +1118,72 @@ internal fun Route.installSimulatorRoutes(
       request.headers[SIMULATOR_SECRET_HEADER] ?: request.queryParameters["secret"],
     )
 
+  /** The session, for the person who started it or an agent they share it with, and which. */
+  fun ApplicationCall.participant(): Pair<SimulatorSessions.Session, SimulatorActor>? {
+    session()?.let {
+      return it to SimulatorActor(agent = false)
+    }
+    val token = request.headers[SIMULATOR_SECRET_HEADER] ?: request.queryParameters["secret"]
+    val shared = sessions.shared(parameters["sessionId"].orEmpty(), token) ?: return null
+    val actor =
+      SimulatorActor(
+        agent = true,
+        token = token,
+        name = request.headers[SIMULATOR_AGENT_NAME_HEADER],
+      )
+    return shared to actor
+  }
+
+  /** [participant] for a REST route, whose agent is shown as here from now. */
+  fun ApplicationCall.caller(): Pair<SimulatorSessions.Session, SimulatorActor>? =
+    participant()?.also { (session, actor) -> session.sharing.called(actor) }
+
+  /** No session of the caller's own: an agent is told what it may not do, anyone else nothing. */
+  suspend fun ApplicationCall.notTheirs() =
+    if (participant() != null) {
+      problem(
+        HttpStatusCode.Forbidden,
+        "simulator_agent_refused",
+        "only the person who started this session can do that",
+      )
+    } else problem(HttpStatusCode.NotFound, "simulator_session_unknown", "no such session")
+
+  // --- Sharing it with an agent ----------------------------------------------------------------
+
+  // The link an agent drives this same session with (SimulatorSharing); the same one until stopped.
+  post("$SIMULATOR_API/sessions/{sessionId}/agent") {
+    val session = call.session() ?: return@post call.notTheirs()
+    if (session.kind == SimulatorSessions.Kind.EMBED) {
+      return@post call.problem(
+        HttpStatusCode.Forbidden,
+        "simulator_share_refused",
+        "an embedded session stays on its page",
+      )
+    }
+    call.json(
+      HttpStatusCode.OK,
+      SIM_JSON.encodeToString(
+        SimulatorAgentLinkV1.serializer(),
+        SimulatorAgentLinkV1(
+          path = "/agent#${session.id}.${session.sharing.invite()}",
+          logs = session.readsLogs,
+        ),
+      ),
+    )
+  }
+  delete("$SIMULATOR_API/sessions/{sessionId}/agent") {
+    val session = call.session() ?: return@delete call.notTheirs()
+    session.sharing.stop()
+    call.respondText("", status = HttpStatusCode.NoContent)
+  }
+  // What the link is, for an agent that opens it.
+  get("/agent") { call.respondText(SIMULATOR_AGENT_GUIDE, ContentType.Text.Plain) }
+
   // --- Moving between the web viewer and the desktop window ------------------------------------
 
   // A one-time code for the other side: the session itself (`stream`) or its state (`resume`).
   post("$SIMULATOR_API/sessions/{sessionId}/handoff") {
-    val session =
-      call.session()
-        ?: return@post call.problem(
-          HttpStatusCode.NotFound,
-          "simulator_session_unknown",
-          "no such session",
-        )
+    val session = call.session() ?: return@post call.notTheirs()
     if (session.kind == SimulatorSessions.Kind.EMBED) {
       return@post call.problem(
         HttpStatusCode.Forbidden,
@@ -1376,8 +1436,8 @@ internal fun Route.installSimulatorRoutes(
   }
 
   get("$SIMULATOR_API/sessions/{sessionId}") {
-    val session =
-      call.session()
+    val (session) =
+      call.caller()
         ?: return@get call.problem(
           HttpStatusCode.NotFound,
           "simulator_session_unknown",
@@ -1394,8 +1454,8 @@ internal fun Route.installSimulatorRoutes(
   }
   // Start a device the session deferred: it joins the running session, paired with the others.
   post("$SIMULATOR_API/sessions/{sessionId}/devices/{device}/start") {
-    val session =
-      call.session()
+    val (session) =
+      call.caller()
         ?: return@post call.problem(
           HttpStatusCode.NotFound,
           "simulator_session_unknown",
@@ -1448,19 +1508,13 @@ internal fun Route.installSimulatorRoutes(
     )
   }
   delete("$SIMULATOR_API/sessions/{sessionId}") {
-    val session =
-      call.session()
-        ?: return@delete call.problem(
-          HttpStatusCode.NotFound,
-          "simulator_session_unknown",
-          "no such session",
-        )
+    val session = call.session() ?: return@delete call.notTheirs()
     withContext(Dispatchers.IO) { sessions.close(session.id, "ended by its viewer") }
     call.respondText("", status = HttpStatusCode.NoContent)
   }
   post("$SIMULATOR_API/sessions/{sessionId}/commands") {
-    val session =
-      call.session()
+    val (session, actor) =
+      call.caller()
         ?: return@post call.problem(
           HttpStatusCode.NotFound,
           "simulator_session_unknown",
@@ -1485,7 +1539,7 @@ internal fun Route.installSimulatorRoutes(
           "a command is a JSON object",
         )
       }
-    val reply = withContext(Dispatchers.IO) { runCommand(simulator, session, message) }
+    val reply = withContext(Dispatchers.IO) { runCommand(simulator, session, message, actor) }
     call.json(
       if ((reply["ok"] as? JsonPrimitive)?.booleanOrNull == true) HttpStatusCode.OK
       else HttpStatusCode.UnprocessableEntity,
@@ -1495,8 +1549,8 @@ internal fun Route.installSimulatorRoutes(
   // A scenario against the session (SimulatorScenarios): one at a time each, at its tier.
   val scenarioRuns = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
   post("$SIMULATOR_API/sessions/{sessionId}/scenario") {
-    val session =
-      call.session()
+    val (session, actor) =
+      call.caller()
         ?: return@post call.problem(
           HttpStatusCode.NotFound,
           "simulator_session_unknown",
@@ -1530,15 +1584,15 @@ internal fun Route.installSimulatorRoutes(
     }
     val result =
       try {
-        withContext(Dispatchers.IO) { SimulatorScenarios.run(simulator, session, spec) }
+        withContext(Dispatchers.IO) { SimulatorScenarios.run(simulator, session, spec, actor) }
       } finally {
         scenarioRuns.remove(session.id)
       }
     call.json(HttpStatusCode.OK, result.toString())
   }
   get("$SIMULATOR_API/sessions/{sessionId}/screenshot") {
-    val session =
-      call.session()
+    val (session) =
+      call.caller()
         ?: return@get call.problem(
           HttpStatusCode.NotFound,
           "simulator_session_unknown",
@@ -1809,12 +1863,10 @@ internal fun Route.installSimulatorRoutes(
   }
 
   webSocket("$SIMULATOR_API/sessions/{sessionId}/ws") {
-    val session = call.session()
-    if (session == null) {
-      close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "no such session"))
-      return@webSocket
-    }
-    serveSimulatorSocket(simulator, session)
+    val (session, actor) =
+      call.participant()
+        ?: return@webSocket close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "no such session"))
+    serveSimulatorSocket(simulator, session, actor)
   }
 
   // --- Pages -----------------------------------------------------------------------------------
@@ -2210,6 +2262,8 @@ internal fun runCommand(
   simulator: ServeSimulator,
   session: SimulatorSessions.Session,
   message: JsonObject,
+  /** Whose command it is, so that others in the session are told; null for the service's own. */
+  actor: SimulatorActor? = null,
 ): JsonObject {
   val id = message["id"]?.takeIf { it is JsonPrimitive && (it.longOrNull != null) }
   fun reply(ok: Boolean, body: Pair<String, JsonElement>) =
@@ -2221,8 +2275,12 @@ internal fun runCommand(
         put(body.first, body.second)
       },
     )
+  session.sharing.refusal(actor, message)?.let {
+    return reply(false, "error" to JsonPrimitive(it))
+  }
   return when (
-    val decision = SimulatorControlPolicy.check(message, session.devices, session.tier)
+    val decision =
+      SimulatorControlPolicy.check(message, session.devices, session.tier, session.readsLogs)
   ) {
     is SimulatorControlPolicy.Decision.Refused ->
       reply(false, "error" to JsonPrimitive(decision.reason))
@@ -2235,6 +2293,7 @@ internal fun runCommand(
               simulator.sessions.command(session, it)
             }
           } else result
+        if (actor != null) session.sharing.input(actor, decision.device, message, result)
         reply(true, "result" to (completed ?: JsonNull))
       } catch (e: SimulatorCommandException) {
         val text =
@@ -2268,6 +2327,7 @@ internal fun runCommand(
 private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   simulator: ServeSimulator,
   session: SimulatorSessions.Session,
+  actor: SimulatorActor,
 ) {
   val sessions = simulator.sessions
   val roots = sessions.runtime.hostRoots()
@@ -2297,7 +2357,10 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
     }
   }
   session.listeners += listener
+  // Sharing stopped: an agent's socket is told, and closed.
+  val stopped = Channel<Unit>(Channel.CONFLATED)
   sessions.attach(session)
+  session.sharing.join(actor, deliver = { events.trySend(it) }, stop = { stopped.trySend(Unit) })
   val visible = java.util.concurrent.atomic.AtomicBoolean(true)
   val wantFrame = java.util.concurrent.atomic.AtomicBoolean(true)
   val clientBinary = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -2324,12 +2387,40 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
     coroutineScope {
       launch { for (e in events) send(Frame.Text(e)) }
       launch {
+        stopped.receive()
+        send(
+          Frame.Text(
+            buildJsonObject {
+              put("type", "ended")
+              put("stage", "detached")
+              put("code", "simulator_share_stopped")
+              put("reason", "the person stopped sharing this session")
+            }
+              .toString(),
+          ),
+        )
+        close(CloseReason(CloseReason.Codes.NORMAL, "sharing stopped"))
+        // At once, not when the client answers the close: nothing more of the session is sent.
+        this@coroutineScope.cancel()
+      }
+      // The person's page: whether the session is shared, and which agents are in it.
+      if (!actor.agent && session.kind != SimulatorSessions.Kind.EMBED)
+        launch {
+          var last: String? = null
+          while (isActive) {
+            val now = session.sharing.message()
+            if (now != last && (last != null || session.sharing.shared)) send(Frame.Text(now))
+            last = now
+            delay(AGENTS_POLL_MILLIS)
+          }
+        }
+      launch {
         while (isActive) {
           val message = commands.take() ?: break
           val reply =
             withContext(Dispatchers.IO) {
               scenarioRecorder.get()?.onCommand(message)
-              runCommand(simulator, session, message).also { reply ->
+              runCommand(simulator, session, message, actor).also { reply ->
                 val recording = sessionRecording.get()
                 if (recording != null && (reply["ok"] as? JsonPrimitive)?.booleanOrNull == true) {
                   val named = (message["device"] as? JsonPrimitive)?.contentOrNull
@@ -2566,6 +2657,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
           runCatching { SIM_JSON.parseToJsonElement(text).jsonObject }.getOrNull() ?: continue
         when ((message["type"] as? JsonPrimitive)?.contentOrNull) {
           "hello" -> {
+            if (actor.agent) actor.name = (message["name"] as? JsonPrimitive)?.contentOrNull
             if ((message["binary"] as? JsonPrimitive)?.booleanOrNull == true) {
               clientBinary.set(true)
             }
@@ -2736,6 +2828,8 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
     // Closed; the session lives on for its reconnect grace, paused once nobody sees it.
   } finally {
     session.listeners -= listener
+    session.sharing.leave(actor)
+    stopped.close()
     events.close()
     commands.close()
     frameWake.close()
@@ -2748,6 +2842,8 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
 }
 
 private const val FRAME_ACK_TIMEOUT_MILLIS = 800L
+/** How soon a page hears that an agent came or went. */
+private const val AGENTS_POLL_MILLIS = 500L
 private const val AUDIO_STREAM_INTERVAL_MILLIS = 60L
 private const val AUDIO_IDLE_UNMUTED_INTERVAL_MILLIS = 250L
 private const val AUDIO_LEVEL_INTERVAL_MILLIS = 150L
@@ -3036,7 +3132,7 @@ private fun laneMessage(session: SimulatorSessions.Session, now: Long): String =
   put(
     "commands",
     kotlinx.serialization.json.JsonArray(
-      SimulatorControlPolicy.commands(session.tier).map(::JsonPrimitive),
+      SimulatorControlPolicy.commands(session.tier, session.readsLogs).map(::JsonPrimitive),
     ),
   )
 }

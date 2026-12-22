@@ -206,6 +206,11 @@ class AndroidSimulatorCommand(
       SimulatorSession.runVerb(sessionVerb!!, commandLine.drop(1))
       return
     }
+    // `android-simulator attach`: join a session someone else launched here (LocalShare).
+    if (sessionVerb == "attach") {
+      AttachCommand(commandLine.drop(1)).run()
+      return
+    }
     if ("--help" in commandLine || "-h" in commandLine) {
       println(USAGE)
       return
@@ -2127,6 +2132,26 @@ class AndroidSimulatorCommand(
         options,
       )
 
+    // Others on this machine may join the session (LocalShare, `attach`): its own channel's, or
+    // the window's below. Not a launch that hands its stdin to the simulator's JVM.
+    val shareName =
+      apk?.nameWithoutExtension
+        ?: args.flagValue("--project")?.let { File(it).absoluteFile.normalize().name }
+        ?: "device"
+    val share =
+      if (
+        args.flagValue("--control") != null &&
+          scenarioFile == null &&
+          instrumentApk == null &&
+          (adb ||
+            hostApk != null ||
+            installs.isNotEmpty() ||
+            appSpecs.isNotEmpty() ||
+            appDir != null)
+      )
+        LocalShare.ofStdio(shareName)
+      else null
+
     if (adb) {
       if (args.flagValue("--data-layer") != null)
         fail("--adb and --data-layer agent are not combined yet")
@@ -2670,6 +2695,9 @@ class AndroidSimulatorCommand(
             )
           }
         }
+      // With no agent of its own, the window's session is one an agent can still join.
+      val windowShare = if (agentControl == null) LocalShare.ofWindow(shareName) else null
+      val joined = share ?: windowShare
       val session =
         DesktopSession(
           frames = desktopFrames!!,
@@ -2683,7 +2711,9 @@ class AndroidSimulatorCommand(
           glasses = glassesApp,
           glassesFrames =
             if (projectedGlasses) DesktopLaunch.glassesFrames(desktopFrames!!) else null,
-          agentOutput = if (agentControl != null) PairedLaunch::emit else null,
+          agentOutput =
+            if (agentControl != null) PairedLaunch::emit
+            else windowShare?.let { s -> { line -> s.line(line) } },
           log = PairedLaunch::log,
           browser =
             if (!browserHost) null
@@ -2787,14 +2817,24 @@ class AndroidSimulatorCommand(
       }
       val supervisor =
         supervise(null, conversion, loneOptions, emit = session::onLine, properties = restore)
-      session.submit = supervisor::submit
+      session.submit = { line ->
+        joined?.person(line)
+        supervisor.submit(line)
+      }
+      joined?.onClient = { name, here ->
+        session.notice(if (here) "$name joined this session" else "$name left")
+      }
       session.end = supervisor::close
       session.start()
       val exit =
         PairedLaunch(
             listOf(primaryDevice to supervisor),
-            control = agentControl != null,
-            input = session.agentInput(System.`in`.reader(Charsets.UTF_8)),
+            control = agentControl != null || windowShare != null,
+            input =
+              session.agentInput(
+                (windowShare?.input(null) ?: System.`in`).reader(Charsets.UTF_8),
+              ),
+            output = windowShare?.let { s -> { line -> s.line(line) } } ?: PairedLaunch::emit,
           )
           .run()
       session.flushRecording()
@@ -4564,6 +4604,7 @@ class AndroidSimulatorCommand(
       android-simulator start [--session <name>] [<launch args...>]
       android-simulator cmd [--session <name>] [--device <dev>] <cmd> [--key value ...]
       android-simulator events|logs|stop|sessions [--session <name>]
+      android-simulator attach [<name|pid>] | --list
       android-simulator mcp serve            the simulator_* MCP tools on stdio, for agent hosts
       android-simulator shots <manifest>     golden screenshots of an app's screens
       android-simulator self-update [<ver>]  install the newest release over this one
@@ -4597,6 +4638,10 @@ class AndroidSimulatorCommand(
       simulator has no window by default; --window shows one, so you watch the agent drive the
       app: each tap and swipe it sends is drawn over the window (never into its screenshots) and
       the command shown along the bottom.
+
+      Someone else on this machine can join a session that has this channel, a --desktop window or
+      an IDE's: `android-simulator attach` (`attach --help`), or the MCP server's
+      simulator_attach. Only this user's processes can; ANDROID_SIMULATOR_SHARE=0 stops it.
 
       --desktop runs the app as a desktop app: a window of its own that resizes the app's display
       as you resize it, the host's browser for its links, the host's file dialogs for its pickers,

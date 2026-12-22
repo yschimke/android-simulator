@@ -108,7 +108,9 @@ internal class SimulatorMcpCommand(private val args: List<String>) {
       Runs Android, Wear OS, car and XR APKs in Robolectric's simulator: no emulator or device.
       Start with simulator_launch on an APK (or a Gradle project and module), then drive it with
       simulator_command, look with simulator_screenshot, and read simulator_logs when something
-      fails. The android-simulator skill has the workflows. With simulator_launch appFunctions (or
+      fails. To drive the app a person already has open, on a server's page (they give you a link),
+      in their IDE or in a window, join it with simulator_attach instead of launching another. The
+      android-simulator skill has the workflows. With simulator_launch appFunctions (or
       this server's --app-functions) each App Function the app declares is a tool of its own,
       app_<function>, called as Android calls it for an agent.
       """

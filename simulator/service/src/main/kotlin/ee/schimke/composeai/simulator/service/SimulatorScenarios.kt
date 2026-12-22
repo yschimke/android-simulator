@@ -86,13 +86,14 @@ internal object SimulatorScenarios {
     simulator: ServeSimulator,
     session: SimulatorSessions.Session,
     spec: ScenarioRunner.ScenarioSpec,
+    actor: SimulatorActor? = null,
     clock: () -> Long = System::currentTimeMillis,
   ): JsonObject {
     val dir = Files.createTempDirectory("sim-scenario").toFile()
     val deadline = minOf(clock() + MAX_RUN_MILLIS, session.deadlineMillis)
     try {
       val report =
-        SessionTransport(simulator, session, dir, deadline, clock).use { transport ->
+        SessionTransport(simulator, session, dir, deadline, clock, actor).use { transport ->
           ScenarioRunner.execute(
             spec = spec,
             reportDir = dir,
@@ -135,6 +136,7 @@ internal object SimulatorScenarios {
     private val dir: File,
     private val deadline: Long,
     private val clock: () -> Long,
+    private val actor: SimulatorActor?,
   ) : ScenarioRunner.Transport {
     private val events = ArrayDeque<JsonObject>()
     /** Events dropped from the front of [events], to keep it at [MAX_EVENTS]. */
@@ -173,7 +175,7 @@ internal object SimulatorScenarios {
       val cmd = (command["cmd"] as? JsonPrimitive)?.contentOrNull
       if (cmd == "screenshot") return screenshot(command)
       return try {
-        runCommand(simulator, session, command)
+        runCommand(simulator, session, command, actor)
       } catch (e: Exception) {
         failed(
           (SimulatorControlPolicy.redact(

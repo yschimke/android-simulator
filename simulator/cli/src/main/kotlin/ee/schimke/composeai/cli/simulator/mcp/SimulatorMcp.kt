@@ -1,6 +1,8 @@
 package ee.schimke.composeai.cli.simulator.mcp
 
+import ee.schimke.composeai.cli.simulator.AttachCommand
 import ee.schimke.composeai.cli.simulator.LaunchTopology
+import ee.schimke.composeai.cli.simulator.LocalShare
 import ee.schimke.composeai.cli.simulator.desktop.DesktopCommand
 import ee.schimke.composeai.cli.simulator.mcp.protocol.CallToolResult
 import ee.schimke.composeai.cli.simulator.mcp.protocol.ContentBlock
@@ -8,6 +10,7 @@ import ee.schimke.composeai.cli.simulator.mcp.protocol.ReadResourceResult
 import ee.schimke.composeai.cli.simulator.mcp.protocol.ResourceContents
 import ee.schimke.composeai.cli.simulator.mcp.protocol.ResourceDescriptor
 import ee.schimke.composeai.cli.simulator.mcp.protocol.ToolDef
+import ee.schimke.composeai.cli.simulator.remote.RemoteServer
 import java.io.BufferedWriter
 import java.io.File
 import java.util.ArrayDeque
@@ -122,6 +125,9 @@ class SimulatorMcp(
 
   private val apkTargets = ApkTargets(recentFile)
 
+  /** The sessions on this machine that [ATTACH] can join ([LocalShare.running]); a test seam. */
+  internal var localSessions: () -> List<LocalShare.Running> = { LocalShare.running() }
+
   private val simulators = ConcurrentHashMap<String, Simulator>()
   /** Which interactive view of each simulator is live, when several show it. */
   private val viewerLease = ViewerLease()
@@ -182,6 +188,7 @@ class SimulatorMcp(
     listOf(
       openTool,
       launchTool,
+      attachTool,
       commandTool,
       screenshotTool,
       watchfaceSnapshotTool,
@@ -240,6 +247,7 @@ class SimulatorMcp(
     when (LEGACY_NAMES[name] ?: name) {
       OPEN -> open(args)
       LAUNCH -> launch(args)
+      ATTACH -> attach(args)
       COMMAND -> withContext(Dispatchers.IO) { withActiveOp(args) { command(args) } }
       SCREENSHOT -> withContext(Dispatchers.IO) { withActiveOp(args) { screenshot(args) } }
       WATCHFACE_SNAPSHOT ->
@@ -308,7 +316,8 @@ class SimulatorMcp(
     val thresholdNanos = TimeUnit.MILLISECONDS.toNanos(idleTimeoutMs)
     var stopped = 0
     for ((id, sim) in simulators.entries.toList()) {
-      if (sim.hasInFlightOps()) continue
+      // Someone else's session costs this server nothing, and is not its to end.
+      if (sim.hasInFlightOps() || sim.attached) continue
       val idleNanos = nowNanos - sim.lastUsedNanos
       if (idleNanos >= thresholdNanos && !sim.hasInFlightOps() && simulators.remove(id, sim)) {
         val idleSecs = TimeUnit.NANOSECONDS.toSeconds(idleNanos)
@@ -614,14 +623,7 @@ class SimulatorMcp(
         process,
         devices = if (hasPair && installs.isEmpty()) PAIRED else emptySet(),
         expectedReadies = expectedReadies,
-        onExit = { exited ->
-          viewerLease.forget(id)
-          if (simulators.remove(id, exited)) {
-            synchronized(exitedSimulators) { exitedSimulators[id] = exited }
-            syncBridge()
-          }
-          dropAppFunctions(id)
-        },
+        onExit = { exited -> forget(id, exited) },
       )
     simulator.exposeAppFunctions = exposeAppFunctions
     val ready =
@@ -729,6 +731,111 @@ class SimulatorMcp(
         screenshots = multiShots,
       ),
     )
+  }
+
+  /**
+   * Serves [ATTACH]: joins a session someone else has open, as a client beside them rather than its
+   * owner. A `link` is one a person shared from a server's page; otherwise it is a simulator on
+   * this machine ([LocalShare]). The child only carries the channel: ending it leaves the session.
+   */
+  private suspend fun attach(args: JsonObject): CallToolResult {
+    val link = args.string("link")
+    val wanted = args.string("session")
+    if (link != null && wanted != null) {
+      return error("simulator_attach: give `link` or `session`, not both.")
+    }
+    val name = args.string("name") ?: LocalShare.AGENT
+    val label: String
+    val cliArgs: List<String>
+    if (link != null) {
+      runCatching { RemoteServer.agentLink(link) }
+        .onFailure {
+          return error("simulator_attach: ${it.message}")
+        }
+      label = "shared session"
+      // The link goes over stdin: an argument shows in the process list, and it holds a token.
+      cliArgs = listOf("remote", "attach", "-", "--name", name)
+    } else {
+      val others = withContext(Dispatchers.IO) { localSessions().filterNot { startedHere(it.pid) } }
+      val session =
+        AttachCommand.pick(others, wanted).getOrElse {
+          return CallToolResult(
+            content = listOf(ContentBlock.Text("simulator_attach: ${it.message}")),
+            isError = true,
+            structuredContent =
+              buildJsonObject {
+                putJsonArray("sessions") { others.forEach { s -> add(s.json()) } }
+              },
+          )
+        }
+      label = session.name
+      cliArgs = listOf("attach", "${session.pid}", "--name", name)
+    }
+    val process =
+      try {
+        withContext(Dispatchers.IO) {
+          start(cliArgs, null).also { child ->
+            if (link != null) {
+              child.outputStream.write("${link.trim()}\n".toByteArray())
+              child.outputStream.flush()
+            }
+          }
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        return error("simulator_attach: could not start android-simulator: ${e.message}")
+      }
+    val id = "sim-${nextId.getAndIncrement()}"
+    val simulator =
+      Simulator(id, label, process, onExit = { exited -> forget(id, exited) }, attached = true)
+    val ready =
+      try {
+        withTimeout(ATTACH_TIMEOUT_MS) { simulator.ready.await() }
+      } catch (e: TimeoutCancellationException) {
+        withContext(Dispatchers.IO) { simulator.close() }
+        return error(
+          "simulator_attach: joined, but no app was ready within " +
+            "${ATTACH_TIMEOUT_MS / 1000}s; try again once it is on screen.\n" +
+            simulator.stderrTail(),
+        )
+      } catch (e: CancellationException) {
+        withContext(NonCancellable + Dispatchers.IO) { simulator.close() }
+        throw e
+      } catch (e: Exception) {
+        withContext(Dispatchers.IO) { simulator.close() }
+        return error("simulator_attach: could not join.\n" + simulator.stderrTail())
+      }
+    simulator.touch()
+    simulators[id] = simulator
+    if (simulator.exited) forget(id, simulator)
+    syncBridge()
+    return ok(
+      buildJsonObject {
+        put("simulator", id)
+        put("attached", label)
+        put("info", ready)
+        put("events", simulator.drainEvents())
+      },
+      simulatorResultMeta(simulator, action = "attach", running = !simulator.exited),
+    )
+  }
+
+  /** Whether this server launched process [pid], so that its simulators need no joining. */
+  private fun startedHere(pid: Long): Boolean {
+    val self = ProcessHandle.current().pid()
+    return generateSequence(ProcessHandle.of(pid).orElse(null)) { it.parent().orElse(null) }
+      .any { it.pid() == self }
+  }
+
+  /** [exited] ended on its own: kept a while for its last lines. */
+  private fun forget(id: String, exited: Simulator) {
+    viewerLease.forget(id)
+    if (simulators.remove(id, exited)) {
+      synchronized(exitedSimulators) { exitedSimulators[id] = exited }
+      syncBridge()
+    }
+    dropAppFunctions(id)
   }
 
   /** The `apksim-bridge` command line for a `backend: apksim` launch. */
@@ -1224,12 +1331,20 @@ class SimulatorMcp(
         ?: return noSimulator()
     val device = args.string("device")
     val filter = args.string("contains")
+    val count = (args.int("lines") ?: DEFAULT_LOG_LINES).coerceIn(1, STDERR_LINES)
     val lines =
-      simulator
-        .stderrLines()
-        .filter { device == null || it.startsWith("[$device] ") || it.startsWith("[$device/") }
-        .filter { filter == null || it.contains(filter) }
-        .takeLast((args.int("lines") ?: DEFAULT_LOG_LINES).coerceIn(1, STDERR_LINES))
+      if (simulator.attached && !simulator.exited) {
+        try {
+          deviceLog(simulator, device, filter, count)
+        } catch (e: IllegalStateException) {
+          return error("simulator_logs: ${e.message}", simulator.drainEvents())
+        }
+      } else
+        simulator
+          .stderrLines()
+          .filter { device == null || it.startsWith("[$device] ") || it.startsWith("[$device/") }
+          .filter { filter == null || it.contains(filter) }
+          .takeLast(count)
     return CallToolResult(
       content = listOf(ContentBlock.Text(lines.joinToString("\n"))),
       structuredContent =
@@ -1241,6 +1356,43 @@ class SimulatorMcp(
     )
   }
 
+  /**
+   * The app's log, asked of its device: a session someone else launched prints its log to them, not
+   * here. Each line is as `logcat -v brief` has it, after its device's name where there are more.
+   */
+  private fun deviceLog(
+    simulator: Simulator,
+    device: String?,
+    filter: String?,
+    count: Int,
+  ): List<String> {
+    val all = simulator.deviceList()
+    val targets = if (device != null) listOf(device) else all.ifEmpty { listOf(null) }
+    return targets.flatMap { target ->
+      val request = buildJsonObject {
+        put("cmd", "logcat")
+        put("op", "dump")
+        // More than asked for when only some will match.
+        put("tail", if (filter == null) count else STDERR_LINES)
+        target?.let { put("device", it) }
+      }
+      when (val reply = simulator.send(request, commandTimeoutMs)) {
+        is Reply.Failed -> throw IllegalStateException(reply.message)
+        is Reply.Ok ->
+          (reply.result["entries"] as? JsonArray)
+            .orEmpty()
+            .mapNotNull { it as? JsonObject }
+            .map { entry ->
+              (if (all.size > 1) "[$target] " else "") +
+                listOfNotNull(entry.string("time"), entry.string("level")).joinToString(" ") +
+                "/${entry.string("tag").orEmpty()}: ${entry.string("message").orEmpty()}"
+            }
+            .filter { filter == null || it.contains(filter) }
+            .takeLast(count)
+      }
+    }
+  }
+
   private fun stop(args: JsonObject): CallToolResult {
     val id = args.string("simulator") ?: simulators.keys.singleOrNull()
     val simulator = id?.let { simulators.remove(it) } ?: return noSimulator()
@@ -1248,7 +1400,11 @@ class SimulatorMcp(
     dropAppFunctions(simulator.id)
     syncBridge()
     return ok(
-      buildJsonObject { put("stopped", simulator.id) },
+      buildJsonObject {
+        put("stopped", simulator.id)
+        // Only this agent left: the session is whoever's it was.
+        if (simulator.attached) put("sessionStillRunning", !simulator.sessionEnded)
+      },
       simulatorResultMeta(simulator, action = "stop", running = false),
     )
   }
@@ -1393,9 +1549,17 @@ class SimulatorMcp(
     return found
   }
 
+  /** Whether the last simulator to go was one a person shared. */
+  private fun leftUs(): Boolean =
+    synchronized(exitedSimulators) { exitedSimulators.values.lastOrNull()?.attached == true }
+
   private fun noSimulator(): CallToolResult =
     error(
-      if (simulators.isEmpty()) "No simulator is running: start one with simulator_launch."
+      if (simulators.isEmpty())
+        (if (leftUs()) "The session you joined has ended, or its person stopped sharing it. "
+        else "") +
+          "No simulator is running: start one with simulator_launch, or join one a person has open " +
+          "with simulator_attach."
       else "Name the simulator: one of ${simulators.keys.sorted().joinToString()}.",
     )
 
@@ -1420,9 +1584,13 @@ class SimulatorMcp(
     val devices: Set<String> = emptySet(),
     private val expectedReadies: Int = if (devices.isEmpty()) 1 else devices.size,
     private val onExit: (Simulator) -> Unit = {},
+    /** Someone else's session, which this server joined ([attach]). */
+    val attached: Boolean = false,
   ) {
     val ready = CompletableFuture<JsonObject>()
     @Volatile var exited = false
+    /** With [attached]: the session said it ended, rather than this server leaving it. */
+    @Volatile var sessionEnded = false
     /** Whether its App Functions are tools ([refreshAppFunctions]). */
     @Volatile var exposeAppFunctions = false
     /** `appFunction` events by request id and function, for the calls waiting on them. */
@@ -1602,6 +1770,7 @@ class SimulatorMcp(
         }
         message.containsKey("event") -> {
           if (message.string("event") == "appFunction") onAppFunctionEvent(message)
+          if (message.string("event") == "ended") sessionEnded = true
           events.add(message)
           while (events.size > MAX_EVENTS) events.poll()
         }
@@ -2249,7 +2418,8 @@ class SimulatorMcp(
       description =
         "The latest lines the simulator logged: the app's logcat, Robolectric and stack traces. " +
           "In a paired launch each line starts [phone] or [watch]; `device` keeps one device's. " +
-          "Also returns the events since the last call.",
+          "Also returns the events since the last call. In a session joined with " +
+          "simulator_attach it is the app's logcat, read from the device.",
       inputSchema =
         schema(
           """
@@ -2429,7 +2599,9 @@ class SimulatorMcp(
       name = STOP,
       title = "Android simulator: stop it",
       meta = appCallableToolMeta,
-      description = "End a simulator started with simulator_launch, closing its window.",
+      description =
+        "End a simulator started with simulator_launch, closing its window. One joined with " +
+          "simulator_attach is only left: it keeps running for whoever has it open.",
       inputSchema =
         schema(
           """
@@ -2439,6 +2611,37 @@ class SimulatorMcp(
       readOnlyHint = false,
       destructiveHint = true,
       idempotentHint = true,
+    )
+
+  private val attachTool =
+    ToolDef(
+      name = ATTACH,
+      title = "Android simulator: join a session a person has open",
+      icons = listOf(OpenAiUi.svgIcon(SIMULATOR_ICON_SVG)),
+      description =
+        "Join a simulator session that is already open and drive it beside the person using it, " +
+          "instead of launching your own. Use it when they say \"the app I'm looking at\", " +
+          "\"my session\" or give you a link. `link` is one they made on a server's page, such " +
+          "as https://sim.coo.ee/agent#… (Share with an agent). Without it, joins a simulator " +
+          "on this machine: in their IDE, a --desktop window, `android-simulator start`, or " +
+          "another agent's; `session` names one when several run (the error lists them). Returns " +
+          "a simulator id that simulator_command, simulator_screenshot and simulator_logs take. " +
+          "They see where you tap. What they do comes back in `events` as " +
+          "{event: input, by: person, cmd: tap, x, y}, so look at the screen again before " +
+          "acting on what you saw earlier. simulator_stop leaves the session running. A link's " +
+          "session allows what its server allows that person: a refused command says so.",
+      inputSchema =
+        schema(
+          """
+          {"type":"object","properties":{
+            "link":{"type":"string","description":"The link the person shared: https://<server>/agent#<session>.<token>. It is a secret; do not repeat it."},
+            "session":{"type":"string","description":"A session on this machine, by name or pid; optional when only one runs."},
+            "name":{"type":"string","description":"What to call you on the person's screen, e.g. your own name (default Agent)."}
+          }}
+          """,
+        ),
+      readOnlyHint = false,
+      destructiveHint = false,
     )
 
   /** One adb run: its exit code, stdout as bytes, stderr as text. */
@@ -2717,6 +2920,7 @@ class SimulatorMcp(
 
     const val OPEN = "simulator_open"
     const val LAUNCH = "simulator_launch"
+    const val ATTACH = "simulator_attach"
     const val COMMAND = "simulator_command"
     const val SCREENSHOT = "simulator_screenshot"
     const val WATCHFACE_SNAPSHOT = "simulator_watchface_snapshot"
@@ -2735,6 +2939,7 @@ class SimulatorMcp(
       listOf(
         OPEN,
         LAUNCH,
+        ATTACH,
         COMMAND,
         SCREENSHOT,
         WATCHFACE_SNAPSHOT,
@@ -2844,6 +3049,7 @@ class SimulatorMcp(
     private const val STDERR_REPORTED = 40
     private const val MAX_EVENTS = 200
     private const val MAX_EXITED_SIMULATORS = 8
+    private const val ATTACH_TIMEOUT_MS = 90_000L
     private const val EXIT_WAIT_MS = 5_000L
     private val GRADLE_SETTINGS = listOf("settings.gradle.kts", "settings.gradle")
 

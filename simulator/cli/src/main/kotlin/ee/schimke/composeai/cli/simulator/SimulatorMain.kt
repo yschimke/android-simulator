@@ -47,6 +47,7 @@ fun main(args: Array<String>) {
     "stop",
     "sessions",
     "session-daemon" -> SimulatorSession.runVerb(verb, list.drop(1))
+    "attach" -> AttachCommand(list.drop(1)).run()
     "host-natives" -> hostNatives(list.drop(1))
     else -> AndroidSimulatorCommand(list, invokedAs = "android-simulator").run()
   }

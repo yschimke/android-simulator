@@ -186,6 +186,16 @@ class SimulatorSessions(
     val resumable: Boolean
       get() = kind == Kind.PAGE && ownerKey != null && !guest
 
+    /**
+     * Whether its viewer may read the app's log: the operator, and a signed-in member in a session
+     * of their own. Not a guest, nor an embed's visitor.
+     */
+    val readsLogs: Boolean
+      get() = tier == SimulatorControlPolicy.Tier.OPERATOR || resumable
+
+    /** Its link for an agent, and who is driving it. */
+    internal val sharing = SimulatorSharing()
+
     @Volatile
     var stage: SimulatorStage = SimulatorStage.QUEUED
       internal set
@@ -439,6 +449,10 @@ class SimulatorSessions(
     if (secret == null) return null
     return session.takeIf { MessageDigest.isEqual(it.secret.toByteArray(), secret.toByteArray()) }
   }
+
+  /** The session [token] was made to share ([SimulatorSharing.invite]), for an agent. */
+  fun shared(id: String, token: String?): Session? =
+    sessions[id]?.takeIf { it.sharing.admits(token) }
 
   fun all(): List<Session> = sessions.values.sortedBy { it.createdAtMillis }
 
@@ -2445,6 +2459,8 @@ data class SimulatorSessionStatusV1(
   val mode: String,
   /** The release the session runs; absent for an uploaded APK. */
   val version: String? = null,
+  /** What its viewer may send: `viewer` or `operator`. */
+  val tier: String? = null,
   val devices: List<String>,
   val stage: String,
   val step: Int,
@@ -2503,6 +2519,7 @@ internal fun SimulatorSessions.Session.status(
     sessionId = id,
     appId = appId,
     mode = mode.id,
+    tier = tier.id,
     version = version,
     devices = devices.map { it.id },
     stage = stage.id,

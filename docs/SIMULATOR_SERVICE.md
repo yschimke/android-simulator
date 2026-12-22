@@ -92,7 +92,9 @@ Robolectric is not a sandbox: the app's code runs in an ordinary JVM on this hos
    databases, by name, never by path; no SQL that attaches another file or loads an extension). Results and events pass through `redact`, which drops path-valued keys and any string
    naming a host directory; viewers see only listed events and fields.
 3. **A session is a capability.** Its 32-byte secret, returned only to its starter, is required by
-   its socket and every per-session route, whatever else the route checks.
+   its socket and every per-session route, whatever else the route checks. Its holder can
+   make one more, narrower and revocable, for an agent
+   ([below](#sharing-a-session-with-an-agent)).
 4. **Optional jail.** `simulator.sandbox` takes the playground's profiles (`unshare`, `bwrap`,
    `systemd`, `strict`, `custom:`) and wraps the CLI process tree in it, with the state directory the
    one writable path (the CLI's home and conversion cache, so conversions persist). The argv and
@@ -349,6 +351,31 @@ tabletop); the lane names each device's `profile` for it. Any other size stays t
 (`wm size` / `wm density`) and raw `qualifiers`. A viewer's operator-only arguments are dropped.
 Adding displays (`displays`) is not offered; a phone's connected AI glasses are the one display
 besides its own a session shows (`view`, above).
+
+### Sharing a session with an agent
+
+**Share with an agent** on a session's page lets an agent drive the session the person is looking
+at. `POST …/sessions/{id}/agent` (the session's secret) answers `{"path":"/agent#<session>.<token>",
+"logs":…}`: the same link while the session is shared, a new one after `DELETE …/sessions/{id}/agent`
+stops it. The token is in the link's fragment, so opening or previewing the link sends it nowhere;
+`GET /agent` is a plain-text guide for an agent that has only the link.
+
+- **The token is not the session's secret**, though it is sent the same way
+  (`X-Simulator-Session-Secret`, or the socket's `?secret=`). It opens the session's status,
+  commands, scenarios, screenshot and socket, and starts a waiting device, at the session's own
+  tier. It answers `403 simulator_agent_refused` to ending the session, handing it off, sharing it
+  or unsharing it, and to answering for a [host](#security-model) (`hosts` `allow`, `deny`,
+  `forget`). One token at a time, kept only in memory.
+- **Stopping is immediate.** Sockets opened with the token get `ended` (`simulator_share_stopped`)
+  and close, and the token answers 404. So it does when the session ends.
+- **Everyone sees who did what.** An agent names itself in `X-Simulator-Agent-Name` or its `hello`'s
+  `name`. The page's socket gets `{"type":"agents","shared":…,"agents":[…]}`, and each side the
+  other's `input` events (`by` `person` or `agent`): the page draws an agent's taps and swipes where
+  they landed. Typed text is told by its length alone.
+- **Logs.** `logcat` `op: dump` is allowed, to the person and their agent, in a session that a
+  signed-in member started from the service's own page, besides the operator tier. `clear` is not,
+  and guests and embeds have no logs.
+- **An embed cannot share**: `403`.
 
 ## From the command line
 

@@ -188,6 +188,9 @@ internal class DesktopSession(
       hostApprovals?.approvals,
     )
 
+  /** A message for the window's status line, shown for a few seconds. */
+  fun notice(message: String) = window.notice(message)
+
   /**
    * The `hosts` control command ([DesktopHostApprovals.command]): the hosts decided this session,
    * and `allow` / `deny` / `forget` to change them.

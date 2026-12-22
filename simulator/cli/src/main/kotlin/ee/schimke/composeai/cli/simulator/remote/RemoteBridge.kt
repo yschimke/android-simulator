@@ -150,6 +150,7 @@ internal class RemoteBridge(
       send(
         buildJsonObject {
           put("type", "hello")
+          started.agentName?.let { put("name", it) }
           put("binary", false)
           put("ack", window)
           put(
@@ -233,6 +234,14 @@ internal class RemoteBridge(
   }
 
   private fun forward(command: JsonObject) {
+    if (command.string("cmd") == "screenshot") {
+      // The service has no screenshot command: its route gives the picture, in the reply here as a
+      // local simulator's is.
+      thread(name = "remote-screenshot", isDaemon = true) {
+        screenshot(command["id"], command.string("device"), path = null)
+      }
+      return
+    }
     if (rest) {
       thread(name = "remote-command", isDaemon = true) { restCommand(command) }
       return
@@ -252,14 +261,14 @@ internal class RemoteBridge(
     send(message)
   }
 
-  private fun screenshot(id: JsonElement?, device: String?, path: String) {
+  private fun screenshot(id: JsonElement?, device: String?, path: String?) {
     val s = session ?: return
     val target = device ?: s.devices.first()
     try {
       val png = server.screenshot(s, target)
-      val file = File(path).absoluteFile
-      file.parentFile?.mkdirs()
-      file.writeBytes(png)
+      val file = path?.let { File(it).absoluteFile }
+      file?.parentFile?.mkdirs()
+      file?.writeBytes(png)
       val (w, h) = pngSize(png)
       reply(
         id,
@@ -270,7 +279,8 @@ internal class RemoteBridge(
             buildJsonObject {
               put("width", w)
               put("height", h)
-              put("path", file.path)
+              if (file != null) put("path", file.path)
+              else put("png", Base64.getEncoder().encodeToString(png))
             },
       )
     } catch (e: Exception) {
@@ -310,6 +320,7 @@ internal class RemoteBridge(
         val stage = message.string("stage") ?: "ended"
         val reason =
           listOfNotNull(message.string("code"), message.string("reason")).joinToString(": ")
+        // An agent whose link was stopped: the session itself goes on without it.
         err.println("[remote] session ended ($stage)${if (reason.isEmpty()) "" else ": $reason"}")
         emit(
           buildJsonObject {
