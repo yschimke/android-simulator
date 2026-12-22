@@ -172,7 +172,12 @@ class ElfLoaderTest {
     fixture.copyRecursively(File(dir, "lib"))
     File(dir, "lib/libtext.so").writeText("not a library")
     assertEquals(
-      setOf("libelffixture.so", "libelffixturedep.so", "libelfopened.so"),
+      setOf(
+        "libelffixture.so",
+        "libelffixturedep.so",
+        "libelfonloadfails.so", // only running it says that it fails
+        "libelfopened.so",
+      ),
       ElfLoader.served(dir),
     )
   }

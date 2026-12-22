@@ -333,6 +333,8 @@ What it does not do:
   engine is left out of it.
 - **JNA:** it opens libraries itself, so only its host builds load.
 - **Calls the hook cannot see:** a library loaded by reflection, or through a method reference.
+- **Loading on two threads at once:** upstream's `ElfLoader` holds one lock while `JNI_OnLoad` runs, so
+  a `JNI_OnLoad` that waits for a thread which itself loads a library from Java hangs.
 - **The device around it:** native code sees no system properties and always API level 37. Its own
   sockets are the host's, so `network offline` and proxies do not apply. `/proc`, `/system` and
   `/sdcard` are the host's.
