@@ -14,11 +14,49 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The heavy jobs a pull request can affect (.github/scripts/ci-lanes.sh). A push to main runs them
+  # all, and so does a run started by hand, except on release-please's branch: release.yml starts
+  # that one beside main's own run of the same code, and it changes only the changelog and version.
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      gradle: ${{ steps.lanes.outputs.gradle }}
+      apps: ${{ steps.lanes.outputs.apps }}
+      distribution: ${{ steps.lanes.outputs.distribution }}
+      phone: ${{ steps.lanes.outputs.phone }}
+      wear: ${{ steps.lanes.outputs.wear }}
+      service: ${{ steps.lanes.outputs.service }}
+    steps:
+      # The whole history, for the merge base, without the files' contents.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Choose the jobs
+        id: lanes
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          base="$PR_BASE" head="$PR_HEAD"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [[ "$GITHUB_REF_NAME" == release-please--* ]]; then
+            base=origin/main head=HEAD
+          fi
+          .github/scripts/ci-lanes.sh "$base" "$head" | tee -a "$GITHUB_OUTPUT"
+
   # `./gradlew check :simulator-cli:distTar` and the simulator's smoke runs, once one job of about
   # 25 minutes, in jobs side by side: the simulator's tests, the apps' checks, the distribution,
-  # and each smoke run. `Build & Test`, the check the main branch requires, passes when they all do.
+  # and each smoke run. `Build & Test`, the check the main branch requires, passes when all that
+  # `changes` chose do.
   simulator-tests:
     name: Simulator tests
+    needs: changes
+    if: needs.changes.outputs.gradle == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -58,6 +96,8 @@ jobs:
 
   apps:
     name: Formatting and the apps' checks
+    needs: changes
+    if: needs.changes.outputs.gradle == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -75,12 +115,15 @@ jobs:
         run: ./gradlew ktfmtCheckAll
 
       - name: Check the samples and system apps
+        if: needs.changes.outputs.apps == 'true'
         run: ./gradlew :checkApps
 
   # The distribution as a release builds it: the system apps' bundles (each app through R8, then
   # converted on Java 21) and the bionic stand-ins.
   distribution:
     name: Distribution
+    needs: changes
+    if: needs.changes.outputs.distribution == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -106,6 +149,8 @@ jobs:
   # shell: it is not in the workflow's env context).
   smoke:
     name: Simulator smoke (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.phone == 'true' || needs.changes.outputs.wear == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -158,6 +203,7 @@ jobs:
           # missing from the first draw), each measured in a compatibility tile and in the widgets
           # list, on both of the round hosts' screen sizes.
           - name: wear-widgets
+            lane: wear
             build: :simulator-cli:installDist :samples:wearwidgets:assembleDebug
             run: |
               for run in "227 base" "216 base" "227 latest"; do
@@ -169,12 +215,16 @@ jobs:
               done
     env:
       CLI: simulator/cli/build/install/android-simulator/bin/android-simulator
+      # A job's `if` can't read the matrix, so an entry whose lane is off skips its steps instead.
+      RUN_ENTRY: ${{ needs.changes.outputs[matrix.lane || 'phone'] }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: env.RUN_ENTRY == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/gradle-setup
+      - if: env.RUN_ENTRY == 'true'
+        uses: ./.github/actions/gradle-setup
         with:
           coo-maven-url: ${{ vars.COO_MAVEN_URL }}
           coo-maven-user: ${{ vars.COO_MAVEN_USER }}
@@ -182,15 +232,18 @@ jobs:
 
       # Mesa's EGL and OpenGL ES: the GL samples draw on llvmpipe (HostGl).
       - name: Install Mesa's EGL
+        if: env.RUN_ENTRY == 'true'
         run: .github/scripts/apt-install.sh libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
 
       - name: Build the simulator and the sample
+        if: env.RUN_ENTRY == 'true'
         env:
           TASKS: ${{ matrix.build }}
         # Word-split on purpose: one argument per task.
         run: ./gradlew $TASKS
 
       - name: Run the sample in the simulator
+        if: env.RUN_ENTRY == 'true'
         env:
           RUN: ${{ matrix.run }}
         run: bash -euo pipefail -c "$RUN"
@@ -222,21 +275,28 @@ jobs:
       - name: Check the shared fixtures against the state schema
         run: python3 -m unittest discover -s fixtures -p 'test_*.py'
 
-  # The check the main branch's ruleset requires, by this name: green only when every job above is.
+  # The check the main branch's ruleset requires, by this name: green only when every job
+  # above is, or `changes` left it out. (A job that failed or was cancelled never reads `skipped`.)
   build:
     name: Build & Test
     if: always()
-    needs: [simulator-tests, apps, distribution, smoke, python]
+    needs: [changes, simulator-tests, apps, distribution, smoke, python]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check the jobs' results
         env:
+          CHANGES: ${{ needs.changes.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "results: $RESULTS"
+          # Without its choice, every job after `changes` is skipped.
+          [ "$CHANGES" = success ] || { echo "::error::changes ended $CHANGES"; exit 1; }
           for result in $RESULTS; do
-            [ "$result" = success ] || { echo "::error::a job ended $result"; exit 1; }
+            case "$result" in
+              success | skipped) ;;
+              *) echo "::error::a job ended $result"; exit 1 ;;
+            esac
           done
 
   # The hosted service (`simulator-service`, sim.coo.ee) against real simulators: SimulatorE2ETest
@@ -245,6 +305,8 @@ jobs:
   # samples/datalayer's pair, in all four roles the test names.
   simulator-service-e2e:
     name: Simulator service end to end
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -330,6 +392,8 @@ jobs:
   # Apart from Build & Test, so a check that finds something doesn't block the build's own result.
   common-checks:
     name: Common checks (samples/adaptive)
+    needs: changes
+    if: needs.changes.outputs.phone == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -406,9 +470,12 @@ jobs:
   # A React Native release APK on its own x86_64 native libraries (docs/design/SIMULATOR_BIONIC.md):
   # LNReader from its GitHub release, through samples/scenarios/react-native/lnreader.yaml. The
   # scenario reaches the library screen only if Hermes, op-sqlite and the rest load; any C library
-  # import neither glibc nor the stand-ins define fails the job too.
+  # import neither glibc nor the stand-ins define fails the job too. Not on pull requests:
+  # app-integration.yml runs the same scenario on those that touch the native-library route.
   react-native:
     name: React Native (LNReader, bionic)
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.phone == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -488,6 +555,8 @@ jobs:
   # UI tree land, in a sub-run, so this job stays green; `common-checks` runs `firstFrame` only.
   reusable-workflow:
     name: Reusable workflow (at HEAD)
+    needs: changes
+    if: needs.changes.outputs.phone == 'true'
     uses: ./.github/workflows/simulator-tests.yml
     with:
       version: 0.0.0-head
