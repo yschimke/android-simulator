@@ -164,7 +164,7 @@ jobs:
           url="$(gh pr create --title "chore: add React Native host builds to the index" \
             --body-file body.md --base main --head "$branch")"
           number="${url##*/}"
-          gh workflow run ci.yml --ref "$branch" -f release_pr_checks=true
+          gh workflow run ci.yml --ref "$branch"
           gh workflow run pr-title.yml --ref "$branch" -f pr="$number"
           gh workflow run no-agent-attribution.yml --ref "$branch" -f pr="$number"
           gh workflow run host-natives-index.yml --ref "$branch"
