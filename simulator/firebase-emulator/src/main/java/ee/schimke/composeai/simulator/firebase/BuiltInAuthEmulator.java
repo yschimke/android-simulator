@@ -347,10 +347,15 @@ public final class BuiltInAuthEmulator {
   }
 
   private JSONObject refresh(String body) throws JSONException, Refusal {
-    String token =
-        body.trim().startsWith("{")
-            ? new JSONObject(body).optString("refresh_token")
-            : form(body).get("refresh_token");
+    String token;
+    if (body.trim().startsWith("{")) {
+      JSONObject request = new JSONObject(body);
+      // The Android SDK sends the API's camel-case name, the REST documentation the other.
+      token = text(request, "refreshToken");
+      if (token == null) token = text(request, "refresh_token");
+    } else {
+      token = form(body).get("refresh_token");
+    }
     String[] parts = token == null ? new String[0] : token.split("\\.");
     User user = parts.length == 2 ? users.get(parts[0]) : null;
     if (user == null) throw new Refusal("INVALID_REFRESH_TOKEN");

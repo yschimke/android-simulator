@@ -153,6 +153,14 @@ public class BuiltInAuthEmulatorTest {
     JSONObject claims = claims(refreshed.getString("id_token"));
     assertEquals(now / 1000 + 3600, claims.getLong("exp"));
     assertEquals("google.com", claims.getJSONObject("firebase").getString("sign_in_provider"));
+
+    JSONObject android =
+        post(
+            "/securetoken.googleapis.com/v1/token?key=any",
+            new JSONObject()
+                .put("grantType", "refresh_token")
+                .put("refreshToken", signedIn.getString("refreshToken")));
+    assertEquals(signedIn.getString("localId"), android.getString("user_id"));
   }
 
   @Test
