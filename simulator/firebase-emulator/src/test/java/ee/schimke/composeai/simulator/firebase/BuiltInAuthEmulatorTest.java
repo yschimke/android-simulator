@@ -164,6 +164,21 @@ public class BuiltInAuthEmulatorTest {
   }
 
   @Test
+  public void refreshesAnAccountWhoseIdHasDots() throws Exception {
+    FirebaseEmulatorClient.createAuthUser(
+        at, PROJECT, "p@example.com", "secret1", null, "test.user.1");
+    JSONObject signedIn =
+        accounts(
+            "signInWithPassword",
+            new JSONObject().put("email", "p@example.com").put("password", "secret1"));
+    JSONObject refreshed =
+        post(
+            "/securetoken.googleapis.com/v1/token?key=any",
+            new JSONObject().put("refreshToken", signedIn.getString("refreshToken")));
+    assertEquals("test.user.1", refreshed.getString("user_id"));
+  }
+
+  @Test
   public void offRefusesNewSignInsAndKeepsTheOneSignedIn() throws Exception {
     JSONObject signedIn = google(googleToken("g-1", "a@example.com"));
     emulator.setEnabled(false);

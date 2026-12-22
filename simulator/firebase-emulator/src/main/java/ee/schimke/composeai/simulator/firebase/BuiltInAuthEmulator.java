@@ -356,11 +356,12 @@ public final class BuiltInAuthEmulator {
     } else {
       token = form(body).get("refresh_token");
     }
-    String[] parts = token == null ? new String[0] : token.split("\\.");
-    User user = parts.length == 2 ? users.get(parts[0]) : null;
+    // The last dot: an account made with an id of its own can have one in it.
+    int dot = token == null ? -1 : token.lastIndexOf('.');
+    User user = dot > 0 ? users.get(token.substring(0, dot)) : null;
     if (user == null) throw new Refusal("INVALID_REFRESH_TOKEN");
     String provider =
-        new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
+        new String(Base64.getUrlDecoder().decode(token.substring(dot + 1)), StandardCharsets.UTF_8);
     String idToken = mint(user, provider);
     return new JSONObject()
         .put("id_token", idToken)
