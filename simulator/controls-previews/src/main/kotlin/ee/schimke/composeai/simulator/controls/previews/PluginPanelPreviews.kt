@@ -272,7 +272,7 @@ fun HealthConnectPanelPreview() {
   )
 }
 
-@Preview(name = "Firebase", widthDp = 360, heightDp = 592, showBackground = true)
+@Preview(name = "Firebase", widthDp = 360, heightDp = 656, showBackground = true)
 @Composable
 fun FirebasePanelPreview() {
   Played(
@@ -281,6 +281,26 @@ fun FirebasePanelPreview() {
       mapOf(
         "project" to "demo-project",
         "emulators" to "auth, firestore",
+        "authEmulator" to true,
+        "fcmToken" to "sim-fcm-token:com.example:1...",
+        "remoteConfig" to "3",
+        "analyticsEvents" to "27",
+        "crashes" to "0",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Firebase, Auth emulator off", widthDp = 360, heightDp = 656, showBackground = true)
+@Composable
+fun FirebaseAuthEmulatorOffPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.firebase.FirebaseControlsSpec.SPEC,
+      mapOf(
+        "project" to "demo-project",
+        "emulators" to "none",
+        "authEmulator" to false,
         "fcmToken" to "sim-fcm-token:com.example:1...",
         "remoteConfig" to "3",
         "analyticsEvents" to "27",

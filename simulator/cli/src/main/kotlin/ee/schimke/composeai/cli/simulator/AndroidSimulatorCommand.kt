@@ -4328,7 +4328,7 @@ class AndroidSimulatorCommand(
       StateFiles.forDevice(options.state, stateDevice)?.let {
         properties["composeai.simulator.state"] = it
       }
-      options.firebaseEmulator?.let { properties["composeai.simulator.firebase.emulators"] = it }
+      options.firebaseEmulator?.let { properties[SimulatorJvm.PROPERTY_FIREBASE_EMULATORS] = it }
       options.firebaseProject?.let { properties["composeai.simulator.firebase.project"] = it }
       options.fontScale?.let { properties["composeai.simulator.fontScale"] = it }
       options.fingerprint?.let { properties["composeai.simulator.fingerprint"] = it }
@@ -4831,6 +4831,8 @@ class AndroidSimulatorCommand(
                               `firebase.json` if not already running), `auto` (discover via
                               Hub at 127.0.0.1:4400), `hub=host:port`,
                               `auth=9099,firestore=8080,...`, or a `firebase.json` path.
+                              `auth=builtin` is the simulator's own Auth emulator: no
+                              Firebase CLI or network needed.
         --firebase-project <id>
                               Firebase project ID override for emulator admin/wiring
                               (defaults to `.firebaserc`, the APK's `project_id` string

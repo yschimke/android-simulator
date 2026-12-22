@@ -49,6 +49,8 @@ data class SimulatorLaunch(
   val httpProxy: String? = null,
   /** The registered app's `proxyCaPem` ([SimulatorAppConfig.proxyCaPem]), or null. */
   val proxyCaPem: String? = null,
+  /** The registered app's `firebaseAuthEmulator` ([SimulatorAppConfig.firebaseAuthEmulator]). */
+  val firebaseAuthEmulator: Boolean = false,
   /** Each device's display and API level, where the session asked for other than the defaults. */
   val setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),
   /**
@@ -460,7 +462,9 @@ class LauncherSimulatorRuntime(
     // The build is ready: what follows is the simulator's own JVM starting.
     for (device in launch.apks.keys - launch.deferred) onEvent(device, LAUNCHED_EVENT)
     val launchProperties =
-      defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty() + proxy
+      defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty() +
+        proxy +
+        firebaseProperties(launch)
     val session =
       try {
         AppSimulatorLauncher.start(
@@ -526,6 +530,14 @@ class LauncherSimulatorRuntime(
       }
     return SimulatorJvm.httpProxyProperties(launch.httpProxy, listOfNotNull(ca))
   }
+
+  /** The app's `firebaseAuthEmulator`, as the simulator JVM's properties. */
+  internal fun firebaseProperties(launch: SimulatorLaunch): Map<String, String> =
+    if (launch.firebaseAuthEmulator) {
+      mapOf(SimulatorJvm.PROPERTY_FIREBASE_EMULATORS to "auth=builtin")
+    } else {
+      emptyMap()
+    }
 
   /** What [sdks] found: the provisioned levels do not change while the server runs. */
   @Volatile private var levels: List<Int>? = null

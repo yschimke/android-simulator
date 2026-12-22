@@ -18,6 +18,7 @@ public final class FirebaseControlsSpec {
           Arrays.asList(
               ControlSpec.status("project", "Project"),
               ControlSpec.status("emulators", "Emulators connected"),
+              ControlSpec.toggle("authEmulator", "Auth emulator"),
               ControlSpec.status("fcmToken", "FCM token").inGroup("Messaging"),
               ControlSpec.action("fcmRotateToken", "Rotate token").inGroup("Messaging"),
               ControlSpec.status("remoteConfig", "Remote Config overrides"),

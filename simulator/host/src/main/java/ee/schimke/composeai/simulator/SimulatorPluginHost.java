@@ -279,6 +279,11 @@ final class SimulatorPluginHost {
     }
 
     @Override
+    public void permitCleartext(String host, int port) {
+      ee.schimke.composeai.simulator.net.CleartextGate.permit(host, port);
+    }
+
+    @Override
     public long currentTimeMillis() {
       return SimulatorClock.nowMillis();
     }

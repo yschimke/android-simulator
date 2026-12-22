@@ -34,6 +34,7 @@ public class CleartextGateTest {
     CleartextGate.install(null);
     CleartextGate.enforce(true);
     CleartextGate.appCode(null);
+    CleartextGate.clearPermitted();
   }
 
   private static Config config(boolean cleartext, Domain... domains) {
@@ -240,11 +241,81 @@ public class CleartextGateTest {
     }
   }
 
+  /** A server's one answer, on a thread of its own. */
+  private static Thread answerOnce(ServerSocket server) {
+    Thread thread =
+        new Thread(
+            () -> {
+              try (Socket socket = server.accept()) {
+                socket.getInputStream().read(new byte[4096]);
+                socket
+                    .getOutputStream()
+                    .write(
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                            .getBytes(StandardCharsets.ISO_8859_1));
+              } catch (IOException ignored) {
+                // The client's assertion says what went wrong.
+              }
+            });
+    thread.setDaemon(true);
+    thread.start();
+    return thread;
+  }
+
+  @Test
+  public void aPermittedAddressIsLetThroughAtItsPortOnly() throws Exception {
+    CleartextGate.install(localhostOnly());
+    try (ServerSocket emulator = new ServerSocket(0, 5, InetAddress.getLoopbackAddress());
+        ServerSocket other = new ServerSocket(0, 5, InetAddress.getLoopbackAddress())) {
+      CleartextGate.permit("127.0.0.1", emulator.getLocalPort());
+
+      answerOnce(emulator);
+      java.net.HttpURLConnection connection =
+          (java.net.HttpURLConnection)
+              new java.net.URL("http://127.0.0.1:" + emulator.getLocalPort() + "/")
+                  .openConnection();
+      assertEquals(200, connection.getResponseCode());
+      connection.disconnect();
+
+      answerOnce(emulator);
+      okhttp3.OkHttpClient client = new okhttp3.OkHttpClient();
+      try (okhttp3.Response response =
+          client
+              .newCall(
+                  new okhttp3.Request.Builder()
+                      .url("http://127.0.0.1:" + emulator.getLocalPort())
+                      .build())
+              .execute()) {
+        assertEquals(200, response.code());
+      }
+
+      for (String kind : List.of("okhttp", "httpurlconnection")) {
+        String url = "http://127.0.0.1:" + other.getLocalPort() + "/";
+        try {
+          if (kind.equals("okhttp")) {
+            client.newCall(new okhttp3.Request.Builder().url(url).build()).execute().close();
+          } else {
+            ((java.net.HttpURLConnection) new java.net.URL(url).openConnection())
+                .getResponseCode();
+          }
+          fail(kind + " reached another port of a permitted host");
+        } catch (IOException e) {
+          assertTrue(e.getMessage(), e.getMessage().contains("127.0.0.1 not permitted"));
+        }
+      }
+      client.dispatcher().executorService().shutdown();
+      client.connectionPool().evictAll();
+    }
+    assertTrue(CleartextGate.isCleartextTrafficPermitted("127.0.0.1"));
+    assertFalse(CleartextGate.isCleartextTrafficPermitted("127.0.0.10"));
+    assertFalse(CleartextGate.isCleartextTrafficPermitted("example.com"));
+  }
+
   @Test
   public void withoutAConfigEverythingIsPermitted() throws Exception {
     assertTrue(CleartextGate.isCleartextTrafficPermitted("example.com"));
     assertTrue(CleartextGate.isCleartextTrafficPermitted());
-    assertNull(CleartextGate.refusal("example.com"));
+    assertNull(CleartextGate.refusal("example.com", 80));
   }
 
   private static Socket connect(int port) throws IOException {

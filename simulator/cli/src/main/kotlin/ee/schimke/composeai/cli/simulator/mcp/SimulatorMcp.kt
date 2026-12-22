@@ -1913,7 +1913,7 @@ class SimulatorMcp(
             "experimental":{"type":"boolean","description":"Allow experimental features that rely on undocumented internals and may break on any update: pairBackend apksim (an apksim watch on the Data Layer). Do not rely on them."},
             "pairModule":{"type":"string","description":"With project: the Wear OS app module to build and pair as the watch (e.g. :wearApp)."},
             "pairQualifiers":{"type":"string","description":"The paired watch's display qualifiers (default a large round watch)."},
-            "firebaseEmulator":{"type":"string","description":"Connect Firebase SDKs to a Firebase Local Emulator Suite: 'auth', 'auth,firestore', 'auto', 'auth=9099,...', or a firebase.json path."},
+            "firebaseEmulator":{"type":"string","description":"Connect Firebase SDKs to a Firebase Local Emulator Suite: 'auth', 'auth,firestore', 'auto', 'auth=9099,...', 'auth=builtin' (the simulator's own, no Firebase CLI needed), or a firebase.json path."},
             "firebaseProject":{"type":"string","description":"Firebase project ID override for emulator wiring (defaults to .firebaserc, the APK's project_id resource, or demo-simulator)."},
             "install":{"type":"array","items":{"type":"string"},"description":"Additional APKs to install on the same simulated device (shared DeviceBus), e.g. a complication provider or Watch Face Push app."},
             "watchface":{"type":"string","description":"Wear: initial watch face to activate on launch — an APK path, a package name, or a WatchFaceService component (pkg/.Cls). Implies launcher on Wear."},

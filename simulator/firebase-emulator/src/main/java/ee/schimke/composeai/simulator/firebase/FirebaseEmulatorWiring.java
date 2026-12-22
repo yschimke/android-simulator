@@ -135,6 +135,28 @@ public final class FirebaseEmulatorWiring {
     return results;
   }
 
+  /**
+   * Wires only [service] to [hp], leaving what the others are wired to alone; its status as {@link
+   * #wireAll} gives it.
+   */
+  public static JSONObject wireOne(
+      Context context,
+      ClassLoader loader,
+      FirebaseEmulatorConfig.Service service,
+      FirebaseEmulatorConfig.HostPort hp) {
+    JSONObject results = new JSONObject();
+    Class<?> appClass = null;
+    Object defaultApp = null;
+    try {
+      appClass = Class.forName(FIREBASE_APP, false, loader);
+      defaultApp = resolveDefaultApp(appClass, context);
+    } catch (Throwable ignored) {
+      // No FirebaseApp in APK.
+    }
+    wireSingle(loader, appClass, defaultApp, service, SDK_CLASSES.get(service), hp, results);
+    return results.optJSONObject(service.key);
+  }
+
   private static void wireSingle(
       ClassLoader loader,
       Class<?> appClass,

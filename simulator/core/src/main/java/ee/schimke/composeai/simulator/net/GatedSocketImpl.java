@@ -378,7 +378,9 @@ final class GatedSocketImpl extends SocketImpl {
     String target = CleartextGate.cleartextHttpHost(seen, 0, seen.length, host);
     if (target == CleartextGate.UNDECIDED) return;
     head = null;
-    IOException refusal = CleartextGate.refusal(target);
+    // Through a proxy the request's host is not this socket's, and nor is its port.
+    boolean direct = target != null && host != null && target.equals(CleartextGate.hostOf(host));
+    IOException refusal = CleartextGate.refusal(target, direct && remote != null ? remote.getPort() : -1);
     if (refusal != null) {
       // Nothing more is sent: the request never completes, as on a device it never leaves.
       try {

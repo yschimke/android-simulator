@@ -50,7 +50,7 @@ class PanelPreviewsTest {
         "gms-maps" to 8,
         "play-core" to 12,
         "health-connect" to 6,
-        "firebase" to 9,
+        "firebase" to 10,
         "gms-blockstore" to 4,
         "gms-restore-credential" to 4,
         "play-install-referrer" to 6,

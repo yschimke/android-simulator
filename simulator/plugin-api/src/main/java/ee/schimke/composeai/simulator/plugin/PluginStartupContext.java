@@ -53,6 +53,13 @@ public interface PluginStartupContext {
    */
   void registerPersistentStore(String name, PersistentStore store);
 
+  /**
+   * Lets the app send plain HTTP to {@code host} at {@code port} even where its network security
+   * config forbids it: for a server the plugin itself points the app at (a local emulator), never
+   * one the app chose.
+   */
+  default void permitCleartext(String host, int port) {}
+
   /** Current simulated wall-clock time in epoch milliseconds (respects pinned/frozen clocks). */
   long currentTimeMillis();
 }

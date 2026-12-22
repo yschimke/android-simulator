@@ -141,6 +141,14 @@ data class SimulatorAppConfig(
    * signs its HTTPS answers with (MockServer's `CertificateAuthorityCertificate.pem`).
    */
   val proxyCaPem: String? = null,
+  /**
+   * Whether the app's Firebase Auth starts on the simulator's own Auth emulator, as
+   * `android-simulator --firebase-emulator auth=builtin`: Firebase refuses the simulated Google
+   * account, so an app that signs in with Google through Firebase stays signed out without it. It
+   * runs in the session's own JVM and needs no network. Off by default; either way the Firebase
+   * control panel's "Auth emulator" turns it on or off in a running session.
+   */
+  val firebaseAuthEmulator: Boolean = false,
 ) {
   /** Why this config cannot be stored, or null. */
   fun problem(): String? {

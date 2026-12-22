@@ -44,7 +44,7 @@ public final class FirebasePlugin implements SimulatorPlugin {
 
   @Override
   public void onBeforeApplicationCreate(PluginStartupContext context) {
-    services = FirebaseServices.installEarly(context.application());
+    services = FirebaseServices.installEarly(context);
     deferred = applyLaunchState(services, context.takeLaunchState(id()));
   }
 

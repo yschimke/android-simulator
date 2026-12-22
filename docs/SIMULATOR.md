@@ -7245,7 +7245,9 @@ emulation** for Firebase services that have no official emulator:
     `firebase.json` cleaned up on exit and starts `firebase emulators:start --only ...`, falling
     back to `npx --yes firebase-tools` when `firebase` is not on `PATH`),
   - `--firebase-emulator auto` (discover running emulators via Emulator Hub `127.0.0.1:4400/emulators`),
-  - `--firebase-emulator hub=host:port` or `--firebase-emulator auth=9099,firestore=8080,database=9000,storage=9199,functions=5001`, or
+  - `--firebase-emulator hub=host:port` or `--firebase-emulator auth=9099,firestore=8080,database=9000,storage=9199,functions=5001`,
+  - `--firebase-emulator auth=builtin` (the simulator's own Auth emulator, for sign-in without the
+    Firebase CLI; [below](#sign-in-with-google-into-firebase-auth)), or
   - `--firebase-emulator path/to/firebase.json` (reuses a running Hub on its configured port, or
     starts `firebase emulators:start` and tears it down automatically when the simulator exits).
   Use `--firebase-project <id>` to override the project ID. Otherwise, with a discovered Hub,
@@ -7256,7 +7258,9 @@ emulation** for Firebase services that have no official emulator:
   resource from `google-services.json` (inferred from `resources.arsc`), the app's `FirebaseOptions`,
   or `demo-simulator`. On launch, `:simulator-firebase-emulator` reflectively
   wires bundled `FirebaseAuth`, `FirebaseFirestore`, `FirebaseDatabase`, `FirebaseStorage`, and
-  `FirebaseFunctions` instances via `useEmulator(host, port)`.
+  `FirebaseFunctions` instances via `useEmulator(host, port)`. The app may send plain HTTP to each
+  of those addresses, at that port, even where its
+  [network security config](#network-security-config) forbids it.
 - **Control channel (`firebase`).**
   - Emulator admin: `status`, `connect`, `clear` (`service: all|firestore|auth|database`),
     `authCreateUser`, `authListUsers`, `authOobCodes`, `authVerificationCodes`, `firestoreGet`,
@@ -7300,6 +7304,23 @@ emulation** for Firebase services that have no official emulator:
   `google.com` provider whose `rawId` is the `auth` account's id. Confetti's sign-in (Credential
   Manager's `GetSignInWithGoogleOption`, then Firebase Auth) runs this way: its Account screen shows
   the signed-in user.
+- <a id="sign-in-with-google-into-firebase-auth"></a>**The built-in Auth emulator.** Where there is
+  no Firebase CLI, or no network (a simulator service's jail), the simulator answers Firebase Auth
+  itself:
+
+  ```
+  android-simulator app-debug.apk --firebase-emulator auth=builtin --control stdio
+  ```
+
+  It signs in with an identity provider's ID token (Google's), an email and password, and
+  anonymously, with the account updates, linking and token refreshes that follow. Phone numbers,
+  email links and codes, and multi-factor sign-in need the real emulator. Its accounts are
+  kept through a `restart`, though an app comes back signed out: Firebase encrypts its session with
+  a key from the keystore, which a restart empties. `{"cmd":"firebase","authEmulator":true}`, or **Auth emulator** in the
+  Firebase control panel, turns it on in a running app and `false` turns it off. Firebase's SDK has
+  no way back from an emulator, so off leaves the app on it, refusing new sign-ins (an account
+  signed in stays so); a relaunch without the flag is back on the real Firebase. As with the real
+  emulator, nobody signs the tokens, so an app's own server that verifies them refuses them.
 
 ## Plugins
 
