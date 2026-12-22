@@ -744,9 +744,13 @@ class ServeSimulatorRoutesTest {
     assertContains(tile, "Start phone</span>")
     assertContains(
       tile,
-      """<a class="run" data-mode="paired" href="/simulator/demo?mode=paired&amp;run=1"""",
+      """<a class="run" data-mode="paired" data-solo="watch" """ +
+        """data-solo-label="Start Demo &lt;app&gt; on watch" """ +
+        """data-paired-label="Start Demo &lt;app&gt; on phone and watch, paired" """ +
+        """href="/simulator/demo?mode=paired&amp;run=1"""",
+      message = "the pair, or with Shift its watch alone",
     )
-    assertContains(tile, "Start phone + watch</span>")
+    assertContains(tile, "Start phone + watch<small>Shift: watch only</small></span>")
     assertFalse(tile.contains("mode=watch"), "a watch beside a phone starts the pair")
     assertContains(tile, """<a class="tname" href="/simulator/demo" """, message = "its page")
     assertContains(page, "<p>A &amp; B</p>")
@@ -809,7 +813,7 @@ class ServeSimulatorRoutesTest {
   @Test
   fun `the pages' script and style come from this origin, cached for good under their hash`() {
     start()
-    for (name in listOf("viewer.js", "favourites.js", "filters.js", "viewer.css")) {
+    for (name in listOf("viewer.js", "favourites.js", "filters.js", "start.js", "viewer.css")) {
       val versioned = SimulatorWebAssets.url(name)
       response(versioned).use {
         assertEquals(200, it.code, name)

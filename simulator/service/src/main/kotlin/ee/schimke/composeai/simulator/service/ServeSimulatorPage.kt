@@ -418,7 +418,8 @@ private fun simulatorRepoGroups(
     """<div id="sim-repos">$favourites$sections</div>""" +
     """<p id="sim-filter-none" class="message" hidden>No apps match these filters.</p>""" +
     """<script src="${SimulatorWebAssets.url("favourites.js")}"></script>""" +
-    """<script src="${SimulatorWebAssets.url("filters.js")}"></script>"""
+    """<script src="${SimulatorWebAssets.url("filters.js")}"></script>""" +
+    """<script src="${SimulatorWebAssets.url("start.js")}"></script>"""
 }
 
 /**
@@ -428,8 +429,9 @@ private fun simulatorRepoGroups(
  * stands in for its screen until a session has booted it.
  *
  * Each display is a link that starts the app on it straight away, and says so while it is pointed
- * at or focused ([simulatorStartCue]). The watch beside a phone starts the two of them, paired.
- * [focusable] is false where other controls already start each mode.
+ * at or focused ([simulatorStartCue]). The watch beside a phone starts the two of them, paired, or
+ * the watch alone while Shift is held (`start.js`, by its `data-solo`). [focusable] is false where
+ * other controls already start each mode.
  */
 private fun simulatorThumb(
   app: SimulatorAppSummaryV1,
@@ -439,9 +441,14 @@ private fun simulatorThumb(
   fun start(mode: String, display: String): String {
     val tab = if (focusable) "" else """ tabindex="-1""""
     if (mode !in app.modes) return """<span class="run">$display</span>"""
-    return """<a class="run" data-mode="${html(mode)}" href="${simulatorStartPath(app, mode)}" """ +
+    val solo =
+      if (mode != "paired" || "watch" !in app.modes) ""
+      else
+        """ data-solo="watch" data-solo-label="${html(simulatorStartLabel(app, "watch"))}" """ +
+          """data-paired-label="${html(simulatorStartLabel(app, mode))}""""
+    return """<a class="run" data-mode="${html(mode)}"$solo href="${simulatorStartPath(app, mode)}" """ +
       """aria-label="${html(simulatorStartLabel(app, mode))}"$tab>$display""" +
-      """${simulatorStartCue(mode)}</a>"""
+      """${simulatorStartCue(mode, alone = solo.isNotEmpty())}</a>"""
   }
   fun img(device: String, cls: String) =
     """<img class="$cls $device" loading="lazy" alt="" """ +
@@ -481,14 +488,22 @@ private fun simulatorStartLabel(app: SimulatorAppSummaryV1, mode: String): Strin
   "Start ${app.label} on " +
     if (mode == "paired") "phone and watch, paired" else simulatorDeviceName(mode)
 
-/** What pointing at a start link shows: a play button over the display, and what it starts. */
-private fun simulatorStartCue(mode: String): String =
+/**
+ * What pointing at a start link shows: a play button over the display, and what it starts. With
+ * [alone], also that Shift starts the watch alone, and what it says while Shift is held.
+ */
+private fun simulatorStartCue(mode: String, alone: Boolean): String =
   """<span class="play" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M6 3.5v13l11-6.5z" """ +
-    """fill="currentColor"/></svg></span>${simulatorStartTip(mode)}"""
+    """fill="currentColor"/></svg></span>""" +
+    if (alone) {
+      simulatorStartTip(mode, hint = "Shift: watch only") + simulatorStartTip("watch", "solo-tip")
+    } else simulatorStartTip(mode)
 
-private fun simulatorStartTip(mode: String): String {
+private fun simulatorStartTip(mode: String, cls: String = "", hint: String? = null): String {
   val what = if (mode == "paired") "phone + watch" else simulatorDeviceName(mode)
-  return """<span class="start-tip" aria-hidden="true">Start ${html(what)}</span>"""
+  val classes = listOf("start-tip", cls).filter { it.isNotEmpty() }.joinToString(" ")
+  val small = hint?.let { "<small>${html(it)}</small>" }.orEmpty()
+  return """<span class="$classes" aria-hidden="true">Start ${html(what)}$small</span>"""
 }
 
 /** A device mode's name inside a sentence: "phone", but "TV", "XR" and "Quest" as they are. */

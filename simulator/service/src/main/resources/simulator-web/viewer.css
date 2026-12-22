@@ -127,10 +127,14 @@ button.fav[aria-pressed=true]{color:#e8a400}
 .run:hover .play,.run:focus-visible .play,.run:hover .start-tip,.run:focus-visible .start-tip,a.button.icon:hover .start-tip,a.button.icon:focus-visible .start-tip{opacity:1;visibility:visible}
 a.run:hover>.shot,a.run:hover>.badge,a.run:focus-visible>.shot,a.run:focus-visible>.badge,.thumb:has(.run[data-mode=paired]:is(:hover,:focus-visible))>.run>.shot{outline:3px solid var(--accent);outline-offset:1px}
 .thumb .badges{transition:opacity .12s}.thumb:has(>a.run:is(:hover,:focus-visible)) .badges{opacity:.45}
+/* Shift starts the watch alone (start.js): its label takes the pair's place, and the phone dims. */
+.start-tip small{display:block;font-size:10.5px;font-weight:400;opacity:.8;text-align:center}
+.run .solo-tip,.solo .run[data-solo] .start-tip:not(.solo-tip){display:none}.solo .run[data-solo] .solo-tip{display:block}
+.thumb>.run>.shot{transition:opacity .12s}.solo .thumb:has(.run[data-solo]:is(:hover,:focus-visible))>.run>.shot{opacity:.45}
 .launch a.button.icon{position:relative}.launch .start-tip{left:auto;right:0;top:auto;bottom:calc(100% + 6px);transform:none}
 /* No pointer to hover with: the play buttons stay on show, as a tap starts the app. */
 @media (hover:none){.run .play{opacity:.85;width:40px;height:40px}.badges .run .play{width:26px;height:26px}.badges .run:has(.badge.icon) .play{display:none}}
-@media (prefers-reduced-motion:reduce){.run .play,.start-tip,.thumb .badges{transition:none}}
+@media (prefers-reduced-motion:reduce){.run .play,.start-tip,.thumb .badges,.thumb>.run>.shot{transition:none}}
 /* A shot keeps its own shape: the height is fixed and the width follows the image (9:16 until it loads, and for a placeholder), so the whole display shows. */
 .thumb .shot{display:block;background:#000;border:3px solid #23262b;object-fit:contain}
 .thumb .shot.phone{height:280px;width:auto;aspect-ratio:auto 9/16;border-radius:14px}

@@ -246,6 +246,11 @@ class WebPreviewShots {
     shot("index-start-phone", "Index: pointing at an app's phone, which starts it on the phone")
     page.hover(".tile[data-app=\"demo\"] a.run[data-mode=\"paired\"]")
     shot("index-start-paired", "Index: pointing at its watch, which starts the phone and watch")
+    page.keyboard().down("Shift")
+    await(".tile[data-app=\"demo\"] a.run[data-mode=\"watch\"] .solo-tip")
+    shot("index-start-watch-alone", "Index: the same with Shift held, which starts the watch alone")
+    page.keyboard().up("Shift")
+    await(".tile[data-app=\"demo\"] a.run[data-mode=\"paired\"]")
     page.hover(".tile[data-app=\"cardemo\"] a.run[data-mode=\"car\"]")
     shot("index-start-car", "Index: pointing at a device that has only its icon yet")
     page.click("#sim-filters .chip[data-value=\"flutter\"]")
@@ -924,6 +929,24 @@ class WebPreviewShots {
       devices.forEach { await(".device.$it:not(.pending)") }
       assertEquals(devices.size, page.locator(".device").count(), "$mode starts only $devices")
       assertEquals(before + 1, runtime.processes.size, "one click, one session")
+    }
+
+    // Shift starts one device, in this window and not a new one: the watch without its phone, and
+    // the phone as ever.
+    for (device in listOf("watch", "phone")) {
+      val shifted = browser.newContext(contextOptions())
+      page = shifted.newPage()
+      watch(page)
+      page.navigate("$base/")
+      page.click(
+        ".tile[data-app=\"demo\"] a.run[data-mode=\"${if (device == "watch") "paired" else "phone"}\"]",
+        Page.ClickOptions()
+          .setModifiers(listOf(com.microsoft.playwright.options.KeyboardModifier.SHIFT)),
+      )
+      await("#sim-stop:not([hidden])")
+      await(".device.$device:not(.pending)")
+      assertEquals(1, page.locator(".device").count(), "Shift starts only the $device")
+      assertEquals(1, shifted.pages().size, "in this window")
     }
 
     // Last, as it changes the app's config: an embed anyone may start, seen by a visitor who is
