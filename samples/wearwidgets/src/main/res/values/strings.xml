@@ -5,5 +5,6 @@
   <string name="curved_edge_label">Curved edge</string>
   <string name="late_text_label">Late text</string>
   <string name="frame_label">Frame</string>
+  <string name="centered_text_label">Centered text</string>
   <string name="counter_label">Counter</string>
 </resources>

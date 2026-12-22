@@ -442,6 +442,9 @@ final class WidgetClient {
     this.document = document;
     player = view;
     SimulatorBitmapLoader.setDocumentNormalized(playerType, view, document);
+    // Setting a document drops the paint context it had.
+    Object remoteContext = remoteContext(view);
+    if (remoteContext != null) WidgetPaintContext.install(remoteContext);
     // An override reaches only the names the document has registered, which it does as it first
     // draws: the values go in after that first frame, then on each change.
     view.getViewTreeObserver()
@@ -476,6 +479,21 @@ final class WidgetClient {
     listener.rendered(this, view, null);
   }
 
+  /** The {@code RemoteContext} that [player] draws with; null when its internals moved. */
+  private static Object remoteContext(View player) throws ReflectiveOperationException {
+    for (Class<?> k = player.getClass(); k != null; k = k.getSuperclass()) {
+      for (Field field : k.getDeclaredFields()) {
+        if (!field.getType().getName().endsWith(".RemoteComposeView")) continue;
+        field.setAccessible(true);
+        Object view = field.get(player);
+        Field arContext = view.getClass().getDeclaredField("mARContext");
+        arContext.setAccessible(true);
+        return arContext.get(view);
+      }
+    }
+    return null;
+  }
+
   /**
    * Registers the document's named variables with the player's context. The player only finds
    * those at the document's top level, and Glance Wear writes them inside the layout, beside the
@@ -483,17 +501,7 @@ final class WidgetClient {
    * variable to reach.
    */
   private void registerNames() throws ReflectiveOperationException {
-    Object context = null;
-    for (Class<?> k = player.getClass(); k != null && context == null; k = k.getSuperclass()) {
-      for (Field field : k.getDeclaredFields()) {
-        if (!field.getType().getName().endsWith(".RemoteComposeView")) continue;
-        field.setAccessible(true);
-        Object view = field.get(player);
-        Field arContext = view.getClass().getDeclaredField("mARContext");
-        arContext.setAccessible(true);
-        context = arContext.get(view);
-      }
-    }
+    Object context = remoteContext(player);
     if (context == null) return;
     Class<?> bufferType = loadRemote("core.RemoteComposeBuffer");
     Object buffer =

@@ -251,6 +251,7 @@ dependencies {
   )
   runtimeOnly(files(tileRendererRJar.flatMap { it.archiveFile }).builtBy(tileRendererRJar))
   runtimeOnly(files(shadeRemoteCompose.flatMap { it.outputJar }).builtBy(shadeRemoteCompose))
+  compileOnly(files(shadeRemoteCompose.flatMap { it.outputJar }).builtBy(shadeRemoteCompose))
 }
 
 @CacheableTask

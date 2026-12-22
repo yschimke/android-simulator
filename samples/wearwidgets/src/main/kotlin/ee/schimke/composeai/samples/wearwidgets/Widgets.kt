@@ -27,6 +27,8 @@ import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.compose.state.rs
 import androidx.compose.remote.creation.compose.state.rsp
+import androidx.compose.remote.creation.compose.text.RemoteTextAlign
+import androidx.compose.remote.creation.compose.text.RemoteTextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.glance.wear.AssociateWithGlanceWearWidget
@@ -174,6 +176,51 @@ class Frame : FixtureWidget() {
 }
 
 /**
+ * One line of text four ways, from the top: centred across the whole width, centred in a box that
+ * wraps it, end-aligned in such a box, and long enough to wrap onto a second line. Remote Compose
+ * players before 1.0.0-alpha18, a watch's renderer among them, draw the wrapped ones off to the
+ * right.
+ */
+class CenteredText : FixtureWidget() {
+  override fun document(params: WearWidgetParams) =
+    WearWidgetDocument(background = Surface.fill()) {
+      RemoteColumn(
+        RemoteModifier.fillMaxSize(),
+        verticalArrangement = RemoteArrangement.spacedBy(GAP_DP.rdp),
+        horizontalAlignment = RemoteAlignment.CenterHorizontally,
+      ) {
+        Line("Filled for width", RemoteTextAlign.Center, RemoteModifier.fillMaxWidth())
+        Line("Centred in wrap", RemoteTextAlign.Center)
+        Line("End of the wrap", RemoteTextAlign.End)
+        Line(
+          "Centred text that is too long for a single line",
+          RemoteTextAlign.Center,
+          maxLines = 2,
+        )
+      }
+    }
+}
+
+@RemoteComposable
+@Composable
+private fun Line(
+  text: String,
+  align: RemoteTextAlign,
+  modifier: RemoteModifier = RemoteModifier,
+  maxLines: Int = 1,
+) {
+  RemoteText(
+    text.rs,
+    modifier = modifier,
+    color = OnSurface.rc,
+    fontSize = 11.rsp,
+    textAlign = align,
+    overflow = RemoteTextOverflow.Ellipsis,
+    maxLines = maxLines,
+  )
+}
+
+/**
  * How often the app has changed it, on a document asked for (or pushed) since: it is out of date
  * until the app has the widget updated, which [MainActivity] does.
  */
@@ -219,6 +266,11 @@ class LateTextWidget : GlanceWearWidgetService() {
 @AssociateWithGlanceWearWidget(Frame::class)
 class FrameWidget : GlanceWearWidgetService() {
   override val widget: GlanceWearWidget = Frame()
+}
+
+@AssociateWithGlanceWearWidget(CenteredText::class)
+class CenteredTextWidget : GlanceWearWidgetService() {
+  override val widget: GlanceWearWidget = CenteredText()
 }
 
 @AssociateWithGlanceWearWidget(Counter::class)
