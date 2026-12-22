@@ -59,16 +59,21 @@ public final class ArtAccess {
     return f == null ? null : open(f, f, receiver, caller, true);
   }
 
+  @SuppressWarnings("deprecation") // the override flag itself, whatever the caller
+  public static boolean accessible(AccessibleObject ao) {
+    return ao.isAccessible();
+  }
+
   /**
    * {@code ao} itself when the JDK's quick check passes (a public member of a public class), it is accessible already,
    * or ART would refuse the call too; else an accessible copy. The usual call costs two flag reads.
    */
-  @SuppressWarnings({"deprecation", "unchecked"}) // isAccessible: the override flag itself, whatever the caller
+  @SuppressWarnings("unchecked")
   private static <T extends AccessibleObject> T open(T ao, Member m, Object receiver, Class<?> caller, boolean write) {
     int mods = m.getModifiers();
     Class<?> declaring = m.getDeclaringClass();
     if (Modifier.isPublic(mods) && Modifier.isPublic(declaring.getModifiers())) return ao;
-    if (ao.isAccessible()) return ao;
+    if (accessible(ao)) return ao;
     if (write && Modifier.isFinal(mods)) return ao; // ART refuses it unless the app made the field accessible itself.
     if (!artAllows(caller, declaring, mods, Modifier.isStatic(mods) ? null : receiver)) return ao;
     Object copy = OPENED.computeIfAbsent(m, ArtAccess::copy);
