@@ -242,6 +242,12 @@ class WebPreviewShots {
     page.navigate("$base/")
     await("text=Demo")
     shot("index", "Index: the apps an operator can start, other devices badged in the corner")
+    page.hover(".tile[data-app=\"demo\"] a.run[data-mode=\"phone\"]")
+    shot("index-start-phone", "Index: pointing at an app's phone, which starts it on the phone")
+    page.hover(".tile[data-app=\"demo\"] a.run[data-mode=\"paired\"]")
+    shot("index-start-paired", "Index: pointing at its watch, which starts the phone and watch")
+    page.hover(".tile[data-app=\"cardemo\"] a.run[data-mode=\"car\"]")
+    shot("index-start-car", "Index: pointing at a device that has only its icon yet")
     page.click("#sim-filters .chip[data-value=\"flutter\"]")
     await("#sim-filters .count:has-text(\"1 app\")")
     shot("index-filtered", "Index: the Flutter chip chosen, only that framework's apps left")
@@ -255,7 +261,9 @@ class WebPreviewShots {
     page.setViewportSize(1100, 820)
     page.click(".repo h2 .toggle")
     await(".repo .apps li.app")
-    shot("index-expanded", "Index: a repository opened, each app's devices and run buttons")
+    shot("index-expanded", "Index: a repository opened, each app's devices and start buttons")
+    page.hover(".repo .apps li.app[data-app=\"demo\"] .launch a[href*=\"mode=paired\"]")
+    shot("index-expanded-start", "Index: pointing at the paired start button, and what it starts")
 
     page.navigate("$base/simulator/demo")
     await(".device.pending.phone button.go")
@@ -865,6 +873,26 @@ class WebPreviewShots {
       "() => { const s = document.getElementById('sim-version'); s.size = s.options.length + s.querySelectorAll('optgroup').length }",
     )
     shot("viewer-build-replaced", "Viewer: a replaced build's page, its app's versions offered")
+
+    // The index on a touch screen, where nothing hovers: the play buttons stay on show.
+    page = browser.newContext(contextOptions().setHasTouch(true).setIsMobile(true)).newPage()
+    watch(page)
+    page.navigate("$base/")
+    await("text=Demo")
+    shot("index-touch", "Index: a touch screen, each device's play button always on show")
+    // And a click there starts what it says: the phone alone, or the phone and its watch.
+    for ((mode, devices) in
+      listOf("phone" to listOf("phone"), "paired" to listOf("phone", "watch"))) {
+      page = browser.newContext(contextOptions()).newPage()
+      watch(page)
+      page.navigate("$base/")
+      val before = runtime.processes.size
+      page.click(".tile[data-app=\"demo\"] a.run[data-mode=\"$mode\"]")
+      await("#sim-stop:not([hidden])")
+      devices.forEach { await(".device.$it:not(.pending)") }
+      assertEquals(devices.size, page.locator(".device").count(), "$mode starts only $devices")
+      assertEquals(before + 1, runtime.processes.size, "one click, one session")
+    }
 
     // Last, as it changes the app's config: an embed anyone may start, seen by a visitor who is
     // neither signed in nor the operator, its phone switched to a foldable before it starts.

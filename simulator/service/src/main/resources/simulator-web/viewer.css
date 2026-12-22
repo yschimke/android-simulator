@@ -110,12 +110,27 @@ button.fav[aria-pressed=true]{color:#e8a400}
 .strip{list-style:none;margin:0;padding:2px 2px 6px;display:flex;flex-wrap:wrap;gap:12px}
 .strip[hidden],.apps[hidden]{display:none}
 .tile{position:relative;flex:none;width:176px}
-.tile a{display:flex;flex-direction:column;align-items:center;gap:6px;text-decoration:none;color:var(--fg)}
-.tile a:hover .thumb{outline:2px solid var(--accent);outline-offset:2px}
-.tile .tname{font-size:12px;text-align:center;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tile .app-fav{position:absolute;top:-4px;right:2px;font-size:16px;background:var(--panel);border-radius:50%;width:22px;height:22px;opacity:0;transition:opacity .15s}
+.tile:not(.filtered){display:flex;flex-direction:column;align-items:center;gap:6px}
+.tile .tname{color:var(--fg);text-decoration:none;font-size:12px;text-align:center;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .tname:hover{color:var(--accent);text-decoration:underline}
+.tile .app-fav{z-index:3;position:absolute;top:-4px;right:2px;font-size:16px;background:var(--panel);border-radius:50%;width:22px;height:22px;opacity:0;transition:opacity .15s}
 .tile:hover .app-fav,.tile .app-fav:focus-visible,.tile .app-fav[aria-pressed=true]{opacity:1}
 .thumb{position:relative;display:inline-flex;align-items:flex-end;border-radius:12px}
+/* Each display starts the app on it: pointed at or focused, it is outlined under a play button that names what starts. The watch beside a phone starts both, so both are outlined; a phone starts alone, so its corner dims. */
+.run{position:relative;display:block;color:var(--fg);text-decoration:none;outline:none}
+.run .play{position:absolute;inset:0;margin:auto;width:52px;height:52px;display:grid;place-items:center;border-radius:50%;background:var(--accent);color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.4);opacity:0;pointer-events:none;transition:opacity .12s}
+.run .play svg{width:26px;height:26px;display:block}
+.badges .run .play{width:34px;height:34px}.badges .run .play svg{width:18px;height:18px}
+.badges .run:has(.badge.icon) .play{width:30px;height:30px}
+.start-tip{position:absolute;z-index:4;left:50%;top:calc(50% + 34px);transform:translateX(-50%);padding:3px 9px;border-radius:999px;background:#1b1d21;color:#fff;font-size:12px;font-weight:600;line-height:1.4;white-space:nowrap;box-shadow:0 1px 6px rgba(0,0,0,.35);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s}
+.badges .start-tip{left:auto;right:0;top:auto;bottom:calc(100% + 6px);transform:none}
+.run:hover .play,.run:focus-visible .play,.run:hover .start-tip,.run:focus-visible .start-tip,a.button.icon:hover .start-tip,a.button.icon:focus-visible .start-tip{opacity:1;visibility:visible}
+a.run:hover>.shot,a.run:hover>.badge,a.run:focus-visible>.shot,a.run:focus-visible>.badge,.thumb:has(.run[data-mode=paired]:is(:hover,:focus-visible))>.run>.shot{outline:3px solid var(--accent);outline-offset:1px}
+.thumb .badges{transition:opacity .12s}.thumb:has(>a.run:is(:hover,:focus-visible)) .badges{opacity:.45}
+.launch a.button.icon{position:relative}.launch .start-tip{left:auto;right:0;top:auto;bottom:calc(100% + 6px);transform:none}
+/* No pointer to hover with: the play buttons stay on show, as a tap starts the app. */
+@media (hover:none){.run .play{opacity:.85;width:40px;height:40px}.badges .run .play{width:26px;height:26px}.badges .run:has(.badge.icon) .play{display:none}}
+@media (prefers-reduced-motion:reduce){.run .play,.start-tip,.thumb .badges{transition:none}}
 /* A shot keeps its own shape: the height is fixed and the width follows the image (9:16 until it loads, and for a placeholder), so the whole display shows. */
 .thumb .shot{display:block;background:#000;border:3px solid #23262b;object-fit:contain}
 .thumb .shot.phone{height:280px;width:auto;aspect-ratio:auto 9/16;border-radius:14px}

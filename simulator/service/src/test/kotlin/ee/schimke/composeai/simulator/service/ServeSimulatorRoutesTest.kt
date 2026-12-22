@@ -725,14 +725,30 @@ class ServeSimulatorRoutesTest {
     assertContains(page, "Signed in as someone")
     assertContains(page, """<a href="/simulator/demo"><strong>Demo &lt;app&gt;</strong></a>""")
     assertContains(page, "<dd>phone · watch · paired</dd>")
-    for ((mode, label) in listOf("phone" to "phone", "watch" to "watch", "paired" to "paired")) {
+    val starts =
+      listOf("phone" to "phone", "watch" to "watch", "paired" to "phone and watch, paired")
+    for ((mode, label) in starts) {
       assertContains(
         page,
         """<a class="button icon" href="/simulator/demo?mode=$mode&amp;run=1" """ +
-          """title="Run on $label" aria-label="Run Demo &lt;app&gt; on $label"><svg""",
+          """aria-label="Start Demo &lt;app&gt; on $label"><svg""",
         message = "an icon launch button per mode",
       )
     }
+    // The collapsed row's displays start it too: the phone alone, the watch with its phone.
+    val tile = page.substringAfter("""<li class="tile" data-app="demo"""").substringBefore("</li>")
+    assertContains(
+      tile,
+      """<a class="run" data-mode="phone" href="/simulator/demo?mode=phone&amp;run=1"""",
+    )
+    assertContains(tile, "Start phone</span>")
+    assertContains(
+      tile,
+      """<a class="run" data-mode="paired" href="/simulator/demo?mode=paired&amp;run=1"""",
+    )
+    assertContains(tile, "Start phone + watch</span>")
+    assertFalse(tile.contains("mode=watch"), "a watch beside a phone starts the pair")
+    assertContains(tile, """<a class="tname" href="/simulator/demo" """, message = "its page")
     assertContains(page, "<p>A &amp; B</p>")
     assertContains(
       page,
