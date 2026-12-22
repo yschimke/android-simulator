@@ -66,11 +66,15 @@ JNIEXPORT jobjectArray JNICALL Java_dev_apksim_ElfLoaderBridge_nativeUnserved(
 // The JNI_OnLoad that checked_onload is to run: nativeLoad looks it up right before calling it.
 static __thread jint (*library_onload)(JavaVM *, void *);
 
+// Whether the last JNI_OnLoad to finish on this thread failed (nativeOnloadFailed).
+static __thread int onload_failed;
+
 // A library's JNI_OnLoad, whose answer ART checks and upstream's nativeLoad drops: one that is no
 // version Android has, JNI_ERR above all, fails the load. nativeLoad's caller gets the exception.
 static jint checked_onload(JavaVM *jvm, void *reserved) {
   jint version = library_onload(jvm, reserved);
-  if (version == JNI_VERSION_1_2 || version == JNI_VERSION_1_4 || version == JNI_VERSION_1_6) return version;
+  onload_failed = version != JNI_VERSION_1_2 && version != JNI_VERSION_1_4 && version != JNI_VERSION_1_6;
+  if (!onload_failed) return version;
   JNIEnv *env = NULL;
   if ((*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || (*env)->ExceptionCheck(env)) return version;
   char why[96];
@@ -79,6 +83,15 @@ static jint checked_onload(JavaVM *jvm, void *reserved) {
   jclass error = (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError");
   if (error) (*env)->ThrowNew(env, error, why);
   return version;
+}
+
+// Whether the load that just threw on this thread did so for its JNI_OnLoad's answer, whatever the
+// exception: one that JNI_OnLoad left pending is the one thrown. Answers once.
+JNIEXPORT jboolean JNICALL Java_dev_apksim_ElfLoaderBridge_nativeOnloadFailed(JNIEnv *env, jclass cls) {
+  (void)env, (void)cls;
+  int failed = onload_failed;
+  onload_failed = 0;
+  return failed ? JNI_TRUE : JNI_FALSE;
 }
 
 void *simulator_elf_find(Module *m, const char *name) {

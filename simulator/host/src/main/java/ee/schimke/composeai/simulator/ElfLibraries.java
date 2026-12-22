@@ -156,8 +156,16 @@ public final class ElfLibraries {
       ElfLoaderBridge.open(Path.of(System.getProperty(PROPERTY)));
       Map<String, ElfFile> libraries = withDependencies(library);
       check(library, libraries);
-      if (fromApk) ElfLoaderBridge.load(library.getName());
-      else ElfLoaderBridge.loadFile(library.getPath());
+      try {
+        if (fromApk) ElfLoaderBridge.load(library.getName());
+        else ElfLoaderBridge.loadFile(library.getPath());
+      } catch (Throwable e) {
+        // Whatever it threw: an exception JNI_OnLoad left pending is the app's to see.
+        if (ElfLoaderBridge.onLoadFailed()) {
+          FAILED.put(library.getPath(), REFUSED + library.getName() + ": JNI_OnLoad failed: " + e);
+        }
+        throw e;
+      }
       for (ElfFile elf : libraries.values()) EXPORTS.addAll(elf.exports);
       if (fromApk) LOADED.add(library.getName());
     } catch (IOException e) {
@@ -170,7 +178,6 @@ public final class ElfLibraries {
       }
       if (message.contains("returned from JNI_OnLoad")) {
         message = library.getName() + ": " + message;
-        FAILED.put(library.getPath(), REFUSED + message);
       }
       throw refused(message);
     }

@@ -45,6 +45,14 @@ public final class ElfLoaderBridge {
     ElfLoader.loadFile(path, null);
   }
 
+  /**
+   * Whether the load that just threw on this thread failed because its JNI_OnLoad said so. Another
+   * load of that library would pass it over, JNI_OnLoad having run. Answers once.
+   */
+  public static boolean onLoadFailed() {
+    return nativeOnloadFailed();
+  }
+
   /** Those of [imports], symbol names, that no part of the loader's Android C library serves. */
   public static List<String> unserved(List<String> imports) {
     List<String> missing = new ArrayList<>();
@@ -67,4 +75,6 @@ public final class ElfLoaderBridge {
 
   /** The unserved names first, then nulls (host-natives/elfloader/simulator.c). */
   private static native String[] nativeUnserved(String[] names);
+
+  private static native boolean nativeOnloadFailed();
 }

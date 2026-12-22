@@ -42,7 +42,7 @@ public class ElfLibrariesTest {
 
   private static final String[] LIBRARIES = {
     "libelffixture.so", "libelffixturedep.so", "libelfunserved.so", "libelfneedsunserved.so",
-    "libelfopened.so", "libelfonloadfails.so",
+    "libelfopened.so", "libelfonloadfails.so", "libelfonloadthrows.so",
   };
 
   private static File readied;
@@ -103,6 +103,18 @@ public class ElfLibrariesTest {
       assertTrue(
           error.getMessage(), error.getMessage().contains("JNI_ERR returned from JNI_OnLoad"));
     }
+  }
+
+  @Test
+  public void aLibraryWhoseJniOnLoadFailsWithAnExceptionStaysUnloaded() {
+    IllegalStateException first =
+        assertThrows(
+            IllegalStateException.class, () -> ElfLibraries.loadLibrary("elfonloadthrows"));
+    assertEquals("not today", first.getMessage());
+    UnsatisfiedLinkError second =
+        assertThrows(
+            UnsatisfiedLinkError.class, () -> ElfLibraries.loadLibrary("elfonloadthrows"));
+    assertTrue(second.getMessage(), second.getMessage().contains("not today"));
   }
 
   @Test

@@ -176,6 +176,7 @@ class ElfLoaderTest {
         "libelffixture.so",
         "libelffixturedep.so",
         "libelfonloadfails.so", // only running it says that it fails
+        "libelfonloadthrows.so", // likewise
         "libelfopened.so",
       ),
       ElfLoader.served(dir),
