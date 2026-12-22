@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "0b4dc029c688e704e2f10637ffd0a777abf10954",
+    "generatedFrom": "b5cd478cdc29deb8be23ce4a99880009a4b73b12",
     "previews": {
         "samples:redraw/activity__MainActivity": {
             "path": "renders/samples:redraw/activity__MainActivity.png",
@@ -392,9 +392,31 @@
             "unstable": false,
             "flapCount": 0
         },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.FirebaseAuthEmulatorOffPanelPreview_Firebase, Auth emulator off": {
+            "path": "renders/simulator-controls-previews/FirebaseAuthEmulatorOffPanelPreview_Firebase_Auth_emulator_off-1405b7f5.png",
+            "versions": [
+                {
+                    "blob": "4d9d5c78e375312753dff73f877746ebdb633561",
+                    "commit": "b5cd478cdc29deb8be23ce4a99880009a4b73b12",
+                    "date": "2026-12-22T15:40:15Z",
+                    "sourceSha": "9b5c8cde",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
         "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.FirebasePanelPreview_Firebase": {
             "path": "renders/simulator-controls-previews/FirebasePanelPreview_Firebase-a2d66030.png",
             "versions": [
+                {
+                    "blob": "af6e46b697ce9d233c26ab6a8577166fe9d1ea33",
+                    "commit": "b5cd478cdc29deb8be23ce4a99880009a4b73b12",
+                    "date": "2026-12-22T15:40:15Z",
+                    "sourceSha": "9b5c8cde",
+                    "commits": 1
+                },
                 {
                     "blob": "4a3458e3cae5259a52ecf9919209117c51e5c88e",
                     "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
@@ -403,7 +425,7 @@
                     "commits": 1
                 }
             ],
-            "observations": 1,
+            "observations": 2,
             "unstable": false,
             "flapCount": 0
         },
