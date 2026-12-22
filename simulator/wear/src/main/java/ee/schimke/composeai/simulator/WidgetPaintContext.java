@@ -12,7 +12,7 @@ import ee.schimke.composeai.simulator.shaded.remote.player.core.platform.Android
 /**
  * Draws a widget's text as a watch's renderer does. A paragraph is laid out across all the width it
  * may use, and its component is then only as wide as the text. Players before Remote Compose
- * 1.0.0-alpha18, the watch's among them (seen on 1.6.5.46), do not take the space before the text
+ * 1.0.0-alpha18, the watch's among them (seen on renderers 1.6.1.87 and 1.6.5.46), do not take the space before the text
  * off again: centred or end-aligned text in a component that wraps it is drawn off to the right,
  * and cut at the component's edge.
  */

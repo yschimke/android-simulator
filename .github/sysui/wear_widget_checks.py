@@ -62,6 +62,14 @@ class Image:
             for y in range(y0, y1)
         )
 
+    def ink_columns(self, bounds: list[int]) -> list[int]:
+        """The first and last pixel columns of [bounds] with text in them, from its left edge;
+        empty without any."""
+        x0, y0, x1, y1 = self.clamp(bounds)
+        ink = [x - x0 for x in range(x0, x1)
+               if any(min(self.pixel(x, y)) > SURFACE_LUMA + 60 for y in range(y0, y1))]
+        return [ink[0], ink[-1]] if ink else []
+
     def clamp(self, bounds: list[int]) -> tuple[int, int, int, int]:
         x0, y0, x1, y1 = bounds
         return max(0, x0), max(0, y0), min(self.width, x1), min(self.height, y1)
@@ -197,6 +205,23 @@ def main() -> int:
             for name in ("Correct", "LateText"):
                 results[name].update(first_draw(sim, host, name, out))
                 expect(f"{host}/{name} lateText", results[name]["lateText"], name == "LateText")
+        # A watch's renderer draws centred text to the right of the box that wraps it, and cuts it.
+        sim.command("tiles", op="show", component=f"{PKG}.CenteredTextWidget")
+        time.sleep(SETTLE_S)
+        shot = out / f"{host}-CenteredText.png"
+        sim.command("screenshot", path=str(shot))
+        _, texts = widget_of(sim.command("hierarchy"), "CenteredText")
+        results = report["centeredText"] = {}
+        # As measured on Wear OS 7.0 (renderer 1.6.1, `base`) and 7.1 (1.6.5, `latest`). Only the
+        # later one lays out text that would fit as a paragraph because it has more lines to use.
+        for text, whole in (("Filled for width", True), ("Clip one line", True),
+                            ("Ellipsis one line", False), ("Ellipsis at end", False),
+                            ("Ellipsis two lines", args.renderer == "base")):
+            ink = Image(shot).ink_columns(texts[text])
+            width = texts[text][2] - texts[text][0]
+            results[text] = {"ink": ink, "width": width}
+            expect(f"{text!r} is whole and centred",
+                   bool(ink) and abs(ink[0] - (width - 1 - ink[1])) <= 6, whole)
         # The widget shows the count of the document it has: the app has it updated, or not.
         show = {"op": "show", "component": f"{PKG}.CounterWidget"}
         for update, count in (("none", 0), ("one", 2), ("all", 3)):

@@ -4960,6 +4960,10 @@ value:base`, the default, lists Glance Wear's own fallback (renderer 1.6.0). Tha
 Wear OS 7.0 and 7.1 images as shipped, which send no list: `RemoteModifier.alpha` fails there with "Operation 224 is not
 supported for this version". `value:latest` lists what the Play Store's renderer (1.6.5.46)
 does on Wear OS 7.1, graphics layers and core text among them, less the few operations the player here lacks.
+Text is cut as it is on both images: an ellipsized line that is centred or end-aligned in a box that wraps it is
+laid out across the whole width, drawn that far to the right, and clipped to the box, so little or none of it shows.
+Give such text `fillMaxWidth()`, or `RemoteTextOverflow.Clip`. AndroidX fixed this in Remote Compose 1.0.0-alpha18, but the watch's
+renderers up to 1.6.5.46 do not have the fix. With `latest` it also happens to text with several lines to use that fits on one.
 An app that asks for an update gets one: `TileService.getUpdater().requestUpdate` and Glance Wear's
 `triggerUpdate` / `triggerUpdateAll` have the tile or widget asked again, and from API 37 Glance Wear pushes the
 widget's new document instead (`requests` and `pushes` in `tiles op:list`). `GlanceWearWidgetManager.fetchActiveWidgets`
