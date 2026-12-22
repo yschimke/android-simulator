@@ -213,8 +213,8 @@ final class WidgetClient {
 
   /**
    * Which renderer the widget is told draws it, by the operations its host lists: the first one
-   * with widgets (1.6.0, what Glance Wear assumes of a host that lists none), or one with all
-   * the operations of the player here. Glance Wear keeps a document to those listed, and throws for
+   * with widgets (1.6.0, what Glance Wear assumes of a host that lists none), or the Play Store's
+   * with {@link WidgetOperations#LATEST_ADDS} too, less the few the player here does not have. Glance Wear keeps a document to those listed, and throws for
    * any other: "Operation 224 is not supported for this version" for {@code RemoteModifier.alpha}
    * on the first.
    */
@@ -257,15 +257,16 @@ final class WidgetClient {
       Class<?> requestType = load(PROTO + "WearWidgetRequestProto");
       Class<?> byteString = load("okio.ByteString");
       Object empty = byteString.getField("EMPTY").get(null);
-      // What the player can draw: its Remote Compose core's Wear Widgets profile at its document
-      // level, which is the profile the widget's document declares and the player reads it with.
-      // The document keeps only operations the host lists and folds the rest (named values among
-      // them) into constants; listing more (AndroidX's CORE_TEXT) gets a document the reader
-      // refuses.
+      // What the player can draw: its Remote Compose core's Wear Widgets and AndroidX profiles, which
+      // it reads the document with (WidgetOperations.playable). Listing more gets a document the reader refuses. The
+      // document keeps only operations the host lists and folds the rest (named values among them)
+      // into constants.
       Class<?> core = loadRemote("core.CoreDocument");
       Class<?> profiles = loadRemote("core.RcProfiles");
       int apiLevel = core.getField("DOCUMENT_API_LEVEL").getInt(null);
-      int profile = profiles.getField("PROFILE_WEAR_WIDGETS").getInt(null);
+      int profile =
+          profiles.getField("PROFILE_WEAR_WIDGETS").getInt(null)
+              | profiles.getField("PROFILE_ANDROIDX").getInt(null);
       Object known =
           loadRemote("core.Operations")
               .getMethod("getOperations", int.class, int.class)
@@ -277,7 +278,7 @@ final class WidgetClient {
       List<Object> operations = new ArrayList<>();
       Object baseOperations = baseOperations();
       for (Object code : (java.util.Set<?>) known.getClass().getMethod("keySet").invoke(known)) {
-        if (!latestRenderer && !inBase((Integer) code, baseOperations)) continue;
+        if (!onRenderer((Integer) code, baseOperations)) continue;
         operations.add(
             operation.getConstructor(int.class, byteString).newInstance((Integer) code, empty));
       }
@@ -336,8 +337,8 @@ final class WidgetClient {
     }
   }
 
-  private static boolean inBase(int code, Object baseOperations)
-      throws ReflectiveOperationException {
+  private boolean onRenderer(int code, Object baseOperations) throws ReflectiveOperationException {
+    if (latestRenderer && WidgetOperations.LATEST_ADDS.contains(code)) return true;
     if (baseOperations == null) return code != GRAPHICS_LAYER;
     return (Boolean)
         baseOperations.getClass().getMethod("contains", int.class).invoke(baseOperations, code);
@@ -373,8 +374,9 @@ final class WidgetClient {
     }
   }
 
-  private void play(byte[] document) throws ReflectiveOperationException {
+  private void play(byte[] rawDocument) throws ReflectiveOperationException {
     if (context == null || parent == null) return;
+    byte[] document = WidgetOperations.playable(rawDocument);
     try {
       DwfWatchFaceClient.configureRemoteCoreLimits(loadRemote("core.Limits"));
     } catch (ClassNotFoundException ignored) {
