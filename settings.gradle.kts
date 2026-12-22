@@ -336,6 +336,9 @@ include(":samples:usb")
 include(":samples:sysui")
 include(":samples:wearsysui")
 
+// Glance Wear widgets with known layout faults, shown as compatibility tiles and in the widgets list.
+include(":samples:wearwidgets")
+
 // A sample app with a 7-day trial, daily WorkManager sync and weekly alarm for `clock advance`.
 include(":samples:clock")
 

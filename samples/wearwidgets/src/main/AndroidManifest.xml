@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-feature android:name="android.hardware.type.watch" />
+
+  <!-- Each widget also answers the tile action, for watches that show widgets as tiles. -->
+  <application android:label="Widget fixtures" android:icon="@drawable/ic_app"
+      android:theme="@android:style/Theme.DeviceDefault">
+    <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
+
+    <activity android:name=".MainActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+
+    <service android:name=".CorrectWidget" android:exported="true" android:label="Correct"
+        android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+      <intent-filter>
+        <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+        <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+      </intent-filter>
+      <meta-data android:name="androidx.glance.wear.widget.provider"
+          android:resource="@xml/correct_widget_provider" />
+      <meta-data android:name="androidx.wear.tiles.PREVIEW"
+          android:resource="@drawable/widget_preview_large" />
+      <meta-data android:name="tiles_schema_major_version" android:value="1" />
+      <meta-data android:name="tiles_schema_minor_version" android:value="600" />
+    </service>
+
+    <service android:name=".ClippedLabelWidget" android:exported="true" android:label="Clipped label"
+        android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+      <intent-filter>
+        <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+        <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+      </intent-filter>
+      <meta-data android:name="androidx.glance.wear.widget.provider"
+          android:resource="@xml/clipped_label_widget_provider" />
+      <meta-data android:name="androidx.wear.tiles.PREVIEW"
+          android:resource="@drawable/widget_preview_large" />
+      <meta-data android:name="tiles_schema_major_version" android:value="1" />
+      <meta-data android:name="tiles_schema_minor_version" android:value="600" />
+    </service>
+
+    <service android:name=".CurvedEdgeWidget" android:exported="true" android:label="Curved edge"
+        android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+      <intent-filter>
+        <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+        <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+      </intent-filter>
+      <meta-data android:name="androidx.glance.wear.widget.provider"
+          android:resource="@xml/curved_edge_widget_provider" />
+      <meta-data android:name="androidx.wear.tiles.PREVIEW"
+          android:resource="@drawable/widget_preview_large" />
+      <meta-data android:name="tiles_schema_major_version" android:value="1" />
+      <meta-data android:name="tiles_schema_minor_version" android:value="600" />
+    </service>
+
+    <service android:name=".LateTextWidget" android:exported="true" android:label="Late text"
+        android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+      <intent-filter>
+        <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+        <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+      </intent-filter>
+      <meta-data android:name="androidx.glance.wear.widget.provider"
+          android:resource="@xml/late_text_widget_provider" />
+      <meta-data android:name="androidx.wear.tiles.PREVIEW"
+          android:resource="@drawable/widget_preview_large" />
+      <meta-data android:name="tiles_schema_major_version" android:value="1" />
+      <meta-data android:name="tiles_schema_minor_version" android:value="600" />
+    </service>
+
+    <service android:name=".FrameWidget" android:exported="true" android:label="Frame"
+        android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+      <intent-filter>
+        <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+        <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+      </intent-filter>
+      <meta-data android:name="androidx.glance.wear.widget.provider"
+          android:resource="@xml/frame_widget_provider" />
+      <meta-data android:name="androidx.wear.tiles.PREVIEW"
+          android:resource="@drawable/widget_preview_large" />
+      <meta-data android:name="tiles_schema_major_version" android:value="1" />
+      <meta-data android:name="tiles_schema_minor_version" android:value="600" />
+    </service>
+  </application>
+</manifest>

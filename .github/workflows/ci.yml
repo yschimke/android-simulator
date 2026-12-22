@@ -154,6 +154,17 @@ jobs:
               python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
                 --apk samples/fuzz-target/build/outputs/apk/debug/fuzz-target-debug.apk \
                 --check anr --sdk 36 --java "$JAVA_HOME_21_X64" --out build/anr-smoke
+          # samples/wearwidgets' layout faults (a clipped label, content over the curved edge, text
+          # missing from the first draw), each measured in a compatibility tile and in the widgets
+          # list, on both of the round hosts' screen sizes.
+          - name: wear-widgets
+            build: :simulator-cli:installDist :samples:wearwidgets:assembleDebug
+            run: |
+              for screen in 227 216; do
+                python3 .github/sysui/wear_widget_checks.py --cli "$CLI" \
+                  --apk samples/wearwidgets/build/outputs/apk/debug/wearwidgets-debug.apk \
+                  --screen "$screen" --java "$JAVA_HOME_21_X64" --out "build/wear-widget-checks/$screen"
+              done
     env:
       CLI: simulator/cli/build/install/android-simulator/bin/android-simulator
     steps:
