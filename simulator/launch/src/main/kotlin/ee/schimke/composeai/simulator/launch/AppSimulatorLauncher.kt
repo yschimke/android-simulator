@@ -1851,16 +1851,13 @@ public object AppSimulatorLauncher {
       ZipFile(apk).use { FlutterEngines.engineEntry(it) != null }
     }
       .getOrDefault(false)
+    val skip = libraries.served + flutter.served
+    val engine = if (isFlutter) setOf(FlutterEngines.LIBRARY) else emptySet()
+    // On a Mac, or when asked, the ELF loader runs them as they are, in place of the bionic route.
     val rest =
-      restNatives(
-        host,
-        apk,
-        skip =
-          libraries.served +
-            flutter.served +
-            if (isFlutter) setOf(FlutterEngines.LIBRARY) else emptySet(),
-        log = log,
-      ) ?: HostNatives.Resolution.NONE
+      elfNatives(host, apk, skip, engine, log = log)
+        ?: restNatives(host, apk, skip = skip + engine, log = log)
+        ?: HostNatives.Resolution.NONE
     val hosted = if (flutter.dirs.isEmpty()) libraries else flutter + libraries
     return hosted + rest
   }
@@ -1905,6 +1902,44 @@ public object AppSimulatorLauncher {
       BionicLibraries.standInsForRest(env, bundled = { bionicSidecar(host) }, platform)
         ?: return null
     return readied(host, apk, standIns, skip, log, platform)
+  }
+
+  /**
+   * The ELF loader's route (`docs/design/SIMULATOR_NATIVE_LIBRARIES.md`), as the CLI takes it: the
+   * libraries of [apk] no host build stands in for ([skip], file names), less [exclude], readied
+   * under the host-natives root. The readied directory goes on the library path only so that a jail
+   * binds it ([nativeRoots]): its libraries are in a directory below, where the JVM does not look.
+   * Null when the launch does without the loader ([ElfLoader.loaderFor]) or there are none.
+   */
+  internal fun elfNatives(
+    host: AppSimulatorHost,
+    apk: File,
+    skip: Set<String>,
+    exclude: Set<String>,
+    env: (String) -> String? = System::getenv,
+    log: (String) -> Unit = { System.err.println("app-simulator: $it") },
+    platform: String? = HostNatives.currentPlatformToken(),
+  ): HostNatives.Resolution? {
+    val sidecar = {
+      (host.home ?: distribution())?.let { File(it, ElfLoader.SIDECAR) }?.takeIf(File::isDirectory)
+    }
+    val loader = ElfLoader.loaderFor(apk, env, sidecar, log, platform) ?: return null
+    val dir =
+      try {
+        ElfLoader.prepare(
+          apk,
+          loader,
+          File(cacheRoot(host).parentFile, "host-natives"),
+          log = log,
+          platform = platform,
+          skip = skip,
+          exclude = exclude,
+        )
+      } catch (e: Exception) {
+        log("elf loader: could not ready ${apk.name}'s libraries: $e")
+        null
+      } ?: return null
+    return HostNatives.Resolution(listOf(dir.absoluteFile), ElfLoader.properties(dir))
   }
 
   /** The distribution's `lib-bionic/` stand-ins, when it has them. */

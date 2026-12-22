@@ -413,6 +413,19 @@ public final class ee/schimke/composeai/simulator/launch/DataLayerHub : java/lan
 public final class ee/schimke/composeai/simulator/launch/DataLayerHub$Companion {
 }
 
+public final class ee/schimke/composeai/simulator/launch/ElfLoader {
+	public static final field ENV Ljava/lang/String;
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/ElfLoader;
+	public static final field PROPERTY Ljava/lang/String;
+	public static final field SIDECAR Ljava/lang/String;
+	public final fun loaderFor (Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Ljava/lang/String;)Ljava/io/File;
+	public static synthetic fun loaderFor$default (Lee/schimke/composeai/simulator/launch/ElfLoader;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Ljava/lang/String;ILjava/lang/Object;)Ljava/io/File;
+	public final fun prepare (Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;)Ljava/io/File;
+	public static synthetic fun prepare$default (Lee/schimke/composeai/simulator/launch/ElfLoader;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;ILjava/lang/Object;)Ljava/io/File;
+	public final fun properties (Ljava/io/File;)Ljava/util/Map;
+	public final fun served (Ljava/io/File;)Ljava/util/Set;
+}
+
 public final class ee/schimke/composeai/simulator/launch/FileFacts {
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/FileFacts;
 	public final fun remember (Ljava/io/File;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/String;

@@ -51,6 +51,14 @@ val simulatorRobolectric =
     isCanBeConsumed = false
   }
 
+// The ELF loader (`:simulator-aglose-apksim:buildElfLoader`), as `lib-elfloader/`: built for the
+// machine building the distribution, and only on macOS arm64 and Linux x86_64.
+val simulatorElfLoader =
+  configurations.create("simulatorElfLoader") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+  }
+
 val simulatorDex2jar =
   configurations.create("simulatorDex2jar") {
     isCanBeResolved = true
@@ -150,6 +158,7 @@ dependencies {
   ) {
     isTransitive = false
   }
+  add("simulatorElfLoader", project(path = ":simulator-aglose-apksim", configuration = "elfLoader"))
   add("simulatorDex2jar", libs.dex2jar.tools)
   providers
     .gradleProperty("composeai.extractorsVersion")
@@ -503,6 +512,8 @@ distributions {
       if (includeSystemApps) into("lib-apps") { from(stageSystemApps) }
       if (includeBionic) into("lib-bionic") { from(stageBionic) }
       if (includeBionic) into("lib-flutter") { from(stageFlutter) }
+      // Empty, and so left out, where the loader is not built.
+      into("lib-elfloader") { from(simulatorElfLoader) }
     }
   }
 }
@@ -638,7 +649,8 @@ abstract class PackageInstallerTask : DefaultTask() {
           "--app-content",
           // `lib-apps/` too when the distribution has the system apps
           // (`android-simulator.systemApps`), and `lib-bionic/` its stand-ins and `lib-flutter/`
-          // the host Flutter shim (`android-simulator.bionic`).
+          // the host Flutter shim (`android-simulator.bionic`), and `lib-elfloader/` the ELF
+          // loader (`android-simulator.elfLoader`).
           listOf(
               "lib-simulator",
               "lib-robolectric",
@@ -649,6 +661,7 @@ abstract class PackageInstallerTask : DefaultTask() {
               "lib-apps",
               "lib-bionic",
               "lib-flutter",
+              "lib-elfloader",
             )
             .map { File(dist, it) }
             .filter { it.isDirectory }
