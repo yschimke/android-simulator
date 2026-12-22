@@ -7,11 +7,19 @@ name: Desktop installers
 # (scripts/stage-desktop-installer.py).
 #
 # release.yml calls this with the release tag and `upload: true`, which attaches them to the draft
-# release before it is published. On pull requests that touch the packaging it only builds them,
-# so a broken installer fails here rather than in a release.
+# release before it is published. When the packaging changes it only builds them, so a broken
+# installer fails here rather than in a release: the .deb on the pull request, and both on main,
+# which keeps the few macOS runners free of pull requests.
 
 on:
   pull_request:
+    paths:
+      - 'packaging/jpackage/**'
+      - 'simulator/cli/build.gradle.kts'
+      - 'scripts/stage-desktop-installer.py'
+      - '.github/workflows/desktop-package.yml'
+  push:
+    branches: [main]
     paths:
       - 'packaging/jpackage/**'
       - 'simulator/cli/build.gradle.kts'
@@ -42,13 +50,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            platform: linux-x64
-            format: deb
-          - os: macos-15
-            platform: macos-arm64
-            format: dmg
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"os":"ubuntu-latest","platform":"linux-x64","format":"deb"}]'
+          || '[{"os":"ubuntu-latest","platform":"linux-x64","format":"deb"},{"os":"macos-15","platform":"macos-arm64","format":"dmg"}]') }}
     defaults:
       run:
         shell: bash

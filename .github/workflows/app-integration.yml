@@ -93,7 +93,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Also gates every PR in ci.yml's `react-native` job; here it reports nightly like the rest.
+          # Also runs on every push to main, in ci.yml's `react-native` job.
           - name: LNReader
             scenario: lnreader
             apk: LNReader-v2.1.5-universal.apk
