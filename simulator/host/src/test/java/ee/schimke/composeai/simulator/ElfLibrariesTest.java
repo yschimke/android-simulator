@@ -239,6 +239,14 @@ public class ElfLibrariesTest {
     assertEquals("set, stopped, resumed", ElfFixture.stopsAThread());
   }
 
+  /** SIGPWR (30), which has a handler, alone and with SIGUSR2 (12), which has none. */
+  @Test
+  public void aSignalWithAHandlerCanBeWaitedForInstead() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("1 30 30 30 12 30 none", ElfFixture.waitsForSignals());
+  }
+
   /** For a library that has none of its own: a Rust one may be built so. */
   @Test
   public void theUnwinderIsAndroidsToo() {

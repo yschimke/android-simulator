@@ -103,7 +103,8 @@ static int s_sigsuspend(const uint64_t *mask) {
 }
 
 // Sent for real once there is an action to meet. Without one, upstream's: what waits for the signal
-// (sigwait, signalfd) is told of it there.
+// (sigwait, signalfd) is told of it there. With one, a wait asks the host as well (s_sigtimedwait); a
+// signalfd is not told of it.
 static int meets(int s) { return ours(s) && atomic_load(&installed) & BIT(s); }
 static int s_pthread_kill(pthread_t thread, int s) {
   if (meets(s)) return bionic_errno_to_android(pthread_kill(thread, s));
@@ -119,6 +120,54 @@ static int s_tgkill(int process, int thread, int s) {
     return r ? bionic_set_errno(errno), -1 : 0;
   }
   return ((int (*)(int, int, int))bionic_lookup("tgkill"))(process, thread, s);
+}
+
+static int s_sigtimedwait(const uint64_t *set, void *info, const struct timespec *timeout) {
+  int (*others)(const uint64_t *, void *, const struct timespec *) = bionic_lookup("sigtimedwait");
+  uint64_t hosts = *set & OURS & atomic_load(&installed);
+  if (!hosts) return others(set, info, timeout);
+  sigset_t host = host_set(hosts);
+  if (hosts == *set) {
+    int s = timeout ? sigtimedwait(&host, info, timeout) : sigwaitinfo(&host, info);
+    return s < 0 ? bionic_set_errno(errno), -1 : s;
+  }
+  // Some of each: in turns, 10 ms at a time.
+  struct timespec now, end;
+  clock_gettime(CLOCK_MONOTONIC, &end);
+  if (timeout) end.tv_sec += timeout->tv_sec, end.tv_nsec += timeout->tv_nsec;
+  if (end.tv_nsec >= 1000000000) end.tv_sec++, end.tv_nsec -= 1000000000;
+  for (;;) {
+    int s = sigtimedwait(&host, info, &(struct timespec){0, 0});
+    if (s > 0) return s;
+    uint64_t rest = *set & ~hosts;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    int over = timeout && (now.tv_sec > end.tv_sec || (now.tv_sec == end.tv_sec && now.tv_nsec >= end.tv_nsec));
+    s = others(&rest, info, &(struct timespec){0, over ? 0 : 10000000});
+    if (s > 0 || over) return s;
+  }
+}
+static int s_sigwaitinfo(const uint64_t *set, void *info) {
+  return s_sigtimedwait(set, info, NULL);
+}
+static int s_sigwait(const uint64_t *set, int *s) {
+  if (!(*set & OURS & atomic_load(&installed))) {
+    return ((int (*)(const uint64_t *, int *))bionic_lookup("sigwait"))(set, s);
+  }
+  int taken;
+  do taken = s_sigtimedwait(set, NULL, NULL);
+  while (taken < 0 && errno == EINTR);
+  if (taken < 0) return errno;
+  *s = taken;
+  return 0;
+}
+static int s_sigpending(uint64_t *set) {
+  int r = ((int (*)(uint64_t *))bionic_lookup("sigpending"))(set);
+  sigset_t host;
+  uint64_t word;
+  if (r || sigpending(&host)) return r;
+  memcpy(&word, &host, sizeof word);
+  *set |= word & OURS;
+  return 0;
 }
 
 // ---------------------------------------------------------------- threads
@@ -161,7 +210,25 @@ static pid_t s_pthread_gettid_np(pthread_t thread) {
 // told where each of the APK's describes its frames.
 extern void __register_frame_info(const void *frames, void *object);
 
-static __thread struct _Unwind_Exception *raised;  // by this unwinder, on this thread
+// Those that this unwinder raised on this thread, the newest last: a cleanup may raise one of its own
+// while another is on its way. The oldest is forgotten when there are more.
+enum { RAISED = 16 };
+static __thread struct _Unwind_Exception *raised[RAISED];
+static __thread int raised_count;
+
+static void raises(struct _Unwind_Exception *exception) {
+  int n = 0;
+  for (int i = 0; i < raised_count; i++) if (raised[i] != exception) raised[n++] = raised[i];
+  if (n == RAISED) memmove(raised, raised + 1, (size_t)--n * sizeof raised[0]);
+  raised[n] = exception;
+  raised_count = n + 1;
+}
+static void s_delete_exception(struct _Unwind_Exception *exception) {
+  int n = 0;
+  for (int i = 0; i < raised_count; i++) if (raised[i] != exception) raised[n++] = raised[i];
+  raised_count = n;
+  _Unwind_DeleteException(exception);
+}
 
 static void know_modules(void) {
   static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -192,12 +259,12 @@ static void know_modules(void) {
 
 static _Unwind_Reason_Code s_raise_exception(struct _Unwind_Exception *exception) {
   know_modules();
-  raised = exception;
+  raises(exception);
   return _Unwind_RaiseException(exception);
 }
 static _Unwind_Reason_Code s_resume_or_rethrow(struct _Unwind_Exception *exception) {
   know_modules();
-  raised = exception;
+  raises(exception);
   return _Unwind_Resume_or_Rethrow(exception);
 }
 static _Unwind_Reason_Code s_backtrace(_Unwind_Trace_Fn trace, void *arg) {
@@ -206,7 +273,7 @@ static _Unwind_Reason_Code s_backtrace(_Unwind_Trace_Fn trace, void *arg) {
 }
 static _Unwind_Reason_Code s_forced_unwind(struct _Unwind_Exception *exception, _Unwind_Stop_Fn stop, void *arg) {
   know_modules();
-  raised = exception;
+  raises(exception);
   return _Unwind_ForcedUnwind(exception, stop, arg);
 }
 static void *s_find_enclosing_function(void *pc) {
@@ -216,7 +283,13 @@ static void *s_find_enclosing_function(void *pc) {
 
 // _Unwind_Resume's: whether [exception] is one that this unwinder raised, and so has to go on with.
 // Another one is of an unwinder that a library has to itself (simulator.c).
-int linux_raised(const void *exception) { return exception == raised; }
+// Those raised after it are over by then.
+int linux_raised(const void *exception) {
+  for (int i = raised_count; i-- > 0;) {
+    if (raised[i] == exception) return raised_count = i + 1;
+  }
+  return 0;
+}
 
 // ---------------------------------------------------------------- the rest
 
@@ -230,6 +303,10 @@ void *linux_lookup(const char *name) {
       F("pthread_sigmask", s_pthread_sigmask), F("pthread_sigmask64", s_pthread_sigmask),
       F("sigprocmask", s_sigprocmask), F("sigprocmask64", s_sigprocmask),
       F("sigsuspend", s_sigsuspend), F("sigsuspend64", s_sigsuspend),
+      F("sigtimedwait", s_sigtimedwait), F("sigtimedwait64", s_sigtimedwait),
+      F("sigwaitinfo", s_sigwaitinfo), F("sigwaitinfo64", s_sigwaitinfo),
+      F("sigwait", s_sigwait), F("sigwait64", s_sigwait),
+      F("sigpending", s_sigpending), F("sigpending64", s_sigpending),
       F("pthread_kill", s_pthread_kill), F("raise", s_raise), F("tgkill", s_tgkill),
       F("alarm", alarm), F("setitimer", setitimer), F("getitimer", getitimer),
       F("__pthread_cleanup_push", s_cleanup_push), F("__pthread_cleanup_pop", s_cleanup_pop),
@@ -237,7 +314,7 @@ void *linux_lookup(const char *name) {
       F("_Unwind_RaiseException", s_raise_exception), F("_Unwind_Resume_or_Rethrow", s_resume_or_rethrow),
       F("_Unwind_Backtrace", s_backtrace), F("_Unwind_ForcedUnwind", s_forced_unwind),
       F("_Unwind_FindEnclosingFunction", s_find_enclosing_function),
-      F("_Unwind_DeleteException", _Unwind_DeleteException), F("_Unwind_GetCFA", _Unwind_GetCFA),
+      F("_Unwind_DeleteException", s_delete_exception), F("_Unwind_GetCFA", _Unwind_GetCFA),
       F("_Unwind_GetDataRelBase", _Unwind_GetDataRelBase), F("_Unwind_GetTextRelBase", _Unwind_GetTextRelBase),
       F("_Unwind_GetGR", _Unwind_GetGR), F("_Unwind_SetGR", _Unwind_SetGR),
       F("_Unwind_GetIP", _Unwind_GetIP), F("_Unwind_GetIPInfo", _Unwind_GetIPInfo), F("_Unwind_SetIP", _Unwind_SetIP),

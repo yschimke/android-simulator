@@ -32,6 +32,8 @@ public final class ElfLoaderBridge {
     System.setProperty("apksim.cache", dir.toString());
     System.setProperty("apksim.runtime", dir.resolve("runtime").toString());
     System.load(HostOs.runtimeLib("libelfloader").toString());
+    nativeReady(dir.resolve("lib").toString());
+    unserved(List.of()); // which is how the native side learns of this class, for refusal
     directory = dir;
   }
 
@@ -83,6 +85,9 @@ public final class ElfLoaderBridge {
 
   /** The unserved names first, then nulls (host-natives/elfloader/simulator.c). */
   private static native String[] nativeUnserved(String[] names);
+
+  /** Has native code's {@code dlopen} find the libraries in [dir] (host-natives/elfloader/onload.c). */
+  private static native void nativeReady(String dir);
 
   private static native boolean nativePlatform(String path);
 

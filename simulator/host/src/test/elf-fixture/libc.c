@@ -68,6 +68,37 @@ JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_stopsAT
   return (*env)->NewStringUTF(env, text);
 }
 
+// A signal with a handler that is blocked and waited for instead, alone and with one that has none.
+JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_waitsForSignals(JNIEnv* env, jclass cls) {
+  struct timespec soon = {2, 0};
+  sigset_t set, before, pending;
+  siginfo_t info;
+  signal(SIGPWR, resume);
+  sigemptyset(&set);
+  sigaddset(&set, SIGPWR);
+  pthread_sigmask(SIG_BLOCK, &set, &before);
+  pthread_kill(pthread_self(), SIGPWR);
+  sigpending(&pending);
+  int is_pending = sigismember(&pending, SIGPWR);
+  int alone = sigtimedwait(&set, &info, &soon), number = info.si_signo, by_wait = 0;
+  pthread_kill(pthread_self(), SIGPWR);
+  sigwait(&set, &by_wait);
+  sigaddset(&set, SIGUSR2);
+  pthread_sigmask(SIG_BLOCK, &set, NULL);
+  pthread_kill(pthread_self(), SIGUSR2);
+  int other = sigtimedwait(&set, NULL, &soon);
+  pthread_kill(pthread_self(), SIGPWR);
+  int both = sigtimedwait(&set, NULL, &soon);
+  soon = (struct timespec){0, 20000000};
+  int none = sigtimedwait(&set, NULL, &soon), why = errno;
+  pthread_sigmask(SIG_SETMASK, &before, NULL);
+  signal(SIGPWR, SIG_DFL);
+  char text[100];
+  snprintf(text, sizeof text, "%d %d %d %d %d %d %s", is_pending, alone, number, by_wait, other, both,
+           none == -1 && why == EAGAIN ? "none" : "more");
+  return (*env)->NewStringUTF(env, text);
+}
+
 // ---------------------------------------------------------------- the unwinder
 
 static int cleaned;
@@ -83,8 +114,22 @@ static _Unwind_Reason_Code until_outer(int version, _Unwind_Action actions, _Unw
   return _URC_NO_REASON;
 }
 
+// A cleanup that raises and catches another, of which the first must not be lost track.
+static struct _Unwind_Exception nested;
+static jmp_buf caught;
+
+static _Unwind_Reason_Code at_once(int version, _Unwind_Action actions, _Unwind_Exception_Class kind,
+                                   struct _Unwind_Exception* exception, struct _Unwind_Context* context, void* arg) {
+  longjmp(caught, 1);
+}
+
+static void clean_with_another(int* value) {
+  if (!setjmp(caught)) _Unwind_ForcedUnwind(&nested, at_once, NULL);
+  clean(value);
+}
+
 __attribute__((noinline)) static void inner(void* frame) {
-  int value __attribute__((cleanup(clean))) = 1;
+  int value __attribute__((cleanup(clean_with_another))) = 1;
   _Unwind_ForcedUnwind(&forced, until_outer, frame);
 }
 

@@ -36,6 +36,8 @@ final class ElfFixture {
   // libelflibc.so's.
   static native String stopsAThread();
 
+  static native String waitsForSignals();
+
   static native String unwinds();
 
   // Registered by JNI_OnLoad.
