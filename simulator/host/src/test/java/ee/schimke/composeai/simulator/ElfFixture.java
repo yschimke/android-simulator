@@ -40,6 +40,8 @@ final class ElfFixture {
 
   static native String unwinds();
 
+  static native String globs();
+
   // Registered by JNI_OnLoad.
   static native String many(
       int a, long b, int c, long d, int e, long f, int g, byte h, short i, boolean j, int k,

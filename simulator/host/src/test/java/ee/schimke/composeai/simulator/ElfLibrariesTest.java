@@ -8,6 +8,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import dev.apksim.ElfLoaderBridge;
 import ee.schimke.composeai.simulator.errors.ErrorReport;
 import java.io.File;
 import java.io.IOException;
@@ -16,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
@@ -253,6 +255,23 @@ public class ElfLibrariesTest {
     assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
     ElfLibraries.loadLibrary("elflibc");
     assertEquals("walked, cleaned 12", ElfFixture.unwinds());
+  }
+
+  /** The platform's OpenGL needs the machine's libc, whose glob is not Android's. */
+  @Test
+  public void globIsAndroidsWithAPlatformLibraryToo() throws IOException {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    // Any library that the JVM has loaded and that needs libc does for the platform's.
+    try (Stream<String> maps = Files.lines(Path.of("/proc/self/maps"))) {
+      String library =
+          maps.filter(line -> line.endsWith("/libjava.so"))
+              .map(line -> line.substring(line.indexOf('/')))
+              .findFirst()
+              .orElseThrow();
+      ElfLoaderBridge.platform(Path.of(library));
+    }
+    assertEquals("0 1 1 /etc/passwd", ElfFixture.globs());
   }
 
   @Test

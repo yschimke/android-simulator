@@ -1,6 +1,8 @@
 // What Android's libc has and glibc has not, or not as Android's: a signal's handler that waits for
 // another, as a garbage collector stops a thread; and the unwinder, with cleanups on its way.
+#include <dlfcn.h>
 #include <errno.h>
+#include <glob.h>
 #include <jni.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -151,5 +153,22 @@ JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_unwinds
   if (!setjmp(out)) middle(__builtin_frame_address(0));
   char text[100];
   snprintf(text, sizeof text, "%s, cleaned %d", frames > 0 ? "walked" : "blind", cleaned);
+  return (*env)->NewStringUTF(env, text);
+}
+
+// ---------------------------------------------------------------- glob
+
+// Looked up now, and not as the library was loaded, for what the loader has learned since.
+JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_globs(JNIEnv* env, jclass cls) {
+  int (*find)(const char*, int, int (*)(const char*, int), glob_t*) = dlsym(RTLD_DEFAULT, "glob");
+  void (*let_go)(glob_t*) = dlsym(RTLD_DEFAULT, "globfree");
+  if (!find || !let_go) return (*env)->NewStringUTF(env, "not found");
+  glob_t found;
+  memset(&found, 0, sizeof found);
+  int result = find("/etc/pass[w]d", 0, NULL, &found);
+  char text[100];
+  snprintf(text, sizeof text, "%d %zu %zu %s", result, found.gl_pathc, found.gl_matchc,
+           found.gl_pathv ? found.gl_pathv[0] : "nothing");
+  if (found.gl_pathv) let_go(&found);
   return (*env)->NewStringUTF(env, text);
 }

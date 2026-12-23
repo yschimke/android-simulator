@@ -41,6 +41,6 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   lib libelfcxx.so -fexceptions "$here/cxx.cc" -nostdlib -lelfcxxabi -lc
   # With the unwinder left to be Android's, all of it, and the compiler's own runtime.
   lib libelflibc.so -fexceptions "$here/libc.c" -nostdlib \
-    "$("$bin/clang" --target="${pair##*:}-linux-android29" -print-libgcc-file-name)" -lc
+    "$("$bin/clang" --target="${pair##*:}-linux-android29" -print-libgcc-file-name)" -ldl -lc
   lib libelfneedsunserved.so "$here/needsunserved.c" -lelfunserved
 done

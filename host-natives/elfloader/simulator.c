@@ -150,7 +150,10 @@ static void *platform_lookup(const char *name) {
   int count = atomic_load(&platform_libraries);
   if (!count) return NULL;
   for (size_t i = 0; i < sizeof platform_names / sizeof platform_names[0]; i++) {
-    if (strncmp(name, platform_names[i], strlen(platform_names[i]))) continue;
+    size_t length = strlen(platform_names[i]);
+    if (strncmp(name, platform_names[i], length)) continue;
+    // glClear, and not glob, which is libc's and which dlsym finds in what the library needs.
+    if (platform_names[i][0] == 'g' && !(name[length] >= 'A' && name[length] <= 'Z')) continue;
     for (int n = 0; n < count; n++) {
       void *found = dlsym(platform[n].handle, name);
       if (found) return found;
