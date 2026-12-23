@@ -1,9 +1,14 @@
 package ee.schimke.composeai.simulator.media;
 
 import android.media.MediaCodecInfo;
+import android.media.MediaCodecInfo.CodecCapabilities;
 import android.media.MediaCodecInfo.CodecProfileLevel;
 import android.media.MediaFormat;
 import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.robolectric.shadows.MediaCodecInfoBuilder;
 import org.robolectric.shadows.ShadowMediaCodecList;
 
@@ -26,7 +31,10 @@ public final class HostCodecs {
     FLAC_DECODER("c2.simulator.flac.decoder", MediaFormat.MIMETYPE_AUDIO_FLAC, false, "flac"),
     OPUS_DECODER("c2.simulator.opus.decoder", MediaFormat.MIMETYPE_AUDIO_OPUS, false, "ogg"),
     VORBIS_DECODER("c2.simulator.vorbis.decoder", MediaFormat.MIMETYPE_AUDIO_VORBIS, false, "ogg"),
-    AAC_ENCODER("c2.simulator.aac.encoder", MediaFormat.MIMETYPE_AUDIO_AAC, true, null);
+    AAC_ENCODER("c2.simulator.aac.encoder", MediaFormat.MIMETYPE_AUDIO_AAC, true, null),
+
+    /** Only by {@link #videoEncoder}: an app that lists codecs finds Robolectric's. */
+    AVC_ENCODER("c2.simulator.avc.encoder", MediaFormat.MIMETYPE_VIDEO_AVC, true, "flv");
 
     public final String name;
     public final String mime;
@@ -50,7 +58,9 @@ public final class HostCodecs {
     installed = true;
     ffmpeg = locate();
     if (ffmpeg == null) return;
-    for (Kind kind : Kind.values()) ShadowMediaCodecList.addCodec(info(kind));
+    for (Kind kind : Kind.values()) {
+      if (kind != Kind.AVC_ENCODER) ShadowMediaCodecList.addCodec(info(kind));
+    }
   }
 
   /** Path to the host's {@code ffmpeg} executable, or null when unavailable or disabled. */
@@ -69,6 +79,7 @@ public final class HostCodecs {
   public static Kind kindFor(String nameOrType, boolean nameIsType, boolean encoder) {
     if (ffmpeg == null || nameOrType == null) return null;
     for (Kind kind : Kind.values()) {
+      if (kind == Kind.AVC_ENCODER) continue;
       if (nameIsType
           ? kind.mime.equalsIgnoreCase(nameOrType) && kind.encoder == encoder
           : kind.name.equals(nameOrType)) {
@@ -80,6 +91,65 @@ public final class HostCodecs {
 
   public static HostCodec create(Kind kind) {
     return new HostCodec(kind, ffmpeg);
+  }
+
+  /**
+   * An H.264 encoder that takes its frames from a surface; null when the host has no {@code ffmpeg}
+   * with {@code libx264}.
+   */
+  public static HostVideoEncoder videoEncoder() {
+    String found = ffmpegPath();
+    return found != null && encodesH264(found)
+        ? new HostVideoEncoder(Kind.AVC_ENCODER, found)
+        : null;
+  }
+
+  private static final Map<String, Boolean> ENCODES_H264 = new ConcurrentHashMap<>();
+
+  private static boolean encodesH264(String ffmpeg) {
+    return ENCODES_H264.computeIfAbsent(
+        ffmpeg,
+        path -> {
+          try {
+            ProcessBuilder builder =
+                new ProcessBuilder(path, "-hide_banner", "-encoders").redirectErrorStream(true);
+            builder.environment().remove("LD_LIBRARY_PATH");
+            builder.environment().remove("DYLD_LIBRARY_PATH");
+            Process process = builder.start();
+            process.getOutputStream().close();
+            return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8)
+                .contains("libx264");
+          } catch (IOException e) {
+            return false;
+          }
+        });
+  }
+
+  /** What {@link #videoEncoder} can do, as {@code MediaCodec.getCodecInfo} tells it. */
+  public static MediaCodecInfo videoEncoderInfo() {
+    MediaFormat format = new MediaFormat();
+    format.setString(MediaFormat.KEY_MIME, Kind.AVC_ENCODER.mime);
+    format.setString("size-range", "2x2-4096x4096");
+    format.setString("alignment", "2x2");
+    format.setString("block-size", "16x16");
+    format.setString("block-count-range", "1-65536");
+    format.setString("blocks-per-second-range", "1-1966080");
+    format.setString("bitrate-range", "1-100000000");
+    CodecProfileLevel high = new CodecProfileLevel();
+    high.profile = CodecProfileLevel.AVCProfileHigh;
+    high.level = CodecProfileLevel.AVCLevel51;
+    return MediaCodecInfoBuilder.newBuilder()
+        .setName(Kind.AVC_ENCODER.name)
+        .setIsEncoder(true)
+        .setIsSoftwareOnly(true)
+        .setCapabilities(
+            MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder()
+                .setMediaFormat(format)
+                .setIsEncoder(true)
+                .setProfileLevels(new CodecProfileLevel[] {high})
+                .setColorFormats(new int[] {CodecCapabilities.COLOR_FormatSurface})
+                .build())
+        .build();
   }
 
   private static MediaCodecInfo info(Kind kind) {

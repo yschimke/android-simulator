@@ -1,5 +1,16 @@
 package ee.schimke.composeai.simulator.shadows;
 
+import android.system.ErrnoException;
+import android.system.OsConstants;
+import ee.schimke.composeai.simulator.LocalSockets;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.lang.ref.WeakReference;
+import java.nio.ByteBuffer;
+import java.nio.channels.SocketChannel;
+import java.util.Map;
+import java.util.WeakHashMap;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowLinux;
@@ -150,6 +161,49 @@ public class SimulatorShadowLinux extends ShadowLinux {
     "Operation not possible due to RF-kill", // 132
     "Memory page has hardware error", // 133
   };
+
+  /**
+   * The stream each file is written with. A descriptor keeps every stream made of it for as long as
+   * it is open, so there is one, which it also keeps from being collected here.
+   */
+  private static final Map<FileDescriptor, WeakReference<FileOutputStream>> STREAMS =
+      new WeakHashMap<>();
+
+  private static FileOutputStream stream(FileDescriptor descriptor) {
+    synchronized (STREAMS) {
+      WeakReference<FileOutputStream> known = STREAMS.get(descriptor);
+      FileOutputStream stream = known == null ? null : known.get();
+      if (stream == null) {
+        stream = new FileOutputStream(descriptor);
+        STREAMS.put(descriptor, new WeakReference<>(stream));
+      }
+      return stream;
+    }
+  }
+
+  /** To a local socket ({@link LocalSockets}), or a file the host has open. */
+  @Implementation
+  protected int write(FileDescriptor descriptor, ByteBuffer buffer) throws ErrnoException {
+    SocketChannel socket = LocalSockets.channel(descriptor);
+    if (socket == null && !descriptor.valid()) {
+      throw new ErrnoException("write", OsConstants.EBADF);
+    }
+    try {
+      if (socket != null) return socket.write(buffer);
+      byte[] bytes = new byte[buffer.remaining()];
+      buffer.get(bytes);
+      stream(descriptor).write(bytes);
+      return bytes.length;
+    } catch (IOException e) {
+      throw new ErrnoException("write", socket != null ? OsConstants.EPIPE : OsConstants.EIO, e);
+    }
+  }
+
+  @Implementation
+  protected int write(FileDescriptor descriptor, byte[] bytes, int offset, int count)
+      throws ErrnoException {
+    return write(descriptor, ByteBuffer.wrap(bytes, offset, count));
+  }
 
   @Implementation
   protected String strerror(int errno) {

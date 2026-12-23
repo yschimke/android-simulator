@@ -629,6 +629,7 @@ public final class Session {
     }
     screen.cycle();
     recordCycle();
+    mirrorCycle();
     // An app installed beside another (--install) or a bare device boots into NoAppActivity, which
     // finishes at once: ready with nothing on screen, or `start` waits on it forever.
     if (!ready && (navigator.top() != null || ApkAppLoader.noLaunch())) {
@@ -1937,6 +1938,22 @@ public final class Session {
     } catch (Exception e) {
       // Nothing on screen this turn (a display gone, the activity between windows): the last frame
       // holds.
+    }
+  }
+
+  /** Each main-loop turn: the screen, for each display mirror that wants one. */
+  private void mirrorCycle() {
+    for (DisplayMirrors.Mirror mirror : DisplayMirrors.due()) {
+      try {
+        ScreenshotEncoder.CapturedFrame frame =
+            captureInlineScreenshot(
+                new JSONObject().put("display", mirror.display).put("allowFailedWatchFace", true));
+        mirror.frame(frame.pixels(), frame.width(), frame.height());
+      } catch (Exception e) {
+        // Nothing on screen this turn: the last frame holds.
+      } finally {
+        mirror.done();
+      }
     }
   }
 

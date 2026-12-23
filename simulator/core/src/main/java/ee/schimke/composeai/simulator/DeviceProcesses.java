@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import android.hardware.display.DisplayManager;
 import android.os.HandlerThread;
 import android.os.Looper;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowUiAutomation;
@@ -19,6 +20,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -38,6 +40,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.shadows.ShadowClipboardManager;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /**
  * The {@code deviceProcess} command: {@code app_process}, which runs the {@code main} of a class in
@@ -163,8 +168,19 @@ public final class DeviceProcesses {
   /** Thrown in a process's own threads once it has ended, where a device's would be gone. */
   static final class ProcessEnded extends ThreadDeath {}
 
-  /** Gives [resource] up with the process whose thread this is, if one's is. */
-  static <T extends Closeable> T own(T resource) {
+  /** Whether this is a thread of a process's, not the app's. */
+  public static boolean inProcess() {
+    for (ThreadGroup g = Thread.currentThread().getThreadGroup(); g != null; g = g.getParent()) {
+      if (g instanceof RunThreads) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Gives [resource] up with the process whose thread this is, if one's is. It is not kept from
+   * being collected: what still runs must hold it itself.
+   */
+  public static <T extends Closeable> T own(T resource) {
     for (ThreadGroup g = Thread.currentThread().getThreadGroup(); g != null; g = g.getParent()) {
       if (g instanceof RunThreads threads) threads.run.opened(resource);
     }
@@ -314,6 +330,7 @@ public final class DeviceProcesses {
       for (Closeable resource : open.toArray(new Closeable[0])) close(resource);
       for (Child child : children.values()) child.ended(KILLED);
       SimulatorShadowUiAutomation.forget(loader);
+      forgetListeners();
       event("exit", new Protocol.Json().put("code", code));
       Thread reaper = new Thread(threads.getParent(), this::reap, "app_process-reaper " + id);
       reaper.setDaemon(true);
@@ -327,6 +344,34 @@ public final class DeviceProcesses {
       } catch (IOException e) {
         // Given up all the same.
       }
+    }
+
+    /**
+     * What the process listens to calls it no more: a rotation would post to a looper that has
+     * quit, and fail for the app.
+     */
+    private void forgetListeners() {
+      Object displays =
+          ReflectionHelpers.callStaticMethod(
+              ReflectionHelpers.loadClass(
+                  getClass().getClassLoader(), "android.hardware.display.DisplayManagerGlobal"),
+              "getInstance");
+      List<?> delegates = ReflectionHelpers.getField(displays, "mDisplayListeners");
+      for (Object delegate : delegates.toArray()) {
+        DisplayManager.DisplayListener listener = ReflectionHelpers.getField(delegate, "mListener");
+        if (!mine(listener)) continue;
+        ReflectionHelpers.callInstanceMethod(
+            displays,
+            "unregisterDisplayListener",
+            ClassParameter.from(DisplayManager.DisplayListener.class, listener));
+      }
+      Collection<?> clipboard =
+          ReflectionHelpers.getStaticField(ShadowClipboardManager.class, "listeners");
+      clipboard.removeIf(this::mine);
+    }
+
+    private boolean mine(Object listener) {
+      return listener.getClass().getClassLoader() == loader;
     }
 
     /** Interrupts what still runs, a few times: a loop may swallow the first. */

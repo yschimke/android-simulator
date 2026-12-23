@@ -246,6 +246,15 @@ class DeviceInstrumentationTest {
     assertEquals(HELPER, d.device.installed?.packageName)
   }
 
+  @Test
+  fun `so does naming it without an option, and not naming it in an extra`() = withDevice { d ->
+    d.device.install(d.apk(HELPER, activity(".Hidden")))
+    d.shell("am start -a a.VIEW --es next $HELPER/.Hidden --exclude-stopped-packages $APP/.Main")
+    assertEquals(APP, d.device.installed?.packageName)
+    d.shell("am start -W --user 0 $HELPER/.Hidden")
+    assertEquals(HELPER, d.device.installed?.packageName)
+  }
+
   // The commands tools send
 
   @Test

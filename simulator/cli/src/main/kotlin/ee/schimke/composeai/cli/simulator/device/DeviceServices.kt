@@ -382,13 +382,15 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
                 } catch (_: IOException) {
                   break
                 }
+              // Here, not on its thread: the host's connections come in the order the device's did,
+              // which scrcpy tells its video socket from its control one by.
+              val remoteStream = connection.openRemote(local)
+              if (remoteStream == null) {
+                runCatching { client.close() }
+                continue
+              }
               Thread(
                   {
-                    val remoteStream = connection.openRemote(local)
-                    if (remoteStream == null) {
-                      runCatching { client.close() }
-                      return@Thread
-                    }
                     try {
                       bridge(client, remoteStream)
                     } finally {
@@ -488,7 +490,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
   }
 
   /** A shell with a prompt, echoing what is typed as a terminal on a pty does. */
-  private fun interactive(terminal: InputStream, session: ShellOutput): Int {
+  internal fun interactive(terminal: InputStream, session: ShellOutput): Int {
     // A foreground command writes from its own thread: one lock keeps its output, the prompt's
     // echo and the packets they are buffered into whole.
     val out = locked(session)
@@ -632,6 +634,21 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
         val c = queue.removeFirst()
         if (c < 0) ended = true
         return c
+      }
+    }
+
+    /** The keys typed so far, once there is one: a line reaches the command when it is entered. */
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+      if (len == 0) return 0
+      synchronized(lock) {
+        val first = read()
+        if (first < 0) return -1
+        b[off] = first.toByte()
+        var count = 1
+        while (count < len && !closed && (queue.firstOrNull() ?: -1) >= 0) {
+          b[off + count++] = queue.removeFirst().toByte()
+        }
+        return count
       }
     }
 

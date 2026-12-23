@@ -697,11 +697,19 @@ internal class DeviceShell(private val device: VirtualDevice) {
     return simulator(listOf("am") + args, out, errorsOnStdout = true)
   }
 
-  /** Makes the package `-n` or `-p` names the app, when it was kept beside the one installed. */
+  /** Makes the package an intent names the app, when it was kept beside the one installed. */
   private fun promoteTarget(args: List<String>) {
-    for (option in listOf("-n", "-p")) {
-      val value = args.getOrNull(args.indexOf(option) + 1)?.takeIf { option in args } ?: continue
-      device.promote(value.substringBefore('/'))
+    var i = 1
+    while (i < args.size) {
+      val option = args[i++]
+      when {
+        option == "-n" || option == "-p" ->
+          args.getOrNull(i++)?.let { device.promote(it.substringBefore('/')) }
+        option in INTENT_OPTIONS_WITH_VALUE -> i++
+        option == "-e" || (option.startsWith("--e") && !option.startsWith("--ex")) -> i += 2
+        // am's trailing argument: a URI if it has a scheme, else a component or a package.
+        !option.startsWith("-") && ':' !in option -> device.promote(option.substringBefore('/'))
+      }
     }
   }
 
@@ -877,6 +885,11 @@ internal class DeviceShell(private val device: VirtualDevice) {
     private val SIGNALS = mapOf("HUP" to 1, "INT" to 2, "QUIT" to 3, "KILL" to 9, "TERM" to 15)
 
     val NULL: OutputStream = OutputStream.nullOutputStream()
+
+    /** `am`'s intent options followed by one value; the other extras (`--es`, …) take two. */
+    val INTENT_OPTIONS_WITH_VALUE =
+      setOf("-a", "-d", "-t", "-c", "-f", "-i", "--esn", "--display", "--user") +
+        setOf("--receiver-permission", "--windowingMode", "--activityType")
 
     /** Each device's running `screenrecord`, which `pkill -2 screenrecord` stops. */
     val recordings =

@@ -39,6 +39,9 @@ final class DeviceProcessRewriter {
     }
     REPLACED.put("java/lang/System.setProperty(" + STRING + STRING + ")" + STRING, "setProperty");
     REPLACED.put("java/lang/System.getenv(" + STRING + ")" + STRING, "getenv");
+    REPLACED.put(
+        "java/lang/ClassLoader.getSystemClassLoader()Ljava/lang/ClassLoader;",
+        "getSystemClassLoader");
     REPLACED.put("java/lang/System.exit(I)V", "exit");
     REPLACED.put("java/lang/Runtime.exit(I)V", "exit");
     REPLACED.put("java/lang/Runtime.halt(I)V", "exit");
@@ -58,6 +61,7 @@ final class DeviceProcessRewriter {
         "setDefaultUncaughtExceptionHandler");
     REPLACED.put("java/lang/Throwable.printStackTrace()V", "printStackTrace");
     REPLACED.put("java/net/ServerSocket.accept()Ljava/net/Socket;", "accept");
+    REPLACED.put("android/media/AudioRecord.startRecording()V", "startRecording");
     REPLACED.put("android/os/Looper.prepareMainLooper()V", "prepareMainLooper");
     REPLACED.put("android/os/Looper.getMainLooper()Landroid/os/Looper;", "getMainLooper");
     REPLACED.put(
