@@ -130,6 +130,33 @@ public class AppFunctionMetadataTest {
     return new ByteArrayInputStream(s.getBytes(StandardCharsets.UTF_8));
   }
 
+  /** The document an agent's search gets back: typed as the schema androidx publishes says. */
+  @Test
+  public void aFunctionIsIndexedAsItsTypedDocument() {
+    AppFunctionMetadata metadata = new AppFunctionMetadata();
+    metadata.read(
+        "notes.xml", new ByteArrayInputStream(TYPED.getBytes(StandardCharsets.UTF_8)));
+
+    AppFunctionMetadata.Doc add =
+        metadata.function("com.example.notes.NoteFunctions#add").document;
+    assertEquals("AppFunctionStaticMetadata", add.schemaType);
+    assertEquals(java.util.List.of(true), add.properties.get("enabledByDefault").values);
+    AppFunctionMetadata.Prop parameters = add.properties.get("parameters");
+    assertEquals(2, parameters.values.size());
+    AppFunctionMetadata.Doc a = (AppFunctionMetadata.Doc) parameters.values.get(0);
+    assertEquals("AppFunctionParameterMetadataDocument", a.schemaType);
+    AppFunctionMetadata.Doc type =
+        (AppFunctionMetadata.Doc) a.properties.get("dataTypeMetadata").values.get(0);
+    assertEquals(AppFunctionMetadata.Kind.LONG, type.properties.get("type").kind);
+    assertEquals(java.util.List.of(7L), type.properties.get("type").values);
+
+    assertEquals(1, metadata.componentDocuments().size());
+    AppFunctionMetadata.Doc components = metadata.componentDocuments().get(0);
+    assertEquals("AppFunctionComponentMetadataDocument", components.schemaType);
+    assertEquals(
+        AppFunctionMetadata.Kind.DOCUMENT, components.properties.get("dataTypes").kind);
+  }
+
   @Test
   public void readsEachFunctionOnceKeepingItsTypedDeclaration() {
     AppFunctionMetadata m = read();

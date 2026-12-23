@@ -199,11 +199,29 @@ testing {
           systemProperty("robolectric.logging", "stderr")
           // Benchmarks run on their own (worldBenchmark), not with every check.
           filter { excludeTestsMatching("*Benchmark") }
+          // Run by robolectricApi37Test.
+          filter { excludeTestsMatching("*AppFunctionSearchTest") }
         }
       }
     }
   }
 }
+
+/** The tests that ask for API 37, which Robolectric runs on Java 21 and up only. */
+val robolectricApi37Test =
+  tasks.register<Test>("robolectricApi37Test") {
+    description = "Runs the Robolectric tests that need API 37, on Java 21."
+    group = "verification"
+    val suite = sourceSets["robolectricTest"]
+    testClassesDirs = suite.output.classesDirs
+    classpath = suite.runtimeClasspath
+    useJUnit()
+    filter { includeTestsMatching("*AppFunctionSearchTest") }
+    systemProperty("robolectric.logging", "stderr")
+    javaLauncher.set(
+      javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) },
+    )
+  }
 
 /** `WorldBenchmark`: a world binder call against the in-process path, printed as a table. */
 tasks.register<Test>("worldBenchmark") {
@@ -247,4 +265,4 @@ dependencies {
   )
 }
 
-tasks.named("test") { dependsOn(testing.suites.named("robolectricTest")) }
+tasks.named("test") { dependsOn(testing.suites.named("robolectricTest"), robolectricApi37Test) }

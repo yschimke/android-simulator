@@ -49,6 +49,7 @@ shark = "2.14"
 # Drives Chromium for the web previews (`:simulator-service:webPreviews`); CI installs the browser
 # this version names (`npx playwright@<this> install chromium`).
 playwright = "1.63.0"
+mlkit-genai = "1.0.0"
 play-services-basement = "18.12.1"
 play-services-tasks = "18.4.1"
 protobuf-java = "4.36.2"
@@ -147,6 +148,9 @@ bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version = "1
 playwright = { module = "com.microsoft.playwright:playwright", version.ref = "playwright" }
 # What play-services-wearable 19.0.0 depends on: the apksim peer compiles against it.
 play-services-base = { module = "com.google.android.gms:play-services-base", version = "18.5.0" }
+mlkit-genai-common = { module = "com.google.mlkit:genai-common", version.ref = "mlkit-genai" }
+mlkit-genai-prompt = { module = "com.google.mlkit:genai-prompt", version.ref = "mlkit-genai" }
+mlkit-genai-schema = { module = "com.google.mlkit:genai-schema", version.ref = "mlkit-genai" }
 play-services-basement = { module = "com.google.android.gms:play-services-basement", version.ref = "play-services-basement" }
 play-services-tasks = { module = "com.google.android.gms:play-services-tasks", version.ref = "play-services-tasks" }
 protobuf-java = { module = "com.google.protobuf:protobuf-java", version.ref = "protobuf-java" }

@@ -116,6 +116,8 @@ internal object ApkBlockers {
       Triple("com/google/android/gms/threadnetwork/", "Thread network", Status.SIMULATED),
       Triple("com/google/mlkit/vision/codescanner/", "Code scanner", Status.SIMULATED),
       Triple("com/google/mlkit/vision/documentscanner/", "Document scanner", Status.SIMULATED),
+      Triple("com/google/mlkit/genai/prompt/", "ML Kit GenAI prompts", Status.SIMULATED),
+      Triple("com/google/mlkit/genai/agent/", "ML Kit GenAI agents", Status.SIMULATED),
       Triple("com/android/installreferrer/", "Play Install Referrer", Status.SIMULATED),
       Triple("androidx/health/connect/client/", "Health Connect", Status.SIMULATED),
       Triple("com/google/android/gms/ads/", "Mobile Ads", Status.DEGRADES),
