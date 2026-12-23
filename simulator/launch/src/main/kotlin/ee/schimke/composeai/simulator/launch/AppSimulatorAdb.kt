@@ -275,6 +275,8 @@ internal class AdbTunnel(workDir: File) : Closeable {
     while (!closed) {
       val spare = runCatching { server.accept() }.getOrNull() ?: break
       if (!spares.offer(spare)) runCatching { spare.close() }
+      // [close] may have emptied the queue between the accept and the offer.
+      if (closed) dropSpares()
     }
   }
 
@@ -293,8 +295,12 @@ internal class AdbTunnel(workDir: File) : Closeable {
   override fun close() {
     closed = true
     runCatching { server.close() }
-    generateSequence { spares.poll() }.forEach { runCatching { it.close() } }
+    dropSpares()
     runCatching { SandboxFiles.deleteTree(dir) }
+  }
+
+  private fun dropSpares() {
+    generateSequence { spares.poll() }.forEach { runCatching { it.close() } }
   }
 
   private companion object {
