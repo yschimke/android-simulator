@@ -247,6 +247,22 @@
     "sha256": "f76e4aadef93b2b5557829d702663a26ca95287868c08037013eea91be86ac28",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.PhoneWidgetsEmptyPanelPreview_Widgets, none placed": {
+    "captureLabel": "",
+    "functionName": "PhoneWidgetsEmptyPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "PhoneWidgetsEmptyPanelPreview_Widgets_none_placed-85d4e4b5.png",
+    "sha256": "fad1144544ff742a3f49711ac172e8222ca8546ae57083332d2b56b6784ac20f",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.PhoneWidgetsPanelPreview_Widgets, two placed": {
+    "captureLabel": "",
+    "functionName": "PhoneWidgetsPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "PhoneWidgetsPanelPreview_Widgets_two_placed-06faf6c4.png",
+    "sha256": "607d6d6eb4bc726b10da94bd3b35815c8ab117c30bc2b0ef841d199b4d4fea50",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.PlayBillingPanelPreview_Play Billing": {
     "captureLabel": "",
     "functionName": "PlayBillingPanelPreview",
