@@ -79,6 +79,8 @@ public final class ElfLibraries {
         return;
       }
     }
+    // Flutter's host engine opens the APK's libraries by itself, for Dart (host-natives/flutter).
+    if (active() && name.equals("flutter")) open();
     System.loadLibrary(name);
   }
 
@@ -162,7 +164,6 @@ public final class ElfLibraries {
     String failure = FAILED.get(library.getPath());
     if (failure != null) throw new UnsatisfiedLinkError(failure);
     try {
-      ElfLoaderBridge.check(ElfLibraries::refusal);
       open();
       Map<String, ElfFile> libraries = withDependencies(library);
       check(library, libraries);
@@ -200,6 +201,7 @@ public final class ElfLibraries {
     ElfLoaderBridge.open(Path.of(System.getProperty(PROPERTY)));
     if (opened) return;
     opened = true;
+    ElfLoaderBridge.check(ElfLibraries::refusal);
     String platform = System.getProperty(SoLoaderHost.BIONIC_DIR, "");
     if (platform.isEmpty()) return;
     SoLoaderHost.preloadBionic();
