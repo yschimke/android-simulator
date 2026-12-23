@@ -817,6 +817,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_PROXY_SOCKET Ljava/lang/String;
 	public static final field PROPERTY_QUALIFIERS Ljava/lang/String;
 	public static final field PROPERTY_SHOW_AGENT Ljava/lang/String;
+	public static final field PROPERTY_STATE Ljava/lang/String;
 	public static final field PROPERTY_WATCHFACE Ljava/lang/String;
 	public static final field PROPERTY_WEBVIEW Ljava/lang/String;
 	public static final field PROPERTY_WFF_APKS Ljava/lang/String;
