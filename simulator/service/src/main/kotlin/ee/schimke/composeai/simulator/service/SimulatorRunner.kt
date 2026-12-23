@@ -288,8 +288,8 @@ class SimulatorRunner(
                     require(SimulatorAppConfig.HTTP_PROXY.matches(it)) { "httpProxy: $it" }
                   },
                 proxyCaPem = frame["proxyCaPem"]?.jsonPrimitive?.contentOrNull,
-                firebaseAuthEmulator =
-                  frame["firebaseAuthEmulator"]?.jsonPrimitive?.contentOrNull == "true",
+                builtInFirebaseAuth =
+                  frame["builtInFirebaseAuth"]?.jsonPrimitive?.contentOrNull != "false",
                 memoryMb =
                   frame["memoryMb"]?.jsonPrimitive?.contentOrNull?.let {
                     val mb = requireNotNull(it.toIntOrNull()) { "memoryMb: $it" }

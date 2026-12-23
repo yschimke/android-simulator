@@ -59,10 +59,10 @@ data class SimulatorProjectConfig(
   val fixture: JsonObject? = null,
   val responders: JsonArray? = null,
   /**
-   * As [SimulatorAppConfig.firebaseAuthEmulator]: the builds' Firebase Auth starts on the
+   * As [SimulatorAppConfig.builtInFirebaseAuth]: the builds' Firebase Auth starts on the
    * simulator's own Auth emulator, which an app that signs in with Google through Firebase needs.
    */
-  val firebaseAuthEmulator: Boolean = false,
+  val builtInFirebaseAuth: Boolean = true,
   /**
    * Branches whose builds may be published as **branch builds**: long-lived, reached at a stable
    * link (`/p/{owner}/{repo}/{branch}`), replaced by the next push and ended when the branch is

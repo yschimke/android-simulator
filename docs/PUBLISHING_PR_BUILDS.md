@@ -51,9 +51,9 @@ The server's operator registers the repository with `PUT /admin/sim/projects/{ow
 `gh api repos/{owner}/{repo} --jq '.id, .owner.id'` prints the two ids. `publishers` must match the
 caller's. The app has no network unless `network` and `allowHosts` allow it.
 
-An app that signs in with Google through Firebase also needs `"firebaseAuthEmulator": true`: real
-Firebase refuses the simulator's Google account, so without it the app stays signed out. It needs no
-`allowHosts`. See [SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md) for what it does.
+An app that signs in with Google through Firebase signs in on the simulator's own Auth emulator,
+which needs no `allowHosts`. `"builtInFirebaseAuth": false` turns that off. See
+[SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md) for what it does.
 
 ### A whole account
 

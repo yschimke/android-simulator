@@ -142,13 +142,16 @@ data class SimulatorAppConfig(
    */
   val proxyCaPem: String? = null,
   /**
-   * Whether the app's Firebase Auth starts on the simulator's own Auth emulator, as
-   * `android-simulator --firebase-emulator auth=builtin`: Firebase refuses the simulated Google
-   * account, so an app that signs in with Google through Firebase stays signed out without it. It
-   * runs in the session's own JVM and needs no network. Off by default; either way the Firebase
-   * control panel's "Auth emulator" turns it on or off in a running session.
+   * Whether the app's Firebase Auth, if it has it, starts on the simulator's own Auth emulator, as
+   * the simulator does by default: Firebase refuses the simulated Google account, so an app that
+   * signs in with Google through Firebase stays signed out without it. It runs in the session's own
+   * JVM and needs no network. False is `android-simulator --firebase-emulator auth=none`; either
+   * way the Firebase control panel's "Auth emulator" turns it on or off in a running session.
+   *
+   * It replaces `firebaseAuthEmulator`, off by default and stored as such with every app, which is
+   * no longer read.
    */
-  val firebaseAuthEmulator: Boolean = false,
+  val builtInFirebaseAuth: Boolean = true,
 ) {
   /** Why this config cannot be stored, or null. */
   fun problem(): String? {
