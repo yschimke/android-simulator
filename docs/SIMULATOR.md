@@ -194,6 +194,11 @@ Gradle project stays in this simulator and says why, and `--backend robolectric`
 back. `check`, `shots`, `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
 
+A `WebView` there shows pages the app gives it as text or keeps in its own files, not web addresses,
+and `hierarchy` does not list what is on a page. On Linux that takes a Chromium, Chrome or
+`chrome-headless-shell` on the `PATH`, in Playwright's folders or named in `APKSIM_CHROMIUM`; without
+one the app gets a stand-in that shows no page.
+
 Both halves come from [releases of our fork](https://github.com/yschimke/apksim/releases). The
 client is built in, pinned by the version catalog. apksim's own build (`AgloseInstall`, Linux x86-64
 and arm64, about 420 MB) is downloaded on first use, checked against its SHA-256 and kept in
