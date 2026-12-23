@@ -3,6 +3,7 @@ package ee.schimke.composeai.simulator.plugin;
 import android.app.Application;
 import android.content.ComponentName;
 import android.content.Intent;
+import java.util.Collection;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -59,6 +60,13 @@ public interface PluginStartupContext {
    * one the app chose.
    */
   default void permitCleartext(String host, int port) {}
+
+  /**
+   * Refuses the app's connections to {@code hosts} (a name, {@code *.suffix}, or {@code host/path}
+   * for only {@code HttpURLConnection}'s requests under it) for the rest of the run, as if the device could not resolve them: for a real backend the plugin stands in for. Call
+   * it from {@link SimulatorPlugin#onBeforeProviders} to be ahead of an SDK's content provider.
+   */
+  default void refuseHosts(Collection<String> hosts) {}
 
   /** Current simulated wall-clock time in epoch milliseconds (respects pinned/frozen clocks). */
   long currentTimeMillis();

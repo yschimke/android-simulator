@@ -13,6 +13,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.Collections;
 import java.util.List;
@@ -126,6 +127,32 @@ public class NetworkGateTest {
     assertTrue(NetworkGate.isBlocked("tracker.net"));
     assertTrue(!NetworkGate.isBlocked("example.com"));
     assertTrue(!NetworkGate.unreachable("example.com"));
+  }
+
+  @Test
+  public void aStandInsHostsStayRefusedWhateverThePersonBlocks() {
+    NetworkGate.refuseHosts(List.of("*.Backend.invalid"));
+    NetworkGate.refuseHosts(List.of("other.invalid"));
+    NetworkGate.configure(true, 0, 0, Collections.emptyList());
+    assertTrue(NetworkGate.unreachable("api.backend.invalid"));
+    assertTrue(NetworkGate.unreachable("other.invalid"));
+    assertTrue(!NetworkGate.unreachable("example.com"));
+    assertEquals(Collections.emptyList(), NetworkGate.state().get("blocked"));
+  }
+
+  @Test
+  public void aStandInCanRefuseOnePathOfASharedHost() throws Exception {
+    NetworkGate.refuseHosts(List.of("shared.invalid/auth/"));
+    assertTrue(NetworkGate.isRefusedPath(URI.create("https://Shared.invalid/auth/v1?key=k")));
+    assertTrue(!NetworkGate.isRefusedPath(URI.create("https://shared.invalid/drive/v3")));
+    assertTrue(!NetworkGate.isRefusedPath(URI.create("socket://shared.invalid:443")));
+    assertTrue(!NetworkGate.unreachable("shared.invalid"));
+    try {
+      URI.create("https://shared.invalid/auth/v1").toURL().openConnection().getInputStream();
+      fail("reached a refused path");
+    } catch (UnknownHostException expected) {
+      assertTrue(expected.getMessage().contains("No address associated with hostname"));
+    }
   }
 
   @Test

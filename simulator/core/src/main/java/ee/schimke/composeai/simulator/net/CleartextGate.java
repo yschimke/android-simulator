@@ -151,6 +151,11 @@ public final class CleartextGate {
     return refused(c, hostOf(host), caller);
   }
 
+  /** Whether the request being made on this thread is OkHttp's. */
+  static boolean fromOkHttp() {
+    return caller().okhttp;
+  }
+
   private static IOException refused(NetworkSecurityConfig c, String host, Caller caller) {
     refused.incrementAndGet();
     Map<String, Object> entry = new LinkedHashMap<>();

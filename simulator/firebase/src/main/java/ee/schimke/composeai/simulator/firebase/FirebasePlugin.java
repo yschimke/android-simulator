@@ -5,9 +5,11 @@ import ee.schimke.composeai.simulator.plugin.PluginSessionContext;
 import ee.schimke.composeai.simulator.plugin.PluginStartupContext;
 import ee.schimke.composeai.simulator.plugin.SandboxContribution;
 import ee.schimke.composeai.simulator.plugin.SimulatorPlugin;
+import ee.schimke.composeai.simulator.shadows.firebase.ShadowCctTransportBackend;
 import ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseAnalytics;
 import ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseCrashlytics;
 import ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseFunctions;
+import ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseInstallationServiceClient;
 import ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseRemoteConfig;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -17,7 +19,8 @@ import org.json.JSONObject;
 
 /**
  * Simulator plugin for Firebase: Local Emulator Suite wiring and admin APIs, local FCM IPC, and
- * Remote Config / Analytics / Crashlytics capture shadows. Inert when an app does not bundle the
+ * Remote Config / Analytics / Crashlytics capture shadows, and no traffic to the real Firebase
+ * unless {@code --firebase-live} ({@link FirebaseBackend}). Inert when an app does not bundle the
  * Firebase SDKs.
  */
 public final class FirebasePlugin implements SimulatorPlugin {
@@ -39,7 +42,17 @@ public final class FirebasePlugin implements SimulatorPlugin {
         .addShadow(ShadowFirebaseFunctions.TARGET, SHADOW_PKG + "ShadowFirebaseFunctions")
         .addShadow(ShadowFirebaseRemoteConfig.TARGET, SHADOW_PKG + "ShadowFirebaseRemoteConfig")
         .addShadow(ShadowFirebaseAnalytics.TARGET, SHADOW_PKG + "ShadowFirebaseAnalytics")
-        .addShadow(ShadowFirebaseCrashlytics.TARGET, SHADOW_PKG + "ShadowFirebaseCrashlytics");
+        .addShadow(ShadowFirebaseCrashlytics.TARGET, SHADOW_PKG + "ShadowFirebaseCrashlytics")
+        .addShadow(ShadowCctTransportBackend.TARGET, SHADOW_PKG + "ShadowCctTransportBackend")
+        .addShadow(
+            ShadowFirebaseInstallationServiceClient.TARGET,
+            SHADOW_PKG + "ShadowFirebaseInstallationServiceClient");
+  }
+
+  /** Before {@code FirebaseInitProvider}, whose SDKs call home from background threads. */
+  @Override
+  public void onBeforeProviders(PluginStartupContext context) {
+    if (!FirebaseBackend.live()) context.refuseHosts(FirebaseBackend.HOSTS);
   }
 
   @Override

@@ -1554,6 +1554,7 @@ class AndroidSimulatorCommand(
         state = state ?: fromSnapshot?.let(NamedSnapshots::state),
         firebaseEmulator = firebaseEmulator?.emulatorSpec,
         firebaseProject = firebaseEmulator?.projectId ?: firebaseProject,
+        firebaseLive = "--firebase-live" in args,
         fontScale = args.flagValue("--font-scale"),
         // A test run gets a device's fingerprint: Robolectric's ("robolectric") makes Compose's
         // test rule use Robolectric's idling strategy, which assumes the test thread is the main
@@ -3525,6 +3526,8 @@ class AndroidSimulatorCommand(
     val firebaseEmulator: String? = null,
     /** Optional `--firebase-project` ID override passed to `:simulator-firebase-emulator`. */
     val firebaseProject: String? = null,
+    /** `--firebase-live`: the app may reach the real Firebase. */
+    val firebaseLive: Boolean = false,
     /** `Build.FINGERPRINT`, in place of Robolectric's `robolectric`. */
     val fingerprint: String? = null,
     /** `Build.MODEL`, in place of Robolectric's `robolectric`. */
@@ -4391,6 +4394,7 @@ class AndroidSimulatorCommand(
         properties["composeai.simulator.state"] = it
       }
       options.firebaseEmulator?.let { properties[SimulatorJvm.PROPERTY_FIREBASE_EMULATORS] = it }
+      if (options.firebaseLive) properties[SimulatorJvm.PROPERTY_FIREBASE_LIVE] = "true"
       options.firebaseProject?.let { properties["composeai.simulator.firebase.project"] = it }
       options.fontScale?.let { properties["composeai.simulator.fontScale"] = it }
       options.fingerprint?.let { properties["composeai.simulator.fingerprint"] = it }
@@ -4900,6 +4904,8 @@ class AndroidSimulatorCommand(
                               `auth=9099,firestore=8080,...`, or a `firebase.json` path.
                               `auth=builtin` is the simulator's own Auth emulator: no
                               Firebase CLI or network needed.
+        --firebase-live       Let the app reach the real Firebase. Without it, Firebase's own
+                              hosts are refused and its telemetry stays in the simulator.
         --firebase-project <id>
                               Firebase project ID override for emulator admin/wiring
                               (defaults to `.firebaserc`, the APK's `project_id` string

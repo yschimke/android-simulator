@@ -992,12 +992,14 @@ class LaunchCommandTest {
             installProviders = true,
             firebaseEmulator = "auto",
             firebaseProject = "demo-proj",
+            firebaseLive = true,
           ),
         robolectricProperties = emptyMap(),
         robolectricJvmArgs = emptyList(),
       )
     assertTrue("-Dcomposeai.simulator.firebase.emulators=auto" in cmd)
     assertTrue("-Dcomposeai.simulator.firebase.project=demo-proj" in cmd)
+    assertTrue("-Dcomposeai.simulator.firebase.live=true" in cmd)
   }
 
   @Test

@@ -102,6 +102,8 @@ public object SimulatorJvm {
 
   /** `--firebase-emulator`: the Firebase emulators the app's SDKs use, as that flag names them. */
   public const val PROPERTY_FIREBASE_EMULATORS: String = "composeai.simulator.firebase.emulators"
+  /** `--firebase-live`: `true` lets the app reach the real Firebase, refused otherwise. */
+  public const val PROPERTY_FIREBASE_LIVE: String = "composeai.simulator.firebase.live"
   public const val PROPERTY_LAUNCHER: String = "composeai.simulator.launcher"
   public const val PROPERTY_WEBVIEW: String = "composeai.simulator.webview"
   public const val PROPERTY_NO_LAUNCH: String = "composeai.simulator.noLaunch"

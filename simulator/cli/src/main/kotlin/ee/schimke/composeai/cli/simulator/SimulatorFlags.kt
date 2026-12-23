@@ -202,6 +202,7 @@ private val LAUNCH_SWITCH_FLAGS: Set<String> =
     "--adb",
     "--android-test",
     "--experimental",
+    "--firebase-live",
     "--blockers",
     "--debug",
     "--desk-clock",
