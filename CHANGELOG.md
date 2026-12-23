@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.27.0](https://github.com/yschimke/android-simulator/compare/v1.26.0...v1.27.0) (2026-12-23)
+
+
+### Features
+
+* **simulator:** allow each remote adb session in the browser, not with the operator's token ([#736](https://github.com/yschimke/android-simulator/issues/736)) ([5427832](https://github.com/yschimke/android-simulator/commit/542783202defb33f14f31a305c66c1e1adc788c6))
+* **simulator:** move the aglose backend to our Linux build 2026.12.23.2 ([#735](https://github.com/yschimke/android-simulator/issues/735)) ([a4a8df6](https://github.com/yschimke/android-simulator/commit/a4a8df65f7ee6ca60cb19e2283f62d593c1ec173))
+
+
+### Bug Fixes
+
+* close an adb connection that arrives as its session ends ([#732](https://github.com/yschimke/android-simulator/issues/732)) ([9c10cb7](https://github.com/yschimke/android-simulator/commit/9c10cb75d24fed7aaf3294c5c2c5c34b0bb3f6fd))
+* **simulator:** start shrunk apps whose Guava clashes with the simulator's at API 37 ([#733](https://github.com/yschimke/android-simulator/issues/733)) ([03767c1](https://github.com/yschimke/android-simulator/commit/03767c13dd323b9167fe5c4ba96213d2ca69eda5))
+* **wear:** lay out a large widget as large whatever its provider XML is called ([#737](https://github.com/yschimke/android-simulator/issues/737)) ([a1aa403](https://github.com/yschimke/android-simulator/commit/a1aa40356b876e7186bfcc7b88f97aed962387b4))
+* **wear:** send a widget's PendingIntent when it is tapped ([#738](https://github.com/yschimke/android-simulator/issues/738)) ([366abf8](https://github.com/yschimke/android-simulator/commit/366abf8fbafac7bf71458c670c3cb84994c61187))
+
 ## [1.26.0](https://github.com/yschimke/android-simulator/compare/v1.25.0...v1.26.0) (2026-12-23)
 
 
