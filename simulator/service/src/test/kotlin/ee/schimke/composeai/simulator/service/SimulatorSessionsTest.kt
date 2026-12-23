@@ -1265,7 +1265,10 @@ class SimulatorSessionsTest {
     assertEquals(countBefore, countAfter)
   }
 
-  private fun startBuild(startLink: String?): SimulatorSessions.Session {
+  private fun startBuild(
+    startLink: String?,
+    project: SimulatorProjectConfig = SimulatorProjectConfig(repositoryId = 1, ownerId = 1),
+  ): SimulatorSessions.Session {
     val apk =
       File(dir.toFile(), "phone.apk").apply { writeBytes(SimulatorFixtures.phoneApk("ee.demo")) }
     val build =
@@ -1285,7 +1288,7 @@ class SimulatorSessionsTest {
     return assertIs<SimulatorSessions.Started.Ok>(
         pool.startBuild(
           build = build,
-          project = SimulatorProjectConfig(repositoryId = 1, ownerId = 1),
+          project = project,
           mode = SimulatorMode.PHONE,
           apks = mapOf(SimulatorDevice.PHONE to apk),
           tier = Tier.VIEWER,
@@ -1298,6 +1301,14 @@ class SimulatorSessionsTest {
 
   private fun startActivities() =
     runtime.commands.filter { (it.command["cmd"] as JsonPrimitive).content == "startActivity" }
+
+  @Test
+  fun `a build starts on the built-in Auth emulator only when its project asks`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    assertTrue(!startBuild(null).launch.firebaseAuthEmulator)
+    val project = SimulatorProjectConfig(repositoryId = 1, ownerId = 1, firebaseAuthEmulator = true)
+    assertTrue(startBuild(null, project).launch.firebaseAuthEmulator)
+  }
 
   @Test
   fun `a build's start link opens on first boot as a view limited to the app's package`() {

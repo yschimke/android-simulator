@@ -151,7 +151,8 @@ port but 80 and 443. It holds no secret.
 Google did not sign, so an app that hands it to `FirebaseAuth` stays signed out, whatever hosts it
 may reach. `config.firebaseAuthEmulator` starts the app on the simulator's own Auth emulator
 ([SIMULATOR.md](SIMULATOR.md#sign-in-with-google-into-firebase-auth)), which runs in the session's
-JVM: it needs no `network`, `allowHosts` or egress. Off by default. Either way, **Auth emulator** in
+JVM: it needs no `network`, `allowHosts` or egress. Off by default. A project's config
+(`PUT /admin/sim/projects/{owner}/{repo}`) takes the same field for its PR and branch builds. Either way, **Auth emulator** in
 the viewer's Firebase panel turns it on or off in a running session, for that session.
 
 **The real Firebase is refused.** No session reaches the hosts only Firebase's SDKs talk to, even
