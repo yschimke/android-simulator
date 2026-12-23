@@ -61,6 +61,30 @@ internal object RunnerWire {
   }
 
   /**
+   * Carries bytes both ways between two connections until either ends, then closes both. Each way
+   * waits for its reader, so neither side can make this one hold more than a buffer.
+   */
+  fun relay(aIn: InputStream, a: SocketChannel, b: SocketChannel) {
+    val back = Thread({ pump(input(b), output(a), a, b) }, "sim-run-adb")
+    back.isDaemon = true
+    back.start()
+    pump(aIn, output(b), a, b)
+    back.join()
+  }
+
+  private fun pump(from: InputStream, to: OutputStream, vararg ends: SocketChannel) {
+    try {
+      from.copyTo(to, RELAY_BUFFER)
+    } catch (_: IOException) {
+      // Either end has gone.
+    } finally {
+      ends.forEach { runCatching { it.close() } }
+    }
+  }
+
+  private const val RELAY_BUFFER = 64 * 1024
+
+  /**
    * A channel's streams, read by one thread while another writes: `Channels.newInputStream` holds
    * the channel's blocking lock while it waits, which would stop the writer.
    */

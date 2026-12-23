@@ -54,6 +54,7 @@ class RemoteSimulatorRuntime(
   @Volatile private var link: Link? = null
   @Volatile private var roots: List<String> = emptyList()
   @Volatile private var levels: List<Int> = emptyList()
+  @Volatile private var adb: String? = null
   @Volatile private var cachedRuntimeStatus: SimulatorRuntimeStatusV1? = null
 
   override fun availability(): SimulatorRuntime.Availability =
@@ -67,6 +68,7 @@ class RemoteSimulatorRuntime(
         (hello?.get("sdks") as? JsonArray)
           ?.mapNotNull { it.jsonPrimitive.contentOrNull?.toIntOrNull() }
           .orEmpty()
+      adb = hello?.get("adb")?.jsonPrimitive?.contentOrNull
       cachedRuntimeStatus =
         (hello?.get("runtimeStatus") as? JsonObject)?.let { el ->
           runCatching {
@@ -85,6 +87,13 @@ class RemoteSimulatorRuntime(
   override fun hostRoots(): List<String> = roots
 
   override fun sdks(): List<Int> = levels.ifEmpty { super.sdks() }
+
+  override fun adbUnavailableReason(): String? =
+    when (val said = adb) {
+      null -> super.adbUnavailableReason()
+      SimulatorRunner.ADB_READY -> null
+      else -> said
+    }
 
   override fun runtimeStatus(): SimulatorRuntimeStatusV1? = cachedRuntimeStatus
 
@@ -119,6 +128,7 @@ class RemoteSimulatorRuntime(
           launch.proxyCaPem?.let { put("proxyCaPem", it) }
           if (!launch.builtInFirebaseAuth) put("builtInFirebaseAuth", false)
           launch.launchState?.let { put("launchState", it) }
+          if (launch.adb) put("adb", true)
           put("setups", SimulatorRunner.setupsJson(launch.setups))
           put("deferred", buildJsonArray { launch.deferred.forEach { add(it.id) } })
           if (launch.restoreData.isNotEmpty()) {
@@ -462,6 +472,44 @@ class RemoteSimulatorRuntime(
       }
     }
 
+    /**
+     * A connection of its own: the shared one carries whole JSON frames, and a video stream or an
+     * install would hold up every other session's.
+     */
+    override fun connectAdb(): SocketChannel {
+      if (!alive) throw SimulatorCommandException("the session has ended")
+      val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
+      // A runner that takes the connection and never answers is not waited for.
+      val answered = CompletableFuture<Unit>()
+      answered.orTimeout(ADB_CONNECT_MILLIS, TimeUnit.MILLISECONDS).whenComplete { _, late ->
+        if (late != null) runCatching { channel.close() }
+      }
+      try {
+        channel.connect(UnixDomainSocketAddress.of(socket.toPath()))
+        RunnerWire.write(
+          DataOutputStream(BufferedOutputStream(RunnerWire.output(channel))),
+          buildJsonObject {
+            put("id", 1)
+            put("op", "adb")
+            put("session", sessionId)
+          },
+        )
+        // Unbuffered: what follows the answer is the device's, for whoever holds the channel.
+        val reply =
+          RunnerWire.read(DataInputStream(RunnerWire.input(channel)))
+            ?: throw IOException("the simulator runner has no room for another adb connection")
+        if (reply["ok"]?.jsonPrimitive?.contentOrNull != "true") {
+          throw IOException(reply["error"]?.jsonPrimitive?.contentOrNull ?: "refused")
+        }
+        answered.complete(Unit)
+        return channel
+      } catch (e: IOException) {
+        answered.complete(Unit)
+        runCatching { channel.close() }
+        throw SimulatorCommandException("could not connect to the device's adb: ${e.message}")
+      }
+    }
+
     override fun close() {
       link.sessions.remove(sessionId)
       exited = true
@@ -471,6 +519,9 @@ class RemoteSimulatorRuntime(
 
   private companion object {
     val SHA256 = Regex("[0-9a-f]{64}")
+
+    /** Longer than the runner waits for the device. */
+    const val ADB_CONNECT_MILLIS: Long = 15_000
 
     /** The largest face the runner's cache keeps ([GoogleFonts]): 16 MB. */
     const val MAX_FONT: Long = 16L * 1024 * 1024

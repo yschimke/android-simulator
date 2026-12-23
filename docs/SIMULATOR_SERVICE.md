@@ -160,6 +160,37 @@ in 1.22, is no longer read.)
 where `allowHosts` names one, and telemetry uploads are taken in the session
 ([SIMULATOR.md](SIMULATOR.md#the-real-firebase)). Storage, Functions and Hosting follow `allowHosts`.
 
+### adb to a session
+
+`config.adb` (off by default) lets the operator start an app's session as an adb device
+(`{"adb":true}` in the start request) and connect adb to it over
+`…/sessions/{id}/adb`, a WebSocket whose binary messages are the adb transport's bytes, 64 KB at most
+each. `android-simulator remote adb` is its client
+([SIMULATOR.md](SIMULATOR.md#on-a-simulator-service)).
+
+adb sets aside two of the lines above: an operator can install and run any APK in the session, not only
+registered ones, and what they send passes no allowlist. What still holds:
+
+- **Who.** The operator tier only (403 `simulator_adb_refused`): never a signed-in account, a guest
+  or an embed, whatever `access` says. The socket takes the session's own secret, not an agent's
+  link.
+- **Where.** Only on a runner with a jail (503 `simulator_adb_unavailable` otherwise). The whole
+  device, `android-simulator --adb`, runs in one jail in place of the simulator's JVM. It reads the
+  JDK, the distribution, the SDK platform and the app's APK, writes a directory deleted with the
+  session, and has a network namespace of its own. Another APK installed there gets the network the
+  registered app was given: its `allowHosts`, no more.
+- **How it is reached.** The jail's ports cannot be reached from outside. The device connects out, to
+  a Unix socket the runner owns and binds into the jail read-only, so the runner opens nothing that
+  the jail could have replaced.
+- **How much.** One device a session, and two adb connections open at once on the whole service:
+  adb takes one, and Maestro opens another of its own. A connection uses one of the runner's four.
+- **How long.** An open connection keeps a session from being paused or abandoned; ten minutes with
+  nothing sent, or `maxSessionMinutes`, ends it. An adb session is never put to sleep, since what adb
+  installed would not come back.
+
+It holds one more JVM than another session, `android-simulator`'s own, and converts its app in the
+jail each time rather than from the service's cache.
+
 ## Apps with native code
 
 A jailed simulator has no network to download host builds of an app's native libraries (AndroidX

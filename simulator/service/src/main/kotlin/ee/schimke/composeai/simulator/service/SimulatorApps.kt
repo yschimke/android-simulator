@@ -152,6 +152,13 @@ data class SimulatorAppConfig(
    * no longer read.
    */
   val builtInFirebaseAuth: Boolean = true,
+  /**
+   * Whether an operator may start this app's session as an adb device and connect adb to it
+   * (`android-simulator remote adb`): install and run other APKs, a shell, files, UI test tools.
+   * Off by default, whoever else may start the app never may, and it needs a runner with a jail,
+   * which holds whatever adb runs.
+   */
+  val adb: Boolean = false,
 ) {
   /** Why this config cannot be stored, or null. */
   fun problem(): String? {

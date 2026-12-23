@@ -51,6 +51,7 @@ internal class RemoteCommand(
         "whoami" -> whoami(rest)
         "apps" -> apps(rest)
         "run" -> exitProcess(runRemote(rest))
+        "adb" -> exitProcess(adb(rest))
         "pull" -> pull(rest)
         "local" -> local(rest)
         "handoff" -> exitProcess(handoff(rest))
@@ -267,6 +268,23 @@ internal class RemoteCommand(
       rest.option("--version"),
       System.`in`.bufferedReader(Charsets.UTF_8),
     )
+  }
+
+  /** `remote adb <app>`: a session there as a device on this machine's adb. */
+  private fun adb(rest: List<String>): Int {
+    val appId = parse(rest).appId ?: fail("remote adb takes an app id\n\n$USAGE")
+    val port =
+      rest.option("--port")?.let {
+        it.toIntOrNull()?.takeIf { p -> p in 1..65535 } ?: fail("--port takes a port, not $it")
+      } ?: 0
+    return RemoteAdb(connect(rest), System.out, System.err)
+      .run(
+        appId,
+        rest.option("--mode"),
+        rest.option("--version"),
+        port,
+        connect = "--no-connect" !in rest,
+      )
   }
 
   private fun pull(rest: List<String>) {
@@ -723,10 +741,11 @@ internal class RemoteCommand(
         "--device",
         "--name",
         "--transport",
+        "--port",
         "-o",
         "--out",
       )
-    private val SWITCHES = setOf("--window", "--keep", "--no-browser", "--json")
+    private val SWITCHES = setOf("--window", "--keep", "--no-browser", "--no-connect", "--json")
 
     val USAGE =
       """
@@ -748,6 +767,11 @@ internal class RemoteCommand(
                                     WebSocket (no events; a proxy that drops upgrades falls back
                                     to it by itself). Also: android-simulator start
                                     --server <url> <app> [--mode …], then cmd / events / stop.
+        adb <app> [--mode phone|watch] [--version <tag>] [--port <n>] [--no-connect]
+                                    start a session there as an adb device and `adb connect` to
+                                    it: adb, scrcpy, Maestro and Android Studio use it as any
+                                    device, by the serial printed on stdout. Ctrl-C ends it. The
+                                    operator's only, for an app whose config has "adb": true.
         pull <app> [--device phone|watch] [--version <tag>] [-o <dir>]
                                     download the app's APKs, checked against their SHA-256
         local <app> [--mode …] [--version <tag>] [launch flags…]

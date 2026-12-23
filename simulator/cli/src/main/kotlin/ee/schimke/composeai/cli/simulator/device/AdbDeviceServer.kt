@@ -45,9 +45,7 @@ internal class AdbDeviceServer(
         connections += socket
         thread("adb-conn-$port") {
           try {
-            Connection(socket).run()
-          } catch (e: IOException) {
-            log("connection closed: ${e.message}")
+            serve(socket.getInputStream(), socket.getOutputStream())
           } finally {
             connections -= socket
             runCatching { socket.close() }
@@ -58,14 +56,23 @@ internal class AdbDeviceServer(
     return this
   }
 
+  /** Speaks adb on a connection made some other way ([AdbTunnelClient]), until it ends. */
+  fun serve(input: InputStream, output: OutputStream) {
+    try {
+      Connection(input, output).run()
+    } catch (e: IOException) {
+      log("connection closed: ${e.message}")
+    }
+  }
+
   override fun close() {
     runCatching { server.close() }
     connections.forEach { runCatching { it.close() } }
   }
 
-  inner class Connection internal constructor(private val socket: Socket) {
-    private val input = DataInputStream(socket.getInputStream().buffered())
-    private val output = BufferedOutputStream(socket.getOutputStream())
+  inner class Connection internal constructor(input: InputStream, output: OutputStream) {
+    private val input = DataInputStream(input.buffered())
+    private val output = BufferedOutputStream(output)
     private val streams = ConcurrentHashMap<Int, AdbStream>()
     private val onCloseCallbacks = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
     private val nextId = AtomicInteger(1)

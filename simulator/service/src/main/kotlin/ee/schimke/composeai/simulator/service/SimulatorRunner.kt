@@ -134,7 +134,7 @@ class SimulatorRunner(
   private inner class Connection(private val channel: SocketChannel) : Closeable {
     private val input = DataInputStream(BufferedInputStream(RunnerWire.input(channel)))
     private val output = DataOutputStream(BufferedOutputStream(RunnerWire.output(channel)))
-    private val sessions = ConcurrentHashMap<String, SimulatorProcess>()
+    val sessions = ConcurrentHashMap<String, SimulatorProcess>()
     private val reportedExit = ConcurrentHashMap.newKeySet<String>()
     private val uploads = ConcurrentHashMap<String, Upload>()
     /** Sessions `sim-web` closed while they were still starting: ended as soon as they start. */
@@ -148,6 +148,11 @@ class SimulatorRunner(
         while (true) {
           val frame = RunnerWire.read(input) ?: break
           val id = frame["id"]?.jsonPrimitive?.longOrNull ?: continue
+          if (frame["op"]?.jsonPrimitive?.contentOrNull == "adb") {
+            // The rest of this connection is the device's adb, not frames.
+            adb(id, frame)
+            break
+          }
           try {
             pool.execute { answer(id, frame) }
           } catch (_: RejectedExecutionException) {
@@ -158,6 +163,31 @@ class SimulatorRunner(
         onLog("sim-run: connection failed: ${e.message}")
       } finally {
         close()
+      }
+    }
+
+    /**
+     * Turns this connection into one to a session's adb transport: `ok`, then its bytes both ways
+     * until either ends. A session belongs to the connection that started it, so it is looked for
+     * on all of them; the socket admits only `sim-web`, which checked who asks.
+     */
+    private fun adb(id: Long, frame: JsonObject) {
+      val session = frame["session"]?.jsonPrimitive?.contentOrNull.orEmpty()
+      val device =
+        try {
+          val process = connections.firstNotNullOfOrNull { it.sessions[session] }
+          requireNotNull(process) { "no session $session" }.connectAdb()
+        } catch (e: Exception) {
+          return send(error(id, e.message ?: "$e"))
+        }
+      device.use {
+        send(
+          buildJsonObject {
+            put("id", id)
+            put("ok", true)
+          },
+        )
+        RunnerWire.relay(input, channel, device)
       }
     }
 
@@ -194,6 +224,8 @@ class SimulatorRunner(
               "hostRoots",
               buildJsonArray { runtime.hostRoots().forEach { add(JsonPrimitive(it)) } },
             )
+            // Absent from a runner that has no adb, which sim-web then does not offer.
+            put("adb", runtime.adbUnavailableReason() ?: ADB_READY)
             put("sdks", buildJsonArray { runtime.sdks().forEach { add(JsonPrimitive(it)) } })
             runtime.runtimeStatus()?.let { rs ->
               put(
@@ -318,6 +350,7 @@ class SimulatorRunner(
                     .orEmpty(),
                 launchState =
                   (frame["launchState"] as? JsonObject)?.let(SimulatorFixture::launchState),
+                adb = frame["adb"]?.jsonPrimitive?.contentOrNull == "true",
               ),
             ) { device, event ->
               send(
@@ -471,6 +504,9 @@ class SimulatorRunner(
     const val FONT_CHUNK: Long = 4L * 1024 * 1024
 
     const val MAX_CONNECTIONS: Int = 4
+
+    /** `hello`'s `adb` when sessions can be adb devices; anything else is why not. */
+    const val ADB_READY: String = "ready"
     const val MAX_APK_BYTES: Long = 512L * 1024 * 1024
     const val MAX_COMMAND_MILLIS: Long = 120_000
     private const val MAX_CANCELLED = 1_024
