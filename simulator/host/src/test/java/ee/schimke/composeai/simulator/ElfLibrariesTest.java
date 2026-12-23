@@ -249,6 +249,14 @@ public class ElfLibrariesTest {
     assertEquals("1 30 30 30 12 30 none", ElfFixture.waitsForSignals());
   }
 
+  /** And its mask has what the host holds back while it runs. */
+  @Test(timeout = 60_000)
+  public void aSignalsHandlerMayAskForTheMaskAtAnyMoment() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("right", ElfFixture.masksInAHandler());
+  }
+
   /** For a library that has none of its own: a Rust one may be built so. */
   @Test
   public void theUnwinderIsAndroidsToo() {

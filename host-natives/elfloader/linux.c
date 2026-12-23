@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <unwind.h>
 
+#include "signals.h"
 #include "upstream/elfloader.h"
 
 // ---------------------------------------------------------------- signals
@@ -21,9 +22,7 @@
 // collector that stops its threads (the Boehm collector of Unity's IL2CPP and of Mono) does so by a
 // signal whose handler waits for another one, and a profiler or a timer runs on one too. So those of
 // the JVM's own, and those that report a fault, stay as upstream has them, and these, which HotSpot
-// has no use for, are the host's.
-#define BIT(s) (1ull << ((s) - 1))
-#define OURS (BIT(SIGALRM) | BIT(SIGXCPU) | BIT(SIGVTALRM) | BIT(SIGPROF) | BIT(SIGPWR) | ~0ull << 41)
+// has no use for (OURS, signals.h), are the host's.
 
 typedef struct {
   int flags;
@@ -77,22 +76,25 @@ static void *s_signal(int s, void *handler) {
   return s_sigaction(s, &a, &old) ? (void *)SIG_ERR : old.handler;
 }
 
-// The thread's mask of them is the host's too. Upstream keeps the whole of it, and answers.
+// The thread's mask of them is the host's, which also has what a running handler holds back, and is
+// what the answer says of them. Upstream keeps the rest.
 static void mask_ours(int how, const uint64_t *set) {
   if (!set || how < 0 || how > 2) return;
   sigset_t given = host_set(how == SIG_SETMASK ? (host_mask() & ~OURS) | (*set & OURS) : *set & OURS);
   pthread_sigmask(how, &given, NULL);
 }
 static int s_pthread_sigmask(int how, const uint64_t *set, uint64_t *old) {
-  uint64_t given = set ? *set : 0;  // `old` may be the same one
+  uint64_t given = set ? *set : 0, was = host_mask();  // `old` may be the same one as `set`
   int r = ((int (*)(int, const uint64_t *, uint64_t *))bionic_lookup("pthread_sigmask"))(how, set, old);
   if (!r && set) mask_ours(how, &given);
+  if (!r && old) *old = (*old & ~OURS) | (was & OURS);
   return r;
 }
 static int s_sigprocmask(int how, const uint64_t *set, uint64_t *old) {
-  uint64_t given = set ? *set : 0;
+  uint64_t given = set ? *set : 0, was = host_mask();
   int r = ((int (*)(int, const uint64_t *, uint64_t *))bionic_lookup("sigprocmask"))(how, set, old);
   if (!r && set) mask_ours(how, &given);
+  if (!r && old) *old = (*old & ~OURS) | (was & OURS);
   return r;
 }
 static int s_sigsuspend(const uint64_t *mask) {

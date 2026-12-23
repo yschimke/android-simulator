@@ -11,6 +11,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <unwind.h>
 
@@ -99,6 +100,55 @@ JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_waitsFo
   snprintf(text, sizeof text, "%d %d %d %d %d %d %s", is_pending, alone, number, by_wait, other, both,
            none == -1 && why == EAGAIN ? "none" : "more");
   return (*env)->NewStringUTF(env, text);
+}
+
+// A handler that asks for the mask and changes it, while what it interrupts does the same.
+static atomic_int alarms, wrong;
+
+static void on_alarm(int signal) {
+  sigset_t old, others, after;
+  sigemptyset(&others);
+  sigaddset(&others, SIGUSR2);
+  sigaddset(&others, SIGPROF);
+  sigprocmask(SIG_BLOCK, &others, &old);
+  if (!sigismember(&old, signal) || !sigismember(&old, SIGPWR) || sigismember(&old, SIGPROF)) wrong++;
+  sigprocmask(SIG_SETMASK, &old, NULL);
+  sigprocmask(SIG_BLOCK, NULL, &after);
+  if (memcmp(&after, &old, sizeof old)) wrong++;
+  alarms++;
+}
+
+static void* masks(void* arg) {
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGUSR2);
+  while (atomic_load(&alarms) < 2000) {
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
+    pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+    sigpending(&set);
+    sigtimedwait(&set, NULL, &(struct timespec){0, 1000});
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR2);
+  }
+  pthread_sigmask(SIG_BLOCK, NULL, &set);
+  if (sigismember(&set, SIGALRM) || sigismember(&set, SIGPROF)) wrong++;
+  return arg;
+}
+
+JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_masksInAHandler(JNIEnv* env, jclass cls) {
+  struct sigaction action = {.sa_handler = on_alarm, .sa_flags = SA_RESTART};
+  sigemptyset(&action.sa_mask);
+  sigaddset(&action.sa_mask, SIGPWR);
+  sigaction(SIGALRM, &action, NULL);
+  pthread_t threads[3];
+  for (int i = 0; i < 3; i++) pthread_create(&threads[i], NULL, masks, NULL);
+  for (int i = 0; atomic_load(&alarms) < 2000; i++) {
+    pthread_kill(threads[i % 3], SIGALRM);
+    usleep(20);
+  }
+  for (int i = 0; i < 3; i++) pthread_join(threads[i], NULL);
+  signal(SIGALRM, SIG_DFL);
+  return (*env)->NewStringUTF(env, wrong ? "wrong" : "right");
 }
 
 // ---------------------------------------------------------------- the unwinder

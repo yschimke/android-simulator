@@ -17,7 +17,8 @@ It is [apksim](https://github.com/aglose/apksim)'s (Apache-2.0, `upstream/LICENS
   its `bionic_lookup` renamed, for `_Unwind_Resume`; and `onload.c`, which includes the JNI
   bridge with its `elf_find` renamed, so that a library whose `JNI_OnLoad` fails does not load.
 - `linux.c` is ours too: signals a garbage collector uses, the unwinder and the few other functions
-  of Android's libc that upstream's shim for Linux lacks.
+  of Android's libc that upstream's shim for Linux lacks. `signals.c` includes `bionic_signals.c`
+  with its lock made safe for the handlers that `linux.c` lets run.
 - The Java classes that the copies call but that are not copies are stand-ins of ours, listed in
   [`simulator/aglose-apksim/NOTICE`](../../simulator/aglose-apksim/NOTICE).
 - `build.sh <out>` builds it for the machine it runs on: macOS arm64 or Linux x86_64.
