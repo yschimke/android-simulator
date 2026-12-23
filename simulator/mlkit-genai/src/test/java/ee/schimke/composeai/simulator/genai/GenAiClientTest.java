@@ -219,6 +219,34 @@ public class GenAiClientTest {
   }
 
   @Test
+  public void promptsAskedAtOnceAreEachAnsweredByTheirOwnId() throws Exception {
+    set("{status: available}");
+    int prompts = 50;
+    java.util.concurrent.ExecutorService callers =
+        java.util.concurrent.Executors.newFixedThreadPool(prompts);
+    try {
+      List<java.util.concurrent.Future<String>> answers = new ArrayList<>();
+      for (int i = 0; i < prompts; i++) {
+        String question = "Question " + i;
+        answers.add(callers.submit(() -> text(collect(model.generateContentStream(question)))));
+      }
+      java.util.Set<Integer> ids = new java.util.HashSet<>();
+      for (int i = 0; i < prompts; i++) {
+        JSONObject event = nextEvent();
+        assertTrue("a second prompt has this id", ids.add(event.getInt("promptId")));
+        JSONArray messages = event.getJSONObject("request").getJSONArray("messages");
+        String question = messages.getJSONObject(messages.length() - 1).getString("content");
+        set("{op: respond, promptId: " + event.getInt("promptId") + ", text: 'To " + question + "'}");
+      }
+      for (int i = 0; i < prompts; i++) {
+        assertEquals("To Question " + i, answers.get(i).get(10, TimeUnit.SECONDS));
+      }
+    } finally {
+      callers.shutdownNow();
+    }
+  }
+
+  @Test
   public void aPromptOverTheLimitIsRefused() throws Exception {
     set("{replies: [{text: unused}], tokenLimit: 20}");
     GenAiException e =

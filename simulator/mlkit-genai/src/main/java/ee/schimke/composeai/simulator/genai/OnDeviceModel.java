@@ -195,8 +195,9 @@ public final class OnDeviceModel {
     int tokens = promptTokens(request);
     JSONObject given;
     ChatEndpoint chat = null;
+    int id;
     synchronized (this) {
-      requests++;
+      id = ++requests;
       lastPrompt = lastText(request);
       if (!"available".equals(status)) {
         throw new ModelFailure(ModelFailure.NOT_AVAILABLE, "Gemini Nano is " + status);
@@ -210,7 +211,7 @@ public final class OnDeviceModel {
       if (given == null && !endpoint.isEmpty()) chat = new ChatEndpoint(endpoint, model, timeoutMs);
     }
     if (chat != null) return chat.ask(request, out::put);
-    ModelReply reply = given != null ? parseReply(given) : askDriver(request, tokens, out);
+    ModelReply reply = given != null ? parseReply(given) : askDriver(id, request, tokens, out);
     stream(reply.text, out);
     return reply;
   }
@@ -222,12 +223,11 @@ public final class OnDeviceModel {
     return ModelReply.parse(json);
   }
 
-  private ModelReply askDriver(JSONObject request, int tokens, AsyncQueue out) throws Exception {
+  private ModelReply askDriver(int id, JSONObject request, int tokens, AsyncQueue out)
+      throws Exception {
     Pending mine = new Pending(request);
-    int id;
     long timeout;
     synchronized (this) {
-      id = requests;
       timeout = timeoutMs;
       pending.put(id, mine);
     }
