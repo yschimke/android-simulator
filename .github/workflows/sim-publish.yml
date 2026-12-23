@@ -3,7 +3,8 @@ name: Publish simulator build
 # Reusable workflow: single import for PR simulator builds on sim.coo.ee.
 #
 #   - On `pull_request` (`opened`, same-repo): posts a sticky `<!-- sim-build -->` comment with an
-#     unchecked `- [ ] Publish simulator build (maintainers only)` checkbox (`issues: write` only).
+#     unchecked `- [ ] Publish simulator build (maintainers only)` checkbox (`issues: write` only;
+#     "write access needed" with `publishers: write`).
 #   - On `issue_comment` (`edited` checkbox click, or `created` `/sim publish`) or
 #     `workflow_dispatch`: resets the checkbox, verifies maintainer permission, builds the PR's
 #     debug APK(s), publishes to sim.coo.ee via OIDC, and updates the sticky comment.
@@ -34,7 +35,7 @@ name: Publish simulator build
 #         id-token: write
 #         pull-requests: write
 #         issues: write
-#       uses: yschimke/android-simulator/.github/workflows/sim-publish.yml@v0.14.0
+#       uses: yschimke/android-simulator/.github/workflows/sim-publish.yml@v1.22.0
 #       with:
 #         build: ./gradlew :app:assembleDebug --stacktrace
 #         phone-apk: app/build/outputs/apk/debug/app-debug.apk
@@ -64,7 +65,8 @@ name: Publish simulator build
 # no maintain role (its collaborators hold write), so pass `publishers: write` there, and register
 # the project with `"publishers": "write"` to match.
 #
-# See docs/design/SIMULATOR_BUILD_PUBLISHING.md.
+# To add a repository, see docs/PUBLISHING_PR_BUILDS.md; for the design,
+# docs/design/SIMULATOR_BUILD_PUBLISHING.md.
 
 on:
   workflow_call:
@@ -172,6 +174,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          PUBLISHERS_TEXT: ${{ inputs.publishers == 'write' && 'write access needed' || 'maintainers only' }}
         run: |
           set -euo pipefail
           existing_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
@@ -182,10 +185,10 @@ jobs:
             exit 0
           fi
 
-          body="$(cat <<'EOF'
+          body="$(cat <<EOF
           <!-- sim-build -->
           **Simulator build**
-          - [ ] Publish simulator build (maintainers only)
+          - [ ] Publish simulator build ($PUBLISHERS_TEXT)
           EOF
           )"
           gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
@@ -253,6 +256,7 @@ jobs:
           COMMENT_BODY_FROM: ${{ github.event.changes.body.from || '' }}
           ALLOW_FORKS: ${{ inputs.allow-forks }}
           PUBLISHERS: ${{ inputs.publishers }}
+          PUBLISHERS_TEXT: ${{ inputs.publishers == 'write' && 'write access needed' || 'maintainers only' }}
           PHONE_APK: ${{ inputs.phone-apk }}
           WATCH_APK: ${{ inputs.watch-apk }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -412,7 +416,7 @@ jobs:
           if ! actor_may_publish; then
             echo "@$ACTOR has role '$role' (need $PUBLISHERS or above)."
             if [ "$EVENT" = "issue_comment" ] && [ "$ACTION" = "created" ] && [ -n "$pr" ]; then
-              gh issue comment "$pr" --body "Only repository maintainers can publish simulator builds." >/dev/null || true
+              gh issue comment "$pr" --body "Publishing a simulator build needs the $PUBLISHERS role or above on this repository." >/dev/null || true
             fi
             echo "proceed=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -442,7 +446,7 @@ jobs:
             | sed -nE 's/^[[:space:]]*Simulator:[[:space:]]*`?([^[:space:]`]+)`?[[:space:]]*$/\1/p' | head -n 1)"
           # Each variant has a comment of its own; the default variant's carries the checkbox.
           marker="<!-- sim-build -->"
-          checkbox="- [ ] Publish simulator build (maintainers only)"
+          checkbox="- [ ] Publish simulator build ($PUBLISHERS_TEXT)"
           title="**Simulator build**"
           if [ -n "$VARIANT" ]; then
             marker="<!-- sim-build:$VARIANT -->"
@@ -724,6 +728,7 @@ jobs:
         if: ${{ needs.resolve.outputs.kind == 'pr' }}
         env:
           VARIANT: ${{ inputs.variant }}
+          PUBLISHERS_TEXT: ${{ inputs.publishers == 'write' && 'write access needed' || 'maintainers only' }}
           GH_TOKEN: ${{ github.token }}
           PR: ${{ needs.resolve.outputs.pr }}
           COMMENT_ID: ${{ needs.resolve.outputs.comment_id }}
@@ -749,7 +754,7 @@ jobs:
           opens_text=""
           if [ -n "$START_LINK" ]; then opens_text=" · opens at \`$START_LINK\`"; fi
           marker="<!-- sim-build -->"
-          checkbox="- [ ] Publish simulator build (maintainers only)"
+          checkbox="- [ ] Publish simulator build ($PUBLISHERS_TEXT)"
           title="**Simulator build**"
           if [ -n "$VARIANT" ]; then
             marker="<!-- sim-build:$VARIANT -->"
@@ -821,6 +826,7 @@ jobs:
           PUBLISH_RESULT: ${{ needs.publish.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           VARIANT: ${{ inputs.variant }}
+          PUBLISHERS_TEXT: ${{ inputs.publishers == 'write' && 'write access needed' || 'maintainers only' }}
         run: |
           set -euo pipefail
           outcome="failed"
@@ -828,7 +834,7 @@ jobs:
             outcome="was cancelled"
           fi
           marker="<!-- sim-build -->"
-          checkbox="- [ ] Publish simulator build (maintainers only)"
+          checkbox="- [ ] Publish simulator build ($PUBLISHERS_TEXT)"
           title="**Simulator build**"
           if [ -n "$VARIANT" ]; then
             marker="<!-- sim-build:$VARIANT -->"
