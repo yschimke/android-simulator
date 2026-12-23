@@ -26,7 +26,7 @@ import org.junit.rules.TemporaryFolder
 class AgloseBridgeTest {
   @get:Rule val tmp = TemporaryFolder()
 
-  private class FakeApp : AgloseApp {
+  private class FakeApp(override val pid: Long) : AgloseApp {
     val sent = mutableListOf<String>()
     val pictures = LinkedBlockingQueue<AgloseFrames.Frame>()
     var closed = false
@@ -72,8 +72,6 @@ class AgloseBridgeTest {
         locale = "en-US",
       )
 
-    override val pid = 42L
-
     override fun screenshot() = ByteArray(0)
 
     override fun frames() =
@@ -102,7 +100,7 @@ class AgloseBridgeTest {
     AgloseBridge(
       launch = { fresh, log ->
         appLog = log
-        FakeApp().also { apps += it to fresh }
+        FakeApp(pid = 42L + apps.size).also { apps += it to fresh }
       },
       out = PrintStream(output),
       onAppExit = { exits += it },
@@ -357,7 +355,13 @@ class AgloseBridgeTest {
       messages(dump(""","default":"W","filters":{"Net":"S"}""")),
     )
     assertEquals(listOf("two", "three"), messages(dump(""","tail":2""")))
-    val seen = ""","since":${all["next"]},"generation":${all["generation"]}"""
+    result("""{"cmd":"restart"}""")
+    log('I', "Ui", "again")
+    assertEquals(
+      listOf(42, 43),
+      dump(""","tail":2""").getValue("entries").jsonArray.map { it.jsonObject.int("pid") },
+    )
+    val seen = ""","since":${dump()["next"]},"generation":${all["generation"]}"""
     assertEquals(emptyList(), messages(dump(seen)))
     result("""{"cmd":"logcat","op":"clear"}""")
     log('I', "Ui", "four")
@@ -370,10 +374,9 @@ class AgloseBridgeTest {
   @Test
   fun `a log that is full drops its oldest lines, and a place in it still holds`() {
     val log = AgloseLog(capacity = 2)
-    fun dump(since: Int) =
-      log.handle(Json.parseToJsonElement("""{"since":$since}""").jsonObject, pid = 1)
+    fun dump(since: Int) = log.handle(Json.parseToJsonElement("""{"since":$since}""").jsonObject)
     for (message in listOf("one", "two", "three")) {
-      log.add(AgloseApp.LogLine('I', java.time.Instant.EPOCH, 1, "Tag", message))
+      log.add(AgloseApp.LogLine('I', java.time.Instant.EPOCH, 1, "Tag", message), AgloseLog.Run())
     }
     assertEquals(2, dump(0).getValue("entries").jsonArray.size)
     assertEquals(3, dump(0).int("next"))
@@ -397,7 +400,7 @@ class AgloseBridgeTest {
 
   @Test
   fun `live frames reach the desktop window's reader, at each size`() {
-    val app = FakeApp()
+    val app = FakeApp(pid = 42)
     val file = File(tmp.root, "frames")
     FramePump(app, file) {}
       .use {

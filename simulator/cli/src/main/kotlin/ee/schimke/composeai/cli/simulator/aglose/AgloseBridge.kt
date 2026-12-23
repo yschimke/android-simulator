@@ -80,7 +80,9 @@ internal class AgloseBridge(
   @Volatile private var retired: AgloseApp? = null
 
   private fun started(fresh: Boolean): AgloseApp {
-    val started = launch(fresh, log::add)
+    val run = AgloseLog.Run()
+    val started = launch(fresh) { log.add(it, run) }
+    run.pid = started.pid
     started.exit.thenAccept { exit ->
       if (retired === started) return@thenAccept
       emit(
@@ -168,7 +170,7 @@ internal class AgloseBridge(
       "device" -> device.handle(cmd, request).also { size = null }
       "startActivity" -> am(listOf("start", "-W"), request)
       "broadcast" -> am(listOf("broadcast"), request)
-      "logcat" -> log.handle(request, app.pid)
+      "logcat" -> log.handle(request)
       "quit" -> buildJsonObject { put("quit", "ok") }
       else -> device.handle(cmd, request)
     }

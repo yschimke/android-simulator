@@ -15,7 +15,12 @@ import kotlinx.serialization.json.put
  * the simulator's own fields. It holds the last [capacity] lines, and goes on over a restart.
  */
 internal class AgloseLog(private val capacity: Int = CAPACITY) {
-  private class Entry(val line: AgloseApp.LogLine, val time: String)
+  /** One process of the app. Its first lines come before the client says its [pid]. */
+  class Run {
+    @Volatile var pid = 0L
+  }
+
+  private class Entry(val line: AgloseApp.LogLine, val time: String, val run: Run)
 
   private val entries = ArrayDeque<Entry>()
 
@@ -26,17 +31,17 @@ internal class AgloseLog(private val capacity: Int = CAPACITY) {
   private var generation = Random.nextInt(1 shl 30)
 
   @Synchronized
-  fun add(line: AgloseApp.LogLine) {
+  fun add(line: AgloseApp.LogLine, run: Run) {
     if (entries.size == capacity) {
       entries.removeFirst()
       first++
     }
-    entries += Entry(line, TIME.format(line.time.atZone(ZoneId.systemDefault())))
+    entries += Entry(line, TIME.format(line.time.atZone(ZoneId.systemDefault())), run)
   }
 
-  fun handle(request: JsonObject, pid: Long): JsonObject =
+  fun handle(request: JsonObject): JsonObject =
     when (val op = request.string("op") ?: "dump") {
-      "dump" -> dump(request, pid)
+      "dump" -> dump(request)
       "clear" -> clear()
       else ->
         throw IllegalArgumentException(
@@ -53,7 +58,7 @@ internal class AgloseLog(private val capacity: Int = CAPACITY) {
   }
 
   @Synchronized
-  private fun dump(request: JsonObject, pid: Long): JsonObject {
+  private fun dump(request: JsonObject): JsonObject {
     val since = request.int("since") ?: 0
     val next = first + entries.size
     val reset =
@@ -73,7 +78,7 @@ internal class AgloseLog(private val capacity: Int = CAPACITY) {
                 Locale.ROOT,
                 "%s %5d %5d %c %s: %s",
                 it.time,
-                pid,
+                it.run.pid,
                 line.thread,
                 line.level,
                 line.tag,
@@ -92,7 +97,7 @@ internal class AgloseLog(private val capacity: Int = CAPACITY) {
               put("level", it.line.level.toString())
               put("tag", it.line.tag)
               put("message", it.line.message)
-              put("pid", pid)
+              put("pid", it.run.pid)
             }
           },
         ),
