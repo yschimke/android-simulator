@@ -13,8 +13,8 @@ import java.util.zip.ZipFile
 /**
  * An APK's own native libraries, mapped and linked by apksim's ELF loader inside the simulator's
  * JVM (`docs/design/SIMULATOR_NATIVE_LIBRARIES.md`), for those no host build stands in for: its
- * `arm64-v8a` ones on a Mac with Apple silicon, where the host's linker can never take them, and,
- * only when asked, its `x86_64` ones on Linux, in place of the bionic route ([BionicLibraries]).
+ * `arm64-v8a` ones on a Mac with Apple silicon, where the host's linker can never take them, and
+ * its `x86_64` ones on Linux, in place of the bionic route ([BionicLibraries]).
  *
  * [prepare] extracts the libraries, unmodified, into a directory cached by them and the loader. The
  * simulator gets that directory as [PROPERTY], which has `ElfLibraries` take over the app's
@@ -23,7 +23,7 @@ import java.util.zip.ZipFile
 public object ElfLoader {
   /**
    * `on` or `off`; or a directory of the loader (`host-natives/elfloader/build.sh <dir>`), used in
-   * place of the distribution's. Unset, it is on for a Mac and off for Linux.
+   * place of the distribution's. Unset, it is on.
    */
   public const val ENV: String = "ANDROID_SIMULATOR_ELF_LOADER"
 
@@ -46,8 +46,8 @@ public object ElfLoader {
   }
 
   /**
-   * A React Native APK's engine. Such an APK runs on host builds or the bionic route unless the
-   * loader is asked for ([ENV]).
+   * A React Native APK's engine. On Linux all of such an APK's libraries run in the loader; on a
+   * Mac it does without, unless the loader is asked for ([ENV]).
    */
   private val REACT_NATIVE = setOf("libreactnative.so", "libreactnativejni.so")
 
@@ -121,7 +121,8 @@ public object ElfLoader {
 
   /**
    * The loader to run [apk]'s libraries with, a file, or null when this launch does without: it is
-   * off, the host has none, or the APK is React Native's. Says why ([log]) only to one who asked.
+   * off, the host has none, [BionicLibraries.ENV] names stand-ins (which are for every library), or
+   * the APK is React Native's and the host a Mac. Says why ([log]) only to one who asked.
    */
   public fun loaderFor(
     apk: File,
@@ -139,7 +140,8 @@ public object ElfLoader {
       if (asked) log("elf loader: $ENV is set, but there is none for this host ($platform)")
       return null
     }
-    if (!asked && host != Platform.MAC) return null
+    val standIns = env(BionicLibraries.ENV)?.trim().orEmpty().lowercase()
+    if (!asked && host == Platform.LINUX && standIns !in setOf("", "off", "0", "false")) return null
     val own = !asked || setting.lowercase() in setOf("on", "1", "true")
     val dir = if (own) bundled() else File(setting)
     // A build of the distribution's names the platform; build.sh's own output does not.
@@ -159,7 +161,7 @@ public object ElfLoader {
       }
       return null
     }
-    if (!asked && isReactNative(apk, host)) return null
+    if (!asked && host == Platform.MAC && isReactNative(apk, host)) return null
     return loader
   }
 

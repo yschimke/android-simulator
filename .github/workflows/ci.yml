@@ -166,8 +166,8 @@ jobs:
                 --instrument samples/usb/build/outputs/apk/androidTest/debug/usb-debug-androidTest.apk \
                 --sdk 36 --test-json build/usb-tests.json
           # samples/gl's GLSurfaceView, and samples/native-gl's engine thread (a native renderer
-          # shaped like Unity's player: its x86_64 libraries on the bionic route, drawing through
-          # ANativeWindow and EGL, docs/design/SIMULATOR_UNITY.md; then again in the ELF loader), on
+          # shaped like Unity's player: its x86_64 libraries in the ELF loader, drawing through
+          # ANativeWindow and EGL, docs/design/SIMULATOR_UNITY.md; then again on the bionic route), on
           # the host's OpenGL ES.
           - name: gl
             build: :simulator-cli:installDist -Pandroid-simulator.bionic=true :samples:gl:assembleDebug :samples:native-gl:assembleDebug
@@ -178,9 +178,9 @@ jobs:
               python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
                 --apk samples/native-gl/build/outputs/apk/debug/native-gl-debug.apk \
                 --check native-gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/native-gl-smoke
-              ANDROID_SIMULATOR_ELF_LOADER=on python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
+              ANDROID_SIMULATOR_ELF_LOADER=off python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
                 --apk samples/native-gl/build/outputs/apk/debug/native-gl-debug.apk \
-                --check native-gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/native-gl-loader-smoke
+                --check native-gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/native-gl-bionic-smoke
           # samples/debug-tools' leak, found by LeakCanary.
           - name: leakcanary
             build: :simulator-cli:installDist :samples:debug-tools:assembleDebug
@@ -475,13 +475,13 @@ jobs:
           path: build/simulator-crawl
           if-no-files-found: ignore
 
-  # A React Native release APK on its own x86_64 native libraries (docs/design/SIMULATOR_BIONIC.md):
+  # A React Native release APK on its own x86_64 native libraries (docs/design/SIMULATOR_NATIVE_LIBRARIES.md):
   # LNReader from its GitHub release, through samples/scenarios/react-native/lnreader.yaml. The
-  # scenario reaches the library screen only if Hermes, op-sqlite and the rest load; any C library
-  # import neither glibc nor the stand-ins define fails the job too. Not on pull requests:
+  # scenario reaches the library screen only if Hermes, op-sqlite and the rest load, in the ELF loader;
+  # one it refuses fails the job too. Not on pull requests:
   # app-integration.yml runs the same scenario on those that touch the native-library route.
   react-native:
-    name: React Native (LNReader, bionic)
+    name: React Native (LNReader)
     needs: changes
     if: github.event_name != 'pull_request' && needs.changes.outputs.phone == 'true'
     runs-on: ubuntu-latest
@@ -542,8 +542,8 @@ jobs:
             simulator/cli/build/install/android-simulator/bin/android-simulator \
             "$RUNNER_TEMP/lnreader.apk" --scenario samples/scenarios/react-native/lnreader.yaml \
             --report-dir build/react-native 2>&1 | tee build/react-native.log
-          if grep '^bionic:' build/react-native.log; then
-            echo "::error::the APK imports what neither glibc nor the stand-ins define"
+          if grep -E '^(bionic|elf loader):|the ELF loader refused' build/react-native.log; then
+            echo "::error::the ELF loader did not run all of the APK's libraries"
             exit 1
           fi
 

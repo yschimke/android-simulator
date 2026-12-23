@@ -95,8 +95,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each app on both ways of running its libraries: the bionic route, Linux's default, and
-        # apksim's ELF loader (docs/design/SIMULATOR_NATIVE_LIBRARIES.md, "React Native on the loader").
+        # Each app on both ways of running its libraries: apksim's ELF loader, the default, and the
+        # bionic route (docs/design/SIMULATOR_NATIVE_LIBRARIES.md, "React Native on the loader").
         route: [bionic, elf-loader]
         app:
           # Also runs on every push to main, in ci.yml's `react-native` job.

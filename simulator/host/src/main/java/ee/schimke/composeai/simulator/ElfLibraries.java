@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator;
 
 import dev.apksim.ElfLoaderBridge;
+import dev.apksim.HostOs;
 import ee.schimke.composeai.simulator.errors.ErrorReport;
 import java.io.File;
 import java.io.IOException;
@@ -229,8 +230,12 @@ public final class ElfLibraries {
 
   private static final String REFUSED = "the ELF loader refused ";
 
+  /** On Linux, glibc's linker takes some of what the loader does not. */
+  private static final String OTHERWISE =
+      " (ANDROID_SIMULATOR_ELF_LOADER=off runs the app's libraries without the loader)";
+
   private static UnsatisfiedLinkError refused(String why) {
-    String message = REFUSED + why;
+    String message = REFUSED + why + (HostOs.MAC ? "" : OTHERWISE);
     ErrorReport.simulator(AREA, message);
     return new UnsatisfiedLinkError(message);
   }

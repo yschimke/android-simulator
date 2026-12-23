@@ -25,7 +25,7 @@ public class NativeCodeTest {
         NativeCode.explain(
             new UnsatisfiedLinkError("couldn't find DSO to load: libreactnative.so"));
     assertTrue(message, message.contains("This is a React Native app"));
-    assertTrue(message, message.contains("lib-bionic/"));
+    assertTrue(message, message.contains("own x86_64 libraries"));
     String flutter =
         NativeCode.explain(
             new UnsatisfiedLinkError("no flutter in java.library.path: \"flutter\""));

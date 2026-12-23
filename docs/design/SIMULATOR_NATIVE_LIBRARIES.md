@@ -289,17 +289,17 @@ The [release line](../RELEASING.md#the-host-natives-binaries) has the operationa
 ## The ELF loader
 
 A library with no host build can still run as it is: its machine code is the host's own, and only
-the C library and the linker under it differ. On Linux x86_64 the
-[bionic route](SIMULATOR_BIONIC.md) has glibc's linker load it. macOS's linker takes no ELF file at
-all, so on Apple silicon the simulator uses [apksim](https://github.com/aglose/apksim)'s loader
-([`host-natives/elfloader`](../../host-natives/elfloader/README.md)). It maps the APK's
-`arm64-v8a` library in the JVM's own process, applies its relocations and binds its imports to an
-Android C library written over the host's.
+the C library and the linker under it differ. The simulator uses
+[apksim](https://github.com/aglose/apksim)'s loader
+([`host-natives/elfloader`](../../host-natives/elfloader/README.md)). It maps the library in the
+JVM's own process, applies its relocations and binds its imports to an Android C library written over
+the host's. On Linux x86_64 the older [bionic route](SIMULATOR_BIONIC.md), which has glibc's linker
+load the library, still runs with the loader off.
 
 | Host | Default | Libraries it runs |
 | --- | --- | --- |
 | macOS arm64 | on | `lib/arm64-v8a` ones that no host build serves |
-| Linux x86_64 | off; the bionic route serves them | with `on`, `lib/x86_64` ones, in place of the bionic route |
+| Linux x86_64 | on, unless `ANDROID_SIMULATOR_BIONIC` names stand-ins | `lib/x86_64` ones that no host build serves; all of a React Native APK's |
 
 `ANDROID_SIMULATOR_ELF_LOADER` is `on`, `off`, or a directory `host-natives/elfloader/build.sh <dir>`
 wrote. The distribution carries the loader as `lib-elfloader/<platform>/`, for both hosts, wherever
@@ -336,9 +336,9 @@ What it does not do:
 - **Media and camera from native code, and Vulkan:** `AMedia*`, `ACamera*` and `vk*` are refused, and
   so is OpenGL ES 1. On a Mac, `gl*`, `egl*`, `AAudio*`, OpenSL ES and `ANativeWindow_*` are too.
   Java's OpenGL ES is not affected.
-- **React Native unless asked, and Flutter:** a React Native APK takes the loader only with
-  `ANDROID_SIMULATOR_ELF_LOADER=on` ([below](#react-native-on-the-loader)). Flutter's Android engine is
-  left out of it.
+- **React Native on a Mac, unless asked, and Flutter's engine:** there a React Native APK takes the
+  loader only with `ANDROID_SIMULATOR_ELF_LOADER=on`. Flutter's Android engine is left out of it on
+  both hosts; its plugins' libraries are not ([SIMULATOR_FLUTTER.md](SIMULATOR_FLUTTER.md)).
 - **C++ exceptions through some libraries, on a Mac:** one built without its own unwinder
   (Reanimated) imports Android's `_Unwind_Resume`. It loads, but an exception passing through a
   function of its that has something to clean up ends the app, with a line in the log that says so.
@@ -348,6 +348,7 @@ What it does not do:
 - **Calls the hook cannot see:** a library loaded by reflection, or through a method reference.
 - **Libraries that call each other:** a library's imports are bound as it loads, after the libraries
   it needs. So one whose dependency calls back into it is refused, as are two that need each other.
+  On Linux glibc takes both, with `ANDROID_SIMULATOR_ELF_LOADER=off`.
 - **Loading on two threads at once:** upstream's `ElfLoader` holds one lock while `JNI_OnLoad` runs, so
   a `JNI_OnLoad` that waits for a thread which itself loads a library from Java hangs.
 - **The device around it:** native code sees no system properties and always API level 37. Its own
@@ -359,7 +360,7 @@ What it does not do:
 
 What has been run:
 
-| | Linux x86_64 (`on`) | macOS arm64 |
+| | Linux x86_64 | macOS arm64 |
 | --- | --- | --- |
 | `ElfLibrariesTest`: by-name and registered natives, varargs, stack arguments, threads, TLS, errno, files, refusals | passes | passes |
 | Antimine 17.6.3: `libsgtatham` generates the board, `libgdx` | plays | plays, sounds on |
@@ -378,7 +379,7 @@ The macOS build needs the macOS 14.4 SDK or later. The tests' Android libraries 
 
 ### Games and other apps on the loader
 
-With `ANDROID_SIMULATOR_ELF_LOADER=on` on Linux x86_64, compared with the bionic route on 2026-12-23,
+On Linux x86_64, compared with the bionic route on 2026-12-23,
 at API 36, each to its first screen:
 
 | App | Bionic route | Loader |
@@ -406,7 +407,7 @@ What that took, in `host-natives/elfloader/linux.c` unless it says otherwise:
 
 ### React Native on the loader
 
-With `ANDROID_SIMULATOR_ELF_LOADER=on`, all of a React Native APK's libraries run in the loader, with
+On Linux x86_64 all of a React Native APK's libraries run in the loader, with
 no host builds beside them. `SoLoaderHost` asks it for each library, and initializes the names
 merged into one as the app asks for them: the loader's `FindClass` leaves a class uninitialized, as
 ART's does, where HotSpot's own runs its `<clinit>`.
