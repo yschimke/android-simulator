@@ -241,14 +241,11 @@ public final class HelperInstrumentations {
     // PackageManager's answer to GET_META_DATA; a runner reads it without a null check.
     if (info.metaData == null) info.metaData = new Bundle();
     DECLARED.put(component, info);
+    // Read again for each run: a helper is reinstalled without the simulator restarting.
     for (Context one : List.of(context, target)) {
-      APPLICATIONS.computeIfAbsent(
-          one.getPackageName(),
-          name -> {
-            ApplicationInfo application = new ApplicationInfo(one.getApplicationInfo());
-            application.metaData = TestApkContext.metaData(one.getPackageCodePath());
-            return application;
-          });
+      ApplicationInfo application = new ApplicationInfo(one.getApplicationInfo());
+      application.metaData = TestApkContext.metaData(one.getPackageCodePath());
+      APPLICATIONS.put(one.getPackageName(), application);
     }
   }
 

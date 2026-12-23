@@ -234,6 +234,17 @@ public class HelperInstrumentationsTest {
   }
 
   @Test
+  public void aReinstalledHelpersApplicationIsReadAgain() throws Exception {
+    start("r9", "finish");
+    File first = apk;
+    apk = new File(folder.getRoot(), "again.apk");
+    Files.copy(first.toPath(), apk.toPath());
+    start("r10", "finish");
+    assertEquals(
+        apk.getPath(), HelperInstrumentations.application("com.example.helper").sourceDir);
+  }
+
+  @Test
   public void aRunnerCanListItsClasses() throws Exception {
     start("r8", "finish");
     assertEquals(
