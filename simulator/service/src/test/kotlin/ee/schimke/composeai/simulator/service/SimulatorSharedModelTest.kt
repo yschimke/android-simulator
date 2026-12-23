@@ -3,9 +3,11 @@ package ee.schimke.composeai.simulator.service
 import com.sun.net.httpserver.HttpServer
 import ee.schimke.composeai.simulator.service.SimulatorControlPolicy.Tier
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
@@ -19,6 +21,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.junit.jupiter.api.io.TempDir
 
 /** The on-device model sessions share: what it is asked, and how its answer reaches the app. */
@@ -27,13 +30,17 @@ class SimulatorSharedModelTest {
   private val asked = LinkedBlockingQueue<JsonObject>()
   @Volatile private var answer = ""
   @Volatile private var status = 200
+  /** Whether the server leaves an answer open after what [answer] holds. */
+  @Volatile private var stalls = false
   private val server =
     HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
       createContext("/v1/chat/completions") { call ->
         asked += json(call.requestBody.readBytes().decodeToString())
         val body = answer.toByteArray()
-        call.sendResponseHeaders(status, body.size.toLong())
-        call.responseBody.use { it.write(body) }
+        call.sendResponseHeaders(status, if (stalls) 0 else body.size.toLong())
+        call.responseBody.write(body)
+        call.responseBody.flush()
+        if (!stalls) call.close()
       }
       start()
     }
@@ -97,7 +104,26 @@ class SimulatorSharedModelTest {
     )
   }
 
-  private fun session(block: (FakeSimulatorRuntime, FakeSimulatorRuntime.Process) -> Unit) {
+  @Test
+  fun `a server that stalls is given up on at the deadline, and when the app stops waiting`() {
+    stalls = true
+    answer = events("""{"content":"Two "}""").removeSuffix("data: [DONE]\n\n")
+    val short =
+      SimulatorSharedModel("http://127.0.0.1:${server.address.port}/v1", Duration.ofSeconds(1))
+    assertTimeoutPreemptively(Duration.ofSeconds(20)) {
+      val late = assertFailsWith<IOException> { short.answer(json(prompt)) {} }
+      assertEquals("the model took over 1s", late.message)
+      var waiting = true
+      val left =
+        assertFailsWith<IOException> { model.answer(json(prompt), { waiting }) { waiting = false } }
+      assertEquals("the app stopped waiting", left.message)
+    }
+  }
+
+  private fun session(
+    asksWhileBooting: Boolean = false,
+    block: (FakeSimulatorRuntime, FakeSimulatorRuntime.Process) -> Unit,
+  ) {
     val runtime = FakeSimulatorRuntime()
     val registry = SimulatorAppRegistry(File(dir.toFile(), "apps"), onLog = {})
     registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk())
@@ -105,6 +131,7 @@ class SimulatorSharedModelTest {
       "demo",
       SimulatorAppConfig(fixture = json("""{"genai":{"status":"available"}}""")),
     )
+    runtime.bootEvents = !asksWhileBooting
     SimulatorSessions(registry, runtime, onLog = {}, sharedModel = model).use { pool ->
       val session =
         assertIs<SimulatorSessions.Started.Ok>(
@@ -117,6 +144,12 @@ class SimulatorSharedModelTest {
             ),
           )
           .session
+      if (asksWhileBooting) {
+        repeat(500) { if (session.stage != SimulatorStage.BOOTING) Thread.sleep(10) }
+        block(runtime, runtime.processes.single())
+        assertTrue(session.stage.booting)
+        return
+      }
       repeat(500) { if (session.stage != SimulatorStage.LIVE) Thread.sleep(10) }
       assertEquals(SimulatorStage.LIVE, session.stage)
       block(runtime, runtime.processes.single())
@@ -147,6 +180,18 @@ class SimulatorSharedModelTest {
         runtime.answers(3),
       )
       assertNotNull(asked.poll(1, TimeUnit.SECONDS))
+    }
+  }
+
+  @Test
+  fun `an app that asks while it boots is answered then`() {
+    answer = events("""{"content":"Hi"}""")
+    session(asksWhileBooting = true) { runtime, process ->
+      process.emit(
+        SimulatorDevice.PHONE,
+        json("""{"event":"genai","op":"request","promptId":1,"request":$prompt}"""),
+      )
+      assertEquals(2, runtime.answers(2).size)
     }
   }
 

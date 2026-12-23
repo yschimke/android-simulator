@@ -7,6 +7,10 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.TreeMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -45,25 +49,61 @@ class SimulatorSharedModel(
   /**
    * Answers [request], a `genai` event's, passing its text to [onText] as it is written, and
    * returns what is left for `respond`: `functionCalls`, and `finishReason` when it was cut short.
-   * An exception from [onText] (the app stopped waiting) ends the request, and with it the model's
-   * work.
+   * The request, and with it the model's work, ends when [timeout] is up, when [waiting] says the
+   * app no longer wants the answer, and on an exception from [onText].
    */
-  fun answer(request: JsonObject, onText: (String) -> Unit): JsonObject {
-    val response =
-      http.send(
+  fun answer(
+    request: JsonObject,
+    waiting: () -> Boolean = { true },
+    onText: (String) -> Unit,
+  ): JsonObject {
+    val sent =
+      http.sendAsync(
         HttpRequest.newBuilder(url)
-          .timeout(timeout)
           .header("Content-Type", "application/json")
           .POST(HttpRequest.BodyPublishers.ofString(body(request).toString()))
           .build(),
         HttpResponse.BodyHandlers.ofInputStream(),
       )
-    response.body().use { stream ->
-      if (response.statusCode() != 200) {
-        val why = stream.readNBytes(500).decodeToString()
-        throw IOException("the model answered ${response.statusCode()}: $why")
-      }
-      return read(stream.bufferedReader().lineSequence(), onText)
+    // HttpRequest.timeout covers the wait for the headers only, so a server that stalls after them
+    // would hold this thread for good.
+    val deadline = System.nanoTime() + timeout.toNanos()
+    val stopped = AtomicReference<String?>(null)
+    val watch =
+      watcher.scheduleWithFixedDelay(
+        {
+          val why =
+            when {
+              System.nanoTime() - deadline >= 0 -> "the model took over ${timeout.toSeconds()}s"
+              !waiting() -> "the app stopped waiting"
+              else -> null
+            }
+          if (why != null) {
+            stopped.compareAndSet(null, why)
+            if (!sent.cancel(true)) sent.thenAccept { it.body().close() }
+          }
+        },
+        WATCH_MILLIS,
+        WATCH_MILLIS,
+        TimeUnit.MILLISECONDS,
+      )
+    try {
+      val response = sent.get()
+      val answer =
+        response.body().use { stream ->
+          if (response.statusCode() != 200) {
+            val why = stream.readNBytes(500).decodeToString()
+            throw IOException("the model answered ${response.statusCode()}: $why")
+          }
+          read(stream.bufferedReader().lineSequence(), onText)
+        }
+      // A stream closed under its reader can look like one that ended.
+      stopped.get()?.let { throw IOException(it) }
+      return answer
+    } catch (e: Exception) {
+      throw stopped.get()?.let { IOException(it, e) } ?: (e as? ExecutionException)?.cause ?: e
+    } finally {
+      watch.cancel(false)
     }
   }
 
@@ -73,6 +113,13 @@ class SimulatorSharedModel(
 
     /** The longest answer asked for, whatever the app wants. */
     const val MAX_ANSWER_TOKENS = 512
+
+    /** How often a running request is checked for its deadline and for an app that gave up. */
+    private const val WATCH_MILLIS = 250L
+
+    private val watcher = Executors.newSingleThreadScheduledExecutor { task ->
+      Thread(task, "simulator-shared-model").apply { isDaemon = true }
+    }
 
     private val ROLES = setOf("system", "user", "assistant", "tool")
 

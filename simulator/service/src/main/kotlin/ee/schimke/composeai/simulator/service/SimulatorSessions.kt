@@ -1243,13 +1243,21 @@ class SimulatorSessions(
     session.prompts += prompt
     runCatching {
       starter.execute {
-        val process = enter(session)
+        // An app may ask while it boots (fixture, restored screens), when nothing pauses it.
+        val process =
+          enter(session)
+            ?: synchronized(session) {
+              session.process
+                ?.takeIf { session.stage.booting && it.alive }
+                ?.also { session.inFlight.incrementAndGet() }
+            }
         if (process == null) {
           session.prompts -= prompt
           return@execute
         }
+        fun waiting() = !session.stage.ended && prompt in session.prompts
         fun respond(answer: JsonObject) {
-          check(!session.stage.ended && prompt in session.prompts) { "the app stopped waiting" }
+          check(waiting()) { "the app stopped waiting" }
           process.command(
             device,
             buildJsonObject {
@@ -1262,7 +1270,9 @@ class SimulatorSessions(
           )
         }
         try {
-          respond(model.answer(request) { respond(buildJsonObject { put("delta", it) }) })
+          val rest =
+            model.answer(request, ::waiting) { respond(buildJsonObject { put("delta", it) }) }
+          respond(rest)
         } catch (e: Exception) {
           onLog("serve: simulator ${session.id}: genai prompt $promptId failed: ${e.message}")
           // Nothing of the model's server reaches the app but that it failed.
