@@ -331,4 +331,108 @@ public class GenAiClientTest {
     assertThrows(IllegalStateException.class, () -> set("{op: respond, text: hi}"));
     assertNull(events.poll());
   }
+
+  private static final String ASKED =
+      "{messages: [{role: system, content: s}, {role: user, content: 'Any talks about Compose?'}]}";
+
+  /** {@link #ASKED}, once the model has called {@code function} and got {@code result}. */
+  private static JSONObject afterCall(String function, String result) throws Exception {
+    JSONObject request = new JSONObject(ASKED);
+    request
+        .getJSONArray("messages")
+        .put(
+            new JSONObject()
+                .put("role", "assistant")
+                .put("content", JSONObject.NULL)
+                .put(
+                    "tool_calls",
+                    new JSONArray()
+                        .put(
+                            new JSONObject()
+                                .put("id", "c1")
+                                .put("function", new JSONObject().put("name", function)))))
+        .put(
+            new JSONObject()
+                .put("role", "tool")
+                .put("tool_call_id", "c1")
+                .put("content", result));
+    return request;
+  }
+
+  @Test
+  public void aRuleCallsWithWhatWasAsked() throws Exception {
+    ReplyRule rule =
+        ReplyRule.parse(
+            new JSONObject(
+                "{match: 'about (\\\\w+)', reply: {functionCalls: "
+                    + "[{name: search, arguments: {query: '$1', limit: 3}}]}}"));
+    JSONObject reply = rule.replyTo(new JSONObject(ASKED));
+    assertEquals(
+        "Compose",
+        reply
+            .getJSONArray("functionCalls")
+            .getJSONObject(0)
+            .getJSONObject("arguments")
+            .getString("query"));
+    assertNull(rule.replyTo(new JSONObject("{messages: [{role: user, content: 'Hello'}]}")));
+    assertNull(rule.replyTo(afterCall("search", "{}")));
+  }
+
+  @Test
+  public void aRuleAnswersFromTheFunctionsResult() throws Exception {
+    ReplyRule rule =
+        ReplyRule.parse(
+            new JSONObject(
+                "{after: search, reply: {text: 'First ${title} by ${name}.\\n${title:2}'}}"));
+    String result =
+        "{result: [{title: 'A $1', speakers: [{name: Ann}]}, {title: B}, {title: B}, {title: C}]}";
+    assertEquals(
+        "First A $1 by Ann.\n- A $1\n- B",
+        rule.replyTo(afterCall("search", result)).getString("text"));
+    assertNull("nothing found", rule.replyTo(afterCall("search", "{result: []}")));
+    assertNull("another function", rule.replyTo(afterCall("other", result)));
+    assertNull("not text", rule.replyTo(new JSONObject(ASKED)));
+  }
+
+  @Test
+  public void aRuleThatCannotWorkIsRefused() {
+    assertThrows(IllegalArgumentException.class, () -> set("{rules: [{match: '('}]}"));
+    assertThrows(
+        IllegalArgumentException.class, () -> set("{rules: [{match: '(', reply: {text: a}}]}"));
+    assertThrows(
+        IllegalArgumentException.class, () -> set("{rules: [{match: 'a', reply: {text: '$1'}}]}"));
+    assertThrows(IllegalArgumentException.class, () -> set("{rules: [{match: 'a', reply: {}}]}"));
+  }
+
+  @Test
+  public void rulesAnswerEveryTimeAndLeaveTheRestToTheDriver() throws Exception {
+    set("{timeoutMs: 50, rules: [{match: '^hello', reply: {text: 'Hi!'}}]}");
+    assertEquals(3, (int) DeviceAnswer.status(model));
+    assertEquals("Hi!", text(collect(model.generateContentStream("Hello there"))));
+    assertEquals("Hi!", text(collect(model.generateContentStream("hello again"))));
+    assertThrows(GenAiException.class, () -> collect(model.generateContentStream("Bye")));
+    assertEquals("request", nextEvent().getString("op"));
+  }
+
+  @Test
+  public void aDriverAnswersInPieces() throws Exception {
+    set("{status: available}");
+    Thread driver =
+        new Thread(
+            () -> {
+              try {
+                int id = nextEvent().getInt("promptId");
+                set("{op: respond, promptId: " + id + ", delta: 'Two '}");
+                set("{op: respond, promptId: " + id + ", delta: 'pieces'}");
+                set("{op: respond, promptId: " + id + "}");
+              } catch (Exception e) {
+                throw new IllegalStateException(e);
+              }
+            });
+    driver.start();
+    List<GenerateContentResponse> responses = collect(model.generateContentStream("Hi"));
+    driver.join();
+    assertEquals("Two pieces", text(responses));
+    assertTrue(responses.size() >= 2);
+  }
 }

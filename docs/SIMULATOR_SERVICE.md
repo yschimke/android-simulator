@@ -679,6 +679,35 @@ here:
   rather than starting with a silently different device.
 - **Limits:** 64 steps and 64 KB.
 
+### The on-device model sessions share (built)
+
+An app that uses Gemini Nano through ML Kit gets the simulator's on-device model
+([`docs/SIMULATOR.md`](SIMULATOR.md#on-device-model-gemini-nano)) when its fixture has a `genai` section:
+
+```json
+{"genai": {
+  "status": "available",
+  "rules": [
+    {"match": "about (\\w+)", "reply": {"functionCalls": [{"name": "searchSessions", "arguments": {"query": "$1"}}]}},
+    {"after": "searchSessions", "reply": {"text": "Try these:\n${title:3}"}}
+  ]
+}}
+```
+
+- **It is set before the app starts**, unlike the rest of a fixture, because an app asks once whether
+  there is a model. So it holds for the whole session and every device, not under `devices`, and is at
+  most 32 KB.
+- **`rules` and `replies` are canned answers.** They need no model.
+- **Any other prompt goes to the shared model**, when the operator named one:
+  `SIM_GENAI_URL=http://nano:8080/v1` on sim-web, an OpenAI-compatible server such as
+  [`simulator/nano`](../simulator/nano/README.md), which sleeps while nobody uses it. Without one it
+  fails, as on a busy device (`BUSY`).
+- **sim-web asks the model, not the app or its simulator.** The prompt comes as the session's `genai`
+  event and the answer goes back as `genai respond`, a piece at a time, so a runner with no network
+  gains no way out. The prompt is the app's, so it is rebuilt first: text, functions and function
+  calls only, at most 64 KB, at most 512 tokens of answer, no pictures.
+- **A fixture can't name an `endpoint`:** it is refused, since the server would call it.
+
 ### Responders: scripted answers from a test device (built)
 
 A fixture puts a device in range, but something must play it. On the CLI that is the agent, or a

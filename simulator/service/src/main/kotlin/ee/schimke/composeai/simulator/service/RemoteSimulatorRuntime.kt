@@ -118,6 +118,7 @@ class RemoteSimulatorRuntime(
           launch.httpProxy?.let { put("httpProxy", it) }
           launch.proxyCaPem?.let { put("proxyCaPem", it) }
           if (launch.firebaseAuthEmulator) put("firebaseAuthEmulator", true)
+          launch.launchState?.let { put("launchState", it) }
           put("setups", SimulatorRunner.setupsJson(launch.setups))
           put("deferred", buildJsonArray { launch.deferred.forEach { add(it.id) } })
           if (launch.restoreData.isNotEmpty()) {

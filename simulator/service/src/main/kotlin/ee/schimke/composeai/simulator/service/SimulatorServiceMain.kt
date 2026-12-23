@@ -250,6 +250,7 @@ private constructor(
           // Every launch's phases, kept for analysis and to learn each app's progress from.
           timings = SimulatorLaunchTimings(config.stateDir.resolve("sim-launches.jsonl")),
           // No session outlives this process, so neither does a host one allowed.
+          sharedModel = config.genAiUrl?.let { SimulatorSharedModel(it) },
           egressGrants = config.egressGrants?.let { SimulatorEgressGrants(it).apply { clear() } },
         )
       val githubApp: SimulatorGithubClient? =

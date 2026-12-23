@@ -117,6 +117,8 @@ class SimulatorSessions(
    * through too (`SIM_EGRESS_GRANTS`); null when there is no such proxy, or it reads none.
    */
   private val egressGrants: SimulatorEgressGrants? = null,
+  /** The on-device model every session's apps share (`SIM_GENAI_URL`); null for none. */
+  private val sharedModel: SimulatorSharedModel? = null,
 ) : AutoCloseable {
 
   /** What this host lends the simulator. */
@@ -239,6 +241,9 @@ class SimulatorSessions(
     /** Times it was paused, hibernated and woken: what the tiers actually did. */
     val pauses = AtomicInteger(0)
     val hibernations = AtomicInteger(0)
+
+    /** The `genai` prompts [sharedModel] is answering, by device and `promptId`. */
+    internal val prompts: MutableSet<Pair<SimulatorDevice, Int>> = ConcurrentHashMap.newKeySet()
 
     @Volatile internal var process: SimulatorProcess? = null
     /** The last command anyone sent: what idleness is measured from. */
@@ -551,7 +556,7 @@ class SimulatorSessions(
           app.config.fixture?.let { SimulatorFixture.steps(it, mode.devices) }
             ?: SimulatorFixture.Parsed.Ok(emptyList())
       ) {
-        is SimulatorFixture.Parsed.Ok -> parsed.steps
+        is SimulatorFixture.Parsed.Ok -> parsed
         // Checked when the app was registered; a policy that has since narrowed refuses it here.
         is SimulatorFixture.Parsed.Invalid ->
           return Started.Invalid(422, "simulator_fixture_invalid", parsed.reason)
@@ -639,8 +644,9 @@ class SimulatorSessions(
                 setups = setups,
                 deferred = deferred,
                 restoreData = resume.mapNotNull { (d, h) -> h.data?.let { d to it } }.toMap(),
+                launchState = fixture.launchState,
               ),
-            fixture = fixture,
+            fixture = fixture.steps,
             responders = responders,
             version = release?.version ?: installed.firstNotNullOfOrNull { it.version },
             guest = guest,
@@ -701,7 +707,7 @@ class SimulatorSessions(
           project.fixture?.let { SimulatorFixture.steps(it, mode.devices) }
             ?: SimulatorFixture.Parsed.Ok(emptyList())
       ) {
-        is SimulatorFixture.Parsed.Ok -> parsed.steps
+        is SimulatorFixture.Parsed.Ok -> parsed
         is SimulatorFixture.Parsed.Invalid ->
           return Started.Invalid(422, "simulator_fixture_invalid", parsed.reason)
       }
@@ -777,8 +783,9 @@ class SimulatorSessions(
                 allowHosts = project.allowHosts.toSet(),
                 setups = setups,
                 deferred = deferred,
+                launchState = fixture.launchState,
               ),
-            fixture = fixture,
+            fixture = fixture.steps,
             responders = responders,
             version = build.shortSha(),
             guest = guest,
@@ -1216,7 +1223,58 @@ class SimulatorSessions(
         }
       }
     }
+    answerGenAi(session, device, event)
     session.listeners.forEach { runCatching { it(device, event) } }
+  }
+
+  /**
+   * Has [sharedModel] answer a prompt the app's own fixture left (a `genai` `request` event), a
+   * piece at a time. In flight throughout, so the session is not paused or hibernated under it.
+   */
+  private fun answerGenAi(session: Session, device: SimulatorDevice, event: JsonObject) {
+    val model = sharedModel ?: return
+    if ((event["event"] as? JsonPrimitive)?.contentOrNull != "genai") return
+    val promptId = (event["promptId"] as? JsonPrimitive)?.intOrNull ?: return
+    val op = (event["op"] as? JsonPrimitive)?.contentOrNull
+    val prompt = device to promptId
+    if (op == "cancelled") session.prompts.remove(prompt)
+    if (op != "request") return
+    val request = event["request"] as? JsonObject ?: return
+    session.prompts += prompt
+    runCatching {
+      starter.execute {
+        val process = enter(session)
+        if (process == null) {
+          session.prompts -= prompt
+          return@execute
+        }
+        fun respond(answer: JsonObject) {
+          check(!session.stage.ended && prompt in session.prompts) { "the app stopped waiting" }
+          process.command(
+            device,
+            buildJsonObject {
+              put("cmd", "genai")
+              put("op", "respond")
+              put("promptId", promptId)
+              answer.forEach { (key, value) -> put(key, value) }
+            },
+            RESPONSE_TIMEOUT_MILLIS,
+          )
+        }
+        try {
+          respond(model.answer(request) { respond(buildJsonObject { put("delta", it) }) })
+        } catch (e: Exception) {
+          onLog("serve: simulator ${session.id}: genai prompt $promptId failed: ${e.message}")
+          // Nothing of the model's server reaches the app but that it failed.
+          runCatching { respond(buildJsonObject { put("error", "BUSY") }) }
+        } finally {
+          session.prompts -= prompt
+          session.inFlight.decrementAndGet()
+          session.lastActivityMillis = clock()
+        }
+      }
+    }
+      .onFailure { session.prompts -= prompt }
   }
 
   /**

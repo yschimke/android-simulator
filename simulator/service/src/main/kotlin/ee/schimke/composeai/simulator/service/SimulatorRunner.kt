@@ -316,6 +316,8 @@ class SimulatorRunner(
                     }
                     ?.toMap()
                     .orEmpty(),
+                launchState =
+                  (frame["launchState"] as? JsonObject)?.let(SimulatorFixture::launchState),
               ),
             ) { device, event ->
               send(

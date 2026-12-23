@@ -229,4 +229,16 @@ class SimulatorServiceConfigTest {
       config("SIM_ADMIN_TOKEN" to token, "SIM_LOCATION" to " London ").defaultLocation,
     )
   }
+
+  @Test
+  fun `the shared on-device model is a server's address, or none`() {
+    assertNull(config("SIM_ADMIN_TOKEN" to token).genAiUrl)
+    assertEquals(
+      "http://nano:8080/v1",
+      config("SIM_ADMIN_TOKEN" to token, "SIM_GENAI_URL" to "http://nano:8080/v1").genAiUrl,
+    )
+    assertTrue(
+      "SIM_GENAI_URL" in refused("SIM_ADMIN_TOKEN" to token, "SIM_GENAI_URL" to "file:///etc"),
+    )
+  }
 }
