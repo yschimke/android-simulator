@@ -1,8 +1,12 @@
 package ee.schimke.composeai.samples.wearwidgets
 
 import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.util.Log
+import androidx.compose.remote.creation.compose.action.rememberPendingIntentAction
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteArrangement
 import androidx.compose.remote.creation.compose.layout.RemoteBox
@@ -13,12 +17,15 @@ import androidx.compose.remote.creation.compose.layout.RemoteText
 import androidx.compose.remote.creation.compose.layout.RemoteTime
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.background
+import androidx.compose.remote.creation.compose.modifier.clickable
 import androidx.compose.remote.creation.compose.modifier.clip
+import androidx.compose.remote.creation.compose.modifier.fillMaxHeight
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.fillMaxWidth
 import androidx.compose.remote.creation.compose.modifier.height
 import androidx.compose.remote.creation.compose.modifier.padding
 import androidx.compose.remote.creation.compose.modifier.size
+import androidx.compose.remote.creation.compose.modifier.width
 import androidx.compose.remote.creation.compose.shapes.RemoteCircleShape
 import androidx.compose.remote.creation.compose.state.RemoteFloat
 import androidx.compose.remote.creation.compose.state.clamp
@@ -36,6 +43,8 @@ import androidx.glance.wear.WearWidgetData
 import androidx.glance.wear.WearWidgetDocument
 import androidx.glance.wear.core.WearWidgetParams
 import java.time.LocalTime
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 
 private val Surface = Color(0xFF272430)
 private val OnSurface = Color(0xFFE6E0E9)
@@ -192,6 +201,74 @@ class Counter : FixtureWidget() {
   }
 }
 
+/**
+ * Two things to tap, each a `PendingIntent`: its text opens [MainActivity], and the arrow steps the
+ * count with a broadcast to [StepReceiver], which has the widget updated.
+ */
+class Taps : FixtureWidget() {
+  override fun document(params: WearWidgetParams): WearWidgetData {
+    val text = "Taps $count"
+    return WearWidgetDocument(background = Surface.fill()) {
+      RemoteRow(
+        modifier = RemoteModifier.fillMaxSize(),
+        verticalAlignment = RemoteAlignment.CenterVertically,
+      ) {
+        RemoteBox(
+          RemoteModifier.weight(1f.rf)
+            .fillMaxHeight()
+            .clickable(rememberPendingIntentAction { openPendingIntent(it) }),
+          contentAlignment = RemoteAlignment.Center,
+        ) {
+          RemoteText(text.rs, color = OnSurface.rc, fontSize = 16.rsp)
+        }
+        RemoteBox(
+          RemoteModifier.width(40.rdp)
+            .fillMaxHeight()
+            .clickable(rememberPendingIntentAction { stepPendingIntent(it) }),
+          contentAlignment = RemoteAlignment.Center,
+        ) {
+          RemoteText(">".rs, color = OnSurface.rc, fontSize = 16.rsp)
+        }
+      }
+    }
+  }
+
+  companion object {
+    @Volatile var count = 0
+
+    private fun openPendingIntent(context: Context) =
+      PendingIntent.getActivity(
+        context,
+        0,
+        Intent(context, MainActivity::class.java),
+        PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    private fun stepPendingIntent(context: Context) =
+      PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(context, StepReceiver::class.java),
+        PendingIntent.FLAG_IMMUTABLE,
+      )
+  }
+}
+
+/** Steps [Taps]'s count, as a tap on its arrow asks. */
+class StepReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    Taps.count++
+    val pending = goAsync()
+    MainScope().launch {
+      try {
+        Taps().triggerUpdateAll(context)
+      } finally {
+        pending.finish()
+      }
+    }
+  }
+}
+
 private fun Color.fill(): @RemoteComposable @Composable () -> Unit = {
   RemoteBox(RemoteModifier.fillMaxSize().background(this@fill.rc))
 }
@@ -224,4 +301,9 @@ class FrameWidget : GlanceWearWidgetService() {
 @AssociateWithGlanceWearWidget(Counter::class)
 class CounterWidget : GlanceWearWidgetService() {
   override val widget: GlanceWearWidget = Counter()
+}
+
+@AssociateWithGlanceWearWidget(Taps::class)
+class TapsWidget : GlanceWearWidgetService() {
+  override val widget: GlanceWearWidget = Taps()
 }

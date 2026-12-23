@@ -214,6 +214,24 @@ def main() -> int:
             sim.command("screenshot", path=str(out / f"Counter-update-{update}.png"))
             _, texts = widget_of(sim.command("hierarchy"), "Counter")
             expect(f"Counter after update {update}", list(texts), [f"Count {count}"])
+        # A tap sends the PendingIntent of what is under it, on every host.
+        for step, host in enumerate(HOSTS, start=1):
+            sim.command("tiles", op="layout", value=host)
+            sim.command("tiles", op="show", component=f"{PKG}.TapsWidget")
+            time.sleep(SETTLE_S)
+            for text, tapped in ((">", [f"Taps {step}", ">"]), (f"Taps {step}", None)):
+                _, texts = widget_of(sim.command("hierarchy"), "Taps")
+                x0, y0, x1, y1 = texts[text]
+                sim.command("tap", x=(x0 + x1) // 2, y=(y0 + y1) // 2)
+                time.sleep(SETTLE_S)
+                hierarchy = sim.command("hierarchy")
+                if tapped:
+                    _, texts = widget_of(hierarchy, "Taps")
+                    expect(f"{host}/Taps after its arrow is tapped", list(texts), tapped)
+                else:
+                    shown = [n.get("text") for n in nodes(hierarchy)]
+                    expect(f"{host}/Taps text opens the app", "Widget fixtures" in shown, True)
+            sim.command("screenshot", path=str(out / f"{host}-Taps-opened.png"))
     finally:
         report["problems"] = problems
         (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
