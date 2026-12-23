@@ -37,6 +37,7 @@ class PanelPreviewsTest {
       mapOf(
         "fused-location" to 7,
         "gms-auth" to 14,
+        "widgets" to 12,
         "wear-complications" to 3,
         "wear-watchface" to 7,
         "wear-widgets" to 5,

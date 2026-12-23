@@ -167,6 +167,14 @@ def app_drawn_bar(sim: Simulator, out: Path, shots: list[dict], only: set[str] |
             sim.command("widget", action="add", provider=f"{PKG}.{provider}")
         shot("sysui-home-widgets", "System UI: the home screen with the app's widgets")
 
+        # The Widgets control panel, as a person uses it: choose a placed widget, open its settings.
+        time.sleep(SETTLE_S)  # The panel follows the home screen within a few cycles.
+        sim.command("controls", op="set", panel="widgets", key="placed", value="Today")
+        time.sleep(SETTLE_S)
+        sim.command("controls", op="set", panel="widgets", key="configure", value=True)
+        shot("sysui-widget-settings", "System UI: a widget's settings, opened from the Widgets panel")
+        sim.command("back")
+
         sim.command("picker", action="open")
         shot("sysui-widget-picker", "System UI: the widget picker")
         sim.command("picker", action="close")

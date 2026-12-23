@@ -16,16 +16,32 @@ private fun Context.openApp(): PendingIntent =
     PendingIntent.FLAG_IMMUTABLE,
   )
 
-/** 2×1: the next task and how many are left. */
+/** 2×1: the next task, or how many are left when its settings say so. */
 class TodayWidget : AppWidgetProvider() {
   override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-    val views =
-      RemoteViews(context.packageName, R.layout.today_widget).apply {
-        setTextViewText(R.id.title, MainActivity.TASKS.first())
-        setTextViewText(R.id.count, "${MainActivity.TASKS.size} left today")
-        setOnClickPendingIntent(android.R.id.background, context.openApp())
-      }
-    ids.forEach { manager.updateAppWidget(it, views) }
+    ids.forEach { update(context, manager, it) }
+  }
+
+  companion object {
+    private fun settings(context: Context) =
+      context.getSharedPreferences("today_widget", Context.MODE_PRIVATE)
+
+    fun showsCount(context: Context, id: Int) = settings(context).getBoolean("count_$id", false)
+
+    fun setShowsCount(context: Context, id: Int, shows: Boolean) =
+      settings(context).edit().putBoolean("count_$id", shows).apply()
+
+    fun update(context: Context, manager: AppWidgetManager, id: Int) {
+      val views =
+        RemoteViews(context.packageName, R.layout.today_widget).apply {
+          val left = "${MainActivity.TASKS.size} left today"
+          val next = MainActivity.TASKS.first()
+          setTextViewText(R.id.title, if (showsCount(context, id)) left else next)
+          setTextViewText(R.id.count, if (showsCount(context, id)) next else left)
+          setOnClickPendingIntent(android.R.id.background, context.openApp())
+        }
+      manager.updateAppWidget(id, views)
+    }
   }
 }
 

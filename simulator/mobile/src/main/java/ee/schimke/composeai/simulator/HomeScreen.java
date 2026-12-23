@@ -334,7 +334,7 @@ final class HomeScreen {
   }
 
   /** The home screen on top, as it is before an overlay opens; the app is left as it is if so. */
-  private void showHome() {
+  void showHome() {
     Navigator.Entry top = navigator.top(Display.DEFAULT_DISPLAY);
     if (top == null || !top.system) navigator.goHome();
   }

@@ -108,6 +108,20 @@ public class SimulatorPluginsTest {
   }
 
   @Test
+  public void aPhoneWithItsHomeScreenAddsTheWidgetsPanel() {
+    PluginEnvironment phone =
+        SimulatorPlugins.environment(
+            SystemImageProfile.GOOGLE_APIS_PLAYSTORE,
+            36,
+            k -> k.equals(HomeScreen.PROPERTY) ? "true" : null);
+    Set<String> expected = new TreeSet<>(ALL_BUILTIN_IDS);
+    expected.add("widgets");
+    assertEquals(
+        expected,
+        ids(SimulatorPlugins.discover(SimulatorPluginsTest.class.getClassLoader(), phone)));
+  }
+
+  @Test
   public void aWatchAddsItsSystemUisPanels() {
     PluginEnvironment watch =
         SimulatorPlugins.environment(

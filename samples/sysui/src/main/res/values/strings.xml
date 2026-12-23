@@ -5,4 +5,7 @@
   <string name="progress_description">How far through the week you are</string>
   <string name="shortcut_new">New task</string>
   <string name="shortcut_search">Search tasks</string>
+  <string name="today_settings">Today widget</string>
+  <string name="today_show_count">Show how many tasks are left</string>
+  <string name="save">Save</string>
 </resources>

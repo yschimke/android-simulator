@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator.controls.previews
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import ee.schimke.composeai.simulator.controls.NativeControlPanelDocument
 import ee.schimke.composeai.simulator.plugin.ControlPanelSpec
 
 // Every plugin's control panel, from its `…ControlsSpec` (no Android needed), with the values a
@@ -13,6 +14,7 @@ internal val PLUGIN_PANELS: List<ControlPanelSpec> =
   listOf(
     ee.schimke.composeai.simulator.gms.location.GmsLocationControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.auth.GmsAuthControlsSpec.SPEC,
+    PHONE_WIDGETS_EXAMPLE,
     WATCH_FACE_EXAMPLE,
     ee.schimke.composeai.simulator.wear.complications.WearComplicationsControlsSpec.SPEC,
     WIDGETS_EXAMPLE,
@@ -456,6 +458,55 @@ fun XrPanelPreview() {
         "perception" to "5 planes, 2 anchors (1 persisted)",
       ),
     ),
+  )
+}
+
+/** The phone's widgets panel for an app with three widgets, two of them placed. */
+internal val PHONE_WIDGETS_EXAMPLE
+  get() =
+    ee.schimke.composeai.simulator.WidgetControlsSpec.spec(
+      listOf("Today", "Task list", "Progress"),
+      listOf("Today", "Task list"),
+      ee.schimke.composeai.simulator.WidgetControlsSpec.Selected(1, 4, 1, 6, true),
+    )
+
+@Preview(name = "Widgets, two placed", widthDp = 360, heightDp = 512, showBackground = true)
+@Composable
+fun PhoneWidgetsPanelPreview() {
+  PlayedNative(
+    builtIn(
+      PHONE_WIDGETS_EXAMPLE,
+      mapOf(
+        "summary" to "2 widgets",
+        "provider" to "Progress",
+        "about" to "3×1: How much of today is done",
+        "placed" to "Task list",
+        "width" to 4,
+        "height" to 2,
+      ),
+    ),
+    NativeControlPanelDocument::capture,
+  )
+}
+
+/** Before any widget is on the home screen: only what adds one. */
+@Preview(name = "Widgets, none placed", widthDp = 360, heightDp = 296, showBackground = true)
+@Composable
+fun PhoneWidgetsEmptyPanelPreview() {
+  PlayedNative(
+    builtIn(
+      ee.schimke.composeai.simulator.WidgetControlsSpec.spec(
+        listOf("Today", "Task list", "Progress"),
+        emptyList(),
+        null,
+      ),
+      mapOf(
+        "summary" to "No widgets",
+        "provider" to "Task list",
+        "about" to "4×2, set up when added: Your tasks",
+      ),
+    ),
+    NativeControlPanelDocument::capture,
   )
 }
 

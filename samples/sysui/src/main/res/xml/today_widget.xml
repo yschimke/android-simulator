@@ -5,4 +5,6 @@
     android:resizeMode="horizontal" android:widgetCategory="home_screen"
     android:description="@string/today_description"
     android:initialLayout="@layout/today_widget" android:previewLayout="@layout/today_widget"
+    android:configure="ee.schimke.composeai.samples.sysui.TodaySettingsActivity"
+    android:widgetFeatures="reconfigurable|configuration_optional"
     android:updatePeriodMillis="0" />
