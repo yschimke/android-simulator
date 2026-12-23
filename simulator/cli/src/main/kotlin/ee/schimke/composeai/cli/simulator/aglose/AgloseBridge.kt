@@ -316,7 +316,12 @@ internal class AgloseBridge(
   }
 
   private fun resize(request: JsonObject): JsonObject {
-    val density = request.string("density")?.removeSuffix("dpi")?.toDoubleOrNull()
+    val density =
+      request.string("density")?.let { name ->
+        DENSITIES[name]
+          ?: name.removeSuffix("dpi").toDoubleOrNull()
+          ?: throw IllegalArgumentException("resize: unknown density $name")
+      }
     val suffix = if (density == null) "" else "@${density / DP_DPI}"
     val answer =
       app.command("device ${request.whole("widthDp")}x${request.whole("heightDp")}$suffix")
@@ -372,6 +377,18 @@ internal class AgloseBridge(
     private const val SWIPE_MS = 300
     private const val STILL_TIMEOUT_MS = 3_000
     private const val STILL_QUIET_MS = 400
+
+    /** Android's named density qualifiers, in dpi. */
+    private val DENSITIES =
+      mapOf(
+        "ldpi" to 120.0,
+        "mdpi" to 160.0,
+        "tvdpi" to 213.0,
+        "hdpi" to 240.0,
+        "xhdpi" to 320.0,
+        "xxhdpi" to 480.0,
+        "xxxhdpi" to 640.0,
+      )
 
     private val POINT =
       setOf("x", "y", "index", "selector", "text", "textContains", "desc", "descContains") +

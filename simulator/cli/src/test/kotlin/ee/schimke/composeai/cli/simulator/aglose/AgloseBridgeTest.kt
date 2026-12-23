@@ -135,6 +135,20 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `a resize takes a density by name or number, and refuses one it does not know`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    fun resize(density: String) =
+      reply("""{"cmd":"resize","widthDp":400,"heightDp":800,"density":"$density"}""")
+    resize("hdpi")
+    assertEquals("device 400x800@1.5", app.sent.last())
+    resize("320dpi")
+    assertEquals("device 400x800@2.0", app.sent.last())
+    assertEquals("false", resize("nodpi")["ok"]?.jsonPrimitive?.content)
+    assertEquals("device 400x800@2.0", app.sent.last())
+  }
+
+  @Test
   fun `a restart is not the app exiting, but the app ending by itself is`() {
     bridge.start(fresh = false)
     reply("""{"cmd":"restart","keepData":false}""")
