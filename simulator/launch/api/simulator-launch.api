@@ -423,6 +423,8 @@ public final class ee/schimke/composeai/simulator/launch/ElfLoader {
 	public final fun prepare (Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;)Ljava/io/File;
 	public static synthetic fun prepare$default (Lee/schimke/composeai/simulator/launch/ElfLoader;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;ILjava/lang/Object;)Ljava/io/File;
 	public final fun properties (Ljava/io/File;)Ljava/util/Map;
+	public final fun reactNativeLoaderFor (Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Ljava/lang/String;)Ljava/io/File;
+	public static synthetic fun reactNativeLoaderFor$default (Lee/schimke/composeai/simulator/launch/ElfLoader;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Ljava/lang/String;ILjava/lang/Object;)Ljava/io/File;
 	public final fun served (Ljava/io/File;)Ljava/util/Set;
 }
 
