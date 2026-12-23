@@ -7,6 +7,7 @@ import java.io.File
 import java.io.PrintStream
 import java.nio.file.Files
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
 import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.Json
@@ -414,7 +415,8 @@ internal class AgloseBridge(
         "info" to emptySet(),
         "ping" to emptySet(),
         "screenshot" to setOf("path"),
-        "hierarchy" to emptySet(),
+        // `flat` or not: it is a list either way.
+        "hierarchy" to setOf("flat"),
         "find" to POINT - setOf("x", "y", "index"),
         "tap" to POINT,
         "longPress" to POINT + "durationMs",
@@ -438,6 +440,11 @@ internal class AgloseBridge(
 
     fun main(args: List<String>) {
       if (args.isEmpty() || "--help" in args || "-h" in args) return println(USAGE)
+      // Ahead of the first launch, for an image or a machine that has no network later.
+      if (args.first() == "--install") {
+        val launcher = runCatching { AgloseInstall().launcher() }
+        return println(launcher.getOrElse { fail(it.message ?: "$it") })
+      }
       val apk = File(args.first()).absoluteFile
       if (!apk.isFile) fail("no such APK: $apk")
       val apps = AgloseClientApps()
@@ -445,8 +452,8 @@ internal class AgloseBridge(
       fun value(flag: String) =
         rest.indexOf(flag).takeIf { it >= 0 }?.let { rest.getOrNull(it + 1) }
       val launcher =
-        (value("--apksim") ?: System.getenv(LAUNCHER_ENV))?.let(::File)
-          ?: fail("--apksim or $LAUNCHER_ENV names aglose's `apksim` launcher script")
+        (value("--apksim") ?: System.getenv(LAUNCHER_ENV))?.ifBlank { null }?.let(::File)
+          ?: runCatching { AgloseInstall().launcher() }.getOrElse { fail(it.message ?: "$it") }
       if (!launcher.canExecute()) fail("not an executable: $launcher")
       // Data slots of its own, so `--fresh` never clears what the person's own apksim runs keep.
       val options =
@@ -455,7 +462,9 @@ internal class AgloseBridge(
           listOf("--status-bar", "off", "--nav-bar", "off") +
           // The simulator's default too: a request is granted, not left waiting.
           listOf("--permissions", value("--permissions") ?: "grant") +
-          (value("--device")?.let { listOf("--device", it) } ?: emptyList())
+          listOf("--device", "--locale", "--appearance", "--font-scale").flatMap { flag ->
+            value(flag)?.let { listOf(flag, it) } ?: emptyList()
+          }
       val window = "--window" in rest
       val frames =
         value("--frames")?.let(::File)
@@ -476,6 +485,7 @@ internal class AgloseBridge(
             pump = frames?.let { FramePump(app, it, System.err::println) }
           },
           out = protocol,
+          onAppExit = { if ("--keep-alive" !in rest) exitProcess(it) },
         )
       try {
         bridge.start(fresh = "--fresh" in rest)
@@ -483,6 +493,8 @@ internal class AgloseBridge(
         fail("the app did not start: ${e.message}")
       }
       if (window) AgloseWindow(bridge, frames!!, apk.nameWithoutExtension).show()
+      // With no control channel the app runs until its window is closed or it ends.
+      if ("--no-control" in rest) CountDownLatch(1).await()
       exitProcess(bridge.run(System.`in`.bufferedReader()))
     }
 
@@ -493,19 +505,29 @@ internal class AgloseBridge(
 
     private const val USAGE =
       """usage: android-simulator aglose-bridge <app.apk> [--apksim <launcher>] [--device NAME|WxH@D]
-                                       [--fresh] [--permissions grant|deny|ask]
+                                       [--locale xx-YY] [--appearance dark|light]
+                                       [--font-scale N] [--fresh]
+                                       [--permissions grant|deny|ask]
                                        [--frames FILE] [--window]
+                                       [--keep-alive | --no-control]
+       android-simulator aglose-bridge --install
 
 Experimental: run the APK in aglose's apksim (https://github.com/aglose/apksim, not the Android
 CLI's `android apksim`) through its JVM client, and speak the simulator's JSON-lines control
-protocol on stdio. Needs a checkout or an installation of that apksim.
+protocol on stdio. `android-simulator <app.apk> --backend aglose` runs this with a launch's
+ordinary options.
 
---apksim <launcher>  its `apksim` script; or ANDROID_SIMULATOR_AGLOSE_APKSIM
+--install            download the apksim build this version uses, print its launcher, and exit;
+                     otherwise the first launch downloads it (about 420 MB; Linux only)
+--apksim <launcher>  another apksim's launcher script; or ANDROID_SIMULATOR_AGLOSE_APKSIM
 --device NAME        apksim's device: phone (default), tablet, foldable, wear, 411x891@2, ...
+--locale, --appearance, --font-scale   as apksim's own
 --fresh              wipe the app's data first
 --permissions POLICY how the app's permission requests are answered: grant (default), deny, or
                      ask, which waits for the `permissions` command's `answer`
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
---window             show the app in the simulator's desktop window"""
+--window             show the app in the simulator's desktop window
+--keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`
+--no-control         read no commands: run until the window is closed or the app ends"""
   }
 }

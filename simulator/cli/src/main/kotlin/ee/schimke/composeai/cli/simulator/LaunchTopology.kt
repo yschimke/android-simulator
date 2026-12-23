@@ -58,17 +58,21 @@ internal object LaunchTopology {
    * apksim cannot join; the first device stays [ROBOLECTRIC].
    */
   fun backends(specs: List<String>, apps: List<App>): Map<String, String> {
-    val backends = specs.associate { spec ->
-      val (device, backend) =
-        spec.split('=', limit = 2).takeIf { it.size == 2 }
-          ?: throw IllegalArgumentException(
-            "--backend takes <device>=<backend>, as watch=apksim; not $spec",
-          )
-      require(backend == ROBOLECTRIC || backend == APKSIM) {
-        "--backend: unknown backend $backend ($ROBOLECTRIC or $APKSIM)"
-      }
-      device to backend
-    }
+    // One with no device is the whole launch's (AgloseLaunch).
+    val backends =
+      specs
+        .filter { it != ROBOLECTRIC }
+        .associate { spec ->
+          val (device, backend) =
+            spec.split('=', limit = 2).takeIf { it.size == 2 }
+              ?: throw IllegalArgumentException(
+                "--backend takes <device>=<backend>, as watch=apksim; not $spec",
+              )
+          require(backend == ROBOLECTRIC || backend == APKSIM) {
+            "--backend: unknown backend $backend ($ROBOLECTRIC or $APKSIM)"
+          }
+          device to backend
+        }
     val devices = devices(apps)
     for ((device, backend) in backends) {
       require(device in devices) {

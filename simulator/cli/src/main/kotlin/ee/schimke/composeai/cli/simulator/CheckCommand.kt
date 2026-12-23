@@ -47,7 +47,10 @@ internal class CheckCommand(private val args: List<String>) {
         ?.toSet()
         .orEmpty()
     // Everything else is a launch option, passed on as given.
-    val launch = rest.toMutableList().apply { remove(apkArg) }
+    // The checks need commands only this simulator has, whatever ANDROID_SIMULATOR_BACKEND says.
+    val launch =
+      listOf("--backend", LaunchTopology.ROBOLECTRIC) +
+        rest.toMutableList().apply { remove(apkArg) }
     val cli =
       DesktopCommand.launcherScript()?.let { listOf(it.path) }
         ?: fail("cannot find this install's android-simulator launcher to start the app with")
