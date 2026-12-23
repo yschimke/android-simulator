@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.26.0](https://github.com/yschimke/android-simulator/compare/v1.25.0...v1.26.0) (2026-12-23)
+
+
+### Features
+
+* **cli:** run ordinary launches on aglose's apksim with --backend aglose ([#731](https://github.com/yschimke/android-simulator/issues/731)) ([99f733c](https://github.com/yschimke/android-simulator/commit/99f733c880cb692989ef1aa4e909f9d06f53f4d0))
+* connect adb to a hosted session with `remote adb` ([#730](https://github.com/yschimke/android-simulator/issues/730)) ([21ec43c](https://github.com/yschimke/android-simulator/commit/21ec43c9794ec27c1e37642593713a5ddba02e53))
+* **service:** run the simulator service yourself, with Docker Compose or the archives ([#729](https://github.com/yschimke/android-simulator/issues/729)) ([77a004c](https://github.com/yschimke/android-simulator/commit/77a004c7a0f878598d18e39084c910d2fc67bb0c))
+
+
+### Bug Fixes
+
+* **cli:** let Maestro and Appium run again and again on one device ([#727](https://github.com/yschimke/android-simulator/issues/727)) ([c44085f](https://github.com/yschimke/android-simulator/commit/c44085f036351fafb3c132e1233bc99383d525dd))
+
 ## [1.25.0](https://github.com/yschimke/android-simulator/compare/v1.24.0...v1.25.0) (2026-12-23)
 
 
