@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.24.0](https://github.com/yschimke/android-simulator/compare/v1.23.0...v1.24.0) (2026-12-23)
+
+
+### Features
+
+* **cli:** answer device and system commands in the aglose bridge ([#714](https://github.com/yschimke/android-simulator/issues/714)) ([ede33d1](https://github.com/yschimke/android-simulator/commit/ede33d1347f7ed2384baf7ae6f644550068b33c6))
+* **cli:** run a helper APK's instrumentation beside the app on the adb device ([#712](https://github.com/yschimke/android-simulator/issues/712)) ([18b67f0](https://github.com/yschimke/android-simulator/commit/18b67f06f2ea37498dc6a71ae84fd7de74df4c22))
+* **cli:** try aglose's apksim as an experimental backend ([#710](https://github.com/yschimke/android-simulator/issues/710)) ([b7739fe](https://github.com/yschimke/android-simulator/commit/b7739fe50162167c64860bb6a86e98170e62d618))
+* **firebase:** sign in to apps with Firebase Auth on the built-in emulator by default ([#721](https://github.com/yschimke/android-simulator/issues/721)) ([925f957](https://github.com/yschimke/android-simulator/commit/925f957b831bdb468180a4056c9d31172a38e6fa))
+* **genai:** answer on-device model prompts with rules, or a model sessions share ([#711](https://github.com/yschimke/android-simulator/issues/711)) ([a37c0f8](https://github.com/yschimke/android-simulator/commit/a37c0f80cc4d5da32bd16de791aad09e2dfd0444))
+* **service:** let a project's PR builds start on the built-in Firebase Auth emulator ([#716](https://github.com/yschimke/android-simulator/issues/716)) ([291a6ee](https://github.com/yschimke/android-simulator/commit/291a6ee3e24ab0c04daef14a2e1559f1bba9de65))
+
+
+### Bug Fixes
+
+* **cli:** keep a helper APK's databases and preferences out of the app's ([#718](https://github.com/yschimke/android-simulator/issues/718)) ([7984f24](https://github.com/yschimke/android-simulator/commit/7984f2471a327cc001ab7b34e008099ab3310f8e))
+* **native:** pin the ELF loader release built from the current sources ([#715](https://github.com/yschimke/android-simulator/issues/715)) ([5cf7d41](https://github.com/yschimke/android-simulator/commit/5cf7d4126a0035a7eafbd0eebd42a57c5d73ef0a))
+
 ## [1.23.0](https://github.com/yschimke/android-simulator/compare/v1.22.0...v1.23.0) (2026-12-23)
 
 
