@@ -248,6 +248,7 @@ class AgloseBridgeTest {
     val jobs = result("""{"cmd":"jobs"}""")
     assertTrue(""""jobId":7""" in jobs && """"intervalMs":900000""" in jobs, jobs)
     assertTrue(""""jobId":8""" in jobs, jobs)
+    assertTrue(""""waitingFor":"charging/idle"""" in jobs && """"waitingFor":null""" in jobs, jobs)
     app.answers["alarms"] = "type 3 at 1500 ; type 0 at 99 every 60 ms"
     val alarms = result("""{"cmd":"alarms"}""")
     assertTrue("ELAPSED_REALTIME" in alarms && """"intervalMs":60""" in alarms, alarms)

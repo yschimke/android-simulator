@@ -451,10 +451,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
                 put("service", service)
                 put("periodic", seconds.isNotEmpty())
                 if (seconds.isNotEmpty()) put("intervalMs", seconds.toLong() * MS)
-                put(
-                  "waitingFor",
-                  JsonArray(if (waits.isEmpty()) emptyList() else listOf(JsonPrimitive(waits))),
-                )
+                put("waitingFor", waits.ifEmpty { null })
               }
             },
         ),
