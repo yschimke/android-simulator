@@ -244,7 +244,7 @@ object HostNativesProvision {
   private fun sha256(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-  private fun sha256(file: File): String {
+  internal fun sha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { input ->
       val buffer = ByteArray(1 shl 16)
@@ -272,7 +272,7 @@ object HostNativesProvision {
     return out
   }
 
-  private fun unpackTarGz(tarGz: File, destDir: File) {
+  internal fun unpackTarGz(tarGz: File, destDir: File) {
     destDir.mkdirs()
     val proc =
       ProcessBuilder("tar", "-xzf", tarGz.absolutePath, "-C", destDir.absolutePath)

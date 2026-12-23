@@ -2,6 +2,8 @@ package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.cli.FlutterHostEngine
 import ee.schimke.composeai.cli.HostNativesProvision
+import ee.schimke.composeai.cli.simulator.aglose.AgloseBridge
+import ee.schimke.composeai.cli.simulator.aglose.AgloseLaunch
 import ee.schimke.composeai.cli.simulator.browser.BrowserBroker
 import ee.schimke.composeai.cli.simulator.browser.BrowserLaunch
 import ee.schimke.composeai.cli.simulator.desktop.ApkLauncherInfo
@@ -222,6 +224,11 @@ class AndroidSimulatorCommand(
     if ("--version" in commandLine || "-V" in commandLine) {
       println(cliVersion())
       return
+    }
+    when (val launch = AgloseLaunch.of(args)) {
+      is AgloseLaunch.Aglose -> return AgloseBridge.main(launch.bridgeArgs)
+      is AgloseLaunch.Refused -> fail(launch.message)
+      is AgloseLaunch.Simulator -> launch.note?.let { System.err.println("android-simulator: $it") }
     }
     if (invokedAs != NAME && "--verbose" in args) {
       System.err.println("compose-preview $invokedAs: running as `compose-preview $NAME`")
@@ -5061,6 +5068,11 @@ class AndroidSimulatorCommand(
                               composites it into screenshots; the app's simulator keeps
                               the bar's window (its inset, swipe and node) but not its
                               icons. Needs the world.
+        --backend aglose      Experimental: run the app on aglose's apksim, not Robolectric (Linux;
+                              its build, about 420 MB, is downloaded once). It takes the display,
+                              --form-factor, --window and --control options, and refuses others.
+                              ANDROID_SIMULATOR_BACKEND=aglose makes it the default for the
+                              launches it can run; --backend robolectric is then this simulator.
         --backend <device>=apksim
                               Experimental: run that device's app in the Android CLI's
                               `android apksim` (the real AOSP framework on a host ART) via

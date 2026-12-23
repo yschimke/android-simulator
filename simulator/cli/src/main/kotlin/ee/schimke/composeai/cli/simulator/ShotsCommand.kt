@@ -181,6 +181,7 @@ internal class RobolectricShotsBackend(
       add(launcher.path)
       add(apk.path)
       addAll(listOf("--control", "stdio", "--headless"))
+      addAll(listOf("--backend", RobolectricShotsBackend.NAME))
       launchQualifiers(config)?.let { addAll(listOf("--qualifiers", it)) }
       config.fontScale?.let { addAll(listOf("--font-scale", it.toString())) }
       if (clock != null) addAll(listOf("--state", stateFile(clock, timeZone).path))

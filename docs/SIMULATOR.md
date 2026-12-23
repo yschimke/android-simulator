@@ -175,17 +175,31 @@ screen leaves it with no screenshot. `--with aglose` compares with the backend b
 **aglose's apksim (experimental).** [aglose/apksim](https://github.com/aglose/apksim) is another
 project of the same name, unrelated to the Android CLI's: Robolectric's framework in one process,
 with a renderer and a DEX translator of its own. `android-simulator aglose-bridge <apk>` runs the
-APK there through that project's JVM client and speaks the control channel, for trying the client as
-a real user of it. No other command starts it but `compare --with aglose`.
-
-The client is built in, from a [release of our fork](https://github.com/yschimke/apksim/releases)
-that the version catalog pins. apksim itself is not: name an installation or a checkout of it.
+APK there through that project's JVM client and speaks the control channel. An ordinary launch runs
+on it with `--backend aglose`:
 
 ```sh
-export ANDROID_SIMULATOR_AGLOSE_APKSIM=<apksim>/apksim   # its launcher; on Linux it needs a JDK 24 in APKSIM_JAVA
-android-simulator aglose-bridge app.apk --window          # in the simulator's own desktop window
+android-simulator app.apk --backend aglose                   # in the simulator's own desktop window
+android-simulator app.apk --backend aglose --control stdio   # or `start`, or MCP's simulator_launch
+android-simulator crawl app.apk --backend aglose
 android-simulator compare app.apk --with aglose --steps steps.jsonl
+export ANDROID_SIMULATOR_BACKEND=aglose                      # every launch it can run
 ```
+
+The launch options it takes are `--control stdio`, `--window`, `--headless`, `--form-factor` (phone,
+wear, tv), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
+`--font-scale` and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by
+name. With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
+Gradle project stays in this simulator and says why, and `--backend robolectric` puts one launch
+back. `check`, `shots`, `scenario`, `privacy` and `compare`'s other side always use this simulator.
+The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
+
+Both halves come from [releases of our fork](https://github.com/yschimke/apksim/releases). The
+client is built in, pinned by the version catalog. apksim's own build (`AgloseInstall`, Linux x86-64
+and arm64, about 420 MB) is downloaded on first use, checked against its SHA-256 and kept in
+`~/.cache/composeai/simulator/aglose-apksim`; `android-simulator aglose-bridge --install` fetches it
+ahead of time. On a Mac, or for another build, name its launcher in
+`ANDROID_SIMULATOR_AGLOSE_APKSIM`.
 
 To build with another client, name its jar (`scripts/build-client.sh` in apksim makes it):
 `-Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar`. The apksim that runs has
@@ -3980,7 +3994,7 @@ How it explores:
 | `--out <dir>` | `build/simulator-crawl` | where the sitemap goes |
 | `--max-actions <n>` | 150 | taps and swipes to spend, those that replay a path included |
 | `--max-depth <n>` | 4 | screens further than this from the first are recorded, not explored |
-| `--backend <b>` | `robolectric` | `apksim` runs the app on [apksim](#the-apksim-backend-experimental) instead |
+| `--backend <b>` | `robolectric` | `apksim` runs the app on [apksim](#the-apksim-backend-experimental) instead, `aglose` on aglose's |
 
 Every other option is a launch option, as for `check`: `--state` fixtures to start past a sign-in,
 `--form-factor`, `--browser`, …. With `--backend apksim` the app runs in a fresh, throwaway apksim

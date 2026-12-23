@@ -94,6 +94,7 @@ internal class CompareCommand(private val args: List<String>) {
         buildList {
           addAll(listOf(launcher, apk.path, "--control", "stdio", "--headless"))
           addAll(listOf("--qualifiers", qualifiers))
+          addAll(listOf("--backend", LaunchTopology.ROBOLECTRIC))
           rest.flagValue("--java")?.let { addAll(listOf("--java", it)) }
         },
         File(out, "robolectric.log"),

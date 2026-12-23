@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator
 
+import ee.schimke.composeai.cli.simulator.aglose.AgloseLaunch
 import ee.schimke.composeai.cli.simulator.desktop.DesktopCommand
 import ee.schimke.composeai.simulator.testing.Crawler
 import ee.schimke.composeai.simulator.testing.Simulator
@@ -33,9 +34,7 @@ internal class CrawlCommand(private val args: List<String>) {
       DesktopCommand.launcherScript()?.path
         ?: fail("cannot find this install's android-simulator launcher to start the app with")
     val backend = args.flagValue("--backend") ?: LaunchTopology.ROBOLECTRIC
-    if (backend != LaunchTopology.ROBOLECTRIC && backend != LaunchTopology.APKSIM) {
-      fail("--backend is ${LaunchTopology.ROBOLECTRIC} or ${LaunchTopology.APKSIM}, not $backend")
-    }
+    if (backend !in BACKENDS) fail("--backend is one of ${BACKENDS.joinToString()}, not $backend")
     // On apksim the app runs in `apksim-bridge`, kept alive when Back finishes its last activity
     // so the crawler can `restart` it, in an instance of its own that is removed afterwards.
     val instance =
@@ -47,7 +46,7 @@ internal class CrawlCommand(private val args: List<String>) {
       if (instance != null) {
         runCatching { apksimArgs(launch) }.getOrElse { fail(it.message.orEmpty()) } +
           listOf("--instance", instance)
-      } else launch
+      } else listOf("--backend", backend) + launch
 
     out.mkdirs()
     System.err.println("android-simulator crawl: ${apk.name} on $backend, sitemap in $out")
@@ -79,6 +78,9 @@ internal class CrawlCommand(private val args: List<String>) {
   }
 
   companion object {
+    private val BACKENDS =
+      listOf(LaunchTopology.ROBOLECTRIC, LaunchTopology.APKSIM, AgloseLaunch.BACKEND)
+
     internal val OWN_OPTIONS = setOf("--out", "--max-actions", "--max-depth", "--backend")
 
     /**
@@ -128,7 +130,8 @@ internal class CrawlCommand(private val args: List<String>) {
     val USAGE =
       """
       android-simulator crawl <app.apk> [--out <dir>] [--max-actions <n>] [--max-depth <n>]
-                              [--backend robolectric|apksim] [launch options]
+                              [--backend robolectric|apksim|aglose]
+                              [launch options]
 
       Explores the app with no test code and writes a sitemap of its screens. From the first screen
       it taps each thing there is to tap and swipes up once, names each screen it reaches by its
@@ -144,7 +147,8 @@ internal class CrawlCommand(private val args: List<String>) {
       --max-depth <n>    explore screens up to this many actions from the start (default 4)
       --backend <b>      robolectric (default), or apksim: the Android CLI's experimental
                          `android apksim` (the real framework), through `apksim-bridge
-                         --keep-alive`, in a fresh instance removed afterwards
+                         --keep-alive`, in a fresh instance removed afterwards; or aglose:
+                         aglose's apksim, also experimental
 
       Launch options (--state, --form-factor, --browser, …) apply to the app's launch. On apksim
       only --profile (phone, tablet, wear, tv, auto, …), --window and --transport apply.
