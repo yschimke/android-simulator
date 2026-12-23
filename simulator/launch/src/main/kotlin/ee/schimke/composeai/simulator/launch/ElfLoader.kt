@@ -46,8 +46,8 @@ public object ElfLoader {
   }
 
   /**
-   * A React Native APK's engine: `SoLoaderHost` loads those itself, from host builds or the bionic
-   * route, so the loader leaves such an APK alone.
+   * A React Native APK's engine. Such an APK runs on host builds or the bionic route unless the
+   * loader is asked for ([ENV]).
    */
   private val REACT_NATIVE = setOf("libreactnative.so", "libreactnativejni.so")
 
@@ -103,12 +103,27 @@ public object ElfLoader {
       }
       return null
     }
-    if (libraries(apk, host).any { it in REACT_NATIVE }) {
-      if (asked) log("elf loader: ${apk.name} is a React Native app, which does not run on it")
-      return null
-    }
+    if (!asked && isReactNative(apk, host)) return null
     return loader
   }
+
+  /**
+   * [loaderFor], for a React Native APK alone: its libraries then all run in the loader, with no
+   * host builds beside them, as they call each other's C++.
+   */
+  public fun reactNativeLoaderFor(
+    apk: File,
+    env: (String) -> String? = System::getenv,
+    bundled: () -> File?,
+    log: (String) -> Unit = { System.err.println(it) },
+    platform: String? = HostNatives.currentPlatformToken(),
+  ): File? {
+    val host = Platform.entries.firstOrNull { it.token == platform } ?: return null
+    return if (isReactNative(apk, host)) loaderFor(apk, env, bundled, log, platform) else null
+  }
+
+  private fun isReactNative(apk: File, host: Platform) =
+    libraries(apk, host).any { it in REACT_NATIVE }
 
   /**
    * The readied directory for [apk], or null when it has no libraries for this host besides

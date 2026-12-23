@@ -15,3 +15,12 @@ static inline size_t compat_wcslcpy(wchar_t *to, const wchar_t *from, size_t siz
 }
 #define wcslcpy compat_wcslcpy
 #endif
+
+// What the loader writes to stderr, Android's log above all, goes to a copy of the one the process
+// started with (simulator.c). gomobile's Go runtime puts a pipe over file descriptor 2, by a system
+// call of its own that no shim sees, and logs what it reads from it: each line it logged would go
+// back into that pipe, and once the pipe was full the next thread to log would wait for ever.
+#include <stdio.h>
+extern FILE *simulator_stderr;
+#undef stderr
+#define stderr simulator_stderr

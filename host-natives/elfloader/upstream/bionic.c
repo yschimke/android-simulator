@@ -315,23 +315,16 @@ int impl_asprintf(char **out, const char *f, AVaList *v) {
   return *out ? n : -1;
 }
 int impl_printf(const char *f, AVaList *v) { return impl_fprintf(stdout, f, v); }
-static const char *log_level(int p) {
-  static const char *names = "??VDIWEF";
-  static char s[2];
-  s[0] = p >= 0 && p < 8 ? names[p] : '?';
-  return s;
-}
 int impl_log_print(int prio, const char *tag, const char *f, AVaList *v) {
   char buf[4096];
   a_vsnprintf(buf, sizeof buf, f, v);
-  fprintf(stderr, "%s/%s: %s\n", log_level(prio), tag ? tag : "", buf);
-  return 1;
+  return bionic_log(prio, tag, buf);
 }
 void impl_log_assert(const char *cond, const char *tag, const char *f, AVaList *v) {
   char buf[4096];
   if (f) a_vsnprintf(buf, sizeof buf, f, v);
   else strcpy(buf, "assertion failed");
-  fprintf(stderr, "F/%s: %s\n", tag ? tag : "", buf);
+  bionic_log(7, tag, buf);
   abort();
 }
 int impl_snprintf_chk(char *b, size_t n, int flag, size_t dst, const char *f, AVaList *v) { return a_vsnprintf(b, n, f, v); }
@@ -361,31 +354,59 @@ static int s_log_vprint(int prio, const char *tag, const char *f, AVaList *v) {
   AVaList c = *v;
   return impl_log_print(prio, tag, f, &c);
 }
-static int s_log_write(int prio, const char *tag, const char *msg) {
-  fprintf(stderr, "%s/%s: %s\n", log_level(prio), tag ? tag : "", msg ? msg : "");
-  return 1;
+static int s_log_write(int prio, const char *tag, const char *msg) { return bionic_log(prio, tag, msg); }
+// How many pointers a call with the scanf format [f] has: one for each conversion but %% and %*. A Mac also takes a position
+// (%2$d), and what has none goes on after the last one given: the highest, and one for each without a position, is enough.
+// -1 for a position past 99.
+static int scan_pointers(const char *f) {
+  int n = 0, most = 0;
+  while ((f = strchr(f, '%'))) {
+    int number = 0, position = 0, skipped = 0;
+    for (f++; *f && strchr("0123456789$*'hlLqjtzm", *f); f++) {
+      if (*f >= '0' && *f <= '9') number = number > 99 ? number : number * 10 + *f - '0';
+      else if (*f == '$') position = number, number = 0;
+      else if (*f == '*') skipped = 1;
+    }
+    if (!*f) break;
+    if (*f == '[') {  // up to its ], which as the first of the set is one of it
+      f += f[1] == '^' ? 2 : 1;
+      if (*f) f = strchr(f + 1, ']');
+      if (!f || !*f) f = "";
+    } else if (*f == '%') {
+      skipped = 1;
+    }
+    if (position > 99) return -1;
+    if (position > most) most = position;
+    if (!skipped && !position) n++;
+    if (*f) f++;
+  }
+  return most ? most + n : n;
 }
-#define MAX_SCAN 12
-int impl_sscanf(const char *s, const char *f, AVaList *v) {
-  void *p[MAX_SCAN];
-  for (int i = 0; i < MAX_SCAN; i++) p[i] = (void *)va_gr(v);
-  return sscanf(s, f, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
+/** Scans [s], or [in], over an AAPCS argument list: Apple's va_list is the address of the arguments, 8 bytes each. */
+static int a_scan(const char *s, FILE *in, const char *f, AVaList *v) {
+  int n = scan_pointers(f);
+  void *few[32], **p = n > 32 ? malloc((size_t)n * sizeof *p) : few;
+  if (n < 0 || !p) {
+    bionic_set_errno(n < 0 ? EINVAL : ENOMEM);
+    return EOF;
+  }
+  for (int i = 0; i < n; i++) p[i] = (void *)va_gr(v);
+  int r = in ? vfscanf(in, f, (va_list)(void *)p) : vsscanf(s, f, (va_list)(void *)p);
+  if (p != few) free(p);
+  return r;
 }
+int impl_sscanf(const char *s, const char *f, AVaList *v) { return a_scan(s, NULL, f, v); }
 THUNK(sscanf_thunk, 2, impl_sscanf)
 int s_vsscanf(const char *s, const char *f, AVaList *v) { AVaList c = *v; return impl_sscanf(s, f, &c); }
-int impl_fscanf(FILE *in, const char *f, AVaList *v) {
-  void *p[MAX_SCAN];
-  for (int i = 0; i < MAX_SCAN; i++) p[i] = (void *)va_gr(v);
-  return fscanf(bionic_file(in), f, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
-}
+int impl_fscanf(FILE *in, const char *f, AVaList *v) { return a_scan(NULL, bionic_file(in), f, v); }
 THUNK(fscanf_thunk, 2, impl_fscanf)
-// Android's syslog goes to the log; here to stderr, like __android_log_print. libSystem's would read the arguments
+// Android's syslog goes to the log, like __android_log_print. libSystem's would read the arguments
 // the Apple way and crash (libwebrtc logs through it).
 void impl_syslog(int prio, const char *f, AVaList *v) {
   char buf[4096];
   a_vsnprintf(buf, sizeof buf, f, v);
   static const char android_prio[8] = {7, 7, 7, 6, 5, 4, 4, 3};  // LOG_EMERG..LOG_DEBUG -> F F F E W I I D
-  fprintf(stderr, "%s/syslog: %s\n", log_level(android_prio[prio & 7]), buf);
+  bionic_log(android_prio[prio & 7], "syslog", buf);
 }
 THUNK(syslog_thunk, 2, impl_syslog)
 static void s_vsyslog(int prio, const char *f, AVaList *v) {
@@ -393,7 +414,7 @@ static void s_vsyslog(int prio, const char *f, AVaList *v) {
   impl_syslog(prio, f, &c);
 }
 
-// Android's log buffers (main, crash, ...) are all stderr here.
+// Android's log buffers (main, crash, ...) are all one here.
 int impl_log_buf_print(int buf, int prio, const char *tag, const char *f, AVaList *v) { return impl_log_print(prio, tag, f, v); }
 THUNK(log_buf_print_thunk, 4, impl_log_buf_print)
 static int s_log_buf_write(int buf, int prio, const char *tag, const char *msg) { return s_log_write(prio, tag, msg); }
@@ -995,12 +1016,13 @@ static int is_detached(pthread_t t) {
 static void thread_exiting(void *unused) { set_detached(pthread_self(), 0); }
 static void make_exit_key(void) { pthread_key_create(&exit_key, thread_exiting); }
 
-typedef struct { void *(*fn)(void *); void *arg; } ThreadStart;
+typedef struct { void *(*fn)(void *); void *arg, *signals; } ThreadStart;
 void jt_alt_install(void);  // jnibridge.c: an alternate signal stack, so a stack overflow is reported (issue 876)
 static void *thread_start(void *p) {
   ThreadStart s = *(ThreadStart *)p;
   free(p);
   jt_alt_install();
+  signals_begin(s.signals);
   pthread_setspecific(exit_key, (void *)1);  // so thread_exiting runs
   return s.fn(s.arg);
 }
@@ -1043,9 +1065,11 @@ static int s_pthread_create(pthread_t *t, const AAttr *a, void *(*fn)(void *), v
   int detach = a && a->detach;
   if (detach) pthread_attr_setdetachstate(&h, PTHREAD_CREATE_DETACHED);
   ThreadStart *s = malloc(sizeof *s);
-  *s = (ThreadStart){fn, arg};
   pthread_mutex_lock(&detached_lock);
+  void *signals = signals_new_thread();
+  *s = (ThreadStart){fn, arg, signals};
   int r = pthread_create(t, &h, thread_start, s);
+  signals_made(signals, r ? NULL : *t, r);
   if (r) free(s);
   else set_detached_locked(*t, detach);
   pthread_mutex_unlock(&detached_lock);
@@ -1109,7 +1133,7 @@ __attribute__((constructor)) static void find_thread_number(void) {
   name_thread = (int (*)(pthread_t, const char *))dlsym(RTLD_DEFAULT, "apksim_name_thread");
   thread_name = (int (*)(pthread_t, char *))dlsym(RTLD_DEFAULT, "apksim_thread_name");
 }
-static long s_gettid(void) {
+long bionic_gettid(void) {
   if (thread_number) return thread_number();
   uint64_t id;
   pthread_threadid_np(NULL, &id);
@@ -1214,6 +1238,12 @@ static int open_auxv(void) {
 static int s_openat(int d, const char *p, int flags, int mode) {
   if (p && p[0] == '/' && p[1] == 'p' && !strcmp(p, "/proc/self/auxv") && !(flags & 3)) return open_auxv();
   return openat(d == -100 ? AT_FDCWD : d, p, map_open_flags(flags), mode);
+}
+// The host's own, but for errno: compilers ask __errno for its address before the call and read it there after it.
+static int s_access(const char *p, int mode) {
+  int r = access(p, mode);
+  if (r) set_errno(errno);
+  return r;
 }
 static int s_open(const char *p, int flags, int mode) { return s_openat(-100, p, flags, mode); }
 static int s_open_2(const char *p, int flags) { return s_openat(-100, p, flags, 0); }
@@ -1322,7 +1352,7 @@ typedef struct {
 static pthread_mutex_t g_dual_mu = PTHREAD_MUTEX_INITIALIZER;
 static DualMap g_dual[64];
 
-static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+static void *map_file(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
   int d = flags & 3;
   if (flags & 0x10) d |= MAP_FIXED;
   if (flags & 0x20) d |= MAP_ANON;
@@ -1374,6 +1404,19 @@ static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t o
     }
   }
   return p;
+}
+static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
+  int all = PROT_READ | PROT_WRITE | PROT_EXEC, may = flags & 0x20 || fd < 0 ? all : sharedmem_limit(fd, len, prot);
+  if (may < 0) { set_errno(-may); return MAP_FAILED; }
+  void *p = map_file(addr, len, prot, flags, fd, off);
+  // Nor may mprotect give the map what the region has lost: EACCES, as on a device.
+  if (p != MAP_FAILED && may != all) mach_vm_protect(mach_task_self(), (mach_vm_address_t)p, len, TRUE, may);
+  return p;
+}
+static int s_mprotect(void *addr, size_t len, int prot) {
+  int r = mprotect(addr, len, prot);
+  if (r) set_errno(errno);
+  return r;
 }
 static void *s_mremap(void *a, size_t o, size_t n, int f, ...) {
   errno = ENOMEM;
@@ -1704,17 +1747,46 @@ static size_t s_fread_chk(void *b, size_t size, size_t count, FILE *f, size_t c)
   if (__builtin_mul_overflow(size, count, &total) || total > c) fortify_fatal("fread", total, c);
   return fread(b, size, count, bionic_file(f));
 }
+// A failure reaches the app's errno at once: an app that set its own to 0 before the call reads that otherwise.
+static ssize_t told(ssize_t r) {
+  if (r < 0) set_errno(errno);
+  return r;
+}
 static ssize_t s_pread_chk(int fd, void *b, size_t n, off_t off, size_t c) {
   if (n > c) fortify_fatal("pread", n, c);
-  return pread(fd, b, n, off);
+  return told(pread(fd, b, n, off));
 }
 static ssize_t s_pwrite_chk(int fd, const void *b, size_t n, off_t off, size_t c) {
   if (n > c) fortify_fatal("pwrite", n, c);
-  return pwrite(fd, b, n, off);
+  return told(pwrite(fd, b, n, off));
 }
 static ssize_t s_readlink_chk(const char *p, char *b, size_t n, size_t c) {
   if (n > c) fortify_fatal("readlink", n, c);
-  return readlink(p, b, n);
+  return told(readlink(p, b, n));
+}
+static ssize_t s_readlinkat_chk(int fd, const char *p, char *b, size_t n, size_t c) {
+  if (n > c) fortify_fatal("readlinkat", n, c);
+  ssize_t (*real)(int, const char *, char *, size_t) = bionic_lookup("readlinkat");
+  return told(real(fd, p, b, n));
+}
+static void *s_mempcpy_chk(void *d, const void *s, size_t n, size_t c) {
+  if (n > c) fortify_fatal("mempcpy", n, c);
+  return (char *)memcpy(d, s, n) + n;
+}
+static void *s_memrchr_chk(const void *s, int ch, size_t n, size_t c) {
+  if (n > c) fortify_fatal("memrchr", n, c);
+  for (const unsigned char *p = (const unsigned char *)s + n; p-- > (const unsigned char *)s;) if (*p == (unsigned char)ch) return (void *)p;
+  return NULL;
+}
+static char *s_getcwd_chk(char *b, size_t n, size_t c) {
+  if (b && n > c) fortify_fatal("getcwd", n, c);
+  char *r = getcwd(b, n);
+  if (!r) set_errno(errno);
+  return r;
+}
+static mode_t s_umask_chk(mode_t m) {
+  if (m & ~0777) fortify_fatal("umask", m, 0777);
+  return umask(m);
 }
 static void s_fd_set_chk(int fd, fd_set *s, size_t c) { FD_SET(fd, s); }
 static void s_fd_clr_chk(int fd, fd_set *s, size_t c) { FD_CLR(fd, s); }
@@ -1858,11 +1930,11 @@ static const Entry table[] = {
     E("sem_unlink", s_sem_unlink),
     E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_join", s_pthread_join), E("pthread_setname_np", s_pthread_setname), E("pthread_getname_np", s_pthread_getname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority), E("getpriority", s_getpriority),
     E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount), E("sched_getcpu", s_sched_getcpu),
-    E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),
+    E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", bionic_gettid),
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("fstatat64", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
-    E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("lseek", s_lseek64), E("mkostemp", s_mkostemp), E("mkostemp64", s_mkostemp), E("mkostemps", s_mkostemps), E("mkostemps64", s_mkostemps), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
+    E("access", s_access), E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("lseek", s_lseek64), E("mkostemp", s_mkostemp), E("mkostemp64", s_mkostemp), E("mkostemps", s_mkostemps), E("mkostemps64", s_mkostemps), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
     E("readdir", s_readdir), E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush),
-    E("mmap", s_mmap), E("mmap64", s_mmap), E("mremap", s_mremap), E("madvise", s_madvise), E("mincore", s_mincore), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
+    E("mmap", s_mmap), E("mmap64", s_mmap), E("mprotect", s_mprotect), E("mremap", s_mremap), E("madvise", s_madvise), E("mincore", s_mincore), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
     E("clock_gettime", s_clock_gettime), E("clock_getres", s_clock_getres), E("syscall", s_syscall), E("prctl", s_prctl),
     E("__memcpy_chk", s_memcpy_chk), E("__memmove_chk", s_memmove_chk), E("__memset_chk", s_memset_chk), E("__strlen_chk", s_strlen_chk),
     E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk), E("__strcpy_chk", s_strcpy_chk), E("__strcat_chk", s_strcat_chk),
@@ -1872,6 +1944,8 @@ static const Entry table[] = {
     E("__memchr_chk", s_memchr_chk),
     E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
     E("__pwrite_chk", s_pwrite_chk), E("__readlink_chk", s_readlink_chk),
+    E("__pread64_chk", s_pread_chk), E("__pwrite64_chk", s_pwrite_chk), E("__readlinkat_chk", s_readlinkat_chk), E("__mempcpy_chk", s_mempcpy_chk),
+    E("__memrchr_chk", s_memrchr_chk), E("__getcwd_chk", s_getcwd_chk), E("__umask_chk", s_umask_chk),
     E("__gnu_strerror_r", s_gnu_strerror_r), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
     E("__cxa_finalize", s_cxa_finalize), E("__cxa_atexit", s_cxa_atexit), E("__cxa_thread_atexit_impl", s_cxa_thread_atexit),
     E("dladdr", s_dladdr), E("dl_iterate_phdr", s_dl_iterate_phdr),
@@ -1908,6 +1982,8 @@ void *bionic_lookup(const char *name) {
   void *gl = nativegl_lookup(name);
   if (gl) return gl;
 #endif
+  void *shared = sharedmem_lookup(name);
+  if (shared) return shared;
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }

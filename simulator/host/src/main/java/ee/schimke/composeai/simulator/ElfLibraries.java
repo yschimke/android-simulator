@@ -37,6 +37,14 @@ public final class ElfLibraries {
 
   private static final String AREA = "native library";
 
+  /**
+   * AHardwareBuffer's functions, which the loader has only failing stubs of, as a device's fail
+   * without the memory for one. No reason to refuse a library: neither allocate nor
+   * fromHardwareBuffer gives a buffer to call the others with. React Native's Nitro modules all
+   * need libNitroModules, which imports them for the rare module that passes such a buffer.
+   */
+  private static final String HARDWARE_BUFFER = "AHardwareBuffer_";
+
   /** Names an error lists before "and N more". */
   private static final int LISTED = 12;
 
@@ -240,6 +248,7 @@ public final class ElfLibraries {
       served.addAll(entry.getValue().exports);
       Set<String> imports = new LinkedHashSet<>(entry.getValue().imports);
       imports.removeAll(served);
+      imports.removeIf(name -> name.startsWith(HARDWARE_BUFFER));
       List<String> missing = ElfLoaderBridge.unserved(List.copyOf(imports));
       if (missing.isEmpty()) continue;
       String who =

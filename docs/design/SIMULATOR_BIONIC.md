@@ -19,8 +19,9 @@ that:
   with x86_64 libraries.
 
 On a Mac, and here with `ANDROID_SIMULATOR_ELF_LOADER=on`, libraries that no host build serves run in
-the [ELF loader](SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader) instead. A React Native APK keeps this
-route.
+the [ELF loader](SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader) instead. A React Native APK
+takes this route unless the loader is
+[asked for](SIMULATOR_NATIVE_LIBRARIES.md#react-native-on-the-loader).
 
 ## Why it can work
 

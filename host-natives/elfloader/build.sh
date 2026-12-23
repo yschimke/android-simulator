@@ -10,8 +10,8 @@
 #   which clang does not have for x86_64).
 #
 # The JNI and JVMTI headers come from JAVA_HOME. upstream/ is apksim's, unmodified (README.md);
-# simulator.c, dlopen.c and onload.c are ours. The file lists and flags are those of apksim's scripts/build-native.sh, less
-# the files README.md names as left out.
+# simulator.c, dlopen.c, onload.c and resolve.c are ours. The file lists and flags are those of
+# apksim's scripts/build-native.sh, less the files README.md names as left out.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$1"
@@ -25,26 +25,26 @@ if [[ -z "$java_home" && "$(uname -s)" == Darwin ]]; then java_home="$(/usr/libe
   exit 1
 }
 
-# bionic_common.c is built through dlopen.c, and jnibridge.c or linux/jnibridge_linux.c through
-# onload.c.
-common=(elfloader.c bionic_libc.c bionic_wchar.c jnigraphics.c assets.c alooper.c
+# elfloader.c is built through resolve.c, bionic_common.c through dlopen.c, and jnibridge.c or
+# linux/jnibridge_linux.c through onload.c.
+common=(bionic_signals.c sharedmem.c bionic_libc.c bionic_wchar.c jnigraphics.c assets.c alooper.c
   atrace.c crashnotes.c rawsyscalls.c)
 case "$os-$arch" in
   Darwin-arm64)
-    mac=(bionic.c bionic_sys.c bionic_net.c bionic_events.c)
+    mac=(bionic.c bionic_sys.c bionic_net.c bionic_events.c bionic_inotify.c)
     # xlocale.h: an older SDK's locale.h does not declare locale_t, which elfloader.h uses.
     # shellcheck disable=SC2086 # CC may carry arguments (zig cc -target ...)
     ${CC:-clang} -O2 -dynamiclib -Wno-deprecated-declarations -include xlocale.h \
       -I"$java_home/include" -I"${JNI_MD_DIR:-$java_home/include/darwin}" \
       -install_name @rpath/libelfloader.dylib -o "$out/libelfloader.dylib" \
-      "${common[@]/#/$up/}" "${mac[@]/#/$up/}" "$here/simulator.c" "$here/dlopen.c" "$here/onload.c"
+      "${common[@]/#/$up/}" "${mac[@]/#/$up/}" "$here/simulator.c" "$here/dlopen.c" "$here/onload.c" "$here/resolve.c"
     ;;
   Linux-x86_64)
     linux=(linux/bionic_linux.c)
     # shellcheck disable=SC2086
     ${CC:-gcc} -O2 -shared -fPIC -D_GNU_SOURCE -include "$here/compat.h" -I"$java_home/include" -I"$java_home/include/linux" \
       -Wl,-soname,libelfloader.so -o "$out/libelfloader.so" \
-      "${common[@]/#/$up/}" "${linux[@]/#/$up/}" "$here/simulator.c" "$here/dlopen.c" "$here/onload.c" -ldl -lm -lpthread
+      "${common[@]/#/$up/}" "${linux[@]/#/$up/}" "$here/simulator.c" "$here/dlopen.c" "$here/onload.c" "$here/resolve.c" -ldl -lm -lpthread
     ;;
   *)
     echo "elfloader: no build for $os $arch (macOS arm64 and Linux x86_64 only)" >&2

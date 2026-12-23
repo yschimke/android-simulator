@@ -14,7 +14,8 @@ from="$1"
 commit="$(git -C "$from" rev-parse --verify "${2:-origin/main}^{commit}")"
 
 native=(elfloader.c elfloader.h bionic.c bionic_common.c bionic_libc.c bionic_sys.c bionic_wchar.c
-  bionic_net.c bionic_events.c jnibridge.c jninames.h jnigraphics.c assets.c alooper.c atrace.c
+  bionic_net.c bionic_events.c bionic_inotify.c bionic_signals.c sharedmem.c jnibridge.c
+  jniclasses.h jninames.h jnigraphics.c assets.c alooper.c atrace.c
   crashnotes.c rawsyscalls.c native_census.h ndk_returns.h gles_abi.h linux/bionic_linux.c
   linux/jnibridge_linux.c)
 java=(ElfLoader HostOs JniNames NativeAssets NativeBitmaps NativeLoopers NativeTrace)

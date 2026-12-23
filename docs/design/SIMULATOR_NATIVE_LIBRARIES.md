@@ -331,8 +331,12 @@ What it does not do:
 - **Graphics, audio, media and camera from native code:** `gl*`, `egl*`, `vk*`, `AAudio*`,
   OpenSL ES, `ANativeWindow_*`, `AMedia*` and `ACamera*` are refused. Java's OpenGL ES is not
   affected.
-- **React Native and Flutter:** a React Native APK never takes the loader, and Flutter's Android
-  engine is left out of it.
+- **React Native unless asked, and Flutter:** a React Native APK takes the loader only with
+  `ANDROID_SIMULATOR_ELF_LOADER=on` ([below](#react-native-on-the-loader)). Flutter's Android engine is
+  left out of it.
+- **C++ exceptions through some libraries:** one built without its own unwinder (Reanimated)
+  imports Android's `_Unwind_Resume`. It loads, but an exception passing through a function of its
+  that has something to clean up ends the app, with a line in the log that says so.
 - **JNA:** it opens libraries itself, so only its host builds load.
 - **Calls the hook cannot see:** a library loaded by reflection, or through a method reference.
 - **Libraries that call each other:** a library's imports are bound as it loads, after the libraries
@@ -364,6 +368,40 @@ downloaded release, which macOS quarantines, has not been tried.
 
 The macOS build needs the macOS 14.4 SDK or later. The tests' Android libraries are checked in for both ABIs
 (`simulator/host/src/test/elf-fixture`).
+
+### React Native on the loader
+
+With `ANDROID_SIMULATOR_ELF_LOADER=on`, all of a React Native APK's libraries run in the loader, with
+no host builds beside them. `SoLoaderHost` asks it for each library, and initializes the names
+merged into one as the app asks for them: the loader's `FindClass` leaves a class uninitialized, as
+ART's does, where HotSpot's own runs its `<clinit>`.
+
+The apps of [App Integration](SIMULATOR_BIONIC.md#open-source-react-native-apps), each to the first
+screen its scenario waits for, on Linux x86_64:
+
+| App | Bionic route | Loader | Peak memory, bionic route | Peak memory, loader |
+| --- | --- | --- | --- | --- |
+| LNReader 2.1.5 | 8.9 s | 9.3 s | 694 MB | 712 MB |
+| Joplin 3.7.14 | 7.2 s | 7.7 s | 750 MB | 750 MB |
+| Mattermost 2.46.2 | 7.4 s | 7.9 s | 834 MB | 843 MB |
+| Paperless Mobile 1.4.0 | 6.6 s | 6.1 s | 570 MB | 522 MB |
+| Standard Notes 3.203.3 | 6.0 s | 6.5 s | 570 MB | 629 MB |
+| Status (2025-10-24) | aborts at boot | 7.8 s | - | 755 MB |
+
+Each time is the scenario's, from launch to that screen, and each number the median of three
+launches with warm caches, run in turn, one at a time, on a 4-core VM. Launches of the
+same app vary by up to a second and a half, more than the routes differ.
+
+What it took besides apksim's loader as it is, all in `host-natives/elfloader` and `ElfLibraries`:
+
+- **`AHardwareBuffer_*`** no longer has a library refused: `libNitroModules.so` imports it, and the
+  loader's failing stubs do for an app that has no such buffer.
+- **`_Unwind_Resume`**, above.
+- **Go's thread slot** (Status's `libgojni.so`): Go took bionic's `TLS_SLOT_APP`, `%fs:0x10`, where
+  glibc keeps a pointer to the thread. It is told that `android_get_device_api_level` is missing,
+  and then looks for a slot itself.
+- **The log and `stderr`:** Go puts a pipe over file descriptor 2 and logs what it reads from it, so
+  the loader's log went round until the pipe was full. The loader logs to a copy of the first one.
 
 ## The test app
 

@@ -6,11 +6,17 @@
 //   a Mac without ANGLE, so an import of theirs stays unserved;
 // - dev.apksim.ElfLoaderBridge.nativeUnserved, by which Java learns what a library needs that the
 //   loader has no implementation of before the library is loaded;
+// - simulator_lookup, which adds to the functions upstream has (resolve.c);
 // - simulator_dlopen, by which a library that native code opens is checked the same way (dlopen.c);
+// - simulator_dlsym, by which Go's runtime finds a thread-local slot that is free (dlopen.c);
 // - simulator_elf_find, by which a library whose JNI_OnLoad fails fails to load (onload.c).
+#include <fcntl.h>
 #include <jni.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -38,6 +44,37 @@ static JavaVM *vm;
 static jclass bridge;
 static jmethodID refusal;  // ElfLoaderBridge.refusal(String path): why not to load it, or null
 
+#ifdef __linux__
+FILE *simulator_stderr;  // compat.h says why
+
+__attribute__((constructor)) static void keep_stderr(void) {
+#undef stderr
+  int fd = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
+  simulator_stderr = fd < 0 ? NULL : fdopen(fd, "w");
+  if (simulator_stderr) setvbuf(simulator_stderr, NULL, _IONBF, 0);
+  else simulator_stderr = stderr;
+#define stderr simulator_stderr
+}
+#endif
+
+// Android's libc has the C++ unwinder's _Unwind_Resume, and a library built without its own (React
+// Native's Reanimated) imports it, to go on with an exception once its own cleanup has run. Upstream
+// has none, and the host's (libgcc) cannot go on from where the APK's libc++_shared, with LLVM's
+// unwinder, began. So the library loads, and an exception that passes through it ends the app, with
+// the reason in its log. The function never returns: the code after a call to it is not there.
+static void unwind_resume(void *exception) {
+  (void)exception;
+  fprintf(stderr, "[simulator] a C++ exception passed through a library that uses Android's own unwinder "
+                  "(_Unwind_Resume), which the ELF loader does not have\n");
+  abort();
+}
+
+// upstream's bionic_lookup, and what is only here.
+void *simulator_lookup(const char *name) {
+  void *found = bionic_lookup(name);
+  return !found && !strcmp(name, "_Unwind_Resume") ? (void *)unwind_resume : found;
+}
+
 // Those of [names] that the shim has nothing for: elfloader.c's resolve() asks the same function,
 // after the libraries it has loaded, and gives what is left a stub.
 JNIEXPORT jobjectArray JNICALL Java_dev_apksim_ElfLoaderBridge_nativeUnserved(
@@ -56,7 +93,7 @@ JNIEXPORT jobjectArray JNICALL Java_dev_apksim_ElfLoaderBridge_nativeUnserved(
     jstring name = (*env)->GetObjectArrayElement(env, names, i);
     const char *s = (*env)->GetStringUTFChars(env, name, NULL);
     if (!s) return NULL;
-    if (!bionic_lookup(s)) (*env)->SetObjectArrayElement(env, found, missing++, name);
+    if (!simulator_lookup(s)) (*env)->SetObjectArrayElement(env, found, missing++, name);
     (*env)->ReleaseStringUTFChars(env, name, s);
     (*env)->DeleteLocalRef(env, name);
   }
@@ -133,4 +170,39 @@ Module *simulator_dlopen(const char *path, char *err, size_t errlen) {
   }
   if (attached) (*vm)->DetachCurrentThread(vm);
   return refused ? NULL : elf_load(path, err, errlen);
+}
+
+#if defined(__linux__) && defined(__x86_64__)
+// Go keeps each thread's goroutine in a word of the thread's own block, found once per process
+// (runtime/cgo's gcc_android.c, inittls). Where libc has android_get_device_api_level, Android 10's
+// mark, it takes bionic's TLS_SLOT_APP, %fs:0x10. glibc keeps a pointer to the thread there: a Go
+// library's first call from Java took that for its goroutine and crashed. Told that the function is
+// missing, Go does as it did before Android 10: it makes a pthread key and looks for the key's value
+// in the 128 words from %fs:0. glibc has its first 15 keys there.
+enum { GO_KEYS = 4 };
+static pthread_key_t go_keys[GO_KEYS];
+static _Atomic int go_keys_left;
+
+// Kept until a Go library asks, as other libraries' keys could take all the low ones by then.
+__attribute__((constructor)) static void keep_go_keys(void) {
+  for (int n = 0; n < GO_KEYS && !pthread_key_create(&go_keys[n], NULL); n++) go_keys_left = n + 1;
+}
+
+static int is_go(const void *caller) {
+  Module *m = elf_module_for(caller);
+  return m && elf_find(m, "x_cgo_inittls");
+}
+#endif
+
+// A function of Android's libraries that code at [caller] asks dlsym for.
+void *simulator_dlsym(const char *name, const void *caller) {
+#if defined(__linux__) && defined(__x86_64__)
+  if (!strcmp(name, "android_get_device_api_level") && is_go(caller)) {
+    // Go makes its key next, and pthread_key_create gives the lowest that is free.
+    int n = atomic_fetch_sub(&go_keys_left, 1);
+    if (n > 0) pthread_key_delete(go_keys[n - 1]);
+    return NULL;
+  }
+#endif
+  return simulator_lookup(name);
 }

@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -63,7 +64,20 @@ public final class SoLoaderHost {
   /** Logical names whose initializer is running now, left out of the sweep. Guarded by LOADED. */
   private static final Set<String> RUNNING = new HashSet<>();
 
+  /** Loads a library by its name in a launch with the ELF loader; null in any other. */
+  private static volatile Consumer<String> elfLoader;
+
   private SoLoaderHost() {}
+
+  /**
+   * Has [loader] ({@code ElfLibraries.loadLibrary}) load what the app asks SoLoader for. That
+   * loader links a library's dependencies itself, and its {@code FindClass} leaves a class
+   * uninitialized, as ART's does: the merged names are then initialized as they are asked for, as
+   * on a device, not all with the first ({@link #mergedNames}).
+   */
+  static void elfLoader(Consumer<String> loader) {
+    elfLoader = loader;
+  }
 
   /** Forgets which merged names have run. For tests. */
   static void forgetInitialized() {
@@ -83,6 +97,7 @@ public final class SoLoaderHost {
     String mapped = map == null ? null : map.apply(shortName);
     if (mapped == null) mapped = shortName;
     boolean merged = onLoad != null && !mapped.equals(shortName);
+    Consumer<String> elf = elfLoader;
     // Held across the load and the merged library's initializer, as SoLoader holds its own:
     // another thread asking for the same library waits for it (and its JNI_OnLoad) to finish, or
     // to fail and be tried again, rather than returning while it is still loading. The lock is
@@ -91,9 +106,13 @@ public final class SoLoaderHost {
       deepBindBionic();
       boolean first = !LOADED.contains(mapped);
       if (first) {
-        File file = onLibraryPath(System.mapLibraryName(mapped));
-        if (file != null) loadDependencies(file, new HashSet<>());
-        System.loadLibrary(mapped);
+        if (elf != null) {
+          elf.accept(mapped);
+        } else {
+          File file = onLibraryPath(System.mapLibraryName(mapped));
+          if (file != null) loadDependencies(file, new HashSet<>());
+          System.loadLibrary(mapped);
+        }
         LOADED.add(mapped);
       }
       // A merged library's per-name JNI_OnLoad runs once per logical name, and is recorded only
@@ -102,7 +121,7 @@ public final class SoLoaderHost {
         initialize(mapping, onLoad, shortName);
         // Then every other name merged into the same library, while this is still the app's first
         // touch of it ({@link #mergedNames} says why).
-        if (ALL_INITIALIZED.add(mapped)) {
+        if (elf == null && ALL_INITIALIZED.add(mapped)) {
           for (String name : mergedNames(mapping, map, mapped)) {
             if (INITIALIZED.contains(name) || RUNNING.contains(name)) continue;
             try {

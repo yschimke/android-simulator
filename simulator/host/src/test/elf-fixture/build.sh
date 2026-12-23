@@ -30,5 +30,7 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   lib libelfcircleb.so "$here/circle.c" -lelfcirclea
   lib libelfcirclea.so "$here/circle.c" -lelfcircleb
   lib libelfunserved.so "$here/unserved.c" -lGLESv2 -laaudio
+  # Without the NDK's own unwinder, so that _Unwind_Resume is left to be Android's.
+  lib libelfborrows.so "$here/borrows.c" -nostdlib -lnativewindow -ldl -lc
   lib libelfneedsunserved.so "$here/needsunserved.c" -lelfunserved
 done

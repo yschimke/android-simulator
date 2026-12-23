@@ -378,6 +378,11 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
     if (elf != null) SoLoaderHost.linkBionicLibraries(lib, elf.getPath());
   }
 
+  /** In a launch with the ELF loader, SoLoader's loads go through it as the app's own do. */
+  static void soLoader() {
+    if (ElfLibraries.active()) SoLoaderHost.elfLoader(ElfLibraries::loadLibrary);
+  }
+
   /**
    * Ensures {@code <dataDir>/shared_prefs} exists before {@code Application.onCreate()} installs
    * {@code StrictMode}; otherwise first-time {@code ContextImpl.getPreferencesDir()} calls {@code
@@ -698,6 +703,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       // Composables' names, for the Compose tree, from the app's first composition on.
       ComposeTree.collectSourceInformation(app.getClassLoader());
       nativeLibraryDir(app);
+      soLoader();
       // Which of the app's processes this is, and their shared data directory, before a file opens.
       AppProcesses.install(app);
       // Its services in its other processes, and other apps', from its onCreate on.
