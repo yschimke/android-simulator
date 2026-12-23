@@ -580,6 +580,7 @@ class SimulatorMcp(
           if (args.boolean("experimental") == true) add("--experimental")
           args.string("pairQualifiers")?.let { addAll(listOf("--pair-qualifiers", it)) }
           args.string("firebaseEmulator")?.let { addAll(listOf("--firebase-emulator", it)) }
+          if (args.boolean("firebaseLive") == true) add("--firebase-live")
           args.string("firebaseProject")?.let { addAll(listOf("--firebase-project", it)) }
           installs.forEach { addAll(listOf("--install", it.path)) }
           watchfaceArg?.let { addAll(listOf("--watchface", it)) }
@@ -2083,6 +2084,7 @@ class SimulatorMcp(
             "pairModule":{"type":"string","description":"With project: the Wear OS app module to build and pair as the watch (e.g. :wearApp)."},
             "pairQualifiers":{"type":"string","description":"The paired watch's display qualifiers (default a large round watch)."},
             "firebaseEmulator":{"type":"string","description":"Connect Firebase SDKs to a Firebase Local Emulator Suite: 'auth', 'auth,firestore', 'auto', 'auth=9099,...', 'auth=builtin' (the simulator's own, no Firebase CLI needed), or a firebase.json path."},
+            "firebaseLive":{"type":"boolean","description":"Let the app reach the real Firebase, which is refused by default: only when the user asks, since the app then writes to its production project."},
             "firebaseProject":{"type":"string","description":"Firebase project ID override for emulator wiring (defaults to .firebaserc, the APK's project_id resource, or demo-simulator)."},
             "install":{"type":"array","items":{"type":"string"},"description":"Additional APKs to install on the same simulated device (shared DeviceBus), e.g. a complication provider or Watch Face Push app."},
             "watchface":{"type":"string","description":"Wear: initial watch face to activate on launch — an APK path, a package name, or a WatchFaceService component (pkg/.Cls). Implies launcher on Wear."},

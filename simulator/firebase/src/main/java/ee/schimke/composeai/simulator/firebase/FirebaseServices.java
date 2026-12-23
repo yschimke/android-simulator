@@ -441,6 +441,8 @@ public final class FirebaseServices {
       out.put("emulators", config.toJson());
       out.put("wiring", lastWiring);
       out.put("authEmulator", authEmulatorOn());
+      out.put("live", FirebaseBackend.live());
+      out.put("uploadsKept", FirebaseBackend.uploadsKept());
       if (lastDiscoveryError != null) out.put("discoveryError", lastDiscoveryError);
       if (appOptions.length() > 0) out.put("appOptions", appOptions);
       out.put("fcm", messaging.statusJson());

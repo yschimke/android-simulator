@@ -7353,6 +7353,28 @@ Not yet: video codecs (Media3 writes MP4 with its own muxer).
 The simulator supports both **real Firebase Local Emulator Suite backends** and **local platform
 emulation** for Firebase services that have no official emulator:
 
+- <a id="the-real-firebase"></a>**The real Firebase is off by default.** An app under test should
+  not write to its production project, so the simulator refuses the hosts only Firebase's SDKs talk
+  to, as if they did not resolve. `--firebase-live` (`firebaseLive` over MCP, or in a `--state`
+  file's `launch`) lets them through.
+
+  | Service | Default | Instead |
+  | --- | --- | --- |
+  | Telemetry uploads (Crashlytics, Sessions, Performance, Cloud Messaging's own events) | taken in the simulator, never sent, so the SDK neither logs a failure nor retries | `status` counts them as `uploadsKept`; [the privacy audit](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) sees each |
+  | Analytics | `logEvent`, user properties and ids are captured; the SDK's own upload is refused | `analyticsEvents` |
+  | Installations | a local id and token | |
+  | Cloud Messaging | a local token | `fcmSend` |
+  | Remote Config | a fetch fails as it does offline, leaving the app's defaults | `remoteConfigSet` |
+  | Auth | refused | `--firebase-emulator auth=builtin`, or `auth` |
+  | Firestore, Realtime Database | refused: the SDKs work from their offline cache | `--firebase-emulator firestore`, `database` |
+  | App Check, In-App Messaging, Data Connect, AI Logic, ML | refused | |
+  | Cloud Storage, Functions, Hosting | reachable: apps also use them by plain URL, such as an image's download link | `--firebase-emulator storage`, `functions` |
+
+  With `--firebase-live`, sign-in with the simulated Google account still fails, as real Firebase
+  checks its token's signature, and Cloud Messaging keeps its local token. An app whose release build
+  renamed the SDK's classes loses the stand-ins for telemetry and installations, but its hosts are
+  still refused. `--disable-plugin firebase` turns all of this off, the refusal with it. A page in a
+  Chromium WebView has its own network stack and is not covered.
 - **`10.0.2.2` host-alias routing.** `NetworkGate` rewrites connections to `10.0.2.2` (the Android
   Emulator host alias) to `127.0.0.1` automatically, so APKs that already call
   `useEmulator("10.0.2.2", ...)` reach a running local emulator suite directly.
@@ -7436,7 +7458,7 @@ emulation** for Firebase services that have no official emulator:
   a key from the keystore, which a restart empties. `{"cmd":"firebase","authEmulator":true}`, or **Auth emulator** in the
   Firebase control panel, turns it on in a running app and `false` turns it off. Firebase's SDK has
   no way back from an emulator, so off leaves the app on it, refusing new sign-ins (an account
-  signed in stays so); a relaunch without the flag is back on the real Firebase. As with the real
+  signed in stays so); a relaunch without the flag has no Auth ([above](#the-real-firebase)). As with the real
   emulator, nobody signs the tokens, so an app's own server that verifies them refuses them.
 
 ## Plugins

@@ -96,40 +96,9 @@ public final class FirebaseAnalyticsHost {
     }
   }
 
-  private static volatile java.lang.reflect.Method privacyAuditMethod;
-  private static volatile boolean privacyAuditResolved;
-
   private static void notifyPrivacyAudit(String detail, String payload) {
-    if (!privacyAuditResolved) {
-      try {
-        Class<?> cls =
-            Class.forName("ee.schimke.composeai.simulator.privacy.PrivacyAudit");
-        privacyAuditMethod =
-            cls.getMethod(
-                "recordSdkTelemetry",
-                String.class,
-                String.class,
-                String.class,
-                String.class,
-                String.class);
-      } catch (ReflectiveOperationException ignored) {
-      } finally {
-        privacyAuditResolved = true;
-      }
-    }
-    java.lang.reflect.Method m = privacyAuditMethod;
-    if (m != null) {
-      try {
-        m.invoke(
-            null,
-            "com.google.firebase.analytics",
-            "app-measurement.com",
-            "firebase",
-            detail,
-            payload);
-      } catch (ReflectiveOperationException ignored) {
-      }
-    }
+    SdkTelemetryAudit.record(
+        "com.google.firebase.analytics", "app-measurement.com", detail, payload);
   }
 
   public static void setCollectionEnabled(boolean enabled) {

@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -58,6 +59,10 @@ public final class NetworkGate {
   private static volatile long latencyMs;
   private static volatile long kbps;
   private static volatile List<String> blocked = Collections.emptyList();
+
+  /** Refused for the whole run by the simulator's own stand-ins, whatever {@link #blocked} says. */
+  private static volatile List<String> standIns = Collections.emptyList();
+
   private static volatile boolean lan = true;
   private static volatile Map<String, String> lanHosts = Collections.emptyMap();
 
@@ -136,6 +141,20 @@ public final class NetworkGate {
     return state();
   }
 
+  /**
+   * Refuses [hosts] (a name, or {@code *.suffix}) for the rest of the run: real backends the
+   * simulator stands in for. Apart from {@link #configure}'s blocked hosts, which are the person's
+   * and which each change of the network replaces. {@code host/path} refuses only the URLs under
+   * that path, for a host with other services on it, and only {@code HttpURLConnection}'s: OkHttp
+   * would retry without end on an exception from its proxy selection.
+   */
+  public static synchronized void refuseHosts(Collection<String> hosts) {
+    Set<String> next = new LinkedHashSet<>(standIns);
+    for (String host : hosts) next.add(host.toLowerCase(Locale.ROOT));
+    standIns = List.copyOf(next);
+    Resolver.clearCache();
+  }
+
   private static final List<Runnable> lanLost = new java.util.concurrent.CopyOnWriteArrayList<>();
 
   /**
@@ -193,6 +212,7 @@ public final class NetworkGate {
     state.put("latencyMs", latencyMs);
     state.put("kbps", kbps);
     state.put("blocked", new ArrayList<>(blocked));
+    state.put("standIns", new ArrayList<>(standIns));
     state.put("seams", new ArrayList<>(seams));
     state.put("refused", refused.get());
     state.put("cut", cut.get());
@@ -259,7 +279,21 @@ public final class NetworkGate {
   static boolean isBlocked(String host) {
     if (host == null) return false;
     String name = host.toLowerCase(Locale.ROOT);
-    for (String rule : blocked) {
+    return matches(name, blocked) || matches(name, standIns);
+  }
+
+  /** Whether [uri] is under a {@code host/path} of {@link #refuseHosts}. */
+  static boolean isRefusedPath(URI uri) {
+    if (uri.getHost() == null || uri.getPath() == null) return false;
+    String at = uri.getHost().toLowerCase(Locale.ROOT) + uri.getPath();
+    for (String rule : standIns) {
+      if (rule.indexOf('/') >= 0 && at.startsWith(rule)) return true;
+    }
+    return false;
+  }
+
+  private static boolean matches(String name, List<String> rules) {
+    for (String rule : rules) {
       if (rule.startsWith("*.")) {
         if (name.endsWith(rule.substring(1)) || name.equals(rule.substring(2))) return true;
       } else if (name.equals(rule)) {
@@ -440,6 +474,10 @@ public final class NetworkGate {
     public List<java.net.Proxy> select(URI uri) {
       IOException cleartext = CleartextGate.uriRefusal(uri);
       if (cleartext != null) throw NetworkGate.<RuntimeException>sneaky(cleartext);
+      if (isRefusedPath(uri) && !CleartextGate.fromOkHttp()) {
+        countRefusal();
+        throw NetworkGate.<RuntimeException>sneaky(unknownHost(uri.getHost()));
+      }
       if (delegate == null
           || unreachable(uri.getHost())
           || (isLanName(uri.getHost()) && !hostAliasViaProxy)

@@ -35,6 +35,7 @@
         "networkReplayMiss": { "enum": ["fail", "pass", "error"], "description": "What an unmatched request does under networkReplay." },
         "image": { "type": "string" },
         "firebaseEmulator": { "type": "string" },
+        "firebaseLive": { "type": "boolean", "description": "Let the app reach the real Firebase, refused by default." },
         "firebaseProject": { "type": "string" },
         "widget": { "type": ["string", "array"] }
       },

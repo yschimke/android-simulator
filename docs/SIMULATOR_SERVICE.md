@@ -154,6 +154,10 @@ may reach. `config.firebaseAuthEmulator` starts the app on the simulator's own A
 JVM: it needs no `network`, `allowHosts` or egress. Off by default. Either way, **Auth emulator** in
 the viewer's Firebase panel turns it on or off in a running session, for that session.
 
+**The real Firebase is refused.** No session reaches the hosts only Firebase's SDKs talk to, even
+where `allowHosts` names one, and telemetry uploads are taken in the session
+([SIMULATOR.md](SIMULATOR.md#the-real-firebase)). Storage, Functions and Hosting follow `allowHosts`.
+
 ## Apps with native code
 
 A jailed simulator has no network to download host builds of an app's native libraries (AndroidX

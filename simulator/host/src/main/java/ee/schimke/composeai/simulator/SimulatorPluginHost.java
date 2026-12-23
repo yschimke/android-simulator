@@ -284,6 +284,11 @@ final class SimulatorPluginHost {
     }
 
     @Override
+    public void refuseHosts(java.util.Collection<String> hosts) {
+      ee.schimke.composeai.simulator.net.NetworkGate.refuseHosts(hosts);
+    }
+
+    @Override
     public long currentTimeMillis() {
       return SimulatorClock.nowMillis();
     }
