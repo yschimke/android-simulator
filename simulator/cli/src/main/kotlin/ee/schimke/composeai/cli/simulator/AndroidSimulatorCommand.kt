@@ -3637,7 +3637,14 @@ class AndroidSimulatorCommand(
         apk,
         bundled = { SimulatorRuntimeSupport.locateSidecarDir(ElfLoader.SIDECAR) },
       )
-      ?.let { loader -> ElfLoader.prepare(apk, loader, HostNativesProvision.cacheRoot()) }
+      ?.let { loader ->
+        ElfLoader.prepare(
+          apk,
+          loader,
+          HostNativesProvision.cacheRoot(),
+          standIns = bionicSidecar(),
+        )
+      }
       ?.let { dir ->
         return HostNatives(emptyList(), ElfLoader.properties(dir))
       }
@@ -3657,6 +3664,11 @@ class AndroidSimulatorCommand(
         sdk = options.sdk,
         fetcher = fetcher,
         noNetwork = environment.isOffline(),
+        ownJna =
+          ElfLoader.runsJna(
+            apk,
+            bundled = { SimulatorRuntimeSupport.locateSidecarDir(ElfLoader.SIDECAR) },
+          ),
       )
     // A Flutter app's engine: the shim named libflutter.so, over Flutter's Linux embedder engine.
     val flutter =
@@ -3684,6 +3696,7 @@ class AndroidSimulatorCommand(
             HostNativesProvision.cacheRoot(),
             skip = resolved.served,
             exclude = engine,
+            standIns = bionicSidecar(),
           )
         }
     val rest =

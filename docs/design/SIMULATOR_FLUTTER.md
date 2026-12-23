@@ -158,14 +158,19 @@ Flutter 3.50.3, a debug build) in a service, from its provisioned engine:
   nothing in their area); `spawn` throws `UnsupportedOperationException`.
 - **GPU rendering.** Frames come from the embedder's software renderer, not from Impeller on a GPU,
   so pixel output is close to, not identical to, a device's.
-- **Native code in plugins.** A plugin's own `.so` goes the way of every other app library: a host
-  build or the bionic route.
+- **Native code in plugins, on the bionic route.** A plugin's own `.so` goes the way of every other
+  app library. On the ELF loader
+  ([SIMULATOR_NATIVE_LIBRARIES.md](SIMULATOR_NATIVE_LIBRARIES.md)) Dart opens them too
+  (`DynamicLibrary.open`, `@Native` functions and native assets): the shim points the engine's
+  imports of `dlopen`, `dlsym`, `dlclose` and `dlerror` at functions of its own, which ask the loader
+  first and glibc after it. An app with `sqlite3` 3.9.3, a library of its own and
+  `path_provider_android` 2.3.2 runs there (Flutter 3.50.4, a debug build).
 - **`package:jni`** (`libdartjni.so`), which `path_provider_android` 2.3+ uses in place of a
-  Pigeon channel. Its library goes the bionic route and loads, but the JVM crashes (SIGSEGV at
-  a null address in `jni_GetMethodID`, called from `libdartjni.so`'s `init` under
-  `JniPlugin.setClassLoader`) while `GeneratedPluginRegistrant` registers plugins; why its lookup
-  comes back null is not yet known. An app that pins `path_provider_android: 2.2.23` (the last Pigeon release, as
-  a `dependency_overrides` entry) runs.
+  Pigeon channel, on the bionic route: the JVM crashes (SIGSEGV at a null address in
+  `jni_GetMethodID`, called from `libdartjni.so`'s `init` under `JniPlugin.setClassLoader`) while
+  `GeneratedPluginRegistrant` registers plugins; why its lookup comes back null is not yet known. An
+  app that pins `path_provider_android: 2.2.23` (the last Pigeon release, as a
+  `dependency_overrides` entry) runs. The ELF loader runs it as it is.
 
 ## React Native, from the same work
 

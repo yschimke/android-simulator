@@ -34,7 +34,7 @@ public object ElfLoader {
   public const val PROPERTY: String = "composeai.simulator.elf.dir"
 
   /** Bumped when [prepare] changes what it writes, so cached directories are rebuilt. */
-  private const val STAMP = "elf-1"
+  private const val STAMP = "elf-2"
 
   /** dev.apksim.ElfLoader's marker that a directory holds every library of the APK. */
   private const val EXTRACTED = ".extracted"
@@ -53,15 +53,71 @@ public object ElfLoader {
 
   /**
    * The start of the names of the platform's graphics, audio, media and camera functions, which the
-   * loader has no implementation of: a library that imports one is refused when the app loads it.
+   * loader itself has no implementation of ([PLATFORM_SERVED] on Linux): a library that imports one
+   * is refused when the app loads it.
    */
   private val UNSERVED =
     Regex(
       "(gl|egl|vk)[A-Z].*|(AAudio|ANativeWindow|ASurface|AMedia|ACamera|AImage)[A-Z_].*|slCreateEngine",
     )
 
+  /** Those of [UNSERVED] that the [PLATFORM] stand-ins have. */
+  private val PLATFORM_SERVED =
+    Regex("(gl|egl)[A-Z].*|(AAudio|ANativeWindow)[A-Z_].*|slCreateEngine")
+
+  /**
+   * The stand-ins of `host-natives/bionic` that serve the loader too: the platform's EGL, OpenGL
+   * ES, windows, native main loop and audio, and `SoLoaderHost`'s own part. Its C library, logging
+   * and bitmaps are the loader's instead.
+   */
+  private val PLATFORM =
+    setOf(
+      "libbionicloader.so",
+      "libandroid.so",
+      "libEGL.so",
+      "libGLESv2.so",
+      "libGLESv3.so",
+      "libOpenSLES.so",
+      "libaaudio.so",
+      "libnativewindow.so",
+    )
+
+  /** JNA's native half. */
+  private const val JNA_DISPATCH = "libjnidispatch.so"
+
+  /** Where [prepare] puts them, in the readied directory. */
+  private const val PLATFORM_DIR = "platform"
+
   /** The system properties a simulator takes for [dir], a directory [prepare] readied. */
-  public fun properties(dir: File): Map<String, String> = mapOf(PROPERTY to dir.absolutePath)
+  public fun properties(dir: File): Map<String, String> {
+    val properties = mutableMapOf(PROPERTY to dir.absolutePath)
+    val platform = File(dir, PLATFORM_DIR)
+    if (platform.isDirectory) properties[BionicLibraries.PROPERTY] = platform.absolutePath
+    if (
+      File(dir, "runtime/${Platform.LINUX.loader}").isFile && File(dir, "lib/$JNA_DISPATCH").isFile
+    ) {
+      // The APK's JNA then loads its Android half with System.loadLibrary, as on a device, and that
+      // one's dlopen is the loader's.
+      properties["jna.nosys"] = "false"
+      properties[BionicLibraries.JNA_LIBRARY_PATH] = File(dir, "lib").absolutePath
+    }
+    return properties
+  }
+
+  /**
+   * Whether the JNA of [apk] runs in the loader, on Linux: the APK's own build of it, which opens
+   * the APK's libraries there. A host build would ask the host's linker for them instead, so then
+   * neither JNA nor a library opened through it (a UniFFI binding's) takes one.
+   */
+  public fun runsJna(
+    apk: File,
+    env: (String) -> String? = System::getenv,
+    bundled: () -> File?,
+    platform: String? = HostNatives.currentPlatformToken(),
+  ): Boolean =
+    platform == Platform.LINUX.token &&
+      JNA_DISPATCH in libraries(apk, Platform.LINUX) &&
+      loaderFor(apk, env, bundled, log = {}, platform) != null
 
   /**
    * The loader to run [apk]'s libraries with, a file, or null when this launch does without: it is
@@ -143,6 +199,8 @@ public object ElfLoader {
     skip: Set<String> = emptySet(),
     /** File names left out altogether: Flutter's Android engine. */
     exclude: Set<String> = emptySet(),
+    /** The distribution's [BionicLibraries.SIDECAR] directory, when it has one: [PLATFORM]. */
+    standIns: File? = null,
   ): File? {
     val host = Platform.entries.firstOrNull { it.token == platform } ?: return null
     ZipFile(apk).use { zip ->
@@ -158,11 +216,16 @@ public object ElfLoader {
         }
         return null
       }
+      val platformLibraries =
+        if (host != Platform.LINUX) emptyList()
+        else
+          PLATFORM.mapNotNull { File(standIns ?: return@mapNotNull null, it) }.filter { it.isFile }
       val key =
         MessageDigest.getInstance("SHA-256").run {
           update(STAMP.toByteArray())
           for (lib in libraries) update("${lib.name}:${lib.crc}:${lib.size}\n".toByteArray())
           update(loader.readBytes())
+          for (library in platformLibraries) update(library.readBytes())
           digest().joinToString("") { "%02x".format(it) }.take(32)
         }
       val dir = File(cacheRoot, "elf/$key")
@@ -176,6 +239,9 @@ public object ElfLoader {
           }
         }
         loader.copyTo(File(work, "runtime/${host.loader}"))
+        for (library in platformLibraries) {
+          library.copyTo(File(work, "$PLATFORM_DIR/${library.name}"))
+        }
         File(lib, EXTRACTED).writeText("")
         try {
           Files.move(work.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE)
@@ -201,11 +267,13 @@ public object ElfLoader {
         .listFiles { f -> f.name.endsWith(".so") }
         .orEmpty()
         .associate { it.name to runCatching { Needs.of(it.readBytes()) }.getOrNull() }
+    val platform = File(dir, PLATFORM_DIR).isDirectory
+    fun unserved(name: String) =
+      UNSERVED.matches(name) && !(platform && PLATFORM_SERVED.matches(name))
     fun runs(name: String, asking: Set<String>): Boolean {
       if (name !in libraries || name in asking) return true // the platform's, or a circle's start
       val needs = libraries[name] ?: return false
-      return needs.imports.none(UNSERVED::matches) &&
-        needs.libraries.all { runs(it, asking + name) }
+      return needs.imports.none(::unserved) && needs.libraries.all { runs(it, asking + name) }
     }
     return libraries.keys.filterTo(sortedSetOf()) { runs(it, emptySet()) }
   }

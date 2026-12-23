@@ -32,7 +32,17 @@ public final class ElfLoaderBridge {
     System.setProperty("apksim.cache", dir.toString());
     System.setProperty("apksim.runtime", dir.resolve("runtime").toString());
     System.load(HostOs.runtimeLib("libelfloader").toString());
+    nativeReady(dir.resolve("lib").toString());
+    unserved(List.of()); // which is how the native side learns of this class, for refusal
     directory = dir;
+  }
+
+  /**
+   * Has [library], one of the simulator's own that stands in for a platform library (Android's
+   * EGL, windows, audio) and is loaded already, serve the app's. False if it is not loaded.
+   */
+  public static boolean platform(Path library) {
+    return nativePlatform(library.toString());
   }
 
   /** Loads {@code lib/[fileName]} for the app: its JNI_OnLoad runs and its Java_* are bound. */
@@ -75,6 +85,11 @@ public final class ElfLoaderBridge {
 
   /** The unserved names first, then nulls (host-natives/elfloader/simulator.c). */
   private static native String[] nativeUnserved(String[] names);
+
+  /** Has native code's {@code dlopen} find the libraries in [dir] (host-natives/elfloader/onload.c). */
+  private static native void nativeReady(String dir);
+
+  private static native boolean nativePlatform(String path);
 
   private static native boolean nativeOnloadFailed();
 }

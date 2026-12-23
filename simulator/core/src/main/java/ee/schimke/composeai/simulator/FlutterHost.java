@@ -17,6 +17,7 @@ import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
@@ -71,9 +72,21 @@ public final class FlutterHost {
   public static void extractAssets(AssetManager assets, String from, String to)
       throws IOException {
     copy(assets, from, new File(to));
+    nativeAssetsForHost(new File(to, "NativeAssetsManifest.json"));
     // Before Dart runs: google_fonts finds the fonts the host keeps, and what it still fetches
     // (and fails to, offline) is filled from the host for its next try.
     GoogleFontsCache.flutterStarting();
+  }
+
+  /**
+   * Has the manifest of an app's native assets, by which Dart finds the library of an
+   * {@code @Native} function, name this host: the engine reads the entry of the system it was built
+   * for, and the APK has only Android's.
+   */
+  static void nativeAssetsForHost(File manifest) throws IOException {
+    if (!manifest.isFile()) return;
+    String json = Files.readString(manifest.toPath());
+    Files.writeString(manifest.toPath(), json.replace("\"android_x64\"", "\"linux_x64\""));
   }
 
   private static void copy(AssetManager assets, String path, File target) throws IOException {

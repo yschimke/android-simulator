@@ -9,7 +9,7 @@
  * dlopen loads, looks in its own dependencies first. The JVM's own System.load of it afterwards
  * finds it loaded and keeps that, so it still runs JNI_OnLoad and finds `Java_` symbols.
  *
- * The first load also wraps the JVM's JNI GetFieldID, through JVM TI's JNI function table: an
+ * Loading this library also wraps the JVM's JNI GetFieldID, through JVM TI's JNI function table: an
  * Android library's own JNI code asks for fields of ART's core classes by their Android names,
  * and HotSpot aborts the process on a field it lacks. java.io.FileDescriptor's int is
  * `descriptor` on Android and `fd` on OpenJDK (Material Files' libsyscall.so reads it).
@@ -72,9 +72,15 @@ static void wrapGetFieldID(JNIEnv* env) {
   ((Deallocate)(*jvmti)->entries[46])(jvmti, (unsigned char*)table);
 }
 
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
+  (void)reserved;
+  JNIEnv* env;
+  if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) == JNI_OK) wrapGetFieldID(env);
+  return JNI_VERSION_1_6;
+}
+
 JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_SoLoaderHost_deepBind(JNIEnv* env, jclass cls, jstring path) {
   (void)cls;
-  wrapGetFieldID(env);
   const char* p = (*env)->GetStringUTFChars(env, path, NULL);
   void* handle = dlopen(p, RTLD_LAZY | RTLD_LOCAL | RTLD_DEEPBIND);
   (*env)->ReleaseStringUTFChars(env, path, p);

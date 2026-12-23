@@ -281,12 +281,16 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
    * An app's native library from the directories {@code java.library.path} names now. The JVM
    * reads that property once, when it starts; a pooled simulator learns the app's libraries only
    * when its app is bound, and sets the property then. For any other launch the property is what
-   * the JVM read, and this finds what it would have.
+   * the JVM read, and this finds what it would have. Else the APK's own, in a launch with the ELF
+   * loader: Unity's player asks the app's class loader where {@code libil2cpp.so} is, and opens it.
    */
   @Override
   protected String findLibrary(String libname) {
     String found = libraryIn(System.getProperty("java.library.path", ""), libname);
-    return found != null ? found : super.findLibrary(libname);
+    if (found == null) found = super.findLibrary(libname);
+    if (found != null || !ElfLibraries.active()) return found;
+    File own = new File(ElfLibraries.libraryDir(), ElfLibraries.mapLibraryName(libname));
+    return own.isFile() ? own.getAbsolutePath() : null;
   }
 
   /** [libname]'s file in the first directory of [path] that has it, or null. */

@@ -7953,7 +7953,7 @@ What does not, or not yet:
   an `UnsatisfiedLinkError` that names what it needs. Antimine and MMKV run
   this way on an M4 Mac.
   `ANDROID_SIMULATOR_ELF_LOADER=off` turns it off; `on` has a Linux x86_64 host use it in place of
-  the bionic route, for a React Native APK too.
+  the bionic route, for a React Native APK too, and with native graphics and audio.
 
   The next is a Flutter debug APK on a Linux x86_64 host. Its `libflutter.so` is not loaded: the
   distribution's `lib-flutter/libflutter.so` stands in for it, a shim that implements the Android

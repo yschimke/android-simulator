@@ -311,6 +311,8 @@ object HostNativesProvision {
     noNetwork: Boolean =
       ee.schimke.composeai.cli.simulator.SimulatorHostEnvironment.defaultIsOffline(),
     platform: String? = currentPlatformToken(),
+    /** Whether JNA runs in the ELF loader (`ElfLoader.runsJna`): then no host build of JNA's. */
+    ownJna: Boolean = false,
   ): Resolution {
     val natives = HostNatives.readApk(apk) ?: return Resolution.NONE
     // An APK with no native code needs no index, so no network.
@@ -323,11 +325,21 @@ object HostNativesProvision {
     }
     provisionedDir(env)?.let {
       // The cache takes a build aliased under the APK's own load name; the directory stays as is.
-      return HostNatives.fromDirectory(it, apk, sdk, platform, cacheRoot(env, userHome), log)
+      return HostNatives.fromDirectory(
+        it,
+        apk,
+        sdk,
+        platform,
+        cacheRoot(env, userHome),
+        ownJna,
+        log,
+      )
     }
     val root = cacheRoot(env, userHome)
     val index = loadIndex(root, fetcher, env, noNetwork, log) ?: return Resolution.NONE
-    return HostNatives.resolution(HostNatives.plan(natives, sdk, index, platform, log)) { choice ->
+    val planned = HostNatives.plan(natives, sdk, index, platform, log)
+    val choices = if (ownJna) HostNatives.withoutJna(planned) else planned
+    return HostNatives.resolution(choices) { choice ->
       ensureFile(root, choice, platform, fetcher, noNetwork, log)
     }
   }

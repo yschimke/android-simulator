@@ -205,11 +205,77 @@ class ElfLoaderTest {
         "libelfcxxabi.so",
         "libelffixture.so",
         "libelffixturedep.so",
+        "libelflibc.so",
         "libelfonloadfails.so", // only running it says that it fails
         "libelfonloadthrows.so", // likewise
         "libelfopened.so",
       ),
       ElfLoader.served(dir),
+    )
+    // The stand-ins for the platform's serve those two.
+    File(dir, "platform").mkdir()
+    assertTrue(
+      ElfLoader.served(dir).containsAll(setOf("libelfunserved.so", "libelfneedsunserved.so")),
+    )
+  }
+
+  @Test
+  fun linuxHasTheStandInsForThePlatformsGraphicsAndAudio() {
+    val loader = File(sidecar(), "linux-x86_64/libelfloader.so")
+    val standIns = File(root, "lib-bionic").apply { mkdirs() }
+    for (name in listOf("libEGL.so", "libaaudio.so", "libc.so")) File(standIns, name)
+      .writeText(name)
+    val app = apk("lib/x86_64/liba.so")
+    fun ready(standIns: File?) =
+      assertNotNull(
+        ElfLoader.prepare(
+          app,
+          loader,
+          File(root, "cache"),
+          logs::add,
+          "linux-x86_64",
+          standIns = standIns,
+        ),
+      )
+    val without = ready(null)
+    assertEquals(mapOf(ElfLoader.PROPERTY to without.path), ElfLoader.properties(without))
+    val dir = ready(standIns)
+    val platform = File(dir, "platform")
+    // The C library is the loader's own.
+    assertEquals(listOf("libEGL.so", "libaaudio.so"), platform.list()!!.sorted())
+    assertEquals(
+      mapOf(ElfLoader.PROPERTY to dir.path, BionicLibraries.PROPERTY to platform.path),
+      ElfLoader.properties(dir),
+    )
+  }
+
+  @Test
+  fun jnaRunsInTheLoaderOnLinux() {
+    val sidecar = sidecar()
+    val app = apk("lib/x86_64/libjnidispatch.so", "lib/arm64-v8a/libjnidispatch.so")
+    fun runs(apk: File, setting: String, platform: String) =
+      ElfLoader.runsJna(
+        apk,
+        { setting.takeIf { _ -> it == ElfLoader.ENV } },
+        { sidecar },
+        platform,
+      )
+    assertTrue(runs(app, "on", "linux-x86_64"))
+    assertEquals(false, runs(app, "off", "linux-x86_64"))
+    assertEquals(false, runs(app, "on", "macos-arm64"))
+    assertEquals(false, runs(apk("lib/x86_64/liba.so", name = "b.apk"), "on", "linux-x86_64"))
+    val loader = File(sidecar, "linux-x86_64/libelfloader.so")
+    val dir =
+      assertNotNull(
+        ElfLoader.prepare(app, loader, File(root, "cache"), logs::add, "linux-x86_64"),
+      )
+    assertEquals(
+      mapOf(
+        ElfLoader.PROPERTY to dir.path,
+        "jna.nosys" to "false",
+        "jna.library.path" to File(dir, "lib").path,
+      ),
+      ElfLoader.properties(dir),
     )
   }
 }

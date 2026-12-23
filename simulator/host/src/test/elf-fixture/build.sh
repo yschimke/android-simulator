@@ -38,6 +38,10 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
     "$runtime/libc++_static.a" "$("$bin/clang" --target="${pair##*:}-linux-android29" \
       --print-file-name=libunwind.a)" -Wl,--exclude-libs,libunwind.a \
     "$("$bin/clang" --target="${pair##*:}-linux-android29" -print-libgcc-file-name)" -llog -ldl -lm -lc
-  lib libelfcxx.so -fexceptions "$here/cxx.cc" -nostdlib -lelfcxxabi -lc
+  lib libelfcxx.so -fexceptions "$here/cxx.cc" "$here/passes.c" -nostdlib -lelfcxxabi \
+    "$("$bin/clang" --target="${pair##*:}-linux-android29" -print-libgcc-file-name)" -lc
+  # With the unwinder left to be Android's, all of it, and the compiler's own runtime.
+  lib libelflibc.so -fexceptions "$here/libc.c" -nostdlib \
+    "$("$bin/clang" --target="${pair##*:}-linux-android29" -print-libgcc-file-name)" -ldl -lc
   lib libelfneedsunserved.so "$here/needsunserved.c" -lelfunserved
 done

@@ -8,6 +8,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import dev.apksim.ElfLoaderBridge;
 import ee.schimke.composeai.simulator.errors.ErrorReport;
 import java.io.File;
 import java.io.IOException;
@@ -16,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
@@ -45,6 +47,7 @@ public class ElfLibrariesTest {
     "libelfopened.so", "libelfonloadfails.so", "libelfonloadthrows.so",
     "libelfcallsback.so", "libelfcalledback.so", "libelfcirclea.so", "libelfcircleb.so",
     "libelfborrows.so", "libelfcxxabi.so", "libelfcxx.so",
+    "libelflibc.so",
   };
 
   private static File readied;
@@ -228,6 +231,91 @@ public class ElfLibrariesTest {
     ElfLibraries.loadLibrary("elfcxx");
     // The last one is let go by the next on its thread.
     assertEquals("5050 300 0 1", ElfFixture.exceptions());
+  }
+
+  /** As the garbage collector of Unity's IL2CPP does. */
+  @Test
+  public void aSignalStopsAThreadUntilTheNext() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("set, stopped, resumed", ElfFixture.stopsAThread());
+  }
+
+  /** SIGPWR (30), which has a handler, alone and with SIGUSR2 (12), which has none. */
+  @Test
+  public void aSignalWithAHandlerCanBeWaitedForInstead() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("1 30 30 30 12 30 none", ElfFixture.waitsForSignals());
+  }
+
+  /** For a signal that has a handler, one that has none, and both. */
+  @Test
+  public void aWaitEndsForAnotherSignalsHandler() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("interrupted interrupted interrupted on time same", ElfFixture.waitsAreInterrupted());
+  }
+
+  /** With the mask kept by sigsetjmp and setjmp the handler runs each time, and without it once. */
+  @Test
+  public void aHandlerMayBeLeftByAJump() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("3 3 1, 35 77", ElfFixture.jumpsOutOfAHandler());
+  }
+
+  /** The kernel sends it, so the loader's own queue never has it. */
+  @Test
+  public void aTimersSignalCanBeWaitedForWithoutAHandler() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("0, 50 50 50", ElfFixture.waitsForATimer());
+  }
+
+  /** By kill, sigqueue and the others, and one from before there was a handler. */
+  @Test
+  public void aWaitTakesASignalHoweverItWasSent() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("+++++++", ElfFixture.takesWhatIsSent());
+  }
+
+  /** And its mask has what the host holds back while it runs. */
+  @Test(timeout = 60_000)
+  public void aSignalsHandlerMayAskForTheMaskAtAnyMoment() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("right", ElfFixture.masksInAHandler());
+  }
+
+  /** For a library that has none of its own: a Rust one may be built so. */
+  @Test
+  public void theUnwinderIsAndroidsToo() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("walked, cleaned 12", ElfFixture.unwinds());
+    // It knows the libraries' frames from then on, and leaves alone what is another's: a thread that
+    // ends in C++ code, and a C++ exception that passes through a C function.
+    ElfLibraries.loadLibrary("elfcxx");
+    assertEquals("left 0, caught 42", ElfFixture.otherUnwinders());
+  }
+
+  /** The platform's OpenGL needs the machine's libc, whose glob is not Android's. */
+  @Test
+  public void globIsAndroidsWithAPlatformLibraryToo() throws IOException {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    // Any library that the JVM has loaded and that needs libc does for the platform's.
+    try (Stream<String> maps = Files.lines(Path.of("/proc/self/maps"))) {
+      String library =
+          maps.filter(line -> line.endsWith("/libjava.so"))
+              .map(line -> line.substring(line.indexOf('/')))
+              .findFirst()
+              .orElseThrow();
+      ElfLoaderBridge.platform(Path.of(library));
+    }
+    assertEquals("0 1 1 /etc/passwd", ElfFixture.globs());
   }
 
   @Test

@@ -17,6 +17,7 @@
 
 #include <dlfcn.h>
 #include <jni.h>
+#include <link.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -29,6 +30,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -611,6 +613,111 @@ void OnUpdateSemantics(const FlutterSemanticsUpdate2* update, void* user_data) {
   env->DeleteLocalRef(args);
   env->DeleteLocalRef(string_class);
   env->DeleteLocalRef(byte_buffer_class);
+}
+
+// ---- dart:ffi's libraries, with the ELF loader. --------------------------------------------------
+//
+// Dart opens a plugin's library (DynamicLibrary.open, native assets) with the engine's dlopen, which
+// is glibc's and cannot take an Android library. In a launch with the ELF loader
+// (host-natives/elfloader) the engine's calls come here first, by its GOT: the loader opens what
+// Android would, the APK's libraries and the platform's, and glibc the rest, which is the engine's.
+
+void* (*g_loader_dlopen)(const char*);
+void* (*g_loader_dlsym)(void*, const char*);
+const char* (*g_loader_dlerror)();
+std::string g_engine_dir;
+std::mutex g_loader_handles_mutex;
+std::set<void*> g_loader_handles;
+thread_local const char* g_loader_error = nullptr;
+
+bool IsLoaders(void* handle) {
+  std::lock_guard<std::mutex> lock(g_loader_handles_mutex);
+  return g_loader_handles.count(handle) != 0;
+}
+
+void* EngineDlopen(const char* name, int flags) {
+  g_loader_error = nullptr;
+  if (name == nullptr || strncmp(name, g_engine_dir.c_str(), g_engine_dir.size()) == 0) return dlopen(name, flags);
+  if (void* handle = g_loader_dlopen(name)) {
+    std::lock_guard<std::mutex> lock(g_loader_handles_mutex);
+    g_loader_handles.insert(handle);
+    return handle;
+  }
+  const char* error = g_loader_dlerror();
+  void* handle = dlopen(name, flags);
+  if (handle == nullptr && error != nullptr) {
+    dlerror();
+    g_loader_error = error;
+  }
+  return handle;
+}
+
+void* EngineDlsym(void* handle, const char* name) {
+  g_loader_error = nullptr;
+  bool loaders = IsLoaders(handle);
+  if (loaders || handle == RTLD_DEFAULT) {
+    if (void* symbol = g_loader_dlsym(loaders ? handle : nullptr, name)) return symbol;
+    const char* error = g_loader_dlerror();
+    if (loaders) {
+      g_loader_error = error;
+      return nullptr;
+    }
+  }
+  return dlsym(handle, name);
+}
+
+int EngineDlclose(void* handle) { return IsLoaders(handle) ? 0 : dlclose(handle); }
+
+char* EngineDlerror() {
+  if (g_loader_error == nullptr) return dlerror();
+  char* error = const_cast<char*>(g_loader_error);
+  g_loader_error = nullptr;
+  return error;
+}
+
+// Points [engine]'s imports of the four at those above. False if it does not import them all.
+bool OpenThroughLoader(void* loader, void* engine, const std::string& engine_dir) {
+  g_loader_dlopen = reinterpret_cast<void* (*)(const char*)>(dlsym(loader, "simulator_host_dlopen"));
+  g_loader_dlsym = reinterpret_cast<void* (*)(void*, const char*)>(dlsym(loader, "simulator_host_dlsym"));
+  g_loader_dlerror = reinterpret_cast<const char* (*)()>(dlsym(loader, "simulator_host_dlerror"));
+  link_map* map = nullptr;
+  if (g_loader_dlopen == nullptr || g_loader_dlsym == nullptr || g_loader_dlerror == nullptr ||
+      dlinfo(engine, RTLD_DI_LINKMAP, &map) != 0) {
+    return false;
+  }
+  g_engine_dir = engine_dir + "/";
+  const ElfW(Sym)* symbols = nullptr;
+  const char* strings = nullptr;
+  const ElfW(Rela)* relocations = nullptr;
+  size_t size = 0;
+  for (const ElfW(Dyn)* d = map->l_ld; d->d_tag != DT_NULL; d++) {
+    if (d->d_tag == DT_SYMTAB) symbols = reinterpret_cast<const ElfW(Sym)*>(d->d_un.d_ptr);
+    if (d->d_tag == DT_STRTAB) strings = reinterpret_cast<const char*>(d->d_un.d_ptr);
+    if (d->d_tag == DT_JMPREL) relocations = reinterpret_cast<const ElfW(Rela)*>(d->d_un.d_ptr);
+    if (d->d_tag == DT_PLTRELSZ) size = d->d_un.d_val;
+  }
+  if (symbols == nullptr || strings == nullptr || relocations == nullptr) return false;
+  const std::map<std::string, void*> ours = {
+      {"dlopen", reinterpret_cast<void*>(EngineDlopen)},
+      {"dlsym", reinterpret_cast<void*>(EngineDlsym)},
+      {"dlclose", reinterpret_cast<void*>(EngineDlclose)},
+      {"dlerror", reinterpret_cast<void*>(EngineDlerror)},
+  };
+  std::map<void**, void*> slots;
+  for (size_t i = 0; i < size / sizeof(ElfW(Rela)); i++) {
+    const ElfW(Rela)& r = relocations[i];
+    auto found = ours.find(strings + symbols[ELF64_R_SYM(r.r_info)].st_name);
+    if (found != ours.end()) slots[reinterpret_cast<void**>(map->l_addr + r.r_offset)] = found->second;
+  }
+  if (slots.size() != ours.size()) return false;
+  // The table is read-only once linked (RELRO), and goes back to that.
+  uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
+  uintptr_t first = reinterpret_cast<uintptr_t>(slots.begin()->first) & ~(page - 1);
+  uintptr_t last = (reinterpret_cast<uintptr_t>(slots.rbegin()->first) + sizeof(void*) + page - 1) & ~(page - 1);
+  if (mprotect(reinterpret_cast<void*>(first), last - first, PROT_READ | PROT_WRITE) != 0) return false;
+  for (const auto& slot : slots) *slot.first = slot.second;
+  mprotect(reinterpret_cast<void*>(first), last - first, PROT_READ);
+  return true;
 }
 
 // ---- dart:io's Platform.operatingSystem. --------------------------------------------------------
@@ -1315,6 +1422,11 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     return JNI_ERR;
   }
   g_icu_path = dir + "/icudtl.dat";
+  if (void* loader = dlopen("libelfloader.so", RTLD_NOW | RTLD_NOLOAD)) {
+    if (!OpenThroughLoader(loader, engine, dir)) {
+      Log(5, "Dart cannot open the APK's libraries: the engine does not call dlopen as this shim expects");
+    }
+  }
 
   if (getenv("FLUTTER_HOST_LINUX") == nullptr && !PatchOperatingSystem()) {
     Log(5, "Platform.operatingSystem stays \"linux\": its native is not the shape this patches");

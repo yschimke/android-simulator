@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -9,6 +10,21 @@ import java.nio.file.Files;
 import org.junit.Test;
 
 public class FlutterHostTest {
+  @Test
+  public void nativeAssetsAreListedForTheHostsEngine() throws Exception {
+    File file = File.createTempFile("NativeAssetsManifest", ".json");
+    try {
+      String entry = ":{\"package:sqlite3/x.dart\":[\"absolute\",\"libsqlite3.so\"]}}}";
+      Files.writeString(file.toPath(), "{\"native-assets\":{\"android_x64\"" + entry);
+      FlutterHost.nativeAssetsForHost(file);
+      assertEquals(
+          "{\"native-assets\":{\"linux_x64\"" + entry, Files.readString(file.toPath()));
+    } finally {
+      file.delete();
+    }
+    FlutterHost.nativeAssetsForHost(file); // an app without native assets has none
+  }
+
   @Test
   public void anExtractedAssetIsKeptOnlyWhenItsBytesMatch() throws Exception {
     File file = File.createTempFile("kernel_blob", ".bin");

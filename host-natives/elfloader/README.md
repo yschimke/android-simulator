@@ -16,6 +16,9 @@ It is [apksim](https://github.com/aglose/apksim)'s (Apache-2.0, `upstream/LICENS
   runtime finds a thread-local slot that is free; `resolve.c`, which includes `elfloader.c` with
   its `bionic_lookup` renamed, for `_Unwind_Resume`; and `onload.c`, which includes the JNI
   bridge with its `elf_find` renamed, so that a library whose `JNI_OnLoad` fails does not load.
+- `linux.c` is ours too: signals a garbage collector uses, the unwinder and the few other functions
+  of Android's libc that upstream's shim for Linux lacks. `signals.c` includes `bionic_signals.c`
+  with its lock made safe for the handlers that `linux.c` lets run.
 - The Java classes that the copies call but that are not copies are stand-ins of ours, listed in
   [`simulator/aglose-apksim/NOTICE`](../../simulator/aglose-apksim/NOTICE).
 - `build.sh <out>` builds it for the machine it runs on: macOS arm64 or Linux x86_64.
@@ -34,8 +37,8 @@ To take a newer apksim, run `sync.sh <apksim checkout> [<commit>]`, then build a
 
 | Upstream file | What it does | Here |
 | --- | --- | --- |
-| `nativegl.c`, `NativeWindows` | native EGL and `ANativeWindow_*` on ANGLE (macOS) | not served |
-| `aaudio.c` | AAudio over AudioToolbox (macOS) | not served |
+| `nativegl.c`, `NativeWindows` | native EGL and `ANativeWindow_*` on ANGLE (macOS) | not served on a Mac; on Linux, `host-natives/bionic`'s |
+| `aaudio.c` | AAudio over AudioToolbox (macOS) | the same |
 | `devicepaths.c`, `DevicePaths` | `/system/fonts`, `/proc`, `/sys` and `/sdcard` as a device has them | the host's |
 | `linux/rawslot.c` | libraries that make their own system calls, on arm64 Linux | no build for that host |
 
