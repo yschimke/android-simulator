@@ -6142,8 +6142,9 @@ in its **Storage** tab. See
 [Debug tools without them in the APK](#debug-tools-without-them-in-the-apk).
 
 **As an adb device.** `remote adb <app> [--mode phone|watch|…] [--version <tag>] [--port <n>]`
-starts a session on the service as an [adb device](#as-a-device-adb-and-android-studio) and
-runs `adb connect` to it here, so whatever drives a device through adb drives the hosted one:
+asks you to allow one session in your browser, starts it on the service as an
+[adb device](#as-a-device-adb-and-android-studio) and runs `adb connect` to it here, so whatever
+drives a device through adb drives the hosted one:
 
 ```sh
 android-simulator remote adb confetti      # prints the device's serial, 127.0.0.1:<port>
@@ -6157,8 +6158,12 @@ serial is the one line on stdout, printed once the device is ready; the rest goe
 command runs until Ctrl-C, which disconnects adb and ends the session. The session also ends at its
 time limit, or after ten minutes with nothing sent to it. `--no-connect` leaves `adb connect` to you.
 
-- It is the operator's only, for an app whose config on the service has `"adb": true`
+- You allow each session: the command opens a page of the service, where you are signed in with
+  GitHub, and that page and the terminal show the same short code. Allow it only when they match.
+  The app's config on the service must have `"adb": true` and name your account in `"adbUsers"`
   ([SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md#adb-to-a-session)).
+- It uses no token: not the operator's, nor the one `remote login` saved. What you allow starts one
+  session, of 30 minutes at most, and leaves nothing behind that could start another.
 - One device: no `paired`, and no session already running can become one.
 - It needs a WebSocket to the service. A proxy that drops upgrades stops it, and there is no
   fallback.

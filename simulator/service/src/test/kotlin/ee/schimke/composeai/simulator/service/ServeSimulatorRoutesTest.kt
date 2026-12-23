@@ -42,6 +42,9 @@ import org.junit.jupiter.api.io.TempDir
  */
 class ServeSimulatorRoutesTest {
   @TempDir lateinit var dir: Path
+  /** The GitHub account the browser lately signed in as, for adb. */
+  private var adbAccount: SimSignedIn? = SimSignedIn("octocat", guest = false)
+  private val adbClock = java.util.concurrent.atomic.AtomicLong(1_000)
   private val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
   private val runtime = FakeSimulatorRuntime()
   private var server: EmbeddedServer<*, *>? = null
@@ -85,6 +88,7 @@ class ServeSimulatorRoutesTest {
     maxSessions: Int = 4,
     maxQueued: Int = 8,
     signIn: SimulatorSignIn? = null,
+    adbSignIn: SimulatorAdbSignIn? = SimulatorAdbSignIn({ adbAccount }, "/auth/github/start"),
     maxApkBytes: Long = SimulatorAppRegistry.MAX_APK_BYTES,
   ) {
     val registry = SimulatorAppRegistry(File(dir.toFile(), "apps"), onLog = {})
@@ -110,6 +114,7 @@ class ServeSimulatorRoutesTest {
         releases = SimulatorReleaseSync(registry, releaseHost, onLog = {}),
         startupShots = SimulatorStartupShots(File(dir.toFile(), "shots"), onLog = {}),
         maxApkBytes = maxApkBytes,
+        adbApprovals = SimulatorAdbApprovals(clock = adbClock::get),
       )
     simulator = sim
     val engine =
@@ -122,6 +127,7 @@ class ServeSimulatorRoutesTest {
             signedInActor = { signedIn },
             enabled = enabled,
             signIn = signIn,
+            adbSignIn = adbSignIn,
           )
         }
       }
@@ -156,6 +162,12 @@ class ServeSimulatorRoutesTest {
     client.newCall(Request.Builder().url(url(path)).build()).execute()
 
   private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
+
+  private fun putConfig(config: String) =
+    assertEquals(
+      200,
+      call("/admin/simulator/apps/demo", "PUT", config.toByteArray(), admin = true).first,
+    )
 
   private fun registerPair(config: String? = null) {
     assertEquals(
@@ -1409,6 +1421,7 @@ class ServeSimulatorRoutesTest {
 
   private companion object {
     const val TOKEN = "operator-token"
+    const val ADB_CONFIG = """{"adb":true,"adbUsers":["octocat"]}"""
   }
 
   private fun scenario(started: JsonObject, body: String): Pair<Int, JsonObject> {
@@ -2307,13 +2320,154 @@ class ServeSimulatorRoutesTest {
       )
   }
 
+  private val adbVerifier = "v".repeat(43)
+
+  private fun approval(
+    app: String = "demo",
+    port: Int = 5000,
+    challenge: String = SimGithubAuth.challengeOf(adbVerifier),
+  ) = """{"app":"$app","port":$port,"challenge":"$challenge"}""".toByteArray()
+
+  /** Allows one adb session in the browser: the code its command line gets. */
+  private fun approveAdb(app: String = "demo"): String {
+    val (status, text) = call(SIMULATOR_ADB_APPROVAL_PATH, "POST", approval(app))
+    assertEquals(200, status, text)
+    val callback = json(text)["callback"]!!.jsonPrimitive.content
+    assertTrue(callback.startsWith("http://127.0.0.1:5000/callback?code="), callback)
+    return callback.substringAfter("code=")
+  }
+
+  private fun startAdb(
+    code: String?,
+    verifier: String = adbVerifier,
+    app: String = "demo",
+    admin: Boolean = false,
+  ): Pair<Int, String> {
+    val approval =
+      code?.let { ""","adbApproval":{"code":"$it","verifier":"$verifier"}""" }.orEmpty()
+    return call(
+      "$SIMULATOR_API/apps/$app/sessions",
+      "POST",
+      """{"mode":"phone","adb":true$approval}""".toByteArray(),
+      admin = admin,
+    )
+  }
+
+  private fun assertNotApproved(answer: Pair<Int, String>, why: String) {
+    assertEquals(403, answer.first, why)
+    assertContains(answer.second, "simulator_adb_approval_required")
+  }
+
+  @Test
+  fun `adb takes an approval, and neither the operator's token nor a sign-in will do`() {
+    start()
+    registerPair("""{"access":"signed-in","adb":true,"adbUsers":["octocat"]}""")
+    assertNotApproved(startAdb(null, admin = true), "the operator")
+    assertNotApproved(startAdb("nonsense", admin = true), "the operator, with a guess")
+    signedIn = "github:octocat"
+    assertNotApproved(startAdb(null), "signed in")
+    signedIn = null
+
+    val code = approveAdb()
+    val (status, text) = startAdb(code)
+    assertEquals(201, status, text)
+    val session = simulator!!.sessions.get(json(text)["sessionId"]!!.jsonPrimitive.content)!!
+    assertEquals("github:octocat", session.ownerKey)
+    assertEquals(SimulatorControlPolicy.Tier.VIEWER, session.tier)
+    assertNotApproved(startAdb(code), "used once already")
+  }
+
+  @Test
+  fun `an adb approval is for who asked, for its app, for two minutes, and spent by a wrong try`() {
+    start()
+    registerPair(ADB_CONFIG)
+    // Another app the same account may use adb with.
+    val other = "/admin/simulator/apps/other"
+    assertEquals(200, call("$other/apks/phone", "PUT", SimulatorFixtures.phoneApk(), true).first)
+    assertEquals(200, call(other, "PUT", ADB_CONFIG.toByteArray(), true).first)
+    val stolen = approveAdb()
+    assertNotApproved(startAdb(stolen, verifier = "w".repeat(43)), "another's verifier")
+    assertNotApproved(startAdb(stolen), "after a wrong try")
+    assertNotApproved(startAdb(approveAdb(), app = "other"), "another app")
+    val late = approveAdb()
+    adbClock.addAndGet(2 * 60_000L)
+    assertNotApproved(startAdb(late), "expired")
+
+    // Taken off the list between the click and the start.
+    val removed = approveAdb()
+    putConfig("""{"adb":true,"adbUsers":["someone-else"]}""")
+    val (status, text) = startAdb(removed)
+    assertEquals(403, status, text)
+    assertContains(text, "simulator_adb_refused")
+    assertTrue(runtime.launches.isEmpty())
+  }
+
+  @Test
+  fun `only an account the app names is asked to allow adb, and allows it`() {
+    start()
+    registerPair()
+    val challenge = SimGithubAuth.challengeOf(adbVerifier)
+    val page = "$SIMULATOR_ADB_APPROVAL_PATH?app=demo&port=5000&challenge=$challenge"
+    fun refused() {
+      assertEquals(403, call(page).first)
+      assertEquals(403, call(SIMULATOR_ADB_APPROVAL_PATH, "POST", approval()).first)
+    }
+    refused() // Off by default.
+    putConfig("""{"adb":true}""")
+    refused() // On, for nobody.
+    putConfig("""{"adbUsers":["octocat"]}""")
+    refused() // Named, but off.
+    putConfig("""{"adb":true,"adbUsers":["OctoCat"],"maxSessionMinutes":120}""")
+    val (ok, text) = call(page)
+    assertEquals(200, ok)
+    assertContains(text, SimulatorAdbApprovals.checkCode(challenge))
+    assertContains(text, "up to 30 minutes")
+    approveAdb()
+    adbAccount = SimSignedIn("octocat", guest = true)
+    refused()
+    adbAccount = SimSignedIn("mallory", guest = false)
+    refused()
+
+    // Signed out, or not lately: to GitHub and back; a click then is refused.
+    adbAccount = null
+    val noRedirects = client.newBuilder().followRedirects(false).build()
+    noRedirects.newCall(Request.Builder().url(url(page)).build()).execute().use {
+      assertEquals(302, it.code)
+      val to = it.header("Location")!!
+      assertTrue(to.startsWith("/auth/github/start?return=%2Fauth%2Fadb%3Fapp%3Ddemo"), to)
+      assertEquals("DENY", it.header("X-Frame-Options"))
+    }
+    assertEquals(401, call(SIMULATOR_ADB_APPROVAL_PATH, "POST", approval()).first)
+
+    // Nothing but a loopback port and a challenge is taken.
+    for (bad in listOf("?app=demo", "?app=demo&port=80&challenge=$challenge")) {
+      assertEquals(400, call(SIMULATOR_ADB_APPROVAL_PATH + bad).first)
+    }
+    assertEquals(
+      400,
+      call(SIMULATOR_ADB_APPROVAL_PATH, "POST", approval(challenge = "x\"><script>")).first,
+    )
+  }
+
+  @Test
+  fun `a service with no GitHub sign-in has no adb`() {
+    start(adbSignIn = null)
+    registerPair(ADB_CONFIG)
+    assertEquals(404, call(SIMULATOR_ADB_APPROVAL_PATH, "POST", approval()).first)
+    assertNotApproved(startAdb(null, admin = true), "the operator")
+  }
+
+  @Test
+  fun `the check code is the one the command line shows`() {
+    // BrowserCallbackTest has the same pair.
+    assertEquals("66D3-4FBA", SimulatorAdbApprovals.checkCode("a".repeat(43)))
+  }
+
   @Test
   fun `an adb session's transport is a socket for who started it, and no agent they share with`() {
     start()
-    registerPair("""{"adb":true}""")
-    val sessionsPath = "$SIMULATOR_API/apps/demo/sessions"
-    val (code, text) =
-      call(sessionsPath, "POST", """{"mode":"phone","adb":true}""".toByteArray(), admin = true)
+    registerPair(ADB_CONFIG)
+    val (code, text) = startAdb(approveAdb())
     assertEquals(201, code, text)
     val started = json(text)
     awaitLive(started)

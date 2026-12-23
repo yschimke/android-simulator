@@ -1,21 +1,14 @@
 package ee.schimke.composeai.cli.simulator.remote
 
-import com.sun.net.httpserver.HttpServer
 import ee.schimke.composeai.io.composeAiCacheDir
 import java.awt.Desktop
 import java.awt.GraphicsEnvironment
 import java.io.File
-import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLDecoder
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.contentOrNull
@@ -123,63 +116,35 @@ internal class RemoteCommand(
   private fun login(rest: List<String>) {
     val url = serverUrl(rest)
     val server = RemoteServer(url, RemoteAuth.Anonymous)
-    val verifier = B64.encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))
-    val challenge =
-      B64.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
-    val code = CompletableFuture<String>()
-    val callback = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
-    callback.createContext("/callback") { exchange ->
-      val query =
-        exchange.requestURI.rawQuery
-          .orEmpty()
-          .split('&')
-          .mapNotNull { part ->
-            val k = part.substringBefore('=', "")
-            if (k.isEmpty()) null
-            else k to URLDecoder.decode(part.substringAfter('='), Charsets.UTF_8)
-          }
-          .toMap()
-      val got = query["code"]
-      val page =
-        if (got != null) "Signed in. You can close this tab and return to the terminal."
-        else "Sign-in did not complete. Run `android-simulator remote login` again."
-      val bytes =
-        "<!doctype html><meta charset=utf-8><title>android-simulator</title><p>$page</p>"
-          .toByteArray()
-      exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
-      exchange.responseHeaders.add("Cache-Control", "no-store")
-      exchange.sendResponseHeaders(if (got != null) 200 else 400, bytes.size.toLong())
-      exchange.responseBody.use { it.write(bytes) }
-      if (got != null) code.complete(got)
-    }
-    callback.start()
-    try {
-      val start = "$url/auth/cli/start?port=${callback.address.port}&challenge=$challenge"
-      System.err.println("Sign in to $url in your browser:\n\n  $start\n")
-      if ("--no-browser" !in rest) openBrowser(start)
-      val received =
-        try {
-          code.get(5, TimeUnit.MINUTES)
-        } catch (_: TimeoutException) {
-          fail("no sign-in came back within 5 minutes; run `android-simulator remote login` again")
-        }
-      val token = server.exchangeCliCode(received, verifier)
-      val login = token.string("login")
-      val expires = token["expiresAtEpochMillis"]?.jsonPrimitive?.longOrNull
-      credentials.save(
-        url,
-        RemoteCredentials.Entry(token.string("token")!!, login, expires),
-        makeDefault = true,
+    BrowserCallback(
+        done = "Signed in. You can close this tab and return to the terminal.",
+        failed = "Sign-in did not complete. Run `android-simulator remote login` again.",
       )
-      val guest = if (token.bool("guest") == true) " (as a guest)" else ""
-      println(
-        "Signed in to $url as $login$guest" +
-          (expires?.let { " until ${Instant.ofEpochMilli(it)}" } ?: "") +
-          "; saved in ${credentials.file}",
-      )
-    } finally {
-      callback.stop(0)
-    }
+      .use { callback ->
+        val start = "$url/auth/cli/start?port=${callback.port}&challenge=${callback.challenge}"
+        System.err.println("Sign in to $url in your browser:\n\n  $start\n")
+        if ("--no-browser" !in rest) openBrowser(start)
+        val received =
+          callback.await()
+            ?: fail(
+              "no sign-in came back within ${BrowserCallback.WAIT_MINUTES} minutes; run " +
+                "`android-simulator remote login` again",
+            )
+        val token = server.exchangeCliCode(received, callback.verifier)
+        val login = token.string("login")
+        val expires = token["expiresAtEpochMillis"]?.jsonPrimitive?.longOrNull
+        credentials.save(
+          url,
+          RemoteCredentials.Entry(token.string("token")!!, login, expires),
+          makeDefault = true,
+        )
+        val guest = if (token.bool("guest") == true) " (as a guest)" else ""
+        println(
+          "Signed in to $url as $login$guest" +
+            (expires?.let { " until ${Instant.ofEpochMilli(it)}" } ?: "") +
+            "; saved in ${credentials.file}",
+        )
+      }
   }
 
   private fun logout(rest: List<String>) {
@@ -270,14 +235,21 @@ internal class RemoteCommand(
     )
   }
 
-  /** `remote adb <app>`: a session there as a device on this machine's adb. */
+  /**
+   * `remote adb <app>`: a session there as a device on this machine's adb, once its person allows
+   * that one session in the browser. No saved or given credential is used, or would do.
+   */
   private fun adb(rest: List<String>): Int {
     val appId = parse(rest).appId ?: fail("remote adb takes an app id\n\n$USAGE")
     val port =
       rest.option("--port")?.let {
         it.toIntOrNull()?.takeIf { p -> p in 1..65535 } ?: fail("--port takes a port, not $it")
       } ?: 0
-    return RemoteAdb(connect(rest), System.out, System.err)
+    if (rest.option("--admin-token-file") != null) {
+      fail("remote adb takes no token: you allow each session in the browser")
+    }
+    val server = RemoteServer(serverUrl(rest), RemoteAuth.Anonymous)
+    return RemoteAdb(server, System.out, System.err, { approveAdb(server, appId, rest) })
       .run(
         appId,
         rest.option("--mode"),
@@ -285,6 +257,35 @@ internal class RemoteCommand(
         port,
         connect = "--no-connect" !in rest,
       )
+  }
+
+  private fun approveAdb(
+    server: RemoteServer,
+    appId: String,
+    rest: List<String>,
+  ): RemoteServer.AdbApproval {
+    if (!server.approvesAdb()) {
+      fail(
+        "${server.baseUrl} has no page to allow adb on: it runs an older version of the service, " +
+          "or has no GitHub sign-in",
+      )
+    }
+    return BrowserCallback(
+        done = "Allowed. You can close this tab and return to the terminal.",
+        failed = "Not allowed. Run `android-simulator remote adb` again.",
+      )
+      .use { callback ->
+        val page = server.adbApprovalUrl(appId, callback.port, callback.challenge)
+        System.err.println(
+          "Allow adb to $appId in your browser, if it shows the code " +
+            "${BrowserCallback.checkCode(callback.challenge)}:\n\n  $page\n",
+        )
+        if ("--no-browser" !in rest) openBrowser(page)
+        val code =
+          callback.await()
+            ?: fail("adb was not allowed within ${BrowserCallback.WAIT_MINUTES} minutes")
+        RemoteServer.AdbApproval(code, callback.verifier)
+      }
   }
 
   private fun pull(rest: List<String>) {
@@ -731,7 +732,6 @@ internal class RemoteCommand(
      * The URL scheme the web viewer opens the desktop app with: `android-simulator://handoff?…`.
      */
     const val HANDOFF_SCHEME = "android-simulator"
-    private val B64 = Base64.getUrlEncoder().withoutPadding()
     private val VALUE_FLAGS =
       setOf(
         "--server",
@@ -768,10 +768,13 @@ internal class RemoteCommand(
                                     to it by itself). Also: android-simulator start
                                     --server <url> <app> [--mode …], then cmd / events / stop.
         adb <app> [--mode phone|watch] [--version <tag>] [--port <n>] [--no-connect]
+            [--no-browser]
                                     start a session there as an adb device and `adb connect` to
                                     it: adb, scrcpy, Maestro and Android Studio use it as any
-                                    device, by the serial printed on stdout. Ctrl-C ends it. The
-                                    operator's only, for an app whose config has "adb": true.
+                                    device, by the serial printed on stdout. Ctrl-C ends it. You
+                                    allow each session in the browser, signed in with a GitHub
+                                    account that the app's config names in "adbUsers"; the
+                                    credentials below are not used.
         pull <app> [--device phone|watch] [--version <tag>] [-o <dir>]
                                     download the app's APKs, checked against their SHA-256
         local <app> [--mode …] [--version <tag>] [launch flags…]

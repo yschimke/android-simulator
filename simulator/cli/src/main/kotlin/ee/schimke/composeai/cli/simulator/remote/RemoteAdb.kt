@@ -25,6 +25,8 @@ internal class RemoteAdb(
   private val server: RemoteServer,
   private val out: PrintStream,
   private val err: PrintStream,
+  /** Asks the person to allow this one session, and waits for the answer. */
+  private val approve: () -> RemoteServer.AdbApproval,
   /** Runs `adb` with these arguments: its output, or null when there is no adb to run. */
   private val adb: (List<String>) -> String? = ::runAdb,
   private val pollMillis: Long = 1_000,
@@ -44,7 +46,7 @@ internal class RemoteAdb(
     val hook = Thread(::close)
     Runtime.getRuntime().addShutdownHook(hook)
     try {
-      val started = server.start(appId, mode, version, adb = true)
+      val started = server.start(appId, mode, version, adb = approve())
       session = started
       if (!started.adb) {
         throw IOException("${server.baseUrl} runs a version of the service without remote adb")
@@ -216,6 +218,11 @@ internal class RemoteAdb(
         .firstOrNull { it.isFile && it.canExecute() }
         ?.absolutePath ?: "adb"
 
+    /** The adb server that the first command starts outlives this one, and needs none of them. */
+    fun withoutCredentials(env: MutableMap<String, String>) {
+      env.keys.removeIf { it.startsWith("ANDROID_SIMULATOR_") }
+    }
+
     /**
      * To a file, not a pipe: the adb server that the first command starts keeps its output open.
      */
@@ -224,6 +231,7 @@ internal class RemoteAdb(
       try {
         val process =
           ProcessBuilder(listOf(adbBinary()) + args)
+            .also { withoutCredentials(it.environment()) }
             .redirectErrorStream(true)
             .redirectOutput(output)
             .start()

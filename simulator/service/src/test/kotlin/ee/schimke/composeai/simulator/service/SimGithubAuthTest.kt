@@ -9,6 +9,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -105,6 +106,7 @@ class SimGithubAuthTest {
         post(SimGithubAuth.LOGOUT_PATH) { with(auth) { handleLogout() } }
         get(SimGithubAuth.CLI_START_PATH) { with(auth) { handleCliStart() } }
         post(SimGithubAuth.CLI_TOKEN_PATH) { with(auth) { handleCliToken() } }
+        get("/recent") { call.respondText(auth.recentlySignedIn(call)?.login ?: "nobody") }
       }
     }
   }
@@ -407,6 +409,32 @@ class SimGithubAuthTest {
       assertEquals(HttpStatusCode.OK, whoamiBearer(token).status)
       now.addAndGet(120_000)
       assertEquals(HttpStatusCode.Unauthorized, whoamiBearer(token).status)
+    }
+
+  @Test
+  fun `only this browser's sign-in of minutes ago is recent, and no command line's`() =
+    testApplication {
+      install(auth())
+      suspend fun recent(cookie: String? = null, bearer: String? = null) =
+        client
+          .get("/recent") {
+            cookie?.let { header(HttpHeaders.Cookie, "__Host-sim_session=$it") }
+            bearer?.let { header(HttpHeaders.Authorization, "Bearer $it") }
+          }
+          .bodyAsText()
+      val session = signIn().second!!
+      val token = tokenOf(redeem(cliCode(session), verifier))
+      assertEquals("octocat", recent(cookie = session))
+      assertEquals("nobody", recent())
+      assertEquals("nobody", recent(bearer = token))
+      assertEquals("nobody", recent(cookie = token))
+      assertEquals("nobody", recent(bearer = session))
+      assertEquals("nobody", recent(cookie = session.dropLast(2) + "AA"))
+      now.addAndGet(14 * 60_000)
+      assertEquals("octocat", recent(cookie = session))
+      now.addAndGet(2 * 60_000)
+      assertEquals("nobody", recent(cookie = session), "signed in, but not lately")
+      assertEquals(HttpStatusCode.OK, whoami(session).status)
     }
 
   @Test

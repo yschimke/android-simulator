@@ -153,13 +153,21 @@ data class SimulatorAppConfig(
    */
   val builtInFirebaseAuth: Boolean = true,
   /**
-   * Whether an operator may start this app's session as an adb device and connect adb to it
+   * Whether [adbUsers] may start this app's session as an adb device and connect adb to it
    * (`android-simulator remote adb`): install and run other APKs, a shell, files, UI test tools.
-   * Off by default, whoever else may start the app never may, and it needs a runner with a jail,
-   * which holds whatever adb runs.
+   * Off by default, and it needs a runner with a jail, which holds whatever adb runs.
    */
   val adb: Boolean = false,
+  /**
+   * The GitHub accounts that may use [adb], by login: nobody else, the operator's token included.
+   * Each session is approved by one of them in the browser ([SimulatorAdbApprovals]).
+   */
+  val adbUsers: List<String> = emptyList(),
 ) {
+  /** Whether the GitHub account [login] may use adb with this app. */
+  fun allowsAdb(login: String): Boolean =
+    adb && adbUsers.any { it.equals(login, ignoreCase = true) }
+
   /** Why this config cannot be stored, or null. */
   fun problem(): String? {
     release?.problem()?.let {
@@ -206,6 +214,12 @@ data class SimulatorAppConfig(
     if (maxSessionMinutes !in 1..MAX_SESSION_MINUTES) {
       return "maxSessionMinutes must be 1..$MAX_SESSION_MINUTES"
     }
+    if (adbUsers.size > MAX_ADB_USERS) return "adbUsers lists more than $MAX_ADB_USERS accounts"
+    adbUsers
+      .firstOrNull { !GITHUB_LOGIN.matches(it) }
+      ?.let {
+        return "adbUsers entry '$it' is not a GitHub login"
+      }
     fixture?.let(SimulatorFixture::problem)?.let {
       return "fixture: $it"
     }
@@ -225,6 +239,12 @@ data class SimulatorAppConfig(
       listOf("offline", "wifi", "cellular", "ethernet", "vpn", "captive", "bluetooth")
 
     const val MAX_SESSION_MINUTES = 120
+
+    /** An adb session's limit, where [maxSessionMinutes] is longer. */
+    const val MAX_ADB_SESSION_MINUTES = 30
+
+    const val MAX_ADB_USERS = 20
+    private val GITHUB_LOGIN = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 
     const val MAX_ALLOW_HOSTS = 20
 

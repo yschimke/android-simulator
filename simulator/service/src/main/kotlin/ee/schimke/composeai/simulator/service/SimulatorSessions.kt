@@ -533,7 +533,10 @@ class SimulatorSessions(
     deferred: Set<SimulatorDevice> = emptySet(),
     /** Each device's state to resume from: a session handed over from another machine. */
     resume: Map<SimulatorDevice, HandedOver> = emptyMap(),
-    /** An adb device ([SimulatorAppConfig.adb]): the operator's own page session only. */
+    /**
+     * An adb device ([SimulatorAppConfig.adb]): a page session of an account the app names, which
+     * approved this one ([SimulatorAdbApprovals]).
+     */
     adb: Boolean = false,
   ): Started {
     sweep()
@@ -550,11 +553,10 @@ class SimulatorSessions(
     val installed = release?.apks ?: app.apks
     if (adb) {
       fun refused(status: Int, why: String) = Started.Invalid(status, "simulator_adb_refused", why)
-      if (kind != Kind.PAGE || tier != SimulatorControlPolicy.Tier.OPERATOR || guest) {
-        return refused(403, "adb is the operator's only")
+      val login = ownerKey?.takeIf { it.startsWith("github:") }?.removePrefix("github:")
+      if (kind != Kind.PAGE || guest || login == null || !app.config.allowsAdb(login)) {
+        return refused(403, "$appId does not allow adb to this account")
       }
-      if (!app.config.adb)
-        return refused(403, "$appId does not allow adb (its config's adb is off)")
       if (mode.devices.size != 1 || deferred.isNotEmpty() || resume.isNotEmpty()) {
         return refused(422, "an adb session is one device, started afresh")
       }
@@ -622,6 +624,7 @@ class SimulatorSessions(
     val minutes =
       (if (kind == Kind.EMBED) app.config.embed.maxSessionMinutes else app.config.maxSessionMinutes)
         .let { if (guest) minOf(it, capacity.guestSessionMinutes) else it }
+        .let { if (adb) minOf(it, SimulatorAppConfig.MAX_ADB_SESSION_MINUTES) else it }
     val replaced = mutableListOf<Session>()
     val session =
       synchronized(this) {

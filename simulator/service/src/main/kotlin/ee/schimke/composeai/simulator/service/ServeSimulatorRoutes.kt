@@ -76,6 +76,8 @@ class ServeSimulator(
   val guests: SimulatorGuests? = null,
   /** Sessions moving between the web viewer and the desktop window, by one-time code. */
   val handoffs: SimulatorHandoffs = SimulatorHandoffs(),
+  /** The adb sessions people have allowed and not started yet. */
+  val adbApprovals: SimulatorAdbApprovals = SimulatorAdbApprovals(),
   /** Embed starts each client address may make per [embedWindowMillis]. */
   internal val embedStartsPerWindow: Int = 6,
   internal val embedWindowMillis: Long = 10 * 60_000L,
@@ -193,11 +195,15 @@ internal data class SimulatorStartRequestV1(
    */
   val resume: String? = null,
   /**
-   * Run the app as an adb device ([SimulatorAppConfig.adb]), for `…/sessions/{id}/adb`: the
-   * operator only.
+   * Run the app as an adb device ([SimulatorAppConfig.adb]), for `…/sessions/{id}/adb`: with an
+   * [adbApproval] only, which says whose session it is.
    */
   val adb: Boolean = false,
+  val adbApproval: SimulatorAdbApprovalV1? = null,
 )
+
+/** One session's approval ([SimulatorAdbApprovals]): the browser's code, and what answers it. */
+@Serializable internal data class SimulatorAdbApprovalV1(val code: String, val verifier: String)
 
 /** `POST …/sessions/{id}/handoff`: continue this session elsewhere. */
 @Serializable
@@ -398,7 +404,7 @@ internal data class SimulatorEmbedTokenV1(
   val embedPath: String,
 )
 
-private val SIM_JSON = Json {
+internal val SIM_JSON = Json {
   ignoreUnknownKeys = true
   encodeDefaults = true
   explicitNulls = false
@@ -418,6 +424,7 @@ private const val MAX_COMMAND_BYTES = 6 * 1024 * 1024
  * |-----------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------|
  * |`/admin/simulator/…` (register APKs, configure, mint embed tokens, list and end sessions)|the operator token                                                                                                                     |
  * |`GET /api/simulator/v1/status`, `GET …/apps`                                             |anyone; apps listed are the ones the caller could start                                                                                |
+ * |`GET`, `POST /auth/adb`                                                                  |an account the app's `adbUsers` names, just signed in in this browser: approves one adb session                                        |
  * |`POST …/apps/{appId}/sessions`                                                           |the operator; a signed-in account for an app whose `access` is `signed-in`; an embed with a valid token, or of an `anonymous` embed app|
  * |`…/sessions/{id}` status, commands, scenario, screenshot, socket, `DELETE`               |the session's secret, which only its starter holds                                                                                     |
  * |the same but `DELETE`, `POST …/handoff` and `…/agent`                                    |an agent, by the token of the link the starter made (`POST …/agent`), until they stop sharing (`DELETE …/agent`)                       |
@@ -434,6 +441,8 @@ internal fun Route.installSimulatorRoutes(
   enabled: Boolean = true,
   page: (title: String, body: String) -> String = ::simulatorPlainPage,
   signIn: SimulatorSignIn? = null,
+  /** Who approves adb sessions; null where nobody can, and there is then no adb. */
+  adbSignIn: SimulatorAdbSignIn? = null,
   /**
    * The signed-in account and whether it is a guest ([SimulatorGuests]: fewer, shorter sessions),
    * read once, so a request cannot see a guest's login and then, with guests switched off between
@@ -445,6 +454,9 @@ internal fun Route.installSimulatorRoutes(
 ) {
   val registry = simulator.registry
   val sessions = simulator.sessions
+  if (enabled && adbSignIn != null) {
+    installSimulatorAdbApproval(registry, simulator.adbApprovals, adbSignIn)
+  }
 
   suspend fun ApplicationCall.json(status: HttpStatusCode, text: String) {
     response.headers.append(HttpHeaders.CacheControl, "no-store")
@@ -981,6 +993,23 @@ internal fun Route.installSimulatorRoutes(
     var guestAccount: SimSignedIn? = null
     val (kind, tier, owner) =
       when {
+        // Before every other way in: no credential but an approval starts one, the operator's
+        // token included.
+        request.adb -> {
+          val login =
+            request.adbApproval?.let { simulator.adbApprovals.take(it.code, it.verifier, appId) }
+              ?: return@post call.problem(
+                HttpStatusCode.Forbidden,
+                "simulator_adb_approval_required",
+                "each adb session is approved in the browser, once and within two minutes: start " +
+                  "it with an up-to-date `android-simulator remote adb`",
+              )
+          Triple(
+            SimulatorSessions.Kind.PAGE,
+            SimulatorControlPolicy.Tier.VIEWER,
+            "github:$login",
+          )
+        }
         embedded -> {
           val policy = app.config.embed
           val tokenOk = simulator.embedTokens.verify(request.embedToken, appId)

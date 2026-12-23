@@ -146,6 +146,17 @@ class SimGithubAuth(
   }
 
   /**
+   * The account this browser signed in as within the last [RECENT_SECONDS], or null: for what a
+   * week-old cookie should not be enough for. Never a command-line token's.
+   */
+  fun recentlySignedIn(call: ApplicationCall): SimSignedIn? {
+    val raw = call.request.cookies.rawCookies[sessionCookie] ?: return null
+    val expires = claims(raw)?.get("exp")?.jsonPrimitive?.longOrNull ?: return null
+    if (clock() / 1000 - (expires - SESSION_SECONDS) > RECENT_SECONDS) return null
+    return signedIn(raw, type = null)
+  }
+
+  /**
    * Who a signed value of [type] names, while it lasts: a cookie has no `typ`, a CLI token
    * [CLI_TOKEN], so neither stands in for the other, and a code ([CLI_CODE]) for neither.
    */
@@ -528,6 +539,8 @@ class SimGithubAuth(
      */
     const val SESSION_SECONDS = 7L * 24 * 60 * 60
     private const val STATE_SECONDS = 600
+    /** [recentlySignedIn]'s: long enough to read a page and decide. */
+    private const val RECENT_SECONDS = 15L * 60
     private val TIMEOUT = Duration.ofSeconds(15)
     private val B64 = Base64.getUrlEncoder().withoutPadding()
     private val RANDOM = SecureRandom()

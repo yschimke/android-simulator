@@ -59,6 +59,9 @@ internal class RemoteServer(
     val adb: Boolean = false,
   )
 
+  /** One adb session allowed in the browser: its one-time code, and what proves who asked. */
+  class AdbApproval(val code: String, val verifier: String)
+
   /** A downloaded APK, checked against the hash the service sent with it. */
   data class Apk(val file: File, val sha256: String, val packageName: String?, val version: String?)
 
@@ -71,11 +74,26 @@ internal class RemoteServer(
     return if (response.statusCode() == 200) parse(response.body()).jsonObject else null
   }
 
-  fun start(appId: String, mode: String?, version: String?, adb: Boolean = false): Session {
+  /** Whether this server has the page adb is allowed on: it then refuses this for its arguments. */
+  fun approvesAdb(): Boolean = send(request("/auth/adb").GET().build()).statusCode() == 400
+
+  fun adbApprovalUrl(appId: String, port: Int, challenge: String): String =
+    "$baseUrl/auth/adb?app=${segment(appId)}&port=$port&challenge=$challenge"
+
+  fun start(appId: String, mode: String?, version: String?, adb: AdbApproval? = null): Session {
     val body = buildJsonObject {
       mode?.let { put("mode", it) }
       version?.let { put("version", it) }
-      if (adb) put("adb", true)
+      adb?.let {
+        put("adb", true)
+        put(
+          "adbApproval",
+          buildJsonObject {
+            put("code", it.code)
+            put("verifier", it.verifier)
+          },
+        )
+      }
     }
     val started =
       postJson("$API/apps/${segment(appId)}/sessions", body.toString(), expect = 201).jsonObject
