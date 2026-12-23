@@ -4466,6 +4466,8 @@ open its settings again (**Configure**, for a `WIDGET_FEATURE_RECONFIGURABLE` wi
 **Remove** it. A widget with no room to grow where it is moves to the first place that has, where
 `widget resize` refuses; a change there is no room for says so in the panel's first line.
 
+![The Widgets panel, the home screen's widgets, and one's settings opened with Configure](design/evidence/widgets-panel/panel.png)
+
 **The picker and pinning.** `picker` (or Widgets in the wallpaper's or an icon's long-press menu)
 lists the providers with label, span, description and preview: the generated preview the app set
 with `setWidgetPreview` (API 35), else its `previewLayout` inflated, else its `previewImage`, else
