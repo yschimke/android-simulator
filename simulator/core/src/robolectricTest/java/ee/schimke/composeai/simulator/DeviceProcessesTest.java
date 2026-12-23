@@ -89,6 +89,11 @@ public class DeviceProcessesTest {
                   })
               .start();
           return;
+        case "bind":
+          ServerSocket bound = args.length > 1 ? new ServerSocket() : new ServerSocket(0);
+          if (!bound.isBound()) bound.bind(null);
+          System.out.println(bound.getLocalPort());
+          while (true) Thread.sleep(1000);
         case "looper":
           System.out.println(Looper.getMainLooper());
           Looper.prepareMainLooper();
@@ -247,7 +252,17 @@ public class DeviceProcessesTest {
 
   @Test
   public void stoppingItFreesItsPort() throws Exception {
-    start("1", "serve");
+    stoppingFreesThePort("serve");
+  }
+
+  @Test
+  public void stoppingItFreesAPortItNeverAcceptedOn() throws Exception {
+    stoppingFreesThePort("bind");
+    stoppingFreesThePort("bind", "later");
+  }
+
+  private void stoppingFreesThePort(String... arguments) throws Exception {
+    start("1", arguments);
     int port = Integer.parseInt(text("stdout").trim());
     // Taken over by the process in accept().
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);

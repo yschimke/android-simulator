@@ -24,6 +24,10 @@ final class DeviceProcessRewriter {
   private static final String STRING = "Ljava/lang/String;";
   private static final String PROCESS = "Ljava/lang/Process;";
 
+  private static final String SERVER_SOCKET = "java/net/ServerSocket";
+  private static final String PROCESS_SERVER_SOCKET =
+      Type.getInternalName(DeviceProcessCalls.ProcessServerSocket.class);
+
   /** {@code owner.name descriptor} of each call, to the method that takes its place. */
   private static final Map<String, String> REPLACED = new HashMap<>();
 
@@ -88,11 +92,13 @@ final class DeviceProcessRewriter {
     reader.accept(
         new ClassVisitor(Opcodes.ASM9, writer) {
           private Type caller;
+          private boolean isServerSocket;
 
           @Override
           public void visit(
               int version, int access, String name, String sig, String parent, String[] types) {
             caller = Type.getObjectType(name);
+            isServerSocket = SERVER_SOCKET.equals(parent);
             // A class constant needs Java 5's format.
             int major = version & 0xffff;
             super.visit(Math.max(major, Opcodes.V1_5), access, name, sig, parent, types);
@@ -102,7 +108,9 @@ final class DeviceProcessRewriter {
           public MethodVisitor visitMethod(
               int access, String name, String descriptor, String signature, String[] exceptions) {
             return new Calls(
-                super.visitMethod(access, name, descriptor, signature, exceptions), caller);
+                super.visitMethod(access, name, descriptor, signature, exceptions),
+                caller,
+                isServerSocket);
           }
         },
         0);
@@ -111,10 +119,23 @@ final class DeviceProcessRewriter {
 
   private static final class Calls extends MethodVisitor {
     private final Type caller;
+    private final boolean isServerSocket;
 
-    Calls(MethodVisitor next, Type caller) {
+    Calls(MethodVisitor next, Type caller, boolean isServerSocket) {
       super(Opcodes.ASM9, next);
       this.caller = caller;
+      this.isServerSocket = isServerSocket;
+    }
+
+    /** One the program makes is the kind its process closes; its own subclasses stay theirs. */
+    private boolean isMadeServerSocket(String type) {
+      return type.equals(SERVER_SOCKET) && !isServerSocket;
+    }
+
+    @Override
+    public void visitTypeInsn(int opcode, String type) {
+      boolean made = opcode == Opcodes.NEW && isMadeServerSocket(type);
+      super.visitTypeInsn(opcode, made ? PROCESS_SERVER_SOCKET : type);
     }
 
     @Override
@@ -132,6 +153,7 @@ final class DeviceProcessRewriter {
     public void visitMethodInsn(
         int opcode, String owner, String name, String descriptor, boolean isInterface) {
       if (opcode == Opcodes.INVOKESPECIAL && name.equals("<init>")) {
+        if (isMadeServerSocket(owner)) owner = PROCESS_SERVER_SOCKET;
         Integer after = PATHS.get(owner + descriptor);
         if (after != null) {
           if (after == 1) super.visitInsn(Opcodes.SWAP);

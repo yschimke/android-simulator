@@ -104,7 +104,7 @@ class DeviceProcessesTest {
       val exit = CompletableFuture<Int>()
       val none = ByteArrayInputStream(ByteArray(0))
       fun start(input: InputStream) {
-        val out = ShellOutput(ByteArrayOutputStream(), ByteArrayOutputStream()) { closed.get() }
+        val out = ShellOutput(ByteArrayOutputStream(), ByteArrayOutputStream(), closed::get)
         Thread { exit.complete(d.device.shell.run(line, input, out)) }.start()
       }
       start(none)
@@ -120,6 +120,14 @@ class DeviceProcessesTest {
       closed.set(true)
       d.await { d.commands("stop").size == 2 }
       assertEquals("129", d.commands("stop").last().getValue("code").jsonPrimitive.content)
+
+      d.await { d.device.processes.list().isEmpty() }
+      assertEquals(1, d.shell("pkill app_process").exit)
+
+      // Ctrl-C in its terminal.
+      val sink = ByteArrayOutputStream()
+      val typed = ShellOutput(sink, sink, interrupted = { true })
+      assertEquals(130, d.device.shell.run(line, none, typed))
     }
 
   @Test

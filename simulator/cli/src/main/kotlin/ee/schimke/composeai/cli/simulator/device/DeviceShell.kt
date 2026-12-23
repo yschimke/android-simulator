@@ -27,6 +27,8 @@ internal class ShellOutput(
   val stderr: OutputStream,
   /** Whether the client has closed the stream the command runs in. */
   val hungUp: () -> Boolean = { false },
+  /** Whether Ctrl-C was typed in the terminal the command runs in. */
+  val interrupted: () -> Boolean = { false },
 ) {
   fun write(bytes: ByteArray) = stdout.write(bytes)
 
@@ -170,7 +172,8 @@ internal class DeviceShell(private val device: VirtualDevice) {
     val buffered = !discarded && (filters.isNotEmpty() || step.redirect != null)
     val capture = ByteArrayOutputStream()
     val stdout = if (buffered) capture else if (discarded) NULL else out.stdout
-    val target = ShellOutput(stdout, if (step.discardErrors) NULL else out.stderr, out.hungUp)
+    val stderr = if (step.discardErrors) NULL else out.stderr
+    val target = ShellOutput(stdout, stderr, out.hungUp, out.interrupted)
     var exit =
       try {
         if (group != null) runSteps(group, environment, stdin, target)
@@ -319,7 +322,8 @@ internal class DeviceShell(private val device: VirtualDevice) {
         if (args.any { it == "screenrecord" }) {
           if (recordings[device]?.countDown() == null) 1 else 0
         } else if (killProcesses(args, full = name == "pkill" && "-f" in args)) 0
-        else simulator(argv, out)
+        // The app is not ended this way, which the simulator says; nothing else is there to end.
+        else if (args.any { it == device.installed?.packageName }) simulator(argv, out) else 1
       "uiautomator" -> uiautomator(argv, args, out)
       "appops" -> if (namesHelper(args)) 0 else simulator(argv, out)
       "ls" -> files.ls(args, out)

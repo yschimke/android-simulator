@@ -169,13 +169,15 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
       running[pid] =
         Running(pid, run, options.name, (listOf("app_process") + args).joinToString(" "))
       feed(run, stdin, simulator)
-      var hungUp = false
+      var signalled = false
       while (true) {
-        // The client closing the stream it runs in ends it, as `adbd` hangs up on it. Neither the
-        // end of its input nor the end of a shell that put it in the background does.
-        if (!hungUp && out.hungUp()) {
-          hungUp = true
-          runCatching { kill(pid, SIGHUP) }
+        // The client closing the stream it runs in ends it, as `adbd` hangs up on it, and so does
+        // Ctrl-C in its terminal. Neither the end of its input nor the end of a shell that put it
+        // in the background does.
+        val signal = if (out.hungUp()) SIGHUP else if (out.interrupted()) SIGINT else null
+        if (signal != null && !signalled) {
+          signalled = true
+          runCatching { kill(pid, signal) }
         }
         val event = queue.poll(250, TimeUnit.MILLISECONDS)
         if (event == null) {
@@ -328,6 +330,7 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
 
   companion object {
     const val SIGHUP = 1
+    const val SIGINT = 2
     const val SIGKILL = 9
     const val SIGTERM = 15
     private const val FIRST_PID = 5_000_000L

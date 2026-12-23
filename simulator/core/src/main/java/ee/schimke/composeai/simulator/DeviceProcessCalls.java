@@ -9,6 +9,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.LinkedHashMap;
@@ -146,6 +147,28 @@ public final class DeviceProcessCalls {
 
   public static void printStackTrace(Throwable error, Class<?> caller) {
     error.printStackTrace(run(caller).err);
+  }
+
+  /** A server socket the process has from the start: its port is free once the process ends. */
+  public static final class ProcessServerSocket extends ServerSocket {
+    public ProcessServerSocket() throws IOException {
+      DeviceProcesses.own(this);
+    }
+
+    public ProcessServerSocket(int port) throws IOException {
+      super(port);
+      DeviceProcesses.own(this);
+    }
+
+    public ProcessServerSocket(int port, int backlog) throws IOException {
+      super(port, backlog);
+      DeviceProcesses.own(this);
+    }
+
+    public ProcessServerSocket(int port, int backlog, InetAddress address) throws IOException {
+      super(port, backlog, address);
+      DeviceProcesses.own(this);
+    }
   }
 
   public static Socket accept(ServerSocket server, Class<?> caller) throws IOException {

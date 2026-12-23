@@ -543,10 +543,12 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
     val keys = Keys()
     val unread = java.util.concurrent.CompletableFuture<List<Int>>()
     val done = java.util.concurrent.CompletableFuture<Int>()
+    val interrupted = java.util.concurrent.atomic.AtomicBoolean()
+    val terminal = crlf(ShellOutput(out.stdout, out.stderr, out.hungUp, interrupted::get))
     Thread(
         {
           val code = runCatching {
-            device.shell.run(text, keys, crlf(out))
+            device.shell.run(text, keys, terminal)
           }
             .getOrElse {
               out.write("${it.message ?: it}\r\n".toByteArray())
@@ -580,7 +582,10 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
       }
       if (c < 0) break
       if (c == 3 || c == 4) {
-        if (c == 3) out.write("^C\r\n".toByteArray())
+        if (c == 3) {
+          out.write("^C\r\n".toByteArray())
+          interrupted.set(true)
+        }
         out.stdout.flush()
         keys.offer(-1)
       }
@@ -651,7 +656,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
 
         override fun flush() = synchronized(lock) { target.flush() }
       }
-    return ShellOutput(wrap(out.stdout), wrap(out.stderr), out.hungUp)
+    return ShellOutput(wrap(out.stdout), wrap(out.stderr), out.hungUp, out.interrupted)
   }
 
   /** A terminal in raw mode wants `\r\n`. */
@@ -663,7 +668,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
           target.write(b)
         }
       }
-    return ShellOutput(wrap(out.stdout), wrap(out.stderr), out.hungUp)
+    return ShellOutput(wrap(out.stdout), wrap(out.stderr), out.hungUp, out.interrupted)
   }
 
   /** Buffers one stream's output into shell-protocol packets. */
