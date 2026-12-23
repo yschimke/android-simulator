@@ -2283,4 +2283,75 @@ class ServeSimulatorRoutesTest {
     assertContains(text, "simulator_attach")
     assertContains(text, "API=\"\$HOST$SIMULATOR_API/sessions/")
   }
+
+  /** Opens a session's adb socket: what it is sent, and why it closed. */
+  private inner class AdbSocket(path: String, secret: String) {
+    val received = LinkedBlockingQueue<String>()
+    val closed = LinkedBlockingQueue<String>()
+    val socket: WebSocket =
+      client.newWebSocket(
+        Request.Builder()
+          .url("ws://127.0.0.1:$port$path")
+          .header(SIMULATOR_SECRET_HEADER, secret)
+          .build(),
+        object : WebSocketListener() {
+          override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+            received += bytes.utf8()
+          }
+
+          override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000, null)
+            closed += reason
+          }
+        },
+      )
+  }
+
+  @Test
+  fun `an adb session's transport is a socket for who started it, and no agent they share with`() {
+    start()
+    registerPair("""{"adb":true}""")
+    val sessionsPath = "$SIMULATOR_API/apps/demo/sessions"
+    val (code, text) =
+      call(sessionsPath, "POST", """{"mode":"phone","adb":true}""".toByteArray(), admin = true)
+    assertEquals(201, code, text)
+    val started = json(text)
+    awaitLive(started)
+    val path = started["adbPath"]!!.jsonPrimitive.content
+    val secret = started["secret"]!!.jsonPrimitive.content
+
+    val adb = AdbSocket(path, secret)
+    val device =
+      assertNotNull(runtime.processes.first { it.launch.adb }.adb.poll(10, TimeUnit.SECONDS))
+    device.use {
+      it.write(java.nio.ByteBuffer.wrap("CNXN".toByteArray()))
+      assertEquals("CNXN", adb.received.poll(10, TimeUnit.SECONDS))
+      adb.socket.send(okio.ByteString.of(*"OPEN".toByteArray()))
+      assertEquals("OPEN", RunnerWire.input(it).readNBytes(4).decodeToString())
+    }
+    assertEquals("the device closed the connection", adb.closed.poll(10, TimeUnit.SECONDS))
+
+    val statusPath = started["statusPath"]!!.jsonPrimitive.content
+    val (_, link) =
+      call(
+        "$statusPath/agent",
+        "POST",
+        ByteArray(0),
+        headers = mapOf(SIMULATOR_SECRET_HEADER to secret),
+      )
+    val token = json(link)["path"]!!.jsonPrimitive.content.substringAfter('.')
+    assertEquals("no such session", AdbSocket(path, token).closed.poll(10, TimeUnit.SECONDS))
+
+    // A session not started for adb has no transport, whoever asks.
+    val (_, plain) = startSession("phone")
+    assertTrue("adbPath" !in plain || plain["adbPath"].toString() == "null", "$plain")
+    awaitLive(plain)
+    val plainPath = plain["statusPath"]!!.jsonPrimitive.content + "/adb"
+    assertEquals(
+      "this session is not an adb device",
+      AdbSocket(plainPath, plain["secret"]!!.jsonPrimitive.content)
+        .closed
+        .poll(10, TimeUnit.SECONDS),
+    )
+  }
 }

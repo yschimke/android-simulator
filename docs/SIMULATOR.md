@@ -6116,6 +6116,33 @@ NetLog paths) are allowed, and `logcat` reads what they write. So are the app's 
 in its **Storage** tab. See
 [Debug tools without them in the APK](#debug-tools-without-them-in-the-apk).
 
+**As an adb device.** `remote adb <app> [--mode phone|watch|…] [--version <tag>] [--port <n>]`
+starts a session on the service as an [adb device](#as-a-device-adb-and-android-studio) and
+runs `adb connect` to it here, so whatever drives a device through adb drives the hosted one:
+
+```sh
+android-simulator remote adb confetti      # prints the device's serial, 127.0.0.1:<port>
+adb -s 127.0.0.1:<port> install other.apk
+maestro --device 127.0.0.1:<port> test flow.yaml
+scrcpy -s 127.0.0.1:<port> --no-audio
+```
+
+The app is installed and the device shows its home screen, as with `--adb`: `am start` opens it. The
+serial is the one line on stdout, printed once the device is ready; the rest goes to stderr. The
+command runs until Ctrl-C, which disconnects adb and ends the session. The session also ends at its
+time limit, or after ten minutes with nothing sent to it. `--no-connect` leaves `adb connect` to you.
+
+- It is the operator's only, for an app whose config on the service has `"adb": true`
+  ([SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md#adb-to-a-session)).
+- One device: no `paired`, and no session already running can become one.
+- It needs a WebSocket to the service. A proxy that drops upgrades stops it, and there is no
+  fallback.
+- The port is on this machine's loopback with no authentication, as an emulator's is: any user of
+  this machine can connect to it while the command runs.
+- Treat the device as you would any you plug in: `adb reverse` lets what runs there reach the
+  address here that you name, and only that.
+- `adb forward` reaches ports inside the session's jail, not the service's host.
+
 **Running here.** `remote pull <app> [--device phone|watch] [--version <tag>] [-o <dir>]` downloads an
 app's APKs and keeps each only if its SHA-256 is the one the service sent. `remote local <app>
 [--mode …] [launch flags…]` downloads them to the cache and runs them as `android-simulator

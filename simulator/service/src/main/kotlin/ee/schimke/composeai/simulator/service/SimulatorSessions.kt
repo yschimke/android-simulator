@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.service
 
 import java.io.File
+import java.nio.channels.SocketChannel
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -183,10 +184,11 @@ class SimulatorSessions(
 
     /**
      * A launch its owner can come back to: a signed-in page's, not an anonymous embed's. Idle or
-     * abandoned, it is hibernated rather than ended, and its page's `?launch=` URL wakes it.
+     * abandoned, it is hibernated rather than ended, and its page's `?launch=` URL wakes it. Not an
+     * adb device: what adb installed and pushed would not come back.
      */
     val resumable: Boolean
-      get() = kind == Kind.PAGE && ownerKey != null && !guest
+      get() = kind == Kind.PAGE && ownerKey != null && !guest && !launch.adb
 
     /**
      * Whether its viewer may read the app's log: the operator, and a signed-in member in a session
@@ -256,6 +258,10 @@ class SimulatorSessions(
     /** Commands running now: a session someone is waiting on is never abandoned. */
     internal val inFlight = AtomicInteger(0)
     internal val visibleSockets = AtomicInteger(0)
+    /** Whether it is an adb device ([SimulatorSessions.connectAdb]). */
+    val adb: Boolean
+      get() = launch.adb
+
     internal val ready = ConcurrentHashMap.newKeySet<SimulatorDevice>()
     internal val readyLock = java.util.concurrent.locks.ReentrantLock()
     internal val readySignal: java.util.concurrent.locks.Condition = readyLock.newCondition()
@@ -462,15 +468,20 @@ class SimulatorSessions(
   fun all(): List<Session> = sessions.values.sortedBy { it.createdAtMillis }
 
   /** What [appId] in [mode] is charged before it has been measured, MB. */
-  fun estimateMb(appId: String, mode: SimulatorMode): Long =
-    estimates["$appId/${mode.id}"]?.toLong() ?: DEFAULT_ESTIMATE_MB.getValue(mode)
+  fun estimateMb(appId: String, mode: SimulatorMode, adb: Boolean = false): Long =
+    estimates[estimateKey(appId, mode, adb)]?.toLong()
+      ?: (DEFAULT_ESTIMATE_MB.getValue(mode) + if (adb) ADB_ESTIMATE_MB else 0)
+
+  /** An adb device is its simulator and `android-simulator` beside it, so it is learned apart. */
+  private fun estimateKey(appId: String, mode: SimulatorMode, adb: Boolean): String =
+    "$appId/${mode.id}" + if (adb) "/adb" else ""
 
   /**
    * What [s] counts against the budget: its measured memory (or, before that, the estimate), but
    * never less than its app's `memoryMb` reserves.
    */
   private fun chargeMb(s: Session): Long =
-    maxOf(s.rssMb ?: estimateMb(s.appId, s.mode), s.launch.reservedMb)
+    maxOf(s.rssMb ?: estimateMb(s.appId, s.mode, s.adb), s.launch.reservedMb)
 
   /**
    * Why [setups] and [deferred] do not fit [mode] on this runtime, or null when they do: each names
@@ -522,6 +533,8 @@ class SimulatorSessions(
     deferred: Set<SimulatorDevice> = emptySet(),
     /** Each device's state to resume from: a session handed over from another machine. */
     resume: Map<SimulatorDevice, HandedOver> = emptyMap(),
+    /** An adb device ([SimulatorAppConfig.adb]): the operator's own page session only. */
+    adb: Boolean = false,
   ): Started {
     sweep()
     val app =
@@ -535,6 +548,17 @@ class SimulatorSessions(
         )
     }
     val installed = release?.apks ?: app.apks
+    if (adb) {
+      fun refused(status: Int, why: String) = Started.Invalid(status, "simulator_adb_refused", why)
+      if (kind != Kind.PAGE || tier != SimulatorControlPolicy.Tier.OPERATOR || guest) {
+        return refused(403, "adb is the operator's only")
+      }
+      if (!app.config.adb)
+        return refused(403, "$appId does not allow adb (its config's adb is off)")
+      if (mode.devices.size != 1 || deferred.isNotEmpty() || resume.isNotEmpty()) {
+        return refused(422, "an adb session is one device, started afresh")
+      }
+    }
     invalidDevices(mode, setups, deferred)?.let {
       return it
     }
@@ -577,9 +601,14 @@ class SimulatorSessions(
         return Started.Unavailable(availability.code, availability.reason)
       SimulatorRuntime.Availability.Ready -> Unit
     }
+    if (adb) {
+      runtime.adbUnavailableReason()?.let {
+        return Started.Unavailable("simulator_adb_unavailable", it)
+      }
+    }
     val needMb =
       maxOf(
-        estimateMb(appId, mode),
+        estimateMb(appId, mode, adb),
         (app.config.memoryMb ?: 0).toLong() * apks.size.coerceAtLeast(1),
       )
     if (needMb > capacity.memoryBudgetMb) {
@@ -645,6 +674,7 @@ class SimulatorSessions(
                 deferred = deferred,
                 restoreData = resume.mapNotNull { (d, h) -> h.data?.let { d to it } }.toMap(),
                 launchState = fixture.launchState,
+                adb = adb,
               ),
             fixture = fixture.steps,
             responders = responders,
@@ -890,7 +920,7 @@ class SimulatorSessions(
         // only here: `admitted` is not added again.
         val running = sessions.values.filter { it.stage.holdsMemory && it !in reclaim }
         if (bootsInUse(running) >= capacity.maxConcurrentBoots) break
-        val need = maxOf(estimateMb(next.appId, next.mode), next.launch.reservedMb)
+        val need = maxOf(estimateMb(next.appId, next.mode, next.adb), next.launch.reservedMb)
         var used = running.sumOf(::chargeMb)
         var count = running.size
         if (count >= capacity.maxSessions || used + need > capacity.memoryBudgetMb) {
@@ -1735,9 +1765,17 @@ class SimulatorSessions(
    * `SavedStateHandle` hold comes back; in-memory state such as a `ViewModel`'s does not.
    */
   fun hibernate(session: Session, evenIfShown: Boolean = false): Boolean {
-    // A guest's session is never kept asleep: it ends, and gives up its guest place.
-    if (session.guest && session.stage == SimulatorStage.PAUSED && session.inFlight.get() == 0) {
-      close(session.id, "a guest's paused session ends rather than sleeping")
+    // A guest's session is never kept asleep: it ends, and gives up its guest place. Nor is an adb
+    // device: what adb installed, pushed and left running is not saved.
+    if (
+      (session.guest || session.adb) &&
+        session.stage == SimulatorStage.PAUSED &&
+        session.inFlight.get() == 0
+    ) {
+      close(
+        session.id,
+        "${if (session.guest) "a guest's" else "an adb device's"} paused session ends rather than sleeping",
+      )
       return true
     }
     val process = session.process ?: return false
@@ -2240,6 +2278,63 @@ class SimulatorSessions(
     }
   }
 
+  /**
+   * Connects to [session]'s adb transport. While the connection is open the session is neither
+   * paused nor abandoned, whether or not a page shows it; [AdbConnection.received] is its input, so
+   * one that carries nothing for [idleMillis] ends as any idle session does.
+   *
+   * @throws SimulatorCommandException when it is not an adb device, not live, or
+   *   [MAX_ADB_CONNECTIONS] are open already.
+   */
+  fun connectAdb(session: Session): AdbConnection {
+    if (!session.adb) throw SimulatorCommandException("this session is not an adb device")
+    if (adbConnections.incrementAndGet() > MAX_ADB_CONNECTIONS) {
+      adbConnections.decrementAndGet()
+      throw SimulatorCommandException(
+        "$MAX_ADB_CONNECTIONS adb connections are open on this server already",
+      )
+    }
+    var process: SimulatorProcess? = null
+    try {
+      wake(session)
+      process =
+        enter(session)
+          ?: throw SimulatorCommandException("the session is ${session.stage.id}, not live")
+      val connection = AdbConnection(session, process.connectAdb())
+      attach(session)
+      onLog("serve: simulator session ${session.id}: adb connected")
+      return connection
+    } catch (e: Throwable) {
+      if (process != null) session.inFlight.decrementAndGet()
+      adbConnections.decrementAndGet()
+      throw e
+    }
+  }
+
+  private val adbConnections = AtomicInteger(0)
+
+  /** An open connection to a session's adb ([connectAdb]), counted until it is closed. */
+  inner class AdbConnection
+  internal constructor(private val session: Session, val channel: SocketChannel) : AutoCloseable {
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** The client sent something: the session is in use. */
+    fun received() {
+      val now = clock()
+      session.lastInputMillis = now
+      session.lastActivityMillis = now
+    }
+
+    override fun close() {
+      if (!closed.compareAndSet(false, true)) return
+      runCatching { channel.close() }
+      session.inFlight.decrementAndGet()
+      adbConnections.decrementAndGet()
+      detach(session, wasVisible = true)
+      onLog("serve: simulator session ${session.id}: adb disconnected")
+    }
+  }
+
   fun close(id: String, why: String = "closed") {
     val session = sessions.remove(id) ?: return
     val was = session.stage
@@ -2342,7 +2437,7 @@ class SimulatorSessions(
     }
     session.cpuSample = now to sample.cpuSeconds
     if (session.stage == SimulatorStage.LIVE || session.stage == SimulatorStage.PAUSED) {
-      val key = "${session.appId}/${session.mode.id}"
+      val key = estimateKey(session.appId, session.mode, session.adb)
       estimates.merge(key, sample.rssMb.toDouble()) { old, new ->
         maxOf(new, old * 0.8 + new * 0.2)
       }
@@ -2384,6 +2479,15 @@ class SimulatorSessions(
 
   companion object {
     const val DEFAULT_MAX_SESSIONS = 8
+
+    /**
+     * Adb connections open at once, on the whole server: each takes one of the runner's few
+     * connections ([SimulatorRunner.MAX_CONNECTIONS]), of which sim-web keeps the others.
+     */
+    const val MAX_ADB_CONNECTIONS = 2
+
+    /** What an adb device is charged above its mode's estimate, MB: the CLI's own JVM. */
+    private const val ADB_ESTIMATE_MB = 400L
 
     /**
      * What a session is charged before it is measured, MB. Measured on the released CLI: a trivial

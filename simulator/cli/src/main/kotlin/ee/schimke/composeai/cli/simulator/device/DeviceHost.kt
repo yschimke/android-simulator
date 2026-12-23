@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.device
 
+import ee.schimke.composeai.simulator.launch.AppSimulatorAdb
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -36,6 +37,11 @@ internal class DeviceHost(
           log = { device.log("adb: $it") },
         )
         .start()
+    // Run by a host that cannot reach the port above ([AppSimulatorAdb]): this end calls it.
+    val tunnel =
+      System.getProperty(AppSimulatorAdb.PROPERTY_TUNNEL)?.let { path ->
+        AdbTunnelClient(java.io.File(path), adb::serve) { device.log("adb tunnel: $it") }.start()
+      }
     val avdDir = AvdFiles.writeAvd(config)
     val discovery = java.util.concurrent.atomic.AtomicReference<java.io.File?>(null)
     val grpcRef = java.util.concurrent.atomic.AtomicReference<EmulatorGrpc?>(null)
@@ -53,6 +59,7 @@ internal class DeviceHost(
           .start()
       } catch (e: Exception) {
         services.close()
+        tunnel?.close()
         adb.close()
         throw e
       }
@@ -83,6 +90,7 @@ internal class DeviceHost(
         device.start(initialApk)
       } catch (e: Exception) {
         services.close()
+        tunnel?.close()
         adb.close()
         console.close()
         grpc?.close()
@@ -132,6 +140,7 @@ internal class DeviceHost(
 
     val exit = device.exit.get()
     services.close()
+    tunnel?.close()
     adb.close()
     console.close()
     grpc?.close()

@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -1411,5 +1412,94 @@ class SimulatorSessionsTest {
     assertEquals(210L, recent.firstActivityMs)
     assertEquals(25L, recent.dexInitMs)
     assertEquals(0L, recent.setupMs)
+  }
+
+  private fun startAdb(
+    kind: Kind = Kind.PAGE,
+    tier: Tier = Tier.OPERATOR,
+    guest: Boolean = false,
+    mode: SimulatorMode = SimulatorMode.PHONE,
+  ) = pool.start("demo", mode, kind, tier, "operator", guest = guest, adb = true)
+
+  private fun refusal(started: SimulatorSessions.Started) =
+    assertIs<SimulatorSessions.Started.Invalid>(started).let { it.status to it.code }
+
+  @Test
+  fun `an adb session is the operator's alone, one device, and only of an app that allows it`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxGuestUsers = 1))
+    assertEquals(403 to "simulator_adb_refused", refusal(startAdb()), "off by default")
+    registry.putConfig("demo", SimulatorAppConfig(adb = true))
+    val refused = 403 to "simulator_adb_refused"
+    assertEquals(refused, refusal(startAdb(tier = Tier.VIEWER)))
+    assertEquals(refused, refusal(startAdb(kind = Kind.EMBED)))
+    assertEquals(refused, refusal(startAdb(guest = true)))
+    assertEquals(
+      422 to "simulator_adb_refused",
+      refusal(startAdb(mode = SimulatorMode.PAIRED)),
+    )
+    runtime.adbReason = "no jail"
+    val unavailable = assertIs<SimulatorSessions.Started.Unavailable>(startAdb())
+    assertEquals("simulator_adb_unavailable" to "no jail", unavailable.code to unavailable.reason)
+    assertTrue(runtime.launches.isEmpty())
+
+    runtime.adbReason = null
+    val s = assertIs<SimulatorSessions.Started.Ok>(startAdb()).session
+    boot(s)
+    assertTrue(runtime.launches.single().adb)
+  }
+
+  @Test
+  fun `an adb connection keeps its session awake while it is used, then the session ends`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    registry.putConfig("demo", SimulatorAppConfig(adb = true, maxSessionMinutes = 120))
+    val s = assertIs<SimulatorSessions.Started.Ok>(startAdb()).session
+    boot(s)
+    val adb = pool.connectAdb(s)
+    // Nobody looks at it, and nothing but adb touches it.
+    repeat(4) {
+      now.addAndGet(5 * 60_000)
+      adb.received()
+      pool.sweep()
+      assertEquals(SimulatorStage.LIVE, s.stage)
+    }
+    adb.close()
+    adb.close()
+    // Alone, it is paused like any other, and then ended: what adb installed would not wake.
+    now.addAndGet(60_000)
+    pool.sweep()
+    assertTrue(s.stage == SimulatorStage.CLOSED || s.stage == SimulatorStage.PAUSED, "${s.stage}")
+    now.addAndGet(3 * 60_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.CLOSED, s.stage)
+    assertNull(pool.get(s.id))
+  }
+
+  @Test
+  fun `an adb connection with nothing said on it does not hold its session for ever`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    registry.putConfig("demo", SimulatorAppConfig(adb = true, maxSessionMinutes = 120))
+    val s = assertIs<SimulatorSessions.Started.Ok>(startAdb()).session
+    boot(s)
+    pool.connectAdb(s).use {
+      now.addAndGet(11 * 60_000)
+      pool.sweep()
+      assertEquals(SimulatorStage.CLOSED, s.stage)
+    }
+  }
+
+  @Test
+  fun `adb connections are few, counted, and only to an adb session`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxPerOwner = 3))
+    registry.putConfig("demo", SimulatorAppConfig(adb = true))
+    val plain = start("operator")
+    boot(plain)
+    assertFailsWith<SimulatorCommandException> { pool.connectAdb(plain) }
+    val s = assertIs<SimulatorSessions.Started.Ok>(startAdb()).session
+    assertFailsWith<SimulatorCommandException>("still starting") { pool.connectAdb(s) }
+    boot(s)
+    val open = List(SimulatorSessions.MAX_ADB_CONNECTIONS) { pool.connectAdb(s) }
+    assertFailsWith<SimulatorCommandException> { pool.connectAdb(s) }
+    open.first().close()
+    pool.connectAdb(s).close()
   }
 }

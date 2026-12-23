@@ -55,6 +55,8 @@ internal class RemoteServer(
     val version: String?,
     /** Joined with an agent's link (`remote attach`): what the person there sees it called. */
     val agentName: String? = null,
+    /** An adb device ([openAdb]); false from a server that knows none, however it was asked. */
+    val adb: Boolean = false,
   )
 
   /** A downloaded APK, checked against the hash the service sent with it. */
@@ -69,10 +71,11 @@ internal class RemoteServer(
     return if (response.statusCode() == 200) parse(response.body()).jsonObject else null
   }
 
-  fun start(appId: String, mode: String?, version: String?): Session {
+  fun start(appId: String, mode: String?, version: String?, adb: Boolean = false): Session {
     val body = buildJsonObject {
       mode?.let { put("mode", it) }
       version?.let { put("version", it) }
+      if (adb) put("adb", true)
     }
     val started =
       postJson("$API/apps/${segment(appId)}/sessions", body.toString(), expect = 201).jsonObject
@@ -85,6 +88,7 @@ internal class RemoteServer(
         started["devices"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
       tier = started.string("tier") ?: "viewer",
       version = started.string("version"),
+      adb = started.string("adbPath") != null,
     )
   }
 
@@ -150,8 +154,15 @@ internal class RemoteServer(
   }
 
   /** Opens the session's socket, its capability in a header rather than the URL. */
-  fun openSocket(session: Session, listener: WebSocket.Listener): WebSocket {
-    val ws = baseUrl.replaceFirst("http", "ws") + "$API/sessions/${session.id}/ws"
+  fun openSocket(session: Session, listener: WebSocket.Listener): WebSocket =
+    openSocket(session, "ws", listener)
+
+  /** Opens a connection to the adb transport of a session [start]ed with `adb`. */
+  fun openAdb(session: Session, listener: WebSocket.Listener): WebSocket =
+    openSocket(session, "adb", listener)
+
+  private fun openSocket(session: Session, name: String, listener: WebSocket.Listener): WebSocket {
+    val ws = baseUrl.replaceFirst("http", "ws") + "$API/sessions/${session.id}/$name"
     return http
       .newWebSocketBuilder()
       .header("User-Agent", userAgent)

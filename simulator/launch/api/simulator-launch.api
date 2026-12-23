@@ -72,6 +72,26 @@ public final class ee/schimke/composeai/simulator/launch/AppDataArchive {
 	public final fun zip (Ljava/io/File;)[B
 }
 
+public final class ee/schimke/composeai/simulator/launch/AppSimulatorAdb {
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/AppSimulatorAdb;
+	public static final field PROPERTY_TUNNEL Ljava/lang/String;
+	public final fun start (Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;Lkotlin/jvm/functions/Function2;)Lee/schimke/composeai/simulator/launch/AppSimulatorAdbSession;
+	public static synthetic fun start$default (Lee/schimke/composeai/simulator/launch/AppSimulatorAdb;Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorAdbSession;
+	public final fun unavailableReason (Lee/schimke/composeai/simulator/launch/AppSimulatorHost;)Ljava/lang/String;
+}
+
+public abstract interface class ee/schimke/composeai/simulator/launch/AppSimulatorAdbSession : ee/schimke/composeai/simulator/launch/AppSimulatorSession {
+	public abstract fun connectAdb (J)Ljava/nio/channels/SocketChannel;
+	public static synthetic fun connectAdb$default (Lee/schimke/composeai/simulator/launch/AppSimulatorAdbSession;JILjava/lang/Object;)Ljava/nio/channels/SocketChannel;
+}
+
+public final class ee/schimke/composeai/simulator/launch/AppSimulatorAdbSession$DefaultImpls {
+	public static synthetic fun connectAdb$default (Lee/schimke/composeai/simulator/launch/AppSimulatorAdbSession;JILjava/lang/Object;)Ljava/nio/channels/SocketChannel;
+	public static fun death (Lee/schimke/composeai/simulator/launch/AppSimulatorAdbSession;)Lee/schimke/composeai/simulator/launch/ProcessDeath;
+	public static fun isStarted (Lee/schimke/composeai/simulator/launch/AppSimulatorAdbSession;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Z
+	public static fun startDevice (Lee/schimke/composeai/simulator/launch/AppSimulatorAdbSession;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Lee/schimke/composeai/simulator/launch/AppSimulatorDeviceSetup;)V
+}
+
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorApp {
 	public fun <init> (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Ljava/lang/String;Ljava/lang/String;)V
 	public synthetic fun <init> (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V

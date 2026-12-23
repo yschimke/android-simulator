@@ -23,7 +23,9 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -190,6 +192,11 @@ internal data class SimulatorStartRequestV1(
    * carries (the app's data, its screen, its display settings), as the desktop window left it.
    */
   val resume: String? = null,
+  /**
+   * Run the app as an adb device ([SimulatorAppConfig.adb]), for `…/sessions/{id}/adb`: the
+   * operator only.
+   */
+  val adb: Boolean = false,
 )
 
 /** `POST …/sessions/{id}/handoff`: continue this session elsewhere. */
@@ -309,6 +316,8 @@ internal data class SimulatorStartedV1(
   val version: String? = null,
   /** Devices set up but waiting to be started: `POST {statusPath}/devices/{device}/start`. */
   val pending: List<String> = emptyList(),
+  /** Set when it is an adb device: where its transport is, a WebSocket. */
+  val adbPath: String? = null,
 )
 
 /** What a visitor may know about an app: nothing about its files. */
@@ -482,6 +491,7 @@ internal fun Route.installSimulatorRoutes(
       expiresAtEpochMillis = s.deadlineMillis,
       version = s.version,
       pending = s.launch.deferred.map { it.id },
+      adbPath = if (s.adb) "$SIMULATOR_API/sessions/${s.id}/adb" else null,
     )
 
   fun HandedOver.wire(device: SimulatorDevice) =
@@ -1084,6 +1094,7 @@ internal fun Route.installSimulatorRoutes(
                 else asked.setups.filterKeys { it in mode.devices },
               deferred = if (resumed == null) asked.deferred else emptySet(),
               resume = resumed?.devices.orEmpty(),
+              adb = request.adb,
             )
           }
           .also { simulator.settleGuestStart(guestAccount, it) }
@@ -1876,6 +1887,15 @@ internal fun Route.installSimulatorRoutes(
     serveSimulatorSocket(simulator, session, actor)
   }
 
+  // An adb device's transport: what a host's adb server and the device say, in binary messages
+  // whose bounds mean nothing. For who started the session, not an agent they share it with.
+  webSocket("$SIMULATOR_API/sessions/{sessionId}/adb") {
+    val session =
+      call.session()
+        ?: return@webSocket close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "no such session"))
+    serveSimulatorAdb(sessions, session)
+  }
+
   // --- Pages -----------------------------------------------------------------------------------
 
   with(SimulatorWebAssets) { simulatorWebAssets() }
@@ -2334,6 +2354,59 @@ internal fun runCommand(
  * frame a second when left alone); a hidden page reports it, and the pool pauses the session; any
  * input, or the page showing again, wakes it.
  */
+/** The most of the device's adb one WebSocket message carries. */
+private const val ADB_MESSAGE_BYTES = 64 * 1024
+
+/** A close frame's reason is at most 123 bytes. */
+private const val CLOSE_REASON_CHARS = 100
+
+/**
+ * [session]'s adb transport on this socket, until either end goes. Each way waits for its reader,
+ * so an install or a video stream holds no more here than a message or two.
+ */
+private suspend fun DefaultWebSocketServerSession.serveSimulatorAdb(
+  sessions: SimulatorSessions,
+  session: SimulatorSessions.Session,
+) {
+  val adb =
+    try {
+      withContext(Dispatchers.IO) { sessions.connectAdb(session) }
+    } catch (e: SimulatorCommandException) {
+      return close(
+        CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "${e.message}".take(CLOSE_REASON_CHARS)),
+      )
+    }
+  try {
+    val device =
+      launch(Dispatchers.IO) {
+        val buffer = ByteBuffer.allocate(ADB_MESSAGE_BYTES)
+        try {
+          while (adb.channel.read(buffer.clear()) >= 0) {
+            send(Frame.Binary(true, ByteArray(buffer.flip().remaining()).also(buffer::get)))
+          }
+        } catch (_: IOException) {
+          // Closed under it: the client went, or the session ended.
+        }
+        close(CloseReason(CloseReason.Codes.NORMAL, "the device closed the connection"))
+      }
+    for (frame in incoming) {
+      if (frame !is Frame.Binary) continue
+      adb.received()
+      val sent = runCatching {
+        withContext(Dispatchers.IO) {
+          val data = ByteBuffer.wrap(frame.data)
+          while (data.hasRemaining()) adb.channel.write(data)
+        }
+      }
+      if (sent.isFailure) break
+    }
+    device.cancel()
+  } finally {
+    // Ends the read above, which cancelling alone does not.
+    adb.close()
+  }
+}
+
 private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   simulator: ServeSimulator,
   session: SimulatorSessions.Session,

@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator
 
+import ee.schimke.composeai.cli.simulator.remote.RemoteAdb
 import ee.schimke.composeai.io.composeAiCacheDir
 import java.io.File
 import java.nio.ByteBuffer
@@ -227,7 +228,7 @@ class DwfRuntimeCommand(
   }
 
   class ProcessAdbRunner(private val env: (String) -> String? = System::getenv) : AdbRunner {
-    private val adbBinary: String by lazy { findAdbBinary(env) }
+    private val adbBinary: String by lazy { RemoteAdb.adbBinary(env) }
 
     override fun run(serial: String?, vararg adbArgs: String): AdbRunner.CommandOutput {
       val cmd = buildList {
@@ -523,15 +524,6 @@ class DwfRuntimeCommand(
         return i
       }
       return -1
-    }
-
-    private fun findAdbBinary(env: (String) -> String?): String {
-      for (sdkVar in listOf("ANDROID_HOME", "ANDROID_SDK_ROOT")) {
-        val sdk = env(sdkVar)?.takeIf { it.isNotBlank() } ?: continue
-        val candidate = File(sdk, "platform-tools/adb")
-        if (candidate.isFile && candidate.canExecute()) return candidate.absolutePath
-      }
-      return "adb"
     }
 
     private fun sha256(file: File): String {

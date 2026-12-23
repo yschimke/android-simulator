@@ -1,0 +1,102 @@
+package ee.schimke.composeai.cli.simulator.remote
+
+import com.sun.net.httpserver.HttpServer
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.PrintStream
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * `remote adb` against a simulator service played by a local server: the session it asks for, the
+ * device it gives adb, and both gone at the end. The transport itself is the service's tests'.
+ */
+class RemoteAdbTest {
+  /** The session's stages, one a status read, then gone. */
+  private val stages = CopyOnWriteArrayList(listOf("starting", "live", "live"))
+  private var started = """"adbPath":"/x","""
+  private val bodies = CopyOnWriteArrayList<String>()
+  private val deleted = AtomicInteger()
+  private val adbCalls = CopyOnWriteArrayList<List<String>>()
+  private val out = ByteArrayOutputStream()
+  private val err = ByteArrayOutputStream()
+
+  private val service: HttpServer =
+    HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+      createContext("/") { ex ->
+        val body = ex.requestBody.readBytes().decodeToString()
+        val (status, answer) =
+          when (ex.requestMethod) {
+            "POST" -> {
+              bodies += body
+              201 to
+                """{$started"sessionId":"abc","secret":"s3cret","appId":"demo","mode":"phone",
+                "devices":["phone"],"tier":"operator"}"""
+            }
+            "DELETE" -> {
+              deleted.incrementAndGet()
+              204 to ""
+            }
+            else ->
+              stages.removeFirstOrNull()?.let { 200 to """{"stage":"$it"}""" }
+                ?: (404 to """{"code":"simulator_session_unknown"}""")
+          }
+        ex.sendResponseHeaders(status, if (answer.isEmpty()) -1 else answer.length.toLong())
+        ex.responseBody.use { if (answer.isNotEmpty()) it.write(answer.toByteArray()) }
+      }
+      start()
+    }
+
+  @AfterTest fun tearDown() = service.stop(0)
+
+  private fun remote(adb: (List<String>) -> String?) =
+    RemoteAdb(
+      RemoteServer("http://127.0.0.1:${service.address.port}", RemoteAuth.Operator("t")),
+      PrintStream(out),
+      PrintStream(err),
+      adb = {
+        adbCalls += it
+        adb(it)
+      },
+      pollMillis = 5,
+      watchMillis = 5,
+    )
+
+  @Test
+  fun `it gives adb a device once the session is live, and takes it away at the end`() {
+    val status = remote { "connected to ${it.last()}\n" }.run("demo", "phone", null, 0, true)
+    assertEquals(1, status, "the session ended by itself")
+    assertEquals("""{"mode":"phone","adb":true}""", bodies.single())
+    val serial = out.toString().trim()
+    assertTrue(Regex("127\\.0\\.0\\.1:\\d+").matches(serial), serial)
+    assertEquals(listOf(listOf("connect", serial), listOf("disconnect", serial)), adbCalls)
+    assertEquals(1, deleted.get())
+    assertTrue("the session ended" in err.toString(), err.toString())
+  }
+
+  @Test
+  fun `without adb, or asked not to, it says how to connect`() {
+    remote { null }.run("demo", null, null, 0, true)
+    assertTrue("adb connect ${out.toString().trim()}" in err.toString(), err.toString())
+    assertEquals(1, adbCalls.size, "nothing to disconnect")
+
+    adbCalls.clear()
+    stages += listOf("live", "live")
+    remote { error("not asked") }.run("demo", null, null, 0, false)
+    assertTrue(adbCalls.isEmpty())
+  }
+
+  @Test
+  fun `a service that knows no adb is not left with a session nobody wanted`() {
+    started = ""
+    val e = assertFailsWith<IOException> { remote { null }.run("demo", null, null, 0, true) }
+    assertTrue("without remote adb" in e.message!!, e.message)
+    assertEquals(1, deleted.get())
+  }
+}

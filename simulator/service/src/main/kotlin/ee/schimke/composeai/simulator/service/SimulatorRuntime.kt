@@ -1,6 +1,8 @@
 package ee.schimke.composeai.simulator.service
 
 import ee.schimke.composeai.simulator.launch.AppDataArchive
+import ee.schimke.composeai.simulator.launch.AppSimulatorAdb
+import ee.schimke.composeai.simulator.launch.AppSimulatorAdbSession
 import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
 import ee.schimke.composeai.simulator.launch.AppSimulatorDeviceSetup
 import ee.schimke.composeai.simulator.launch.AppSimulatorHost
@@ -16,6 +18,8 @@ import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import ee.schimke.composeai.simulator.launch.sandbox.HostApprovals
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import java.io.File
+import java.io.IOException
+import java.nio.channels.SocketChannel
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -68,6 +72,11 @@ data class SimulatorLaunch(
    * ([SimulatorFixture.LAUNCH_COMMANDS] only); null for none.
    */
   val launchState: JsonObject? = null,
+  /**
+   * An adb device instead of the app alone ([SimulatorProcess.connectAdb]): the app is installed
+   * and its home screen shown. One device, in a jail ([SimulatorRuntime.adbUnavailableReason]).
+   */
+  val adb: Boolean = false,
 ) {
   /** What the pool holds back for this launch at least, MB: [memoryMb] for each device. */
   val reservedMb: Long
@@ -134,6 +143,16 @@ interface SimulatorProcess : AutoCloseable {
   fun startDevice(device: SimulatorDevice, setup: SimulatorDeviceSetup? = null) {
     throw SimulatorCommandException("this simulator cannot start ${device.id} later")
   }
+
+  /**
+   * A new connection to the device's adb transport, for a launch with [SimulatorLaunch.adb]: raw
+   * bytes, the caller's to close. It ends with the process.
+   *
+   * @throws SimulatorCommandException when the process is no adb device, or gives none.
+   */
+  fun connectAdb(): SocketChannel {
+    throw SimulatorCommandException("this session is not an adb device")
+  }
 }
 
 /**
@@ -163,6 +182,12 @@ interface SimulatorRuntime : AutoCloseable {
    * that names none runs.
    */
   fun sdks(): List<Int> = listOf(AppSimulatorLaunch.DEFAULT_SDK)
+
+  /**
+   * Why a launch with [SimulatorLaunch.adb] cannot run here, in a few words; null when it can.
+   * Asked once [availability] says the runtime is ready.
+   */
+  fun adbUnavailableReason(): String? = "this server's runner has no adb"
 
   /** Runtime fast-path and pool diagnostics for `/status` and `/status.json`. */
   fun runtimeStatus(): SimulatorRuntimeStatusV1? = null
@@ -403,6 +428,11 @@ class LauncherSimulatorRuntime(
 
   override fun googleFonts(): GoogleFontSource? = fontFaces
 
+  override fun adbUnavailableReason(): String? {
+    val homeDir = home() ?: return "the android-simulator distribution is not installed"
+    return AppSimulatorAdb.unavailableReason(host(homeDir))
+  }
+
   override fun hostRoots(): List<String> =
     listOfNotNull(
       stateDir.absolutePath,
@@ -438,6 +468,7 @@ class LauncherSimulatorRuntime(
     val apks = launch.apks.mapKeys { (device, _) -> device.launcherDevice() }
     // Refused before anything is converted or unpacked, so a refusal leaves nothing behind.
     val proxy = proxyProperties(launch)
+    if (launch.adb) return startAdb(launch, host, apks, approvals, onEvent)
     // The pool shows "converting" only while a conversion actually runs: a first conversion of a
     // build takes up to a minute, and [SimulatorPrewarm] has normally done it already, in which
     // case the cache answers at once and the session goes straight to booting.
@@ -466,11 +497,7 @@ class LauncherSimulatorRuntime(
       }
     // The build is ready: what follows is the simulator's own JVM starting.
     for (device in launch.apks.keys - launch.deferred) onEvent(device, LAUNCHED_EVENT)
-    val launchProperties =
-      defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty() +
-        proxy +
-        firebaseProperties(launch) +
-        launch.launchState?.let { mapOf(SimulatorJvm.PROPERTY_STATE to it.toString()) }.orEmpty()
+    val launchProperties = launchProperties(launch) + proxy
     val session =
       try {
         AppSimulatorLauncher.start(
@@ -482,16 +509,7 @@ class LauncherSimulatorRuntime(
             maxHeap = launch.maxHeap ?: maxHeap,
             properties = launchProperties,
             dwfRuntime = dwfRuntime,
-            setups =
-              // Every device, asked-for setup or not: one that names no display gets its device's
-              // default (the large phone), not the launcher's own.
-              (launch.apks.keys + launch.setups.keys)
-                .mapNotNull { device ->
-                  (launch.setups[device] ?: SimulatorDeviceSetup()).launcherSetup(device)?.let {
-                    device.launcherDevice() to it
-                  }
-                }
-                .toMap(),
+            setups = launcherSetups(launch),
             deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
             restoreData = restored.mapKeys { (device, _) -> device.launcherDevice() },
           ),
@@ -507,6 +525,56 @@ class LauncherSimulatorRuntime(
       }
     return LauncherProcess(session, restoreDir.takeIf { restored.isNotEmpty() }, approvals)
   }
+
+  /**
+   * [launch] as an adb device: `android-simulator --adb` in the jail, which converts the app itself
+   * and shows its home screen, in place of a prepared JVM on the app.
+   */
+  private fun startAdb(
+    launch: SimulatorLaunch,
+    host: AppSimulatorHost,
+    apks: Map<AppSimulatorDevice, File>,
+    approvals: HostApprovals?,
+    onEvent: (SimulatorDevice, JsonObject) -> Unit,
+  ): SimulatorProcess {
+    onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id} as an adb device")
+    launch.apks.keys.forEach { onEvent(it, LAUNCHED_EVENT) }
+    val session =
+      AppSimulatorAdb.start(
+        AppSimulatorLaunch(
+          apks = apks,
+          network = launch.network,
+          maxHeap = launch.maxHeap ?: maxHeap,
+          properties = launchProperties(launch),
+          setups = launcherSetups(launch),
+        ),
+        host,
+      ) { device, event ->
+        runCatching { onEvent(device.serverDevice(), event) }
+          .onFailure { onLog("serve: simulator event: $it") }
+      }
+    return LauncherProcess(session, approvals = approvals)
+  }
+
+  private fun launchProperties(launch: SimulatorLaunch): Map<String, String> =
+    defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty() +
+      firebaseProperties(launch) +
+      launch.launchState?.let { mapOf(SimulatorJvm.PROPERTY_STATE to it.toString()) }.orEmpty()
+
+  /**
+   * Every device's setup, asked for or not: one that names no display gets its device's default
+   * (the large phone), not the launcher's own.
+   */
+  private fun launcherSetups(
+    launch: SimulatorLaunch,
+  ): Map<AppSimulatorDevice, AppSimulatorDeviceSetup> =
+    (launch.apks.keys + launch.setups.keys)
+      .mapNotNull { device ->
+        (launch.setups[device] ?: SimulatorDeviceSetup()).launcherSetup(device)?.let {
+          device.launcherDevice() to it
+        }
+      }
+      .toMap()
 
   /**
    * The app's `httpProxy` and its CA, as the simulator JVM's properties; the CA written where the
@@ -715,6 +783,13 @@ class LauncherSimulatorRuntime(
       } catch (e: IllegalStateException) {
         throw SimulatorCommandException(e.message ?: "$e")
       } catch (e: IllegalArgumentException) {
+        throw SimulatorCommandException(e.message ?: "$e")
+      }
+
+    override fun connectAdb(): SocketChannel =
+      try {
+        (session as? AppSimulatorAdbSession)?.connectAdb() ?: super.connectAdb()
+      } catch (e: IOException) {
         throw SimulatorCommandException(e.message ?: "$e")
       }
 

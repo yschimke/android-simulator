@@ -1,10 +1,15 @@
 package ee.schimke.composeai.simulator.service
 
 import java.io.ByteArrayOutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.ServerSocketChannel
+import java.nio.channels.SocketChannel
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.serialization.json.JsonElement
@@ -122,6 +127,11 @@ internal class FakeSimulatorRuntime(
 
   override fun googleFonts(): GoogleFontSource? = fonts
 
+  /** Why this runtime has no adb devices; null when it has. */
+  @Volatile var adbReason: String? = null
+
+  override fun adbUnavailableReason(): String? = adbReason
+
   /** Launches that fail to start at all, as a runtime that throws. */
   @Volatile var failsToStart: (SimulatorLaunch) -> Boolean = { false }
   /** What [sdks] offers. */
@@ -210,6 +220,19 @@ internal class FakeSimulatorRuntime(
     }
 
     fun emit(device: SimulatorDevice, event: JsonObject) = onEvent(device, event)
+
+    /** The device's end of each adb connection made to it. */
+    val adb = LinkedBlockingQueue<SocketChannel>()
+
+    override fun connectAdb(): SocketChannel {
+      if (!launch.adb) return super.connectAdb()
+      ServerSocketChannel.open().use { server ->
+        server.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
+        val host = SocketChannel.open(server.localAddress)
+        adb += server.accept()
+        return host
+      }
+    }
 
     /** The deferred devices started, in order. */
     val started = CopyOnWriteArrayList<SimulatorDevice>()

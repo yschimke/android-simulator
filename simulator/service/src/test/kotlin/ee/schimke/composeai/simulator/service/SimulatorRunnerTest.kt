@@ -362,4 +362,62 @@ class SimulatorRunnerTest {
     refused("""{"watch":{"sdk":21}}""")
     refused("""{"unknown":{}}""")
   }
+
+  private fun SocketChannel.say(text: String) {
+    val bytes = java.nio.ByteBuffer.wrap(text.toByteArray())
+    while (bytes.hasRemaining()) write(bytes)
+  }
+
+  private fun SocketChannel.hear(count: Int): String =
+    RunnerWire.input(this).readNBytes(count).decodeToString()
+
+  @Test
+  fun `an adb connection is bytes both ways on a connection of its own`() {
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    web.availability()
+    assertNull(web.adbUnavailableReason())
+    val process = web.start(launch(apk()).copy(adb = true)) { _, _ -> }
+    assertTrue(fake.launches.single().adb, "over the wire")
+
+    val host = process.connectAdb().closing()
+    val device = assertNotNull(fake.processes.single().adb.poll(5, TimeUnit.SECONDS)).closing()
+    device.say("CNXN")
+    assertEquals("CNXN", host.hear(4))
+    host.say("OPEN")
+    assertEquals("OPEN", device.hear(4))
+    // The session's own requests still go by, on theirs.
+    assertNotNull(process.command(SimulatorDevice.PHONE, buildJsonObject { put("cmd", "info") }))
+
+    device.close()
+    assertEquals("", host.hear(1), "the device's end closes this one")
+    assertTrue(process.alive)
+  }
+
+  @Test
+  fun `a session that is no adb device, or a full runner, refuses the connection`() {
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    val plain = web.start(launch(apk())) { _, _ -> }
+    val refused = assertFailsWith<SimulatorCommandException> { plain.connectAdb() }
+    assertTrue("not an adb device" in refused.message!!, refused.message)
+
+    val device = web.start(launch(apk(), "s2").copy(adb = true)) { _, _ -> }
+    // The refused connection may still be counted for a moment.
+    val open = mutableListOf<SocketChannel>()
+    assertFailsWith<SimulatorCommandException> {
+      repeat(SimulatorRunner.MAX_CONNECTIONS + 1) { open += device.connectAdb().closing() }
+    }
+    assertTrue(open.size >= SimulatorSessions.MAX_ADB_CONNECTIONS, "${open.size}")
+  }
+
+  @Test
+  fun `a runner without adb says so`() {
+    fake.adbReason = "no jail"
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    assertNotNull(web.adbUnavailableReason(), "not known before it is asked, so not offered")
+    web.availability()
+    assertEquals("no jail", web.adbUnavailableReason())
+  }
 }
