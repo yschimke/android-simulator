@@ -7,6 +7,7 @@ import java.io.File
 import java.io.PrintStream
 import java.nio.file.Files
 import java.util.Base64
+import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -14,9 +15,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -167,9 +166,11 @@ internal class AgloseBridge(
       "wait" -> settle(request)
       "restart" -> restart(request)
       "quit" -> buildJsonObject { put("quit", "ok") }
-      else -> error("unreachable: $cmd")
+      else -> device.handle(cmd, request)
     }
   }
+
+  private val device = AgloseDevice { app.command(it) }
 
   private fun info(): JsonObject {
     val tree = Json.parseToJsonElement(app.command("ui tree")).jsonObject
@@ -188,8 +189,8 @@ internal class AgloseBridge(
           put("width", width)
           put("height", height)
           put("densityDpi", (density * DP_DPI).toInt())
-          put("widthDp", (width / density).toInt())
-          put("heightDp", (height / density).toInt())
+          put("widthDp", (width / density).roundToInt())
+          put("heightDp", (height / density).roundToInt())
         },
       )
     }
@@ -415,7 +416,7 @@ internal class AgloseBridge(
         "wait" to setOf("until", "ms", "settleMs", "quietMs"),
         "restart" to setOf("keepData", "clearData"),
         "quit" to emptySet(),
-      )
+      ) + AgloseDevice.FIELDS
 
     /**
      * Whether an action's [answer] says it failed. apksim has no one mark for that: most failures
@@ -426,23 +427,8 @@ internal class AgloseBridge(
       answer.startsWith(it, ignoreCase = true)
     }
 
-    private val FAILURES = listOf("error", "unknown", "not found", "no activity", "usage")
-
-    private fun JsonPrimitive.int(): Int = intOrNull ?: content.toDouble().toInt()
-
-    private fun JsonObject.string(key: String): String? =
-      (this[key] as? JsonPrimitive)?.contentOrNull
-
-    private fun JsonObject.boolean(key: String): Boolean? =
-      (this[key] as? JsonPrimitive)?.booleanOrNull
-
-    private fun JsonObject.number(key: String): Double? =
-      (this[key] as? JsonPrimitive)?.doubleOrNull
-
-    private fun JsonObject.int(key: String): Int? = number(key)?.toInt()
-
-    private fun JsonObject.whole(key: String): Int =
-      int(key) ?: throw IllegalArgumentException("`$key` (a number) is required")
+    private val FAILURES =
+      listOf("error", "unknown", "not found", "no ", "usage", "its intent", "ongoing")
 
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
@@ -468,6 +454,8 @@ internal class AgloseBridge(
         listOf("--headless", "--no-autofill", "--data-slots", "androidsimulator") +
           // The simulator's own screen has no system bars, so neither has this one.
           listOf("--status-bar", "off", "--nav-bar", "off") +
+          // The simulator's default too: a request is granted, not left waiting.
+          listOf("--permissions", value("--permissions") ?: "grant") +
           (value("--device")?.let { listOf("--device", it) } ?: emptyList())
       val window = "--window" in rest
       val frames =
@@ -506,7 +494,8 @@ internal class AgloseBridge(
 
     private const val USAGE =
       """usage: android-simulator aglose-bridge <app.apk> [--apksim <launcher>] [--device NAME|WxH@D]
-                                       [--fresh] [--frames FILE] [--window]
+                                       [--fresh] [--permissions grant|deny|ask]
+                                       [--frames FILE] [--window]
 
 Experimental: run the APK in aglose's apksim (https://github.com/aglose/apksim, not the Android
 CLI's `android apksim`) through its JVM client, and speak the simulator's JSON-lines control
@@ -515,6 +504,8 @@ protocol on stdio. Needs a build with that client in it (-Pandroid-simulator.agl
 --apksim <launcher>  its `apksim` script; or ANDROID_SIMULATOR_AGLOSE_APKSIM
 --device NAME        apksim's device: phone (default), tablet, foldable, wear, 411x891@2, ...
 --fresh              wipe the app's data first
+--permissions POLICY how the app's permission requests are answered: grant (default), deny, or
+                     ask, which waits for the `permissions` command's `answer`
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
 --window             show the app in the simulator's desktop window"""
   }
