@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -237,14 +238,51 @@ static void s_cleanup_pop(Cleanup *c, int execute) {
   cleanups = c->prev;
   if (execute) c->routine(c->arg);
 }
+// It goes back to where the thread began. glibc's own unwinds the stack to get there, and runs the C++
+// destructors and handlers on the way if it can read the APK's frames (know_modules), with a context that
+// their runtime cannot read. Android's runs none.
+typedef struct { void *(*fn)(void *); void *arg; } Start;
+static __thread jmp_buf *beginning;
+static __thread void *exit_value;
+static void *begin_thread(void *p) {
+  Start start = *(Start *)p;
+  free(p);
+  jmp_buf here;
+  if (_setjmp(here)) return exit_value;
+  beginning = &here;
+  void *value = start.fn(start.arg);
+  beginning = NULL;  // the keys' destructors run after this frame
+  return value;
+}
+static int s_pthread_create(pthread_t *thread, void *attributes, void *(*fn)(void *), void *arg) {
+  Start *start = malloc(sizeof *start);
+  if (!start) return EAGAIN;
+  *start = (Start){fn, arg};
+  int r = ((int (*)(pthread_t *, void *, void *(*)(void *), void *))bionic_lookup("pthread_create"))(
+      thread, attributes, begin_thread, start);
+  if (r) free(start);
+  return r;
+}
 static void s_pthread_exit(void *value) {
   while (cleanups) {
     Cleanup *c = cleanups;
     cleanups = c->prev;
     c->routine(c->arg);
   }
-  ((void (*)(void *))bionic_lookup("pthread_exit"))(value);
+  if (beginning) {
+    jmp_buf *there = beginning;
+    beginning = NULL;
+    exit_value = value;
+    _longjmp(*there, 1);
+  }
+  pthread_exit(value);  // a thread that is not the APK's own
 }
+// C11's, over these two. thrd_join takes the low half of the value.
+static int s_thrd_create(pthread_t *thread, int (*fn)(void *), void *arg) {
+  int r = s_pthread_create(thread, NULL, (void *(*)(void *))fn, arg);
+  return !r ? 0 : r == ENOMEM ? 3 : 2;  // thrd_success, thrd_nomem, thrd_error
+}
+static void s_thrd_exit(int value) { s_pthread_exit((void *)(uintptr_t)value); }
 
 // The kernel's number of a thread is in the name of its clock (~number << 3, and the clock's kind).
 static pid_t s_pthread_gettid_np(pthread_t thread) {
@@ -260,22 +298,36 @@ extern void __register_frame_info(const void *frames, void *object);
 
 // Those that this unwinder raised on this thread, the newest last: a cleanup may raise one of its own
 // while another is on its way. The oldest is forgotten when there are more.
+// One that was caught may be gone, and its place another's, so its kind is compared too.
 enum { RAISED = 16 };
-static __thread struct _Unwind_Exception *raised[RAISED];
+typedef struct { struct _Unwind_Exception *exception; uint64_t kind; void *cleanup; } Raised;
+static __thread Raised raised[RAISED];
 static __thread int raised_count;
 
 static void raises(struct _Unwind_Exception *exception) {
   int n = 0;
-  for (int i = 0; i < raised_count; i++) if (raised[i] != exception) raised[n++] = raised[i];
+  for (int i = 0; i < raised_count; i++) if (raised[i].exception != exception) raised[n++] = raised[i];
   if (n == RAISED) memmove(raised, raised + 1, (size_t)--n * sizeof raised[0]);
-  raised[n] = exception;
+  raised[n] = (Raised){exception, exception->exception_class, (void *)exception->exception_cleanup};
   raised_count = n + 1;
 }
 static void s_delete_exception(struct _Unwind_Exception *exception) {
   int n = 0;
-  for (int i = 0; i < raised_count; i++) if (raised[i] != exception) raised[n++] = raised[i];
+  for (int i = 0; i < raised_count; i++) if (raised[i].exception != exception) raised[n++] = raised[i];
   raised_count = n;
   _Unwind_DeleteException(exception);
+}
+
+// Whether the records from [at] on end as libgcc needs, with an empty one, within the library.
+static int is_terminated(const Module *m, uintptr_t at) {
+  uintptr_t end = m->base + m->size;
+  uint32_t length;
+  for (; at >= m->base && at + 4 <= end; at += 4 + (uint64_t)length) {
+    memcpy(&length, (const void *)at, sizeof length);
+    if (!length) return 1;
+    if (length == 0xffffffff) return 0;  // a record of 4 GB or more
+  }
+  return 0;
 }
 
 static void know_modules(void) {
@@ -297,12 +349,37 @@ static void know_modules(void) {
       const uint8_t *frames = header + 4 + distance;
       uint32_t length;
       memcpy(&length, frames, sizeof length);
-      void *object = length ? calloc(1, 64) : NULL;  // libgcc's struct object, 48 bytes; kept
+      // libgcc's struct object, 48 bytes; kept.
+      void *object = length && is_terminated(m, (uintptr_t)frames) ? calloc(1, 64) : NULL;
       if (object) __register_frame_info(frames, object);
     }
   }
   __atomic_store_n(&newest, first, __ATOMIC_RELEASE);
   pthread_mutex_unlock(&lock);
+}
+
+// A frame's personality asks about it by these, also for an exception of an unwinder that a library has
+// to itself, LLVM's, whose context is an object of its own: its first word is its class's table, in that
+// library. libgcc's has the place of a register there, on the stack. Of LLVM's nothing can be said, and
+// with no data for the frame a personality passes it by.
+static int is_foreign(struct _Unwind_Context *context) { return elf_module_for(*(void **)context) != NULL; }
+#define ASKS(result, name) \
+  static result s_##name(struct _Unwind_Context *c) { return is_foreign(c) ? (result)0 : _Unwind_##name(c); }
+ASKS(_Unwind_Word, GetCFA)
+ASKS(_Unwind_Ptr, GetIP)
+ASKS(void *, GetLanguageSpecificData)
+ASKS(_Unwind_Ptr, GetRegionStart)
+ASKS(_Unwind_Ptr, GetDataRelBase)
+ASKS(_Unwind_Ptr, GetTextRelBase)
+static _Unwind_Ptr s_GetIPInfo(struct _Unwind_Context *c, int *before) {
+  return is_foreign(c) ? (*before = 0) : _Unwind_GetIPInfo(c, before);
+}
+static _Unwind_Word s_GetGR(struct _Unwind_Context *c, int i) { return is_foreign(c) ? 0 : _Unwind_GetGR(c, i); }
+static void s_SetGR(struct _Unwind_Context *c, int i, _Unwind_Word value) {
+  if (!is_foreign(c)) _Unwind_SetGR(c, i, value);
+}
+static void s_SetIP(struct _Unwind_Context *c, _Unwind_Ptr value) {
+  if (!is_foreign(c)) _Unwind_SetIP(c, value);
 }
 
 static _Unwind_Reason_Code s_raise_exception(struct _Unwind_Exception *exception) {
@@ -332,9 +409,12 @@ static void *s_find_enclosing_function(void *pc) {
 // _Unwind_Resume's: whether [exception] is one that this unwinder raised, and so has to go on with.
 // Another one is of an unwinder that a library has to itself (simulator.c).
 // Those raised after it are over by then.
-int linux_raised(const void *exception) {
+int linux_raised(const void *resumed) {
+  const struct _Unwind_Exception *exception = resumed;
   for (int i = raised_count; i-- > 0;) {
-    if (raised[i] == exception) return raised_count = i + 1;
+    if (raised[i].exception != exception) continue;
+    if (raised[i].kind != exception->exception_class || raised[i].cleanup != (void *)exception->exception_cleanup) return 0;
+    return raised_count = i + 1;
   }
   return 0;
 }
@@ -359,16 +439,17 @@ void *linux_lookup(const char *name) {
       F("kill", s_kill), F("sigqueue", s_sigqueue), F("pthread_sigqueue", s_pthread_sigqueue),
       F("alarm", alarm), F("setitimer", setitimer), F("getitimer", getitimer),
       F("__pthread_cleanup_push", s_cleanup_push), F("__pthread_cleanup_pop", s_cleanup_pop),
-      F("pthread_exit", s_pthread_exit), F("pthread_gettid_np", s_pthread_gettid_np),
+      F("pthread_create", s_pthread_create), F("pthread_exit", s_pthread_exit),
+      F("thrd_create", s_thrd_create), F("thrd_exit", s_thrd_exit), F("pthread_gettid_np", s_pthread_gettid_np),
       F("_Unwind_RaiseException", s_raise_exception), F("_Unwind_Resume_or_Rethrow", s_resume_or_rethrow),
       F("_Unwind_Backtrace", s_backtrace), F("_Unwind_ForcedUnwind", s_forced_unwind),
       F("_Unwind_FindEnclosingFunction", s_find_enclosing_function),
-      F("_Unwind_DeleteException", s_delete_exception), F("_Unwind_GetCFA", _Unwind_GetCFA),
-      F("_Unwind_GetDataRelBase", _Unwind_GetDataRelBase), F("_Unwind_GetTextRelBase", _Unwind_GetTextRelBase),
-      F("_Unwind_GetGR", _Unwind_GetGR), F("_Unwind_SetGR", _Unwind_SetGR),
-      F("_Unwind_GetIP", _Unwind_GetIP), F("_Unwind_GetIPInfo", _Unwind_GetIPInfo), F("_Unwind_SetIP", _Unwind_SetIP),
-      F("_Unwind_GetLanguageSpecificData", _Unwind_GetLanguageSpecificData),
-      F("_Unwind_GetRegionStart", _Unwind_GetRegionStart),
+      F("_Unwind_DeleteException", s_delete_exception), F("_Unwind_GetCFA", s_GetCFA),
+      F("_Unwind_GetDataRelBase", s_GetDataRelBase), F("_Unwind_GetTextRelBase", s_GetTextRelBase),
+      F("_Unwind_GetGR", s_GetGR), F("_Unwind_SetGR", s_SetGR),
+      F("_Unwind_GetIP", s_GetIP), F("_Unwind_GetIPInfo", s_GetIPInfo), F("_Unwind_SetIP", s_SetIP),
+      F("_Unwind_GetLanguageSpecificData", s_GetLanguageSpecificData),
+      F("_Unwind_GetRegionStart", s_GetRegionStart),
       F("frexpl", frexpf128), F("ldexpl", ldexpf128), F("__stack_chk_guard", &stack_chk_guard),
 #undef F
   };

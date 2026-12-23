@@ -33,6 +33,8 @@ final class ElfFixture {
   // libelfcxx.so's.
   static native String exceptions();
 
+  static native String otherUnwinders();
+
   // libelflibc.so's.
   static native String stopsAThread();
 

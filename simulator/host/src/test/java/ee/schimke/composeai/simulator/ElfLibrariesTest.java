@@ -271,6 +271,10 @@ public class ElfLibrariesTest {
     assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
     ElfLibraries.loadLibrary("elflibc");
     assertEquals("walked, cleaned 12", ElfFixture.unwinds());
+    // It knows the libraries' frames from then on, and leaves alone what is another's: a thread that
+    // ends in C++ code, and a C++ exception that passes through a C function.
+    ElfLibraries.loadLibrary("elfcxx");
+    assertEquals("left 0, caught 42", ElfFixture.otherUnwinders());
   }
 
   /** The platform's OpenGL needs the machine's libc, whose glob is not Android's. */
