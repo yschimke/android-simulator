@@ -33,8 +33,10 @@ internal class CrawlCommand(private val args: List<String>) {
     val launcher =
       DesktopCommand.launcherScript()?.path
         ?: fail("cannot find this install's android-simulator launcher to start the app with")
-    val backend = args.flagValue("--backend") ?: LaunchTopology.ROBOLECTRIC
-    if (backend !in BACKENDS) fail("--backend is one of ${BACKENDS.joinToString()}, not $backend")
+    // With none named, the launch settles it, as any other does (ANDROID_SIMULATOR_BACKEND).
+    val backend = args.flagValue("--backend")
+    if (backend != null && backend !in BACKENDS)
+      fail("--backend is one of ${BACKENDS.joinToString()}, not $backend")
     // On apksim the app runs in `apksim-bridge`, kept alive when Back finishes its last activity
     // so the crawler can `restart` it, in an instance of its own that is removed afterwards.
     val instance =
@@ -46,10 +48,12 @@ internal class CrawlCommand(private val args: List<String>) {
       if (instance != null) {
         runCatching { apksimArgs(launch) }.getOrElse { fail(it.message.orEmpty()) } +
           listOf("--instance", instance)
-      } else listOf("--backend", backend) + launch
+      } else backendArgs(backend) + launch
 
     out.mkdirs()
-    System.err.println("android-simulator crawl: ${apk.name} on $backend, sitemap in $out")
+    System.err.println(
+      "android-simulator crawl: ${apk.name}${backend?.let { " on $it" }.orEmpty()}, sitemap in $out",
+    )
     val graph =
       try {
         Simulator.startCli(
@@ -118,6 +122,10 @@ internal class CrawlCommand(private val args: List<String>) {
       return args
     }
 
+    /** `--backend` for the launch when the crawl was given one, and nothing when it was not. */
+    internal fun backendArgs(backend: String?): List<String> =
+      if (backend == null) emptyList() else listOf("--backend", backend)
+
     /** The crawl in a line: what it found, what it cost. */
     internal fun summaryLine(summary: JsonObject): String {
       fun value(key: String) = (summary[key] as? JsonPrimitive)?.content ?: "0"
@@ -145,7 +153,7 @@ internal class CrawlCommand(private val args: List<String>) {
 
       --max-actions <n>  taps and swipes to spend, replays included (default 150)
       --max-depth <n>    explore screens up to this many actions from the start (default 4)
-      --backend <b>      robolectric (default), or apksim: the Android CLI's experimental
+      --backend <b>      robolectric (default, or ANDROID_SIMULATOR_BACKEND), or apksim: the Android CLI's experimental
                          `android apksim` (the real framework), through `apksim-bridge
                          --keep-alive`, in a fresh instance removed afterwards; or aglose:
                          aglose's apksim, also experimental
