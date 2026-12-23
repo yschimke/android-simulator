@@ -164,8 +164,15 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
       )
       running[pid] =
         Running(pid, run, options.name, (listOf("app_process") + args).joinToString(" "))
-      feed(run, stdin, out, simulator)
+      feed(run, stdin, simulator)
+      var hungUp = false
       while (true) {
+        // The client closing the stream it runs in ends it, as `adbd` hangs up on it. Neither the
+        // end of its input nor the end of a shell that put it in the background does.
+        if (!hungUp && out.hungUp()) {
+          hungUp = true
+          runCatching { kill(pid, SIGHUP) }
+        }
         val event = queue.poll(250, TimeUnit.MILLISECONDS)
         if (event == null) {
           // An install or a reboot took the JVM it ran in.
@@ -180,7 +187,7 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
               stream.write(event.json.data())
               stream.flush()
             } catch (_: IOException) {
-              // The client went away; [feed] ends the process.
+              // The client went away, which ends the process.
             }
           }
           "child" -> Child.start(device, run, event.json, children)
@@ -195,12 +202,8 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
     }
   }
 
-  /**
-   * Hands [stdin] on to the process. The client closing the stream it runs in ends the process, as
-   * `adbd` hangs up on it; the end of its input alone does not, nor does either end one started in
-   * the background.
-   */
-  private fun feed(run: String, stdin: InputStream, out: ShellOutput, simulator: SimulatorLink) {
+  /** Hands [stdin] on to the process, and its end. */
+  private fun feed(run: String, stdin: InputStream, simulator: SimulatorLink) {
     fun send(vararg more: Pair<String, JsonElement>) {
       runCatching {
         simulator.request(
@@ -224,11 +227,6 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
           }
           if (events.containsKey(run)) {
             send("end" to JsonPrimitive(true))
-            if (out.hungUp()) {
-              running.values
-                .firstOrNull { it.run == run }
-                ?.let { runCatching { kill(it.pid, SIGHUP) } }
-            }
           }
         },
         "app-process-stdin",

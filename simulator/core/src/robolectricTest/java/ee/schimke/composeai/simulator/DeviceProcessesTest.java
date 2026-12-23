@@ -75,6 +75,20 @@ public class DeviceProcessesTest {
             server.accept();
           }
           return;
+        case "worker":
+          // One thread that starts another, once main is done.
+          new Thread(
+                  () -> {
+                    pause();
+                    new Thread(
+                            () -> {
+                              pause();
+                              System.out.println("worked");
+                            })
+                        .start();
+                  })
+              .start();
+          return;
         case "looper":
           System.out.println(Looper.getMainLooper());
           Looper.prepareMainLooper();
@@ -109,6 +123,14 @@ public class DeviceProcessesTest {
           return;
         default:
           throw new IllegalArgumentException(args[0]);
+      }
+    }
+
+    private static void pause() {
+      try {
+        Thread.sleep(300);
+      } catch (InterruptedException e) {
+        throw new IllegalStateException(e);
       }
     }
   }
@@ -183,6 +205,13 @@ public class DeviceProcessesTest {
     start("2", "exitElsewhere");
     assertEquals(3, exit());
     assertTrue(events.isEmpty());
+  }
+
+  @Test
+  public void itRunsUntilItsLastWorkerEnds() throws Exception {
+    start("a", "worker");
+    assertEquals("worked\n", text("stdout"));
+    assertEquals(0, exit());
   }
 
   @Test

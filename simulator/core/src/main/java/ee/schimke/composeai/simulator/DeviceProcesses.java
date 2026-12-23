@@ -138,7 +138,8 @@ public final class DeviceProcesses {
       throw new IllegalArgumentException("already running: " + id);
     }
     Thread main = new Thread(run.threads, () -> run.main(arguments), "main");
-    main.setDaemon(true);
+    // What it starts inherits this, and one that is not a daemon keeps the process running.
+    main.setDaemon(false);
     main.setContextClassLoader(loader);
     main.start();
     return new Protocol.Json().put("run", id).object();
@@ -237,13 +238,19 @@ public final class DeviceProcesses {
       }
       // As a VM shuts down: once every thread that is not a daemon has ended.
       try {
-        for (Thread thread : threads()) {
-          if (thread != Thread.currentThread() && !thread.isDaemon()) thread.join();
-        }
+        for (Thread worker = worker(); worker != null; worker = worker()) worker.join();
       } catch (InterruptedException e) {
         return;
       }
       exit(0);
+    }
+
+    /** A thread that keeps the process running once its main one is done, or null. */
+    private Thread worker() {
+      for (Thread thread : threads()) {
+        if (thread != Thread.currentThread() && !thread.isDaemon()) return thread;
+      }
+      return null;
     }
 
     /** The exit code of a process that aborted, as a shell reports SIGABRT. */

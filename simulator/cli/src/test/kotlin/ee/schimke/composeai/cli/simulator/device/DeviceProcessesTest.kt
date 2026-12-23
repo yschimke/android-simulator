@@ -100,11 +100,11 @@ class DeviceProcessesTest {
     withDevice { d ->
       d.push("server.dex", "dex\n035")
       val line = "CLASSPATH=/data/local/tmp/server.dex app_process / Main wait"
-      var closed = false
+      val closed = java.util.concurrent.atomic.AtomicBoolean()
       val exit = CompletableFuture<Int>()
       val none = ByteArrayInputStream(ByteArray(0))
       fun start(input: InputStream) {
-        val out = ShellOutput(ByteArrayOutputStream(), ByteArrayOutputStream()) { closed }
+        val out = ShellOutput(ByteArrayOutputStream(), ByteArrayOutputStream()) { closed.get() }
         Thread { exit.complete(d.device.shell.run(line, input, out)) }.start()
       }
       start(none)
@@ -114,8 +114,10 @@ class DeviceProcessesTest {
       d.shell("pkill app_process")
       assertEquals(143, exit.get(10, TimeUnit.SECONDS))
 
-      closed = true
+      // One whose input had already ended when the client went away.
       start(none)
+      d.await { d.commands("input").count { "end" in it } == 2 }
+      closed.set(true)
       d.await { d.commands("stop").size == 2 }
       assertEquals("129", d.commands("stop").last().getValue("code").jsonPrimitive.content)
     }
