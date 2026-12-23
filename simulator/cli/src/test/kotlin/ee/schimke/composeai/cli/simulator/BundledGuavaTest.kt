@@ -10,6 +10,7 @@ import kotlin.test.assertNull
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes.ACC_FINAL
 import org.objectweb.asm.Opcodes.ACC_PRIVATE
+import org.objectweb.asm.Opcodes.ACC_PROTECTED
 import org.objectweb.asm.Opcodes.ACC_PUBLIC
 import org.objectweb.asm.Opcodes.ACC_STATIC
 import org.objectweb.asm.Opcodes.ACC_SUPER
@@ -96,6 +97,10 @@ class BundledGuavaTest {
     assertEquals(
       "$name has the method $on",
       reason(runtime(methods = METHODS + (on to ACC_PUBLIC))),
+    )
+    assertEquals(
+      "$name has the method $on",
+      reason(runtime(methods = METHODS + (on to (ACC_PROTECTED or ACC_STATIC)))),
     )
     assertEquals("$name is public", reason(runtime(joinerAccess = 0)))
     assertEquals("$name is not final", reason(runtime(joinerAccess = ACC_PUBLIC or ACC_FINAL)))
