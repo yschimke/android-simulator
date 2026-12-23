@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.25.0](https://github.com/yschimke/android-simulator/compare/v1.24.0...v1.25.0) (2026-12-23)
+
+
+### Features
+
+* **cli:** mirror the screen as H.264, so scrcpy works ([#725](https://github.com/yschimke/android-simulator/issues/725)) ([d04e23c](https://github.com/yschimke/android-simulator/commit/d04e23c2c6cfa32371cb4e5bc7adb4e043eec16a))
+* **cli:** run app_process servers, so uiautomator2 and mobile-mcp work ([#723](https://github.com/yschimke/android-simulator/issues/723)) ([1a3a32f](https://github.com/yschimke/android-simulator/commit/1a3a32f91fa6fede4e21ab80bfe865fb2beb5a44))
+* **cli:** run Maestro and Appium against the adb device ([#719](https://github.com/yschimke/android-simulator/issues/719)) ([822d00e](https://github.com/yschimke/android-simulator/commit/822d00e542219bd67cd2e8819a67b530f2290d43))
+* **cli:** start activities, read the log and share raw frames in the aglose bridge ([#722](https://github.com/yschimke/android-simulator/issues/722)) ([7aa3ac5](https://github.com/yschimke/android-simulator/commit/7aa3ac591fab613cc3761cd72573d1cbb87eba58))
+* **native:** run APKs' own libraries on the ELF loader by default on Linux ([#726](https://github.com/yschimke/android-simulator/issues/726)) ([569a626](https://github.com/yschimke/android-simulator/commit/569a626b0955dc6dca7730dea7ac099f539b08d9))
+* **native:** run games, Flutter plugins and JNA apps on the ELF loader on Linux ([#717](https://github.com/yschimke/android-simulator/issues/717)) ([343fee9](https://github.com/yschimke/android-simulator/commit/343fee91ec2c5250c9b1b62cdd395b82ae2e8199))
+
 ## [1.24.0](https://github.com/yschimke/android-simulator/compare/v1.23.0...v1.24.0) (2026-12-23)
 
 
