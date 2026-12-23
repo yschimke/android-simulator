@@ -47,10 +47,6 @@ include(":wrapped")
 project(":wrapped").projectDir =
   file("nested/wrapped")
 
-include(":simulator-testing")
-
-project(":simulator-testing").projectDir = file("testing")
-
 include(":literal-dist")
 
 project(":literal-dist").projectDir = file("literal-dist")
@@ -68,8 +64,6 @@ echo 'dependencies { implementation(project(":lib")); implementation(libs.okio) 
 published app-dist app-dist 'tasks.register("zip") { dependsOn(":app:dist"); from(project(":app").layout.buildDirectory) }'
 # Its `projectDir` is on a line of its own, as ktfmt wraps a long one.
 published nested/wrapped wrapped
-# Applies the plugin, but is on the plan's NOT_RELEASED list.
-published testing simulator-testing 'dependencies { api(project(":lib")) }'
 # Reads a sibling directory through a `"../…"` literal.
 published literal-dist literal-dist 'sourceSets { main { srcDir("../vendored/src") } }'
 mkdir -p "${fixture}/repo/vendored/src"
@@ -153,8 +147,6 @@ check "unpublished module change reaches the dist that packages it" "app-dist" \
   sh -c 'echo "// changed" >>app/src/Main.kt'
 check "a module whose projectDir is wrapped is found" "wrapped" \
   sh -c 'echo "// changed" >>nested/wrapped/src/Main.kt'
-check "a module no release uploads never publishes" "" \
-  sh -c 'echo "// changed" >>testing/src/Main.kt'
 # The dist's POM names a published dependency at the release's version, so it publishes too.
 check "a published module takes its published dependencies along" "app-dist lib" \
   sh -c 'printf "%s\n" "dependencies { api(project(\":lib\")) }" >>app-dist/build.gradle.kts'
@@ -223,7 +215,7 @@ check "a test-named directory under a packaged input still publishes" "literal-d
 # This repository's own build files parse, and with no baseline everything released publishes.
 echo '{"modules": {}}' >"${fixture}/empty.json"
 actual=$(cd "${repo_root}" && "${plan}" --head HEAD --manifest "${fixture}/empty.json" 2>"${fixture}/stderr" | paste -sd' ' -) || true
-if [ "${actual}" = "simulator-launch simulator-plugin-api" ]; then
+if [ "${actual}" = "simulator-device simulator-launch simulator-plugin-api simulator-testing" ]; then
   echo "ok   this repository: ${actual}"
 else
   echo "FAIL this repository: got '${actual:-<none>}'" >&2

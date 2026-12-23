@@ -271,11 +271,12 @@ jobs:
           gh release upload "${TAG}" --clobber "$image".part* "$image.sha256"
 
   publish-maven:
-    # `ee.schimke.composeai:simulator-launch` (AppSimulatorLauncher and what it shares with the CLI)
-    # and `ee.schimke.composeai:simulator-plugin-api` (the public SimulatorPlugin SPI for apps),
-    # each only when it changed since the version Central has: .github/scripts/maven-publish-plan.sh.
-    # The other artifacts here (simulator-service, the CLI) build both from source, so a skipped one
-    # changes nothing for them.
+    # `ee.schimke.composeai:simulator-launch` (AppSimulatorLauncher and what it shares with the CLI),
+    # `simulator-plugin-api` (the public SimulatorPlugin SPI for apps), `simulator-testing` (driving
+    # an app from JVM tests) and `simulator-device` (the rule for androidTest suites), each only when
+    # it changed since the version Central has: .github/scripts/maven-publish-plan.sh. The other
+    # artifacts here (simulator-service, the CLI) build them from source, so a skipped one changes
+    # nothing for them.
     # Needs the repository secrets MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD, SIGNING_KEY,
     # SIGNING_KEY_ID and SIGNING_KEY_PASSWORD.
     needs: release-please
@@ -296,7 +297,7 @@ jobs:
       - name: Derive version from tag
         run: echo "SIMULATOR_VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
-      # A tag from before the plan (release recovery) publishes both. Recovery also re-runs this job
+      # A tag from before the plan (release recovery) publishes the two it did. Recovery also re-runs this job
       # for a release whose artifacts Central may already hold, and Central refuses a version twice:
       # leave out any that is there.
       - name: Plan which artifacts to publish

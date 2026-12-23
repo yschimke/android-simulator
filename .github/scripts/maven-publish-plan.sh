@@ -6,8 +6,8 @@
 # ships as GitHub release assets, and not the libraries on Maven Central.
 #
 # Ported from rc-players, where the same script runs (as it does in compose-ai-tools and
-# compose-preview-daemon); the rules below are its rules, with three differences: NOT_RELEASED,
-# the settings.gradle.kts narrowing in rule 3, and the second half of rule 2.
+# compose-preview-daemon); the rules below are its rules, with two differences: the
+# settings.gradle.kts narrowing in rule 3, and the second half of rule 2.
 #
 # A module is published when:
 #
@@ -81,10 +81,6 @@ dirs = dict(
 )
 paths = re.findall(r'^include\("(:[^"]+)"\)', settings, re.M)
 
-# Modules that apply `composeai.maven-publishing` but that no release has uploaded to Central. Taking
-# one off this list publishes a new coordinate in the next release, which cannot be undone.
-NOT_RELEASED = {"simulator-device", "simulator-testing"}
-
 modules = {}   # artifactId -> directory
 deps = {}      # artifactId -> [artifactId]
 path_to_id = {}
@@ -133,18 +129,11 @@ for p in paths:
     if p != f":{aid}":
         print(f"  {p}: publishes as {aid}, which release.yml would look for at :{aid}", file=sys.stderr)
         sys.exit(2)
-    if aid in NOT_RELEASED:
-        continue
     modules[aid] = d
     path_to_id[p] = aid
     deps[aid] = proj_deps[p]
 # Dependencies are collected as PROJECT PATHS above and mapped to artifact ids here, once every
 # module has been seen — the same reason the ids are read from the declarations rather than derived.
-for aid, ds in deps.items():
-    for d in ds:
-        if d.lstrip(":") in NOT_RELEASED:
-            print(f"  {aid}: depends on {d}, which no release uploads (NOT_RELEASED)", file=sys.stderr)
-            sys.exit(2)
 deps = {a: [path_to_id[d] for d in ds if d in path_to_id] for a, ds in deps.items()}
 
 def module_inputs(project_path):
