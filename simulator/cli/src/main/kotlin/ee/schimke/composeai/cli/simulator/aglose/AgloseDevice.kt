@@ -25,7 +25,7 @@ import kotlinx.serialization.json.put
  * Replies keep the simulator's field names, but hold only what apksim says, so most have fewer
  * fields. What apksim cannot do is refused rather than half done.
  */
-internal class AgloseDevice(private val command: (String) -> String) {
+internal class AgloseDevice(private val app: () -> AgloseApp) {
 
   fun handle(cmd: String, request: JsonObject): JsonObject =
     when (cmd) {
@@ -33,6 +33,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
       "network" -> network(request)
       "health" -> health(request)
       "accel" -> accel(request)
+      "battery" -> battery(request)
       "rotary" -> rotary(request)
       "bluetooth" -> bluetooth(request)
       "display" -> display()
@@ -45,7 +46,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
       "qualifiers" -> qualifiers(request)
       "timezone" -> {
         act("timezone ${request.required("value")}")
-        buildJsonObject { put("timezone", command("timezone")) }
+        buildJsonObject { put("timezone", act("timezone")) }
       }
       "clipboard" -> clipboard(request)
       "permissions" -> permissions(request)
@@ -75,19 +76,17 @@ internal class AgloseDevice(private val command: (String) -> String) {
     when {
       route != null -> {
         require(request.boolean("loop") != false) { "location: apksim's routes always loop" }
-        if (route in ROUTES) playRoute(route)
+        if (route in ROUTES) act("location $route")
         else {
           val file = File(route).absoluteFile
           require(file.isFile && file.extension.equals("gpx", ignoreCase = true)) {
             "location: `route` is ${ROUTES.joinToString()} or a .gpx file, not $route"
           }
-          playRoute("gpx $file")
+          act("location gpx $file")
         }
       }
       lat != null || lng != null -> {
-        // apksim takes any number and says ok.
-        require(lat != null && lat in -90.0..90.0) { "location: `lat` is from -90 to 90" }
-        require(lng != null && lng in -180.0..180.0) { "location: `lng` is from -180 to 180" }
+        require(lat != null && lng != null) { "location: `lat` and `lng` go together" }
         act("location $lat $lng")
       }
       op == "stop" -> {
@@ -108,17 +107,9 @@ internal class AgloseDevice(private val command: (String) -> String) {
     }
   }
 
-  /** apksim says why it plays no route in words of its own: `a route needs at least two points`. */
-  private fun playRoute(route: String) {
-    val answer = act("location $route")
-    check(answer.startsWith("moving")) { "apksim: $answer" }
-  }
-
   /** `48.850000, 2.350000` at the start of the answer, or `none`. */
   private fun fix(): Pair<Double, Double>? =
-    FIX.find(command("location"))?.destructured?.let { (lat, lng) ->
-      lat.toDouble() to lng.toDouble()
-    }
+    FIX.find(act("location"))?.destructured?.let { (lat, lng) -> lat.toDouble() to lng.toDouble() }
 
   private fun network(request: JsonObject): JsonObject {
     val mode = request.string("mode")
@@ -130,9 +121,6 @@ internal class AgloseDevice(private val command: (String) -> String) {
     require(mode != "offline" || (latency == null && kbps == null)) {
       "network: an offline network has no latency or speed"
     }
-    require(latency == null || kbps == null) {
-      "network: apksim takes `latencyMs` or `kbps`, not both at once"
-    }
     if (mode == "offline") act("network offline")
     else if (mode != null) {
       if (OFFLINE.containsMatchIn(networkProfile())) act("network online")
@@ -141,16 +129,21 @@ internal class AgloseDevice(private val command: (String) -> String) {
     }
     request.boolean("wifi")?.let { act("network wifi ${onOff(it)}") }
     request.boolean("data")?.let { act("network cellular ${onOff(it)}") }
-    latency?.let { act("network latency $it") }
-    kbps?.let { act("network bandwidth $it") }
+    if (latency != null || kbps != null) {
+      act(
+        "network" +
+          latency?.let { " latency $it" }.orEmpty() +
+          kbps?.let { " bandwidth $it" }.orEmpty(),
+      )
+    }
     return networkState()
   }
 
-  private fun networkProfile() = command("network").substringBefore(';')
+  private fun networkProfile() = act("network").substringBefore(';')
 
   private fun networkState(): JsonObject {
     // "network: live, offline; ...; wifi on, not connected (offline), ...; mobile data off"
-    val answer = command("network")
+    val answer = act("network")
     val offline = OFFLINE.containsMatchIn(answer.substringBefore(';'))
     val wifi = "wifi on" in answer
     val data = "mobile data on" in answer
@@ -173,15 +166,9 @@ internal class AgloseDevice(private val command: (String) -> String) {
   }
 
   private fun health(request: JsonObject): JsonObject {
-    request.int("heartRate")?.let {
-      // apksim says ok on a device that has none.
-      require(", type $HEART_RATE," in command("sensor")) {
-        "health: this device has no heart-rate sensor"
-      }
-      act("sensor heart-rate $it")
-    }
+    request.int("heartRate")?.let { act("sensor heart-rate $it") }
     request.int("steps")?.let { act("sensor steps $it") }
-    val sensors = command("sensor").split("; ")
+    val sensors = act("sensor").split("; ")
     // "heart_rate: 80.00  [Goldfish Heart rate sensor, type 21, ...]"
     fun reading(type: Int) =
       sensors
@@ -210,6 +197,30 @@ internal class AgloseDevice(private val command: (String) -> String) {
     }
   }
 
+  private fun battery(request: JsonObject): JsonObject {
+    val plugged =
+      request.string("plugged") ?: request.boolean("charging")?.let { if (it) "ac" else "none" }
+    require(plugged == null || plugged == "none" || plugged in PLUGS) {
+      "battery: `plugged` is ${PLUGS.joinToString()} or none, not $plugged"
+    }
+    val words =
+      listOfNotNull(
+        request.int("level")?.toString(),
+        if (plugged == "none") "unplugged" else plugged,
+        request.boolean("powerSave")?.let { "saver ${onOff(it)}" },
+      )
+    // "battery: 9%, unplugged, saver off"
+    val answer = act((listOf("battery") + words).joinToString(" "))
+    val (level, power, saver) =
+      checkNotNull(BATTERY.matchEntire(answer)) { "apksim: $answer" }.destructured
+    return buildJsonObject {
+      put("level", level.toInt())
+      put("plugged", if (power == "unplugged") "none" else power)
+      put("charging", power != "unplugged")
+      put("powerSave", saver == "on")
+    }
+  }
+
   private fun rotary(request: JsonObject): JsonObject {
     val delta = request.number("delta") ?: -1.0
     val count = request.int("count") ?: 1
@@ -232,7 +243,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
         )
     }
     // "on (STATE_ON, name ..., address ...)", or "none (no android.hardware.bluetooth)"
-    val state = command("bluetooth").substringBefore(' ')
+    val state = act("bluetooth").substringBefore(' ')
     return buildJsonObject {
       put("present", state != "none")
       put("enabled", state == "on")
@@ -240,35 +251,20 @@ internal class AgloseDevice(private val command: (String) -> String) {
     }
   }
 
-  private fun displaySize(): JsonObject {
-    val display =
-      Json.parseToJsonElement(command("ui tree")).jsonObject.getValue("display").jsonObject
-    val width = display.int("width") ?: 0
-    val height = display.int("height") ?: 0
-    val density = display.number("density") ?: 1.0
+  private fun display(): JsonObject {
+    val info = app().info()
     return buildJsonObject {
-      put("widthDp", (width / density).roundToInt())
-      put("heightDp", (height / density).roundToInt())
-      put("width", width)
-      put("height", height)
-      put("density", density)
-      put("orientation", if (width > height) "landscape" else "portrait")
+      put("widthDp", (info.width / info.density).roundToInt())
+      put("heightDp", (info.height / info.density).roundToInt())
+      put("width", info.width)
+      put("height", info.height)
+      put("density", info.density)
+      put("orientation", if (info.width > info.height) "landscape" else "portrait")
+      put("fontScale", info.fontScale)
+      put("night", info.night)
+      put("locale", info.locale)
     }
   }
-
-  private fun display(): JsonObject =
-    JsonObject(
-      displaySize() +
-        buildJsonObject {
-          put("fontScale", command("fontscale").toDoubleOrNull())
-          // "app {1.3 ?mcc0mnc [fr_FR] ldltr ... port night finger ...}": day is not said.
-          put(
-            "night",
-            command("config").substringBefore("winConfig").split(' ').contains("night"),
-          )
-          put("locale", command("locale"))
-        },
-    )
 
   private fun device(request: JsonObject): JsonObject {
     val value = request.required("value")
@@ -276,8 +272,6 @@ internal class AgloseDevice(private val command: (String) -> String) {
     require(name != null) { "device: ${DEVICES.keys.joinToString()}, not $value" }
     act("device $name")
     if (name == FOLDABLE) act("fold ${if (value == "foldable") "open" else "closed"}")
-    // The size it reports is the last frame's; a screen that never rests is as new by then.
-    command("settle $SETTLE_MS")
     return JsonObject(mapOf<String, JsonElement>("preset" to JsonPrimitive(value)) + display())
   }
 
@@ -293,7 +287,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
       require(angle in 0.0..180.0) { "fold: `angle` is from 0 to 180" }
       act("fold angle $angle")
     }
-    return buildJsonObject { put("answer", command("fold")) }
+    return buildJsonObject { put("answer", act("fold")) }
   }
 
   /** Night mode and the language; anything else would need a display of another shape. */
@@ -323,7 +317,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
       require('\n' !in text && text.isNotEmpty()) { "clipboard: apksim takes one line of text" }
       act("clipboard set $text")
     }
-    val text = command("clipboard")
+    val text = act("clipboard")
     return buildJsonObject {
       put(
         "items",
@@ -345,7 +339,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
       else -> throw IllegalArgumentException("permissions: `answer` is grant or deny, not $answer")
     }
     // "waiting: none; granted: CAMERA, health.READ_STEPS"
-    val state = command("permission")
+    val state = act("permission")
     fun names(label: String) =
       state
         .substringAfter("$label: ")
@@ -382,11 +376,11 @@ internal class AgloseDevice(private val command: (String) -> String) {
       }
       act("biometrics $word")
     }
-    return buildJsonObject { put("answer", command("biometrics")) }
+    return buildJsonObject { put("answer", act("biometrics")) }
   }
 
   private fun notifications(): JsonObject {
-    val json = String(Base64.getDecoder().decode(command("notifications shell")))
+    val json = String(Base64.getDecoder().decode(act("notifications shell")))
     val posted = Json.parseToJsonElement(json).jsonArray.map { it.jsonObject }
     return buildJsonObject {
       // The icon is a picture, which the simulator's own list has not.
@@ -414,7 +408,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
     put(
       "activities",
       JsonArray(
-        entries(command("stack"), "; ").map {
+        entries(act("stack"), "; ").map {
           buildJsonObject {
             put("state", it.substringAfterLast('='))
             put("activity", it.substringBeforeLast('='))
@@ -428,21 +422,18 @@ internal class AgloseDevice(private val command: (String) -> String) {
     put(
       "services",
       JsonArray(
-        entries(command("services"), ", ").map { buildJsonObject { put("service", it) } },
+        entries(act("services"), ", ").map { buildJsonObject { put("service", it) } },
       ),
     )
   }
 
   private fun jobs(request: JsonObject): JsonObject {
-    request.int("run")?.let { id ->
-      val answer = act("jobs run $id")
-      check(answer.startsWith("ran ")) { "apksim: $answer" }
-    }
+    request.int("run")?.let { id -> act("jobs run $id") }
     return buildJsonObject {
       put(
         "jobs",
         JsonArray(
-          entries(command("jobs"), " ; ")
+          entries(act("jobs"), " ; ")
             .mapNotNull { JOB.matchEntire(it) }
             .map { job ->
               val (id, service, seconds, waits) = job.destructured
@@ -463,7 +454,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
     put(
       "alarms",
       JsonArray(
-        entries(command("alarms"), " ; ")
+        entries(act("alarms"), " ; ")
           .mapNotNull { ALARM.matchEntire(it) }
           .mapIndexed { index, alarm ->
             val (type, at, every) = alarm.destructured
@@ -481,11 +472,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
   private fun entries(answer: String, separator: String) =
     if (answer == "none") emptyList() else answer.split(separator)
 
-  private fun act(line: String): String {
-    val answer = command(line)
-    check(!AgloseBridge.failed(answer)) { "apksim: $answer" }
-    return answer
-  }
+  private fun act(line: String): String = app().command(line)
 
   private fun onOff(on: Boolean) = if (on) "on" else "off"
 
@@ -497,6 +484,7 @@ internal class AgloseDevice(private val command: (String) -> String) {
         "network" to setOf("mode", "wifi", "data", "latencyMs", "kbps"),
         "health" to setOf("heartRate", "steps"),
         "accel" to setOf("x", "y", "z"),
+        "battery" to setOf("level", "plugged", "charging", "powerSave"),
         "rotary" to setOf("delta", "count", "intervalMs"),
         "bluetooth" to setOf("op"),
         "display" to emptySet(),
@@ -521,10 +509,11 @@ internal class AgloseDevice(private val command: (String) -> String) {
     private const val ROTARY_MS = 20
     private const val HEART_RATE = 21
     private const val STEP_COUNTER = 19
-    private const val SETTLE_MS = 2_000
 
     /** Its plain `foldable` has no hinge. */
     private const val FOLDABLE = "pixel-10-pro-fold"
+    private val PLUGS = listOf("ac", "usb", "wireless")
+    private val BATTERY = Regex("""battery: (\d+)%, (\w+).*, saver (on|off)""")
     private val ROUTES = listOf("run", "bike", "drive")
     private val MODES = listOf("wifi", "cellular", "offline")
     private val OFFLINE = Regex("""\boffline$""")

@@ -188,32 +188,34 @@ android-simulator compare app.apk --with aglose --steps steps.jsonl
 ```
 
 To build with another client, name its jar (`scripts/build-client.sh` in apksim makes it):
-`-Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar`. Live frames need
-[apksim#1247](https://github.com/aglose/apksim/pull/1247) in the apksim that runs, or our fork's.
+`-Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar`. The apksim that runs has
+to be our fork's, from its [Linux build](https://github.com/yschimke/apksim/releases) 2026.12.23.1
+or later: the client's checked commands, log and shared frames are not in aglose's yet, and with an
+older one the bridge does not start.
 
-It answers these commands, and refuses any other command or field by name, `logcat`,
-`startActivity` and `broadcast` among them. Replies keep the simulator's field names but hold only
-what apksim says.
+It answers these commands, and refuses any other command or field by name. Replies keep the
+simulator's field names but hold only what apksim says, and a command that apksim says failed is an
+error here too.
 
 - The app: `info`, `ping`, `screenshot`, `hierarchy`, `find`, `wait` (`until: still`), `activities`,
-  `recreate`, `restart`, `quit`.
+  `startActivity`, `broadcast`, `recreate`, `restart`, `logcat` (`dump`, `clear`), `quit`.
 - Input: `tap`, `longPress`, `touch`, `scroll`, `swipe`, `key`, `back`, `text`, `rotary`. apksim
   answers once the input is queued, so `wait` before reading what it did.
 - The display: `rotate`, `resize`, `display` (read only), `device`, `fold`, `fontScale`,
   `qualifiers` (a language, `night`, `notnight`).
 - The device: `location` (`lat` and `lng`, `route` as `run`, `bike`, `drive` or a `.gpx` file, which
-  always loops, `op: stop`), `network` (`mode` `wifi`, `cellular` or `offline`, `wifi`, `data`, and
-  `latencyMs` or `kbps`, not both), `health` (`steps`, and `heartRate` on a watch), `accel` (all of
-  `x`, `y`, `z`), `bluetooth` (`status`, `enable`, `disable`), `timezone`, `clipboard`.
+  always loops, `op: stop`), `network` (`mode` `wifi`, `cellular` or `offline`, `wifi`, `data`,
+  `latencyMs` and `kbps`), `battery` (`level`, `plugged` or `charging`, `powerSave`), `health`
+  (`steps`, and `heartRate` on a watch), `accel` (all of `x`, `y`, `z`), `bluetooth` (`status`,
+  `enable`, `disable`), `timezone`, `clipboard`.
 - What the app asked for: `permissions` (`grant`, `deny`, `answer`, `reset`), `biometric`
   (`enrolled`, `answer`), `notifications`, `notification` (`tap`, `action`, `dismiss`), `services`,
   `jobs`, `alarms`. Permission requests are granted, as by default here; `--permissions ask` leaves
   them for `answer`.
 
-apksim has nothing behind `battery`, a named `place`, or latency and speed together. `--frames FILE`
-writes the live screen in the desktop window's shared frame format: the client's frames are JPEGs,
-so each is decoded first, which holds the window to about 40 frames a second at phone size on a
-machine whose app draws 120.
+apksim has nothing behind a named `place`. `--frames FILE` writes the live screen in the desktop
+window's shared frame format, from the raw pixels that apksim shares, so no frame is encoded or
+decoded.
 
 ## What Robolectric already has
 
