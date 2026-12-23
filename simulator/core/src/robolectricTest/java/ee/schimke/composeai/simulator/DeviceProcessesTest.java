@@ -352,7 +352,8 @@ public class DeviceProcessesTest {
     int before = listeners.size();
     start("1", "listen");
     assertEquals("listening\n", text("stdout"));
-    assertEquals(0, exit());
+    assertTrue(command("stop", "1", "code", 143).getBoolean("stopped"));
+    assertEquals(143, exit());
     assertEquals(before, listeners.size());
   }
 
