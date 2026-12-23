@@ -2215,6 +2215,7 @@ class AndroidSimulatorCommand(
             }
           },
           log = { if (verbose) System.err.println("compose-preview android-simulator: $it") },
+          convertClasses = { conversionOf(it, eager = true).entry.classesJar },
         )
       val grpcPort =
         args.flagValue("--grpc-port")?.let { it.toIntOrNull() ?: fail("--grpc-port takes a port") }

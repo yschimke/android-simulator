@@ -271,6 +271,26 @@ public final class SimulatorSandbox {
     ReflectionHelpers.callInstanceMethod(
         shadows,
         "addShadowClass",
+        ClassParameter.from(
+            String.class, "android.view.accessibility.AccessibilityWindowInfo"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName()
+                + ".shadows.SimulatorShadowAccessibilityWindowInfo"),
+        ClassParameter.from(boolean.class, false));
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(
+            String.class, "android.view.accessibility.AccessibilityNodeInfo"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName()
+                + ".shadows.SimulatorShadowAccessibilityNodeInfo"),
+        ClassParameter.from(boolean.class, false));
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
         ClassParameter.from(String.class, "android.app.Instrumentation"),
         ClassParameter.from(
             String.class,

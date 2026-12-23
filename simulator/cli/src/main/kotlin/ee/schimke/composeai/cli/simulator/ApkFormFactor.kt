@@ -384,7 +384,12 @@ internal data class ManifestSignals(
   val applicationProcess: String? = null,
   /** `<application android:hasCode>`: false for a resource-only APK, whose dex is ignored. */
   val hasCode: Boolean = true,
+  /** `<instrumentation>` elements, in manifest order. */
+  val instrumentations: List<Instrumentation> = emptyList(),
 ) {
+  /** An `<instrumentation>`: its fully qualified class and the package it instruments. */
+  data class Instrumentation(val name: String, val targetPackage: String)
+
   /**
    * The app's processes, each fully named as `Application.getProcessName()` gives it: its default
    * process first (the package, unless `<application android:process>` names another), then each
@@ -431,6 +436,7 @@ internal data class ManifestSignals(
     private const val UTF8_FLAG = 0x100
 
     private const val ATTR_NAME = 0x01010003
+    private const val ATTR_TARGET_PACKAGE = 0x01010021
     private const val ATTR_HAS_CODE = 0x0101000c
     private const val ATTR_MIN_SDK_VERSION = 0x0101020c
     private const val ATTR_REQUIRED = 0x0101028e
@@ -457,6 +463,7 @@ internal data class ManifestSignals(
       var versionName: String? = null
       var applicationProcess: String? = null
       var hasCode = true
+      val instrumentations = mutableListOf<Instrumentation>()
       val components = mutableListOf<Component>()
       // The component being read, its filters' actions and categories collected as they come.
       var open: Component? = null
@@ -498,6 +505,7 @@ internal data class ManifestSignals(
                 element == "uses-permission" ||
                 element == "uses-feature" ||
                 element == "property" ||
+                element == "instrumentation" ||
                 element in COMPONENTS ||
                 element == "action" ||
                 element == "category"
@@ -512,6 +520,7 @@ internal data class ManifestSignals(
               var parsedMinSdk: Int? = null
               var authorities: String? = null
               var process: String? = null
+              var targetPackage: String? = null
               for (i in 0 until count) {
                 val at = ext + attributeStart + i * attributeSize
                 val nameIndex = buffer.getInt(at + 4)
@@ -542,6 +551,7 @@ internal data class ManifestSignals(
                   element == "application" && (id == ATTR_HAS_CODE || attribute == "hasCode") ->
                     hasCode =
                       if (dataType == TYPE_INT_BOOLEAN) data != 0 else text?.toBoolean() ?: true
+                  id == ATTR_TARGET_PACKAGE || attribute == "targetPackage" -> targetPackage = text
                   id == ATTR_PROCESS || attribute == "process" -> process = text
                   element == "manifest" &&
                     (id == ATTR_VERSION_CODE || attribute == "versionCode") ->
@@ -565,6 +575,10 @@ internal data class ManifestSignals(
               }
               if (element == "property" && name != null) {
                 properties += name
+              }
+              if (element == "instrumentation" && name != null) {
+                instrumentations +=
+                  Instrumentation(qualify(packageName, name), targetPackage ?: packageName)
               }
               if (element in COMPONENTS && name != null) {
                 open =
@@ -604,6 +618,7 @@ internal data class ManifestSignals(
         versionName,
         applicationProcess,
         hasCode,
+        instrumentations,
       )
     }
 

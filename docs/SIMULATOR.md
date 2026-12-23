@@ -1108,6 +1108,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `wifi` | `op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`? | access points in range, the one associated with, and the app's peer-to-peer requests |
 | `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `rfcomm` / `rfcommClose` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `uuids`? / `rfcomm`?, `socket`?, `battery`? / `level`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each, classic audio devices (headphones) connecting over A2DP and HFP, and RFCOMM sockets to them ([below](#network-wi-fi-and-bluetooth)) |
 | `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
+| `instrument` | `op`? (`list` / `start` / `stop`), `run`, `component`, `apk`, `classes`, `arguments`? (`{key: string}`), `package` | an instrumentation APK beside the app (`am instrument`), as a device tool's helper is run: `start` runs `component` from `apk`, its classes already converted to a JVM jar in `classes`, in a class loader and with a context of its own while the app stays up. It must instrument its own package. Each `sendStatus` and the result arrive as `instrumentation` events (`run`, `kind` `status` / `finished`, `code`, `results`). `stop` ends a package's runs (`stopped`); `list` gives those going (`runs`). The [adb device](#as-a-device-adb-and-android-studio) sends it |
 | `logcat` | `op` (`dump` / `clear` / `follow` / `stop`), `filters`? (`{tag: level}`), `default`? (level), `regex`?, `tail`?, `since`?, `generation`? | the app's `android.util.Log`, as `threadtime` `lines` and as `entries` (`time`, `level`, `tag`, `message`, `pid`); `follow` streams each as a `log` event. A `dump`'s `next` is the `since` to ask with next time, for only what was logged after; send back its `generation` too (the log's clears) so that a clear since is noticed however far the log has grown again (`reset: true`, and the entries are from its start): how the viewer and the desktop window's Logcat poll without taking `adb logcat`'s follower |
 | `errors` | `op`? (`list` / `clear`), `max`? | the run's error report: each distinct error once, with its `count`, as `errors` (`source`, `area`, `message`, `count`). `source` is `simulator` (what the simulator refused or failed to do for the app: a library that would not load, an API with nothing behind it), `network` (a host the app could not resolve or reach) or `app` (its own error and fatal logs, Java's and native code's, and its uncaught exceptions). Also `counts` per source, `dropped` (past the cap), and `summary`, the lines the simulator prints at the end of the run. `clear` starts the report again. See [SIMULATOR_ERRORS.md](design/SIMULATOR_ERRORS.md) |
 | `serviceStubs` | `op`? (`list` / `clear`), `max`? | the system-service calls nothing answered: each method of a system service that Robolectric's `ServiceManager` answers from an empty proxy (null, zero or false) and the app reached, once, with its `count`, as `stubs` (`service`, `interface`, `method`, `returns`, `count`), the most called first. Also `methods`, `calls`, `services` (how many such services the app has asked for) and `truncated`. A call a shadow or a stand-in answers is not listed. `clear` starts the counts again. See [SIMULATOR_ERRORS.md](design/SIMULATOR_ERRORS.md#system-services-nothing-answers) |
@@ -5230,7 +5231,7 @@ absolute path given to `screencap` is a host path. Other packages' paths are ref
 | `svc wifi` / `svc data enable` / `disable`, `cmd wifi set-wifi-enabled`, `cmd connectivity airplane-mode`, `cmd netpolicy set restrict-background` | `network` | the radios and data saver, as [above](#network-wi-fi-and-bluetooth) |
 | `cmd wifi status` / `list-scan-results` / `start-scan` / `connect-network <ssid> …` | `wifi` | |
 | `svc bluetooth enable` / `disable`, `cmd bluetooth_manager enable` / `disable` | `bluetooth` | |
-| `dumpsys activity [activities\|top\|services]`, `dumpsys notification`, `dumpsys window`, `dumpsys package`, `dumpsys battery [set …\|unplug\|reset]`, `dumpsys location`, `dumpsys device_state`, `dumpsys connectivity` / `wifi` / `bluetooth_manager` | `activities`, `services`, `notifications`, `info`, `package`, `battery`, `location`, `deviceState`, `network` / `wifi` / `bluetooth` | `battery`, `location`, and `device_state` include standard dumpsys text in `output` |
+| `dumpsys activity [activities\|top\|services]`, `dumpsys notification`, `dumpsys window`, `dumpsys input_method`, `dumpsys package`, `dumpsys battery [set …\|unplug\|reset]`, `dumpsys location`, `dumpsys device_state`, `dumpsys connectivity` / `wifi` / `bluetooth_manager` | `activities`, `services`, `notifications`, `info`, `package`, `battery`, `location`, `deviceState`, `network` / `wifi` / `bluetooth` | `battery`, `location`, and `device_state` include standard dumpsys text in `output` |
 | `logcat` `-d -c -s -t -e`, `TAG:LEVEL` / `*:LEVEL` | `logcat` | without `-d` / `-c` / `-t` it follows: `log` events until `{"cmd":"logcat","op":"stop"}`; `-v -b --pid` ignored; times are wall-clock, pid and tid the simulator JVM's |
 | `screencap -p [file]` | `screenshot` | PNG only; `-d <id>` captures that display (the simulator's display id, from `displays`) |
 | `screenrecord [--time-limit N] [--fps N] [--display-id N] <file>` | `screenrecord` | MP4 through the host's `ffmpeg` (with `libx264`), else an animated GIF (a `.gif` file asks for one); `--size` / `--bit-rate` ignored. On the [adb device](#as-a-device-adb-and-android-studio) it blocks as a device's does, until the time limit (180 s), `pkill -2 screenrecord` (Android Studio's **Record screen** stops it so) or Ctrl-C at a terminal (`adb shell -t`, or at the `adb shell` prompt); a client that just disconnects leaves it to its time limit; over the control channel it returns at once and `screenrecord --stop` (not adb's) or the time limit ends it, with a `screenrecord` event |
@@ -5257,7 +5258,8 @@ quit and launch again.
 | adb | Why |
 | --- | --- |
 | `install`, `uninstall`, `pm install` | the simulator runs the one APK it was launched with; [`launch --adb`](#as-a-device-adb-and-android-studio) answers them from outside it, by booting a simulator on the new APK |
-| `am instrument`, `am profile`, `am start -P/--start-profiler`, `am dumpheap` | no instrumentation runner, profiler or ART heap |
+| `am instrument` | the [adb device](#helper-apks-beside-the-app) runs an APK's instrumentation beside the app; an app's own tests are `--instrument` |
+| `am profile`, `am start -P/--start-profiler`, `am dumpheap` | no profiler or ART heap |
 | `intent:` URIs, `--selector`, `--ela`/`--efa` array extras | not mapped; use `-a -d -n` and the scalar or `--esa`/`--eia` extras |
 | `svc power`, `svc nfc`, `svc usb` | power is the `screen` command (`svc power stayon` is not mapped); no NFC or USB model |
 | `settings list` | Robolectric's settings store cannot be enumerated |
@@ -5728,7 +5730,8 @@ pushed then `pm install`), the session commands Studio and `install-multiple` us
 and boot one on the new package (or on the system package again). The adb connection stays up
 across it. The new simulator boots as a device does after an install: the app is installed, not
 started, so the home screen or watch face shows until `am start` (or a tap on its icon). One app
-at a time: a second install replaces the first. A split install (`install-multiple`) is merged
+at a time: a second install replaces the first, except an instrumentation APK, which is
+installed [beside it](#helper-apks-beside-the-app). A split install (`install-multiple`) is merged
 into one APK first, as `launch` merges [split APKs](#split-apks-apks-apkm-xapk). The first install of an APK converts its dex, as `launch` does, so
 it takes as long as a first `launch` (a minute or two); a repeat install of the same APK starts in
 seconds.
@@ -5741,6 +5744,11 @@ packages (`pm list packages`, `pm path`, `pm list features`, `pm resolve-activit
 the simulator's [adb equivalents](#adb-equivalents), and its JSON answer is printed as a device
 prints it where tools read the text (`Starting: Intent { … }`, `Broadcast completed: …`,
 `Physical size: 540x960`, a setting's value), and otherwise as the JSON.
+
+`dumpsys window`, `dumpsys activity` and `dumpsys input_method` print the lines tools read off a
+device first (`mCurrentFocus=`, `mFocusedApp=`, `topResumedActivity=`, `mInputShown=`), then the
+simulator's JSON. `pidof <package>` is the simulator JVM's pid while the package has an activity or
+service up, and nothing (exit 1) after `am force-stop`.
 
 **Logcat.** `adb logcat` prints the log and then follows it, each entry as the app logs it, until
 the client closes the stream; `-d` dumps, `-t N` dumps the last N, `-T N` follows from the last N,
@@ -5826,6 +5834,42 @@ the device appears in Device Manager and Running Devices, which streams the disp
 clicks and drags; a drag in from an edge is [the Back gesture](#back). Studio's process tracker, a native binary, cannot run (`can't execute`, logged
 and harmless). The host process stays out of the macOS Dock and app switcher
 (`apple.awt.UIElement`); only the simulator's window is an app there.
+
+### Helper APKs beside the app
+
+Tools that drive a device over adb often install a small APK of their own and run its
+`Instrumentation` to read the screen and inject input through `UiAutomation`, faster than
+`uiautomator dump` and `input`. The device takes such an APK without giving up the app:
+
+```
+adb install app.apk                                     # the app; the simulator boots on it
+adb install helper.apk                                  # beside it: nothing restarts
+adb shell pm list instrumentation                       # instrumentation:com.example.helper/.Snapshot …
+adb shell am instrument -w -e key value com.example.helper/.Snapshot
+adb shell am force-stop com.example.helper              # its runs end; the app is left alone
+```
+
+An APK goes beside the app when its manifest declares an `<instrumentation>` and no launcher
+activity (`androidx.test.core`'s own do not count). `am instrument` then runs it inside the
+simulator that is up, on classes, resources and a data directory of its own, and prints
+`INSTRUMENTATION_STATUS`, `INSTRUMENTATION_RESULT` and `INSTRUMENTATION_CODE` as `am` does (`-r`,
+`-w` and `-e` are honoured). Its `UiAutomation` reads the app's windows (`getWindows()`, from
+simulated API 34, with each window's nodes at their place on the screen; `getRootInActiveWindow()`)
+and injects touches and keys.
+
+What differs from a device:
+
+- The helper shares the simulator's JVM. An exception it does not catch ends its run
+  (`shortMsg` in the result) and not the app, but `System.exit` or a leaked thread is the
+  simulator's too.
+- It must instrument its own package. A test APK that instruments the app installs, but `am
+  instrument` refuses it: run an app's tests with `--instrument`.
+- A local-socket server in the helper does not start (`socket not created`), so a helper that
+  offers one has to be run once per request.
+- An APK that is only an input method is refused, as the simulator has its own keyboard.
+
+Tried with [agent-device](https://github.com/callstack/agent-device) 0.22.10, unmodified: opening,
+reading, filling, pressing, scrolling and closing an app.
 
 ### Android Studio's Wear run configurations
 

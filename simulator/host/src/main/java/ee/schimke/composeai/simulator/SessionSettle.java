@@ -49,6 +49,7 @@ final class SessionSettle {
           "services",
           "systemImage",
           "getprop",
+          "instrument",
           "accessibility");
 
   /**

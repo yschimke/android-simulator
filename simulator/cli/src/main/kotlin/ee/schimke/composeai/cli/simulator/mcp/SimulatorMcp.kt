@@ -2920,6 +2920,7 @@ class SimulatorMcp(
           "adb shell cmd device_state, as shell translates it; posture is the agent's",
         "appops" to "adb shell appops, as shell translates it",
         "accessibility" to "uiautomator dump, as shell translates it; hierarchy is the agent's",
+        "instrument" to "am instrument of a helper APK, which the adb device converts and sends",
       )
 
     const val OPEN = "simulator_open"

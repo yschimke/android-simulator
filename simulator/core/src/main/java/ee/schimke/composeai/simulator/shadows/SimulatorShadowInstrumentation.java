@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.view.Display;
 import ee.schimke.composeai.simulator.DevicePeers;
+import ee.schimke.composeai.simulator.HelperInstrumentations;
 import ee.schimke.composeai.simulator.TestRunnerApplication;
 import java.util.concurrent.Executor;
 import org.robolectric.RuntimeEnvironment;
@@ -50,17 +51,40 @@ public class SimulatorShadowInstrumentation extends ShadowInstrumentation {
   }
 
   /**
-   * The test's {@code UiAutomation}. Connecting it turns accessibility on, as the system server
-   * does on a device ({@link SimulatorShadowAccessibilityManager}); the simulator's own connection
-   * at boot, before the tests start, does not.
+   * The {@code UiAutomation} of a test, or of a helper beside the app. Connecting it turns
+   * accessibility on, as the system server does on a device ({@link
+   * SimulatorShadowAccessibilityManager}); the simulator's own connection at boot, before the tests
+   * start, does not.
    */
   @Implementation
   @Override
   protected android.app.UiAutomation getUiAutomation(int flags) {
     android.app.UiAutomation ui = super.getUiAutomation(flags);
     Application app = ee.schimke.composeai.simulator.InstrumentationRun.testsRunning();
+    if (app == null && HelperInstrumentations.isHelper(realObject)) {
+      app = RuntimeEnvironment.getApplication();
+    }
     if (app != null) SimulatorShadowAccessibilityManager.uiAutomationConnected(app);
     return ui;
+  }
+
+  /** A helper's run has threads of its own ({@link HelperInstrumentations}). */
+  @Implementation
+  protected void start() {
+    if (HelperInstrumentations.start(realObject)) return;
+    Shadow.directlyOn(realObject, Instrumentation.class, "start");
+  }
+
+  /** The end of a helper's run, reported to whoever started it ({@link HelperInstrumentations}). */
+  @Implementation
+  protected void finish(int resultCode, Bundle results) {
+    if (HelperInstrumentations.finish(realObject, resultCode, results)) return;
+    Shadow.directlyOn(
+        realObject,
+        Instrumentation.class,
+        "finish",
+        ClassParameter.from(int.class, resultCode),
+        ClassParameter.from(Bundle.class, results));
   }
 
   @Implementation

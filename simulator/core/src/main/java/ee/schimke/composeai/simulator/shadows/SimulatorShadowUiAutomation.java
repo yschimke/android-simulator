@@ -1,12 +1,16 @@
 package ee.schimke.composeai.simulator.shadows;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
 import android.graphics.Bitmap;
+import android.graphics.Region;
 import android.view.Display;
 import android.view.InputEvent;
 import android.view.KeyEvent;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import ee.schimke.composeai.simulator.Displays;
 import ee.schimke.composeai.simulator.MainThread;
 import ee.schimke.composeai.simulator.SimulatorHooks;
@@ -21,6 +25,8 @@ import java.util.concurrent.TimeoutException;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowUiAutomation;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /**
  * Robolectric's {@code UiAutomation} shadow, one display at a time and from any thread.
@@ -134,6 +140,21 @@ public class SimulatorShadowUiAutomation extends ShadowUiAutomation {
   }
 
   /**
+   * The hidden form tools reach by reflection to inject without waiting for window animations.
+   * There is no such wait here, so it is the same as the public one.
+   */
+  @Implementation
+  protected boolean injectInputEvent(InputEvent event, boolean sync, boolean waitForAnimations) {
+    return injectInputEvent(event, sync);
+  }
+
+  /** Returns once the main thread has handled what was injected before it. */
+  @Implementation
+  protected void syncInputTransactions() {
+    MainThread.get(() -> null);
+  }
+
+  /**
    * A shell command from the test, as {@code adb shell} would run it, its output in the descriptor
    * returned. {@code am wait-for-broadcast-idle} (with any {@code --flush-broadcast-loopers}, and a
    * leading {@code timeout <duration>}) waits for the main thread to have delivered what was sent
@@ -191,23 +212,106 @@ public class SimulatorShadowUiAutomation extends ShadowUiAutomation {
    */
   private static AccessibilityNodeInfo activeRoot(
       java.util.concurrent.Callable<Object> fallback) throws Exception {
-    android.view.View view = Displays.activeWindow(Display.DEFAULT_DISPLAY);
-    if (view != null && view.isAttachedToWindow()) {
-      try {
-        AccessibilityNodeInfo node =
-            AccessibilityNodeInfo.class
-                .getDeclaredConstructor(android.view.View.class)
-                .newInstance(view);
-        AccessibilityNodeInfo.class
-            .getMethod("setQueryFromAppProcessEnabled", android.view.View.class, boolean.class)
-            .invoke(node, view, true);
-        node.refresh();
-        return node;
-      } catch (ReflectiveOperationException e) {
-        // Below API 34 there is no in-process query: Robolectric's answer stands.
-      }
+    AccessibilityNodeInfo node = nodeOf(Displays.activeWindow(Display.DEFAULT_DISPLAY));
+    return node != null ? node : (AccessibilityNodeInfo) fallback.call();
+  }
+
+  /** [view]'s node, read in-process; null below API 34, which has no in-process query. */
+  static AccessibilityNodeInfo nodeOf(android.view.View view) {
+    if (view == null || !view.isAttachedToWindow()) return null;
+    SimulatorShadowAccessibilityManager.identify(view);
+    try {
+      AccessibilityNodeInfo node =
+          AccessibilityNodeInfo.class
+              .getDeclaredConstructor(android.view.View.class)
+              .newInstance(view);
+      AccessibilityNodeInfo.class
+          .getMethod("setQueryFromAppProcessEnabled", android.view.View.class, boolean.class)
+          .invoke(node, view, true);
+      node.refresh();
+      return node;
+    } catch (ReflectiveOperationException e) {
+      return null;
     }
-    return (AccessibilityNodeInfo) fallback.call();
+  }
+
+  /**
+   * What the system server gives a new {@code UiAutomation} connection ({@code
+   * UiAutomationManager}), until {@code setServiceInfo} changes it; Robolectric's has none, and
+   * answers null, which no device does.
+   */
+  private AccessibilityServiceInfo serviceInfo;
+
+  @Implementation
+  protected synchronized AccessibilityServiceInfo getServiceInfo() {
+    if (serviceInfo == null) {
+      serviceInfo = new AccessibilityServiceInfo();
+      serviceInfo.eventTypes = AccessibilityEvent.TYPES_ALL_MASK;
+      serviceInfo.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
+      serviceInfo.flags =
+          AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+              | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+    }
+    return serviceInfo;
+  }
+
+  @Implementation
+  protected synchronized void setServiceInfo(AccessibilityServiceInfo info) {
+    serviceInfo = info;
+  }
+
+  /**
+   * The windows on the screen, top-most first ({@link Displays#accessibilityWindows}), each with
+   * its root node: with {@code FLAG_RETRIEVE_INTERACTIVE_WINDOWS} set, as on a device, and none
+   * below API 34, where {@code getRootInActiveWindow} is all there is.
+   */
+  @Implementation
+  protected List<AccessibilityWindowInfo> getWindows() {
+    if ((getServiceInfo().flags & AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS)
+        == 0) {
+      return new java.util.ArrayList<>();
+    }
+    return MainThread.get(
+        () -> {
+          List<AccessibilityWindowInfo> infos = new java.util.ArrayList<>();
+          List<Displays.AccessibleWindow> windows =
+              Displays.accessibilityWindows(Display.DEFAULT_DISPLAY);
+          for (int i = 0; i < windows.size(); i++) {
+            Displays.AccessibleWindow window = windows.get(i);
+            AccessibilityNodeInfo root = nodeOf(window.view());
+            if (root == null) continue;
+            AccessibilityWindowInfo info = AccessibilityWindowInfo.obtain();
+            set(info, "setId", int.class, root.getWindowId());
+            set(info, "setType", int.class, windowType(window.type()));
+            set(info, "setLayer", int.class, windows.size() - 1 - i);
+            set(info, "setRegionInScreen", Region.class, new Region(window.bounds()));
+            set(info, "setActive", boolean.class, window.active());
+            set(info, "setFocused", boolean.class, window.active());
+            set(info, "setTitle", CharSequence.class, window.title());
+            SimulatorShadowAccessibilityWindowInfo.setView(info, window.view());
+            infos.add(info);
+          }
+          return infos;
+        });
+  }
+
+  private static <T> void set(
+      AccessibilityWindowInfo info, String setter, Class<T> type, T value) {
+    ReflectionHelpers.callInstanceMethod(info, setter, ClassParameter.from(type, value));
+  }
+
+  /** The {@code AccessibilityWindowInfo} type of a {@code WindowManager.LayoutParams} one. */
+  private static int windowType(int type) {
+    if (type == WindowManager.LayoutParams.TYPE_INPUT_METHOD
+        || type == WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG) {
+      return AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+    }
+    if (type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+      return AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY;
+    }
+    return type < WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW
+        ? AccessibilityWindowInfo.TYPE_APPLICATION
+        : AccessibilityWindowInfo.TYPE_SYSTEM;
   }
 
   /**

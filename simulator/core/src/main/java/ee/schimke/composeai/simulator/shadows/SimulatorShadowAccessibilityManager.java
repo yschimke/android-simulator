@@ -1,12 +1,19 @@
 package ee.schimke.composeai.simulator.shadows;
 
+import android.graphics.Matrix;
+import android.view.View;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import ee.schimke.composeai.simulator.MainThread;
+import java.lang.ref.WeakReference;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowAccessibilityManager;
+import org.robolectric.util.ReflectionHelpers;
 
 /**
  * Robolectric's {@code AccessibilityManager} shadow, turned on as a device's is once a test
@@ -70,6 +77,53 @@ public class SimulatorShadowAccessibilityManager extends ShadowAccessibilityMana
   /** Installs or clears the simulated screen reader's listener for {@link AccessibilityEvent}s. */
   public static void setEventListener(java.util.function.Consumer<AccessibilityEvent> listener) {
     eventListener = listener;
+  }
+
+  /** The windows given an id by {@link #identify}, by that id. */
+  private static final Map<Integer, WeakReference<View>> WINDOWS = new ConcurrentHashMap<>();
+
+  private static int nextWindowId = 1;
+
+  /**
+   * Gives [root]'s window an accessibility id of its own, which its nodes then carry: the system
+   * server's work, and without it every window here has id 0. On the main thread.
+   */
+  static void identify(View root) {
+    Object attachInfo = ReflectionHelpers.getField(root, "mAttachInfo");
+    if (attachInfo == null) return;
+    int id = ReflectionHelpers.getField(attachInfo, "mAccessibilityWindowId");
+    if (id > 0) return;
+    WINDOWS.values().removeIf(window -> window.get() == null);
+    ReflectionHelpers.setField(attachInfo, "mAccessibilityWindowId", nextWindowId);
+    WINDOWS.put(nextWindowId++, new WeakReference<>(root));
+  }
+
+  /**
+   * Where window [windowId] is on the screen, which the framework applies to the bounds of the
+   * nodes read from it in-process. Robolectric's answer places every window at the origin, so a
+   * menu's or a dialog's nodes had bounds relative to it and a tap on one landed elsewhere.
+   */
+  @Implementation(minSdk = 34)
+  protected @ClassName("android.view.accessibility.IAccessibilityManager$WindowTransformationSpec")
+      Object getWindowTransformationSpec(int windowId) {
+    Matrix matrix = new Matrix();
+    WeakReference<View> window = WINDOWS.get(windowId);
+    View root = window == null ? null : window.get();
+    Object attachInfo = root == null ? null : ReflectionHelpers.getField(root, "mAttachInfo");
+    if (attachInfo != null) {
+      int left = ReflectionHelpers.getField(attachInfo, "mWindowLeft");
+      int top = ReflectionHelpers.getField(attachInfo, "mWindowTop");
+      matrix.setTranslate(left, top);
+    }
+    float[] values = new float[9];
+    matrix.getValues(values);
+    Object spec =
+        ReflectionHelpers.newInstance(
+            ReflectionHelpers.loadClass(
+                AccessibilityManager.class.getClassLoader(),
+                "android.view.accessibility.IAccessibilityManager$WindowTransformationSpec"));
+    ReflectionHelpers.setField(spec, "transformationMatrix", values);
+    return spec;
   }
 
   @Implementation

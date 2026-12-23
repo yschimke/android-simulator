@@ -54,6 +54,7 @@ internal class PackageInstaller(private val device: VirtualDevice) {
       "list" ->
         when (rest.firstOrNull()) {
           "packages" -> listPackages(rest.drop(1), out)
+          "instrumentation" -> listInstrumentation(rest.drop(1), out)
           "features" -> features().forEach { out.line("feature:$it") }.let { 0 }
           "users" -> {
             out.line("Users:")
@@ -173,8 +174,7 @@ internal class PackageInstaller(private val device: VirtualDevice) {
     }
     val all = buildList {
       if (!thirdParty) add(VirtualDevice.SYSTEM_PACKAGE to device.config.systemApk.path)
-      if (!system)
-        device.installed?.let { add(it.packageName to "/data/app/${it.packageName}/base.apk") }
+      if (!system) packagesOnDevice().forEach { add(it to "/data/app/$it/base.apk") }
     }
     for ((pkg, path) in all) {
       if (filter != null && !pkg.contains(filter)) continue
@@ -183,9 +183,37 @@ internal class PackageInstaller(private val device: VirtualDevice) {
     return 0
   }
 
+  /** What `adb install` put here: the app, then what is beside it. */
+  private fun packagesOnDevice(): List<String> =
+    listOfNotNull(device.installed?.packageName) + device.helpers.keys.sorted()
+
+  /** `pm list instrumentation [<target package>]`. */
+  private fun listInstrumentation(args: List<String>, out: ShellOutput): Int {
+    val target = args.lastOrNull { !it.startsWith("-") }
+    for (helper in device.helpers.values.sortedBy { it.packageName }) {
+      for (declared in helper.signals.instrumentations) {
+        if (target != null && declared.targetPackage != target) continue
+        val component = "${helper.packageName}/${declared.name}"
+        out.line("instrumentation:$component (target=${declared.targetPackage})")
+      }
+    }
+    return 0
+  }
+
+  /** `dumpsys package <pkg>` of a package beside the app: what tools read of it, or null. */
+  fun dump(pkg: String, out: ShellOutput): Int? {
+    val helper = device.helpers[pkg] ?: return null
+    out.line("Packages:")
+    out.line("  Package [$pkg] (${Integer.toHexString(pkg.hashCode())}):")
+    out.line("    codePath=/data/app/$pkg")
+    out.line("    versionCode=${helper.signals.versionCode ?: 0}")
+    helper.signals.versionName?.let { out.line("    versionName=$it") }
+    return 0
+  }
+
   fun apkOf(pkg: String): String? =
     when {
-      device.installed?.packageName == pkg -> "/data/app/$pkg/base.apk"
+      pkg in packagesOnDevice() -> "/data/app/$pkg/base.apk"
       pkg == VirtualDevice.SYSTEM_PACKAGE -> "/system/app/Simulator/Simulator.apk"
       else -> null
     }

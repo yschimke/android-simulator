@@ -1320,6 +1320,8 @@ public final class Session {
         return device.packages(c);
       case "logcat":
         return logcat.command(c);
+      case "instrument":
+        return HelperInstrumentations.command(c, app, protocol);
       case "findings":
         return findings.command(c);
       case "errors":
@@ -1614,6 +1616,7 @@ public final class Session {
     Navigator.Entry top = navigator.top();
     json.put("activity", top == null ? null : top.activity().getClass().getName());
     json.put("screen", screen.state());
+    json.put("keyboardShown", Displays.keyboardShown(android.view.Display.DEFAULT_DISPLAY));
     try {
       json.put(
           "screenFingerprint",

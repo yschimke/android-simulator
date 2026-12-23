@@ -17,7 +17,7 @@ internal class DeviceFiles(private val device: VirtualDevice) {
     val paths = args.filter { !it.startsWith("-") }.ifEmpty { listOf("/") }
     var exit = 0
     for (path in paths) {
-      val file = storage.resolve(path)
+      val file = storage.readable(path)
       when {
         file != null && file.isDirectory ->
           file
@@ -66,7 +66,7 @@ internal class DeviceFiles(private val device: VirtualDevice) {
   fun cat(args: List<String>, out: ShellOutput): Int {
     for (path in args.filter { !it.startsWith("-") }) {
       val file =
-        storage.resolve(path)?.takeIf { it.isFile }
+        storage.readable(path)?.takeIf { it.isFile }
           ?: return out.fail("cat: $path: No such file or directory")
       out.write(file.readBytes())
     }
@@ -84,7 +84,7 @@ internal class DeviceFiles(private val device: VirtualDevice) {
 
   fun stat(args: List<String>, out: ShellOutput): Int {
     val path = args.lastOrNull { !it.startsWith("-") } ?: return out.fail("stat: no file")
-    val file = storage.resolve(path)
+    val file = storage.readable(path)
     if ((file == null || !file.exists()) && !storage.isSystemDirectory(path)) {
       return out.fail("stat: '$path': No such file or directory")
     }
@@ -96,7 +96,7 @@ internal class DeviceFiles(private val device: VirtualDevice) {
 
   fun exists(path: String?, out: ShellOutput): Int {
     if (path == null) return out.fail("missing operand")
-    val file = storage.resolve(path)
+    val file = storage.readable(path)
     if ((file == null || !file.exists()) && !storage.isSystemDirectory(path)) {
       return out.fail("$path: No such file or directory")
     }
@@ -106,7 +106,7 @@ internal class DeviceFiles(private val device: VirtualDevice) {
   /** `test -e/-f/-d path`. */
   fun test(args: List<String>): Int {
     if (args.size != 2) return 1
-    val file = storage.resolve(args[1])
+    val file = storage.readable(args[1])
     val system = storage.isSystemDirectory(args[1])
     val ok =
       when (args[0]) {
@@ -157,7 +157,7 @@ internal class SyncService(private val storage: DeviceStorage) : AdbService {
   }
 
   private fun stat(path: String, out: OutputStream) {
-    val file = storage.resolve(path)
+    val file = storage.readable(path)
     val (mode, size, time) =
       when {
         file != null && file.isFile -> Triple(FILE or 420, file.length().toInt(), seconds(file))
@@ -221,7 +221,7 @@ internal class SyncService(private val storage: DeviceStorage) : AdbService {
   }
 
   private fun recv(path: String, out: OutputStream) {
-    val file = storage.resolve(path)?.takeIf { it.isFile }
+    val file = storage.readable(path)?.takeIf { it.isFile }
     if (file == null) {
       fail(out, "remote object '$path' does not exist")
       return

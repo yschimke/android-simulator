@@ -411,6 +411,7 @@ public class AdbShellTest {
     assertEquals("services", t("dumpsys activity services com.x").get("cmd"));
     assertEquals("notifications", t("dumpsys notification --noredact").get("cmd"));
     assertEquals("info", t("dumpsys window displays").get("cmd"));
+    assertEquals("info", t("dumpsys input_method").get("cmd"));
     assertThrows(AdbShell.UnsupportedException.class, () -> t("dumpsys meminfo"));
   }
 
