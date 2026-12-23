@@ -41,6 +41,9 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
   private HostCodec host;
   private boolean encodesAvc;
 
+  /** What was set before {@code configure} chose the codec that calls it. */
+  private MediaCodec.Callback callback;
+
   @Implementation
   @Override
   protected void __constructor__(String name, boolean nameIsType, boolean encoder) {
@@ -74,12 +77,16 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
             && format.getInteger(MediaFormat.KEY_COLOR_FORMAT)
                 == CodecCapabilities.COLOR_FormatSurface;
     if (!surface) {
+      if (host != null) super.native_setCallback(callback);
       host = null;
       return;
     }
     if (host == null) {
       HostVideoEncoder video = HostCodecs.videoEncoder();
-      if (video != null) DeviceProcesses.own(video::stop);
+      if (video != null) {
+        DeviceProcesses.own(video);
+        video.setAsyncSink(sink(callback));
+      }
       host = video;
     }
     if (host == null) {
@@ -121,31 +128,29 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
   @Implementation
   @Override
   protected void native_setCallback(MediaCodec.Callback callback) {
-    if (host == null) {
-      super.native_setCallback(callback);
-      return;
-    }
-    if (callback == null) {
-      host.setAsyncSink(null);
-      return;
-    }
-    host.setAsyncSink(
-        new HostCodec.AsyncSink() {
-          @Override
-          public void onInputBufferAvailable(int index) {
-            postNativeEvent(CB_INPUT_AVAILABLE, index, null);
-          }
+    this.callback = callback;
+    if (host == null) super.native_setCallback(callback);
+    else host.setAsyncSink(sink(callback));
+  }
 
-          @Override
-          public void onOutputFormatChanged(MediaFormat format) {
-            postNativeEvent(CB_OUTPUT_FORMAT_CHANGE, 0, formatMap(format));
-          }
+  private HostCodec.AsyncSink sink(MediaCodec.Callback callback) {
+    if (callback == null) return null;
+    return new HostCodec.AsyncSink() {
+      @Override
+      public void onInputBufferAvailable(int index) {
+        postNativeEvent(CB_INPUT_AVAILABLE, index, null);
+      }
 
-          @Override
-          public void onOutputBufferAvailable(int index, BufferInfo info) {
-            postNativeEvent(CB_OUTPUT_AVAILABLE, index, info);
-          }
-        });
+      @Override
+      public void onOutputFormatChanged(MediaFormat format) {
+        postNativeEvent(CB_OUTPUT_FORMAT_CHANGE, 0, formatMap(format));
+      }
+
+      @Override
+      public void onOutputBufferAvailable(int index, BufferInfo info) {
+        postNativeEvent(CB_OUTPUT_AVAILABLE, index, info);
+      }
+    };
   }
 
   private void postNativeEvent(int cbType, int index, Object obj) {
@@ -221,6 +226,7 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
 
   @Implementation
   protected void native_reset() {
+    callback = null;
     if (host != null) host.reset();
   }
 

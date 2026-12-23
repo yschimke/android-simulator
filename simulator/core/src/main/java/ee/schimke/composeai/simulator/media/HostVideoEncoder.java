@@ -8,6 +8,7 @@ import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -31,7 +32,7 @@ import java.util.concurrent.LinkedBlockingQueue;
  * rather than falling behind. {@code ffmpeg} answers in FLV, whose tags keep each frame whole and
  * apart, which a bare H.264 stream shows only once the next one starts.
  */
-public final class HostVideoEncoder extends HostCodec {
+public final class HostVideoEncoder extends HostCodec implements Closeable {
 
   /** Frames a second at most, whatever the app asks for: each is a drawing of the whole screen. */
   private static final int MAX_FPS = 30;
@@ -70,6 +71,11 @@ public final class HostVideoEncoder extends HostCodec {
 
   HostVideoEncoder(HostCodecs.Kind kind, String ffmpeg) {
     super(kind, ffmpeg);
+  }
+
+  @Override
+  public void close() {
+    stop();
   }
 
   /** The frames a second this encoder wants at most. */

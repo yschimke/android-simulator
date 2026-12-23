@@ -3,6 +3,7 @@ package ee.schimke.composeai.simulator;
 import android.hardware.display.VirtualDisplay;
 import android.view.Surface;
 import ee.schimke.composeai.simulator.media.HostVideoEncoder;
+import java.io.Closeable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -24,8 +25,7 @@ public final class DisplayMirrors {
   private static final Map<VirtualDisplay, Mirror> MIRRORS = new ConcurrentHashMap<>();
 
   public static void add(VirtualDisplay virtual, int display, Surface surface) {
-    MIRRORS.put(virtual, new Mirror(display, surface));
-    DeviceProcesses.own(() -> remove(virtual));
+    MIRRORS.put(virtual, DeviceProcesses.own(new Mirror(display, surface)));
   }
 
   /** The mirror [virtual] is, or null for any other virtual display. */
@@ -47,7 +47,7 @@ public final class DisplayMirrors {
   }
 
   /** One display shown on one surface. */
-  public static final class Mirror {
+  public static final class Mirror implements Closeable {
     final int display;
     private volatile Surface surface;
     private long nextNanos = System.nanoTime();
@@ -56,6 +56,12 @@ public final class DisplayMirrors {
     private Mirror(int display, Surface surface) {
       this.display = display;
       this.surface = surface;
+    }
+
+    /** The process that made it has ended. */
+    @Override
+    public void close() {
+      MIRRORS.values().remove(this);
     }
 
     public void surface(Surface surface) {

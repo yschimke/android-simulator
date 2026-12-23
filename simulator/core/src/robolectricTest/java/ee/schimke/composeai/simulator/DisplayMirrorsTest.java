@@ -10,6 +10,8 @@ import android.media.MediaCodec;
 import android.media.MediaCodecInfo.CodecCapabilities;
 import android.media.MediaCodecInfo.VideoCapabilities;
 import android.media.MediaFormat;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.view.Display;
 import android.view.Surface;
 import ee.schimke.composeai.simulator.media.HostCodecs;
@@ -22,6 +24,8 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.After;
 import org.junit.Assume;
@@ -57,12 +61,17 @@ public class DisplayMirrorsTest {
   @Before
   public void setUp() throws Exception {
     Assume.assumeNotNull("ffmpeg with libx264 required", HostCodecs.videoEncoder());
+    mirror(null, null);
+  }
+
+  private void mirror(MediaCodec.Callback callback, Handler handler) throws Exception {
     codec = MediaCodec.createEncoderByType("video/avc");
     MediaFormat format = MediaFormat.createVideoFormat("video/avc", WIDTH, HEIGHT);
     format.setInteger(MediaFormat.KEY_BIT_RATE, 1_000_000);
     format.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
     format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10);
     format.setInteger(MediaFormat.KEY_COLOR_FORMAT, CodecCapabilities.COLOR_FormatSurface);
+    if (callback != null) codec.setCallback(callback, handler);
     codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
     Surface surface = codec.createInputSurface();
     virtual =
@@ -174,6 +183,48 @@ public class DisplayMirrorsTest {
     assertEquals(MediaCodec.BUFFER_FLAG_CODEC_CONFIG, next());
     assertEquals(MediaCodec.BUFFER_FLAG_KEY_FRAME, next());
     assertEquals(MediaCodec.BUFFER_FLAG_END_OF_STREAM, next());
+  }
+
+  @Test
+  public void aCallbackSetBeforeItIsConfiguredHearsOfEachFrame() throws Exception {
+    tearDown();
+    HandlerThread thread = new HandlerThread("codec");
+    thread.start();
+    BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+    MediaCodec.Callback callback =
+        new MediaCodec.Callback() {
+          @Override
+          public void onInputBufferAvailable(MediaCodec codec, int index) {
+            heard.add("input");
+          }
+
+          @Override
+          public void onOutputBufferAvailable(
+              MediaCodec codec, int index, MediaCodec.BufferInfo info) {
+            heard.add("output " + info.flags);
+            codec.releaseOutputBuffer(index, false);
+          }
+
+          @Override
+          public void onOutputFormatChanged(MediaCodec codec, MediaFormat format) {
+            heard.add("format");
+          }
+
+          @Override
+          public void onError(MediaCodec codec, MediaCodec.CodecException e) {
+            heard.add("error");
+          }
+        };
+    try {
+      mirror(callback, new Handler(thread.getLooper()));
+      show(0xffff0000, WIDTH, HEIGHT);
+      assertEquals("format", heard.poll(10, TimeUnit.SECONDS));
+      assertEquals(
+          "output " + MediaCodec.BUFFER_FLAG_CODEC_CONFIG, heard.poll(10, TimeUnit.SECONDS));
+      assertEquals("output " + MediaCodec.BUFFER_FLAG_KEY_FRAME, heard.poll(10, TimeUnit.SECONDS));
+    } finally {
+      thread.quit();
+    }
   }
 
   @Test

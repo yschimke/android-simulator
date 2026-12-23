@@ -176,7 +176,10 @@ public final class DeviceProcesses {
     return false;
   }
 
-  /** Gives [resource] up with the process whose thread this is, if one's is. */
+  /**
+   * Gives [resource] up with the process whose thread this is, if one's is. It is not kept from
+   * being collected: what still runs must hold it itself.
+   */
   public static <T extends Closeable> T own(T resource) {
     for (ThreadGroup g = Thread.currentThread().getThreadGroup(); g != null; g = g.getParent()) {
       if (g instanceof RunThreads threads) threads.run.opened(resource);
