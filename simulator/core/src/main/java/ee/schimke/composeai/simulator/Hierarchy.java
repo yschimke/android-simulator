@@ -619,7 +619,9 @@ final class Hierarchy {
     if (id == View.NO_ID || (id >>> 24) == 0) return null;
     try {
       return view.getResources().getResourceName(id);
-    } catch (android.content.res.Resources.NotFoundException e) {
+    } catch (RuntimeException e) {
+      // Resources.NotFoundException: named in a catch, it would be loaded to verify this class,
+      // which plain JVM tests read without Android's.
       return null;
     }
   }
