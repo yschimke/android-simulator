@@ -201,6 +201,8 @@ class ElfLoaderTest {
         "libelfcallsback.so",
         "libelfcirclea.so",
         "libelfcircleb.so",
+        "libelfcxx.so",
+        "libelfcxxabi.so",
         "libelffixture.so",
         "libelffixturedep.so",
         "libelfonloadfails.so", // only running it says that it fails

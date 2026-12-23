@@ -334,9 +334,9 @@ What it does not do:
 - **React Native unless asked, and Flutter:** a React Native APK takes the loader only with
   `ANDROID_SIMULATOR_ELF_LOADER=on` ([below](#react-native-on-the-loader)). Flutter's Android engine is
   left out of it.
-- **C++ exceptions through some libraries:** one built without its own unwinder (Reanimated)
-  imports Android's `_Unwind_Resume`. It loads, but an exception passing through a function of its
-  that has something to clean up ends the app, with a line in the log that says so.
+- **C++ exceptions through some libraries, on a Mac:** one built without its own unwinder
+  (Reanimated) imports Android's `_Unwind_Resume`. It loads, but an exception passing through a
+  function of its that has something to clean up ends the app, with a line in the log that says so.
 - **JNA:** it opens libraries itself, so only its host builds load.
 - **Calls the hook cannot see:** a library loaded by reflection, or through a method reference.
 - **Libraries that call each other:** a library's imports are bound as it loads, after the libraries
@@ -396,7 +396,9 @@ What it took besides apksim's loader as it is, all in `host-natives/elfloader` a
 
 - **`AHardwareBuffer_*`** no longer has a library refused: `libNitroModules.so` imports it, and the
   loader's failing stubs do for an app that has no such buffer.
-- **`_Unwind_Resume`**, above.
+- **`_Unwind_Resume`**, which Reanimated imports to go on with a C++ exception after its own cleanup.
+  The host's unwinder cannot take over from the APK's `libc++_shared.so`, whose own is hidden, so on
+  x86_64 the loader has `libc++_shared.so` throw the same exception again from there.
 - **Go's thread slot** (Status's `libgojni.so`): Go took bionic's `TLS_SLOT_APP`, `%fs:0x10`, where
   glibc keeps a pointer to the thread. It is told that `android_get_device_api_level` is missing,
   and then looks for a slot itself.

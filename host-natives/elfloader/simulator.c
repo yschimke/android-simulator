@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,21 +59,74 @@ __attribute__((constructor)) static void keep_stderr(void) {
 #endif
 
 // Android's libc has the C++ unwinder's _Unwind_Resume, and a library built without its own (React
-// Native's Reanimated) imports it, to go on with an exception once its own cleanup has run. Upstream
-// has none, and the host's (libgcc) cannot go on from where the APK's libc++_shared, with LLVM's
-// unwinder, began. So the library loads, and an exception that passes through it ends the app, with
-// the reason in its log. The function never returns: the code after a call to it is not there.
-static void unwind_resume(void *exception) {
+// Native's Reanimated) imports it: its functions call it once they have cleaned up after an exception
+// that passes through them. Upstream has none. The host's (libgcc) will not do, as it would call the
+// APK's libc++_shared with frames of its own kind, and libc++_shared keeps its unwinder to itself. But
+// it has what throws an exception again, from where it is called: the frames above it are the same, so
+// the exception goes on to the handler it was on its way to. x86_64 only: elsewhere the app ends, with
+// the reason in its log.
+#if defined(__linux__) && defined(__x86_64__)
+typedef struct { void *thrown; void *rethrow; } Rethrow;  // returned in rax and rdx
+
+// _Unwind_Exception's first field is the exception's class: LLVM's C++, whose last byte tells an
+// exception from a reference to one (std::rethrow_exception's).
+#define CXX_EXCEPTION 0x434C4E47432B2B00ull  // "CLNGC++\0"
+
+__attribute__((visibility("hidden"), used)) Rethrow simulator_rethrow(uint64_t *exception, void *caller) {
+  static __thread void *held;
+  static __thread void (*release)(void *);
+  Module *from = elf_module_for(caller);
+  void *(*begin)(void *) = elf_find_visible(from, "__cxa_begin_catch");
+  void (*end)(void) = elf_find_visible(from, "__cxa_end_catch");
+  void *(*current)(void) = elf_find_visible(from, "__cxa_current_primary_exception");
+  void (*drop)(void *) = elf_find_visible(from, "__cxa_decrement_exception_refcount");
+  void *rethrow = elf_find_visible(from, "__cxa_rethrow_primary_exception");
+  if ((*exception & ~0xffull) != CXX_EXCEPTION || !begin || !end || !current || !drop || !rethrow) {
+    fprintf(stderr, "[simulator] an exception passed through %s, which uses Android's own unwinder "
+                    "(_Unwind_Resume), and the ELF loader found no libc++_shared to go on with it\n",
+            from ? from->name : "a library");
+    abort();
+  }
+  // Caught here, which undoes the throw's count of uncaught exceptions, and kept past the catch.
+  begin(exception);
+  void *thrown = current();
+  end();
+  // The rethrow takes a reference of its own, so this one is over once it has. It does not return,
+  // so the next exception on this thread is what lets it go.
+  if (held) release(held);
+  held = thrown;
+  release = drop;
+  return (Rethrow){thrown, rethrow};
+}
+
+// Leaves no frame of its own, as an unwinder that knows only the APK's libraries could not pass one.
+void simulator_unwind_resume(void *exception);
+__asm__(
+    ".text\n"
+    ".hidden simulator_unwind_resume\n"
+    ".globl simulator_unwind_resume\n"
+    ".type simulator_unwind_resume, @function\n"
+    "simulator_unwind_resume:\n"
+    "  movq (%rsp), %rsi\n"
+    "  subq $8, %rsp\n"
+    "  call simulator_rethrow\n"
+    "  addq $8, %rsp\n"
+    "  movq %rax, %rdi\n"
+    "  jmp *%rdx\n"
+    ".size simulator_unwind_resume, .-simulator_unwind_resume\n");
+#else
+static void simulator_unwind_resume(void *exception) {
   (void)exception;
   fprintf(stderr, "[simulator] a C++ exception passed through a library that uses Android's own unwinder "
                   "(_Unwind_Resume), which the ELF loader does not have\n");
   abort();
 }
+#endif
 
 // upstream's bionic_lookup, and what is only here.
 void *simulator_lookup(const char *name) {
   void *found = bionic_lookup(name);
-  return !found && !strcmp(name, "_Unwind_Resume") ? (void *)unwind_resume : found;
+  return !found && !strcmp(name, "_Unwind_Resume") ? (void *)simulator_unwind_resume : found;
 }
 
 // Those of [names] that the shim has nothing for: elfloader.c's resolve() asks the same function,
