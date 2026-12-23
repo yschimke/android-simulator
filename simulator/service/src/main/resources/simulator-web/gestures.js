@@ -73,7 +73,7 @@ const SimGestures = (() => {
       /** The whole gesture is off: the app sees it cancelled, and nothing is clicked or flung. */
       cancel(t) {
         if (!fingers.length) return;
-        pending = null; flush();
+        pending = null; history = []; flush();
         emit(args('cancel', t));
         fingers = [];
       },

@@ -171,3 +171,12 @@ test('one finger sends the samples a frame merged', () => {
   stream.move('a', { x: 0, y: 1 }, 2); stream.move('a', { x: 0, y: 2 }, 3); stream.up('a', { x: 0, y: 2 }, 4);
   assert.deepEqual(sent[1], { action: 'move', x: 0, y: 2, t: 3, history: [[0, 1, 2]] });
 });
+
+test('a cancelled gesture leaves none of its samples to the next', () => {
+  const { sent, stream } = phone();
+  stream.down('a', { x: 0, y: 0 }, 1);
+  stream.move('a', { x: 0, y: 1 }, 2); stream.move('a', { x: 0, y: 2 }, 3); stream.cancel(4);
+  stream.down('b', { x: 50, y: 50 }, 5); stream.move('b', { x: 50, y: 51 }, 6); stream.up('b', { x: 50, y: 51 }, 7);
+  assert.deepEqual(sent.map((m) => m.action), ['down', 'cancel', 'down', 'move', 'up']);
+  assert.equal(sent[3].history, undefined);
+});
