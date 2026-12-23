@@ -103,15 +103,34 @@ val filamentSidecar =
   }
 
 // `aglose-bridge`: the JVM client of https://github.com/aglose/apksim, which is in no Maven
-// repository. `-Pandroid-simulator.agloseClient=<apksim-launcher.jar>` compiles the code that uses
-// it
-// (src/agloseClient) and puts the jar in the distribution's lib/; without it the command says so.
+// repository. It comes from the release of our fork that the version catalog pins, or from
+// `-Pandroid-simulator.agloseClient=<apksim-launcher.jar>`, to try another.
+@DisableCachingByDefault(because = "A small download")
+abstract class FetchAgloseClientTask : DefaultTask() {
+  @get:Input abstract val release: Property<String>
+
+  @get:Input abstract val sha256: Property<String>
+
+  @get:OutputFile abstract val jar: RegularFileProperty
+
+  @TaskAction
+  fun fetch() {
+    val asset = "apksim-launcher.jar"
+    val bytes = ReleaseDownload.fetch(release.get(), asset, sha256.get(), "yschimke/apksim")
+    jar.get().asFile.writeBytes(bytes)
+  }
+}
+
+val fetchAgloseClient =
+  tasks.register<FetchAgloseClientTask>("fetchAgloseClient") {
+    release.set(libs.versions.agloseClient)
+    sha256.set(libs.versions.agloseClientSha256)
+    jar.set(layout.buildDirectory.file("aglose-client/apksim-launcher.jar"))
+  }
 val agloseClient = providers.gradleProperty("android-simulator.agloseClient").orNull
 
-if (agloseClient != null) kotlin.sourceSets.main { kotlin.srcDir("src/agloseClient/kotlin") }
-
 dependencies {
-  agloseClient?.let { implementation(files(it)) }
+  implementation(files(agloseClient ?: fetchAgloseClient.flatMap { it.jar }))
   // The converted-APK cache, converter, simulator JVM command line and Data Layer hub, shared with
   // `AppSimulatorLauncher` for hosts that launch simulators themselves.
   implementation(project(":simulator-launch"))

@@ -436,12 +436,7 @@ internal class AgloseBridge(
       if (args.isEmpty() || "--help" in args || "-h" in args) return println(USAGE)
       val apk = File(args.first()).absoluteFile
       if (!apk.isFile) fail("no such APK: $apk")
-      val apps =
-        AgloseApps.load()
-          ?: fail(
-            "this build has no apksim client. Build with " +
-              "-Pandroid-simulator.agloseClient=<apksim-launcher.jar>; see docs/SIMULATOR.md",
-          )
+      val apps = AgloseClientApps()
       val rest = args.drop(1)
       fun value(flag: String) =
         rest.indexOf(flag).takeIf { it >= 0 }?.let { rest.getOrNull(it + 1) }
@@ -499,7 +494,7 @@ internal class AgloseBridge(
 
 Experimental: run the APK in aglose's apksim (https://github.com/aglose/apksim, not the Android
 CLI's `android apksim`) through its JVM client, and speak the simulator's JSON-lines control
-protocol on stdio. Needs a build with that client in it (-Pandroid-simulator.agloseClient=<jar>).
+protocol on stdio. Needs a checkout or an installation of that apksim.
 
 --apksim <launcher>  its `apksim` script; or ANDROID_SIMULATOR_AGLOSE_APKSIM
 --device NAME        apksim's device: phone (default), tablet, foldable, wear, 411x891@2, ...
