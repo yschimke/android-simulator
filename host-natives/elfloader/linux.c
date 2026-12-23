@@ -185,6 +185,32 @@ static int s_pthread_sigqueue(pthread_t thread, int s, uint64_t value) {
   return ((int (*)(pthread_t, int, uint64_t))bionic_lookup("pthread_sigqueue"))(thread, s, value);
 }
 
+// setjmp keeps the mask on Android, and a handler left by longjmp needs it back, or its signal stays
+// blocked. glibc's _setjmp fills 68 bytes of the 88 that Android's jmp_buf has: the mask has the tenth
+// word, and the last says that it is there. Assembly, as setjmp must be jumped to with its caller's stack.
+enum { JUMP_MASK = 9, JUMP_HAS_MASK = 10 };
+__attribute__((used)) static void keep_mask(uint64_t *jump, int keep) {
+  jump[JUMP_HAS_MASK] = keep != 0;
+  if (keep) s_sigprocmask(SIG_BLOCK, NULL, &jump[JUMP_MASK]);
+}
+int s_setjmp(void *), s_sigsetjmp(void *, int), s_plain_setjmp(void *);
+__asm__(
+    ".text\n"
+    ".hidden s_setjmp\n.hidden s_sigsetjmp\n.hidden s_plain_setjmp\n"
+    ".globl s_setjmp\n.globl s_sigsetjmp\n.globl s_plain_setjmp\n"
+    ".type s_setjmp, @function\n.type s_sigsetjmp, @function\n.type s_plain_setjmp, @function\n"
+    "s_plain_setjmp:\n  xorl %esi, %esi\n  jmp s_sigsetjmp\n"
+    "s_setjmp:\n  movl $1, %esi\n"
+    "s_sigsetjmp:\n"
+    "  pushq %rdi\n"
+    "  call keep_mask\n"
+    "  popq %rdi\n"
+    "  jmp _setjmp@PLT\n");
+static void s_longjmp(uint64_t *jump, int value) {
+  if (jump[JUMP_HAS_MASK]) s_sigprocmask(SIG_SETMASK, &jump[JUMP_MASK], NULL);
+  _longjmp((struct __jmp_buf_tag *)jump, value);
+}
+
 static int s_sigtimedwait(const uint64_t *set, void *info, const struct timespec *timeout) {
   int (*others)(const uint64_t *, void *, const struct timespec *) = bionic_lookup("sigtimedwait");
   uint64_t hosts = *set & OURS & atomic_load(&installed);
@@ -483,6 +509,8 @@ void *linux_lookup(const char *name) {
       F("sigaction", s_sigaction), F("sigaction64", s_sigaction), F("signal", s_signal), F("bsd_signal", s_signal),
       F("pthread_sigmask", s_pthread_sigmask), F("pthread_sigmask64", s_pthread_sigmask),
       F("sigprocmask", s_sigprocmask), F("sigprocmask64", s_sigprocmask),
+      F("setjmp", s_setjmp), F("sigsetjmp", s_sigsetjmp), F("_setjmp", s_plain_setjmp),
+      F("longjmp", s_longjmp), F("siglongjmp", s_longjmp), F("_longjmp", s_longjmp),
       F("sigsuspend", s_sigsuspend), F("sigsuspend64", s_sigsuspend),
       F("sigtimedwait", s_sigtimedwait), F("sigtimedwait64", s_sigtimedwait),
       F("sigwaitinfo", s_sigwaitinfo), F("sigwaitinfo64", s_sigwaitinfo),

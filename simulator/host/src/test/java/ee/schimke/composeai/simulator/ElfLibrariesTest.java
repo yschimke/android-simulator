@@ -257,6 +257,14 @@ public class ElfLibrariesTest {
     assertEquals("interrupted interrupted interrupted on time same", ElfFixture.waitsAreInterrupted());
   }
 
+  /** With the mask kept by sigsetjmp and setjmp the handler runs each time, and without it once. */
+  @Test
+  public void aHandlerMayBeLeftByAJump() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("3 3 1, 35 77", ElfFixture.jumpsOutOfAHandler());
+  }
+
   /** By kill, sigqueue and the others, and one from before there was a handler. */
   @Test
   public void aWaitTakesASignalHoweverItWasSent() {

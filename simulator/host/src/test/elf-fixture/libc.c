@@ -192,6 +192,42 @@ JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_waitsAr
   return (*env)->NewStringUTF(env, text);
 }
 
+// A handler that jumps out, whose signal is held back while it runs: the jump gives the mask back if it
+// was kept. How often it ran of three, by each kind of buffer.
+static struct { sigjmp_buf buffer; long after; } jump = {.after = 77};
+static int jumps;
+
+static void jumps_out(int signal) {
+  jumps++;
+  siglongjmp(jump.buffer, 5);
+}
+
+JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_jumpsOutOfAHandler(JNIEnv* env, jclass cls) {
+  volatile int values = 0, ran[3];
+  sigset_t set;
+  char text[60];
+  signal(SIGVTALRM, jumps_out);
+#define JUMPS(kind, set_jump)            \
+  jumps = 0;                             \
+  for (volatile int i = 0; i < 3; i++) { \
+    int value = set_jump;                \
+    if (value) values += value;          \
+    else raise(SIGVTALRM);               \
+  }                                      \
+  ran[kind] = jumps;                     \
+  sigemptyset(&set);                     \
+  sigaddset(&set, SIGVTALRM);            \
+  signal(SIGVTALRM, SIG_IGN);            \
+  sigprocmask(SIG_UNBLOCK, &set, NULL);  \
+  signal(SIGVTALRM, jumps_out);
+  JUMPS(0, sigsetjmp(jump.buffer, 1))
+  JUMPS(1, setjmp(*(jmp_buf*)&jump.buffer))
+  JUMPS(2, sigsetjmp(jump.buffer, 0))
+  signal(SIGVTALRM, SIG_DFL);
+  snprintf(text, sizeof text, "%d %d %d, %d %ld", ran[0], ran[1], ran[2], values, jump.after);
+  return (*env)->NewStringUTF(env, text);
+}
+
 // A handler that asks for the mask and changes it, while what it interrupts does the same.
 static atomic_int alarms, wrong;
 
