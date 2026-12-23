@@ -301,7 +301,8 @@ class DeviceInstrumentationTest {
   fun `a background job runs beside what follows it`() = withDevice { d ->
     val run = d.shell("sleep 0.3 && echo late & echo now")
     assertEquals(0, run.exit)
-    assertEquals(setOf("late", "now"), run.out.trim().lines().toSet())
+    assertEquals("now\nlate\n", run.out, "the whole list before & is in the background")
+    assertEquals("a\nb\n", d.shell("echo a; false && echo no & sleep 0.2; echo b").out)
   }
 
   @Test

@@ -65,24 +65,43 @@ internal class DeviceShell(private val device: VirtualDevice) {
     // A job in the background keeps the output open, and so the `adb shell` that started it, until
     // it ends, unless its output goes elsewhere.
     val jobs = mutableListOf<Thread>()
-    for (step in pipeline) {
-      if (step.after == ShellSyntax.Joiner.AND && exit != 0) continue
-      if (step.after == ShellSyntax.Joiner.OR && exit == 0) continue
-      if (step.background) {
+    var at = 0
+    while (at < pipeline.size) {
+      // One AND/OR list, which `&` puts in the background whole.
+      val rest = pipeline.drop(at)
+      val list = rest.take(1) + rest.drop(1).takeWhile { it.after != ShellSyntax.Joiner.ALWAYS }
+      at += list.size
+      if (list.first().background) {
         val job =
           Thread(
-            { runCatching { runPipe(step, 0, InputStream.nullInputStream(), out) } },
-            "shell-job-${step.commands.first().first()}",
+            { runCatching { runList(list, 0, InputStream.nullInputStream(), out) } },
+            "shell-job-${list.first().commands.first().first()}",
           )
         job.isDaemon = true
         job.start()
-        if (step.redirect == null) jobs += job
+        if (list.any { it.redirect == null }) jobs += job
         exit = 0
       } else {
-        exit = runPipe(step, exit, stdin, out)
+        exit = runList(list, exit, stdin, out)
       }
     }
     jobs.forEach { it.join() }
+    return exit
+  }
+
+  /** Runs steps joined by `&&` and `||`, each as the exit of the last one that ran says. */
+  private fun runList(
+    list: List<ShellSyntax.Step>,
+    lastExit: Int,
+    stdin: InputStream,
+    out: ShellOutput,
+  ): Int {
+    var exit = lastExit
+    for (step in list) {
+      if (step.after == ShellSyntax.Joiner.AND && exit != 0) continue
+      if (step.after == ShellSyntax.Joiner.OR && exit == 0) continue
+      exit = runPipe(step, exit, stdin, out)
+    }
     return exit
   }
 
@@ -920,7 +939,7 @@ internal object ShellSyntax {
     val redirect: String? = null,
     val append: Boolean = false,
     val discardErrors: Boolean = false,
-    /** Ended by `&`: run beside the steps after it. */
+    /** In an AND/OR list ended by `&`: the whole list runs beside the steps after it. */
     val background: Boolean = false,
   )
 
@@ -963,7 +982,12 @@ internal object ShellSyntax {
     fun endStep(next: Joiner, background: Boolean = false) {
       endCommand()
       if (commands.isNotEmpty()) {
-        steps += Step(commands, joiner, redirect, append, discardErrors, background)
+        steps += Step(commands, joiner, redirect, append, discardErrors)
+      }
+      if (background && steps.isNotEmpty()) {
+        // `&&` and `||` bind tighter than `&`: back to where this list began.
+        val start = steps.indexOfLast { it.after == Joiner.ALWAYS }.coerceAtLeast(0)
+        for (i in start until steps.size) steps[i] = steps[i].copy(background = true)
       }
       commands = mutableListOf()
       redirect = null
