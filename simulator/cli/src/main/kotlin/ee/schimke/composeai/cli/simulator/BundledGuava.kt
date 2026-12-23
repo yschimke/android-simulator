@@ -128,6 +128,8 @@ internal object BundledGuava {
               val found = members(type)[member]
               found != null &&
                 found and VISIBLE != 0 &&
+                // R8 makes members public, and then calls them from outside the package.
+                (access and Opcodes.ACC_PUBLIC == 0 || found and Opcodes.ACC_PUBLIC != 0) &&
                 (found xor access) and Opcodes.ACC_STATIC == 0
             }
         }
