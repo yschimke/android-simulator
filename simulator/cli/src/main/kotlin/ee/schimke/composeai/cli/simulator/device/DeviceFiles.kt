@@ -5,6 +5,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** `ls`, `mkdir`, `rm`, `cat`, `touch`, `stat` and `test` over [DeviceStorage]. */
 internal class DeviceFiles(private val device: VirtualDevice) {
@@ -101,6 +103,29 @@ internal class DeviceFiles(private val device: VirtualDevice) {
       return out.fail("$path: No such file or directory")
     }
     return 0
+  }
+
+  /** `mv [-f] source… target`, within what the device keeps. */
+  fun mv(args: List<String>, out: ShellOutput): Int {
+    val paths = args.filter { !it.startsWith("-") }
+    if (paths.size < 2) return out.fail("mv: needs a source and a destination")
+    val target =
+      storage.resolve(paths.last()) ?: return out.fail("mv: ${paths.last()}: Read-only file system")
+    if (paths.size > 2 && !target.isDirectory) {
+      return out.fail("mv: ${paths.last()}: Not a directory")
+    }
+    var exit = 0
+    for (path in paths.dropLast(1)) {
+      val source = storage.resolve(path)?.takeIf { it.exists() }
+      if (source == null) {
+        exit = out.fail("mv: $path: No such file or directory")
+        continue
+      }
+      val to = if (target.isDirectory) target.resolve(source.name) else target
+      to.parentFile.mkdirs()
+      Files.move(source.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+    return exit
   }
 
   /** `test -e/-f/-d path`. */

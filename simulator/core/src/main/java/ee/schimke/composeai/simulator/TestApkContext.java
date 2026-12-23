@@ -1,10 +1,14 @@
 package ee.schimke.composeai.simulator;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.pm.InstrumentationInfo;
 import android.content.res.AssetManager;
 import android.content.res.Resources;
+import android.os.Bundle;
 import java.nio.file.Path;
+import java.util.List;
 import org.robolectric.shadows.ShadowPackageParser;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
@@ -52,6 +56,41 @@ final class TestApkContext extends ContextWrapper {
       System.err.println("instrument: cannot open the test APK's assets (" + e + "); getContext() is the app's");
       return null;
     }
+  }
+
+  /** [component]'s {@code <instrumentation>} as [apk]'s manifest declares it, or null. */
+  static InstrumentationInfo instrumentation(String apk, ComponentName component) {
+    try {
+      List<?> declared = ReflectionHelpers.getField(parse(apk), "instrumentation");
+      if (declared == null) return null;
+      for (Object one : declared) {
+        InstrumentationInfo info = ReflectionHelpers.getField(one, "info");
+        if (!component.getClassName().equals(info.name)) continue;
+        info.metaData = ReflectionHelpers.getField(one, "metaData");
+        return info;
+      }
+    } catch (RuntimeException e) {
+      System.err.println("instrument: cannot read " + apk + "'s instrumentation (" + e + ")");
+    }
+    return null;
+  }
+
+  /** The {@code <meta-data>} of [apk]'s {@code <application>}; empty where it has none. */
+  static Bundle metaData(String apk) {
+    try {
+      Bundle declared = ReflectionHelpers.getField(parse(apk), "mAppMetaData");
+      if (declared != null) return declared;
+    } catch (RuntimeException e) {
+      System.err.println("instrument: cannot read " + apk + "'s meta-data (" + e + ")");
+    }
+    return new Bundle();
+  }
+
+  private static Object parse(String apk) {
+    return ReflectionHelpers.callStaticMethod(
+        ShadowPackageParser.class,
+        "callParsePackage",
+        ClassParameter.from(Path.class, Path.of(apk)));
   }
 
   @Override

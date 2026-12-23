@@ -62,11 +62,27 @@ internal class DeviceShell(private val device: VirtualDevice) {
         return out.fail("/system/bin/sh: ${e.message}")
       }
     var exit = 0
+    // A job in the background keeps the output open, and so the `adb shell` that started it, until
+    // it ends, unless its output goes elsewhere.
+    val jobs = mutableListOf<Thread>()
     for (step in pipeline) {
       if (step.after == ShellSyntax.Joiner.AND && exit != 0) continue
       if (step.after == ShellSyntax.Joiner.OR && exit == 0) continue
-      exit = runPipe(step, exit, stdin, out)
+      if (step.background) {
+        val job =
+          Thread(
+            { runCatching { runPipe(step, 0, InputStream.nullInputStream(), out) } },
+            "shell-job-${step.commands.first().first()}",
+          )
+        job.isDaemon = true
+        job.start()
+        if (step.redirect == null) jobs += job
+        exit = 0
+      } else {
+        exit = runPipe(step, exit, stdin, out)
+      }
     }
+    jobs.forEach { it.join() }
     return exit
   }
 
@@ -194,6 +210,7 @@ internal class DeviceShell(private val device: VirtualDevice) {
         }
       "am" -> activity(argv, args, out)
       "pidof" -> pidof(args, out)
+      "ps" -> ps(args, out)
       "dumpsys" ->
         (if (args.size == 2 && args[0] == "package") device.packages.dump(args[1], out) else null)
           ?: simulator(argv, out)
@@ -202,12 +219,15 @@ internal class DeviceShell(private val device: VirtualDevice) {
       // Android Studio stops its screen recording with `pkill -2 screenrecord`.
       "pkill",
       "killall" ->
-        if (args.lastOrNull() == "screenrecord") {
+        if (args.any { it == "screenrecord" }) {
           if (recordings[device]?.countDown() == null) 1 else 0
         } else simulator(argv, out)
+      "uiautomator" -> uiautomator(argv, args, out)
+      "appops" -> if (namesHelper(args)) 0 else simulator(argv, out)
       "ls" -> files.ls(args, out)
       "mkdir" -> files.mkdir(args, out)
       "rm" -> files.rm(args, out)
+      "mv" -> files.mv(args, out)
       "cat" -> files.cat(args, out)
       "touch" -> files.touch(args, out)
       "stat" -> files.stat(args, out)
@@ -247,6 +267,49 @@ internal class DeviceShell(private val device: VirtualDevice) {
     if (names.isEmpty()) return out.fail("pidof: needs an argument")
     if (names.none(::running)) return 1
     return out.line(device.simulator().pid.toString())
+  }
+
+  /**
+   * `ps [-A] [-o PID,NAME]`: the packages with something running, each with the pid [pidof] gives.
+   * Without `-A` a device lists only the shell's own processes; here it is the same list.
+   */
+  private fun ps(args: List<String>, out: ShellOutput): Int {
+    if ("--help" in args) {
+      out.line("usage: ps [-A] [-o FIELD,]")
+      return out.line("-A\tAll")
+    }
+    val pid = device.simulator().pid.toString()
+    val names =
+      listOf(VirtualDevice.SYSTEM_PACKAGE) +
+        (listOfNotNull(device.installed?.packageName) + device.helpers.keys.sorted()).filter(
+          ::running,
+        )
+    val fields =
+      args
+        .zipWithNext()
+        .filter { it.first == "-o" }
+        .flatMap { it.second.split(',') }
+        .map { it.uppercase() }
+        .ifEmpty { listOf("USER", "PID", "PPID", "VSZ", "RSS", "WCHAN", "ADDR", "S", "NAME") }
+    out.line(fields.joinToString(" "))
+    for (name in names) {
+      out.line(
+        fields.joinToString(" ") { field ->
+          when (field) {
+            "PID" -> pid
+            "NAME",
+            "ARGS",
+            "CMD",
+            "CMDLINE" -> name
+            "USER" -> if (name == VirtualDevice.SYSTEM_PACKAGE) "system" else "u0_a100"
+            "PPID" -> "1"
+            "S" -> "S"
+            else -> "0"
+          }
+        },
+      )
+    }
+    return 0
   }
 
   private fun running(name: String): Boolean {
@@ -374,8 +437,69 @@ internal class DeviceShell(private val device: VirtualDevice) {
     stdin: InputStream,
     out: ShellOutput,
   ): Int {
-    if (args.firstOrNull() == "resolve-activity") return resolveActivity(args.drop(1), out)
+    when (args.firstOrNull()) {
+      "resolve-activity" -> return resolveActivity(args.drop(1), out)
+      "query-activities" -> return queryActivities(args.drop(1), out)
+      // Nothing beside the app is refused a permission, so there is nothing to change.
+      "grant",
+      "revoke" -> if (namesHelper(args)) return 0
+    }
     return device.packages.run(args, stdin, out) ?: simulator(listOf("pm") + args, out)
+  }
+
+  /** Whether [args] name a package kept beside the app, which the simulator knows nothing of. */
+  private fun namesHelper(args: List<String>): Boolean = args.any { device.helpers.containsKey(it) }
+
+  /**
+   * `pm query-activities`: the installed app's launcher activity, which is how tools list the apps
+   * on a device. As with `resolve-activity`, only the launcher is known: an intent for any other
+   * action or category finds nothing.
+   */
+  private fun queryActivities(args: List<String>, out: ShellOutput): Int {
+    fun values(option: String) = args.zipWithNext().filter { it.first == option }.map { it.second }
+    val launches =
+      values("-a").all { it == "android.intent.action.MAIN" } &&
+        values("-c").all { it == "android.intent.category.LAUNCHER" }
+    val pkg = device.installed?.packageName
+    val launcher =
+      if (!launches || pkg == null) null
+      else (device.simulator().request("components")["launcher"] as? JsonPrimitive)?.contentOrNull
+    if (launcher == null) return out.line("No activities found")
+    if ("--components" in args) return out.line("$pkg/$launcher")
+    val match = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true"
+    out.line("1 activities found:")
+    out.line("  Activity #0:")
+    out.line("    $match")
+    if ("--brief" in args) return out.line("    $pkg/$launcher")
+    out.line("    ActivityInfo:")
+    out.line("      name=$launcher")
+    return out.line("      packageName=$pkg")
+  }
+
+  /**
+   * `uiautomator dump [--compressed] [file]`: the active window as UI Automator's XML, in the file
+   * a device writes it to (`/sdcard/window_dump.xml`), or on the output for `/dev/tty`.
+   */
+  private fun uiautomator(argv: List<String>, args: List<String>, out: ShellOutput): Int {
+    if (args.firstOrNull() != "dump") return simulator(argv, out)
+    val file = args.drop(1).lastOrNull { !it.startsWith("-") } ?: "/sdcard/window_dump.xml"
+    val xml =
+      device
+        .simulator()
+        .request("hierarchy", "format" to JsonPrimitive("uiautomator"))["xml"]!!
+        .jsonPrimitive
+        .content
+    // The platform's own spelling, which tools look for.
+    val done = "UI hierchary dumped to: $file"
+    if (file == "/dev/tty" || file == "/dev/stdout") {
+      out.write(xml.toByteArray())
+      return out.line(done)
+    }
+    val target =
+      device.storage.resolve(file) ?: return out.fail("uiautomator: $file: Read-only file system")
+    target.parentFile.mkdirs()
+    target.writeText(xml)
+    return out.line(done)
   }
 
   /**
@@ -419,8 +543,13 @@ internal class DeviceShell(private val device: VirtualDevice) {
         }
       }
       "clear-debug-app" -> device.setDebugApp(null)
+      "startservice",
+      "start-service",
+      "startforegroundservice",
+      "start-foreground-service" -> promoteTarget(args)
       "start",
       "start-activity" -> {
+        promoteTarget(args)
         val debugFlag = "-D" in args
         if (device.takeDebugWait(debugFlag))
           return startForDebugger(args.filter { it != "-D" }, out)
@@ -428,6 +557,14 @@ internal class DeviceShell(private val device: VirtualDevice) {
       }
     }
     return simulator(listOf("am") + args, out, errorsOnStdout = true)
+  }
+
+  /** Makes the package `-n` or `-p` names the app, when it was kept beside the one installed. */
+  private fun promoteTarget(args: List<String>) {
+    for (option in listOf("-n", "-p")) {
+      val value = args.getOrNull(args.indexOf(option) + 1)?.takeIf { option in args } ?: continue
+      device.promote(value.substringBefore('/'))
+    }
   }
 
   /**
@@ -687,8 +824,9 @@ internal object AdbText {
   }
 
   /**
-   * The lines of `dumpsys window`, `activity` and `input_method` that tools read off a device:
-   * which window has focus, which activity is resumed, and whether the keyboard shows.
+   * The lines of `dumpsys window`, `activity`, `power` and `input_method` that tools read off a
+   * device: which window has focus, which activity is resumed, whether the screen is on, and
+   * whether the keyboard shows.
    */
   private fun systemState(service: String?, result: JsonObject): List<String> =
     when (service) {
@@ -717,6 +855,15 @@ internal object AdbText {
             "  ResumedActivity: $record",
           )
         }
+      }
+      "power" -> {
+        val wakefulness =
+          when (result.string("screen")) {
+            "off" -> "Asleep"
+            "ambient" -> "Dozing"
+            else -> "Awake"
+          }
+        listOf("POWER MANAGER (dumpsys power)", "  mWakefulness=$wakefulness")
       }
       "input_method" ->
         listOf(
@@ -773,6 +920,8 @@ internal object ShellSyntax {
     val redirect: String? = null,
     val append: Boolean = false,
     val discardErrors: Boolean = false,
+    /** Ended by `&`: run beside the steps after it. */
+    val background: Boolean = false,
   )
 
   fun parse(line: String): List<Step> {
@@ -811,10 +960,10 @@ internal object ShellSyntax {
       words = mutableListOf()
     }
 
-    fun endStep(next: Joiner) {
+    fun endStep(next: Joiner, background: Boolean = false) {
       endCommand()
       if (commands.isNotEmpty()) {
-        steps += Step(commands, joiner, redirect, append, discardErrors)
+        steps += Step(commands, joiner, redirect, append, discardErrors, background)
       }
       commands = mutableListOf()
       redirect = null
@@ -871,7 +1020,7 @@ internal object ShellSyntax {
           endWord()
           pendingRedirect = if (line.startsWith(">>", i)) ">>".also { i++ } else ">"
         }
-        c == '&' -> throw IllegalArgumentException("background jobs are not supported")
+        c == '&' -> endStep(Joiner.ALWAYS, background = true)
         else -> {
           word.append(c)
           inWord = true

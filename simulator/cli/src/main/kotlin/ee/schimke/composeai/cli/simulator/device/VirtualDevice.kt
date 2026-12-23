@@ -23,8 +23,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * it, as a device's does across an app's process restart.
  *
  * One app at a time: installing a second package replaces the first. An APK that is there for the
- * instrumentation it declares ([ApkRole]) is not an app: it stays beside it, and `am instrument`
- * runs it in the simulator that is already up.
+ * instrumentation it declares ([ApkRole]), or that has no screen to open, is not an app: it stays
+ * beside it, and `am instrument` runs it in the simulator that is already up.
  */
 internal class VirtualDevice(
   val config: Config,
@@ -84,7 +84,10 @@ internal class VirtualDevice(
   val logcat = LogcatHub()
   val instrumentation = InstrumentationHub()
 
-  /** The APKs installed beside the app, by package ([ApkRole.INSTRUMENTATION]). */
+  /**
+   * The APKs installed beside the app, by package ([ApkRole.INSTRUMENTATION] and
+   * [ApkRole.COMPANION]).
+   */
   val helpers = ConcurrentHashMap<String, HelperPackage>()
   val displayIds = DisplayIdMap()
   val phoneCalls = PhoneCalls(this)
@@ -249,14 +252,17 @@ internal class VirtualDevice(
   }
 
   /**
-   * Installs [apk] (copied into the device first): an app, restarting the simulator on it, or an
-   * instrumentation APK beside the app that is running.
+   * Installs [apk] (copied into the device first): an app, restarting the simulator on it, or
+   * beside the app that is running an instrumentation APK or a package with no screen of its own.
    */
   fun install(apk: File): Installed {
+    val current = installed
     val signals = ApkRole.signalsOf(apk)
-    if (signals != null && signals.packageName != installed?.packageName) {
+    if (signals != null && signals.packageName != current?.packageName) {
       when (ApkRole.of(signals)) {
         ApkRole.INSTRUMENTATION -> return installBeside(apk, signals)
+        // With no app to be beside, it is the app until one comes ([installApp]).
+        ApkRole.COMPANION -> if (current != null) return installBeside(apk, signals)
         ApkRole.INPUT_METHOD ->
           throw IllegalArgumentException(
             "${signals.packageName} is only an input method, and the simulator has its own keyboard",
@@ -264,14 +270,43 @@ internal class VirtualDevice(
         ApkRole.APP -> Unit
       }
     }
+    return installApp(apk)
+  }
+
+  /**
+   * Makes [packageName], a package beside the app with no launcher activity, the app: `am start` of
+   * one of its activities is how such an app is opened. False for any other package.
+   */
+  fun promote(packageName: String): Boolean {
+    val companion = helpers[packageName] ?: return false
+    if (ApkRole.of(companion.signals) != ApkRole.COMPANION) return false
+    installApp(companion.apk)
+    return true
+  }
+
+  /**
+   * The package [packageName] an instrumentation may target: one beside the app, or one that would
+   * be if there were an app to be beside.
+   */
+  fun companion(packageName: String): HelperPackage? =
+    helpers[packageName] ?: installed?.takeIf { it.packageName == packageName }?.let(::asCompanion)
+
+  private fun asCompanion(current: Installed): HelperPackage? {
+    val signals =
+      ApkRole.signalsOf(current.apk)?.takeIf { ApkRole.of(it) == ApkRole.COMPANION } ?: return null
+    return HelperPackage(current.packageName, current.apk, convertClasses(current.apk), signals)
+  }
+
+  private fun installApp(apk: File): Installed {
     val staged = stage(apk)
     // Convert outside `lock` so a slow or failing dex2jar conversion neither blocks `stop()`
     // nor tears down the currently running simulator.
     val command = simulatorCommand(staged.apk)
+    val replaced = installed?.takeIf { it.packageName != staged.packageName }
+    val beside = replaced?.let(::asCompanion)
     lock.withLock {
-      installed?.let {
-        if (it.packageName != staged.packageName) log("replacing ${it.packageName}")
-      }
+      if (beside != null) helpers[beside.packageName] = beside
+      else replaced?.let { log("replacing ${it.packageName}") }
       installed = staged
       helpers.remove(staged.packageName)
       bootCommand(command)

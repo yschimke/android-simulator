@@ -42,7 +42,6 @@ class DeviceInstrumentationTest {
   @Test
   fun `an APK with instrumentation and no screen of its own goes beside the app`() {
     assertEquals(ApkRole.APP, role(launcher(".Main")))
-    assertEquals(ApkRole.APP, role())
     assertEquals(ApkRole.INSTRUMENTATION, role(instrumentation(".Run")))
     // A test APK carries androidx.test.core's launcher activities; it is still no app.
     assertEquals(
@@ -56,10 +55,23 @@ class DeviceInstrumentationTest {
   @Test
   fun `an APK of input methods alone is told from an app with a service`() {
     assertEquals(ApkRole.INPUT_METHOD, role(service(".Keys", "android.view.InputMethod")))
-    assertEquals(ApkRole.APP, role(service(".Sync", "com.example.SYNC")))
+    assertEquals(ApkRole.COMPANION, role(service(".Sync", "com.example.SYNC")))
     assertEquals(
       ApkRole.APP,
       role(service(".Keys", "android.view.InputMethod"), launcher(".Settings")),
+    )
+  }
+
+  @Test
+  fun `an APK with nothing to show goes beside the app, one with a surface is an app`() {
+    assertEquals(ApkRole.COMPANION, role(activity(".Hidden")))
+    assertEquals(
+      ApkRole.APP,
+      role(service(".Tile", "androidx.wear.tiles.action.BIND_TILE_PROVIDER")),
+    )
+    assertEquals(
+      ApkRole.APP,
+      role(service(".Paper", "android.service.wallpaper.WallpaperService")),
     )
   }
 
@@ -134,6 +146,22 @@ class DeviceInstrumentationTest {
     assertEquals(mapOf("k" to "v"), event.results)
   }
 
+  @Test
+  fun `-m prints instrumentation_data's Session messages`() {
+    assertTrue(InstrumentOptions.parse(listOf("-m", "com.x/.Run")).proto)
+    val status = InstrumentationEvent(false, 1, mapOf("a" to "b", "n" to "3"), setOf("n"))
+    // test_status(1) { result_code(3)=1, results(4) { entry(1) { key, value_string },
+    // entry(1) { key, value_int(3)=3 } } }
+    assertContentEquals(
+      bytes(0x0a, 19, 0x18, 2, 0x22, 15) +
+        bytes(0x0a, 6, 0x0a, 1, 'a'.code, 0x12, 1, 'b'.code) +
+        bytes(0x0a, 5, 0x0a, 1, 'n'.code, 0x18, 6),
+      InstrumentationProto.session(status),
+    )
+  }
+
+  private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
+
   // On a device
 
   @Test
@@ -193,6 +221,90 @@ class DeviceInstrumentationTest {
     }
 
   @Test
+  fun `am instrument runs one helper against another, both beside the app`() = withDevice { d ->
+    d.device.install(d.apk(HELPER, service(".Server", "com.example.SERVE")))
+    d.device.install(d.apk("$HELPER.test", instrumentation(".Run", target = HELPER)))
+    assertEquals(APP, d.device.installed?.packageName)
+
+    assertEquals(0, d.shell("am instrument -w $HELPER.test/.Run").exit)
+    val start = d.commands("instrument").first { it["op"]?.jsonPrimitive?.content == "start" }
+    val target = start.getValue("target").jsonObject
+    assertEquals(HELPER, target["package"]?.jsonPrimitive?.content)
+    assertTrue(File(target.getValue("classes").jsonPrimitive.content).isFile)
+
+    // Permissions tools grant their helper are not the simulator's business.
+    assertEquals(0, d.shell("pm grant $HELPER android.permission.CAMERA").exit)
+    assertEquals(0, d.shell("appops set $HELPER android:mock_location allow").exit)
+    assertTrue(d.commands("shell").isEmpty())
+  }
+
+  @Test
+  fun `starting a package kept beside the app makes it the app`() = withDevice { d ->
+    d.device.install(d.apk(HELPER, activity(".Hidden")))
+    assertEquals(APP, d.device.installed?.packageName)
+    d.shell("am start -n $HELPER/.Hidden")
+    assertEquals(HELPER, d.device.installed?.packageName)
+  }
+
+  // The commands tools send
+
+  @Test
+  fun `uiautomator dump writes the XML where tools read it`() = withDevice { d ->
+    val dump = d.shell("uiautomator dump")
+    assertEquals("UI hierchary dumped to: /sdcard/window_dump.xml\n", dump.out)
+    assertEquals("<hierarchy/>\n", d.shell("cat /sdcard/window_dump.xml; echo").out)
+    assertEquals(0, d.shell("uiautomator dump --compressed /data/local/tmp/a.xml").exit)
+    assertEquals(0, d.shell("test -f /data/local/tmp/a.xml").exit)
+    assertTrue(d.shell("uiautomator dump /dev/tty").out.startsWith("<hierarchy/>"))
+    assertEquals(1, d.shell("uiautomator dump /system/a.xml").exit)
+  }
+
+  @Test
+  fun `the launcher activity is listed for an intent that asks for it`() = withDevice { d ->
+    val launcher = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+    val listed = d.shell("cmd package query-activities $launcher").out
+    assertTrue("      packageName=$APP\n" in listed, listed)
+    assertEquals("$APP/.Main\n", d.shell("pm query-activities --components $launcher").out)
+    assertEquals(
+      "No activities found\n",
+      d.shell("pm query-activities -a android.intent.action.VIEW").out,
+    )
+  }
+
+  @Test
+  fun `ps lists what runs with the pid of pidof`() = withDevice { d ->
+    val pid = d.device.simulator().pid
+    d.device.install(d.apk(HELPER, instrumentation(".Run")))
+    val lines = d.shell("ps -A").out.lines()
+    assertTrue(lines.first().startsWith("USER PID "), lines.first())
+    assertTrue(lines.any { it.endsWith(" S $APP") && " $pid " in it }, lines.toString())
+    assertTrue(lines.none { HELPER in it }, "nothing of the helper's runs")
+    assertTrue("$pid $APP\n" in d.shell("ps -A -o PID,NAME").out)
+  }
+
+  @Test
+  fun `mv moves a file on the device`() = withDevice { d ->
+    d.shell("echo hi > /data/local/tmp/a")
+    assertEquals(0, d.shell("mv -f /data/local/tmp/a /data/local/tmp/b").exit)
+    assertEquals("hi\n", d.shell("cat /data/local/tmp/b").out)
+    assertEquals(1, d.shell("mv /data/local/tmp/a /data/local/tmp/b").exit)
+  }
+
+  @Test
+  fun `killall finds screenrecord among the names it is given`() = withDevice { d ->
+    // None runs, which is an answer; the simulator itself would know no such command.
+    assertEquals(1, d.shell("killall -INT screenrecord screenrecord-bin").exit)
+    assertTrue(d.commands("shell").isEmpty())
+  }
+
+  @Test
+  fun `a background job runs beside what follows it`() = withDevice { d ->
+    val run = d.shell("sleep 0.3 && echo late & echo now")
+    assertEquals(0, run.exit)
+    assertEquals(setOf("late", "now"), run.out.trim().lines().toSet())
+  }
+
+  @Test
   fun `an input method alone is refused, and the app stays`() = withDevice { d ->
     assertFailsWith<IllegalArgumentException> {
       d.device.install(d.apk("com.example.ime", service(".Keys", "android.view.InputMethod")))
@@ -244,6 +356,8 @@ class DeviceInstrumentationTest {
       window.toString(),
     )
     assertEquals(info, Json.parseToJsonElement(window.last()), "the JSON still follows")
+    assertTrue("  mWakefulness=Awake" in dumpsys("power", info.toString()))
+    assertTrue("  mWakefulness=Dozing" in dumpsys("power", """{"screen":"ambient"}"""))
     assertTrue("  mInputShown=true" in dumpsys("input_method", info.toString()))
     val activities =
       """{"activities":[{"activity":"$APP.Under","state":"stopped"},
@@ -297,6 +411,10 @@ class DeviceInstrumentationTest {
               result = {"activities": [{"activity": "$APP.Main", "state": "resumed"}]}
           elif cmd == "services":
               result = {"services": []}
+          elif cmd == "hierarchy":
+              result = {"xml": "<hierarchy/>"}
+          elif cmd == "components":
+              result = {"launcher": ".Main"}
           elif cmd == "instrument" and op == "list":
               result = {"runs": []}
           send({"id": msg.get("id"), "ok": True, "result": result})
@@ -372,6 +490,9 @@ class DeviceInstrumentationTest {
         Axml.Element("action", listOf(name("android.intent.action.MAIN"))),
         Axml.Element("category", listOf(name("android.intent.category.LAUNCHER"))),
       )
+
+    /** An activity nothing launches: no filter of its own to name. */
+    fun activity(className: String) = Axml.Element("activity", listOf(name(className)))
 
     fun service(className: String, action: String) =
       component("service", className, Axml.Element("action", listOf(name(action))))

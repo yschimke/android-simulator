@@ -1,7 +1,9 @@
 package ee.schimke.composeai.simulator;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -67,6 +69,7 @@ public class HelperInstrumentationsTest {
     public void onStart() {
       Bundle status = new Bundle();
       status.putString("package", getContext().getPackageName());
+      status.putString("target", getTargetContext().getPackageName());
       status.putString("files", getContext().getFilesDir().getPath());
       status.putBoolean("ownClasses", getClass().getClassLoader() == getContext().getClassLoader());
       sendStatus(3, status);
@@ -183,6 +186,62 @@ public class HelperInstrumentationsTest {
     assertEquals(0, running());
   }
 
+  /** As {@code start}, instrumenting the package {@code com.example.server}, itself as an APK. */
+  private void startAgainst(String run, String then) throws Exception {
+    JSONObject target =
+        new JSONObject()
+            .put("package", "com.example.server")
+            .put("apk", apk.getPath())
+            .put("classes", classes.getPath());
+    HelperInstrumentations.command(
+        new JSONObject()
+            .put("op", "start")
+            .put("run", run)
+            .put("component", "com.example.helper/" + Helper.class.getName())
+            .put("apk", apk.getPath())
+            .put("classes", classes.getPath())
+            .put("target", target)
+            .put("arguments", new JSONObject().put("then", then)),
+        app(),
+        protocol);
+  }
+
+  @Test
+  public void instrumentsAnotherPackageBesideTheApp() throws Exception {
+    startAgainst("r5", "wait");
+    JSONObject results = next("r5").getJSONObject("results");
+    assertEquals("com.example.helper", results.getString("package"));
+    assertEquals("com.example.server", results.getString("target"));
+    // Its runner finds its own declaration, and what its libraries read of its package.
+    assertEquals(
+        "com.example.server",
+        HelperInstrumentations.declaredFor("com.example.server").get(0).targetPackage);
+    assertNotNull(HelperInstrumentations.application("com.example.server").metaData);
+    assertNull(HelperInstrumentations.application(app().getPackageName()));
+
+    // Stopping what it instruments ends it, as it runs in that package's process.
+    assertEquals(1, stop("com.example.server"));
+    assertEquals("finished", next("r5").getString("kind"));
+  }
+
+  @Test
+  public void startingAgainEndsTheRunBefore() throws Exception {
+    startAgainst("r6", "wait");
+    next("r6");
+    startAgainst("r7", "finish");
+    assertEquals("finished", next("r6").getString("kind"));
+    assertEquals("status", next("r7").getString("kind"));
+  }
+
+  @Test
+  public void aRunnerCanListItsClasses() throws Exception {
+    start("r8", "finish");
+    assertEquals(
+        java.util.List.of(Helper.class.getName()),
+        HelperInstrumentations.classNames(apk.getPath()));
+    assertTrue(HelperInstrumentations.classNames("/data/app/other/base.apk").isEmpty());
+  }
+
   private int stop(String packageName) throws Exception {
     return HelperInstrumentations.command(
             new JSONObject().put("op", "stop").put("package", packageName), app(), protocol)
@@ -210,7 +269,8 @@ public class HelperInstrumentationsTest {
   @Test
   public void aHelpersClassesAreItsOwnAndThePlatformsAreShared() throws Exception {
     try (HelperInstrumentations.HelperClassLoader loader =
-        new HelperInstrumentations.HelperClassLoader(classes, getClass().getClassLoader())) {
+        new HelperInstrumentations.HelperClassLoader(
+            java.util.List.of(classes), getClass().getClassLoader())) {
       Class<?> own = loader.loadClass(Helper.class.getName());
       assertNotSame(Helper.class, own);
       assertSame(loader, own.getClassLoader());

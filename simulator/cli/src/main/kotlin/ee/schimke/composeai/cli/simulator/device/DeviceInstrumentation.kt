@@ -1,6 +1,9 @@
 package ee.schimke.composeai.cli.simulator.device
 
+import com.google.protobuf.CodedOutputStream
+import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.ManifestSignals
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -23,6 +26,12 @@ internal enum class ApkRole {
   APP,
   /** Declares `<instrumentation>` and no screen a person starts: kept beside the app. */
   INSTRUMENTATION,
+  /**
+   * No screen a person starts, and nothing the system UI shows for it either: kept beside the app,
+   * as the package a tool's instrumentation targets. `am start` of one makes it the app
+   * ([VirtualDevice.promote]).
+   */
+  COMPANION,
   /** Nothing but input methods: the simulator types with its own keyboard and binds no other. */
   INPUT_METHOD;
 
@@ -43,8 +52,16 @@ internal enum class ApkRole {
       ) {
         return INPUT_METHOD
       }
-      return APP
+      return if (launched || showsElsewhere(signals)) APP else COMPANION
     }
+
+    /** Whether an APK with no launcher activity still puts something on a screen: a surface. */
+    private fun showsElsewhere(signals: ManifestSignals): Boolean =
+      !signals.hasCode ||
+        ApkFormFactor.WATCH_FEATURE in signals.features ||
+        ApkFormFactor.WATCH_FACE_FORMAT_PROPERTY in signals.properties ||
+        signals.projectedActivities.isNotEmpty() ||
+        signals.components.any { component -> component.actions.any { it in SURFACE_ACTIONS } }
 
     fun signalsOf(apk: File): ManifestSignals? = runCatching {
       ZipFile(apk).use { zip ->
@@ -55,9 +72,25 @@ internal enum class ApkRole {
     }
       .getOrNull()
 
+    /** What the system UI, a car or a glasses host binds or broadcasts to for something to show. */
+    private val SURFACE_ACTIONS =
+      ApkFormFactor.WEAR_SURFACE_ACTIONS +
+        setOf(
+          ApkFormFactor.CAR_APP_SERVICE,
+          "androidx.wear.tiles.action.BIND_TILE_PROVIDER",
+          "android.appwidget.action.APPWIDGET_UPDATE",
+          "android.service.wallpaper.WallpaperService",
+          "android.service.dreams.DreamService",
+          "android.service.quicksettings.action.QS_TILE",
+        )
+
     private const val INPUT_METHOD_ACTION = "android.view.InputMethod"
     private val LAUNCHER_CATEGORIES =
-      listOf("android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER")
+      listOf(
+        "android.intent.category.LAUNCHER",
+        ApkFormFactor.LEANBACK_LAUNCHER_CATEGORY,
+        ApkFormFactor.OCULUS_VR_CATEGORY,
+      )
   }
 }
 
@@ -74,6 +107,8 @@ internal class InstrumentationEvent(
   val finished: Boolean,
   val code: Int,
   val results: Map<String, String>,
+  /** The keys of [results] whose value was an `int` in the bundle; only `-m` tells them apart. */
+  val integers: Set<String> = emptySet(),
 )
 
 /** The simulator's `instrumentation` events, to the `am instrument` that started each run. */
@@ -104,6 +139,11 @@ internal class InstrumentationHub {
           (json["results"] as? JsonObject).orEmpty().mapValues {
             (it.value as? JsonPrimitive)?.contentOrNull ?: it.value.toString()
           },
+        integers =
+          (json["results"] as? JsonObject)
+            .orEmpty()
+            .filterValues { it is JsonPrimitive && !it.isString && it.intOrNull != null }
+            .keys,
       ),
     )
     return true
@@ -115,6 +155,8 @@ internal class InstrumentOptions(
   val component: String,
   val wait: Boolean,
   val raw: Boolean,
+  /** `-m`: the output is `InstrumentationData.Session` messages, for a program to read. */
+  val proto: Boolean,
   val arguments: Map<String, String>,
 ) {
   companion object {
@@ -135,6 +177,7 @@ internal class InstrumentOptions(
       var component: String? = null
       var wait = false
       var raw = false
+      var proto = false
       val arguments = linkedMapOf<String, String>()
       var i = 0
       fun value(option: String): String =
@@ -143,6 +186,10 @@ internal class InstrumentOptions(
         when (val arg = args[i]) {
           "-w" -> wait = true
           "-r" -> raw = true
+          "-m" -> {
+            proto = true
+            wait = true
+          }
           "-e" -> arguments[value(arg)] = value(arg)
           "--user",
           "--abi" -> value(arg)
@@ -156,7 +203,7 @@ internal class InstrumentOptions(
       }
       val target =
         component ?: throw IllegalArgumentException("Argument expected after \"instrument\"")
-      return InstrumentOptions(target, wait, raw, arguments)
+      return InstrumentOptions(target, wait, raw, proto, arguments)
     }
   }
 }
@@ -183,15 +230,22 @@ internal class DeviceInstrumentation(private val device: VirtualDevice) {
         out,
       )
     }
-    if (declared.targetPackage != pkg) {
-      return notFound(
-        options,
-        "$pkg instruments ${declared.targetPackage}; the simulator's adb device runs only " +
-          "instrumentation that targets its own package. Run an app's tests with: " +
-          "android-simulator <app.apk> --instrument <test.apk>",
-        out,
-      )
-    }
+    val target =
+      if (declared.targetPackage == pkg) null
+      else {
+        device.companion(declared.targetPackage)
+          ?: return notFound(
+            options,
+            if (declared.targetPackage == device.installed?.packageName) {
+              "$pkg instruments the app, ${declared.targetPackage}; the simulator's adb device " +
+                "runs only instrumentation of a package beside it. Run an app's tests with: " +
+                "android-simulator <app.apk> --instrument <test.apk>"
+            } else {
+              "Unable to find instrumentation target package: ${declared.targetPackage}"
+            },
+            out,
+          )
+      }
     val run = device.instrumentation.nextId()
     val events = LinkedBlockingQueue<InstrumentationEvent>()
     device.instrumentation
@@ -207,6 +261,19 @@ internal class DeviceInstrumentation(private val device: VirtualDevice) {
             "apk" to JsonPrimitive(helper.apk.absolutePath),
             "classes" to JsonPrimitive(helper.classes.absolutePath),
             "arguments" to JsonObject(options.arguments.mapValues { JsonPrimitive(it.value) }),
+            *listOfNotNull(
+                target?.let {
+                  "target" to
+                    JsonObject(
+                      mapOf(
+                        "package" to JsonPrimitive(it.packageName),
+                        "apk" to JsonPrimitive(it.apk.absolutePath),
+                        "classes" to JsonPrimitive(it.classes.absolutePath),
+                      ),
+                    )
+                },
+              )
+              .toTypedArray(),
           )
         } catch (e: SimulatorLink.SimulatorError) {
           return notFound(options, AdbText.error(e.message ?: "failed"), out)
@@ -217,10 +284,19 @@ internal class DeviceInstrumentation(private val device: VirtualDevice) {
           if (event == null) {
             // An install, a reboot or a crash took the process the helper ran in.
             if (simulator.alive || events.isNotEmpty()) continue
+            if (options.proto) {
+              out.write(InstrumentationProto.aborted("System has crashed."))
+              return 0
+            }
             return out.line("INSTRUMENTATION_ABORTED: System has crashed.")
           }
           try {
-            print(event, options.raw, out)
+            if (options.proto) {
+              out.write(InstrumentationProto.session(event))
+              out.stdout.flush()
+            } else {
+              print(event, options.raw, out)
+            }
           } catch (_: IOException) {
             // The client went away; the helper runs on, as on a device.
             return 0
@@ -232,7 +308,9 @@ internal class DeviceInstrumentation(private val device: VirtualDevice) {
 
   /** As `am` reports an instrumentation the system does not start. */
   private fun notFound(options: InstrumentOptions, error: String, out: ShellOutput): Int {
-    if (options.wait) {
+    if (options.proto) {
+      out.write(InstrumentationProto.aborted(error))
+    } else if (options.wait) {
       out.line("INSTRUMENTATION_STATUS: Error=$error")
       out.line("INSTRUMENTATION_STATUS: id=ActivityManagerService")
       out.line("INSTRUMENTATION_STATUS_CODE: -1")
@@ -262,5 +340,64 @@ internal class DeviceInstrumentation(private val device: VirtualDevice) {
       out.write(text.toByteArray())
       out.stdout.flush()
     }
+  }
+}
+
+/**
+ * `am instrument -m`'s output: `InstrumentationData.Session` messages
+ * (`frameworks/base/cmds/am/proto/instrumentation_data.proto`), one for each status and one for the
+ * end, which concatenated are one message.
+ */
+internal object InstrumentationProto {
+  // Session
+  private const val TEST_STATUS = 1
+  private const val SESSION_STATUS = 2
+  // SessionStatus
+  private const val STATUS_CODE = 1
+  private const val ERROR_TEXT = 2
+  // SessionStatus and TestStatus
+  private const val RESULT_CODE = 3
+  private const val RESULTS = 4
+  private const val SESSION_ABORTED = 1L
+
+  fun session(event: InstrumentationEvent): ByteArray =
+    if (event.finished) {
+      // SESSION_FINISHED is 0, which proto2 writes when set.
+      message(SESSION_STATUS) {
+        writeUInt64(STATUS_CODE, 0L)
+        outcome(event)
+      }
+    } else message(TEST_STATUS) { outcome(event) }
+
+  fun aborted(error: String): ByteArray =
+    message(SESSION_STATUS) {
+      writeUInt64(STATUS_CODE, SESSION_ABORTED)
+      writeString(ERROR_TEXT, error)
+    }
+
+  private fun CodedOutputStream.outcome(event: InstrumentationEvent) {
+    writeSInt32(RESULT_CODE, event.code)
+    val bundle = encode {
+      for ((key, value) in event.results.toSortedMap()) {
+        val entry = encode {
+          writeString(1, key)
+          if (key in event.integers) writeSInt32(3, value.toInt()) else writeString(2, value)
+        }
+        writeByteArray(1, entry)
+      }
+    }
+    writeByteArray(RESULTS, bundle)
+  }
+
+  private fun message(field: Int, body: CodedOutputStream.() -> Unit): ByteArray = encode {
+    writeByteArray(field, encode(body))
+  }
+
+  private fun encode(body: CodedOutputStream.() -> Unit): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    val out = CodedOutputStream.newInstance(bytes)
+    out.body()
+    out.flush()
+    return bytes.toByteArray()
   }
 }

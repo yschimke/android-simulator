@@ -1,11 +1,13 @@
 package ee.schimke.composeai.simulator.shadows;
 
 import ee.schimke.composeai.simulator.DevicePeers;
+import ee.schimke.composeai.simulator.HelperInstrumentations;
 import ee.schimke.composeai.simulator.PackageSignatures;
 import ee.schimke.composeai.simulator.WffWatchFaces;
 import android.app.Application;
 import android.content.pm.ApplicationInfo;
 import android.content.ComponentName;
+import android.content.pm.InstrumentationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -105,6 +107,22 @@ public class SimulatorShadowPackageManager extends ShadowApplicationPackageManag
     }
   }
 
+  /** A helper's own {@code <instrumentation>}, where Robolectric answers null for every one. */
+  @Implementation
+  @Override
+  protected InstrumentationInfo getInstrumentationInfo(ComponentName component, int flags)
+      throws PackageManager.NameNotFoundException {
+    InstrumentationInfo info = HelperInstrumentations.declared(component);
+    if (info == null) throw new PackageManager.NameNotFoundException(String.valueOf(component));
+    return info;
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<InstrumentationInfo> queryInstrumentation(String target, int flags) {
+    return HelperInstrumentations.declaredFor(target);
+  }
+
   // -----------------------------------------------------------------------------------------------
   // Package visibility (PackageVisibility): another app the app's <queries> does not name is hidden.
 
@@ -168,6 +186,8 @@ public class SimulatorShadowPackageManager extends ShadowApplicationPackageManag
   @Override
   protected ApplicationInfo getApplicationInfo(String packageName, int flags)
       throws PackageManager.NameNotFoundException {
+    ApplicationInfo helper = HelperInstrumentations.application(packageName);
+    if (helper != null) return helper;
     if (ee.schimke.composeai.simulator.PackageVisibility.hidden(packageName)) {
       throw hidden(packageName);
     }
@@ -180,6 +200,8 @@ public class SimulatorShadowPackageManager extends ShadowApplicationPackageManag
       String packageName,
       @ClassName("android.content.pm.PackageManager$ApplicationInfoFlags") Object flags)
       throws PackageManager.NameNotFoundException {
+    ApplicationInfo helper = HelperInstrumentations.application(packageName);
+    if (helper != null) return helper;
     if (ee.schimke.composeai.simulator.PackageVisibility.hidden(packageName)) {
       throw hidden(packageName);
     }
