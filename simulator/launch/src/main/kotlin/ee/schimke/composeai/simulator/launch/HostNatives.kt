@@ -408,6 +408,14 @@ public object HostNatives {
     )
 
   /**
+   * [choices] less JNA's own build and those of libraries an app opens through JNA (they name a
+   * `jna.` property).
+   */
+  public fun withoutJna(choices: List<Choice>): List<Choice> = choices.filterNot {
+    it.library.properties.keys.any { key -> key.startsWith("jna.") }
+  }
+
+  /**
    * What [plan] chose, from the [choices] [dirOf] finds a build of: the directories in order, each
    * once, and the libraries' properties with `{dir}` filled in. A search path (a property named
    * `*.library.path`, such as JNA's `jna.library.path`, which several UniFFI libraries in one APK
@@ -471,6 +479,8 @@ public object HostNatives {
     sdk: Int,
     platform: String? = currentPlatformToken(),
     aliasRoot: File? = null,
+    /** Whether JNA runs in the ELF loader ([ElfLoader.runsJna]): then no host build of JNA's. */
+    ownJna: Boolean = false,
     log: (String) -> Unit = {},
   ): Resolution {
     val natives = readApk(apk) ?: return Resolution.NONE
@@ -480,7 +490,8 @@ public object HostNatives {
       runCatching { parseIndex(indexFile.readText()) }
         .onFailure { log("host-natives: cannot read $indexFile (${it.message}); skipping") }
         .getOrNull() ?: return Resolution.NONE
-    val choices = plan(natives, sdk, provisionedOnly(index, root, platform), platform, log)
+    val planned = plan(natives, sdk, provisionedOnly(index, root, platform), platform, log)
+    val choices = if (ownJna) withoutJna(planned) else planned
     for (loadName in natives.libraries - choices.map { it.loadName }.toSet()) {
       if (index.libraries.any { it.match(loadName) != null }) {
         log("host-natives: no $loadName build for $platform is provisioned in $root; skipping")

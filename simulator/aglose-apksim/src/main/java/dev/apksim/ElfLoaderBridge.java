@@ -35,6 +35,14 @@ public final class ElfLoaderBridge {
     directory = dir;
   }
 
+  /**
+   * Has [library], one of the simulator's own that stands in for a platform library (Android's
+   * EGL, windows, audio) and is loaded already, serve the app's. False if it is not loaded.
+   */
+  public static boolean platform(Path library) {
+    return nativePlatform(library.toString());
+  }
+
   /** Loads {@code lib/[fileName]} for the app: its JNI_OnLoad runs and its Java_* are bound. */
   public static void load(String fileName) {
     ElfLoader.load(fileName);
@@ -75,6 +83,8 @@ public final class ElfLoaderBridge {
 
   /** The unserved names first, then nulls (host-natives/elfloader/simulator.c). */
   private static native String[] nativeUnserved(String[] names);
+
+  private static native boolean nativePlatform(String path);
 
   private static native boolean nativeOnloadFailed();
 }

@@ -1,0 +1,110 @@
+// What Android's libc has and glibc has not, or not as Android's: a signal's handler that waits for
+// another, as a garbage collector stops a thread; and the unwinder, with cleanups on its way.
+#include <errno.h>
+#include <jni.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <unwind.h>
+
+static atomic_int turns, running = 1, resumed;
+static sem_t started, stopped;
+
+static void resume(int signal) { atomic_store(&resumed, signal); }
+
+static void stop(int signal, siginfo_t* info, void* context) {
+  int saved = errno;
+  sigset_t others;
+  sigfillset(&others);
+  sigdelset(&others, SIGXCPU);
+  sem_post(&stopped);
+  while (!atomic_load(&resumed)) sigsuspend(&others);
+  errno = info->si_signo == signal && context ? saved : EINVAL;
+}
+
+static void* turn(void* arg) {
+  sem_post(&started);
+  while (atomic_load(&running)) {
+    atomic_fetch_add(&turns, 1);
+    usleep(100);
+  }
+  return arg;
+}
+
+JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_stopsAThread(JNIEnv* env, jclass cls) {
+  struct sigaction action = {.sa_sigaction = stop, .sa_flags = SA_SIGINFO | SA_RESTART};
+  // The one that ends the wait is held back until then, or it could come before it.
+  sigemptyset(&action.sa_mask);
+  sigaddset(&action.sa_mask, SIGXCPU);
+  struct sigaction resuming = {.sa_handler = resume}, now;
+  sigaction(SIGPWR, &action, NULL);
+  sigaction(SIGXCPU, &resuming, NULL);
+  sigaction(SIGPWR, NULL, &now);
+  sem_init(&started, 0, 0);
+  sem_init(&stopped, 0, 0);
+  pthread_t thread;
+  pthread_create(&thread, NULL, turn, NULL);
+  sem_wait(&started);
+  pthread_kill(thread, SIGPWR);
+  sem_wait(&stopped);
+  int before = atomic_load(&turns);
+  usleep(30000);
+  int still = atomic_load(&turns) == before;
+  pthread_kill(thread, SIGXCPU);
+  for (int i = 0; i < 5000 && atomic_load(&turns) == before; i++) usleep(1000);
+  int again = atomic_load(&turns) > before;
+  atomic_store(&running, 0);
+  pthread_join(thread, NULL);
+  signal(SIGPWR, SIG_DFL);
+  signal(SIGXCPU, SIG_DFL);
+  char text[100];
+  snprintf(text, sizeof text, "%s, %s, %s", now.sa_sigaction == stop ? "set" : "lost",
+           still ? "stopped" : "went on", again ? "resumed" : "stuck");
+  return (*env)->NewStringUTF(env, text);
+}
+
+// ---------------------------------------------------------------- the unwinder
+
+static int cleaned;
+static jmp_buf out;
+static struct _Unwind_Exception forced;
+
+static void clean(int* value) { cleaned = cleaned * 10 + *value; }
+
+static _Unwind_Reason_Code until_outer(int version, _Unwind_Action actions, _Unwind_Exception_Class kind,
+                                       struct _Unwind_Exception* exception, struct _Unwind_Context* context,
+                                       void* frame) {
+  if (_Unwind_GetCFA(context) > (uintptr_t)frame) longjmp(out, 1);
+  return _URC_NO_REASON;
+}
+
+__attribute__((noinline)) static void inner(void* frame) {
+  int value __attribute__((cleanup(clean))) = 1;
+  _Unwind_ForcedUnwind(&forced, until_outer, frame);
+}
+
+__attribute__((noinline)) static void middle(void* frame) {
+  int value __attribute__((cleanup(clean))) = 2;
+  inner(frame);
+}
+
+static _Unwind_Reason_Code count(struct _Unwind_Context* context, void* frames) {
+  uintptr_t here = _Unwind_GetIP(context);
+  *(int*)frames += here != 0;
+  return _URC_NO_REASON;
+}
+
+JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_unwinds(JNIEnv* env, jclass cls) {
+  int frames = 0;
+  _Unwind_Backtrace(count, &frames);
+  cleaned = 0;
+  if (!setjmp(out)) middle(__builtin_frame_address(0));
+  char text[100];
+  snprintf(text, sizeof text, "%s, cleaned %d", frames > 0 ? "walked" : "blind", cleaned);
+  return (*env)->NewStringUTF(env, text);
+}

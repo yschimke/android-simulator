@@ -44,7 +44,7 @@ final class NativeCode {
     return System.getProperty(ELF_LOADER, "").isEmpty()
         ? "The simulator runs on the host JVM and cannot load an APK's bionic libraries (.so)."
         : "This launch runs an APK's own libraries with the ELF loader, which serves plain JNI"
-            + " libraries but no native graphics or audio (design/SIMULATOR_NATIVE_LIBRARIES.md).";
+            + " libraries, and native graphics and audio only on Linux (design/SIMULATOR_NATIVE_LIBRARIES.md).";
   }
 
   /**

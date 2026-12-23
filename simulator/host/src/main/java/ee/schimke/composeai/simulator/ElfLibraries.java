@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -162,7 +163,7 @@ public final class ElfLibraries {
     if (failure != null) throw new UnsatisfiedLinkError(failure);
     try {
       ElfLoaderBridge.check(ElfLibraries::refusal);
-      ElfLoaderBridge.open(Path.of(System.getProperty(PROPERTY)));
+      open();
       Map<String, ElfFile> libraries = withDependencies(library);
       check(library, libraries);
       try {
@@ -190,6 +191,23 @@ public final class ElfLibraries {
       }
       throw refused(message);
     }
+  }
+
+  private static boolean opened;
+
+  /** Starts the loader, with what stands in for the platform's libraries if the launcher has it. */
+  private static synchronized void open() {
+    ElfLoaderBridge.open(Path.of(System.getProperty(PROPERTY)));
+    if (opened) return;
+    opened = true;
+    String platform = System.getProperty(SoLoaderHost.BIONIC_DIR, "");
+    if (platform.isEmpty()) return;
+    SoLoaderHost.preloadBionic();
+    File[] standIns = new File(platform).listFiles((dir, name) -> name.endsWith(".so"));
+    if (standIns == null) return;
+    Arrays.sort(standIns);
+    // One the host could not load (libGLESv2.so without the host's OpenGL ES) is not there.
+    for (File standIn : standIns) ElfLoaderBridge.platform(standIn.toPath());
   }
 
   /** Why native code's {@code dlopen} is not to load the library at [path], or null to load it. */

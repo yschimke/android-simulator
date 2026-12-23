@@ -1839,7 +1839,16 @@ public object AppSimulatorLauncher {
     val aliases = File(cacheRoot(host).parentFile, "host-natives")
     val libraries =
       dir?.let {
-        runCatching { HostNatives.fromDirectory(it, apk, sdk, aliasRoot = aliases, log = log) }
+        runCatching {
+            HostNatives.fromDirectory(
+              it,
+              apk,
+              sdk,
+              aliasRoot = aliases,
+              ownJna = ElfLoader.runsJna(apk, bundled = elfSidecar(host)),
+              log = log,
+            )
+          }
           .getOrDefault(HostNatives.Resolution.NONE)
       } ?: HostNatives.Resolution.NONE
     // A Flutter debug APK's engine: the distribution's shim, over the provisioned Linux engine.
@@ -1956,6 +1965,7 @@ public object AppSimulatorLauncher {
           platform = platform,
           skip = skip,
           exclude = exclude,
+          standIns = bionicSidecar(host),
         )
       } catch (e: Exception) {
         log("elf loader: could not ready ${apk.name}'s libraries: $e")

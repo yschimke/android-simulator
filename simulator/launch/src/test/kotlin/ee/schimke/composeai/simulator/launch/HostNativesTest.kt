@@ -66,6 +66,25 @@ class HostNativesTest {
   }
 
   @Test
+  fun `JNA in the ELF loader takes no host build, nor does what it opens`() {
+    val root = provisioned()
+    val index = File(root, HostNatives.PROVISIONED_INDEX)
+    index.writeText(
+      index
+        .readText()
+        .replace(
+          """"upstream": {"ignored": true},""",
+          """"properties": {"jna.library.path": "{dir}"},""",
+        ),
+    )
+    val app = apk("rust.apk", "lib/x86_64/libsqliteJni.so" to "")
+    fun resolve(ownJna: Boolean) =
+      HostNatives.fromDirectory(root, app, 35, "linux-x86_64", ownJna = ownJna)
+    assertEquals(setOf("libsqliteJni.so"), resolve(false).served)
+    assertEquals(HostNatives.Resolution.NONE, resolve(true))
+  }
+
+  @Test
   fun `an older APK gets the nearest build the directory holds, and nothing is written`() {
     val root = provisioned()
     val older =

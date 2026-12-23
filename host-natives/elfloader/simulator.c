@@ -10,6 +10,7 @@
 // - simulator_dlopen, by which a library that native code opens is checked the same way (dlopen.c);
 // - simulator_dlsym, by which Go's runtime finds a thread-local slot that is free (dlopen.c);
 // - simulator_elf_find, by which a library whose JNI_OnLoad fails fails to load (onload.c).
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <pthread.h>
@@ -41,6 +42,10 @@ void nativegl_surfaces_free(void *all) { (void)all; }
 #endif
 #endif
 
+#ifdef __linux__
+void *linux_lookup(const char *name);  // linux.c
+#endif
+
 static JavaVM *vm;
 static jclass bridge;
 static jmethodID refusal;  // ElfLoaderBridge.refusal(String path): why not to load it, or null
@@ -66,6 +71,8 @@ __attribute__((constructor)) static void keep_stderr(void) {
 // the exception goes on to the handler it was on its way to. x86_64 only: elsewhere the app ends, with
 // the reason in its log.
 #if defined(__linux__) && defined(__x86_64__)
+int linux_raised(const void *exception);  // linux.c: the host's unwinder raised it, and goes on with it
+extern void _Unwind_Resume(void *);
 typedef struct { void *thrown; void *rethrow; } Rethrow;  // returned in rax and rdx
 
 // _Unwind_Exception's first field is the exception's class: LLVM's C++, whose last byte tells an
@@ -73,6 +80,7 @@ typedef struct { void *thrown; void *rethrow; } Rethrow;  // returned in rax and
 #define CXX_EXCEPTION 0x434C4E47432B2B00ull  // "CLNGC++\0"
 
 __attribute__((visibility("hidden"), used)) Rethrow simulator_rethrow(uint64_t *exception, void *caller) {
+  if (linux_raised(exception)) return (Rethrow){exception, (void *)_Unwind_Resume};
   static __thread void *held;
   static __thread void (*release)(void *);
   Module *from = elf_module_for(caller);
@@ -93,9 +101,12 @@ __attribute__((visibility("hidden"), used)) Rethrow simulator_rethrow(uint64_t *
   end();
   // The rethrow takes a reference of its own, so this one is over once it has. It does not return,
   // so the next exception on this thread is what lets it go.
-  if (held) release(held);
+  // The new one is kept first: the old one's destructor can come through here too.
+  void *old = held;
+  void (*let_go)(void *) = release;
   held = thrown;
   release = drop;
+  if (old) let_go(old);
   return (Rethrow){thrown, rethrow};
 }
 
@@ -123,9 +134,65 @@ static void simulator_unwind_resume(void *exception) {
 }
 #endif
 
-// upstream's bionic_lookup, and what is only here.
+// The platform's graphics, windows, audio and native main loop, on Linux: the libraries of
+// host-natives/bionic, which SoLoaderHost has loaded by then (ElfLoaderBridge.platform). Only by
+// these names, as the libraries they need export many more; and ahead of upstream's own, as a looper
+// of one is not the other's.
+static const char *const platform_names[] = {
+    "ALooper_", "ASensor", "AChoreographer", "AConfiguration_", "ANativeWindow_", "AHardwareBuffer_",
+    "AAudio", "egl", "gl", "slCreateEngine", "slQuery", "SL_IID_",
+};
+enum { PLATFORM_LIBRARIES = 16 };
+static struct { char name[64]; void *handle; } platform[PLATFORM_LIBRARIES];
+static _Atomic int platform_libraries;
+
+static void *platform_lookup(const char *name) {
+  int count = atomic_load(&platform_libraries);
+  if (!count) return NULL;
+  for (size_t i = 0; i < sizeof platform_names / sizeof platform_names[0]; i++) {
+    if (strncmp(name, platform_names[i], strlen(platform_names[i]))) continue;
+    for (int n = 0; n < count; n++) {
+      void *found = dlsym(platform[n].handle, name);
+      if (found) return found;
+    }
+    return NULL;
+  }
+  return NULL;
+}
+
+// Whether [basename] is one of them.
+int simulator_platform_library(const char *basename) {
+  for (int n = 0; n < atomic_load(&platform_libraries); n++) {
+    if (!strcmp(platform[n].name, basename)) return 1;
+  }
+  return 0;
+}
+
+// ElfLoaderBridge.platform's: [path], a library that is already loaded.
+JNIEXPORT jboolean JNICALL Java_dev_apksim_ElfLoaderBridge_nativePlatform(JNIEnv *env, jclass cls,
+                                                                         jstring path) {
+  (void)cls;
+  const char *s = (*env)->GetStringUTFChars(env, path, NULL);
+  if (!s) return JNI_FALSE;
+  void *handle = dlopen(s, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+  int n = atomic_load(&platform_libraries);
+  if (handle && n < PLATFORM_LIBRARIES) {
+    const char *base = strrchr(s, '/');
+    snprintf(platform[n].name, sizeof platform[n].name, "%s", base ? base + 1 : s);
+    platform[n].handle = handle;
+    atomic_store(&platform_libraries, n + 1);
+  }
+  (*env)->ReleaseStringUTFChars(env, path, s);
+  return handle != NULL;
+}
+
+// The stand-ins', linux.c's, then upstream's bionic_lookup, and what is only here.
 void *simulator_lookup(const char *name) {
-  void *found = bionic_lookup(name);
+  void *found = platform_lookup(name);
+#ifdef __linux__
+  if (!found) found = linux_lookup(name);
+#endif
+  if (!found) found = bionic_lookup(name);
   return !found && !strcmp(name, "_Unwind_Resume") ? (void *)simulator_unwind_resume : found;
 }
 

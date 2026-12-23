@@ -44,7 +44,7 @@ case "$os-$arch" in
     # shellcheck disable=SC2086
     ${CC:-gcc} -O2 -shared -fPIC -D_GNU_SOURCE -include "$here/compat.h" -I"$java_home/include" -I"$java_home/include/linux" \
       -Wl,-soname,libelfloader.so -o "$out/libelfloader.so" \
-      "${common[@]/#/$up/}" "${linux[@]/#/$up/}" "$here/simulator.c" "$here/dlopen.c" "$here/onload.c" "$here/resolve.c" -ldl -lm -lpthread
+      "${common[@]/#/$up/}" "${linux[@]/#/$up/}" "$here/linux.c" "$here/simulator.c" "$here/dlopen.c" "$here/onload.c" "$here/resolve.c" -ldl -lm -lpthread
     ;;
   *)
     echo "elfloader: no build for $os $arch (macOS arm64 and Linux x86_64 only)" >&2

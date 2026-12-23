@@ -420,11 +420,13 @@ public final class ee/schimke/composeai/simulator/launch/ElfLoader {
 	public static final field SIDECAR Ljava/lang/String;
 	public final fun loaderFor (Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Ljava/lang/String;)Ljava/io/File;
 	public static synthetic fun loaderFor$default (Lee/schimke/composeai/simulator/launch/ElfLoader;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Ljava/lang/String;ILjava/lang/Object;)Ljava/io/File;
-	public final fun prepare (Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;)Ljava/io/File;
-	public static synthetic fun prepare$default (Lee/schimke/composeai/simulator/launch/ElfLoader;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;ILjava/lang/Object;)Ljava/io/File;
+	public final fun prepare (Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;Ljava/io/File;)Ljava/io/File;
+	public static synthetic fun prepare$default (Lee/schimke/composeai/simulator/launch/ElfLoader;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;Ljava/io/File;ILjava/lang/Object;)Ljava/io/File;
 	public final fun properties (Ljava/io/File;)Ljava/util/Map;
 	public final fun reactNativeLoaderFor (Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Ljava/lang/String;)Ljava/io/File;
 	public static synthetic fun reactNativeLoaderFor$default (Lee/schimke/composeai/simulator/launch/ElfLoader;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Ljava/lang/String;ILjava/lang/Object;)Ljava/io/File;
+	public final fun runsJna (Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Ljava/lang/String;)Z
+	public static synthetic fun runsJna$default (Lee/schimke/composeai/simulator/launch/ElfLoader;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Ljava/lang/String;ILjava/lang/Object;)Z
 	public final fun served (Ljava/io/File;)Ljava/util/Set;
 }
 
@@ -481,8 +483,8 @@ public final class ee/schimke/composeai/simulator/launch/HostNatives {
 	public final fun currentUnsupportedHost ()Ljava/lang/String;
 	public final fun elfBuildId ([B)Ljava/lang/String;
 	public final fun fileName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
-	public final fun fromDirectory (Ljava/io/File;Ljava/io/File;ILjava/lang/String;Ljava/io/File;Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
-	public static synthetic fun fromDirectory$default (Lee/schimke/composeai/simulator/launch/HostNatives;Ljava/io/File;Ljava/io/File;ILjava/lang/String;Ljava/io/File;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
+	public final fun fromDirectory (Ljava/io/File;Ljava/io/File;ILjava/lang/String;Ljava/io/File;ZLkotlin/jvm/functions/Function1;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
+	public static synthetic fun fromDirectory$default (Lee/schimke/composeai/simulator/launch/HostNatives;Ljava/io/File;Ljava/io/File;ILjava/lang/String;Ljava/io/File;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
 	public final fun isComplete (Ljava/io/File;Lee/schimke/composeai/simulator/launch/HostNatives$Choice;Ljava/lang/String;)Z
 	public final fun joinProperties (Ljava/util/Map;Ljava/util/Map;)Ljava/util/Map;
 	public final fun loadNameOf (Lee/schimke/composeai/simulator/launch/HostNatives$Library;Lee/schimke/composeai/simulator/launch/HostNatives$Entry;)Ljava/lang/String;
@@ -494,6 +496,7 @@ public final class ee/schimke/composeai/simulator/launch/HostNatives {
 	public final fun readApk (Ljava/io/File;)Lee/schimke/composeai/simulator/launch/HostNatives$ApkNatives;
 	public final fun resolution (Ljava/util/List;Lkotlin/jvm/functions/Function1;)Lee/schimke/composeai/simulator/launch/HostNatives$Resolution;
 	public final fun unsupportedHost (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun withoutJna (Ljava/util/List;)Ljava/util/List;
 }
 
 public final class ee/schimke/composeai/simulator/launch/HostNatives$ApkNatives {

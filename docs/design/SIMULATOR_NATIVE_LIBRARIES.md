@@ -318,7 +318,12 @@ What a launch does:
    reads the app's classes. Without the property, no class is rewritten.
 3. `ElfLibraries` takes a host build on `java.library.path` first, then the APK's own library
    through the loader, then the JVM's own load, whose error the app gets.
-4. The loader runs `JNI_OnLoad`, and registers each exported `Java_*` function with its class.
+4. On Linux, the platform's EGL, OpenGL ES, windows, native main loop (`ALooper`, `AChoreographer`,
+   sensors, configuration) and audio come from the [bionic route](SIMULATOR_BIONIC.md)'s stand-ins
+   for those libraries, which are host libraries: `prepare` puts them in `platform/`, `SoLoaderHost`
+   loads them, and the loader asks them for functions by those names. The stand-ins for the C
+   library, the log and bitmaps are left out, as the loader has its own.
+5. The loader runs `JNI_OnLoad`, and registers each exported `Java_*` function with its class.
 
 Before it loads a library, `ElfLibraries` checks its imports, and those of the libraries it needs,
 against what the loader implements. One that needs more is refused: the app gets an
@@ -328,16 +333,18 @@ under `native library`. A library that native code opens with `dlopen` is checke
 
 What it does not do:
 
-- **Graphics, audio, media and camera from native code:** `gl*`, `egl*`, `vk*`, `AAudio*`,
-  OpenSL ES, `ANativeWindow_*`, `AMedia*` and `ACamera*` are refused. Java's OpenGL ES is not
-  affected.
+- **Media and camera from native code, and Vulkan:** `AMedia*`, `ACamera*` and `vk*` are refused, and
+  so is OpenGL ES 1. On a Mac, `gl*`, `egl*`, `AAudio*`, OpenSL ES and `ANativeWindow_*` are too.
+  Java's OpenGL ES is not affected.
 - **React Native unless asked, and Flutter:** a React Native APK takes the loader only with
   `ANDROID_SIMULATOR_ELF_LOADER=on` ([below](#react-native-on-the-loader)). Flutter's Android engine is
   left out of it.
 - **C++ exceptions through some libraries, on a Mac:** one built without its own unwinder
   (Reanimated) imports Android's `_Unwind_Resume`. It loads, but an exception passing through a
   function of its that has something to clean up ends the app, with a line in the log that says so.
-- **JNA:** it opens libraries itself, so only its host builds load.
+- **JNA, on a Mac:** it opens libraries itself, so only its host builds load. On Linux the APK's own
+  JNA runs in the loader, and opens the APK's libraries there (`ElfLoader.runsJna`): neither it nor
+  a library opened through it takes a host build.
 - **Calls the hook cannot see:** a library loaded by reflection, or through a method reference.
 - **Libraries that call each other:** a library's imports are bound as it loads, after the libraries
   it needs. So one whose dependency calls back into it is refused, as are two that need each other.
@@ -368,6 +375,34 @@ downloaded release, which macOS quarantines, has not been tried.
 
 The macOS build needs the macOS 14.4 SDK or later. The tests' Android libraries are checked in for both ABIs
 (`simulator/host/src/test/elf-fixture`).
+
+### Games and other apps on the loader
+
+With `ANDROID_SIMULATOR_ELF_LOADER=on` on Linux x86_64, compared with the bionic route on 2026-12-23,
+at API 36, each to its first screen:
+
+| App | Bionic route | Loader |
+| --- | --- | --- |
+| `samples/native-gl` and `samples/unity` (their `simulator_smoke.py` checks) | pass | pass |
+| Antimine, KeePassDX, NewPipe, Breezy Weather, Fossify Gallery, Tasks.org, Material Files, Element X | drawn | the same picture |
+| Shattered Pixel Dungeon, PPSSPP | drawn | drawn; the pictures move |
+| Godot editor 3 | `libgodot_android.so` does not load | drawn |
+| VLC | `libvlc.so` does not load, and it exits | drawn |
+| Luanti | does not start: needs OpenGL ES 1 | does not start: needs OpenGL ES 1 |
+
+What that took, in `host-natives/elfloader/linux.c` unless it says otherwise:
+
+- **Signals a garbage collector stops threads with** (Unity's IL2CPP, Mono): upstream only remembers a
+  handler. `SIGPWR`, `SIGXCPU`, the timers' and the real-time signals, which HotSpot has no use for,
+  are now the host's: their handlers run, and `sigsuspend` waits. The JVM's own signals, and those
+  that report a fault, stay as upstream has them.
+- **The unwinder of Android's libc** (`_Unwind_*`), for a library built without its own. The host's
+  does it, once told where each of the APK's libraries describes its frames.
+- **`pthread_cleanup_push`**, `pthread_gettid_np`, `alarm`, `setitimer` and the quad-precision `frexpl` and `ldexpl`.
+- **`ClassLoader.findLibrary`** (`SimulatorSandboxClassLoader`) answers for the APK's libraries:
+  Unity's player asks it where `libil2cpp.so` is.
+- **`java.io.FileDescriptor`'s `descriptor`**, which is `fd` on OpenJDK (`bionicloader.c`): Material
+  Files' `libsyscall.so` reads it.
 
 ### React Native on the loader
 

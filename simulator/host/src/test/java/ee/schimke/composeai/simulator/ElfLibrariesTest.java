@@ -45,6 +45,7 @@ public class ElfLibrariesTest {
     "libelfopened.so", "libelfonloadfails.so", "libelfonloadthrows.so",
     "libelfcallsback.so", "libelfcalledback.so", "libelfcirclea.so", "libelfcircleb.so",
     "libelfborrows.so", "libelfcxxabi.so", "libelfcxx.so",
+    "libelflibc.so",
   };
 
   private static File readied;
@@ -228,6 +229,22 @@ public class ElfLibrariesTest {
     ElfLibraries.loadLibrary("elfcxx");
     // The last one is let go by the next on its thread.
     assertEquals("5050 300 0 1", ElfFixture.exceptions());
+  }
+
+  /** As the garbage collector of Unity's IL2CPP does. */
+  @Test
+  public void aSignalStopsAThreadUntilTheNext() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("set, stopped, resumed", ElfFixture.stopsAThread());
+  }
+
+  /** For a library that has none of its own: a Rust one may be built so. */
+  @Test
+  public void theUnwinderIsAndroidsToo() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("walked, cleaned 12", ElfFixture.unwinds());
   }
 
   @Test
