@@ -203,7 +203,7 @@ ahead of time. On a Mac, or for another build, name its launcher in
 
 To build with another client, name its jar (`scripts/build-client.sh` in apksim makes it):
 `-Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar`. The apksim that runs has
-to be our fork's, from its [Linux build](https://github.com/yschimke/apksim/releases) 2026.12.23.1
+to be our fork's, from its [Linux build](https://github.com/yschimke/apksim/releases) 2026.12.23.2
 or later: the client's checked commands, log and shared frames are not in aglose's yet, and with an
 older one the bridge does not start.
 
