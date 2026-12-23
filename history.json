@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "e6ef694751b2323dc1c7d25ec28daf69fabc6488",
+    "generatedFrom": "3e08ed5dcf9155244b0aaf93cdbbc021bcd000f0",
     "previews": {
         "samples:redraw/activity__MainActivity": {
             "path": "renders/samples:redraw/activity__MainActivity.png",
@@ -579,6 +579,36 @@
                     "commit": "e6ef694751b2323dc1c7d25ec28daf69fabc6488",
                     "date": "2026-12-23T09:17:30Z",
                     "sourceSha": "246f567b",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.PhoneWidgetsEmptyPanelPreview_Widgets, none placed": {
+            "path": "renders/simulator-controls-previews/PhoneWidgetsEmptyPanelPreview_Widgets_none_placed-85d4e4b5.png",
+            "versions": [
+                {
+                    "blob": "7a208a9b487df61e16a49f48a71127610edc62d8",
+                    "commit": "3e08ed5dcf9155244b0aaf93cdbbc021bcd000f0",
+                    "date": "2026-12-23T09:46:39Z",
+                    "sourceSha": "e9011966",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.PhoneWidgetsPanelPreview_Widgets, two placed": {
+            "path": "renders/simulator-controls-previews/PhoneWidgetsPanelPreview_Widgets_two_placed-06faf6c4.png",
+            "versions": [
+                {
+                    "blob": "5392ade1ff387c8d292e289e8bcfbec70ae8d23b",
+                    "commit": "3e08ed5dcf9155244b0aaf93cdbbc021bcd000f0",
+                    "date": "2026-12-23T09:46:39Z",
+                    "sourceSha": "e9011966",
                     "commits": 1
                 }
             ],
