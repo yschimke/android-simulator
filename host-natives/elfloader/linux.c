@@ -213,8 +213,9 @@ static void s_longjmp(uint64_t *jump, int value) {
 
 static int s_sigtimedwait(const uint64_t *set, void *info, const struct timespec *timeout) {
   int (*others)(const uint64_t *, void *, const struct timespec *) = bionic_lookup("sigtimedwait");
-  uint64_t hosts = *set & OURS & atomic_load(&installed);
-  if (!atomic_load(&installed)) return others(set, info, timeout);
+  // The host has those of OURS that have an action, and a timer's always.
+  uint64_t hosts = *set & OURS, only_hosts = hosts & atomic_load(&installed);
+  if (!hosts && !atomic_load(&installed)) return others(set, info, timeout);
   if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000)) {
     return bionic_set_errno(EINVAL), -1;
   }
@@ -222,7 +223,7 @@ static int s_sigtimedwait(const uint64_t *set, void *info, const struct timespec
   // One sent before its action was set waits with the others.
   int early = others(set, info, &(struct timespec){0, 0});
   if (early > 0) return early;
-  if (hosts == *set) {
+  if (only_hosts == *set) {
     int s = timeout ? sigtimedwait(&host, info, timeout) : sigwaitinfo(&host, info);
     return s < 0 ? bionic_set_errno(errno), -1 : s;
   }
@@ -235,7 +236,7 @@ static int s_sigtimedwait(const uint64_t *set, void *info, const struct timespec
   for (;;) {
     int s = hosts ? sigtimedwait(&host, info, &(struct timespec){0, 0}) : 0;
     if (s > 0) return end_wait(wait, s);
-    uint64_t rest = *set & ~hosts;
+    uint64_t rest = *set & ~only_hosts;
     clock_gettime(CLOCK_MONOTONIC, &now);
     int64_t left = timeout ? (end.tv_sec - now.tv_sec) * 1000000000LL + end.tv_nsec - now.tv_nsec : INT64_MAX;
     int over = left <= 0;
@@ -248,7 +249,7 @@ static int s_sigwaitinfo(const uint64_t *set, void *info) {
   return s_sigtimedwait(set, info, NULL);
 }
 static int s_sigwait(const uint64_t *set, int *s) {
-  if (!atomic_load(&installed)) {
+  if (!(*set & OURS) && !atomic_load(&installed)) {
     return ((int (*)(const uint64_t *, int *))bionic_lookup("sigwait"))(set, s);
   }
   int taken;

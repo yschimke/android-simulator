@@ -46,6 +46,8 @@ final class ElfFixture {
 
   static native String jumpsOutOfAHandler();
 
+  static native String waitsForATimer();
+
   static native String masksInAHandler();
 
   static native String unwinds();

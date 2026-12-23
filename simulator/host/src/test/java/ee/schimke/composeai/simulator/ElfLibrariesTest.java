@@ -265,6 +265,14 @@ public class ElfLibrariesTest {
     assertEquals("3 3 1, 35 77", ElfFixture.jumpsOutOfAHandler());
   }
 
+  /** The kernel sends it, so the loader's own queue never has it. */
+  @Test
+  public void aTimersSignalCanBeWaitedForWithoutAHandler() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("0, 50 50 50", ElfFixture.waitsForATimer());
+  }
+
   /** By kill, sigqueue and the others, and one from before there was a handler. */
   @Test
   public void aWaitTakesASignalHoweverItWasSent() {

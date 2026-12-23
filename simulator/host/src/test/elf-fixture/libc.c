@@ -192,6 +192,31 @@ JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_waitsAr
   return (*env)->NewStringUTF(env, text);
 }
 
+// The signal of a thread's own timer can be waited for without a handler, and so can one that is sent.
+JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_waitsForATimer(JNIEnv* env, jclass cls) {
+  enum { TIMERS = 50 };  // a signal that no other test sets an action for
+  struct sigevent event = {.sigev_signo = TIMERS, .sigev_notify = SIGEV_THREAD_ID};
+  const struct itimerspec soon = {.it_value = {0, 20000000}};
+  int waited = 0, timer = 0;
+  char text[60];
+  sigset_t set, before;
+  event.sigev_notify_thread_id = gettid();
+  sigemptyset(&set);
+  sigaddset(&set, TIMERS);
+  pthread_sigmask(SIG_BLOCK, &set, &before);
+  long made = syscall(SYS_timer_create, CLOCK_MONOTONIC, &event, &timer);
+  syscall(SYS_timer_settime, timer, 0, &soon, NULL);
+  int timed = sigtimedwait(&set, NULL, &(struct timespec){2, 0});
+  syscall(SYS_timer_settime, timer, 0, &soon, NULL);
+  if (timed > 0) sigwait(&set, &waited);
+  raise(TIMERS);
+  int sent = sigtimedwait(&set, NULL, &(struct timespec){2, 0});
+  syscall(SYS_timer_delete, timer);
+  pthread_sigmask(SIG_SETMASK, &before, NULL);
+  snprintf(text, sizeof text, "%ld, %d %d %d", made, timed, waited, sent);
+  return (*env)->NewStringUTF(env, text);
+}
+
 // A handler that jumps out, whose signal is held back while it runs: the jump gives the mask back if it
 // was kept. How often it ran of three, by each kind of buffer.
 static struct { sigjmp_buf buffer; long after; } jump = {.after = 77};
