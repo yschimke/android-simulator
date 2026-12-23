@@ -19,8 +19,9 @@ that:
   with x86_64 libraries.
 
 On a Mac, and here with `ANDROID_SIMULATOR_ELF_LOADER=on`, libraries that no host build serves run in
-the [ELF loader](SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader) instead. A React Native APK keeps this
-route.
+the [ELF loader](SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader) instead. A React Native APK
+takes this route unless the loader is
+[asked for](SIMULATOR_NATIVE_LIBRARIES.md#react-native-on-the-loader).
 
 ## Why it can work
 
@@ -215,7 +216,8 @@ What it does not have:
 
 Five React Native apps from F-Droid, run with their x86_64 libraries. Each has a scenario in `samples/scenarios/react-native/`, which the nightly
 [App Integration](../../.github/workflows/app-integration.yml) workflow runs against the pinned
-APK, along with LNReader's. A failing app gets an `app-integration-failure` issue, which closes itself once it passes again.
+APK, along with LNReader's, on this route and on the
+[ELF loader](SIMULATOR_NATIVE_LIBRARIES.md#react-native-on-the-loader). A failing app gets an `app-integration-failure` issue, which closes itself once it passes again.
 
 | App | React Native | Result |
 | --- | --- | --- |

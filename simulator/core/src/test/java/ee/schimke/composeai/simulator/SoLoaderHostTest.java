@@ -34,6 +34,7 @@ public class SoLoaderHostTest {
 
   @After
   public void noMapping() {
+    SoLoaderHost.elfLoader(null);
     SoLoader.o = null;
     SoLoader.p = null;
     synchronized (SoLoaderHost.LOADED) {
@@ -176,6 +177,22 @@ public class SoLoaderHostTest {
     assertTrue(SoLoaderHost.loadLibrary("eager_featureflags", 0));
     assertEquals(List.of("eager_featureflags", "eager_common"), mapping.initialized);
     assertThrows(UnsatisfiedLinkError.class, () -> SoLoaderHost.loadLibrary("eager_jni", 0));
+  }
+
+  @Test
+  public void theElfLoaderLoadsLibrariesAndInitializesNamesAsTheyAreAskedFor() {
+    synchronized (SoLoaderHost.LOADED) {
+      SoLoaderHost.LOADED.remove(Mapping.HOST_LIBRARY);
+    }
+    List<String> loaded = new ArrayList<>();
+    SoLoaderHost.elfLoader(loaded::add);
+    MergedMapping mapping = new MergedMapping();
+    SoLoader.o = mapping;
+    assertTrue(SoLoaderHost.loadLibrary("eager_featureflags", 0));
+    assertEquals(List.of("eager_featureflags"), mapping.initialized);
+    assertTrue(SoLoaderHost.loadLibrary("eager_common", 0));
+    assertEquals(List.of("eager_featureflags", "eager_common"), mapping.initialized);
+    assertEquals(List.of(Mapping.HOST_LIBRARY), loaded);
   }
 
   @Test

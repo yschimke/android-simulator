@@ -23,9 +23,9 @@ Specifically:
   and `host-natives/elfloader/sync.sh` takes them again.
 
 Not copies, but this project's own stand-ins for the apksim classes that the loader's copies call,
-with only what they call: `AppLoader`, `DevicePaths`, `DexLoading`, `LiveInstrumentation`,
-`Splits`, `Storage`, `net/Net` and `trace/PerfettoTracer`. `ElfLoaderBridge` is this project's way
-into `ElfLoader`. `dex/ArtAccess.accessible`, which `JniNames` calls, is apksim's.
+with only what they call: `AdbLog`, `AndroidXml`, `AppLoader`, `DevicePaths`, `DexLoading`,
+`LiveInstrumentation`, `Splits`, `Storage`, `net/Net` and `trace/PerfettoTracer`.
+`ElfLoaderBridge` is this project's way into `ElfLoader`. `dex/ArtAccess.accessible`, which `JniNames` calls, is apksim's.
 
 apksim is not affiliated with or endorsed by Google or Apple. Android is a
 trademark of Google LLC.

@@ -32,8 +32,10 @@ on:
       - .github/workflows/app-integration.yml
       - samples/scenarios/react-native/**
       - host-natives/bionic/**
+      - host-natives/elfloader/**
       - host-natives/react-native/shim/**
       - simulator/launch/src/main/kotlin/ee/schimke/composeai/simulator/launch/BionicLibraries.kt
+      - simulator/launch/src/main/kotlin/ee/schimke/composeai/simulator/launch/ElfLoader.kt
 
 permissions:
   contents: read
@@ -85,14 +87,18 @@ jobs:
           retention-days: 3
 
   app:
-    name: ${{ matrix.name }}
+    # The bionic route's jobs keep the bare name that their nightly issues are titled by.
+    name: ${{ matrix.app.name }}${{ matrix.route == 'elf-loader' && ' (ELF loader)' || '' }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
+        # Each app on both ways of running its libraries: the bionic route, Linux's default, and
+        # apksim's ELF loader (docs/design/SIMULATOR_NATIVE_LIBRARIES.md, "React Native on the loader").
+        route: [bionic, elf-loader]
+        app:
           # Also runs on every push to main, in ci.yml's `react-native` job.
           - name: LNReader
             scenario: lnreader
@@ -124,11 +130,12 @@ jobs:
             sha256: 8c5401b330a41dbecd00d1694fdc1ea1ce8dd9f1da8f3be6782fa8d1602cde56
             force-bionic: true
     env:
-      APK: ${{ matrix.apk }}
-      APK_URL: ${{ matrix.url }}
-      APK_SHA256: ${{ matrix.sha256 }}
-      SCENARIO: ${{ matrix.scenario }}
-      FORCE_BIONIC: ${{ matrix.force-bionic && '1' || '' }}
+      APK: ${{ matrix.app.apk }}
+      APK_URL: ${{ matrix.app.url }}
+      APK_SHA256: ${{ matrix.app.sha256 }}
+      SCENARIO: ${{ matrix.app.scenario }}
+      FORCE_BIONIC: ${{ matrix.app.force-bionic && matrix.route == 'bionic' && '1' || '' }}
+      ELF_LOADER: ${{ matrix.route == 'elf-loader' && 'on' || 'off' }}
       STRACE: ${{ inputs.strace && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,7 +158,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/apk
-          key: app-integration-apk-${{ matrix.sha256 }}
+          key: app-integration-apk-${{ matrix.app.sha256 }}
 
       # From `url`, else F-Droid, which moves a version to its archive once newer ones replace it.
       - name: Download the APK
@@ -182,6 +189,7 @@ jobs:
           set -euo pipefail
           dist="$RUNNER_TEMP/android-simulator"
           if [ -n "$FORCE_BIONIC" ]; then export ANDROID_SIMULATOR_BIONIC="$dist/lib-bionic"; fi
+          export ANDROID_SIMULATOR_ELF_LOADER="$ELF_LOADER"
           mkdir -p build/app
           trace=()
           if [ -n "$STRACE" ]; then
@@ -195,6 +203,11 @@ jobs:
             --report-dir "build/app/$SCENARIO" > "build/app/$SCENARIO.log" 2>&1 || rc=$?
           grep -E '^(bionic|SoLoaderHost):' "build/app/$SCENARIO.log" | sort -u \
             | sed 's/^/::warning::/' || true
+          # It says so where it cannot serve the launch, which then takes the bionic route.
+          if [ "$ELF_LOADER" = on ] && grep '^elf loader:' "build/app/$SCENARIO.log"; then
+            echo "::error::the ELF loader did not run the $SCENARIO scenario"
+            [ "$rc" -ne 0 ] || rc=1
+          fi
           if [ "$rc" -ne 0 ]; then
             echo "::error::the $SCENARIO scenario failed (exit $rc); its report and log are in the artifact"
             tail -n 80 "build/app/$SCENARIO.log"
@@ -210,7 +223,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: app-${{ matrix.scenario }}
+          name: app-${{ matrix.app.scenario }}-${{ matrix.route }}
           path: build/app
           if-no-files-found: ignore
 

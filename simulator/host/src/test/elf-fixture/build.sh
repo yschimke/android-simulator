@@ -30,5 +30,14 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   lib libelfcircleb.so "$here/circle.c" -lelfcirclea
   lib libelfcirclea.so "$here/circle.c" -lelfcircleb
   lib libelfunserved.so "$here/unserved.c" -lGLESv2 -laaudio
+  # Without the NDK's own unwinder, so that _Unwind_Resume is left to be Android's.
+  lib libelfborrows.so "$here/borrows.c" -nostdlib -lnativewindow -ldl -lc
+  # The NDK's C++ runtime by itself, its unwinder hidden, and a library that has neither.
+  runtime="$(dirname "$bin")/sysroot/usr/lib/${pair##*:}-linux-android"
+  lib libelfcxxabi.so -nostdlib -Wl,--whole-archive "$runtime/libc++abi.a" -Wl,--no-whole-archive \
+    "$runtime/libc++_static.a" "$("$bin/clang" --target="${pair##*:}-linux-android29" \
+      --print-file-name=libunwind.a)" -Wl,--exclude-libs,libunwind.a \
+    "$("$bin/clang" --target="${pair##*:}-linux-android29" -print-libgcc-file-name)" -llog -ldl -lm -lc
+  lib libelfcxx.so -fexceptions "$here/cxx.cc" -nostdlib -lelfcxxabi -lc
   lib libelfneedsunserved.so "$here/needsunserved.c" -lelfunserved
 done

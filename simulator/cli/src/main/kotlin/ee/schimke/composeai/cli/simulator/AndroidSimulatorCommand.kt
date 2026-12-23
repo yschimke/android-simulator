@@ -3616,6 +3616,15 @@ class AndroidSimulatorCommand(
     if (options.jvmOptions.any { it.startsWith("-Djava.library.path=") }) {
       return HostNatives(emptyList(), emptyMap())
     }
+    // A React Native APK's own libraries as they are, when the ELF loader is asked for.
+    ElfLoader.reactNativeLoaderFor(
+        apk,
+        bundled = { SimulatorRuntimeSupport.locateSidecarDir(ElfLoader.SIDECAR) },
+      )
+      ?.let { loader -> ElfLoader.prepare(apk, loader, HostNativesProvision.cacheRoot()) }
+      ?.let { dir ->
+        return HostNatives(emptyList(), ElfLoader.properties(dir))
+      }
     // A React Native APK's own x86_64 libraries, readied for glibc, in place of host builds.
     BionicLibraries.standInsFor(apk, bundled = ::bionicSidecar)?.let { standIns ->
       val dir =

@@ -36,6 +36,7 @@
 #define DT_RELA 7
 #define DT_RELASZ 8
 #define DT_INIT 12
+#define DT_SONAME 14
 #define DT_JMPREL 23
 #define DT_INIT_ARRAY 25
 #define DT_INIT_ARRAYSZ 27
@@ -188,11 +189,14 @@ void *elf_find_global(const char *name) {
 // with no Module (system ones) are left out: the shim has their symbols. At most GROUP_MAX: a group past that (no
 // app comes near it) is cut short, and a symbol only its tail defines falls through to the shim and host libraries.
 enum { GROUP_MAX = 256 };
-static Module *loaded_in(uint64_t space, const char *basename) {
+static Module *loaded_in(uint64_t space, const char *name) {
+  Module *by_name = NULL, *by_soname = NULL;
   for (Module *m = modules; m; m = m->next) {
-    if (m->space == space && !strcmp(m->name, basename)) return m;
+    if (m->space != space) continue;
+    if (!strcmp(m->name, name)) by_name = m;
+    if (m->soname[0] && !strcmp(m->soname, name)) by_soname = m;
   }
-  return NULL;
+  return by_name ? by_name : by_soname;
 }
 
 // The library a DT_NEEDED name of m's means: its own loader's, else the app's.
@@ -201,8 +205,9 @@ static Module *needed_by(const Module *m, const char *name) {
   return d ? d : loaded_in(0, name);
 }
 
-static int local_group(Module *root, Module **group) {
+static int local_group(Module *root, Module **group, int max) {
   int n = 0;
+  if (!root || max <= 0) return 0;
   group[n++] = root;
   for (int i = 0; i < n; i++) {
     Module *g = group[i];
@@ -213,10 +218,28 @@ static int local_group(Module *root, Module **group) {
       if (!dep) continue;
       int seen = 0;
       for (int j = 0; j < n && !seen; j++) seen = group[j] == dep;
-      if (!seen && n < GROUP_MAX) group[n++] = dep;
+      if (!seen && n < max) group[n++] = dep;
     }
   }
   return n;
+}
+
+int elf_local_group(Module *root, Module **group, int max) {
+  pthread_mutex_lock(&load_lock);
+  int n = local_group(root, group, max > GROUP_MAX ? GROUP_MAX : max);
+  pthread_mutex_unlock(&load_lock);
+  return n;
+}
+
+void *elf_find_in_group(Module *root, const char *name) {
+  if (!root) return NULL;
+  pthread_mutex_lock(&load_lock);
+  Module *group[GROUP_MAX];
+  int n = local_group(root, group, GROUP_MAX);
+  void *p = NULL;
+  for (int i = 0; i < n && !p; i++) p = lookup_in(group[i], name);
+  pthread_mutex_unlock(&load_lock);
+  return p;
 }
 
 // dlsym(RTLD_NEXT, name) from code at `caller` (issue 875): the next definition after the caller's library, never its
@@ -239,12 +262,12 @@ void *elf_find_next(const void *caller, const char *name) {
       if (m->space != self->space) continue;
       void *q = lookup_in(m, name);
       if (!q) continue;
-      int n = local_group(m, group), needs_caller = 0;
+      int n = local_group(m, group, GROUP_MAX), needs_caller = 0;
       for (int j = 1; j < n && !needs_caller; j++) needs_caller = group[j] == self;
       if (!needs_caller) p = q;
     }
     if (!p) {
-      int n = local_group(self, group);
+      int n = local_group(self, group, GROUP_MAX);
       for (int i = 1; i < n && !p; i++) p = lookup_in(group[i], name);
     }
   }
@@ -262,12 +285,8 @@ Module *elf_module_for(const void *addr) {
 
 void *elf_find_visible(Module *from, const char *name) {
   if (from && from->space) {
-    Module *group[GROUP_MAX];
-    int n = local_group(from, group);
-    for (int i = 0; i < n; i++) {
-      void *p = lookup_in(group[i], name);
-      if (p) return p;
-    }
+    void *p = elf_find_in_group(from, name);
+    if (p) return p;
   }
   return elf_find_global(name);
 }
@@ -562,6 +581,53 @@ static void load_segment(uintptr_t base, const Phdr *p, const uint8_t *file, int
 }
 
 #ifdef __APPLE__
+// A debug Flutter engine runs Dart's JIT, and on Android it starts the VM with --no_write_protect_code: code pages are
+// mapped writable and executable at once, which macOS refuses (the VM aborts: "mmap failed: 13"). The VM can keep them
+// one or the other as well, as it does in Flutter's engines for Apple's systems: it stops its threads and flips the
+// pages it writes. That is a flag of the VM's, but the engine takes none of the app's or the tool's for it (its list of
+// allowed flags ends the process at this one). So what the engine passes itself is changed, in this process's copy of its
+// constants: "--no_write_protect_code" becomes a flag the VM does not know, which the engine has it ignore
+// (--ignore-unrecognized-flags), and "--background_compilation", which is the VM's default, becomes
+// "--write-protect-code". The end of the first string is the flag's own name in the VM's table (lld merges strings that
+// end alike), so only the bytes in front of it change. The second's end is a flag's name too, so background_compilation is
+// renamed as well, to "write-protect-code": nothing finds it by that name, as the VM turns '-' into '_' before it looks
+// a flag up, and it keeps its default, true. Hence the hyphens: with underscores two flags would have one name.
+// Release and profile engines have no JIT and no --no_write_protect_code, and are left alone. The engines of 13 Flutter
+// versions, 3.13 to 3.52, have the strings in this form (scripts/flutter-engine-strings.py asks others).
+static const char *find_string(const uint8_t *file, size_t size, const Phdr *ph, int phnum, const char *s, uint64_t *va) {
+  // With the NUL before it, so that a longer string's end is not taken for it.
+  char want[64];
+  size_t n = strlen(s) + 2;
+  want[0] = 0;
+  memcpy(want + 1, s, n - 1);
+  for (int i = 0; i < phnum; i++) {
+    if (ph[i].type != PT_LOAD || (ph[i].flags & 2) || ph[i].offset + ph[i].filesz > size) continue;  // constants and code share one
+    const uint8_t *at = memmem(file + ph[i].offset, ph[i].filesz, want, n);
+    if (at) return *va = ph[i].vaddr + (uint64_t)(at + 1 - (file + ph[i].offset)), (const char *)at + 1;
+  }
+  return NULL;
+}
+
+static void dart_write_protect(uintptr_t base, const uint8_t *file, size_t size, const Phdr *ph, int phnum) {
+  static const char flag[] = "--background_compilation";
+  uint64_t no = 0, bg = 0, at;
+  int has_no = find_string(file, size, ph, phnum, "--no_write_protect_code", &no) != NULL;
+  if (has_no && find_string(file, size, ph, phnum, flag, &bg)) {
+    memcpy((char *)base + no + 2, "xx_", 3);
+    memset((char *)base + bg, 0, sizeof flag);
+    strcpy((char *)base + bg, "--write-protect-code");
+    return;
+  }
+  // The service that compiles Dart while the app runs: only a debug engine has it (a profile one has neither).
+  if (!has_no && !find_string(file, size, ph, phnum, "kernel-service", &at)) return;
+  const char *end = memmem(file, size, " on \"android_arm64\"", 19), *from = end;
+  while (from && end - from < 100 && from > (const char *)file && from[-1]) from--;
+  fprintf(stderr, "[apksim] " APK_ENTRY " is a debug Flutter engine (Dart %.*s) that does not pass its VM the settings apksim knows"
+          " how to change, so the VM will probably end the app with \"mmap failed: 13\": macOS has no memory that is"
+          " writable and executable at once. A profile or release build of the app needs none"
+          " (https://apksim.dev/latest/limitations/)\n", "libflutter.so", end ? (int)(end - from) : 7, end ? from : "unknown");
+}
+
 // macOS on Apple Silicon maps memory in 16 KB pages and never makes a page writable and executable at once: mprotect
 // and mmap refuse RWX, and MAP_JIT memory is writable or executable per thread, never both (checked on macOS 26). A
 // library linked for 4 KB pages (an NDK before r27, -z max-page-size=4096) has 16 KB pages that hold the end of its
@@ -1024,7 +1090,32 @@ void elf_set_move_shared_data(int on) { move_shared_data = on; }
 
 void elf_set_search_dir(const char *dir) { strlcpy(search_dir, dir, sizeof search_dir); }
 
-Module *elf_loaded(const char *basename) { return loaded_in(0, basename); }
+Module *elf_loaded_in(uint64_t space, const char *name) {
+  pthread_mutex_lock(&load_lock);
+  Module *m = loaded_in(space, name);
+  pthread_mutex_unlock(&load_lock);
+  return m;
+}
+
+Module *elf_loaded(const char *basename) { return elf_loaded_in(0, basename); }
+
+static Module *loaded_file_in(uint64_t space, const char *path) {
+  struct stat st;
+  int has_st = !stat(path, &st);
+  for (Module *m = modules; m; m = m->next) {
+    if (m->space != space) continue;
+    if (has_st && m->file_dev == (uint64_t)st.st_dev && m->file_ino == (uint64_t)st.st_ino) return m;
+    if (m->path && !strcmp(m->path, path)) return m;
+  }
+  return NULL;
+}
+
+Module *elf_loaded_file(uint64_t space, const char *path) {
+  pthread_mutex_lock(&load_lock);
+  Module *m = loaded_file_in(space, path);
+  pthread_mutex_unlock(&load_lock);
+  return m;
+}
 
 static Module *load_in(uint64_t space, const char *path, char *err, size_t errlen);
 
@@ -1034,6 +1125,7 @@ Module *elf_load_for(uint64_t space, const char *path, char *err, size_t errlen)
 
 static void free_module(Module *m) {
   free(m->dir);
+  free(m->path);
   free(m->phdr_copy);
   free(m);
 }
@@ -1043,17 +1135,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   Module *result = NULL;
   const char *base_name = strrchr(path, '/');
   base_name = base_name ? base_name + 1 : path;
-  struct stat st;
-  if (!space) {
-    if ((result = elf_loaded(base_name))) goto done;
-  } else if (!stat(path, &st)) {
-    for (Module *m = modules; m; m = m->next) {
-      if (m->space == space && m->file_dev == (uint64_t)st.st_dev && m->file_ino == (uint64_t)st.st_ino) {
-        result = m;
-        goto done;
-      }
-    }
-  }
+  if ((result = loaded_file_in(space, path))) goto done;
   if (init_arena()) {
     snprintf(err, errlen, "cannot reserve address space");
     goto done;
@@ -1064,6 +1146,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     else snprintf(err, errlen, APK_ENTRY " cannot be opened: %s", base_name, strerror(errno));
     goto done;
   }
+  struct stat st;
   fstat(fd, &st);
   uint8_t *file = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
   if (file == MAP_FAILED || memcmp(file, "\177ELF", 4) || file[4] != 2 || *(uint16_t *)(file + 18) != ELF_MACHINE) {
@@ -1116,12 +1199,12 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
 #ifdef __aarch64__
   // A library that makes system calls itself (Go's runtime): room for rawsyscalls.c's thunks after everything else.
   size_t thunks_at = total;
-  int calls = 0, reads = 0;
+  int calls = 0, reads = 0, cache_types = 0;
   {
     uint64_t from, to;
     for (int i = 0; next_code(file, st.st_size, ph, phnum, &i, &from, &to);) {
       const uint8_t *code = in_file(file, st.st_size, ph, phnum, from, to);
-      if (code) raw_count(code, to - from, &calls, &reads);
+      if (code) raw_count(code, to - from, &calls, &reads, &cache_types);
     }
   }
   if (calls) {
@@ -1152,11 +1235,15 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   for (int i = 0; i < phnum; i++) {
     if (ph[i].type == PT_LOAD) load_segment(base, &ph[i], file, fd, page);
   }
+#if defined(__APPLE__) && defined(__aarch64__)
+  if (!strcmp(base_name, "libflutter.so")) dart_write_protect(base, file, st.st_size, ph, phnum);
+#endif
   close(fd);
   Module *m = calloc(1, sizeof(Module));
   strlcpy(m->name, base_name, sizeof m->name);
   m->space = space;
   if (space) m->dir = strndup(path, base_name > path ? (size_t)(base_name - path - 1) : 0);
+  m->path = strdup(path);
   m->file_dev = (uint64_t)st.st_dev;
   m->file_ino = (uint64_t)st.st_ino;
   m->base = base;
@@ -1246,13 +1333,15 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
 
   const uint64_t *d = (const uint64_t *)at(m, base + dyn->vaddr);
   m->dynamic = d;
-  uint64_t rela = 0, relasz = 0, jmprel = 0, pltsz = 0, relr = 0, relrsz = 0, arela = 0, arelasz = 0, init = 0, inita = 0, initasz = 0;
+  uint64_t rela = 0, relasz = 0, jmprel = 0, pltsz = 0, relr = 0, relrsz = 0, arela = 0, arelasz = 0, init = 0, inita = 0, initasz = 0, soname = 0;
+  int has_soname = 0;
   for (const uint64_t *e = d; e[0] != DT_NULL; e += 2) {
     switch (e[0]) {
       case DT_STRTAB: m->strtab = (const char *)at(m, base + e[1]); break;
       case DT_SYMTAB: m->symtab = (const void *)at(m, base + e[1]); break;
       case DT_HASH: m->sysv_hash = (const uint32_t *)at(m, base + e[1]); break;
       case DT_GNU_HASH: m->gnu_hash = (const uint32_t *)at(m, base + e[1]); break;
+      case DT_SONAME: soname = e[1]; has_soname = 1; break;
       case DT_RELA: rela = e[1]; break;
       case DT_RELASZ: relasz = e[1]; break;
       case DT_JMPREL: jmprel = e[1]; break;
@@ -1266,6 +1355,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       case DT_INIT_ARRAYSZ: initasz = e[1]; break;
     }
   }
+  if (has_soname && m->strtab && m->strtab[soname]) strlcpy(m->soname, m->strtab + soname, sizeof m->soname);
   for (int i = 0; i < phnum; i++) {
     if (ph[i].type == PT_TLS) {
       m->tls_image = (const void *)at(m, base + ph[i].vaddr);
@@ -1277,15 +1367,16 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   for (const uint64_t *e = d; e[0] != DT_NULL; e += 2) {
     if (e[0] != DT_NEEDED) continue;
     const char *dep = m->strtab + e[1];
+    if (!strcmp(dep, m->name) || (m->soname[0] && !strcmp(dep, m->soname))) continue;
     // Without a GLES library the EGL calls are stubs, and Impeller goes on with an invalid config after they fail,
     // then crashes in libflutter (#845). Refuse only the engine that needs native EGL: merely packaging Flutter or
     // using Java's EGL is harmless. It always draws with GL, so the library is loaded here to know that it can be.
     if (!strcmp(base_name, "libflutter.so") && !strcmp(dep, "libEGL.so") && !nativegl_load()) {
-      snprintf(err, errlen, APK_ENTRY " needs native EGL (eglGetDisplay, eglInitialize) for Flutter rendering, "
+      snprintf(err, errlen, APK_ENTRY
 #if defined(__APPLE__) && defined(__aarch64__)
-               "but %s", base_name, nativegl_problem());
+               " draws with OpenGL ES%s", base_name, nativegl_problem());
 #else
-               "which apksim does not support here. --gles on provides Java offscreen rendering only", base_name);
+               " needs native EGL (eglGetDisplay, eglInitialize) for Flutter rendering, which apksim does not support here. --gles on provides Java offscreen rendering only", base_name);
 #endif
       // ReLinker catches UnsatisfiedLinkError and can replace it with a misleading missing-library message.
       fprintf(stderr, "[apksim] %s\n", err);
@@ -1301,9 +1392,14 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
           goto dep_failed;
         }
       }
+      if (system == ELF_SYSTEM || loaded_in(0, dep)) continue;
       snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
       // The APK's own copy of one nothing here implements goes ahead of stubs, as it does on a device.
-      if (system == ELF_SYSTEM || elf_loaded(dep) || (system && access(dep_path, F_OK))) continue;
+      if (access(dep_path, F_OK)) {
+        if (system) continue;
+        snprintf(err, errlen, APK_ENTRY " is not in the APK", dep);
+        goto dep_failed;
+      }
       if (elf_load(dep_path, err, errlen)) continue;
     }
   dep_failed:
@@ -1342,8 +1438,17 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       snprintf(refused, sizeof refused, "; the host has %d of them but not as Android's (%s): --jvm -Dapksim.nativeFallthrough=true binds those, for one release",
                m->refused_count, m->refused_names);
     }
-    int gl = 0;
-    for (int i = 0; i < m->missing_count; i++) gl |= is_gl(m->missing_seen[i]) && !nativegl_available();
+    int gl = 0, egl = 0;
+    for (int i = 0; i < m->missing_count; i++) {
+      gl |= is_gl(m->missing_seen[i]) && !nativegl_available();
+      egl |= is_egl(m->missing_seen[i]) && !nativegl_available();
+    }
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (gl || egl) fprintf(stderr, "[apksim] " APK_ENTRY " draws with OpenGL ES%s\n", base_name, nativegl_problem());
+    gl = 0;  // Java's EGL would have the same library
+#else
+    (void)egl;
+#endif
     fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s%s%s\n", base_name, m->missing_count,
             m->missing_count == 1 ? " has" : "s have", m->missing_names, m->missing_cut ? " (list cut)" : "",
             gl ? " (the gl* ones work in a context made current from Java, with --gles on or in a test run)" : "", refused);
@@ -1355,6 +1460,14 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     move_dynamic_addresses(m, (uint64_t *)d);
     if (m->symtab) move_symbol_values(m);
   }
+#ifdef __aarch64__
+  if (cache_types) {
+    uint64_t from, to;
+    for (int i = 0; next_code(file, st.st_size, ph, phnum, &i, &from, &to);) {
+      if (in_file(file, st.st_size, ph, phnum, from, to)) raw_patch_cache_type((uint8_t *)(base + from), to - from);
+    }
+  }
+#endif
   patch_clear_cache(m);
 #endif
 
@@ -1373,8 +1486,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       munmap(file, st.st_size);
       if (modules == m) {
         modules = m->next;
-        free(m->phdr_copy);
-        free(m);
+        free_module(m);
         release_range(base, total, page);
       }
       goto done;

@@ -92,6 +92,29 @@ class ElfLoaderTest {
   }
 
   @Test
+  fun aReactNativeAppTakesItWhenAsked() {
+    sidecar()
+    val host = AppSimulatorHost(home = root, cacheDir = File(root, "cache/composeai/apks"))
+    val other = apk("lib/x86_64/liba.so", name = "other.apk")
+    val app = apk("lib/x86_64/libreactnative.so", "lib/x86_64/liba.so")
+    fun natives(apk: File, setting: String?) =
+      AppSimulatorLauncher.elfReactNatives(
+        host,
+        apk,
+        { setting.takeIf { _ -> it == ElfLoader.ENV } },
+        logs::add,
+        "linux-x86_64",
+      )
+    assertNull(natives(app, null))
+    assertNull(natives(app, "off"))
+    assertNull(natives(other, "on"))
+    val dir = assertNotNull(natives(app, "on")).dirs.single()
+    assertTrue(File(dir, "lib/libreactnative.so").isFile)
+    assertTrue(File(dir, "lib/liba.so").isFile)
+    assertEquals(emptyList(), logs)
+  }
+
+  @Test
   fun readiesThisHostsLibrariesOnceAndWithTheLoader() {
     val app =
       apk(
@@ -173,10 +196,13 @@ class ElfLoaderTest {
     File(dir, "lib/libtext.so").writeText("not a library")
     assertEquals(
       setOf(
+        "libelfborrows.so",
         "libelfcalledback.so", // these four the loader refuses as the app loads one
         "libelfcallsback.so",
         "libelfcirclea.so",
         "libelfcircleb.so",
+        "libelfcxx.so",
+        "libelfcxxabi.so",
         "libelffixture.so",
         "libelffixturedep.so",
         "libelfonloadfails.so", // only running it says that it fails

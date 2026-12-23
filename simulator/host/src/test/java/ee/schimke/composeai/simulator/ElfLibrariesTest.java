@@ -44,6 +44,7 @@ public class ElfLibrariesTest {
     "libelffixture.so", "libelffixturedep.so", "libelfunserved.so", "libelfneedsunserved.so",
     "libelfopened.so", "libelfonloadfails.so", "libelfonloadthrows.so",
     "libelfcallsback.so", "libelfcalledback.so", "libelfcirclea.so", "libelfcircleb.so",
+    "libelfborrows.so", "libelfcxxabi.so", "libelfcxx.so",
   };
 
   private static File readied;
@@ -211,6 +212,22 @@ public class ElfLibrariesTest {
       assertNull(ElfFixture.open("libelffixturedep.so", ownThread));
       assertNull(ElfFixture.open("libelfopened.so", ownThread));
     }
+  }
+
+  /** React Native apps': Nitro's hardware buffers, Reanimated's unwinder, Status's Go. */
+  @Test
+  public void loadsWhatOnlyBorrowsFromAndroidAndGivesGoAFreeSlot() {
+    ElfLibraries.loadLibrary("elfborrows");
+    assertNull(ElfFixture.goSlot());
+  }
+
+  /** Through frames of a library that imports _Unwind_Resume, as Reanimated's do. */
+  @Test
+  public void exceptionsPassThroughALibraryWithoutAnUnwinder() {
+    assumeTrue("x86_64 only", System.getProperty("os.arch").equals("amd64"));
+    ElfLibraries.loadLibrary("elfcxx");
+    // The last one is let go by the next on its thread.
+    assertEquals("5050 300 0 1", ElfFixture.exceptions());
   }
 
   @Test

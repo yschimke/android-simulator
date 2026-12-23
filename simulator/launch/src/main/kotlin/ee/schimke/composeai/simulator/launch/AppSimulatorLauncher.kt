@@ -1825,6 +1825,10 @@ public object AppSimulatorLauncher {
 
   private fun libraryNatives(host: AppSimulatorHost, apk: File, sdk: Int): HostNatives.Resolution {
     val log: (String) -> Unit = { System.err.println("app-simulator: $it") }
+    // A React Native APK's own libraries as they are, when the ELF loader is asked for.
+    elfReactNatives(host, apk, log = log)?.let {
+      return it
+    }
     // A React Native APK's own x86_64 libraries, readied for glibc, in place of host builds.
     bionicNatives(host, apk, log = log)?.let {
       return it
@@ -1905,6 +1909,27 @@ public object AppSimulatorLauncher {
   }
 
   /**
+   * [elfNatives] for a React Native APK alone, whose libraries then all run in the loader, with no
+   * host builds beside them. Null unless the loader is asked for
+   * ([ElfLoader.reactNativeLoaderFor]).
+   */
+  internal fun elfReactNatives(
+    host: AppSimulatorHost,
+    apk: File,
+    env: (String) -> String? = System::getenv,
+    log: (String) -> Unit = { System.err.println("app-simulator: $it") },
+    platform: String? = HostNatives.currentPlatformToken(),
+  ): HostNatives.Resolution? {
+    ElfLoader.reactNativeLoaderFor(apk, env, elfSidecar(host), log, platform) ?: return null
+    return elfNatives(host, apk, emptySet(), emptySet(), env, log, platform)
+  }
+
+  /** The distribution's ELF loader, when it has one. */
+  private fun elfSidecar(host: AppSimulatorHost): () -> File? = {
+    (host.home ?: distribution())?.let { File(it, ElfLoader.SIDECAR) }?.takeIf(File::isDirectory)
+  }
+
+  /**
    * The ELF loader's route (`docs/design/SIMULATOR_NATIVE_LIBRARIES.md`), as the CLI takes it: the
    * libraries of [apk] no host build stands in for ([skip], file names), less [exclude], readied
    * under the host-natives root. The readied directory goes on the library path only so that a jail
@@ -1920,10 +1945,7 @@ public object AppSimulatorLauncher {
     log: (String) -> Unit = { System.err.println("app-simulator: $it") },
     platform: String? = HostNatives.currentPlatformToken(),
   ): HostNatives.Resolution? {
-    val sidecar = {
-      (host.home ?: distribution())?.let { File(it, ElfLoader.SIDECAR) }?.takeIf(File::isDirectory)
-    }
-    val loader = ElfLoader.loaderFor(apk, env, sidecar, log, platform) ?: return null
+    val loader = ElfLoader.loaderFor(apk, env, elfSidecar(host), log, platform) ?: return null
     val dir =
       try {
         ElfLoader.prepare(

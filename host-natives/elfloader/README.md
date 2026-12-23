@@ -11,13 +11,15 @@ It is [apksim](https://github.com/aglose/apksim)'s (Apache-2.0, `upstream/LICENS
   [`sources.sha256`](sources.sha256) records the commit and each file; `host-natives/test_elfloader.py`
   fails on a copy that differs.
 - `simulator.c` is ours: it stands in for the files left out below, and answers which imports the
-  loader has nothing for. So is `dlopen.c`, which includes `bionic_common.c` with its `elf_load`
-  renamed, so that native code's `dlopen` asks the same, and `onload.c`, which includes the JNI
+  loader has nothing for. So are `dlopen.c`, which includes `bionic_common.c` with its `elf_load`
+  renamed, so that native code's `dlopen` asks the same, and its `bionic_lookup`, so that Go's
+  runtime finds a thread-local slot that is free; `resolve.c`, which includes `elfloader.c` with
+  its `bionic_lookup` renamed, for `_Unwind_Resume`; and `onload.c`, which includes the JNI
   bridge with its `elf_find` renamed, so that a library whose `JNI_OnLoad` fails does not load.
 - The Java classes that the copies call but that are not copies are stand-ins of ours, listed in
   [`simulator/aglose-apksim/NOTICE`](../../simulator/aglose-apksim/NOTICE).
 - `build.sh <out>` builds it for the machine it runs on: macOS arm64 or Linux x86_64.
-  `compat.h` has what a glibc older than 2.38 lacks.
+  `compat.h` has what a glibc older than 2.38 lacks, and the `stderr` the loader logs to on Linux.
 - `.github/workflows/elfloader.yml` publishes both builds as the release `tag.sh` names, a hash of
   the sources, whenever they change on `main`.
 - Builds download the release that `gradle/libs.versions.toml` pins (`elfloader` and the two

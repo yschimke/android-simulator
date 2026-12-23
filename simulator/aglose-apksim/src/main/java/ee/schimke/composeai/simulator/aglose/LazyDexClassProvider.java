@@ -142,6 +142,7 @@ public final class LazyDexClassProvider implements Closeable {
   private final ClassLoader fallbackLoader;
   private final boolean computeFrames;
   private final PackedClassCache packCache;
+  private final ProhibitedPackages prohibited;
 
   private final Map<String, byte[]> memoryCache = new ConcurrentHashMap<>();
   private final Map<String, CompletableFuture<byte[]>> inFlight = new ConcurrentHashMap<>();
@@ -177,6 +178,8 @@ public final class LazyDexClassProvider implements Closeable {
     this.fallbackLoader = fallbackLoader;
     this.computeFrames = computeFrames;
     this.packCache = packCache;
+    this.prohibited =
+        new ProhibitedPackages((packedIndex != null ? packedIndex : classIndex).keySet());
     this.initNanos = initNanos;
     this.threadDexes =
         dexes.isEmpty()
@@ -458,7 +461,9 @@ public final class LazyDexClassProvider implements Closeable {
     if (base == null) {
       try {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
-        for (Class<?> c : new Class<?>[] {ClassTranslator.class, MethodTranslatorHolder.class}) {
+        for (Class<?> c : new Class<?>[] {
+              ClassTranslator.class, MethodTranslatorHolder.class, ProhibitedPackages.class
+            }) {
           String res = c.getName().replace('.', '/') + ".class";
           try (InputStream in = c.getClassLoader().getResourceAsStream(res)) {
             if (in != null) md.update(in.readAllBytes());
@@ -493,7 +498,8 @@ public final class LazyDexClassProvider implements Closeable {
 
   public boolean hasClass(String classResName) {
     if (classResName == null || !classResName.endsWith(".class")) return false;
-    String internal = classResName.substring(0, classResName.length() - 6);
+    String internal =
+        prohibited.original(classResName.substring(0, classResName.length() - 6));
     return packedIndex != null ? packedIndex.containsKey(internal) : classIndex.containsKey(internal);
   }
 
@@ -597,7 +603,8 @@ public final class LazyDexClassProvider implements Closeable {
 
   public byte[] classBytes(String classResName) {
     if (classResName == null || !classResName.endsWith(".class")) return null;
-    String internal = classResName.substring(0, classResName.length() - 6);
+    String internal =
+        prohibited.original(classResName.substring(0, classResName.length() - 6));
     if (packedIndex != null) {
       byte[] cached = memoryCache.get(internal);
       if (cached != null) return cached;
@@ -677,6 +684,7 @@ public final class LazyDexClassProvider implements Closeable {
       } else {
         bytes = new ClassTranslator(dex, defIdx, this::isInterface, hierarchy).translate();
       }
+      bytes = prohibited.rename(bytes);
       if (!speculative) {
         translateNanos.addAndGet(System.nanoTime() - t0);
       }
