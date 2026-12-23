@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator;
 
 import android.os.Looper;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
@@ -73,19 +74,37 @@ public final class DeviceProcessCalls {
   }
 
   public static Process exec(Runtime runtime, String command, Class<?> caller) throws IOException {
+    return exec(runtime, command, null, null, caller);
+  }
+
+  public static Process exec(
+      Runtime runtime, String command, String[] environment, Class<?> caller) throws IOException {
+    return exec(runtime, command, environment, null, caller);
+  }
+
+  public static Process exec(
+      Runtime runtime, String command, String[] environment, File directory, Class<?> caller)
+      throws IOException {
     StringTokenizer words = new StringTokenizer(command);
     String[] argv = new String[words.countTokens()];
     for (int i = 0; i < argv.length; i++) argv[i] = words.nextToken();
-    return exec(runtime, argv, null, caller);
+    return exec(runtime, argv, environment, directory, caller);
   }
 
   public static Process exec(Runtime runtime, String[] command, Class<?> caller)
       throws IOException {
-    return exec(runtime, command, null, caller);
+    return exec(runtime, command, null, null, caller);
   }
 
   public static Process exec(
       Runtime runtime, String[] command, String[] environment, Class<?> caller)
+      throws IOException {
+    return exec(runtime, command, environment, null, caller);
+  }
+
+  /** {@code directory} changes nothing: the device's shell has no working directory. */
+  public static Process exec(
+      Runtime runtime, String[] command, String[] environment, File directory, Class<?> caller)
       throws IOException {
     DeviceProcesses.Run run = run(caller);
     Map<String, String> variables = new LinkedHashMap<>(run.environment);

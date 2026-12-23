@@ -74,6 +74,8 @@ internal class DeviceShell(private val device: VirtualDevice) {
       command(command, ConcurrentHashMap(environment), stdin, out)
     } catch (e: SimulatorLink.SimulatorError) {
       out.fail("Error: ${e.message}")
+    } catch (e: InterruptedException) {
+      throw e // Killed, with all it had still to run.
     } catch (e: Exception) {
       out.fail("${command.firstOrNull()}: ${e.message ?: e}")
     }
@@ -175,6 +177,8 @@ internal class DeviceShell(private val device: VirtualDevice) {
         else command(first, environment, stdin, target)
       } catch (e: SimulatorLink.SimulatorError) {
         target.fail("Error: ${e.message}")
+      } catch (e: InterruptedException) {
+        throw e
       } catch (e: Exception) {
         target.fail("${first.firstOrNull()}: ${e.message ?: e}")
       }

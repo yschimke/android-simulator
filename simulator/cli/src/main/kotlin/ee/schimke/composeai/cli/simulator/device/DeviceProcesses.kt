@@ -1,9 +1,9 @@
 package ee.schimke.composeai.cli.simulator.device
 
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.security.MessageDigest
@@ -106,15 +106,19 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
   /** `kill <pid>`; false when there is no such process. */
   fun kill(pid: Long, signal: Int = SIGTERM): Boolean {
     val process = running[pid] ?: return false
+    stop(process.run, signal)
+    return true
+  }
+
+  private fun stop(run: String, signal: Int) {
     device
       .simulator()
       .request(
         "deviceProcess",
         "op" to JsonPrimitive("stop"),
-        "run" to JsonPrimitive(process.run),
+        "run" to JsonPrimitive(run),
         "code" to JsonPrimitive(128 + signal),
       )
-    return true
   }
 
   /** Runs `app_process [args]` until it exits, or the client goes away. */
@@ -195,6 +199,10 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
           "exit" -> return (event.json["code"] as? JsonPrimitive)?.intOrNull ?: 0
         }
       }
+    } catch (e: InterruptedException) {
+      // A program that ran this as a child of its own killed it.
+      runCatching { stop(run, SIGTERM) }
+      throw e
     } finally {
       running.remove(pid)
       events.remove(run)
@@ -239,8 +247,14 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
 
   /** A command the process runs (`Runtime.exec`), answered by the device's shell. */
   private class Child(private val stdin: PipedOutputStream) : AutoCloseable {
+    lateinit var thread: Thread
 
     fun input(event: JsonObject) {
+      if (event["kill"] != null) {
+        close()
+        thread.interrupt()
+        return
+      }
       runCatching {
         if (event["data"] != null) {
           stdin.write(event.data())
@@ -271,34 +285,43 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
             (it.value as? JsonPrimitive)?.contentOrNull.orEmpty()
           }
         val stdin = PipedInputStream(64 * 1024)
-        children[id] = Child(PipedOutputStream(stdin))
-        Thread(
+        val child = Child(PipedOutputStream(stdin))
+        fun send(what: String, value: JsonElement) {
+          device
+            .simulator()
+            .request(
+              "deviceProcess",
+              "op" to JsonPrimitive("child"),
+              "run" to JsonPrimitive(run),
+              "child" to JsonPrimitive(id),
+              what to value,
+            )
+        }
+        // Sent as it is written: the program may wait for it before the command ends.
+        fun output(name: String) =
+          object : OutputStream() {
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+            override fun write(bytes: ByteArray, offset: Int, length: Int) {
+              if (length == 0) return
+              val data = bytes.copyOfRange(offset, offset + length)
+              send(name, JsonPrimitive(Base64.getEncoder().encodeToString(data)))
+            }
+          }
+        child.thread =
+          Thread(
             {
-              val out = ByteArrayOutputStream()
-              val err = ByteArrayOutputStream()
-              val code = device.shell.execute(command, environment, stdin, ShellOutput(out, err))
-              fun encoded(bytes: ByteArrayOutputStream) =
-                JsonPrimitive(Base64.getEncoder().encodeToString(bytes.toByteArray()))
+              val out = ShellOutput(output("stdout"), output("stderr"))
+              // Killed by the program, or the simulator is gone: there is nobody to tell.
               runCatching {
-                device
-                  .simulator()
-                  .request(
-                    "deviceProcess",
-                    "op" to JsonPrimitive("child"),
-                    "run" to JsonPrimitive(run),
-                    "child" to JsonPrimitive(id),
-                    "code" to JsonPrimitive(code),
-                    "stdout" to encoded(out),
-                    "stderr" to encoded(err),
-                  )
+                send("code", JsonPrimitive(device.shell.execute(command, environment, stdin, out)))
               }
             },
             "app-process-child",
           )
-          .apply {
-            isDaemon = true
-            start()
-          }
+        child.thread.isDaemon = true
+        children[id] = child
+        child.thread.start()
       }
     }
   }

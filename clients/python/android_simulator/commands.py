@@ -1598,9 +1598,10 @@ class Commands:
         a class loader and on threads of its own. `System.exit`, the standard streams, the main
         looper and child processes are the run's, not the simulator's; `files` maps a device
         directory to the host's. It arrives as `deviceProcess` events (`run`, `kind`): `stdout` /
-        `stderr` with `data` (base64), `child` (a `command` it runs, which a `child` command
-        answers), `childInput`, and `exit` with its `code`. `input` writes to its standard input,
-        `stop` kills it (`stopped`), `list` gives those going (`runs`). The adb device sends it
+        `stderr` with `data` (base64), `child` (a `command` it runs, which `child` commands answer:
+        its output as it is written, then its `code`), `childInput` (`data`, `end`, or `kill`), and
+        `exit` with its `code`. `input` writes to its standard input, `stop` kills it (`stopped`),
+        `list` gives those going (`runs`). The adb device sends it
           op: list / start / stop / input / child, default "list"
           run: the caller's id for the run, which its events carry
           class_: the class whose `main` to call (`start`)
@@ -1609,12 +1610,12 @@ class Commands:
           properties: system properties it reads (`start`)
           environment: `{name: value}` (`start`)
           files: `{device directory: host directory}` (`start`)
-          code: its exit code (`stop`), or a child's (`child`)
+          code: its exit code (`stop`), or a child's once it has ended (`child`)
           data: base64, for its standard input (`input`)
           end: ends its standard input (`input`)
           child: the child answered (`child`)
-          stdout: base64 (`child`)
-          stderr: base64 (`child`)
+          stdout: base64, what the child wrote since the last (`child`)
+          stderr: base64, what the child wrote since the last (`child`)
         """
         return self._send(
             "deviceProcess",

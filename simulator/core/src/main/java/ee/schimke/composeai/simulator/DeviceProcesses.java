@@ -84,13 +84,14 @@ public final class DeviceProcesses {
       case "child":
         {
           Run run = RUNS.get(c.getString("run"));
-          Child child = run == null ? null : run.children.remove(c.getString("child"));
+          Child child = run == null ? null : run.children.get(c.getString("child"));
           if (child != null) {
             Base64.Decoder decoder = Base64.getDecoder();
-            child.ended(
-                c.optInt("code"),
-                decoder.decode(c.optString("stdout")),
-                decoder.decode(c.optString("stderr")));
+            child.wrote(
+                decoder.decode(c.optString("stdout")), decoder.decode(c.optString("stderr")));
+            if (c.has("code") && run.children.remove(child.id, child)) {
+              child.ended(c.getInt("code"));
+            }
           }
           return new Protocol.Json().put("running", child != null).object();
         }
@@ -311,7 +312,7 @@ public final class DeviceProcesses {
       RUNS.remove(id);
       in.end();
       for (Closeable resource : open.toArray(new Closeable[0])) close(resource);
-      for (Child child : children.values()) child.ended(KILLED, new byte[0], new byte[0]);
+      for (Child child : children.values()) child.ended(KILLED);
       SimulatorShadowUiAutomation.forget(loader);
       event("exit", new Protocol.Json().put("code", code));
       Thread reaper = new Thread(threads.getParent(), this::reap, "app_process-reaper " + id);
@@ -477,9 +478,12 @@ public final class DeviceProcesses {
       this.merged = merged;
     }
 
-    void ended(int code, byte[] stdout, byte[] stderr) {
-      out.add(stdout);
-      (merged ? out : err).add(stderr);
+    void wrote(byte[] stdout, byte[] stderr) {
+      if (stdout.length > 0) out.add(stdout);
+      if (stderr.length > 0) (merged ? out : err).add(stderr);
+    }
+
+    void ended(int code) {
       out.end();
       err.end();
       exit.complete(code);
@@ -550,8 +554,8 @@ public final class DeviceProcesses {
     @Override
     public void destroy() {
       if (run.children.remove(id) == null) return;
-      run.event("childInput", new Protocol.Json().put("child", id).put("end", true));
-      ended(143, new byte[0], new byte[0]);
+      run.event("childInput", new Protocol.Json().put("child", id).put("kill", true));
+      ended(143);
     }
   }
 

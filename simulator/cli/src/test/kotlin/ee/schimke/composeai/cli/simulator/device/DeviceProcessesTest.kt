@@ -127,11 +127,32 @@ class DeviceProcessesTest {
     d.push("server.dex", "dex\n035")
     d.push("note", "hello")
     assertEquals(0, d.shell("CLASSPATH=/data/local/tmp/server.dex app_process / Main child").exit)
-    val answer = d.commands("child").single()
-    assertEquals("0", answer.getValue("code").jsonPrimitive.content)
-    val out = java.util.Base64.getDecoder().decode(answer.getValue("stdout").jsonPrimitive.content)
-    assertEquals("hello", out.decodeToString())
+    val (output, end) = d.commands("child")
+    assertEquals("0", end.getValue("code").jsonPrimitive.content)
+    assertEquals("hello", output.text("stdout"))
   }
+
+  @Test
+  fun `a command's output comes as it is written, and killing it ends what it runs`() =
+    withDevice { d ->
+      d.push("server.dex", "dex\n035")
+      val exit = CompletableFuture<Int>()
+      val line = "CLASSPATH=/data/local/tmp/server.dex app_process / Main nested"
+      Thread { exit.complete(d.shell(line).exit) }.start()
+      // The server kills it once the program it runs has said that it started.
+      d.await { d.commands("stop").isNotEmpty() }
+      assertEquals("143", d.commands("stop").single().getValue("code").jsonPrimitive.content)
+      d.await { d.device.processes.list().size == 1 }
+      d.shell("pkill app_process")
+      assertEquals(143, exit.get(10, TimeUnit.SECONDS))
+      val said = d.commands("child").mapNotNull { it.text("stdout") }
+      assertEquals(listOf("started\n"), said)
+    }
+
+  private fun JsonObject.text(key: String): String? =
+    this[key]?.jsonPrimitive?.content?.let {
+      java.util.Base64.getDecoder().decode(it).decodeToString()
+    }
 
   private class Run(val exit: Int, val out: String, val err: String)
 
@@ -203,7 +224,14 @@ class DeviceProcessesTest {
                   command = ["cat", "/data/local/tmp/note"]
                   send({**event, "kind": "child", "child": "c1", "command": command,
                         "environment": {}})
-          elif op == "child":
+              elif last == "nested":
+                  command = ["sh", "-c", "app_process / Main wait; echo late"]
+                  send({**event, "kind": "child", "child": "c1", "command": command,
+                        "environment": {"CLASSPATH": "/data/local/tmp/server.dex"}})
+          elif op == "child" and "stdout" in msg:
+              if base64.b64decode(msg["stdout"]) == b"started\n":
+                  send({**event, "kind": "childInput", "child": "c1", "kill": True})
+          elif op == "child" and "code" in msg:
               send({**event, "kind": "exit", "code": 0})
           elif op == "stop":
               send({**event, "kind": "exit", "code": msg["code"]})

@@ -39,9 +39,13 @@ final class DeviceProcessRewriter {
     REPLACED.put("java/lang/Runtime.exit(I)V", "exit");
     REPLACED.put("java/lang/Runtime.halt(I)V", "exit");
     REPLACED.put("java/lang/Runtime.addShutdownHook(Ljava/lang/Thread;)V", "addShutdownHook");
-    REPLACED.put("java/lang/Runtime.exec(" + STRING + ")" + PROCESS, "exec");
-    REPLACED.put("java/lang/Runtime.exec([" + STRING + ")" + PROCESS, "exec");
-    REPLACED.put("java/lang/Runtime.exec([" + STRING + "[" + STRING + ")" + PROCESS, "exec");
+    String file = "Ljava/io/File;";
+    for (String command : new String[] {STRING, "[" + STRING}) {
+      REPLACED.put("java/lang/Runtime.exec(" + command + ")" + PROCESS, "exec");
+      REPLACED.put("java/lang/Runtime.exec(" + command + "[" + STRING + ")" + PROCESS, "exec");
+      REPLACED.put(
+          "java/lang/Runtime.exec(" + command + "[" + STRING + file + ")" + PROCESS, "exec");
+    }
     REPLACED.put("java/lang/ProcessBuilder.start()" + PROCESS, "start");
     REPLACED.put("java/lang/Thread.sleep(J)V", "sleep");
     REPLACED.put(

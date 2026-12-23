@@ -894,7 +894,7 @@
         }
       },
       "deviceProcess": {
-        "description": "a program run beside the app as `app_process` runs one on a device: `start` calls the `main` of `class` with `arguments`, its `classes` (JVM jars, converted already) in a class loader and on threads of its own. `System.exit`, the standard streams, the main looper and child processes are the run's, not the simulator's; `files` maps a device directory to the host's. It arrives as `deviceProcess` events (`run`, `kind`): `stdout` / `stderr` with `data` (base64), `child` (a `command` it runs, which a `child` command answers), `childInput`, and `exit` with its `code`. `input` writes to its standard input, `stop` kills it (`stopped`), `list` gives those going (`runs`). The [adb device](#as-a-device-adb-and-android-studio) sends it",
+        "description": "a program run beside the app as `app_process` runs one on a device: `start` calls the `main` of `class` with `arguments`, its `classes` (JVM jars, converted already) in a class loader and on threads of its own. `System.exit`, the standard streams, the main looper and child processes are the run's, not the simulator's; `files` maps a device directory to the host's. It arrives as `deviceProcess` events (`run`, `kind`): `stdout` / `stderr` with `data` (base64), `child` (a `command` it runs, which `child` commands answer: its output as it is written, then its `code`), `childInput` (`data`, `end`, or `kill`), and `exit` with its `code`. `input` writes to its standard input, `stop` kills it (`stopped`), `list` gives those going (`runs`). The [adb device](#as-a-device-adb-and-android-studio) sends it",
         "x-arguments": "`op`? (`list` / `start` / `stop` / `input` / `child`), `run`, `class`, `classes` (`[path]`), `arguments`? (`[string]`), `properties`?, `environment`?, `files`? (`{string: string}`), `code`?, `data`?, `end`?, `child`, `stdout`?, `stderr`?",
         "properties": {
           "op": {
@@ -929,7 +929,7 @@
             "description": "`{device directory: host directory}` (`start`)"
           },
           "code": {
-            "description": "its exit code (`stop`), or a child's (`child`)"
+            "description": "its exit code (`stop`), or a child's once it has ended (`child`)"
           },
           "data": {
             "description": "base64, for its standard input (`input`)"
@@ -941,10 +941,10 @@
             "description": "the child answered (`child`)"
           },
           "stdout": {
-            "description": "base64 (`child`)"
+            "description": "base64, what the child wrote since the last (`child`)"
           },
           "stderr": {
-            "description": "base64 (`child`)"
+            "description": "base64, what the child wrote since the last (`child`)"
           }
         }
       },

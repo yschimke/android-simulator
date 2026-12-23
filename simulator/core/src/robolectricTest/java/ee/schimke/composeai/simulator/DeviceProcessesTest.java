@@ -121,9 +121,22 @@ public class DeviceProcessesTest {
           String said = new String(child.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
           System.out.println(child.waitFor() + " " + said);
           return;
+        case "childKilled":
+          String[] environment = {"a=b"};
+          Runtime runtime = Runtime.getRuntime();
+          report(runtime.exec("serve it", environment, null));
+          report(runtime.exec(new String[] {"serve", "it"}, environment, new File("/")));
+          return;
         default:
           throw new IllegalArgumentException(args[0]);
       }
+    }
+
+    private static void report(Process child) throws Exception {
+      BufferedReader out = new BufferedReader(new InputStreamReader(child.getInputStream()));
+      String line = out.readLine();
+      child.destroy();
+      System.out.println(child.waitFor() + " " + line);
     }
 
     private static void pause() {
@@ -298,8 +311,24 @@ public class DeviceProcessesTest {
     JSONObject child = next("child");
     assertEquals("[\"getprop\",\"a b\"]", child.getJSONArray("command").toString());
     String said = Base64.getEncoder().encodeToString("answer".getBytes(StandardCharsets.UTF_8));
-    command("child", "1", "child", child.getString("child"), "code", 5, "stdout", said);
+    command("child", "1", "child", child.getString("child"), "stdout", said);
+    command("child", "1", "child", child.getString("child"), "code", 5);
     assertEquals("5 answer\n", text("stdout"));
+    assertEquals(0, exit());
+  }
+
+  @Test
+  public void aChildsOutputIsReadWhileItRuns() throws Exception {
+    start("1", "childKilled");
+    for (int i = 0; i < 2; i++) {
+      JSONObject child = next("child");
+      assertEquals("[\"serve\",\"it\"]", child.getJSONArray("command").toString());
+      assertEquals("b", child.getJSONObject("environment").getString("a"));
+      String said = Base64.getEncoder().encodeToString("ready\n".getBytes(StandardCharsets.UTF_8));
+      command("child", "1", "child", child.getString("child"), "stdout", said);
+      assertTrue(next("childInput").getBoolean("kill"));
+      assertEquals("143 ready\n", text("stdout"));
+    }
     assertEquals(0, exit());
   }
 }
