@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.23.0](https://github.com/yschimke/android-simulator/compare/v1.22.0...v1.23.0) (2026-12-23)
+
+
+### Features
+
+* answer ML Kit's on-device model and find an app's own App Functions ([#703](https://github.com/yschimke/android-simulator/issues/703)) ([246f567](https://github.com/yschimke/android-simulator/commit/246f567b94a2f9f0caa1eb15cd9df184eb1d19d4))
+* **firebase:** keep apps off the real Firebase by default ([#704](https://github.com/yschimke/android-simulator/issues/704)) ([9aabe3d](https://github.com/yschimke/android-simulator/commit/9aabe3d89403bbd403e9aaddcef8ebef659d3aed))
+* **launcher:** a Widgets control panel to add, size and configure home screen widgets ([#706](https://github.com/yschimke/android-simulator/issues/706)) ([e901196](https://github.com/yschimke/android-simulator/commit/e9011966c30951dc39cc49fdcca5e3a592ba85d1))
+* **native:** run React Native apps on the ELF loader when asked ([#708](https://github.com/yschimke/android-simulator/issues/708)) ([e8bff4f](https://github.com/yschimke/android-simulator/commit/e8bff4f6c1e2bb61a18a952f9e6c01058b20681a))
+* **service:** accept every repository of an account for PR builds ([#702](https://github.com/yschimke/android-simulator/issues/702)) ([23c3043](https://github.com/yschimke/android-simulator/commit/23c30437c834e9d31d924710ef320e6aa5d37330))
+* **service:** natural scrolling and pinch on the simulator page ([#705](https://github.com/yschimke/android-simulator/issues/705)) ([a8a33f1](https://github.com/yschimke/android-simulator/commit/a8a33f17f20459e6b4cbe709a5d8f7950b21fd8e))
+
+
+### Bug Fixes
+
+* **genai:** give prompts asked at once their own ids ([#709](https://github.com/yschimke/android-simulator/issues/709)) ([b2c1fc2](https://github.com/yschimke/android-simulator/commit/b2c1fc2b958683958d5312eeea42b5daf6d19b84))
+
 ## [1.22.0](https://github.com/yschimke/android-simulator/compare/v1.21.0...v1.22.0) (2026-12-22)
 
 
