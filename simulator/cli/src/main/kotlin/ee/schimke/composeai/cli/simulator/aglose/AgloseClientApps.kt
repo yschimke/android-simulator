@@ -8,8 +8,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.CompletableFuture
 
-/** [AgloseApps] over apksim's JVM client, `apksim-launcher.jar`. Loaded by name. */
-@Suppress("unused")
+/** [AgloseApps] over apksim's JVM client, `apksim-launcher.jar`. */
 internal class AgloseClientApps : AgloseApps {
   override fun start(
     launcher: File,

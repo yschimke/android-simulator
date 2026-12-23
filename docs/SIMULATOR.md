@@ -178,16 +178,18 @@ with a renderer and a DEX translator of its own. `android-simulator aglose-bridg
 APK there through that project's JVM client and speaks the control channel, for trying the client as
 a real user of it. No other command starts it but `compare --with aglose`.
 
-The client is in no Maven repository, so the normal build leaves it out and the command says so. To
-build with it, make its jar in a checkout of apksim (`scripts/build-client.sh`; live frames need
-[apksim#1247](https://github.com/aglose/apksim/pull/1247)) and name it:
+The client is built in, from a [release of our fork](https://github.com/yschimke/apksim/releases)
+that the version catalog pins. apksim itself is not: name an installation or a checkout of it.
 
 ```sh
-./gradlew :simulator-cli:installDist -Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar
 export ANDROID_SIMULATOR_AGLOSE_APKSIM=<apksim>/apksim   # its launcher; on Linux it needs a JDK 24 in APKSIM_JAVA
 android-simulator aglose-bridge app.apk --window          # in the simulator's own desktop window
 android-simulator compare app.apk --with aglose --steps steps.jsonl
 ```
+
+To build with another client, name its jar (`scripts/build-client.sh` in apksim makes it):
+`-Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar`. Live frames need
+[apksim#1247](https://github.com/aglose/apksim/pull/1247) in the apksim that runs, or our fork's.
 
 It answers these commands, and refuses any other command or field by name, `logcat`,
 `startActivity` and `broadcast` among them. Replies keep the simulator's field names but hold only
