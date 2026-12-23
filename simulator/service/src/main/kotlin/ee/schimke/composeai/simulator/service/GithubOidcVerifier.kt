@@ -148,7 +148,11 @@ class GithubOidcVerifier(
     val ownerId =
       payloadJson.long("repository_owner_id")
         ?: return Result.Rejected("OIDC token is missing repository_owner_id")
-    if (repoId != project.repositoryId || ownerId != project.ownerId) {
+    // An owner's default pins the owner only; workflow_ref, below, ties the token to projectName.
+    val repositoryMatches =
+      project.repositoryId == SimulatorProjectConfig.ANY_REPOSITORY ||
+        repoId == project.repositoryId
+    if (!repositoryMatches || ownerId != project.ownerId) {
       return Result.Rejected(
         "OIDC repository_id/owner_id ($repoId/$ownerId) do not match project $projectName",
       )

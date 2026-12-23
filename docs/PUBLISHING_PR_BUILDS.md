@@ -50,3 +50,18 @@ The server's operator registers the repository with `PUT /admin/sim/projects/{ow
 
 `gh api repos/{owner}/{repo} --jq '.id, .owner.id'` prints the two ids. `publishers` must match the
 caller's. The app has no network unless `network` and `allowHosts` allow it.
+
+### A whole account
+
+`PUT /admin/sim/owners/{owner}` accepts every repository of a GitHub account or organisation, with
+the same settings and no `repositoryId`:
+
+```json
+{"ownerId": 987654, "publishers": "write"}
+```
+
+A repository registered itself uses its own settings instead, all of them: register one that needs
+network hosts, a default branch other than `main`, or another `publishers`. Each repository still
+needs steps 1 and 2, and a publisher's role is checked on that repository. Everyone who can publish
+from any of the account's repositories can run code on the server, so accept only accounts you trust.
+`DELETE` on the same path withdraws it and ends the builds that relied on it.
