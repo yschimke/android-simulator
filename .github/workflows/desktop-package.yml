@@ -107,15 +107,17 @@ jobs:
           COMPOSE_PREVIEW_SIMULATOR_JAVA: ${{ steps.jdk21.outputs.path }}
         run: |
           set -euo pipefail
+          elf_loader=auto
           if [[ -n "$RELEASE_TAG" ]]; then
             export SIMULATOR_VERSION="${RELEASE_TAG#v}"
+            elf_loader=released
           fi
           # The bionic stand-ins (lib-bionic/) and the Flutter shim (lib-flutter/) are Linux x86_64
           # binaries: the .deb alone has them.
           bionic=false
           if [[ "$RUNNER_OS" == Linux ]]; then bionic=true; fi
           ./gradlew :simulator-cli:packageInstaller -Pandroid-simulator.systemApps=true \
-            -Pandroid-simulator.elfLoader=true "-Pandroid-simulator.bionic=$bionic" --stacktrace
+            "-Pandroid-simulator.elfLoader=$elf_loader" "-Pandroid-simulator.bionic=$bionic" --stacktrace
 
       # The .deb as a person gets it: installed with apt, on PATH, recommending bubblewrap, gone
       # again with apt remove.

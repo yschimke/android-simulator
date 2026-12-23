@@ -37,6 +37,12 @@ lwjgl = "3.4.3"
 # archive's SHA-256 from the release's SHA256SUMS. Bump both together, once angle.yml has published.
 angle = "angle-df9c59dcacff-2"
 angleSha256 = "21c8522bd656cf9aca18709ea2a8390be64753bb13af9d83e4b39051e404160f"
+# The release of host-natives/elfloader that the distribution carries (`lib-elfloader/`), and its
+# archives' SHA-256s from the release's SHA256SUMS. Bump all three together, once elfloader.yml has
+# published a change to its sources: until then the loader is compiled where it is built.
+elfloader = "elfloader-296779dd54bc"
+elfloaderLinuxX64Sha256 = "a85db6960ce21dcd6aba6f232efffab3896860d33734fa70dabc6c3bad4f0d26"
+elfloaderMacosArm64Sha256 = "ac1a43477f7e3018f1ebf97374c71fdfce3ac7a66d878f87d53c27b4b5d94d6d"
 maven-publish = "0.37.0"
 okhttp = "5.5.1"
 shark = "2.14"

@@ -37,8 +37,8 @@ val androidJar: Provider<File> =
         )
     }
 
-// The ELF loader's native side (`:simulator-aglose-apksim:buildElfLoader`), for ElfLibrariesTest;
-// empty on a machine that does not build it, where the test skips.
+// The ELF loader's native side (`:simulator-aglose-apksim:stageElfLoader`), for ElfLibrariesTest;
+// the test skips where it has none for the machine.
 val elfLoader =
   configurations.create("elfLoader") {
     isCanBeResolved = true

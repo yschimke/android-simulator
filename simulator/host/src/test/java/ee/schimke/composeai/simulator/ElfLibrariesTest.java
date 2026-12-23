@@ -51,6 +51,8 @@ public class ElfLibrariesTest {
   @BeforeClass
   public static void ready() throws IOException {
     boolean mac = System.getProperty("os.name").startsWith("Mac");
+    // The loaders staged are for other machines too.
+    if (!System.getProperty("os.arch").equals(mac ? "aarch64" : "amd64")) return;
     String built = System.getProperty("composeai.simulator.test.elfLoader", "");
     File loader =
         new File(
@@ -72,7 +74,7 @@ public class ElfLibrariesTest {
 
   @Before
   public void activate() {
-    assumeTrue("the ELF loader is not built on this machine", readied != null);
+    assumeTrue("there is no ELF loader for this machine", readied != null);
     System.setProperty(ElfLibraries.PROPERTY, readied.getPath());
   }
 

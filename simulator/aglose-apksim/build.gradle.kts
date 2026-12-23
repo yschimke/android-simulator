@@ -9,7 +9,12 @@
 //
 // The rest of `dev.apksim` is the Java side of apksim's ELF loader, whose native side is
 // host-natives/elfloader (docs/design/SIMULATOR_NATIVE_LIBRARIES.md): it runs inside the sandbox.
+import ee.schimke.composeai.buildlogic.ReleaseDownload
+import java.io.ByteArrayOutputStream
 import java.util.Properties
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+import org.gradle.work.DisableCachingByDefault
 
 plugins {
   id("composeai.base-conventions")
@@ -61,59 +66,134 @@ dependencies {
   testImplementation(libs.robolectricShadowapi) { isTransitive = false }
 }
 
-// The ELF loader's native side, for the machine building it (host-natives/elfloader/build.sh): on a
-// Mac with Apple silicon (Xcode's command line tools, macOS 14.4's SDK or later) or Linux x86_64
-// with gcc, and by default wherever that is so. `-Pandroid-simulator.elfLoader=true|false` says so
-// either way. `:simulator-cli` ships it as `lib-elfloader/`, and `:simulator-host` tests with it.
-val elfLoaderPlatform: String? =
-  when (System.getProperty("os.name") to System.getProperty("os.arch")) {
-    "Mac OS X" to "aarch64" -> "macos-arm64"
-    "Linux" to "amd64" -> "linux-x86_64"
-    else -> null
-  }
-val elfLoaderCompiler = if (elfLoaderPlatform == "macos-arm64") "clang" else "gcc"
-val includeElfLoader =
+// The ELF loader's native side (host-natives/elfloader), for macOS arm64 and Linux x86_64:
+// `:simulator-cli` ships it as `lib-elfloader/`, and `:simulator-host` tests with it.
+//
+// It comes from the release the version catalog pins, for both hosts, so neither a compiler nor the
+// other host is needed. Where host-natives/elfloader differs from that release's sources, it is
+// compiled instead (build.sh), for the machine building it alone. `-Pandroid-simulator.elfLoader`
+// is `auto` (that), `released` (a distribution to publish: fails where the pinned release is not of
+// these sources), `build` (always compiled), or `none`. The default is `auto`, and `none` on
+// Windows, which may have no bash to run tag.sh with.
+val elfLoaderMode =
   providers
     .gradleProperty("android-simulator.elfLoader")
-    .map { it.toBoolean() }
-    .getOrElse(
-      elfLoaderPlatform != null &&
-        (System.getenv("PATH") ?: "").split(File.pathSeparator).any {
-          File(it, elfLoaderCompiler).canExecute()
-        },
-    )
+    .getOrElse(if (System.getProperty("os.name").startsWith("Windows")) "none" else "auto")
 
-val buildElfLoader =
-  tasks.register<Exec>("buildElfLoader") {
-    val source = isolated.rootProject.projectDirectory.dir("host-natives/elfloader")
-    val out = layout.buildDirectory.dir("elfloader")
-    // The JDK whose JNI and JVMTI headers it compiles against.
-    val jdk =
-      javaToolchains.launcherFor(java.toolchain).map {
-        it.metadata.installationPath.asFile.absolutePath
-      }
-    val platform = elfLoaderPlatform ?: "unsupported"
-    inputs.dir(source).withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.property("platform", platform)
-    outputs.dir(out)
-    doFirst {
-      out.get().asFile.deleteRecursively()
-      environment("JAVA_HOME", jdk.get())
+check(elfLoaderMode in setOf("auto", "released", "build", "none")) {
+  "android-simulator.elfLoader is auto, released, build or none, not $elfLoaderMode"
+}
+
+@DisableCachingByDefault(because = "A small download, or a build for this machine alone")
+abstract class StageElfLoaderTask
+@Inject
+constructor(
+  private val exec: ExecOperations,
+  private val files: FileSystemOperations,
+  private val archives: ArchiveOperations,
+) : DefaultTask() {
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val source: DirectoryProperty
+
+  @get:Input abstract val mode: Property<String>
+
+  @get:Input abstract val release: Property<String>
+
+  /** The SHA-256 of each platform's archive in [release]. */
+  @get:Input abstract val sha256: MapProperty<String, String>
+
+  /** The JDK whose JNI and JVMTI headers a build here compiles against. */
+  @get:Internal abstract val jdk: Property<String>
+
+  @get:OutputDirectory abstract val output: DirectoryProperty
+
+  @TaskAction
+  fun stage() {
+    files.delete { delete(output) }
+    output.get().asFile.mkdirs()
+    if (mode.get() == "build") return compile()
+    val sources = tag()
+    if (sources == release.get()) return download()
+    val message =
+      "host-natives/elfloader is $sources, and the version catalog pins ${release.get()}"
+    check(mode.get() == "auto") {
+      "$message: bump `elfloader` and its hashes to the release elfloader.yml published"
     }
-    commandLine(
-      "bash",
-      source.file("build.sh").asFile.absolutePath,
-      out.get().dir(platform).asFile.absolutePath,
-    )
+    logger.lifecycle("$message: compiling it for this machine alone")
+    compile()
   }
 
-// `<platform>/libelfloader.{dylib,so}`; empty where the loader is not built.
+  private fun tag(): String {
+    val out = ByteArrayOutputStream()
+    exec.exec {
+      commandLine("bash", source.file("tag.sh").get().asFile.path)
+      standardOutput = out
+    }
+    return out.toString().trim()
+  }
+
+  private fun download() {
+    for ((platform, hash) in sha256.get()) {
+      val archive = ReleaseDownload.fetch(release.get(), "elfloader-$platform.tar.gz", hash)
+      val tar = File(temporaryDir, "$platform.tar.gz").apply { writeBytes(archive) }
+      files.copy {
+        from(archives.tarTree(archives.gzip(tar)))
+        into(output.dir(platform))
+      }
+    }
+  }
+
+  private fun compile() {
+    val (platform, compiler) =
+      when (System.getProperty("os.name") to System.getProperty("os.arch")) {
+        "Mac OS X" to "aarch64" -> "macos-arm64" to "clang"
+        "Linux" to "amd64" -> "linux-x86_64" to "gcc"
+        else -> null to ""
+      }
+    val found =
+      platform != null &&
+        System.getenv("PATH").orEmpty().split(File.pathSeparator).any {
+          File(it, compiler).canExecute()
+        }
+    if (!found) {
+      check(mode.get() == "auto") {
+        "the ELF loader needs $compiler, on macOS arm64 or Linux x86_64"
+      }
+      logger.warn("no ELF loader: it needs a compiler, on macOS arm64 or Linux x86_64")
+      return
+    }
+    exec.exec {
+      environment("JAVA_HOME", jdk.get())
+      commandLine(
+        "bash",
+        source.file("build.sh").get().asFile.path,
+        output.dir(platform!!).get().asFile.path,
+      )
+    }
+  }
+}
+
+val stageElfLoader =
+  tasks.register<StageElfLoaderTask>("stageElfLoader") {
+    source.set(isolated.rootProject.projectDirectory.dir("host-natives/elfloader"))
+    mode.set(elfLoaderMode)
+    release.set(libs.versions.elfloader)
+    sha256.put("macos-arm64", libs.versions.elfloaderMacosArm64Sha256)
+    sha256.put("linux-x86_64", libs.versions.elfloaderLinuxX64Sha256)
+    jdk.set(
+      javaToolchains.launcherFor(java.toolchain).map {
+        it.metadata.installationPath.asFile.absolutePath
+      },
+    )
+    output.set(layout.buildDirectory.dir("elfloader"))
+  }
+
+// `<platform>/libelfloader.{dylib,so}`; empty where there is no loader.
 val elfLoader =
   configurations.create("elfLoader") {
     isCanBeConsumed = true
     isCanBeResolved = false
   }
 
-if (includeElfLoader) {
-  artifacts.add(elfLoader.name, layout.buildDirectory.dir("elfloader")) { builtBy(buildElfLoader) }
-}
+if (elfLoaderMode != "none") artifacts.add(elfLoader.name, stageElfLoader)

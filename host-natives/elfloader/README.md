@@ -20,6 +20,10 @@ It is [apksim](https://github.com/aglose/apksim)'s (Apache-2.0, `upstream/LICENS
   `compat.h` has what a glibc older than 2.38 lacks.
 - `.github/workflows/elfloader.yml` publishes both builds as the release `tag.sh` names, a hash of
   the sources, whenever they change on `main`.
+- Builds download the release that `gradle/libs.versions.toml` pins (`elfloader` and the two
+  hashes). While the sources differ from it, they compile the loader for their own machine, and a
+  release of android-simulator fails: after a change here lands and `elfloader.yml` has published
+  it, bump the pin. `-Pandroid-simulator.elfLoader=build` always compiles, and `none` leaves it out.
 
 To take a newer apksim, run `sync.sh <apksim checkout> [<commit>]`, then build and run
 `./gradlew :simulator-host:test --tests '*ElfLibrariesTest'`.

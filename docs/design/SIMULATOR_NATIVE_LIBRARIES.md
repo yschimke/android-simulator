@@ -302,9 +302,11 @@ Android C library written over the host's.
 | Linux x86_64 | off; the bionic route serves them | with `on`, `lib/x86_64` ones, in place of the bionic route |
 
 `ANDROID_SIMULATOR_ELF_LOADER` is `on`, `off`, or a directory `host-natives/elfloader/build.sh <dir>`
-wrote. The distribution carries the loader as `lib-elfloader/<platform>/`, for the machine that
-built it: a Mac's comes in the `.dmg` or a build made on a Mac, not in the release tarball, which
-is built on Linux.
+wrote. The distribution carries the loader as `lib-elfloader/<platform>/`, for both hosts, wherever
+it is built: `elfloader.yml` publishes them as a release of their own, which the version catalog
+pins, and `:simulator-aglose-apksim:stageElfLoader` downloads it. Where the loader's sources differ
+from that release's, the build compiles them instead, for its own machine alone
+([bumping it](../../host-natives/elfloader/README.md)).
 
 What a launch does:
 
