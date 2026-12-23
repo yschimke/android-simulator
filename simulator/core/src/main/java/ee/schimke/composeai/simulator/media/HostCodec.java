@@ -300,8 +300,9 @@ public class HostCodec {
             },
             "host-codec " + kind.name);
     reader.setDaemon(true);
-    reader.start();
+    // Before its output is read, which goes by what this sets up.
     started(stdin, gen);
+    reader.start();
   }
 
   private void writeStreamHeaderLocked() throws IOException {
