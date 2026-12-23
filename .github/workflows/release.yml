@@ -271,8 +271,12 @@ jobs:
           gh release upload "${TAG}" --clobber "$image".part* "$image.sha256"
 
   publish-maven:
-    # `ee.schimke.composeai:simulator-launch` (AppSimulatorLauncher and what it shares with the CLI)
-    # and `ee.schimke.composeai:simulator-plugin-api` (the public SimulatorPlugin SPI for apps).
+    # `ee.schimke.composeai:simulator-launch` (AppSimulatorLauncher and what it shares with the CLI),
+    # `simulator-plugin-api` (the public SimulatorPlugin SPI for apps), `simulator-testing` (driving
+    # an app from JVM tests) and `simulator-device` (the rule for androidTest suites), each only when
+    # it changed since the version Central has: .github/scripts/maven-publish-plan.sh. The other
+    # artifacts here (simulator-service, the CLI) build them from source, so a skipped one changes
+    # nothing for them.
     # Needs the repository secrets MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD, SIGNING_KEY,
     # SIGNING_KEY_ID and SIGNING_KEY_PASSWORD.
     needs: release-please
@@ -286,10 +290,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-please.outputs.publish_tag }}
+          # The plan compares each module with the tag it last published at.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Derive version from tag
         run: echo "SIMULATOR_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      # A tag from before the plan (release recovery) publishes the two it did. Recovery also re-runs this job
+      # for a release whose artifacts Central may already hold, and Central refuses a version twice:
+      # leave out any that is there.
+      - name: Plan which artifacts to publish
+        id: plan
+        run: |
+          set -euo pipefail
+          if [ -x .github/scripts/maven-publish-plan.sh ]; then
+            planned="$(.github/scripts/maven-publish-plan.sh --head "$TAG")"
+          else
+            planned="simulator-launch simulator-plugin-api"
+          fi
+          base=https://repo1.maven.org/maven2/ee/schimke/composeai
+          tasks=()
+          for artifact in $planned; do
+            pom="$base/$artifact/$SIMULATOR_VERSION/$artifact-$SIMULATOR_VERSION.pom"
+            if curl --fail --silent --head --location --retry 3 -o /dev/null "$pom"; then
+              echo "::notice::$artifact $SIMULATOR_VERSION is already on Maven Central"
+            else
+              tasks+=(":$artifact:publishAndReleaseToMavenCentral")
+            fi
+          done
+          echo "::notice::Publishing to Maven Central: ${tasks[*]:-nothing}"
+          echo "tasks=${tasks[*]}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -317,33 +348,19 @@ jobs:
           cache-provider: basic
           cache-read-only: true
 
-      # Release recovery (publish_tag) re-runs this job for a release whose artifacts Central may
-      # already hold, and Central refuses a version twice: skip the publish when both are there.
-      - name: Check whether Central already has this version
-        id: central
-        run: |
-          set -euo pipefail
-          base=https://repo1.maven.org/maven2/ee/schimke/composeai
-          published=true
-          for artifact in simulator-launch simulator-plugin-api; do
-            pom="$base/$artifact/$SIMULATOR_VERSION/$artifact-$SIMULATOR_VERSION.pom"
-            if curl --fail --silent --head --location --retry 3 -o /dev/null "$pom"; then
-              echo "::notice::$artifact $SIMULATOR_VERSION is already on Maven Central"
-            else
-              published=false
-            fi
-          done
-          echo "published=$published" >> "$GITHUB_OUTPUT"
-
       - name: Publish to Maven Central
-        if: steps.central.outputs.published != 'true'
+        if: steps.plan.outputs.tasks != ''
         env:
+          TASKS: ${{ steps.plan.outputs.tasks }}
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew :simulator-launch:publishAndReleaseToMavenCentral :simulator-plugin-api:publishAndReleaseToMavenCentral --no-configuration-cache
+        run: |
+          set -euo pipefail
+          read -ra tasks <<<"$TASKS"
+          ./gradlew "${tasks[@]}" --no-configuration-cache
 
   publish-installers:
     # The CLI's deb, msi and dmg installers (jpackage, with Java 21), attached to the draft beside
@@ -425,6 +442,8 @@ jobs:
       actions: write
       contents: write
       pull-requests: write
+    outputs:
+      pr: ${{ steps.release-pr.outputs.pr }}
     steps:
       # A release PR merged while release-please is updating it leaves release-please rebuilding
       # it from the release before, on top of the merge: a second PR for the version just released
@@ -458,3 +477,24 @@ jobs:
           gh workflow run ci.yml --ref "$RELEASE_BRANCH"
           gh workflow run pr-title.yml --ref "$RELEASE_BRANCH" -f pr="$RELEASE_PR"
           gh workflow run no-agent-attribution.yml --ref "$RELEASE_BRANCH" -f pr="$RELEASE_PR"
+
+  # Which Maven coordinates merging the release PR would publish, as one comment on that PR, edited
+  # as the PR changes. The same plan publish-maven runs, against the PR's head. It never fails.
+  release-pr-publish-plan:
+    needs: update-release-pr
+    if: ${{ !cancelled() && needs.update-release-pr.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Comment the publish plan on the release PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RP_PR: ${{ needs.update-release-pr.outputs.pr }}
+        run: .github/scripts/release-pr-publish-plan.sh

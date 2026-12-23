@@ -273,6 +273,9 @@ jobs:
       - name: Test the developer scripts (apk_triage.py, wire_check.py)
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
+      - name: Test which Maven artifacts a release publishes
+        run: .github/scripts/test-maven-publish-plan.sh
+
       - name: Test the web previews' comment
         run: python3 -m unittest discover -s .github/web-preview -p 'test_*.py'
 

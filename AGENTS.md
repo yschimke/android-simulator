@@ -117,3 +117,9 @@ scripts/run-at.sh HEAD~1 host-natives --with host-natives/test_bionic_libc.py --
 `release-please` cuts a draft release from the PR titles; `release.yml` builds and attaches
 `android-simulator-<version>.tar.gz` (containing `bin/android-simulator`, `lib/`, `lib-simulator/`,
 `lib-dex2jar/`, `lib-bionic/`, `lib-flutter/`, `lib-elfloader/`, and `lib-angle/`), then publishes the release.
+
+`simulator-launch`, `simulator-plugin-api`, `simulator-testing` and `simulator-device` (every module
+that applies `composeai.maven-publishing`) also go to Maven Central, each only in a release that
+changes it: `.github/scripts/maven-publish-plan.sh` decides, and a comment on the release PR lists
+what merging it publishes. A skipped artifact stays at its last version, so its newest version can be
+older than the newest release.
