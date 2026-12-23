@@ -11,6 +11,7 @@ import android.content.pm.InstrumentationInfo;
 import android.database.DatabaseErrorHandler;
 import android.database.sqlite.SQLiteDatabase;
 import android.os.Bundle;
+import android.os.Looper;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
@@ -27,6 +28,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
@@ -363,12 +365,12 @@ public final class HelperInstrumentations {
       end(0, results);
     }
 
-    /** Ends the run once: a device kills the process, here its threads are interrupted. */
+    /** Ends the run once: a device kills the process, here its threads are told to stop. */
     boolean end(int code, Bundle results) {
       if (!ended.compareAndSet(false, true)) return false;
       RUNS.remove(instrumentation);
       event("finished", code, results);
-      threads.interrupt();
+      stop(threads);
       return true;
     }
 
@@ -393,6 +395,19 @@ public final class HelperInstrumentations {
               .put("results", values)
               .object());
     }
+  }
+
+  /**
+   * Quits the loopers of {@code threads}, then interrupts them all. In that order: a looper's wait puts
+   * an interrupt back and waits again, so one that is only interrupted spins for good.
+   */
+  static void stop(ThreadGroup threads) {
+    for (Looper looper : ShadowLooper.getAllLoopers()) {
+      ThreadGroup group = looper.getThread().getThreadGroup();
+      // Null once the thread has ended.
+      if (group != null && threads.parentOf(group)) looper.quit();
+    }
+    threads.interrupt();
   }
 
   /** A run's threads: the one {@code start()} makes, and every one started from it. */

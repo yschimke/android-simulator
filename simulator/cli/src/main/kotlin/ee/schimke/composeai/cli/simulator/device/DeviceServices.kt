@@ -78,9 +78,9 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
       service == "sync" -> sync
       service == "tcp" -> {
         val port = argument.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
-        AdbService { stream -> forwardTcp(port, stream) }
+        Forward { connectTcp(port) }
       }
-      service in LOCAL_SOCKETS -> AdbService { stream -> forwardLocal(name, stream) }
+      service in LOCAL_SOCKETS -> Forward { connectLocal(name) }
       service == "reverse" -> AdbService { stream -> reverse(argument, stream) }
       service == "reboot" -> AdbService { device.reboot() }
       service == "root" -> AdbService { it.write("adbd is already running as root\n") }
@@ -162,36 +162,44 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
     }
   }
 
-  /** `tcp:<port>` — bridges an `adb forward` stream to a loopback socket on [port]. */
-  private fun forwardTcp(port: Int, stream: AdbDeviceServer.AdbStream) {
-    val socket =
-      try {
-        Socket().apply {
-          connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2_000)
-          tcpNoDelay = true
-        }
-      } catch (e: IOException) {
-        device.log("adb tcp:$port connect failed: ${e.message}")
-        return
-      }
-    bridge(Peer.of(socket), stream)
+  /** An `adb forward` stream, bridged to what [connect] reaches and refused when that is null. */
+  private inner class Forward(private val connect: () -> Peer?) : AdbService {
+    override fun accept(): AdbService? {
+      val peer = connect() ?: return null
+      return AdbService { stream -> bridge(peer, stream) }
+    }
+
+    override fun run(stream: AdbDeviceServer.AdbStream) {
+      accept()?.run(stream)
+    }
   }
 
-  /** `localabstract:<name>` — bridges a stream to a server on a local socket of the device's. */
-  private fun forwardLocal(name: String, stream: AdbDeviceServer.AdbStream) {
-    val channel =
-      try {
-        val path = localSocket("find", name) ?: throw IOException("no server listens on it")
-        SocketChannel.open(UnixDomainSocketAddress.of(path))
-      } catch (e: IOException) {
-        device.log("adb $name connect failed: ${e.message}")
-        return
-      } catch (e: SimulatorLink.SimulatorError) {
-        device.log("adb $name connect failed: ${e.message}")
-        return
-      }
-    bridge(Peer.of(channel), stream)
+  /** `tcp:<port>` — a loopback socket on [port], null when nothing listens there. */
+  private fun connectTcp(port: Int): Peer? {
+    val socket = Socket()
+    return try {
+      socket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2_000)
+      socket.tcpNoDelay = true
+      Peer.of(socket)
+    } catch (e: IOException) {
+      device.log("adb tcp:$port connect failed: ${e.message}")
+      runCatching { socket.close() }
+      null
+    }
   }
+
+  /** `localabstract:<name>` — a server on a local socket of the device's, null when none. */
+  private fun connectLocal(name: String): Peer? =
+    try {
+      val path = localSocket("find", name) ?: throw IOException("no server listens on it")
+      Peer.of(SocketChannel.open(UnixDomainSocketAddress.of(path)))
+    } catch (e: IOException) {
+      device.log("adb $name connect failed: ${e.message}")
+      null
+    } catch (e: SimulatorLink.SimulatorError) {
+      device.log("adb $name connect failed: ${e.message}")
+      null
+    }
 
   /** The host's file for the local socket [name], which the simulator keeps; null when none. */
   private fun localSocket(op: String, name: String): String? =
