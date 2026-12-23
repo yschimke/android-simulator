@@ -67,6 +67,7 @@ dependencies {
   runtimeOnly(project(":simulator-gms-pay"))
   runtimeOnly(project(":simulator-gms-scanner"))
   runtimeOnly(project(":simulator-gms-utilities"))
+  runtimeOnly(project(":simulator-mlkit-genai"))
   runtimeOnly(project(":simulator-glasses"))
   runtimeOnly(project(":simulator-xr"))
   runtimeOnly(project(":simulator-play-billing"))

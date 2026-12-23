@@ -53,6 +53,7 @@ public class SimulatorPluginsTest {
           "gms-scanner",
           "gms-trusted-time",
           "health-connect",
+          "mlkit-genai",
           "play-billing",
           "play-core",
           "play-install-referrer",

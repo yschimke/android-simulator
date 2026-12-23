@@ -147,6 +147,11 @@ PUT /admin/sim/projects/{owner}/{repo}
 Pinning `repositoryId` and `ownerId` matters. The OIDC token carries both, so a deleted-and-recreated
 `owner/repo` with the same name, or a transfer, does not inherit publishing rights.
 
+An operator may also accept a whole account (`PUT /admin/sim/owners/{owner}`). That pins `ownerId`
+only: a repository recreated or transferred into the account is covered, one transferred out is not.
+The token's `workflow_ref` still ties each publish to the repository it names. A project's own
+registration replaces the owner's default whole.
+
 ### Lane 1: a pull request, when a maintainer asks
 
 The default is **off**. Opening or pushing to a PR publishes nothing. Two triggers start a publish,
@@ -500,6 +505,7 @@ goes live at the launcher.
 | `GET /b/{id}` | may-see | the viewer page, with **Run** |
 | `GET /p/{owner}/{repo}/{branch}?variant=` | may-list | redirects to the branch's newest live build (`?start=` kept) |
 | `PUT /admin/sim/projects/{owner}/{repo}` | admin token | registers a project and its policy |
+| `PUT /admin/sim/owners/{owner}` | admin token | the policy for every repository of an account that is not registered itself; pins `ownerId` only |
 | `POST /github/webhook` | App webhook secret (HMAC) | `pull_request.closed`, branch `delete`, App uninstalls |
 
 Uploads are refused, without reading the body, when the project is at `maxLiveBuilds`, when the

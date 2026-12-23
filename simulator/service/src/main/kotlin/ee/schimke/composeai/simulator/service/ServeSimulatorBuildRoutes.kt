@@ -103,6 +103,8 @@ private val BUILD_JSON = Json {
  * - `GET /b/{buildId}` (build viewer page, or 410 tombstone when expired)
  * - `GET /p/{owner}/{repo}/{branch...}?variant=` (redirects to a branch's newest build)
  * - `GET/PUT/DELETE /admin/sim/projects/{owner}/{repo}` & `GET /admin/sim/projects`
+ * - `GET/PUT/DELETE /admin/sim/owners/{owner}` & `GET /admin/sim/owners`: the default for an
+ *   owner's repositories that are not registered themselves
  * - `POST /github/webhook` (HMAC-SHA256 verified `pull_request.closed` and branch `delete`)
  */
 internal fun Route.installSimulatorBuildRoutes(
@@ -229,6 +231,71 @@ internal fun Route.installSimulatorBuildRoutes(
       call.problem(HttpStatusCode.NotFound, "sim_project_unknown", "no project $owner/$repo")
     } else {
       call.respond(HttpStatusCode.NoContent)
+    }
+  }
+
+  get("/admin/sim/owners") {
+    if (call.rejectNonOperator()) return@get
+    val list = withContext(Dispatchers.IO) { builds.listOwners() }
+    call.json(
+      HttpStatusCode.OK,
+      BUILD_JSON.encodeToString(ListSerializer(SimulatorOwnerV1.serializer()), list),
+    )
+  }
+
+  get("/admin/sim/owners/{owner}") {
+    if (call.rejectNonOperator()) return@get
+    val name = call.parameters["owner"].orEmpty()
+    val owner = withContext(Dispatchers.IO) { builds.getOwner(name) }
+    if (owner == null) {
+      call.problem(HttpStatusCode.NotFound, "sim_owner_unknown", "no owner $name")
+    } else {
+      call.json(
+        HttpStatusCode.OK,
+        BUILD_JSON.encodeToString(SimulatorOwnerV1.serializer(), owner),
+      )
+    }
+  }
+
+  put("/admin/sim/owners/{owner}") {
+    if (call.rejectNonOperator()) return@put
+    val name = call.parameters["owner"].orEmpty()
+    val raw =
+      withContext(Dispatchers.IO) { call.receiveStream().use { readCappedBytes(it, 256 * 1024L) } }
+        ?: return@put call.problem(
+          HttpStatusCode.PayloadTooLarge,
+          "sim_owner_too_large",
+          "owner config too large",
+        )
+    val config = runCatching {
+      BUILD_JSON.decodeFromString(SimulatorProjectConfig.serializer(), raw.decodeToString())
+    }
+      .getOrElse {
+        return@put call.problem(
+          HttpStatusCode.BadRequest,
+          "sim_owner_invalid",
+          "invalid owner config: ${it.message}",
+        )
+      }
+    val err = withContext(Dispatchers.IO) { builds.putOwner(name, config) }
+    if (err != null) {
+      call.problem(HttpStatusCode.BadRequest, "sim_owner_invalid", err)
+    } else {
+      val saved = withContext(Dispatchers.IO) { builds.getOwner(name) }!!
+      call.json(
+        HttpStatusCode.OK,
+        BUILD_JSON.encodeToString(SimulatorOwnerV1.serializer(), saved),
+      )
+    }
+  }
+
+  delete("/admin/sim/owners/{owner}") {
+    if (call.rejectNonOperator()) return@delete
+    val name = call.parameters["owner"].orEmpty()
+    if (withContext(Dispatchers.IO) { builds.deleteOwner(name) }) {
+      call.respond(HttpStatusCode.NoContent)
+    } else {
+      call.problem(HttpStatusCode.NotFound, "sim_owner_unknown", "no owner $name")
     }
   }
 

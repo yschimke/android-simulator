@@ -123,6 +123,8 @@ public final class AppFunctionMetadata {
     public String asset;
     /** Whether its parameters and response are declared (the typed format). */
     public boolean typed;
+    /** The whole entry as the document the system indexes it as ({@link #indexed}). */
+    public Doc document = new Doc();
 
     final List<Parameter> parameters = new ArrayList<>();
     Type response = Type.of(UNIT);
@@ -161,11 +163,17 @@ public final class AppFunctionMetadata {
   }
 
   private final List<Function> functions = new ArrayList<>();
+  private final List<Doc> componentDocuments = new ArrayList<>();
   private final List<String> problems = new ArrayList<>();
 
   /** The functions, in the order their assets and the assets' entries declare them. */
   public List<Function> functions() {
     return Collections.unmodifiableList(functions);
+  }
+
+  /** The files' shared types, as the documents the system indexes for the package. */
+  public List<Doc> componentDocuments() {
+    return Collections.unmodifiableList(componentDocuments);
   }
 
   /** Assets that look like App Functions metadata but could not be read, and why. */
@@ -204,14 +212,22 @@ public final class AppFunctionMetadata {
     try {
       Map<String, Type> components = new LinkedHashMap<>();
       for (Element child : children(root)) {
-        if (child.getTagName().equals("AppFunctionComponentMetadataDocument")) {
+        if (child.getTagName().equals(COMPONENTS_DOCUMENT)) {
           readComponents(child, components);
+          componentDocuments.add(indexed(child, COMPONENTS_DOCUMENT));
         }
       }
       for (Element child : children(root)) {
         if (!child.getTagName().equals("appfunction")) continue;
         Function f = readFunction(child, components);
         f.asset = asset;
+        f.document = indexed(child, "AppFunctionStaticMetadata");
+        // A platform AppFunctionMetadata can't be read without a scope; most files declare none.
+        if (!f.document.properties.containsKey("scope")) {
+          Prop scope = new Prop(Kind.STRING);
+          scope.values.add("global");
+          f.document.properties.put("scope", scope);
+        }
         if (f.id == null || f.id.isEmpty()) continue;
         Function existing = function(f.id);
         if (existing == null) {
@@ -223,6 +239,70 @@ public final class AppFunctionMetadata {
     } catch (RuntimeException e) {
       problems.add(asset + ": " + e);
     }
+  }
+
+  private static final String COMPONENTS_DOCUMENT = "AppFunctionComponentMetadataDocument";
+
+  /** The nested documents' types, by property, in androidx's {@code app_functions_schema.xsd}. */
+  private static final Map<String, String> DOCUMENT_TYPES =
+      Map.ofEntries(
+          Map.entry("parameters", "AppFunctionParameterMetadataDocument"),
+          Map.entry("response", "AppFunctionResponseMetadataDocument"),
+          Map.entry("deprecation", "AppFunctionDeprecationMetadataDocument"),
+          Map.entry("components", COMPONENTS_DOCUMENT),
+          Map.entry("dataTypes", "AppFunctionNamedDataTypeMetadataDocument"),
+          Map.entry("properties", "AppFunctionNamedDataTypeMetadataDocument"),
+          Map.entry("dataTypeMetadata", "AppFunctionDataTypeMetadataDocument"),
+          Map.entry("valueType", "AppFunctionDataTypeMetadataDocument"),
+          Map.entry("itemType", "AppFunctionDataTypeMetadataDocument"),
+          Map.entry("allOf", "AppFunctionDataTypeMetadataDocument"),
+          Map.entry("oneOf", "AppFunctionDataTypeMetadataDocument"),
+          Map.entry("patterns", "AppFunctionStringPatternDocument"));
+
+  private static final Set<String> LONGS =
+      Set.of("type", "schemaVersion", "displayNameStringRes");
+
+  private static final Set<String> BOOLEANS =
+      Set.of(
+          "isNullable",
+          "isRequired",
+          "enabledByDefault",
+          "restrictCallersWithExecuteAppFunctions",
+          "isCompatEnforcementEnabled");
+
+  /**
+   * [element] as the system indexes it: a property per child, typed as {@code
+   * app_functions_schema.xsd} types it, a repeated child's values together. An agent's search gets
+   * this document back, and androidx.appfunctions reads the function's parameters from it.
+   */
+  private static Doc indexed(Element element, String schemaType) {
+    Doc doc = new Doc();
+    doc.schemaType = schemaType;
+    for (Element child : children(element)) {
+      String name = child.getTagName();
+      String nested = DOCUMENT_TYPES.get(name);
+      String text = child.getTextContent().trim();
+      Kind kind =
+          nested != null
+              ? Kind.DOCUMENT
+              : LONGS.contains(name)
+                  ? Kind.LONG
+                  : BOOLEANS.contains(name) ? Kind.BOOLEAN : Kind.STRING;
+      Object value;
+      if (nested != null) {
+        value = indexed(child, nested);
+      } else if (kind == Kind.LONG) {
+        try {
+          value = Long.parseLong(text);
+        } catch (NumberFormatException e) {
+          continue; // A resource reference, say, which no app reads back.
+        }
+      } else {
+        value = kind == Kind.BOOLEAN ? (Object) Boolean.parseBoolean(text) : text;
+      }
+      doc.properties.computeIfAbsent(name, n -> new Prop(kind)).values.add(value);
+    }
+    return doc;
   }
 
   private static void readComponents(Element element, Map<String, Type> into) {

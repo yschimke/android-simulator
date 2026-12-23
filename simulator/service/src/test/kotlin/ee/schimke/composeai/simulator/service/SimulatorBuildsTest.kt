@@ -775,6 +775,92 @@ class SimulatorBuildsTest {
   }
 
   @Test
+  fun `an owner's default covers its repositories, and a registered project replaces it`(
+    @TempDir dir: File,
+  ) {
+    val builds = SimulatorBuildRegistry(File(dir, "sim-builds"))
+    val default = SimulatorProjectConfig(ownerId = 231923L, publishers = "write")
+    assertEquals(null, builds.putOwner("Yschimke", default))
+    assertEquals(listOf("yschimke"), builds.listOwners().map { it.owner })
+    assertEquals(default, builds.getProject("yschimke", "Livery")!!.config)
+    assertEquals("yschimke/livery", builds.getProject("yschimke", "Livery")!!.project)
+    assertEquals(null, builds.getProject("yschimke-other", "livery"))
+    assertTrue(builds.listProjects().isEmpty())
+
+    // A registered project's config wins whole, and an unreadable one does not fall back.
+    assertEquals(null, builds.putProject("yschimke", "cadence", projectConfig))
+    assertEquals(projectConfig, builds.getProject("yschimke", "cadence")!!.config)
+    File(dir, "sim-builds/projects/yschimke_cadence.json").writeText("{")
+    assertEquals(null, builds.getProject("yschimke", "cadence"))
+
+    // An owner pins no repository; a project must.
+    assertTrue(builds.putOwner("yschimke", projectConfig) != null)
+    assertTrue(builds.putProject("yschimke", "livery", default) != null)
+    assertTrue(builds.putOwner("yschimke", default.copy(ownerId = 0)) != null)
+    assertTrue(builds.putOwner("..", default) != null)
+
+    fun publish(project: String): String {
+      val result =
+        builds.createBuild(
+          project = SimulatorProjectV1(project, default),
+          pr = 1,
+          headSha = headSha,
+          publisher = "yschimke",
+          runUrl = null,
+          requestedVisibility = null,
+          body = SimulatorFixtures.phoneApk("dev.example").inputStream(),
+        )
+      return assertIs<SimulatorBuildRegistry.CreateResult.Ok>(result).build.buildId
+    }
+    val covered = publish("yschimke/livery")
+    val registered = publish("yschimke/cadence")
+    assertTrue(builds.deleteOwner("yschimke"))
+    assertTrue(!builds.deleteOwner("yschimke"))
+    assertEquals(null, builds.getProject("yschimke", "livery"))
+    assertEquals(listOf(registered), builds.listLiveBuilds().map { it.buildId })
+    assertTrue(builds.getBuild(covered)!!.expired)
+  }
+
+  @Test
+  fun `oidc verifier takes any repository of a pinned owner, and only as itself`() {
+    val now = 1_700_000_000_000L
+    val verifier =
+      GithubOidcVerifier(
+        expectedAudience = "https://sim.coo.ee",
+        jwksFetcher = { jwksJson("kid-1", keyPair.public as RSAPublicKey) },
+        clock = { now },
+      )
+    val default = SimulatorProjectConfig(ownerId = 231923L)
+    var n = 0
+
+    fun jwt(repository: String, ownerId: String = "231923") =
+      signJwt("kid-1", now / 1000L) {
+        put("jti", "owner-jti-${n++}")
+        put("repository", repository)
+        put("repository_id", "42")
+        put("repository_owner_id", ownerId)
+        put("actor", "yschimke")
+        put("event_name", "issue_comment")
+        put("workflow_ref", "$repository/.github/workflows/sim-publish.yml@refs/heads/main")
+        put("environment", "sim-publish")
+        put("runner_environment", "github-hosted")
+        put("run_attempt", "1")
+      }
+
+    assertIs<GithubOidcVerifier.Result.Ok>(
+      verifier.verify(jwt("yschimke/livery"), default, "yschimke/livery"),
+    )
+    // Another account that took over the name.
+    val renamed = verifier.verify(jwt("yschimke/livery", "666"), default, "yschimke/livery")
+    assertIs<GithubOidcVerifier.Result.Rejected>(renamed)
+    assertTrue(renamed.reason.contains("owner_id"), renamed.reason)
+    // One repository's token never publishes as another of the same owner.
+    val other = verifier.verify(jwt("yschimke/livery"), default, "yschimke/cadence")
+    assertIs<GithubOidcVerifier.Result.Rejected>(other)
+    assertTrue(other.reason.contains("workflow_ref"), other.reason)
+  }
+
+  @Test
   fun `branch builds keep a stable link, replace each other per variant, and end on delete`(
     @TempDir dir: File,
   ) = testApplication {

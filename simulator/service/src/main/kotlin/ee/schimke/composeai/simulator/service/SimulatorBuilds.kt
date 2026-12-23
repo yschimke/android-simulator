@@ -23,11 +23,11 @@ import kotlinx.serialization.json.JsonObject
  * /admin/sim/projects/{owner}/{repo}`).
  *
  * Pinning [repositoryId] and [ownerId] ensures a deleted-and-recreated or transferred repository
- * never inherits publishing rights.
+ * never inherits publishing rights. An owner's default ([SimulatorOwnerV1]) has no [repositoryId].
  */
 @Serializable
 data class SimulatorProjectConfig(
-  val repositoryId: Long,
+  val repositoryId: Long = ANY_REPOSITORY,
   val ownerId: Long,
   val defaultBranch: String = "main",
   val publishWorkflow: String = ".github/workflows/sim-publish.yml",
@@ -86,6 +86,16 @@ data class SimulatorProjectConfig(
 
   fun problem(): String? {
     if (repositoryId <= 0) return "repositoryId must be a positive GitHub repository ID"
+    return policyProblem()
+  }
+
+  /** What is wrong with this as an owner's default, for every repository of [ownerId]. */
+  fun ownerProblem(): String? {
+    if (repositoryId != ANY_REPOSITORY) return "an owner's default takes no repositoryId"
+    return policyProblem()
+  }
+
+  private fun policyProblem(): String? {
     if (ownerId <= 0) return "ownerId must be a positive GitHub owner ID"
     if (defaultBranch.isBlank() || defaultBranch.any { it.isWhitespace() }) {
       return "defaultBranch must be a non-empty branch name"
@@ -152,6 +162,8 @@ data class SimulatorProjectConfig(
   }
 
   companion object {
+    /** [repositoryId] of an owner's default: any repository of the pinned [ownerId]. */
+    const val ANY_REPOSITORY = 0L
     const val MAX_BRANCH_PATTERNS = 20
     const val MAX_BRANCH_TTL_DAYS = 90
     private val BRANCH = Regex("[A-Za-z0-9._/-]{1,200}")
@@ -186,6 +198,12 @@ data class SimulatorProjectConfig(
 }
 
 @Serializable data class SimulatorProjectV1(val project: String, val config: SimulatorProjectConfig)
+
+/**
+ * The policy for every repository of a GitHub account or organisation that is not registered itself
+ * (`PUT /admin/sim/owners/{owner}`). A registered project's own config replaces it whole.
+ */
+@Serializable data class SimulatorOwnerV1(val owner: String, val config: SimulatorProjectConfig)
 
 @Serializable
 data class SimulatorBuildRecord(
@@ -284,6 +302,7 @@ class SimulatorBuildRegistry(
   }
 
   private val projectsDir = File(root, "projects")
+  private val ownersDir = File(root, "owners")
   private val buildsDir = File(root, "builds")
   private val random = SecureRandom()
   private val uploadTokens = ConcurrentHashMap<String, BuildUploadToken>()
@@ -360,10 +379,14 @@ class SimulatorBuildRegistry(
     return getProject(project)
   }
 
+  /** [project]'s own registration, or else its owner's default under the project's name. */
   @Synchronized
   fun getProject(project: String): SimulatorProjectV1? {
     val file = projectFile(project)
-    if (!file.isFile) return null
+    if (!file.isFile) {
+      return getOwner(project.substringBefore('/'))?.let { SimulatorProjectV1(project, it.config) }
+    }
+    // An unreadable registration never falls back to the owner's default, which may allow more.
     return runCatching {
       JSON.decodeFromString(SimulatorProjectV1.serializer(), file.readText())
     }
@@ -390,6 +413,57 @@ class SimulatorBuildRegistry(
     // End every live build of the deleted project.
     for (build in listLiveBuilds(project)) {
       expireBuild(build.buildId, "project_deleted")
+    }
+    return true
+  }
+
+  @Synchronized
+  fun putOwner(owner: String, config: SimulatorProjectConfig): String? {
+    val name = normalizeOwner(owner) ?: return "invalid owner '$owner'"
+    config.ownerProblem()?.let {
+      return it
+    }
+    ownersDir.mkdirs()
+    writeAtomically(
+      ownerFile(name),
+      JSON.encodeToString(SimulatorOwnerV1.serializer(), SimulatorOwnerV1(name, config))
+        .toByteArray(Charsets.UTF_8),
+    )
+    return null
+  }
+
+  @Synchronized
+  fun getOwner(owner: String): SimulatorOwnerV1? {
+    val file = ownerFile(normalizeOwner(owner) ?: return null)
+    if (!file.isFile) return null
+    return runCatching { JSON.decodeFromString(SimulatorOwnerV1.serializer(), file.readText()) }
+      .getOrNull()
+  }
+
+  @Synchronized
+  fun listOwners(): List<SimulatorOwnerV1> =
+    ownersDir
+      .listFiles { f -> f.isFile && f.name.endsWith(".json") }
+      .orEmpty()
+      .mapNotNull { file ->
+        runCatching { JSON.decodeFromString(SimulatorOwnerV1.serializer(), file.readText()) }
+          .getOrNull()
+      }
+      .sortedBy { it.owner }
+
+  /**
+   * Removes [owner]'s default, and ends the builds of its repositories not registered themselves.
+   */
+  @Synchronized
+  fun deleteOwner(owner: String): Boolean {
+    val name = normalizeOwner(owner) ?: return false
+    val file = ownerFile(name)
+    if (!file.isFile) return false
+    file.delete()
+    for (build in listLiveBuilds()) {
+      if (build.project.substringBefore('/') == name && !projectFile(build.project).isFile) {
+        expireBuild(build.buildId, "owner_deleted")
+      }
     }
     return true
   }
@@ -948,6 +1022,8 @@ class SimulatorBuildRegistry(
     return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
   }
 
+  private fun ownerFile(owner: String): File = File(ownersDir, "$owner.json")
+
   private fun projectFile(project: String): File =
     File(projectsDir, project.replace('/', '_') + ".json")
 
@@ -986,6 +1062,9 @@ class SimulatorBuildRegistry(
       prettyPrint = true
       explicitNulls = false
     }
+
+    fun normalizeOwner(owner: String): String? =
+      owner.lowercase().takeIf { SEGMENT.matches(owner) && owner != "." && owner != ".." }
 
     fun normalizeProject(owner: String, repo: String): String? {
       if (!SEGMENT.matches(owner) || !SEGMENT.matches(repo)) return null

@@ -436,4 +436,132 @@ public final class AppFunctions {
 
     private Api36() {}
   }
+
+  /**
+   * What an agent's {@code searchAppFunctions} finds. The types are API 37's, which this module
+   * must compile without, and some of their constructors are hidden: they are made reflectively.
+   */
+  public static final class Api37 {
+    private static final String TYPES = "android.app.appfunctions.";
+
+    /**
+     * [metadata]'s functions that [spec] (an {@code AppFunctionSearchSpec}) asks for, as the {@code
+     * android.app.appfunctions.AppFunctionMetadata} the system returns for [pkg]. An app finds its
+     * own functions without a permission.
+     */
+    public static List<Object> search(AppFunctionMetadata metadata, String pkg, Object spec)
+        throws ReflectiveOperationException {
+      List<Object> found = new ArrayList<>();
+      if (!allows(get(spec, "getPackageNames"), pkg)) return found;
+      Object names = get(spec, "getFunctionNames");
+      Object category = get(spec, "getSchemaCategory");
+      Object schema = get(spec, "getSchemaName");
+      long minVersion = (Long) get(spec, "getMinSchemaVersion");
+      Object scopes = get(spec, "getScopes");
+
+      List<android.app.appsearch.GenericDocument> components = new ArrayList<>();
+      for (AppFunctionMetadata.Doc doc : metadata.componentDocuments()) {
+        components.add(Api36.document(doc));
+      }
+      Class<?> nameType = Class.forName(TYPES + "AppFunctionName");
+      Class<?> schemaType = Class.forName(TYPES + "AppFunctionSchemaMetadata");
+      Class<?> packageType = Class.forName(TYPES + "AppFunctionPackageMetadata");
+      java.lang.reflect.Method createPackage =
+          packageType.getDeclaredMethod("create", String.class, List.class);
+      createPackage.setAccessible(true);
+      Object packageMetadata = createPackage.invoke(null, pkg, components);
+      java.lang.reflect.Constructor<?> create =
+          Class.forName(TYPES + "AppFunctionMetadata")
+              .getDeclaredConstructor(
+                  nameType,
+                  schemaType,
+                  packageType,
+                  android.app.appsearch.GenericDocument.class);
+      create.setAccessible(true);
+      for (AppFunctionMetadata.Function f : metadata.functions()) {
+        Object name = nameType.getConstructor(String.class, String.class).newInstance(pkg, f.id);
+        long version = version(f.schemaVersion);
+        if (!allows(names, name)
+            || (category != null && !category.equals(f.schemaCategory))
+            || (schema != null && !schema.equals(f.schemaName))
+            || version < minVersion) {
+          continue;
+        }
+        Object schemaMetadata =
+            f.schemaCategory == null || f.schemaName == null
+                ? null
+                : schemaType
+                    .getConstructor(String.class, String.class, long.class)
+                    .newInstance(f.schemaCategory, f.schemaName, version);
+        Object entry =
+            create.newInstance(name, schemaMetadata, packageMetadata, Api36.document(f.document));
+        if (allows(scopes, get(entry, "getScope"))) found.add(entry);
+      }
+      return found;
+    }
+
+    /**
+     * The {@code AppFunctionState} of each of [names] ({@code AppFunctionName}s) that [metadata]
+     * declares for [pkg]: enabled as declared.
+     */
+    public static List<Object> states(AppFunctionMetadata metadata, String pkg, List<?> names)
+        throws ReflectiveOperationException {
+      List<Object> states = new ArrayList<>();
+      java.lang.reflect.Constructor<?> create =
+          Class.forName(TYPES + "AppFunctionState")
+              .getDeclaredConstructor(
+                  Class.forName(TYPES + "AppFunctionName"),
+                  boolean.class,
+                  android.util.ArraySet.class);
+      create.setAccessible(true);
+      for (Object name : names) {
+        if (!pkg.equals(get(name, "getPackageName"))) continue;
+        AppFunctionMetadata.Function f =
+            metadata.function((String) get(name, "getFunctionIdentifier"));
+        if (f == null) continue;
+        states.add(create.newInstance(name, f.enabledByDefault, new android.util.ArraySet<>()));
+      }
+      return states;
+    }
+
+    /** An {@code AppFunctionObservation} of functions that never change. */
+    public static Object observation() throws ReflectiveOperationException {
+      Class<?> type = Class.forName(TYPES + "AppFunctionObservation");
+      return java.lang.reflect.Proxy.newProxyInstance(
+          type.getClassLoader(),
+          new Class<?>[] {type},
+          (proxy, method, args) -> {
+            switch (method.getName()) {
+              case "equals":
+                return proxy == args[0];
+              case "hashCode":
+                return System.identityHashCode(proxy);
+              case "toString":
+                return "AppFunctionObservation";
+              default:
+                return null; // cancel()
+            }
+          });
+    }
+
+    /** Whether a search's [filter], where absent or empty means any, lets [value] through. */
+    private static boolean allows(Object filter, Object value) {
+      java.util.Collection<?> allowed = (java.util.Collection<?>) filter;
+      return allowed == null || allowed.isEmpty() || allowed.contains(value);
+    }
+
+    private static Object get(Object target, String getter) throws ReflectiveOperationException {
+      return target.getClass().getMethod(getter).invoke(target);
+    }
+
+    private static long version(String text) {
+      try {
+        return text == null ? 0 : Long.parseLong(text.trim());
+      } catch (NumberFormatException e) {
+        return 0;
+      }
+    }
+
+    private Api37() {}
+  }
 }
