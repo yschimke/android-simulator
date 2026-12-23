@@ -22,8 +22,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ShadowUiAutomation;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
@@ -47,6 +49,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  */
 @Implements(className = "android.app.UiAutomation")
 public class SimulatorShadowUiAutomation extends ShadowUiAutomation {
+
+  @RealObject private UiAutomation realAutomation;
 
   private static final List<LinkedBlockingQueue<AccessibilityEvent>> EVENT_QUEUES =
       new CopyOnWriteArrayList<>();
@@ -74,6 +78,13 @@ public class SimulatorShadowUiAutomation extends ShadowUiAutomation {
     }
   }
 
+  /** Drops the listeners of classes [loader] defined: the process they ran in has ended. */
+  public static void forget(ClassLoader loader) {
+    synchronized (LISTENERS) {
+      LISTENERS.values().removeIf(listener -> listener.getClass().getClassLoader() == loader);
+    }
+  }
+
   private static AccessibilityEvent sealed(AccessibilityEvent event) {
     AccessibilityEvent copy = AccessibilityEvent.obtain(event);
     try {
@@ -82,6 +93,31 @@ public class SimulatorShadowUiAutomation extends ShadowUiAutomation {
       // A platform without the hidden setter: the copy stays writable.
     }
     return copy;
+  }
+
+  /**
+   * One made by a program rather than got from an {@code Instrumentation}: an {@code app_process}
+   * server's own. There is no accessibility service to register with, and nothing here asks one.
+   */
+  @Implementation
+  protected void connect(int flags) {
+    ReflectionHelpers.setField(realAutomation, "mFlags", flags);
+    SimulatorShadowAccessibilityManager.uiAutomationConnected(RuntimeEnvironment.getApplication());
+  }
+
+  @Implementation
+  protected void connect() {
+    connect(0);
+  }
+
+  @Implementation(minSdk = 31)
+  protected void connectWithTimeout(int flags, long timeoutMillis) {
+    connect(flags);
+  }
+
+  @Implementation
+  protected void disconnect() {
+    LISTENERS.remove(this);
   }
 
   @Implementation

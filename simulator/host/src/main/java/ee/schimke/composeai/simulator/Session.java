@@ -1329,6 +1329,10 @@ public final class Session {
         return logcat.command(c);
       case "instrument":
         return HelperInstrumentations.command(c, app, protocol);
+      case "deviceProcess":
+        return DeviceProcesses.command(c, protocol);
+      case "localSocket":
+        return LocalSockets.command(c);
       case "findings":
         return findings.command(c);
       case "errors":

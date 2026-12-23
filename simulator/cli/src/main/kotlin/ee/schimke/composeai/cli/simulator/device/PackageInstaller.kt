@@ -200,15 +200,23 @@ internal class PackageInstaller(private val device: VirtualDevice) {
     return 0
   }
 
-  /** `dumpsys package <pkg>` of a package beside the app: what tools read of it, or null. */
+  /**
+   * `dumpsys package <pkg>`: what tools read of an installed one. Null when the simulator has more
+   * to tell, or knows of the package and this does not.
+   */
   fun dump(pkg: String, out: ShellOutput): Int? {
-    val helper = device.helpers[pkg] ?: return null
+    val helper = device.helpers[pkg]
+    val signals =
+      helper?.signals
+        ?: device.installed?.takeIf { it.packageName == pkg }?.let { ApkRole.signalsOf(it.apk) }
+        ?: return null
     out.line("Packages:")
     out.line("  Package [$pkg] (${Integer.toHexString(pkg.hashCode())}):")
     out.line("    codePath=/data/app/$pkg")
-    out.line("    versionCode=${helper.signals.versionCode ?: 0}")
-    helper.signals.versionName?.let { out.line("    versionName=$it") }
-    return 0
+    out.line("    versionCode=${signals.versionCode ?: 0}")
+    signals.versionName?.let { out.line("    versionName=$it") }
+    // The simulator tells the rest of the app, which it runs; it knows no other package.
+    return if (helper != null) 0 else null
   }
 
   fun apkOf(pkg: String): String? =

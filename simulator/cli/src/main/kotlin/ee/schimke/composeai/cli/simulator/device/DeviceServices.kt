@@ -9,13 +9,21 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.ByteBuffer
+import java.nio.channels.ServerSocketChannel
+import java.nio.channels.SocketChannel
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * The services the virtual device's adb transport opens, by name, as `adbd`'s `service_to_fd`
- * dispatches them. Supports `shell:`, `shell,v2:`, `exec:`, `abb_exec:`, `sync:`, `tcp:` (for `adb
- * forward`), `reverse:` (for `adb reverse`), `reboot:`, `root:`, `unroot:`, `remount:`,
- * `track-jdwp:` / `track-app:` (the simulator JVM's pid), and `jdwp:<pid>` (its debugger).
+ * dispatches them. Supports `shell:`, `shell,v2:`, `exec:`, `abb_exec:`, `sync:`, `tcp:` and
+ * `localabstract:` (for `adb forward`), `reverse:` (for `adb reverse`), `reboot:`, `root:`,
+ * `unroot:`, `remount:`, `track-jdwp:` / `track-app:` (the simulator JVM's pid), and `jdwp:<pid>`
+ * (its debugger).
  */
 internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable {
 
@@ -48,7 +56,11 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
       }
       service == "exec" ->
         AdbService { stream ->
-          device.shell.run(argument, stream.input, ShellOutput(stream.output, stream.output))
+          device.shell.run(
+            argument,
+            stream.input,
+            ShellOutput(stream.output, stream.output, stream::isClosed),
+          )
         }
       service == "abb_exec" ->
         AdbService { stream ->
@@ -57,13 +69,18 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
             if (args.firstOrNull() == "package")
               (listOf("pm") + args.drop(1)).joinToString(" ") { quote(it) }
             else (listOf("cmd") + args).joinToString(" ") { quote(it) }
-          device.shell.run(line, stream.input, ShellOutput(stream.output, stream.output))
+          device.shell.run(
+            line,
+            stream.input,
+            ShellOutput(stream.output, stream.output, stream::isClosed),
+          )
         }
       service == "sync" -> sync
       service == "tcp" -> {
         val port = argument.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
         AdbService { stream -> forwardTcp(port, stream) }
       }
+      service in LOCAL_SOCKETS -> AdbService { stream -> forwardLocal(name, stream) }
       service == "reverse" -> AdbService { stream -> reverse(argument, stream) }
       service == "reboot" -> AdbService { device.reboot() }
       service == "root" -> AdbService { it.write("adbd is already running as root\n") }
@@ -157,8 +174,32 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
         device.log("adb tcp:$port connect failed: ${e.message}")
         return
       }
-    bridge(socket, stream)
+    bridge(Peer.of(socket), stream)
   }
+
+  /** `localabstract:<name>` — bridges a stream to a server on a local socket of the device's. */
+  private fun forwardLocal(name: String, stream: AdbDeviceServer.AdbStream) {
+    val channel =
+      try {
+        val path = localSocket("find", name) ?: throw IOException("no server listens on it")
+        SocketChannel.open(UnixDomainSocketAddress.of(path))
+      } catch (e: IOException) {
+        device.log("adb $name connect failed: ${e.message}")
+        return
+      } catch (e: SimulatorLink.SimulatorError) {
+        device.log("adb $name connect failed: ${e.message}")
+        return
+      }
+    bridge(Peer.of(channel), stream)
+  }
+
+  /** The host's file for the local socket [name], which the simulator keeps; null when none. */
+  private fun localSocket(op: String, name: String): String? =
+    (device
+        .simulator()
+        .request("localSocket", "op" to JsonPrimitive(op), "name" to JsonPrimitive(name))["path"]
+        as? JsonPrimitive)
+      ?.contentOrNull
 
   /**
    * `reverse:<command>` — implements AOSP `adbd`'s reverse-forward service:
@@ -178,9 +219,15 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
         }
         val remote = spec.substring(0, sep)
         val local = spec.substring(sep + 1)
+        if (remote.substringBefore(':') in LOCAL_SOCKETS) {
+          reverseLocal(remote, local, norebind, stream)
+          return
+        }
         if (!remote.startsWith("tcp:")) {
           stream.write(
-            adbFail("unsupported reverse remote '$remote' (only tcp:<port> is supported)"),
+            adbFail(
+              "unsupported reverse remote '$remote' (tcp:<port> and local sockets are supported)",
+            ),
           )
           return
         }
@@ -205,7 +252,8 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
             return
           }
         val boundRemote = "tcp:${server.localPort}"
-        val entry = ReverseForward(boundRemote, local, server, stream.connection)
+        val entry =
+          ReverseForward(boundRemote, local, stream.connection, server) { Peer.of(server.accept()) }
         reverseForwards.put(boundRemote, entry)?.close()
         entry.start()
         if (requestedPort == 0) {
@@ -238,12 +286,84 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
     }
   }
 
+  /** `adb reverse localabstract:<name>`: listens where the device's `LocalSocket` connects. */
+  private fun reverseLocal(
+    remote: String,
+    local: String,
+    norebind: Boolean,
+    stream: AdbDeviceServer.AdbStream,
+  ) {
+    if (norebind && reverseForwards.containsKey(remote)) {
+      stream.write(adbFail("cannot rebind existing socket"))
+      return
+    }
+    reverseForwards.remove(remote)?.close()
+    val server =
+      try {
+        val path = localSocket("reserve", remote) ?: throw IOException("no socket")
+        ServerSocketChannel.open(StandardProtocolFamily.UNIX).apply {
+          bind(UnixDomainSocketAddress.of(path))
+        }
+      } catch (e: IOException) {
+        stream.write(adbFail("cannot bind $remote: ${e.message}"))
+        return
+      } catch (e: SimulatorLink.SimulatorError) {
+        stream.write(adbFail("cannot bind $remote: ${e.message}"))
+        return
+      }
+    val release = AutoCloseable {
+      server.close()
+      localSocket("release", remote)
+    }
+    val entry =
+      ReverseForward(remote, local, stream.connection, release) { Peer.of(server.accept()) }
+    reverseForwards.put(remote, entry)?.close()
+    entry.start()
+    stream.write("OKAY")
+  }
+
+  /** The device's end of a bridged stream: a socket of either kind. */
+  private class Peer(
+    val input: InputStream,
+    val output: OutputStream,
+    private val closing: AutoCloseable,
+  ) : AutoCloseable by closing {
+    companion object {
+      fun of(socket: Socket) = Peer(socket.getInputStream(), socket.getOutputStream(), socket)
+
+      /** Not `Channels`' streams, of which Java 17's reads and writes wait for each other. */
+      fun of(channel: SocketChannel) =
+        Peer(
+          object : InputStream() {
+            override fun read(): Int {
+              val one = ByteArray(1)
+              return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int =
+              channel.read(ByteBuffer.wrap(b, off, len))
+          },
+          object : OutputStream() {
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()))
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+              val buffer = ByteBuffer.wrap(b, off, len)
+              while (buffer.hasRemaining()) channel.write(buffer)
+            }
+          },
+          channel,
+        )
+    }
+  }
+
   private inner class ReverseForward(
     val remote: String,
     val local: String,
-    private val server: ServerSocket,
     private val connection: AdbDeviceServer.Connection,
+    private val server: AutoCloseable,
+    private val accept: () -> Peer,
   ) : AutoCloseable {
+    @Volatile private var closed = false
     val hostPrefix: String = "host-1"
     private var disconnectHook: AutoCloseable? = null
 
@@ -255,10 +375,10 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
       }
       Thread(
           {
-            while (!server.isClosed) {
+            while (!closed) {
               val client =
                 try {
-                  server.accept()
+                  accept()
                 } catch (_: IOException) {
                   break
                 }
@@ -292,19 +412,20 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
     }
 
     override fun close() {
+      closed = true
       disconnectHook?.let { runCatching { it.close() } }
       disconnectHook = null
       runCatching { server.close() }
     }
   }
 
-  private fun bridge(socket: Socket, stream: AdbDeviceServer.AdbStream) {
+  private fun bridge(peer: Peer, stream: AdbDeviceServer.AdbStream) {
     val pumpOut =
       Thread(
           {
             try {
               val buf = ByteArray(32 * 1024)
-              val input = socket.getInputStream()
+              val input = peer.input
               while (true) {
                 val n = input.read(buf)
                 if (n < 0) break
@@ -313,7 +434,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
             } catch (_: IOException) {
               // Socket or stream closed.
             } finally {
-              runCatching { socket.close() }
+              runCatching { peer.close() }
               stream.close()
             }
           },
@@ -325,7 +446,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
         }
     try {
       val buf = ByteArray(32 * 1024)
-      val out = socket.getOutputStream()
+      val out = peer.output
       while (true) {
         val n = stream.input.read(buf)
         if (n < 0) break
@@ -337,7 +458,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
     } catch (_: IOException) {
       // Socket or stream closed.
     } finally {
-      runCatching { socket.close() }
+      runCatching { peer.close() }
       runCatching { pumpOut.join(1_000) }
     }
   }
@@ -347,7 +468,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
 
   /** `shell:` — stdout and stderr on the one stream, no exit code; interactive when empty. */
   private fun shellV1(command: String, stream: AdbDeviceServer.AdbStream) {
-    val out = ShellOutput(stream.output, stream.output)
+    val out = ShellOutput(stream.output, stream.output, stream::isClosed)
     if (command.isBlank()) interactive(stream.input, out)
     else device.shell.run(command, stream.input, out)
   }
@@ -358,7 +479,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
     val stdout = PacketOutput(stream, ShellV2.STDOUT)
     // A pty has one output, as a terminal does.
     val stderr = if (pty) stdout else PacketOutput(stream, ShellV2.STDERR)
-    val out = ShellOutput(stdout, stderr)
+    val out = ShellOutput(stdout, stderr, stream::isClosed)
     val exit =
       if (command.isBlank()) interactive(stdin, out) else device.shell.run(command, stdin, out)
     stdout.flush()
@@ -422,10 +543,12 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
     val keys = Keys()
     val unread = java.util.concurrent.CompletableFuture<List<Int>>()
     val done = java.util.concurrent.CompletableFuture<Int>()
+    val interrupted = java.util.concurrent.atomic.AtomicBoolean()
+    val terminal = crlf(ShellOutput(out.stdout, out.stderr, out.hungUp, interrupted::get))
     Thread(
         {
           val code = runCatching {
-            device.shell.run(text, keys, crlf(out))
+            device.shell.run(text, keys, terminal)
           }
             .getOrElse {
               out.write("${it.message ?: it}\r\n".toByteArray())
@@ -459,7 +582,10 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
       }
       if (c < 0) break
       if (c == 3 || c == 4) {
-        if (c == 3) out.write("^C\r\n".toByteArray())
+        if (c == 3) {
+          out.write("^C\r\n".toByteArray())
+          interrupted.set(true)
+        }
         out.stdout.flush()
         keys.offer(-1)
       }
@@ -530,7 +656,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
 
         override fun flush() = synchronized(lock) { target.flush() }
       }
-    return ShellOutput(wrap(out.stdout), wrap(out.stderr))
+    return ShellOutput(wrap(out.stdout), wrap(out.stderr), out.hungUp, out.interrupted)
   }
 
   /** A terminal in raw mode wants `\r\n`. */
@@ -542,7 +668,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
           target.write(b)
         }
       }
-    return ShellOutput(wrap(out.stdout), wrap(out.stderr))
+    return ShellOutput(wrap(out.stdout), wrap(out.stderr), out.hungUp, out.interrupted)
   }
 
   /** Buffers one stream's output into shell-protocol packets. */
@@ -607,6 +733,9 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
   }
 
   private companion object {
+    /** adb's names for a local socket, by where its name is. */
+    val LOCAL_SOCKETS = setOf("localabstract", "localreserved", "localfilesystem")
+
     /** Quotes an `abb_exec` argument back into a shell word. */
     fun quote(arg: String): String =
       if (arg.isNotEmpty() && arg.all { it.isLetterOrDigit() || it in "-_./:=,+@%" }) arg

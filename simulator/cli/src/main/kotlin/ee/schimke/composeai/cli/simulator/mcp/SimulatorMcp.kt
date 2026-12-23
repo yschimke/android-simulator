@@ -2921,6 +2921,8 @@ class SimulatorMcp(
         "appops" to "adb shell appops, as shell translates it",
         "accessibility" to "uiautomator dump, as shell translates it; hierarchy is the agent's",
         "instrument" to "am instrument of a helper APK, which the adb device converts and sends",
+        "localSocket" to "adb forward and reverse of a local socket, on the adb device",
+        "deviceProcess" to "app_process on the adb device, which converts the classes and sends it",
       )
 
     const val OPEN = "simulator_open"

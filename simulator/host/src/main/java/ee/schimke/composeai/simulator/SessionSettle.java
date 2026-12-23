@@ -50,6 +50,8 @@ final class SessionSettle {
           "systemImage",
           "getprop",
           "instrument",
+          "deviceProcess",
+          "localSocket",
           "accessibility");
 
   /**

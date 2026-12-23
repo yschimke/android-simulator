@@ -8,6 +8,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -21,7 +22,14 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 /** Where a shell command writes: stdout and stderr, kept apart for the v2 shell protocol. */
-internal class ShellOutput(val stdout: OutputStream, val stderr: OutputStream) {
+internal class ShellOutput(
+  val stdout: OutputStream,
+  val stderr: OutputStream,
+  /** Whether the client has closed the stream the command runs in. */
+  val hungUp: () -> Boolean = { false },
+  /** Whether Ctrl-C was typed in the terminal the command runs in. */
+  val interrupted: () -> Boolean = { false },
+) {
   fun write(bytes: ByteArray) = stdout.write(bytes)
 
   fun line(text: String, exit: Int = 0): Int {
@@ -54,13 +62,47 @@ internal class ShellOutput(val stdout: OutputStream, val stderr: OutputStream) {
 internal class DeviceShell(private val device: VirtualDevice) {
 
   /** Runs one shell line; returns its exit code. */
-  fun run(line: String, stdin: InputStream, out: ShellOutput): Int {
+  fun run(line: String, stdin: InputStream, out: ShellOutput): Int =
+    run(line, ConcurrentHashMap(), stdin, out)
+
+  /** Runs one command, its words as given, as a process started with [environment] does. */
+  fun execute(
+    command: List<String>,
+    environment: Map<String, String>,
+    stdin: InputStream,
+    out: ShellOutput,
+  ): Int =
+    try {
+      command(command, ConcurrentHashMap(environment), stdin, out)
+    } catch (e: SimulatorLink.SimulatorError) {
+      out.fail("Error: ${e.message}")
+    } catch (e: InterruptedException) {
+      throw e // Killed, with all it had still to run.
+    } catch (e: Exception) {
+      out.fail("${command.firstOrNull()}: ${e.message ?: e}")
+    }
+
+  private fun run(
+    line: String,
+    environment: MutableMap<String, String>,
+    stdin: InputStream,
+    out: ShellOutput,
+  ): Int {
     val pipeline =
       try {
         ShellSyntax.parse(line)
       } catch (e: IllegalArgumentException) {
         return out.fail("/system/bin/sh: ${e.message}")
       }
+    return runSteps(pipeline, environment, stdin, out)
+  }
+
+  private fun runSteps(
+    pipeline: List<ShellSyntax.Step>,
+    environment: MutableMap<String, String>,
+    stdin: InputStream,
+    out: ShellOutput,
+  ): Int {
     var exit = 0
     // A job in the background keeps the output open, and so the `adb shell` that started it, until
     // it ends, unless its output goes elsewhere.
@@ -74,15 +116,19 @@ internal class DeviceShell(private val device: VirtualDevice) {
       if (list.first().background) {
         val job =
           Thread(
-            { runCatching { runList(list, 0, InputStream.nullInputStream(), out) } },
-            "shell-job-${list.first().commands.first().first()}",
+            {
+              // Its output may outlive the client, which does not end it.
+              val detached = ShellOutput(out.stdout, out.stderr)
+              runCatching { runList(list, 0, environment, InputStream.nullInputStream(), detached) }
+            },
+            "shell-job",
           )
         job.isDaemon = true
         job.start()
         if (list.any { it.redirect == null }) jobs += job
         exit = 0
       } else {
-        exit = runList(list, exit, stdin, out)
+        exit = runList(list, exit, environment, stdin, out)
       }
     }
     jobs.forEach { it.join() }
@@ -93,6 +139,7 @@ internal class DeviceShell(private val device: VirtualDevice) {
   private fun runList(
     list: List<ShellSyntax.Step>,
     lastExit: Int,
+    environment: MutableMap<String, String>,
     stdin: InputStream,
     out: ShellOutput,
   ): Int {
@@ -100,7 +147,7 @@ internal class DeviceShell(private val device: VirtualDevice) {
     for (step in list) {
       if (step.after == ShellSyntax.Joiner.AND && exit != 0) continue
       if (step.after == ShellSyntax.Joiner.OR && exit == 0) continue
-      exit = runPipe(step, exit, stdin, out)
+      exit = runPipe(step, exit, environment, stdin, out)
     }
     return exit
   }
@@ -108,22 +155,33 @@ internal class DeviceShell(private val device: VirtualDevice) {
   private fun runPipe(
     step: ShellSyntax.Step,
     lastExit: Int,
+    environment: MutableMap<String, String>,
     stdin: InputStream,
     out: ShellOutput,
   ): Int {
-    val first = step.commands.first().map { it.replace("\$?", lastExit.toString()) }
+    val group = step.group
+    val first =
+      if (group != null) listOf("{")
+      else step.commands.first().map { it.replace("\$?", lastExit.toString()) }
     val filters =
-      step.commands.drop(1).map { cmd -> cmd.map { it.replace("\$?", lastExit.toString()) } }
-    val buffered = filters.isNotEmpty() || step.redirect != null
+      step.commands.drop(if (group != null) 0 else 1).map { cmd ->
+        cmd.map { it.replace("\$?", lastExit.toString()) }
+      }
+    // Nothing to keep of what a server writes to /dev/null for as long as it runs.
+    val discarded = filters.isEmpty() && step.redirect == "/dev/null"
+    val buffered = !discarded && (filters.isNotEmpty() || step.redirect != null)
     val capture = ByteArrayOutputStream()
-    val target =
-      if (buffered) ShellOutput(capture, if (step.discardErrors) NULL else out.stderr)
-      else if (step.discardErrors) ShellOutput(out.stdout, NULL) else out
+    val stdout = if (buffered) capture else if (discarded) NULL else out.stdout
+    val stderr = if (step.discardErrors) NULL else out.stderr
+    val target = ShellOutput(stdout, stderr, out.hungUp, out.interrupted)
     var exit =
       try {
-        command(first, stdin, target)
+        if (group != null) runSteps(group, environment, stdin, target)
+        else command(first, environment, stdin, target)
       } catch (e: SimulatorLink.SimulatorError) {
         target.fail("Error: ${e.message}")
+      } catch (e: InterruptedException) {
+        throw e
       } catch (e: Exception) {
         target.fail("${first.firstOrNull()}: ${e.message ?: e}")
       }
@@ -185,8 +243,21 @@ internal class DeviceShell(private val device: VirtualDevice) {
     } ?: 10
   }
 
-  private fun command(argv: List<String>, stdin: InputStream, out: ShellOutput): Int {
+  private fun command(
+    argv: List<String>,
+    environment: MutableMap<String, String>,
+    stdin: InputStream,
+    out: ShellOutput,
+  ): Int {
     if (argv.isEmpty()) return 0
+    // `NAME=value … command`: for that command, or with none for the rest of the line.
+    val assignments = argv.takeWhile { ASSIGNMENT.matches(it) }
+    if (assignments.isNotEmpty()) {
+      val assigned = assignments.associate { it.substringBefore('=') to it.substringAfter('=') }
+      val rest = argv.drop(assignments.size)
+      if (rest.isEmpty()) return 0.also { environment += assigned }
+      return command(rest, ConcurrentHashMap(environment + assigned), stdin, out)
+    }
     val name = argv[0].removePrefix("/system/bin/").removePrefix("/system/xbin/")
     val args = argv.drop(1)
     return when (name) {
@@ -218,8 +289,18 @@ internal class DeviceShell(private val device: VirtualDevice) {
       "logcat" -> logcat(args, stdin, out)
       "date" -> date(args, out)
       // `adb logcat` sends `export ANDROID_LOG_TAGS="''"; exec logcat …`.
-      "export" -> 0
-      "exec" -> command(args, stdin, out)
+      "export" -> command(args.filter { ASSIGNMENT.matches(it) }, environment, stdin, out)
+      "exec" -> command(args, environment, stdin, out)
+      "nohup" -> command(args, environment, stdin, ShellOutput(out.stdout, out.stderr))
+      "app_process",
+      "app_process32",
+      "app_process64" -> device.processes.run(args, environment, stdin, out)
+      "sh" -> {
+        val line = args.getOrNull(args.indexOf("-c") + 1)?.takeIf { "-c" in args }
+        if (line == null) out.fail("sh: only sh -c <command> is supported")
+        else run(line, ConcurrentHashMap(environment), stdin, out)
+      }
+      "kill" -> kill(args, out)
       "pm" -> packageManager(argv, args, stdin, out)
       "cmd" ->
         when (args.firstOrNull()) {
@@ -240,7 +321,9 @@ internal class DeviceShell(private val device: VirtualDevice) {
       "killall" ->
         if (args.any { it == "screenrecord" }) {
           if (recordings[device]?.countDown() == null) 1 else 0
-        } else simulator(argv, out)
+        } else if (killProcesses(args, full = name == "pkill" && "-f" in args)) 0
+        // The app is not ended this way, which the simulator says; nothing else is there to end.
+        else if (args.any { it == device.installed?.packageName }) simulator(argv, out) else 1
       "uiautomator" -> uiautomator(argv, args, out)
       "appops" -> if (namesHelper(args)) 0 else simulator(argv, out)
       "ls" -> files.ls(args, out)
@@ -284,6 +367,8 @@ internal class DeviceShell(private val device: VirtualDevice) {
   private fun pidof(args: List<String>, out: ShellOutput): Int {
     val names = args.filter { !it.startsWith("-") }
     if (names.isEmpty()) return out.fail("pidof: needs an argument")
+    val processes = device.processes.list().filter { it.name in names }
+    if (processes.isNotEmpty()) return out.line(processes.joinToString(" ") { "${it.pid}" })
     if (names.none(::running)) return 1
     return out.line(device.simulator().pid.toString())
   }
@@ -303,6 +388,11 @@ internal class DeviceShell(private val device: VirtualDevice) {
         (listOfNotNull(device.installed?.packageName) + device.helpers.keys.sorted()).filter(
           ::running,
         )
+    data class Entry(val pid: String, val name: String, val line: String, val user: String)
+    val entries =
+      names.map {
+        Entry(pid, it, it, if (it == VirtualDevice.SYSTEM_PACKAGE) "system" else "u0_a100")
+      } + device.processes.list().map { Entry(it.pid.toString(), it.name, it.commandLine, "shell") }
     val fields =
       args
         .zipWithNext()
@@ -311,16 +401,16 @@ internal class DeviceShell(private val device: VirtualDevice) {
         .map { it.uppercase() }
         .ifEmpty { listOf("USER", "PID", "PPID", "VSZ", "RSS", "WCHAN", "ADDR", "S", "NAME") }
     out.line(fields.joinToString(" "))
-    for (name in names) {
+    for (entry in entries) {
       out.line(
         fields.joinToString(" ") { field ->
           when (field) {
-            "PID" -> pid
-            "NAME",
+            "PID" -> entry.pid
+            "NAME" -> entry.name
             "ARGS",
             "CMD",
-            "CMDLINE" -> name
-            "USER" -> if (name == VirtualDevice.SYSTEM_PACKAGE) "system" else "u0_a100"
+            "CMDLINE" -> entry.line
+            "USER" -> entry.user
             "PPID" -> "1"
             "S" -> "S"
             else -> "0"
@@ -329,6 +419,35 @@ internal class DeviceShell(private val device: VirtualDevice) {
       )
     }
     return 0
+  }
+
+  /** `kill [-SIGNAL] <pid>…`: a process `app_process` started; nothing else ends that way. */
+  private fun kill(args: List<String>, out: ShellOutput): Int {
+    val signal = args.firstOrNull { it.startsWith("-") }?.drop(1)
+    val number = signal?.let { it.toIntOrNull() ?: SIGNALS[it.removePrefix("SIG").uppercase()] }
+    if (signal != null && number == null) return out.fail("kill: bad signal '$signal'")
+    var exit = 0
+    for (pid in args.filter { !it.startsWith("-") }) {
+      val known = device.processes.list().any { it.pid == pid.toLongOrNull() }
+      if (known && number == 0) continue
+      if (known && device.processes.kill(pid.toLong(), number ?: DeviceProcesses.SIGTERM)) continue
+      exit = out.fail("kill: $pid: ${if (known) "failed" else "No such process"}")
+    }
+    return exit
+  }
+
+  /**
+   * `pkill` / `killall` of processes `app_process` started, by name, or by the whole command line
+   * for `pkill -f` ([full]). Whether there were any.
+   */
+  private fun killProcesses(args: List<String>, full: Boolean): Boolean {
+    val patterns = args.filter { !it.startsWith("-") }.map(::Regex)
+    val found =
+      device.processes.list().filter { process ->
+        patterns.any { it.containsMatchIn(if (full) process.commandLine else process.name) }
+      }
+    found.forEach { device.processes.kill(it.pid) }
+    return found.isNotEmpty()
   }
 
   private fun running(name: String): Boolean {
@@ -753,6 +872,10 @@ internal class DeviceShell(private val device: VirtualDevice) {
   }
 
   private companion object {
+    private val ASSIGNMENT = Regex("[A-Za-z_][A-Za-z0-9_]*=.*", RegexOption.DOT_MATCHES_ALL)
+
+    private val SIGNALS = mapOf("HUP" to 1, "INT" to 2, "QUIT" to 3, "KILL" to 9, "TERM" to 15)
+
     val NULL: OutputStream = OutputStream.nullOutputStream()
 
     /** Each device's running `screenrecord`, which `pkill -2 screenrecord` stops. */
@@ -884,6 +1007,15 @@ internal object AdbText {
           }
         listOf("POWER MANAGER (dumpsys power)", "  mWakefulness=$wakefulness")
       }
+      "display" -> {
+        val display = result["display"] as? JsonObject
+        val degrees = (display?.get("rotation") as? JsonPrimitive)?.intOrNull ?: 0
+        listOf(
+          "DISPLAY MANAGER (dumpsys display)",
+          "  mViewports=[DisplayViewport{type=INTERNAL, valid=true, displayId=0, " +
+            "orientation=${degrees / 90}}]",
+        )
+      }
       "input_method" ->
         listOf(
           "Current Input Method Manager state:",
@@ -922,7 +1054,8 @@ internal object AdbText {
 
 /**
  * Splits a shell line: words (quotes and backslashes as `sh` reads them), `;` `&&` `||` between
- * commands, `|` into a filter, and the redirections tools append (`2>/dev/null`, `2>&1`, `> file`).
+ * commands, `{ list; }` groups, `|` into a filter, and the redirections tools append
+ * (`2>/dev/null`, `2>&1`, `> file`).
  */
 internal object ShellSyntax {
 
@@ -941,12 +1074,15 @@ internal object ShellSyntax {
     val discardErrors: Boolean = false,
     /** In an AND/OR list ended by `&`: the whole list runs beside the steps after it. */
     val background: Boolean = false,
+    /** `{ list; }`, whose commands stand where the first of [commands] would. */
+    val group: List<Step>? = null,
   )
 
   fun parse(line: String): List<Step> {
     val steps = mutableListOf<Step>()
     var commands = mutableListOf<List<String>>()
     var words = mutableListOf<String>()
+    var group: List<Step>? = null
     var joiner = Joiner.ALWAYS
     var redirect: String? = null
     var append = false
@@ -981,9 +1117,10 @@ internal object ShellSyntax {
 
     fun endStep(next: Joiner, background: Boolean = false) {
       endCommand()
-      if (commands.isNotEmpty()) {
-        steps += Step(commands, joiner, redirect, append, discardErrors)
+      if (commands.isNotEmpty() || group != null) {
+        steps += Step(commands, joiner, redirect, append, discardErrors, group = group)
       }
+      group = null
       if (background && steps.isNotEmpty()) {
         // `&&` and `||` bind tighter than `&`: back to where this list began.
         val start = steps.indexOfLast { it.after == Joiner.ALWAYS }.coerceAtLeast(0)
@@ -1000,6 +1137,16 @@ internal object ShellSyntax {
     while (i < line.length) {
       val c = line[i]
       when {
+        c == '{' &&
+          !inWord &&
+          words.isEmpty() &&
+          commands.isEmpty() &&
+          group == null &&
+          line.getOrNull(i + 1)?.isWhitespace() == true -> {
+          val end = groupEnd(line, i)
+          group = parse(line.substring(i + 1, end))
+          i = end
+        }
         c == '\'' -> {
           val end = line.indexOf('\'', i + 1)
           if (end < 0) throw IllegalArgumentException("syntax error: unterminated quoted string")
@@ -1054,5 +1201,30 @@ internal object ShellSyntax {
     }
     endStep(Joiner.ALWAYS)
     return steps
+  }
+
+  /** Where the `}` is that ends the group opened at [start]: one where a command could begin. */
+  private fun groupEnd(line: String, start: Int): Int {
+    var depth = 0
+    var quote: Char? = null
+    var begins = true
+    var i = start
+    while (i < line.length) {
+      val c = line[i]
+      when {
+        quote != null -> {
+          if (c == '\\' && quote == '"') i++ else if (c == quote) quote = null
+        }
+        c == '\\' -> i++
+        c == '\'' || c == '"' -> quote = c
+        c == '{' && begins && line.getOrNull(i + 1)?.isWhitespace() == true -> depth++
+        c == '}' && begins -> if (--depth == 0) return i
+      }
+      if (quote != null || !c.isWhitespace()) {
+        begins = quote == null && (c in ";&|" || (c == '{' && begins))
+      }
+      i++
+    }
+    throw IllegalArgumentException("syntax error: unexpected end of file, expecting '}'")
   }
 }

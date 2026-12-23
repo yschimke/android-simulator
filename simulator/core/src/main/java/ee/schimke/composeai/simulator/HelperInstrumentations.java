@@ -415,7 +415,7 @@ public final class HelperInstrumentations {
    * a device's boot class path does; anything the helper does not carry is the simulator's too
    * (what the converter's rewrites call).
    */
-  static final class HelperClassLoader extends URLClassLoader {
+  static class HelperClassLoader extends URLClassLoader {
 
     static {
       registerAsParallelCapable();

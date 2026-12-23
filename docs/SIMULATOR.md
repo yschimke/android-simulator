@@ -1130,6 +1130,8 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `rfcomm` / `rfcommClose` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `uuids`? / `rfcomm`?, `socket`?, `battery`? / `level`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each, classic audio devices (headphones) connecting over A2DP and HFP, and RFCOMM sockets to them ([below](#network-wi-fi-and-bluetooth)) |
 | `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
 | `instrument` | `op`? (`list` / `start` / `stop`), `run`, `component`, `apk`, `classes`, `target`? (`{package, apk, classes}`), `arguments`? (`{key: string}`), `package` | an instrumentation APK beside the app (`am instrument`), as a device tool's helper is run: `start` runs `component` from `apk`, its classes already converted to a JVM jar in `classes`, in a class loader and with a context of its own while the app stays up. It must instrument its own package, or with `target` another beside the app (its `package`, `apk` and `classes`). Each `sendStatus` and the result arrive as `instrumentation` events (`run`, `kind` `status` / `finished`, `code`, `results`). `stop` ends a package's runs (`stopped`); `list` gives those going (`runs`). The [adb device](#as-a-device-adb-and-android-studio) sends it |
+| `deviceProcess` | `op`? (`list` / `start` / `stop` / `input` / `child`), `run`, `class`, `classes` (`[path]`), `arguments`? (`[string]`), `properties`?, `environment`?, `files`? (`{string: string}`), `code`?, `data`?, `end`?, `child`, `stdout`?, `stderr`? | a program run beside the app as `app_process` runs one on a device: `start` calls the `main` of `class` with `arguments`, its `classes` (JVM jars, converted already) in a class loader and on threads of its own. `System.exit`, the standard streams, the main looper and child processes are the run's, not the simulator's; `files` maps a device directory to the host's. It arrives as `deviceProcess` events (`run`, `kind`): `stdout` / `stderr` with `data` (base64), `child` (a `command` it runs, which `child` commands answer: its output as it is written, then its `code`), `childInput` (`data`, `end`, or `kill`), and `exit` with its `code`. `input` writes to its standard input, `stop` kills it (`stopped`), `list` gives those going (`runs`). The [adb device](#as-a-device-adb-and-android-studio) sends it |
+| `localSocket` | `op` (`find` / `reserve` / `release`), `name` (`localabstract:<name>`) | the device's local sockets (`LocalServerSocket`), each a Unix domain socket of the host's: `find` gives the `path` of the one a server listens on (null when none does), `reserve` a path for the caller to listen on, where the device's connections to the name then go, and `release` ends that. The [adb device](#as-a-device-adb-and-android-studio) sends it for `adb forward` and `adb reverse` |
 | `logcat` | `op` (`dump` / `clear` / `follow` / `stop`), `filters`? (`{tag: level}`), `default`? (level), `regex`?, `tail`?, `since`?, `generation`? | the app's `android.util.Log`, as `threadtime` `lines` and as `entries` (`time`, `level`, `tag`, `message`, `pid`); `follow` streams each as a `log` event. A `dump`'s `next` is the `since` to ask with next time, for only what was logged after; send back its `generation` too (the log's clears) so that a clear since is noticed however far the log has grown again (`reset: true`, and the entries are from its start): how the viewer and the desktop window's Logcat poll without taking `adb logcat`'s follower |
 | `errors` | `op`? (`list` / `clear`), `max`? | the run's error report: each distinct error once, with its `count`, as `errors` (`source`, `area`, `message`, `count`). `source` is `simulator` (what the simulator refused or failed to do for the app: a library that would not load, an API with nothing behind it), `network` (a host the app could not resolve or reach) or `app` (its own error and fatal logs, Java's and native code's, and its uncaught exceptions). Also `counts` per source, `dropped` (past the cap), and `summary`, the lines the simulator prints at the end of the run. `clear` starts the report again. See [SIMULATOR_ERRORS.md](design/SIMULATOR_ERRORS.md) |
 | `serviceStubs` | `op`? (`list` / `clear`), `max`? | the system-service calls nothing answered: each method of a system service that Robolectric's `ServiceManager` answers from an empty proxy (null, zero or false) and the app reached, once, with its `count`, as `stubs` (`service`, `interface`, `method`, `returns`, `count`), the most called first. Also `methods`, `calls`, `services` (how many such services the app has asked for) and `truncated`. A call a shadow or a stand-in answers is not listed. `clear` starts the counts again. See [SIMULATOR_ERRORS.md](design/SIMULATOR_ERRORS.md#system-services-nothing-answers) |
@@ -5300,6 +5302,7 @@ quit and launch again.
 | --- | --- |
 | `install`, `uninstall`, `pm install` | the simulator runs the one APK it was launched with; [`launch --adb`](#as-a-device-adb-and-android-studio) answers them from outside it, by booting a simulator on the new APK |
 | `am instrument` | the [adb device](#helper-apks-beside-the-app) runs an APK's instrumentation beside the app; an app's own tests are `--instrument` |
+| `app_process` | the [adb device](#servers-run-with-app_process) runs a pushed file's `main` beside the app |
 | `am profile`, `am start -P/--start-profiler`, `am dumpheap` | no profiler or ART heap |
 | `intent:` URIs, `--selector`, `--ela`/`--efa` array extras | not mapped; use `-a -d -n` and the scalar or `--esa`/`--eia` extras |
 | `svc power`, `svc nfc`, `svc usb` | power is the `screen` command (`svc power stayon` is not mapped); no NFC or USB model |
@@ -5913,8 +5916,9 @@ What differs from a device:
   app's tests with `--instrument`.
 - The device and the host share one loopback, so `adb forward tcp:N tcp:N` with the same port twice
   clashes with the server it forwards to.
-- A local-socket server in the helper does not start (`socket not created`), so a helper that
-  offers one has to be run once per request.
+- A `LocalServerSocket` is a Unix domain socket of the host's, reached with
+  `adb forward tcp:N localabstract:<name>`. Its read timeouts and passing file descriptors are not
+  supported.
 - An APK that is only an input method is refused, as the simulator has its own keyboard.
 
 Tried unmodified, against `samples/accessibility`:
@@ -5924,8 +5928,9 @@ Tried unmodified, against `samples/accessibility`:
 | [agent-device](https://github.com/callstack/agent-device) 0.22.10 | opening, reading, filling, pressing, scrolling and closing an app | |
 | [Maestro](https://github.com/mobile-dev-inc/Maestro) 2.14.0 | launching (with `clearState`), tapping by text and id, long and double taps, text, scrolling, swiping, back and home, orientation, location, airplane mode, links, screenshots, recording | `inputText` with characters outside ASCII (Maestro types those through an input method of its own) |
 | [Appium](https://appium.io) 4.1.0, UiAutomator2 driver 10.8.8 | finding by id, accessibility id, XPath and `UiSelector`, clicking, typing, `UiScrollable`, W3C gestures, page source, screenshots, starting activities | a session without `appium:skipDeviceInitialization`: Appium's settings app has a launcher activity and so replaces the app |
-| [mobile-mcp](https://github.com/mobile-next/mobile-mcp) 1.0.23 | listing the device, launching, reading the screen | tapping and typing, which start a server with `app_process` |
-| [uiautomator2](https://github.com/openatx/uiautomator2) 3.15.2 (Python), [scrcpy](https://github.com/Genymobile/scrcpy) 1.25 | | both start a server with `app_process`, which needs ART |
+| [mobile-mcp](https://github.com/mobile-next/mobile-mcp) 1.0.23 | listing the device, launching and stopping apps, reading the screen, tapping, typing, buttons, orientation, screenshots | |
+| [uiautomator2](https://github.com/openatx/uiautomator2) 3.15.2 (Python) | selectors, XPath, clicking, `set_text`, scrolling, swiping, dragging, the clipboard, orientation, keys, page source, screenshots, starting and stopping apps | `send_keys`, which installs an input method (`set_text` does not) |
+| [scrcpy](https://github.com/Genymobile/scrcpy) 1.25 | | its server is not supported yet |
 
 A session of Appium's:
 
@@ -5934,6 +5939,23 @@ A session of Appium's:
  "appium:appPackage": "com.example.app", "appium:appActivity": ".MainActivity",
  "appium:noReset": true, "appium:skipDeviceInitialization": true}
 ```
+
+### Servers run with `app_process`
+
+`adb shell CLASSPATH=<file> app_process / <class> [args]` runs the class's `main` from an APK, a jar
+of dex files or a bare `.dex` pushed to `/data/local/tmp`, as a device does for tools that need the
+shell user rather than an app: Python's uiautomator2 and mobile-mcp start their servers this way. The file is
+converted once, and the program runs in the simulator's JVM beside the app, in a class loader and on
+threads of its own. `UiAutomation` and `ActivityThread.systemMain()` give it the running device.
+
+What a program does to its process it does to itself alone: `System.exit`, standard input and
+output, system properties, the main looper and `Runtime.exec` (which runs a command of this device's
+shell). `ps -A` lists it with a pid of its own, `kill` and `pkill` end it, as does closing the
+`adb shell` it runs in, and the sockets it listens on close with it. Paths under `/data/local/tmp`
+and `/sdcard` that it opens are the device's files.
+
+What differs: a thread that neither ends nor sleeps when interrupted outlives its process, native
+libraries are not loaded, and `--zygote` is refused.
 
 ### Android Studio's Wear run configurations
 

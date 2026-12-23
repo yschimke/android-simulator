@@ -83,6 +83,7 @@ internal class VirtualDevice(
   val shell = DeviceShell(this)
   val logcat = LogcatHub()
   val instrumentation = InstrumentationHub()
+  val processes = DeviceProcesses(this)
 
   /**
    * The APKs installed beside the app, by package ([ApkRole.INSTRUMENTATION] and
@@ -297,6 +298,10 @@ internal class VirtualDevice(
     return HelperPackage(current.packageName, current.apk, convertClasses(current.apk), signals)
   }
 
+  /** The classes in [file], a dex file or an archive of them pushed to the device, in a jar. */
+  fun classesOf(file: File): File =
+    convertClasses(DeviceProcesses.stage(file, File(config.dir, "data/dalvik-cache")))
+
   private fun installApp(apk: File): Installed {
     val staged = stage(apk)
     // Convert outside `lock` so a slow or failing dex2jar conversion neither blocks `stop()`
@@ -433,7 +438,8 @@ internal class VirtualDevice(
         jdwpPort = jdwpPort,
         waitsForDebugger = suspend,
       ) { line ->
-        if (!logcat.offer(line) && !instrumentation.offer(line)) onLine(line)
+        if (!logcat.offer(line) && !instrumentation.offer(line) && !processes.offer(line))
+          onLine(line)
       }
     link = started
     processGeneration.incrementAndGet()
