@@ -75,13 +75,13 @@ internal class AgloseDevice(private val command: (String) -> String) {
     when {
       route != null -> {
         require(request.boolean("loop") != false) { "location: apksim's routes always loop" }
-        if (route in ROUTES) act("location $route")
+        if (route in ROUTES) playRoute(route)
         else {
           val file = File(route).absoluteFile
           require(file.isFile && file.extension.equals("gpx", ignoreCase = true)) {
             "location: `route` is ${ROUTES.joinToString()} or a .gpx file, not $route"
           }
-          act("location gpx $file")
+          playRoute("gpx $file")
         }
       }
       lat != null || lng != null -> {
@@ -106,6 +106,12 @@ internal class AgloseDevice(private val command: (String) -> String) {
         put("loop", true)
       }
     }
+  }
+
+  /** apksim says why it plays no route in words of its own: `a route needs at least two points`. */
+  private fun playRoute(route: String) {
+    val answer = act("location $route")
+    check(answer.startsWith("moving")) { "apksim: $answer" }
   }
 
   /** `48.850000, 2.350000` at the start of the answer, or `none`. */

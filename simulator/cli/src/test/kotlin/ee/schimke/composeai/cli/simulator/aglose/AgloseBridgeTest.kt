@@ -160,6 +160,7 @@ class AgloseBridgeTest {
     bridge.start(fresh = false)
     val app = apps.single().first
     app.answers["location"] = "48.850000, 2.350000"
+    app.answers["location run"] = "moving: 73 points, 1676 s a loop"
     assertEquals(
       """{"lat":48.85,"lng":2.35}""",
       result("""{"cmd":"location","lat":48.85,"lng":2.35}"""),
@@ -170,6 +171,8 @@ class AgloseBridgeTest {
     app.sent.clear()
     result("""{"cmd":"location","op":"stop"}""")
     assertEquals(listOf("location", "location 48.85 2.35", "location"), app.sent)
+    app.answers["location bike"] = "a route needs at least two points"
+    assertTrue("two points" in error("""{"cmd":"location","route":"bike"}"""))
     assertTrue("-90 to 90" in error("""{"cmd":"location","lat":999,"lng":5}"""))
     assertTrue("place" in error("""{"cmd":"location","place":"Paris"}"""))
   }
