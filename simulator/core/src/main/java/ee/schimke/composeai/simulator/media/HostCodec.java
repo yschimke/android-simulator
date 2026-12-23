@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit;
  * <p>Timestamps follow the audio: output {@code n} is at the first input's time plus the samples
  * produced before it.
  */
-public final class HostCodec {
+public class HostCodec {
 
   static final int BUFFER_COUNT = 8;
 
@@ -49,8 +49,12 @@ public final class HostCodec {
     void onOutputBufferAvailable(int index, MediaCodec.BufferInfo info);
   }
 
-  /** A produced buffer; {@code eos} marks the end of the stream. */
-  private record Packet(byte[] bytes, long timeUs, boolean eos) {}
+  /** A produced buffer, with its {@code MediaCodec.BUFFER_FLAG_*}. */
+  record Packet(byte[] bytes, long timeUs, int flags) {
+    static Packet endOfStream(long timeUs) {
+      return new Packet(new byte[0], timeUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+    }
+  }
 
   public final HostCodecs.Kind kind;
   private final String ffmpeg;
@@ -68,8 +72,8 @@ public final class HostCodec {
    */
   private final Object stdinLock = new Object();
 
-  private MediaFormat inputFormat;
-  private MediaFormat outputFormat;
+  MediaFormat inputFormat;
+  volatile MediaFormat outputFormat;
   private boolean formatReported;
   private int sampleRate;
   private int channels;
@@ -78,7 +82,7 @@ public final class HostCodec {
   private byte[] csd0;
   private byte[] csd1;
 
-  private volatile AsyncSink asyncSink;
+  volatile AsyncSink asyncSink;
   private Process process;
   private OutputStream stdin;
   private Thread reader;
@@ -91,7 +95,7 @@ public final class HostCodec {
   private long oggGranule;
 
   /** Which process's output {@code ready} holds: a flushed process's late output is dropped. */
-  private volatile int generation;
+  volatile int generation;
 
   HostCodec(HostCodecs.Kind kind, String ffmpeg) {
     this.kind = kind;
@@ -149,6 +153,11 @@ public final class HostCodec {
           MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_RAW, sampleRate, channels);
       outputFormat.setInteger(MediaFormat.KEY_PCM_ENCODING, 2); // AudioFormat.ENCODING_PCM_16BIT
     }
+    allocate(inputSize, outputSize);
+  }
+
+  /** The codec's buffers: an output buffer grows when it is given more than its size. */
+  final void allocate(int inputSize, int outputSize) {
     inputs = new ByteBuffer[BUFFER_COUNT];
     outputs = new ByteBuffer[BUFFER_COUNT];
     for (int i = 0; i < BUFFER_COUNT; i++) {
@@ -205,7 +214,7 @@ public final class HostCodec {
         formatReported = true;
       }
     }
-    if (sink != null) {
+    if (sink != null && takesInputBuffers()) {
       sink.onOutputFormatChanged(outFmt);
       for (int i = 0; i < BUFFER_COUNT; i++) {
         Integer idx = takeFreeInput(gen);
@@ -214,10 +223,14 @@ public final class HostCodec {
     }
   }
 
-  private void startFfmpegLocked(int gen) {
+  /** Whether the app queues this codec's input, rather than drawing it on a surface. */
+  boolean takesInputBuffers() {
+    return true;
+  }
+
+  /** The {@code ffmpeg} arguments that turn stdin into stdout. */
+  List<String> arguments() {
     List<String> command = new ArrayList<>();
-    command.add(ffmpeg);
-    command.addAll(List.of("-hide_banner", "-loglevel", "error"));
     if (kind.encoder) {
       command.addAll(
           List.of(
@@ -238,6 +251,21 @@ public final class HostCodec {
               "-flush_packets", "1",
               "pipe:1"));
     }
+    return command;
+  }
+
+  /** Passes on what {@code ffmpeg} writes, to its end, with {@link #emit}. */
+  void read(InputStream stdout, int gen) throws IOException {
+    if (kind.encoder) readAdts(stdout, gen);
+    else readPcm(stdout, gen);
+  }
+
+  /** {@code ffmpeg} runs, and takes its input from {@code stdin}. */
+  void started(OutputStream stdin, int gen) {}
+
+  private void startFfmpegLocked(int gen) {
+    List<String> command = new ArrayList<>(List.of(ffmpeg, "-hide_banner", "-loglevel", "error"));
+    command.addAll(arguments());
     try {
       ProcessBuilder builder =
           new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT);
@@ -261,19 +289,19 @@ public final class HostCodec {
         new Thread(
             () -> {
               try {
-                if (kind.encoder) readAdts(stdout, gen);
-                else readPcm(stdout, gen);
+                read(stdout, gen);
               } catch (IOException e) {
                 if (running.isAlive() && gen == generation) {
                   System.err.println("host codec " + kind.name + ": " + e);
                 }
               } finally {
-                emit(gen, new Packet(new byte[0], lastTimeUs(), true));
+                emit(gen, Packet.endOfStream(lastTimeUs()));
               }
             },
             "host-codec " + kind.name);
     reader.setDaemon(true);
     reader.start();
+    started(stdin, gen);
   }
 
   private void writeStreamHeaderLocked() throws IOException {
@@ -298,7 +326,7 @@ public final class HostCodec {
     return freeInputs.poll();
   }
 
-  private void emit(int from, Packet packet) {
+  final void emit(int from, Packet packet) {
     AsyncSink sink;
     Integer asyncIndex = null;
     MediaCodec.BufferInfo asyncInfo = null;
@@ -324,17 +352,19 @@ public final class HostCodec {
 
   private MediaCodec.BufferInfo populateOutputLocked(int index, Packet packet) {
     ByteBuffer out = outputs[index];
+    if (out.capacity() < packet.bytes.length) {
+      out = ByteBuffer.allocateDirect(packet.bytes.length).order(ByteOrder.LITTLE_ENDIAN);
+      outputs[index] = out;
+    }
     out.clear();
     out.put(packet.bytes);
     out.flip();
-    int flags = packet.eos ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0;
-    if (kind.encoder && !packet.eos) flags |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
     MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-    info.set(0, packet.bytes.length, packet.timeUs, flags);
+    info.set(0, packet.bytes.length, packet.timeUs, packet.flags);
     return info;
   }
 
-  private long lastTimeUs() {
+  long lastTimeUs() {
     return timeOf(producedSamples);
   }
 
@@ -357,7 +387,8 @@ public final class HostCodec {
       if (crc && !readFully(in, new byte[2], 0, 2)) break;
       byte[] payload = new byte[frameLength - headerLength];
       if (!readFully(in, payload, 0, payload.length)) break;
-      emit(gen, new Packet(payload, timeOf(producedSamples), false));
+      emit(
+          gen, new Packet(payload, timeOf(producedSamples), MediaCodec.BUFFER_FLAG_KEY_FRAME));
       producedSamples += 1024;
     }
   }
@@ -376,7 +407,7 @@ public final class HostCodec {
       int whole = filled / frameBytes * frameBytes;
       if (whole > 0 && (filled == chunk || in.available() == 0)) {
         byte[] out = Arrays.copyOf(buffer, whole);
-        emit(gen, new Packet(out, timeOf(producedSamples), false));
+        emit(gen, new Packet(out, timeOf(producedSamples), 0));
         producedSamples += whole / frameBytes;
         System.arraycopy(buffer, whole, buffer, 0, filled - whole);
         filled -= whole;
@@ -384,7 +415,7 @@ public final class HostCodec {
     }
   }
 
-  private static boolean readFully(InputStream in, byte[] b, int off, int len) throws IOException {
+  static boolean readFully(InputStream in, byte[] b, int off, int len) throws IOException {
     int at = 0;
     while (at < len) {
       int n = in.read(b, off + at, len - at);
@@ -543,8 +574,14 @@ public final class HostCodec {
     };
   }
 
+  /** Whether {@link #outputFormat} is all there, waiting up to [timeoutUs] for it. */
+  boolean formatKnown(long timeoutUs) {
+    return true;
+  }
+
   public int dequeueOutputBuffer(MediaCodec.BufferInfo info, long timeoutUs) {
     if (!formatReported) {
+      if (!formatKnown(timeoutUs)) return MediaCodec.INFO_TRY_AGAIN_LATER;
       formatReported = true;
       return MediaCodec.INFO_OUTPUT_FORMAT_CHANGED;
     }

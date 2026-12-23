@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class AdbPortForwardTest {
@@ -235,6 +236,41 @@ class AdbPortForwardTest {
         // 6. killforward-all clears all listeners.
         assertEquals("OKAY", openAndReadAll(input, output, 6, "reverse:killforward-all"))
         assertEquals("0000", openAndReadAll(input, output, 7, "reverse:list-forward"))
+      }
+    }
+
+  @Test
+  fun `reversed connections are opened on the host in the order they were made`() =
+    withDeviceServer { server, _ ->
+      Socket(InetAddress.getLoopbackAddress(), server.port).use { host ->
+        host.soTimeout = 5_000
+        val input = DataInputStream(host.getInputStream().buffered())
+        val output = BufferedOutputStream(host.getOutputStream())
+        handshake(input, output)
+        val reply = openAndReadAll(input, output, 1, "reverse:forward:tcp:0;tcp:9090")
+        val port = reply.substring(8, 8 + reply.substring(4, 8).toInt(16)).toInt()
+        val clients =
+          List(2) { n ->
+            Socket(InetAddress.getLoopbackAddress(), port).also { it.getOutputStream().write(n) }
+          }
+        // The second waits for the host to take the first, whatever it has to say.
+        val first = AdbWire.read(input)
+        assertEquals(AdbWire.A_OPEN, first.command)
+        host.soTimeout = 300
+        assertFailsWith<java.net.SocketTimeoutException> {
+          input.mark(1)
+          input.read()
+        }
+        host.soTimeout = 5_000
+        AdbWire.write(output, AdbWire.Message(AdbWire.A_OKAY, 2, first.arg0))
+        val rest = List(2) { AdbWire.read(input) }
+        val second = rest.single { it.command == AdbWire.A_OPEN }
+        val said = rest.single { it.command == AdbWire.A_WRTE }
+        assertEquals(first.arg0, said.arg0)
+        assertEquals(listOf<Byte>(0), said.data.toList())
+        AdbWire.write(output, AdbWire.Message(AdbWire.A_OKAY, 3, second.arg0))
+        assertEquals(listOf<Byte>(1), AdbWire.read(input).data.toList())
+        clients.forEach { it.close() }
       }
     }
 

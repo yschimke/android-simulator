@@ -382,13 +382,15 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
                 } catch (_: IOException) {
                   break
                 }
+              // Here, not on its thread: the host's connections come in the order the device's did,
+              // which scrcpy tells its video socket from its control one by.
+              val remoteStream = connection.openRemote(local)
+              if (remoteStream == null) {
+                runCatching { client.close() }
+                continue
+              }
               Thread(
                   {
-                    val remoteStream = connection.openRemote(local)
-                    if (remoteStream == null) {
-                      runCatching { client.close() }
-                      return@Thread
-                    }
                     try {
                       bridge(client, remoteStream)
                     } finally {

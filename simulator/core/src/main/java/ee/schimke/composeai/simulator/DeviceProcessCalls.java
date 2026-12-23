@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import android.media.AudioRecord;
 import android.os.Looper;
 import java.io.File;
 import java.io.IOException;
@@ -60,6 +61,11 @@ public final class DeviceProcessCalls {
 
   public static String getenv(String name, Class<?> caller) {
     return run(caller).environment.get(name);
+  }
+
+  /** The one with the process's classes and Android's; the host's has neither. */
+  public static ClassLoader getSystemClassLoader(Class<?> caller) {
+    return caller.getClassLoader();
   }
 
   public static void exit(int code, Class<?> caller) {
@@ -180,6 +186,11 @@ public final class DeviceProcessCalls {
     return socket;
   }
 
+  /** The device's sound is not there to record, and silence would pass for it. */
+  public static void startRecording(AudioRecord record, Class<?> caller) {
+    throw new UnsupportedOperationException("the simulator has no audio capture");
+  }
+
   public static void prepareMainLooper(Class<?> caller) {
     run(caller).prepareMainLooper();
   }
@@ -210,11 +221,16 @@ public final class DeviceProcessCalls {
 
   /**
    * {@code Field.set}, except into {@code ActivityThread}, where a server puts what it made up for
-   * its own process: the simulator's holds the app's.
+   * its own process: the simulator's holds the app's. {@code Looper.sMainLooper} is the process's
+   * own main looper.
    */
   public static void setField(Field field, Object target, Object value, Class<?> caller)
       throws IllegalAccessException {
     if (isActivityThread(field.getDeclaringClass())) return;
+    if (field.getDeclaringClass() == Looper.class && field.getName().equals("sMainLooper")) {
+      run(caller).mainLooper = (Looper) value;
+      return;
+    }
     field.set(target, value);
   }
 

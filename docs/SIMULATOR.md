@@ -5930,7 +5930,7 @@ Tried unmodified, against `samples/accessibility`:
 | [Appium](https://appium.io) 4.1.0, UiAutomator2 driver 10.8.8 | finding by id, accessibility id, XPath and `UiSelector`, clicking, typing, `UiScrollable`, W3C gestures, page source, screenshots, starting activities | a session without `appium:skipDeviceInitialization`: Appium's settings app has a launcher activity and so replaces the app |
 | [mobile-mcp](https://github.com/mobile-next/mobile-mcp) 1.0.23 | listing the device, launching and stopping apps, reading the screen, tapping, typing, buttons, orientation, screenshots | |
 | [uiautomator2](https://github.com/openatx/uiautomator2) 3.15.2 (Python) | selectors, XPath, clicking, `set_text`, scrolling, swiping, dragging, the clipboard, orientation, keys, page source, screenshots, starting and stopping apps | `send_keys`, which installs an input method (`set_text` does not) |
-| [scrcpy](https://github.com/Genymobile/scrcpy) 1.25 | | its server is not supported yet |
+| [scrcpy](https://github.com/Genymobile/scrcpy) 5.0 and 3.3.4 | live H.264 video, recording, taps, typing and BACK from its window | `--no-audio`; the host's `ffmpeg` with `libx264`; see [mirroring](#mirroring-the-screen-scrcpy) |
 
 A session of Appium's:
 
@@ -5956,6 +5956,26 @@ and `/sdcard` that it opens are the device's files.
 
 What differs: a thread that neither ends nor sleeps when interrupted outlives its process, native
 libraries are not loaded, and `--zygote` is refused.
+
+#### Mirroring the screen (scrcpy)
+
+```
+scrcpy -s emulator-5554 --no-audio                       # a window that shows and drives the app
+scrcpy -s emulator-5554 --no-audio --no-window -r a.mp4  # a recording
+```
+
+A server that mirrors the screen makes a virtual display that shows another one
+(`DisplayManager.createVirtualDisplay` with a display to mirror) on the input surface of an H.264
+`MediaCodec`. Both work here: the encoder is the host's `ffmpeg` with `libx264`, which must be on the
+`PATH`. A frame is sent when the screen changes, up to 30 a second, and about 0.1 s passes from a tap
+in scrcpy's window to its effect there.
+
+- **Android 17 and rotation:** scrcpy, up to 5.0, asks Android 17 for the wrong display events and
+  does not see the screen turn. Its own reset (MOD+Shift+r) shows the new size; until then the picture is
+  fitted into the old one, and taps land in the wrong place.
+- **Not supported:** audio, so scrcpy stops at once without `--no-audio`; other codecs (`--video-codec=h265`, `av1`); scrcpy
+  before 2.2, which uses calls that Android 14 removed; and an app's own encoder fed by a surface it
+  draws on itself.
 
 ### Android Studio's Wear run configurations
 

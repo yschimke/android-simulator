@@ -6,16 +6,23 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import android.hardware.display.DisplayManager;
+import android.media.MediaCodec;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowMediaCodec;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -31,10 +38,11 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 
 /** {@link DeviceProcesses}: a program's {@code main}, run as a process of the device's. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 35)
+@Config(sdk = 35, shadows = SimulatorShadowMediaCodec.class)
 public class DeviceProcessesTest {
 
   @Rule public final TemporaryFolder folder = new TemporaryFolder();
@@ -98,6 +106,41 @@ public class DeviceProcessesTest {
           System.out.println(Looper.getMainLooper());
           Looper.prepareMainLooper();
           System.out.println(Looper.getMainLooper() == Looper.myLooper());
+          return;
+        case "looperField":
+          Looper.prepare();
+          Field main = Looper.class.getDeclaredField("sMainLooper");
+          main.setAccessible(true);
+          main.set(null, Looper.myLooper());
+          System.out.println(Looper.getMainLooper() == Looper.myLooper());
+          return;
+        case "listen":
+          HandlerThread thread = new HandlerThread("listen");
+          thread.start();
+          // As a server does: a proxy in the system's class loader, which has Android's classes.
+          Object listener =
+              Proxy.newProxyInstance(
+                  ClassLoader.getSystemClassLoader(),
+                  new Class<?>[] {DisplayManager.DisplayListener.class},
+                  (proxy, method, arguments) ->
+                      switch (method.getName()) {
+                        case "equals" -> proxy == arguments[0];
+                        case "hashCode" -> 1;
+                        default -> null;
+                      });
+          RuntimeEnvironment.getApplication()
+              .getSystemService(DisplayManager.class)
+              .registerDisplayListener(
+                  (DisplayManager.DisplayListener) listener, new Handler(thread.getLooper()));
+          System.out.println("listening");
+          return;
+        case "encoders":
+          System.out.println(MediaCodec.createEncoderByType("video/avc").getName());
+          try {
+            MediaCodec.createEncoderByType("video/hevc");
+          } catch (IllegalArgumentException e) {
+            System.out.println(e.getMessage());
+          }
           return;
         case "activityThread":
           Class<?> type = Class.forName("android.app.ActivityThread");
@@ -289,6 +332,37 @@ public class DeviceProcessesTest {
     assertEquals("true\n", text("stdout"));
     assertEquals(0, exit());
     assertSame(app, Looper.getMainLooper());
+  }
+
+  @Test
+  public void theMainLooperItSetsIsItsOwn() throws Exception {
+    Looper app = Looper.getMainLooper();
+    start("1", "looperField");
+    assertEquals("true\n", text("stdout"));
+    assertEquals(0, exit());
+    assertSame(app, Looper.getMainLooper());
+  }
+
+  @Test
+  public void itsDisplayListenersEndWithIt() throws Exception {
+    Object displays =
+        ReflectionHelpers.callStaticMethod(
+            Class.forName("android.hardware.display.DisplayManagerGlobal"), "getInstance");
+    List<?> listeners = ReflectionHelpers.getField(displays, "mDisplayListeners");
+    int before = listeners.size();
+    start("1", "listen");
+    assertEquals("listening\n", text("stdout"));
+    assertEquals(0, exit());
+    assertEquals(before, listeners.size());
+  }
+
+  @Test
+  public void itHasNoVideoEncoderThatOnlyPretends() throws Exception {
+    start("1", "encoders");
+    assertEquals("c2.simulator.avc.encoder\n", text("stdout"));
+    assertEquals(
+        "Failed to initialize video/hevc, error 0xfffffffe (NAME_NOT_FOUND)\n", text("stdout"));
+    assertEquals(0, exit());
   }
 
   @Test

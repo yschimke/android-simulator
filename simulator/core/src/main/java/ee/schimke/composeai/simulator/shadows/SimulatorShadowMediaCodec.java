@@ -2,12 +2,16 @@ package ee.schimke.composeai.simulator.shadows;
 
 import android.media.MediaCodec;
 import android.media.MediaCodec.BufferInfo;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecInfo.CodecCapabilities;
 import android.media.MediaCrypto;
 import android.media.MediaFormat;
 import android.os.IBinder;
 import android.view.Surface;
+import ee.schimke.composeai.simulator.DeviceProcesses;
 import ee.schimke.composeai.simulator.media.HostCodec;
 import ee.schimke.composeai.simulator.media.HostCodecs;
+import ee.schimke.composeai.simulator.media.HostVideoEncoder;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.Map;
@@ -35,13 +39,83 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
 
   @RealObject private MediaCodec realCodec;
   private HostCodec host;
+  private boolean encodesAvc;
 
   @Implementation
   @Override
   protected void __constructor__(String name, boolean nameIsType, boolean encoder) {
+    refuseWithoutEncoder(name, nameIsType, encoder);
     super.__constructor__(name, nameIsType, encoder);
     HostCodecs.Kind kind = HostCodecs.kindFor(name, nameIsType, encoder);
     if (kind != null) host = HostCodecs.create(kind);
+    encodesAvc = encoder && nameIsType && MediaFormat.MIMETYPE_VIDEO_AVC.equalsIgnoreCase(name);
+  }
+
+  /**
+   * Robolectric has a codec for every type, whose encoder passes its input on as it is: video that a
+   * server sends its client must be the real thing, so it is told there is none.
+   */
+  private static void refuseWithoutEncoder(String name, boolean nameIsType, boolean encoder) {
+    if (!encoder || !nameIsType || !name.startsWith("video/")) return;
+    if (MediaFormat.MIMETYPE_VIDEO_AVC.equalsIgnoreCase(name)) return;
+    if (!DeviceProcesses.inProcess()) return;
+    throw new IllegalArgumentException(
+        "Failed to initialize " + name + ", error 0xfffffffe (NAME_NOT_FOUND)");
+  }
+
+  /**
+   * An H.264 encoder that will draw its input on a surface is the host's too; one given its frames
+   * in buffers stays Robolectric's.
+   */
+  private void chooseVideoEncoder(MediaFormat format) {
+    if (!encodesAvc) return;
+    boolean surface =
+        format.containsKey(MediaFormat.KEY_COLOR_FORMAT)
+            && format.getInteger(MediaFormat.KEY_COLOR_FORMAT)
+                == CodecCapabilities.COLOR_FormatSurface;
+    if (!surface) {
+      host = null;
+      return;
+    }
+    if (host == null) {
+      HostVideoEncoder video = HostCodecs.videoEncoder();
+      if (video != null) DeviceProcesses.own(video::stop);
+      host = video;
+    }
+    if (host == null) {
+      System.err.println(
+          "android-simulator: no H.264 video: it needs ffmpeg with libx264 on the PATH");
+    }
+  }
+
+  private void configure(MediaFormat format, Runnable robolectric) {
+    chooseVideoEncoder(format);
+    if (host == null) robolectric.run();
+    else host.configure(format);
+  }
+
+  /** The host codec's name; Robolectric's have none. */
+  @Implementation
+  protected String getCanonicalName() {
+    if (host != null) return host.kind.name;
+    return encodesAvc ? HostCodecs.Kind.AVC_ENCODER.name : null;
+  }
+
+  @Implementation(minSdk = 29)
+  protected MediaCodecInfo getOwnCodecInfo() {
+    return encodesAvc ? HostCodecs.videoEncoderInfo() : null;
+  }
+
+  @Implementation
+  protected Surface createInputSurface() {
+    Surface surface = ReflectionHelpers.callConstructor(Surface.class);
+    if (host instanceof HostVideoEncoder video) video.input(surface);
+    return surface;
+  }
+
+  @Implementation
+  protected void signalEndOfInputStream() {
+    if (host instanceof HostVideoEncoder video) video.endOfInput();
   }
 
   @Implementation
@@ -99,8 +173,7 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
   @Override
   protected void native_configure(
       String[] keys, Object[] values, Surface surface, MediaCrypto crypto, int flags) {
-    if (host == null) super.native_configure(keys, values, surface, crypto, flags);
-    else host.configure(format(keys, values));
+    configure(format(keys, values), () -> super.native_configure(keys, values, surface, crypto, flags));
   }
 
   @Implementation(minSdk = 26, maxSdk = 26)
@@ -112,8 +185,7 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
       MediaCrypto crypto,
       IBinder descramblerBinder,
       int flags) {
-    if (host == null) super.native_configure(keys, values, surface, crypto, descramblerBinder, flags);
-    else host.configure(format(keys, values));
+    configure(format(keys, values), () -> super.native_configure(keys, values, surface, crypto, descramblerBinder, flags));
   }
 
   @Implementation(minSdk = 27)
@@ -125,8 +197,7 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
       MediaCrypto crypto,
       @ClassName("android.os.IHwBinder") Object descramblerBinder,
       int flags) {
-    if (host == null) super.native_configure(keys, values, surface, crypto, descramblerBinder, flags);
-    else host.configure(format(keys, values));
+    configure(format(keys, values), () -> super.native_configure(keys, values, surface, crypto, descramblerBinder, flags));
   }
 
   @Implementation

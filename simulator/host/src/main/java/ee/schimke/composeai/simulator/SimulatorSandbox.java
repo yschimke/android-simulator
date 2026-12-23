@@ -529,6 +529,17 @@ public final class SimulatorSandbox {
         ClassParameter.from(
             String.class, SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowMediaCodec"),
         ClassParameter.from(boolean.class, false));
+    // A display shown on a surface (DisplayMirrors), for a screen mirroring server.
+    for (String type : new String[] {"DisplayManager", "VirtualDisplay"}) {
+      ReflectionHelpers.callInstanceMethod(
+          shadows,
+          "addShadowClass",
+          ClassParameter.from(String.class, "android.hardware.display." + type),
+          ClassParameter.from(
+              String.class,
+              SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadow" + type),
+          ClassParameter.from(boolean.class, false));
+    }
     // NetworkSecurityPolicy answers from the app's network security config (NetworkSecurity).
     ReflectionHelpers.callInstanceMethod(
         shadows,
