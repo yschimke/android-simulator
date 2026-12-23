@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.launch
 
 import ee.schimke.composeai.simulator.launch.sandbox.Bubblewrap
+import ee.schimke.composeai.simulator.launch.sandbox.Seatbelt
 import java.io.File
 import java.io.IOException
 import java.net.StandardProtocolFamily
@@ -124,6 +125,16 @@ class AppSimulatorAdbTest {
     assertEquals(
       "the android-simulator distribution has no command (`lib/`)",
       AppSimulatorAdb.unavailableReason(jailed),
+    )
+  }
+
+  @Test
+  fun `never in a sandbox that shares the host's network`() {
+    val host =
+      AppSimulatorHost(home = root, sandbox = AppSimulatorSandbox(Seatbelt(), File(root, "work")))
+    assertEquals(
+      "adb needs a sandbox with its own network, not Seatbelt",
+      AppSimulatorAdb.unavailableReason(host),
     )
   }
 }

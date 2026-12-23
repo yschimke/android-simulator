@@ -174,7 +174,8 @@ registered ones, and what they send passes no allowlist. What still holds:
 - **Who.** The operator tier only (403 `simulator_adb_refused`): never a signed-in account, a guest
   or an embed, whatever `access` says. The socket takes the session's own secret, not an agent's
   link.
-- **Where.** Only on a runner with a jail (503 `simulator_adb_unavailable` otherwise). The whole
+- **Where.** Only on a runner with a jail (503 `simulator_adb_unavailable` otherwise), and not
+  macOS's Seatbelt, which has no network of its own. The whole
   device, `android-simulator --adb`, runs in one jail in place of the simulator's JVM. It reads the
   JDK, the distribution, the SDK platform and the app's APK, writes a directory deleted with the
   session, and has a network namespace of its own. Another APK installed there gets the network the

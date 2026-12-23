@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator.launch
 
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
+import ee.schimke.composeai.simulator.launch.sandbox.Seatbelt
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -49,6 +50,9 @@ public object AppSimulatorAdb {
   public fun unavailableReason(host: AppSimulatorHost): String? =
     when {
       host.sandbox == null -> "adb runs commands and code, so it needs a sandbox"
+      // It has no network of its own: the device may not bind its emulator ports there, and if it
+      // could, they would be on the host's loopback.
+      host.sandbox?.sandbox is Seatbelt -> "adb needs a sandbox with its own network, not Seatbelt"
       cliJars(host) == null -> "the android-simulator distribution has no command (`lib/`)"
       else -> AppSimulatorLauncher.unavailableReason(host)
     }
