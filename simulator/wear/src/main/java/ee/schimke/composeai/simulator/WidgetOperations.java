@@ -1,6 +1,10 @@
 package ee.schimke.composeai.simulator;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
 import java.util.Set;
 
 /** The Remote Compose operations a watch's renderer has, and a widget's document is read with. */
@@ -52,6 +56,36 @@ final class WidgetOperations {
       in.position(in.position() + length);
     }
     return document;
+  }
+
+  /**
+   * The operations of [type] in [operations] that sit directly in a list of actions (a click's,
+   * say): a [container] with an [action] in it. [operations] is a document's, in the order written,
+   * so each container's end is an [end].
+   */
+  static List<Object> inActionLists(
+      List<?> operations, Class<?> type, Class<?> action, Class<?> container, Class<?> end) {
+    List<Object> found = new ArrayList<>();
+    Deque<ActionList> open = new ArrayDeque<>();
+    for (Object op : operations) {
+      if (end.isInstance(op)) {
+        ActionList closed = open.poll();
+        if (closed != null && closed.acts) found.addAll(closed.operations);
+        continue;
+      }
+      ActionList in = open.peek();
+      if (in != null) {
+        if (action.isInstance(op)) in.acts = true;
+        if (type.isInstance(op)) in.operations.add(op);
+      }
+      if (container.isInstance(op)) open.push(new ActionList());
+    }
+    return found;
+  }
+
+  private static final class ActionList {
+    final List<Object> operations = new ArrayList<>();
+    boolean acts;
   }
 
   private WidgetOperations() {}
