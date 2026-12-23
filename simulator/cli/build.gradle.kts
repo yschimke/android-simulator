@@ -102,7 +102,16 @@ val filamentSidecar =
     exclude(group = "org.jetbrains.kotlin")
   }
 
+// `aglose-bridge`: the JVM client of https://github.com/aglose/apksim, which is in no Maven
+// repository. `-Pandroid-simulator.agloseClient=<apksim-launcher.jar>` compiles the code that uses
+// it
+// (src/agloseClient) and puts the jar in the distribution's lib/; without it the command says so.
+val agloseClient = providers.gradleProperty("android-simulator.agloseClient").orNull
+
+if (agloseClient != null) kotlin.sourceSets.main { kotlin.srcDir("src/agloseClient/kotlin") }
+
 dependencies {
+  agloseClient?.let { implementation(files(it)) }
   // The converted-APK cache, converter, simulator JVM command line and Data Layer hub, shared with
   // `AppSimulatorLauncher` for hosts that launch simulators themselves.
   implementation(project(":simulator-launch"))

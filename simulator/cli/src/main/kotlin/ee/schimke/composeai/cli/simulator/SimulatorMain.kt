@@ -2,6 +2,7 @@ package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.cli.FlutterHostEngine
 import ee.schimke.composeai.cli.HostNativesProvision
+import ee.schimke.composeai.cli.simulator.aglose.AgloseBridge
 import ee.schimke.composeai.cli.simulator.mcp.SimulatorMcpCommand
 import ee.schimke.composeai.cli.simulator.remote.RemoteCommand
 import java.io.File
@@ -29,6 +30,7 @@ fun main(args: Array<String>) {
     "dwf-runtime" -> DwfRuntimeCommand(list.drop(1)).run()
     "mcp" -> SimulatorMcpCommand(list.drop(1)).run()
     "apksim-bridge" -> ApksimBridge.main(list.drop(1))
+    "aglose-bridge" -> AgloseBridge.main(list.drop(1))
     "compare" -> CompareCommand(list.drop(1)).run()
     "scenario" -> ScenarioCommand(list.drop(1)).run()
     "shots" -> ShotsCommand(list.drop(1)).run()

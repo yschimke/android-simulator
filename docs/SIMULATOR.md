@@ -170,7 +170,31 @@ and `report.json` lists each capture's pixel difference, text on one screen only
 failed on one backend only. It exits 1 when any capture differs by more than `--threshold` (2% of
 the pixels by default). A difference means one of them is wrong, most often a shadow here. Some
 differences are expected: apksim exits when its last activity finishes, so `back` from the first
-screen leaves it with no screenshot.
+screen leaves it with no screenshot. `--with aglose` compares with the backend below instead.
+
+**aglose's apksim (experimental).** [aglose/apksim](https://github.com/aglose/apksim) is another
+project of the same name, unrelated to the Android CLI's: Robolectric's framework in one process,
+with a renderer and a DEX translator of its own. `android-simulator aglose-bridge <apk>` runs the
+APK there through that project's JVM client and speaks the control channel, for trying the client as
+a real user of it. No other command starts it but `compare --with aglose`.
+
+The client is in no Maven repository, so the normal build leaves it out and the command says so. To
+build with it, make its jar in a checkout of apksim (`scripts/build-client.sh`; live frames need
+[apksim#1247](https://github.com/aglose/apksim/pull/1247)) and name it:
+
+```sh
+./gradlew :simulator-cli:installDist -Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar
+export ANDROID_SIMULATOR_AGLOSE_APKSIM=<apksim>/apksim   # its launcher; on Linux it needs a JDK 24 in APKSIM_JAVA
+android-simulator aglose-bridge app.apk --window          # in the simulator's own desktop window
+android-simulator compare app.apk --with aglose --steps steps.jsonl
+```
+
+It answers `info`, `ping`, `screenshot`, `hierarchy`, `find`, `tap`, `longPress`, `touch`, `scroll`,
+`swipe`, `key`, `back`, `text`, `rotate`, `resize`, `wait` (`until: still`), `restart` and `quit`,
+and refuses the rest by name, `logcat`, `startActivity` and `broadcast` among them. `--frames FILE`
+writes the live screen in the desktop window's shared frame format: the client's frames are JPEGs,
+so each is decoded first, which holds the window to about 40 frames a second at phone size on a
+machine whose app draws 120.
 
 ## What Robolectric already has
 

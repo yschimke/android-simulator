@@ -63,26 +63,28 @@ internal class CompareCommand(private val args: List<String>) {
           }
       } ?: emptyList()
     val launcher = DesktopCommand.launcherScript()?.path ?: "android-simulator"
+    val aglose =
+      when (val other = rest.flagValue("--with") ?: APKSIM) {
+        APKSIM -> false
+        AGLOSE -> true
+        else -> fail("--with is $APKSIM or $AGLOSE, not $other")
+      }
     val instance = ApksimCli.uniqueInstance("compare-${apk.nameWithoutExtension}")
+    // aglose's apksim removes nothing by name: its bridge keeps to data slots of its own.
+    val removeInstance = { if (!aglose) ApksimCli.removeInstance(instance) }
 
     // apksim first: it starts in about a second, and its display decides the simulator's.
     val apksim =
       Child(
         "apksim",
-        listOf(
-          launcher,
-          "apksim-bridge",
-          apk.path,
-          "--instance",
-          instance,
-          "--fresh",
-        ),
+        if (aglose) listOf(launcher, "aglose-bridge", apk.path, "--fresh")
+        else listOf(launcher, "apksim-bridge", apk.path, "--instance", instance, "--fresh"),
         File(out, "apksim.log"),
       )
     val apksimReady =
       apksim.ready.awaitOr("apksim") {
         apksim.close()
-        ApksimCli.removeInstance(instance)
+        removeInstance()
       }
     val qualifiers = qualifiersFor(apksimReady)
     System.err.println("compare: apksim ready; the simulator gets $qualifiers")
@@ -99,7 +101,7 @@ internal class CompareCommand(private val args: List<String>) {
     robolectric.ready.awaitOr("the simulator") {
       robolectric.close()
       apksim.close()
-      ApksimCli.removeInstance(instance)
+      removeInstance()
     }
     val children = listOf(robolectric, apksim)
     val results = mutableListOf<JsonObject>()
@@ -110,7 +112,7 @@ internal class CompareCommand(private val args: List<String>) {
       }
     } finally {
       children.forEach(Child::close)
-      ApksimCli.removeInstance(instance)
+      removeInstance()
     }
     val differing = results.count {
       it["differs"]?.let { d -> (d as JsonPrimitive).booleanOrNull } == true
@@ -334,6 +336,8 @@ internal class CompareCommand(private val args: List<String>) {
     }
 
   companion object {
+    private const val APKSIM = "apksim"
+    private const val AGLOSE = "aglose"
     private const val DEFAULT_THRESHOLD = 0.02
     private const val READY_TIMEOUT_MS = 10 * 60_000L // The simulator's first launch converts dex.
     private const val STEP_TIMEOUT_MS = 60_000L
@@ -428,7 +432,7 @@ internal class CompareCommand(private val args: List<String>) {
 
     private const val USAGE =
       """usage: android-simulator compare <app.apk> [--steps <steps.jsonl>] [--out <dir>]
-                                 [--threshold F] [--java <home>]
+                                 [--threshold F] [--java <home>] [--with apksim|aglose]
 
 Run the APK on both backends, this simulator (Robolectric) and the Android CLI's experimental
 `android apksim` (the real AOSP framework, API 37; macOS arm64 and Linux x86_64), with the same
@@ -441,6 +445,8 @@ A difference means one backend is wrong, most often a Robolectric shadow.
 --out <dir>      where report.json, index.html and the screenshots go (compare-<apk name>)
 --threshold F    the fraction of pixels that may differ before a capture counts as differing
                  (default 0.02)
+--with <backend> apksim (default): the Android CLI's. aglose, experimental: aglose's apksim, an
+                 unrelated project, through aglose-bridge (see its --help); reported as `apksim` too
 --java <home>    the simulator's JDK 21+, when the default is older
 
 Exits 0 when every capture matches, 1 when any differs, 2 when a backend could not start."""
