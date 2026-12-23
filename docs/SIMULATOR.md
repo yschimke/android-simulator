@@ -189,8 +189,9 @@ android-simulator compare app.apk --with aglose --steps steps.jsonl
 
 To build with another client, name its jar (`scripts/build-client.sh` in apksim makes it):
 `-Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar`. The apksim that runs has
-to be our fork's, from `93342369` or later: the client's checked commands, log and shared frames are
-not in aglose's yet, and with an older one the bridge does not start.
+to be our fork's, from its [Linux build](https://github.com/yschimke/apksim/releases) 2026.12.23.1
+or later: the client's checked commands, log and shared frames are not in aglose's yet, and with an
+older one the bridge does not start.
 
 It answers these commands, and refuses any other command or field by name. Replies keep the
 simulator's field names but hold only what apksim says, and a command that apksim says failed is an
