@@ -178,16 +178,18 @@ with a renderer and a DEX translator of its own. `android-simulator aglose-bridg
 APK there through that project's JVM client and speaks the control channel, for trying the client as
 a real user of it. No other command starts it but `compare --with aglose`.
 
-The client is in no Maven repository, so the normal build leaves it out and the command says so. To
-build with it, make its jar in a checkout of apksim (`scripts/build-client.sh`; live frames need
-[apksim#1247](https://github.com/aglose/apksim/pull/1247)) and name it:
+The client is built in, from a [release of our fork](https://github.com/yschimke/apksim/releases)
+that the version catalog pins. apksim itself is not: name an installation or a checkout of it.
 
 ```sh
-./gradlew :simulator-cli:installDist -Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar
 export ANDROID_SIMULATOR_AGLOSE_APKSIM=<apksim>/apksim   # its launcher; on Linux it needs a JDK 24 in APKSIM_JAVA
 android-simulator aglose-bridge app.apk --window          # in the simulator's own desktop window
 android-simulator compare app.apk --with aglose --steps steps.jsonl
 ```
+
+To build with another client, name its jar (`scripts/build-client.sh` in apksim makes it):
+`-Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar`. Live frames need
+[apksim#1247](https://github.com/aglose/apksim/pull/1247) in the apksim that runs, or our fork's.
 
 It answers these commands, and refuses any other command or field by name, `logcat`,
 `startActivity` and `broadcast` among them. Replies keep the simulator's field names but hold only
@@ -3489,15 +3491,35 @@ A prompt is answered by the first of these that is set up:
 
 1. **`replies`**: answers given ahead, used in order, for a repeatable test. Each is `{text}`,
    `{functionCalls: [{name, arguments}]}` or `{error: BUSY}` (a `GenAiException.ErrorCode` name).
-2. **`endpoint` and `model`**: any OpenAI-compatible server, streamed. Gemini Nano 4 is built on
+2. **`rules`**: answers kept for whatever fits them, used every time, for clicking through an app
+   with no model. The first rule that fits answers:
+
+   ```yaml
+   genai:
+     rules:
+       - match: "about (\\w+)"          # a regular expression, found in the user's message
+         reply: {functionCalls: [{name: searchSessions, arguments: {query: "$1"}}]}
+       - after: searchSessions          # once that function's result is in
+         reply: {text: "Try these:\n${title:3}"}
+       - after: searchSessions          # the result had no title
+         reply: {text: "I found nothing."}
+   ```
+
+   In a reply, `$1` is `match`'s first group, `${title}` the first `title` anywhere in the function's
+   result, and `${title:3}` a list of up to three different ones. A rule whose reply names something
+   the result lacks doesn't fit. A prompt no rule fits goes on to the next of these.
+3. **`endpoint` and `model`**: any OpenAI-compatible server, streamed. Gemini Nano 4 is built on
    Gemma 4, so an open Gemma 4 E2B or E4B is the closest a computer runs:
    `genai: {endpoint: "http://localhost:11434/v1", model: "gemma4:e4b"}` with Ollama. It is close,
    not the same: Nano has its own tuning, safety filters and accelerator. The endpoint's traffic is the
    host's, so the model still answers in airplane mode. No API key is sent.
-3. **The agent driving the simulator.** Each prompt is a `genai` event, `{"event":"genai",
+   [`simulator/nano`](../simulator/nano/README.md) is E2B as a container that frees its memory while
+   unused, for several simulators to share.
+4. **The agent driving the simulator.** Each prompt is a `genai` event, `{"event":"genai",
    "op":"request", "promptId":1, "promptTokens":…, "request":{messages, tools, …}}`, the request in
    OpenAI's chat format. Answer it with `{"cmd":"genai","op":"respond","promptId":1,"text":"…"}`, or
-   with `functionCalls` or `error` as above. Over MCP, `op: requests` lists what is waiting.
+   with `functionCalls` or `error` as above; or send the text as it is written, each piece as
+   `delta`, then a `respond` without one to end it. Over MCP, `op: requests` lists what is waiting.
    Unanswered, it fails with `BUSY` after `timeoutMs` (five minutes).
 
 | Argument | |

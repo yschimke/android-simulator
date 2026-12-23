@@ -172,6 +172,12 @@ object SimulatorControlPolicy {
     }
   }
 
+  /** Any JSON object, at most [maxChars] of it: what the simulator hands an app as data. */
+  private data class AnyObject(val maxChars: Int) : Arg {
+    override fun check(value: JsonElement): JsonElement? =
+      (value as? JsonObject)?.takeIf { it.toString().length <= maxChars }
+  }
+
   private data class Spec(
     val tier: Tier,
     val args: Map<String, Arg> = emptyMap(),
@@ -185,6 +191,56 @@ object SimulatorControlPolicy {
      */
     val renames: Map<String, String> = emptyMap(),
   )
+
+  /** What the simulated on-device model says: text, calls to the app's functions, or an error. */
+  private val GENAI_REPLY: Map<String, Arg> =
+    mapOf(
+      "text" to Arg.Text(8_000),
+      "functionCalls" to
+        Arg.Many(
+          Arg.Obj(
+            mapOf(
+              "id" to Arg.Text(100),
+              "name" to Arg.Text(200),
+              "arguments" to AnyObject(8_000),
+            ),
+          ),
+          8,
+        ),
+      "finishReason" to Arg.Text(6, setOf("stop", "length")),
+      "error" to Arg.Matching(Regex("[A-Z_]{1,64}"), 64),
+      "message" to Arg.Text(500),
+    )
+
+  /**
+   * The simulated on-device model. Never its `endpoint`: the simulator would call whatever address
+   * it is given. This server's own is `SIM_GENAI_URL` ([SimulatorSharedModel]).
+   */
+  private val GENAI: Map<String, Arg> =
+    GENAI_REPLY +
+      mapOf(
+        "op" to Arg.Text(8, setOf("state", "requests", "request", "respond", "clear")),
+        "status" to Arg.Text(12, setOf("unavailable", "downloadable", "downloading", "available")),
+        "downloadOutcome" to Arg.Text(32),
+        "modelName" to Arg.Text(64),
+        "tokenLimit" to Arg.Whole(1, 1_000_000),
+        "tokensPerSecond" to Arg.Whole(0, 1_000),
+        "timeoutMs" to Arg.Whole(1, 600_000),
+        "replies" to Arg.Many(Arg.Obj(GENAI_REPLY), 64),
+        "rules" to
+          Arg.Many(
+            Arg.Obj(
+              mapOf(
+                "match" to Arg.Text(500),
+                "after" to Arg.Text(200),
+                "reply" to Arg.Obj(GENAI_REPLY),
+              ),
+            ),
+            64,
+          ),
+        "promptId" to Arg.Whole(1, Int.MAX_VALUE.toLong()),
+        "delta" to Arg.Text(8_000),
+      )
 
   /** A display density: a bucket (`hdpi`), `<n>dpi`, or a number of dpi. */
   private val DENSITY =
@@ -838,6 +894,7 @@ object SimulatorControlPolicy {
           ),
         ),
       "bluetooth" to Spec(Tier.OPERATOR, BLUETOOTH),
+      "genai" to Spec(Tier.OPERATOR, GENAI),
       "timezone" to Spec(Tier.OPERATOR, mapOf("value" to Arg.Text(64))),
       "qualifiers" to Spec(Tier.OPERATOR, mapOf("value" to Arg.Text(64))),
       "clipboard" to Spec(Tier.OPERATOR, mapOf("text" to Arg.Text(10_000), "clear" to Arg.Flag)),

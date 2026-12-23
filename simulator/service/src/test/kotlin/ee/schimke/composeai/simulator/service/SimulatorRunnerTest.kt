@@ -69,6 +69,8 @@ class SimulatorRunnerTest {
       allowHosts = setOf("sessionize.com", "confetti-app.dev"),
       hostApproval = true,
       firebaseAuthEmulator = true,
+      launchState =
+        buildJsonObject { put("genai", buildJsonObject { put("status", "available") }) },
     )
 
   @Test
@@ -88,6 +90,7 @@ class SimulatorRunnerTest {
     assertEquals(setOf("confetti-app.dev", "sessionize.com"), started.allowHosts, "over the wire")
     assertTrue(started.hostApproval, "over the wire")
     assertTrue(started.firebaseAuthEmulator, "over the wire")
+    assertEquals(launch(apk).launchState, started.launchState, "over the wire")
     assertEquals(
       apk.readBytes().toList(),
       started.apks.getValue(SimulatorDevice.PHONE).readBytes().toList(),

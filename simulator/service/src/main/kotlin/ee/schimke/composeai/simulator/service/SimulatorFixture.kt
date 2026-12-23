@@ -31,6 +31,10 @@ import kotlinx.serialization.json.JsonPrimitive
  * that reads the screen. A fixture is applied once each device's simulator is up and before the
  * session goes live, on every start, a woken hibernated session included, since a new simulator
  * starts with none of it.
+ *
+ * The [LAUNCH_COMMANDS] are the exception: an app may ask about them once, as it starts, so they
+ * are the simulator's launch state, there before the app's first line runs. They hold for the whole
+ * session, so not under [DEVICES].
  */
 object SimulatorFixture {
   /** Per-device sections: `{"devices": {"watch": {…}}}`, applied after the shared ones. */
@@ -52,6 +56,12 @@ object SimulatorFixture {
       "clipboard",
     )
 
+  /** The commands set before the app starts ([Parsed.Ok.launchState]). */
+  val LAUNCH_COMMANDS: Set<String> = setOf("genai")
+
+  /** The launch state's JSON: it is on each simulator's command line. */
+  const val MAX_LAUNCH_BYTES = 32 * 1024
+
   /** Steps in a fixture, across every section and device. */
   const val MAX_STEPS = 64
 
@@ -65,7 +75,11 @@ object SimulatorFixture {
   )
 
   sealed interface Parsed {
-    data class Ok(val steps: List<Step>) : Parsed
+    /**
+     * @property launchState the [LAUNCH_COMMANDS]' arguments by command, as `--state` takes them;
+     *   null for none.
+     */
+    data class Ok(val steps: List<Step>, val launchState: JsonObject? = null) : Parsed
 
     data class Invalid(val reason: String) : Parsed
   }
@@ -89,10 +103,16 @@ object SimulatorFixture {
         return Parsed.Invalid("\"$DEVICES\" has no device \"$key\"")
       }
     }
+    val launchState =
+      try {
+        launchState(JsonObject(fixture.filterKeys { it in LAUNCH_COMMANDS }))
+      } catch (e: IllegalArgumentException) {
+        return Parsed.Invalid(e.message.orEmpty())
+      }
     val steps = mutableListOf<Step>()
     for (device in devices) {
       val sections =
-        listOf(fixture - DEVICES) +
+        listOf(fixture - DEVICES - LAUNCH_COMMANDS) +
           listOfNotNull(
             own[device.id]?.let {
               it as? JsonObject
@@ -101,9 +121,12 @@ object SimulatorFixture {
           )
       for (section in sections) {
         for ((cmd, value) in section) {
+          if (cmd in LAUNCH_COMMANDS) {
+            return Parsed.Invalid("\"$cmd\" is set for the whole session, not under \"$DEVICES\"")
+          }
           if (cmd !in COMMANDS) {
             return Parsed.Invalid(
-              "\"$cmd\" is not a fixture command; a fixture sets ${COMMANDS.sorted()}",
+              "\"$cmd\" is not a fixture command; a fixture sets ${(COMMANDS + LAUNCH_COMMANDS).sorted()}",
             )
           }
           val each: List<JsonElement> =
@@ -138,7 +161,44 @@ object SimulatorFixture {
         }
       }
     }
-    return Parsed.Ok(steps)
+    return Parsed.Ok(steps, launchState)
+  }
+
+  /**
+   * [given] checked and rebuilt by the policy, or null when it is empty. Throws
+   * [IllegalArgumentException], saying why, for one that cannot be used.
+   */
+  internal fun launchState(given: JsonObject): JsonObject? {
+    if (given.isEmpty()) return null
+    val state = given.mapValues { (cmd, value) ->
+      require(cmd in LAUNCH_COMMANDS) { "\"$cmd\" is not launch state" }
+      val args = requireNotNull(value as? JsonObject) { "\"$cmd\" is an object" }
+      // Dropped by the policy, which would leave the app with a model that never answers.
+      require("endpoint" !in args) {
+        "\"$cmd\": the server, not a fixture, names the model's endpoint (SIM_GENAI_URL)"
+      }
+      require("op" !in args) { "\"$cmd\": a fixture sets state, and has no \"op\"" }
+      val device = SimulatorDevice.PHONE
+      val message = args + mapOf("cmd" to JsonPrimitive(cmd), "device" to JsonPrimitive(device.id))
+      when (
+        val decision =
+          SimulatorControlPolicy.check(
+            JsonObject(message),
+            listOf(device),
+            SimulatorControlPolicy.Tier.OPERATOR,
+          )
+      ) {
+        is SimulatorControlPolicy.Decision.Allowed ->
+          JsonObject(decision.command - "cmd" - "device")
+        is SimulatorControlPolicy.Decision.Refused ->
+          throw IllegalArgumentException(decision.reason)
+      }
+    }
+    return JsonObject(state).also {
+      require(it.toString().length <= MAX_LAUNCH_BYTES) {
+        "${LAUNCH_COMMANDS.sorted()} hold at most ${MAX_LAUNCH_BYTES / 1024} KB"
+      }
+    }
   }
 
   /**

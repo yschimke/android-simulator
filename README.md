@@ -130,6 +130,8 @@ own ([`docs/SIMULATOR.md`](docs/SIMULATOR.md#installing-an-app)).
 - `simulator/car` — a Car App Library templates host for the car form factor.
 - `simulator/gms-*`, `simulator/play-*`, `simulator/health-connect`, `simulator/firebase*` — built-in
   `SimulatorPlugin` modules for Google Play services, Play Billing/Core, Health Connect, and Firebase.
+- `simulator/nano` — a container image with an open model standing in for Gemini Nano, shared by any
+  number of simulators.
 - `simulator/host` — `LaunchMain`, control protocol, `-javaagent` hot-swap, and plugin host.
 - `simulator/cli` — `android-simulator` CLI, supervisor, pool, paired launch, live reload,
   scenario runner, virtual ADB/gRPC device, DWF runtime resolver, and `HostNativesProvision`.
