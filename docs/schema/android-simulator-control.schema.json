@@ -223,9 +223,12 @@
       },
       "hierarchy": {
         "description": "windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags`",
-        "x-arguments": "`flat`?, `path`? (JSON written there)",
+        "x-arguments": "`flat`?, `path`? (JSON written there), `format`? (`uiautomator`: the active window as the `xml` of a device's `uiautomator dump`)",
         "properties": {
           "flat": {},
+          "format": {
+            "description": "`uiautomator`: the active window as the `xml` of a device's `uiautomator dump`"
+          },
           "path": {
             "description": "JSON written there"
           }
@@ -867,8 +870,8 @@
         ]
       },
       "instrument": {
-        "description": "an instrumentation APK beside the app (`am instrument`), as a device tool's helper is run: `start` runs `component` from `apk`, its classes already converted to a JVM jar in `classes`, in a class loader and with a context of its own while the app stays up. It must instrument its own package. Each `sendStatus` and the result arrive as `instrumentation` events (`run`, `kind` `status` / `finished`, `code`, `results`). `stop` ends a package's runs (`stopped`); `list` gives those going (`runs`). The [adb device](#as-a-device-adb-and-android-studio) sends it",
-        "x-arguments": "`op`? (`list` / `start` / `stop`), `run`, `component`, `apk`, `classes`, `arguments`? (`{key: string}`), `package`",
+        "description": "an instrumentation APK beside the app (`am instrument`), as a device tool's helper is run: `start` runs `component` from `apk`, its classes already converted to a JVM jar in `classes`, in a class loader and with a context of its own while the app stays up. It must instrument its own package, or with `target` another beside the app (its `package`, `apk` and `classes`). Each `sendStatus` and the result arrive as `instrumentation` events (`run`, `kind` `status` / `finished`, `code`, `results`). `stop` ends a package's runs (`stopped`); `list` gives those going (`runs`). The [adb device](#as-a-device-adb-and-android-studio) sends it",
+        "x-arguments": "`op`? (`list` / `start` / `stop`), `run`, `component`, `apk`, `classes`, `target`? (`{package, apk, classes}`), `arguments`? (`{key: string}`), `package`",
         "properties": {
           "op": { "enum": ["list", "start", "stop"], "default": "list" },
           "run": {
@@ -879,6 +882,9 @@
           },
           "apk": {},
           "classes": {},
+          "target": {
+            "description": "`{package, apk, classes}`: the package it instruments, when not its own"
+          },
           "arguments": {
             "description": "`{key: string}`"
           },

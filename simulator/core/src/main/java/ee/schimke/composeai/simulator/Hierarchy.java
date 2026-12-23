@@ -58,6 +58,18 @@ final class Hierarchy {
 
     boolean bold;
 
+    /**
+     * A View's id as {@code pkg:id/name}, which its accessibility node leaves out unless a service
+     * asks for it. Not in the JSON; {@link UiAutomatorDump} reads it.
+     */
+    String viewId;
+
+    /** Whether it can take focus. Not in the JSON; {@link UiAutomatorDump} reads it. */
+    boolean focusable;
+
+    /** The package it says it is from. Not in the JSON; {@link UiAutomatorDump} reads it. */
+    String packageName;
+
     /** Whether an accessibility provider reported it (a WebView's page, Compose): not a View. */
     boolean virtual;
 
@@ -140,6 +152,19 @@ final class Hierarchy {
         });
   }
 
+  /**
+   * The active window on display [displayId] ({@link Displays#activeWindow}), which is all {@code
+   * uiautomator dump} writes; null when none shows.
+   */
+  Node activeWindow(int displayId) {
+    return SystemWork.run(
+        () -> {
+          count = 0;
+          View root = Displays.activeWindow(displayId);
+          return root == null ? null : view(root, 0);
+        });
+  }
+
   private List<Node> walk(Set<Object> hiddenWindowTokens, int displayId) {
     count = 0;
     boolean spatialActive = SimulatorHooks.spatialDisplayActive(displayId);
@@ -199,6 +224,7 @@ final class Hierarchy {
     AccessibilityNodeInfo info = view.createAccessibilityNodeInfo();
     if (info == null) return null;
     Node node = describe(info, view.getClass().getName());
+    node.viewId = node.id != null ? node.id : viewId(view);
     if (view instanceof android.widget.TextView) {
       android.widget.TextView text = (android.widget.TextView) view;
       node.textSizePx = text.getTextSize();
@@ -586,6 +612,20 @@ final class Hierarchy {
     return false;
   }
 
+  /** [view]'s id as {@code pkg:id/name}; null without one, or for one made at run time. */
+  private static String viewId(View view) {
+    int id = view.getId();
+    // Resource ids have a package in their top byte; View.generateViewId() ones do not.
+    if (id == View.NO_ID || (id >>> 24) == 0) return null;
+    try {
+      return view.getResources().getResourceName(id);
+    } catch (RuntimeException e) {
+      // Resources.NotFoundException: named in a catch, it would be loaded to verify this class,
+      // which plain JVM tests read without Android's.
+      return null;
+    }
+  }
+
   private static Node describe(AccessibilityNodeInfo info, String fallbackClass) {
     Node node = new Node();
     CharSequence cls = info.getClassName();
@@ -593,6 +633,9 @@ final class Hierarchy {
     node.text = string(info.getText());
     node.desc = string(info.getContentDescription());
     node.id = info.getViewIdResourceName();
+    node.viewId = node.id;
+    node.focusable = info.isFocusable();
+    node.packageName = string(info.getPackageName());
     if (Build.VERSION.SDK_INT >= 26) node.hint = string(info.getHintText());
     if (Build.VERSION.SDK_INT >= 30) node.state = string(info.getStateDescription());
     info.getBoundsInScreen(node.bounds);

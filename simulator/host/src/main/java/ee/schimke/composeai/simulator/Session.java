@@ -1099,6 +1099,13 @@ public final class Session {
         return WindowZoom.openTool(c.getString("open"));
       case "hierarchy":
         {
+          if ("uiautomator".equals(c.optString("format"))) {
+            int displayId = displays.target(c);
+            int rotation =
+                displayId == android.view.Display.DEFAULT_DISPLAY ? display.rotation() : 0;
+            Hierarchy.Node window = new Hierarchy().activeWindow(displayId);
+            return new Protocol.Json().put("xml", UiAutomatorDump.xml(window, rotation)).object();
+          }
           List<Hierarchy.Node> windows = snapshot(displays.target(c));
           if (c.optBoolean("flat", false)) {
             JSONObject flat = new Protocol.Json().put("nodes", Hierarchy.flatten(windows)).object();

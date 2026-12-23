@@ -1077,7 +1077,17 @@ class AndroidSimulatorCommand(
           configuredDexTranslator.equals("dex2jar", ignoreCase = true) -> false
           else -> bundleSdk == 37
         }
-    fun conversionOf(apk: File, context: Conversion? = null, eager: Boolean = false): Conversion {
+    /**
+     * [apk]'s classes converted; [standalone] those of an APK that runs on a class loader of its
+     * own, ahead of the simulator's (the adb device's helpers): its androidx.test is its own then,
+     * and there is no clash for its libraries to be relocated out of.
+     */
+    fun conversionOf(
+      apk: File,
+      context: Conversion? = null,
+      eager: Boolean = false,
+      standalone: Boolean = false,
+    ): Conversion {
       SimulatorBundle.ownerOf(apk)?.let {
         return bundledConversion(it, context)
       }
@@ -1095,7 +1105,8 @@ class AndroidSimulatorCommand(
       }
       val start = System.nanoTime()
       val entryStamp =
-        if (context == null) stamp
+        if (standalone) "$stamp-standalone"
+        else if (context == null) stamp
         else "$stamp-with-${ApkConversionCache.rememberedSha256(context.apk).take(16)}"
       // The app's classes as converted, not relocated: the test APK's code names them as the app's
       // source did, and is relocated the same way after.
@@ -1125,7 +1136,9 @@ class AndroidSimulatorCommand(
             androidJar,
             previous,
             contextJars,
-            providedTestJars,
+            // The androidx.test classes the simulator provides, which are left out: a jar with none
+            // of them for [standalone], since with no jar named at all every one is.
+            if (standalone) listOf(coreJar) else providedTestJars,
             // dex2jar parses the APK, which may be hostile: in the sandbox, with no network,
             // writing only its cache entry.
             processBuilder = { ProcessBuilder(sandboxed(it, setOf(out.absoluteFile.parentFile))) },
@@ -1134,7 +1147,9 @@ class AndroidSimulatorCommand(
       // Once per entry: a second lock on the same file from this process throws
       // (OverlappingFileLockException), as an update to an APK already running would.
       if (locked.add(entry.classesJar.absolutePath)) inUse += cache.use(entry)
-      val relocation = relocationOf(entry, context)
+      val relocation =
+        if (standalone) LibraryRelocations.Outcome(null, emptyList(), "")
+        else relocationOf(entry, context)
       val conversion =
         Conversion(
           apk,
@@ -2215,7 +2230,7 @@ class AndroidSimulatorCommand(
             }
           },
           log = { if (verbose) System.err.println("compose-preview android-simulator: $it") },
-          convertClasses = { conversionOf(it, eager = true).entry.classesJar },
+          convertClasses = { conversionOf(it, eager = true, standalone = true).entry.classesJar },
         )
       val grpcPort =
         args.flagValue("--grpc-port")?.let { it.toIntOrNull() ?: fail("--grpc-port takes a port") }

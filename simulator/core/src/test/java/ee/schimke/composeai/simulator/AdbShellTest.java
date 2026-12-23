@@ -468,6 +468,7 @@ public class AdbShellTest {
     Map<String, Object> dump = t("uiautomator dump /sdcard/window.xml");
     assertEquals("hierarchy", dump.get("cmd"));
     assertTrue((Boolean) dump.get("flat"));
+    assertEquals("info", t("dumpsys power").get("cmd"));
   }
 
   @Test

@@ -488,6 +488,14 @@ public final class SimulatorSandbox {
             String.class,
             SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowVMStack"),
         ClassParameter.from(boolean.class, false));
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "dalvik.system.DexFile"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowDexFile"),
+        ClassParameter.from(boolean.class, false));
     // Injected input (Espresso's touches and keys) reaches the simulator's windows.
     ReflectionHelpers.callInstanceMethod(
         shadows,

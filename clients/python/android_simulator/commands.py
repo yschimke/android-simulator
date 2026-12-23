@@ -283,6 +283,7 @@ class Commands:
         self,
         *,
         flat: Any = None,
+        format: Any = None,
         path: Any = None,
         device: str | None = None,
         timeout: float = 120,
@@ -291,9 +292,21 @@ class Commands:
     ) -> Any:
         """`hierarchy`: windows → views and Compose semantics (via accessibility nodes): `cls`, `text`,
         `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags`
+          format: `uiautomator`: the active window as the `xml` of a device's `uiautomator dump`
           path: JSON written there
         """
-        return self._send("hierarchy", {"flat": flat, "path": path}, device, timeout, check, args)
+        return self._send(
+            "hierarchy",
+            {
+                "flat": flat,
+                "format": format,
+                "path": path,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
 
     def composition(
         self,
@@ -1518,6 +1531,7 @@ class Commands:
         component: Any = None,
         apk: Any = None,
         classes: Any = None,
+        target: Any = None,
         arguments: Any = None,
         package: Any = None,
         device: str | None = None,
@@ -1528,13 +1542,14 @@ class Commands:
         """`instrument`: an instrumentation APK beside the app (`am instrument`), as a device tool's
         helper is run: `start` runs `component` from `apk`, its classes already converted to a JVM
         jar in `classes`, in a class loader and with a context of its own while the app stays up. It
-        must instrument its own package. Each `sendStatus` and the result arrive as
-        `instrumentation` events (`run`, `kind` `status` / `finished`, `code`, `results`). `stop`
-        ends a package's runs (`stopped`); `list` gives those going (`runs`). The adb device sends
-        it
+        must instrument its own package, or with `target` another beside the app (its `package`,
+        `apk` and `classes`). Each `sendStatus` and the result arrive as `instrumentation` events
+        (`run`, `kind` `status` / `finished`, `code`, `results`). `stop` ends a package's runs
+        (`stopped`); `list` gives those going (`runs`). The adb device sends it
           op: list / start / stop, default "list"
           run: the caller's id for the run, which its events carry (`start`)
           component: `package/class` (`start`)
+          target: `{package, apk, classes}`: the package it instruments, when not its own
           arguments: `{key: string}`
           package: whose runs to end (`stop`)
         """
@@ -1546,6 +1561,7 @@ class Commands:
                 "component": component,
                 "apk": apk,
                 "classes": classes,
+                "target": target,
                 "arguments": arguments,
                 "package": package,
             },

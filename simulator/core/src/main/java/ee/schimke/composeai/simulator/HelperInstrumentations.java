@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.InstrumentationInfo;
 import android.database.DatabaseErrorHandler;
 import android.database.sqlite.SQLiteDatabase;
 import android.os.Bundle;
@@ -15,6 +16,7 @@ import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -84,14 +86,7 @@ public final class HelperInstrumentations {
         return start(c, app, protocol);
       case "stop":
         {
-          String packageName = c.getString("package");
-          int stopped = 0;
-          for (Run run : RUNS.values()) {
-            if (!run.component.getPackageName().equals(packageName)) continue;
-            Bundle results = new Bundle();
-            results.putString("shortMsg", "Process crashed.");
-            if (run.end(0, results)) stopped++;
-          }
+          int stopped = stop(c.getString("package"));
           return new Protocol.Json().put("stopped", stopped).object();
         }
       case "list":
@@ -111,6 +106,21 @@ public final class HelperInstrumentations {
     }
   }
 
+  /** Ends the runs of [packageName]'s instrumentations and those of others instrumenting it. */
+  private static int stop(String packageName) {
+    int stopped = 0;
+    for (Run run : RUNS.values()) {
+      if (!run.component.getPackageName().equals(packageName)
+          && !run.targetPackage.equals(packageName)) {
+        continue;
+      }
+      Bundle results = new Bundle();
+      results.putString("shortMsg", "Process crashed.");
+      if (run.end(0, results)) stopped++;
+    }
+    return stopped;
+  }
+
   private static JSONObject start(JSONObject c, Application app, Protocol protocol)
       throws JSONException {
     String id = c.getString("run");
@@ -122,6 +132,16 @@ public final class HelperInstrumentations {
     File classes = new File(c.getString("classes"));
     if (!apk.isFile()) throw new IllegalArgumentException("no such APK: " + apk);
     if (!classes.isFile()) throw new IllegalArgumentException("no such classes jar: " + classes);
+    // The package it instruments, when that is another one beside the app.
+    JSONObject target = c.optJSONObject("target");
+    File targetApk = target == null ? null : new File(target.getString("apk"));
+    File targetClasses = target == null ? null : new File(target.getString("classes"));
+    if (targetApk != null && !targetApk.isFile()) {
+      throw new IllegalArgumentException("no such APK: " + targetApk);
+    }
+    if (targetClasses != null && !targetClasses.isFile()) {
+      throw new IllegalArgumentException("no such classes jar: " + targetClasses);
+    }
     Bundle arguments = new Bundle();
     JSONObject given = c.optJSONObject("arguments");
     if (given != null) {
@@ -130,21 +150,30 @@ public final class HelperInstrumentations {
         arguments.putString(key, given.getString(key));
       }
     }
+    CLASSES.put(apk.getPath(), classes);
+    if (targetApk != null) CLASSES.put(targetApk.getPath(), targetClasses);
+    String targetPackage =
+        target == null ? component.getPackageName() : target.getString("package");
+    // A device starts the instrumented package's process afresh, which ends a run already in it.
+    stop(targetPackage);
     HelperClassLoader loader = null;
     Run run = null;
     try {
-      loader = new HelperClassLoader(classes, HelperInstrumentations.class.getClassLoader());
+      // The instrumentation's own classes first, as on a device, then those of what it instruments.
+      List<File> path = targetClasses == null ? List.of(classes) : List.of(classes, targetClasses);
+      loader = new HelperClassLoader(path, HelperInstrumentations.class.getClassLoader());
       Instrumentation instrumentation =
           (Instrumentation)
               Class.forName(component.getClassName(), true, loader)
                   .getDeclaredConstructor()
                   .newInstance();
-      Context test = TestApkContext.create(app, apk.getPath());
-      if (test == null) throw new IllegalStateException("cannot open " + apk.getName());
-      Context context = new HelperContext(test, app, component.getPackageName(), apk, loader);
-      run = new Run(id, component, instrumentation, loader, protocol);
+      Context context = context(app, component.getPackageName(), apk, loader);
+      Context targetContext =
+          target == null ? context : context(app, targetPackage, targetApk, loader);
+      declare(component, context, targetContext);
+      run = new Run(id, component, targetPackage, instrumentation, loader, protocol);
       RUNS.put(instrumentation, run);
-      attach(instrumentation, context, component, run);
+      attach(instrumentation, context, targetContext, component, run);
       instrumentation.onCreate(arguments);
     } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError e) {
       Throwable cause =
@@ -162,9 +191,91 @@ public final class HelperInstrumentations {
     return new Protocol.Json().put("run", id).object();
   }
 
+  /** The {@code <instrumentation>} of each helper that has run, for {@code PackageManager}. */
+  private static final Map<ComponentName, InstrumentationInfo> DECLARED = new ConcurrentHashMap<>();
+
+  /**
+   * {@code PackageManager.getInstrumentationInfo} of a helper: a runner looks its own up for the
+   * arguments in its manifest ({@code AndroidJUnitRunner}). Null for any other.
+   */
+  public static InstrumentationInfo declared(ComponentName component) {
+    return DECLARED.get(component);
+  }
+
+  /** {@code PackageManager.queryInstrumentation}: the helpers instrumenting [target], or all. */
+  public static List<InstrumentationInfo> declaredFor(String target) {
+    List<InstrumentationInfo> found = new ArrayList<>();
+    for (InstrumentationInfo info : DECLARED.values()) {
+      if (target == null || target.equals(info.targetPackage)) found.add(info);
+    }
+    return found;
+  }
+
+  /** The converted classes of each APK a run was given, by the APK's path. */
+  private static final Map<String, File> CLASSES = new ConcurrentHashMap<>();
+
+  /**
+   * The class names in the APK at [path], as {@code DexFile.entries()} lists them: a runner started
+   * without {@code -e class} scans its APKs for tests. Empty for any but a helper's.
+   */
+  public static List<String> classNames(String path) {
+    File classes = path == null ? null : CLASSES.get(path);
+    if (classes == null) return List.of();
+    try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(classes)) {
+      return zip.stream()
+          .map(java.util.zip.ZipEntry::getName)
+          .filter(name -> name.endsWith(".class") && !name.startsWith("META-INF/"))
+          .map(name -> name.substring(0, name.length() - ".class".length()).replace('/', '.'))
+          .collect(java.util.stream.Collectors.toList());
+    } catch (IOException e) {
+      return List.of();
+    }
+  }
+
+  private static void declare(ComponentName component, Context context, Context target) {
+    InstrumentationInfo info = TestApkContext.instrumentation(context.getPackageCodePath(), component);
+    if (info == null) info = new InstrumentationInfo();
+    info.packageName = component.getPackageName();
+    info.name = component.getClassName();
+    info.targetPackage = target.getPackageName();
+    info.sourceDir = info.publicSourceDir = context.getPackageCodePath();
+    info.dataDir = context.getApplicationInfo().dataDir;
+    // PackageManager's answer to GET_META_DATA; a runner reads it without a null check.
+    if (info.metaData == null) info.metaData = new Bundle();
+    DECLARED.put(component, info);
+    // Read again for each run: a helper is reinstalled without the simulator restarting.
+    for (Context one : List.of(context, target)) {
+      ApplicationInfo application = new ApplicationInfo(one.getApplicationInfo());
+      application.metaData = TestApkContext.metaData(one.getPackageCodePath());
+      APPLICATIONS.put(one.getPackageName(), application);
+    }
+  }
+
+  /** The {@code <application>} of each package a run was given, for {@code PackageManager}. */
+  private static final Map<String, ApplicationInfo> APPLICATIONS = new ConcurrentHashMap<>();
+
+  /**
+   * {@code PackageManager.getApplicationInfo} of a helper: its libraries read the {@code
+   * <meta-data>} of the package they run in (Play services' version check). Null for any other.
+   */
+  public static ApplicationInfo application(String packageName) {
+    ApplicationInfo info = packageName == null ? null : APPLICATIONS.get(packageName);
+    return info == null ? null : new ApplicationInfo(info);
+  }
+
+  private static Context context(Application app, String packageName, File apk, ClassLoader loader) {
+    Context resources = TestApkContext.create(app, apk.getPath());
+    if (resources == null) throw new IllegalStateException("cannot open " + apk.getName());
+    return new HelperContext(resources, app, packageName, apk, loader);
+  }
+
   /** {@code Instrumentation.init}, as {@code ActivityThread} calls it, its watcher the run's. */
   private static void attach(
-      Instrumentation instrumentation, Context context, ComponentName component, Run run)
+      Instrumentation instrumentation,
+      Context context,
+      Context targetContext,
+      ComponentName component,
+      Run run)
       throws ClassNotFoundException {
     ClassLoader framework = Instrumentation.class.getClassLoader();
     Class<?> watcherType = Class.forName("android.app.IInstrumentationWatcher", false, framework);
@@ -195,7 +306,7 @@ public final class HelperInstrumentations {
             Class.forName("android.app.ActivityThread", false, framework),
             RuntimeEnvironment.getActivityThread()),
         ClassParameter.from(Context.class, context),
-        ClassParameter.from(Context.class, context),
+        ClassParameter.from(Context.class, targetContext),
         ClassParameter.from(ComponentName.class, component),
         ClassParameter.from(watcherType, watcher),
         ClassParameter.from(
@@ -215,6 +326,7 @@ public final class HelperInstrumentations {
   private static final class Run {
     final String id;
     final ComponentName component;
+    final String targetPackage;
     final Instrumentation instrumentation;
     final HelperClassLoader loader;
     final Protocol protocol;
@@ -224,11 +336,13 @@ public final class HelperInstrumentations {
     Run(
         String id,
         ComponentName component,
+        String targetPackage,
         Instrumentation instrumentation,
         HelperClassLoader loader,
         Protocol protocol) {
       this.id = id;
       this.component = component;
+      this.targetPackage = targetPackage;
       this.instrumentation = instrumentation;
       this.loader = loader;
       this.protocol = protocol;
@@ -263,7 +377,8 @@ public final class HelperInstrumentations {
       if (results != null) {
         try {
           for (String key : new TreeSet<>(results.keySet())) {
-            values.put(key, String.valueOf(results.get(key)));
+            Object value = results.get(key);
+            values.put(key, value instanceof Integer ? value : String.valueOf(value));
           }
         } catch (JSONException e) {
           throw new IllegalStateException(e);
@@ -309,8 +424,14 @@ public final class HelperInstrumentations {
     private static final List<String> PLATFORM =
         List.of("java.", "android.", "dalvik.", "libcore.", "com.android.internal.", "org.robolectric.");
 
-    HelperClassLoader(File classes, ClassLoader simulator) throws IOException {
-      super(new URL[] {classes.toURI().toURL()}, simulator);
+    HelperClassLoader(List<File> classes, ClassLoader simulator) throws IOException {
+      super(urls(classes), simulator);
+    }
+
+    private static URL[] urls(List<File> files) throws IOException {
+      URL[] urls = new URL[files.size()];
+      for (int i = 0; i < urls.length; i++) urls[i] = files.get(i).toURI().toURL();
+      return urls;
     }
 
     static boolean platform(String name) {
@@ -370,6 +491,11 @@ public final class HelperInstrumentations {
       File dir = new File(data, name);
       dir.mkdirs();
       return dir;
+    }
+
+    @Override
+    public String getPackageName() {
+      return info.packageName;
     }
 
     @Override

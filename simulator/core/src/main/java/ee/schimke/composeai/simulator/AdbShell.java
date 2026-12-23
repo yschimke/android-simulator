@@ -1200,6 +1200,7 @@ final class AdbShell {
       case "window":
       case "display":
       case "input_method":
+      case "power":
         a.rest();
         return cmd("info");
       case "device_state":
