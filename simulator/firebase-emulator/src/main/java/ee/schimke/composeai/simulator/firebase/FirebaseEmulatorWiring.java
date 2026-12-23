@@ -80,6 +80,18 @@ public final class FirebaseEmulatorWiring {
     }
   }
 
+  /** Whether the app bundles [service]'s SDK, under its own name. */
+  public static boolean bundles(ClassLoader loader, FirebaseEmulatorConfig.Service service) {
+    String className = SDK_CLASSES.get(service);
+    if (loader == null || className == null) return false;
+    try {
+      Class.forName(className, false, loader);
+      return true;
+    } catch (Throwable notInApp) {
+      return false;
+    }
+  }
+
   /** Reads {@code FirebaseOptions} from the app's default {@code FirebaseApp}, if initialized. */
   public static JSONObject readAppOptions(Context context, ClassLoader loader) {
     JSONObject out = new JSONObject();

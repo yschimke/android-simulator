@@ -4912,8 +4912,9 @@ class AndroidSimulatorCommand(
                               `firebase.json` if not already running), `auto` (discover via
                               Hub at 127.0.0.1:4400), `hub=host:port`,
                               `auth=9099,firestore=8080,...`, or a `firebase.json` path.
-                              `auth=builtin` is the simulator's own Auth emulator: no
-                              Firebase CLI or network needed.
+                              Without an address for Auth, an app with Firebase Auth
+                              signs in on the simulator's own Auth emulator; `auth=none`
+                              turns that off.
         --firebase-live       Let the app reach the real Firebase. Without it, Firebase's own
                               hosts are refused and its telemetry stays in the simulator.
         --firebase-project <id>

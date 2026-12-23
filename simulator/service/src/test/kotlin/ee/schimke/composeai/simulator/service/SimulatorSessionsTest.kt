@@ -1303,11 +1303,11 @@ class SimulatorSessionsTest {
     runtime.commands.filter { (it.command["cmd"] as JsonPrimitive).content == "startActivity" }
 
   @Test
-  fun `a build starts on the built-in Auth emulator only when its project asks`() {
+  fun `a build starts on the built-in Auth emulator unless its project says not`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
-    assertTrue(!startBuild(null).launch.firebaseAuthEmulator)
-    val project = SimulatorProjectConfig(repositoryId = 1, ownerId = 1, firebaseAuthEmulator = true)
-    assertTrue(startBuild(null, project).launch.firebaseAuthEmulator)
+    assertTrue(startBuild(null).launch.builtInFirebaseAuth)
+    val project = SimulatorProjectConfig(repositoryId = 1, ownerId = 1, builtInFirebaseAuth = false)
+    assertTrue(!startBuild(null, project).launch.builtInFirebaseAuth)
   }
 
   @Test

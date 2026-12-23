@@ -9,6 +9,7 @@ import com.google.firebase.auth.FirebaseAuth;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -22,12 +23,26 @@ public class FirebaseServicesTest {
     FirebaseAuth.wiredTo = null;
   }
 
+  @After
+  public void clearProperties() {
+    System.clearProperty(FirebaseEmulatorConfig.PROPERTY);
+    System.clearProperty(FirebaseBackend.PROPERTY_LIVE);
+  }
+
+  private static FirebaseServices launched(String emulators) {
+    if (emulators != null) System.setProperty(FirebaseEmulatorConfig.PROPERTY, emulators);
+    FirebaseServices services = new FirebaseServices(null);
+    services.install();
+    return services;
+  }
+
   private static JSONObject authEmulator(boolean on) throws Exception {
     return new JSONObject().put("authEmulator", on);
   }
 
   @Test
   public void theAuthEmulatorTurnsOnAndOffInARunningApp() throws Exception {
+    System.setProperty(FirebaseEmulatorConfig.PROPERTY, "auth=none");
     List<String> permitted = new ArrayList<>();
     FirebaseServices services =
         new FirebaseServices(null, (host, port) -> permitted.add(host + ":" + port), () -> 0L);
@@ -68,16 +83,71 @@ public class FirebaseServicesTest {
   }
 
   @Test
-  public void aLaunchCanStartOnTheAuthEmulator() throws Exception {
-    System.setProperty(FirebaseEmulatorConfig.PROPERTY, "auth=builtin");
-    try {
-      FirebaseServices services = new FirebaseServices(null);
-      services.install();
-      assertTrue(services.statusJson().getBoolean("authEmulator"));
-      assertTrue(FirebaseAuth.wiredTo.startsWith("127.0.0.1:"));
-    } finally {
-      System.clearProperty(FirebaseEmulatorConfig.PROPERTY);
-    }
+  public void anAppWithFirebaseAuthStartsOnTheAuthEmulator() throws Exception {
+    assertTrue(launched(null).statusJson().getBoolean("authEmulator"));
+    assertTrue(FirebaseAuth.wiredTo, FirebaseAuth.wiredTo.startsWith("127.0.0.1:"));
+  }
+
+  @Test
+  public void onlyAnAppWithTheSdkHasFirebaseAuth() {
+    ClassLoader without = ClassLoader.getPlatformClassLoader();
+    assertFalse(FirebaseEmulatorWiring.bundles(without, FirebaseEmulatorConfig.Service.AUTH));
+    ClassLoader with = getClass().getClassLoader();
+    assertTrue(FirebaseEmulatorWiring.bundles(with, FirebaseEmulatorConfig.Service.AUTH));
+  }
+
+  @Test
+  public void otherEmulatorsLeaveAuthOnTheBuiltInOne() throws Exception {
+    assertTrue(launched("firestore=8080").statusJson().getBoolean("authEmulator"));
+    assertTrue(FirebaseAuth.wiredTo, FirebaseAuth.wiredTo.startsWith("127.0.0.1:"));
+  }
+
+  @Test
+  public void anAddressForAuthWinsOverTheBuiltInOne() throws Exception {
+    assertFalse(launched("auth=localhost:9099").statusJson().getBoolean("authEmulator"));
+    assertEquals("localhost:9099", FirebaseAuth.wiredTo);
+  }
+
+  @Test
+  public void aLaunchCanTurnTheAuthEmulatorOff() throws Exception {
+    assertFalse(launched("auth=none").statusJson().getBoolean("authEmulator"));
+    assertEquals(null, FirebaseAuth.wiredTo);
+  }
+
+  @Test
+  public void anAppOnTheRealFirebaseHasNoAuthEmulatorUnlessAsked() throws Exception {
+    System.setProperty(FirebaseBackend.PROPERTY_LIVE, "true");
+    assertFalse(launched(null).statusJson().getBoolean("authEmulator"));
+    assertEquals(null, FirebaseAuth.wiredTo);
+    assertTrue(launched("auth=builtin").statusJson().getBoolean("authEmulator"));
+  }
+
+  @Test
+  public void onlyAChoiceAboutTheAuthEmulatorOutlivesTheLaunch() throws Exception {
+    JSONObject byDefault = launched(null).authEmulatorStore().save(null);
+    FirebaseServices chosen = launched(null);
+    chosen.handleCommand(authEmulator(true));
+    JSONObject asked = chosen.authEmulatorStore().save(null);
+
+    System.setProperty(FirebaseBackend.PROPERTY_LIVE, "true");
+    FirebaseServices live = new FirebaseServices(null);
+    live.authEmulatorStore().load(byDefault);
+    live.install();
+    assertFalse(live.statusJson().getBoolean("authEmulator"));
+    FirebaseServices kept = new FirebaseServices(null);
+    kept.authEmulatorStore().load(asked);
+    kept.install();
+    assertTrue(kept.statusJson().getBoolean("authEmulator"));
+  }
+
+  @Test
+  public void turnedOffStaysOffThroughARestart() throws Exception {
+    FirebaseServices services = launched(null);
+    services.handleCommand(authEmulator(false));
+    FirebaseServices next = new FirebaseServices(null);
+    next.authEmulatorStore().load(services.authEmulatorStore().save(null));
+    next.install();
+    assertFalse(next.statusJson().getBoolean("authEmulator"));
   }
 
   @Test

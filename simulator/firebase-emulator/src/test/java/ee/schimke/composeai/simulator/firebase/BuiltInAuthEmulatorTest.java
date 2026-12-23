@@ -268,6 +268,10 @@ public class BuiltInAuthEmulatorTest {
     assertFalse(config.isEmpty());
     assertEquals(null, config.service(FirebaseEmulatorConfig.Service.AUTH));
     assertTrue(FirebaseEmulatorConfig.fromJson(config.toJson()).builtInAuth());
+    FirebaseEmulatorConfig off = FirebaseEmulatorConfig.parseSpec("auth=none", null);
+    assertEquals(Boolean.FALSE, FirebaseEmulatorConfig.fromJson(off.toJson()).builtInAuth());
+    FirebaseEmulatorConfig unsaid = FirebaseEmulatorConfig.parseSpec("firestore=8080", null);
+    assertEquals(null, FirebaseEmulatorConfig.fromJson(unsaid.toJson()).builtInAuth());
     org.junit.Assert.assertThrows(
         IllegalArgumentException.class,
         () -> FirebaseEmulatorConfig.parseSpec("firestore=builtin", null));

@@ -7470,7 +7470,7 @@ emulation** for Firebase services that have no official emulator:
   | Installations | a local id and token | |
   | Cloud Messaging | a local token | `fcmSend` |
   | Remote Config | a fetch fails as it does offline, leaving the app's defaults | `remoteConfigSet` |
-  | Auth | refused | `--firebase-emulator auth=builtin`, or `auth` |
+  | Auth | answered by [the simulator's own Auth emulator](#sign-in-with-google-into-firebase-auth) | `--firebase-emulator auth`, or `auth=none` for nothing: refused |
   | Firestore, Realtime Database | refused: the SDKs work from their offline cache | `--firebase-emulator firestore`, `database` |
   | App Check, In-App Messaging, Data Connect, AI Logic, ML | refused | |
   | Cloud Storage, Functions, Hosting | reachable: apps also use them by plain URL, such as an image's download link | `--firebase-emulator storage`, `functions` |
@@ -7490,8 +7490,8 @@ emulation** for Firebase services that have no official emulator:
     back to `npx --yes firebase-tools` when `firebase` is not on `PATH`),
   - `--firebase-emulator auto` (discover running emulators via Emulator Hub `127.0.0.1:4400/emulators`),
   - `--firebase-emulator hub=host:port` or `--firebase-emulator auth=9099,firestore=8080,database=9000,storage=9199,functions=5001`,
-  - `--firebase-emulator auth=builtin` (the simulator's own Auth emulator, for sign-in without the
-    Firebase CLI; [below](#sign-in-with-google-into-firebase-auth)), or
+  - `--firebase-emulator auth=none` (not the simulator's own Auth emulator, which an app with
+    Firebase Auth otherwise starts on; [below](#sign-in-with-google-into-firebase-auth)), or
   - `--firebase-emulator path/to/firebase.json` (reuses a running Hub on its configured port, or
     starts `firebase emulators:start` and tears it down automatically when the simulator exits).
   Use `--firebase-project <id>` to override the project ID. Otherwise, with a discovered Hub,
@@ -7530,8 +7530,9 @@ emulation** for Firebase services that have no official emulator:
   in end to end against the Auth emulator: the simulator answers [Sign in with
   Google](#prompts-sign-in-and-the-keystore) with the `auth` command's account, and the emulator
   accepts its token, which nobody signs. Real Firebase does not: there the sign-in fails, and the app
-  stays signed out. With a single flag (auto-starting the Auth emulator and inferring the project ID
-  from the APK's `google-services` resources):
+  stays signed out. The simulator's own Auth emulator ([next](#sign-in-with-google-into-firebase-auth))
+  is there by default. For Firebase's, a single flag starts it and infers the project ID from the
+  APK's `google-services` resources:
 
   ```
   android-simulator app-debug.apk --firebase-emulator auth --control stdio
@@ -7548,12 +7549,14 @@ emulation** for Firebase services that have no official emulator:
   `google.com` provider whose `rawId` is the `auth` account's id. Confetti's sign-in (Credential
   Manager's `GetSignInWithGoogleOption`, then Firebase Auth) runs this way: its Account screen shows
   the signed-in user.
-- <a id="sign-in-with-google-into-firebase-auth"></a>**The built-in Auth emulator.** Where there is
-  no Firebase CLI, or no network (a simulator service's jail), the simulator answers Firebase Auth
-  itself:
+- <a id="sign-in-with-google-into-firebase-auth"></a>**The built-in Auth emulator.** The
+  simulator answers Firebase Auth itself, with no Firebase CLI and no network, for every app that
+  bundles `FirebaseAuth` under its own name. It stays out of the way of an Auth emulator given by
+  address, and of `--firebase-live` (add `--firebase-emulator auth=builtin` to have both). To
+  launch without it, so that every sign-in fails as it does offline:
 
   ```
-  android-simulator app-debug.apk --firebase-emulator auth=builtin --control stdio
+  android-simulator app-debug.apk --firebase-emulator auth=none --control stdio
   ```
 
   It signs in with an identity provider's ID token (Google's), an email and password, and
@@ -7561,10 +7564,11 @@ emulation** for Firebase services that have no official emulator:
   email links and codes, and multi-factor sign-in need the real emulator. Its accounts are
   kept through a `restart`, though an app comes back signed out: Firebase encrypts its session with
   a key from the keystore, which a restart empties. `{"cmd":"firebase","authEmulator":true}`, or **Auth emulator** in the
-  Firebase control panel, turns it on in a running app and `false` turns it off. Firebase's SDK has
+  Firebase control panel, turns it on in a running app (one that initialises Firebase itself,
+  after `Application.onCreate()`, needs this) and `false` turns it off. Firebase's SDK has
   no way back from an emulator, so off leaves the app on it, refusing new sign-ins (an account
-  signed in stays so); a relaunch without the flag has no Auth ([above](#the-real-firebase)). As with the real
-  emulator, nobody signs the tokens, so an app's own server that verifies them refuses them.
+  signed in stays so). As with the real emulator, nobody signs the tokens, so an app's own server
+  that verifies them refuses them, however signed in the app looks.
 
 ## Plugins
 
