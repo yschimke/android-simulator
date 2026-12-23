@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.launch.AndroidAllProvision
 import ee.schimke.composeai.simulator.launch.AppDataArchive
 import ee.schimke.composeai.simulator.launch.AppSimulatorAdb
 import ee.schimke.composeai.simulator.launch.AppSimulatorAdbSession
@@ -14,6 +15,7 @@ import ee.schimke.composeai.simulator.launch.AppSimulatorSandbox
 import ee.schimke.composeai.simulator.launch.AppSimulatorSession
 import ee.schimke.composeai.simulator.launch.GoogleFonts
 import ee.schimke.composeai.simulator.launch.ProcessDeath
+import ee.schimke.composeai.simulator.launch.RobolectricAndroidAll
 import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import ee.schimke.composeai.simulator.launch.sandbox.HostApprovals
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
@@ -412,6 +414,14 @@ class LauncherSimulatorRuntime(
     AppSimulatorLauncher.unavailableReason(host(homeDir))?.let {
       return SimulatorRuntime.Availability.Unavailable(SimulatorRuntime.UNAVAILABLE_SIMULATOR, it)
     }
+    // Unjailed, Robolectric downloads its own; a jail has no network to.
+    if (sandbox != null && androidAllMissing(homeDir)) {
+      return SimulatorRuntime.Availability.Unavailable(
+        SimulatorRuntime.UNAVAILABLE_SIMULATOR,
+        "Robolectric's android-all jar for API ${AppSimulatorLaunch.DEFAULT_SDK} is missing, and " +
+          "a sandboxed simulator cannot download it (SIM_ROBOLECTRIC_DEPS_DIR)",
+      )
+    }
     // It can run: its prepared JVMs start now, ahead of the first session.
     runCatching { pool(homeDir) }.onFailure { onLog("serve: no prepared JVMs: ${it.message}") }
     return SimulatorRuntime.Availability.Ready
@@ -615,6 +625,22 @@ class LauncherSimulatorRuntime(
 
   /** What [sdks] found: the provisioned levels do not change while the server runs. */
   @Volatile private var levels: List<Int>? = null
+
+  /**
+   * Whether the default level's `android-all` is nowhere a jailed simulator is given it. False for
+   * a distribution whose Robolectric cannot be asked; asked again until the jar is there.
+   */
+  private fun androidAllMissing(homeDir: File): Boolean {
+    if (androidAllSeen) return false
+    val jars =
+      File(homeDir, "lib-robolectric").listFiles { f -> f.name.endsWith(".jar") }.orEmpty().toList()
+    val name = RobolectricAndroidAll.fileName(jars, AppSimulatorLaunch.DEFAULT_SDK) ?: return false
+    val dir = robolectricDepsDir ?: AndroidAllProvision.defaultDir()
+    androidAllSeen = File(dir, name).isFile
+    return !androidAllSeen
+  }
+
+  @Volatile private var androidAllSeen = false
 
   override fun sdks(): List<Int> = levels ?: findSdks().also { if (home() != null) levels = it }
 

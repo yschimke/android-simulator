@@ -22,6 +22,7 @@ dependencies {
 
   testImplementation(kotlin("test"))
   testImplementation(libs.junit)
+  testImplementation(libs.truth)
 }
 
 composeAiMavenPublishing {

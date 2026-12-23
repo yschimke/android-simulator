@@ -11,6 +11,8 @@ import com.microsoft.playwright.options.WaitForSelectorState
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import java.awt.BasicStroke
@@ -142,6 +144,10 @@ class WebPreviewShots {
             signedInActor = { null },
             enabled = true,
           )
+          // A self-hosted service's sign-in, by its shared token.
+          val tokenAuth = SimTokenAuth("t".repeat(32), secure = false)
+          get(SimTokenAuth.START_PATH) { with(tokenAuth) { handleStart() } }
+          post(SimTokenAuth.START_PATH) { with(tokenAuth) { handleSignIn() } }
           // For a branch's lasting link: no builds, so the operator is told there is none, and a
           // visitor with no session is asked to sign in.
           installSimulatorBuildRoutes(
@@ -992,6 +998,12 @@ class WebPreviewShots {
     // A branch's lasting link, for the same visitor: asked to sign in first. Its status is the
     // answer, which the browser reports as an error, so it is checked here rather than watched.
     page = page.context().newPage()
+    page.navigate("$base${SimTokenAuth.START_PATH}")
+    shot("sign-in-token", "Self-hosted sign-in: the shared token asked for")
+    page.fill("#sim-token", "wrong")
+    page.click("#sim-token-form button")
+    await("#sim-token-message")
+    shot("sign-in-token-wrong", "Self-hosted sign-in: another token, and the message that says so")
     assertEquals(401, page.navigate("$base/p/example/app/main?variant=sduiDebug")?.status())
     await("a.button.primary")
     shot("branch-link-sign-in", "Branch link: a visitor is asked to sign in")

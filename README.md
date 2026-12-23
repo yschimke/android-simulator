@@ -80,6 +80,9 @@ android-simulator remote local confetti --mode paired
 
 See [`docs/SIMULATOR.md`](docs/SIMULATOR.md#on-a-simulator-service).
 
+To run the same service on your own machine or network, see
+[`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md).
+
 ## Downloads
 
 Each [release](https://github.com/yschimke/android-simulator/releases/latest) has:

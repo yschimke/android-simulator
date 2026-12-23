@@ -34,6 +34,7 @@ import ee.schimke.composeai.simulator.launch.DataLayerHub
 import ee.schimke.composeai.simulator.launch.ElfLoader
 import ee.schimke.composeai.simulator.launch.FileFacts
 import ee.schimke.composeai.simulator.launch.LaunchManifest
+import ee.schimke.composeai.simulator.launch.RobolectricRepository
 import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import ee.schimke.composeai.simulator.launch.sandbox.RuntimeAssetCache
 import ee.schimke.composeai.simulator.launch.sandbox.Sandbox
