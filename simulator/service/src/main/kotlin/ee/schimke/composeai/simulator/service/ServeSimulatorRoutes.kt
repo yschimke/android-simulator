@@ -372,7 +372,11 @@ internal data class SimulatorServiceStatusV1(
 /**
  * Where the index page sends a visitor to sign in and out; null where sign-in is not configured.
  */
-internal data class SimulatorSignIn(val startPath: String, val logoutPath: String)
+internal data class SimulatorSignIn(
+  val startPath: String,
+  val logoutPath: String,
+  val label: String = "Sign in with GitHub",
+)
 
 @Serializable internal data class SimulatorEmbedTokenRequestV1(val ttlSeconds: Long = 900)
 

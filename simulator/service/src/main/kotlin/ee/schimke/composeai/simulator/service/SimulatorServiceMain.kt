@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.launch.AndroidAllProvision
 import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
 import ee.schimke.composeai.simulator.launch.AppSimulatorLaunch
 import ee.schimke.composeai.simulator.launch.AppSimulatorNetwork
@@ -111,6 +112,7 @@ private constructor(
   private val config: SimulatorServiceConfig,
   val simulator: ServeSimulator,
   private val githubAuth: SimGithubAuth?,
+  private val tokenAuth: SimTokenAuth?,
   private val builds: SimulatorBuildRegistry,
   private val oidcVerifier: GithubOidcVerifier?,
   private val githubApp: SimulatorGithubClient?,
@@ -148,18 +150,32 @@ private constructor(
         get(SimGithubAuth.CLI_START_PATH) { with(auth) { handleCliStart() } }
         post(SimGithubAuth.CLI_TOKEN_PATH) { with(auth) { handleCliToken() } }
       }
+      tokenAuth?.let { auth ->
+        get(SimTokenAuth.START_PATH) { with(auth) { handleStart() } }
+        post(SimTokenAuth.START_PATH) { with(auth) { handleSignIn() } }
+        // Where `android-simulator remote whoami` and the pages' sign-out ask, whatever signs in.
+        get(SimGithubAuth.WHOAMI_PATH) { with(auth) { handleWhoami() } }
+        post(SimGithubAuth.LOGOUT_PATH) { with(auth) { handleLogout() } }
+      }
+      val signedIn: (io.ktor.server.application.ApplicationCall) -> SimSignedIn? = { call ->
+        githubAuth?.currentSignedIn(call) ?: tokenAuth?.currentSignedIn(call)
+      }
       val operatorCheck: (io.ktor.server.application.ApplicationCall) -> Boolean = { call ->
         tokensMatch(config.adminToken, call.request.headers[SIMULATOR_ADMIN_HEADER])
       }
-      val signIn = githubAuth?.let {
-        SimulatorSignIn(SimGithubAuth.START_PATH, SimGithubAuth.LOGOUT_PATH)
-      }
+      val signIn =
+        when {
+          githubAuth != null -> SimulatorSignIn(SimGithubAuth.START_PATH, SimGithubAuth.LOGOUT_PATH)
+          tokenAuth != null ->
+            SimulatorSignIn(SimTokenAuth.START_PATH, SimGithubAuth.LOGOUT_PATH, label = "Sign in")
+          else -> null
+        }
       installSimulatorRoutes(
         simulator,
         isOperator = operatorCheck,
         // A signed-in GitHub account, named as the preview server named it; none without sign-in.
-        signedInActor = { call -> githubAuth?.currentSignedInLogin(call)?.let { "github:$it" } },
-        signedInAccount = { call -> githubAuth?.currentSignedIn(call) },
+        signedInActor = { call -> signedIn(call)?.let { "github:${it.login}" } },
+        signedInAccount = { call -> signedIn(call) },
         clientAddress = { call -> clientAddress(call, config.trustForwarded) },
         signIn = signIn,
       )
@@ -171,8 +187,8 @@ private constructor(
         publicUrl = config.publicUrl ?: config.github?.publicUrl,
         webhookSecret = config.githubWebhookSecret,
         isOperator = operatorCheck,
-        signedInLogin = { call -> githubAuth?.currentSignedInLogin(call) },
-        signedInAccount = { call -> githubAuth?.currentSignedIn(call) },
+        signedInLogin = { call -> signedIn(call)?.login },
+        signedInAccount = { call -> signedIn(call) },
         signIn = signIn,
         buildReady = buildReady,
       )
@@ -209,6 +225,8 @@ private constructor(
       if (sandbox == null) {
         onLog("simulator-service: WARNING: apps run UNSANDBOXED (SIM_SANDBOX=none)")
       }
+      val home = config.simulatorHome ?: LauncherSimulatorRuntime.locateHome()
+      if (home != null) provisionAndroidAll(home, config.robolectricDepsDir, onLog)
       return LauncherSimulatorRuntime(
         home = { config.simulatorHome ?: LauncherSimulatorRuntime.locateHome() },
         stateDir = state,
@@ -224,6 +242,32 @@ private constructor(
         poolSizes =
           config.pool.mapKeys { (id, _) -> AppSimulatorDevice.entries.single { it.id == id } },
       )
+    }
+
+    /**
+     * Robolectric's `android-all` jar for the default API level (about 250 MB), downloaded here on
+     * a first start as `android-simulator` does: a jail has no network to fetch it. An image that
+     * bakes it in ([depsDir]) downloads nothing. A failure is logged and the service still starts;
+     * its status then says what is missing.
+     */
+    private fun provisionAndroidAll(
+      home: java.io.File,
+      depsDir: java.io.File?,
+      onLog: (String) -> Unit,
+    ) {
+      val jars =
+        home.resolve("lib-robolectric").listFiles { f -> f.name.endsWith(".jar") }.orEmpty()
+      if (jars.isEmpty()) return
+      try {
+        AndroidAllProvision.provision(
+          jars.toList(),
+          AppSimulatorLaunch.DEFAULT_SDK,
+          dir = depsDir?.absoluteFile ?: AndroidAllProvision.defaultDir(),
+          log = { onLog("simulator-service: $it") },
+        )
+      } catch (e: java.io.IOException) {
+        onLog("simulator-service: no android-all: ${e.message}")
+      }
     }
 
     fun start(
@@ -342,6 +386,10 @@ private constructor(
               guests = { guests.enabled },
               guestMinAccountAgeDays = config.guests?.minAccountAgeDays ?: 0,
             )
+          },
+        tokenAuth =
+          config.signInToken?.let {
+            SimTokenAuth(it, secure = config.publicUrl?.startsWith("https://") == true)
           },
         builds = builds,
         oidcVerifier = oidcVerifier,

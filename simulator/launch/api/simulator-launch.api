@@ -1,3 +1,14 @@
+public final class ee/schimke/composeai/simulator/launch/AndroidAllProvision {
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/AndroidAllProvision;
+	public final fun defaultDir ()Ljava/io/File;
+	public final fun provision (Ljava/util/List;IZLjava/io/File;Lkotlin/jvm/functions/Function1;)Ljava/util/Map;
+	public static synthetic fun provision$default (Lee/schimke/composeai/simulator/launch/AndroidAllProvision;Ljava/util/List;IZLjava/io/File;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/util/Map;
+}
+
+public final class ee/schimke/composeai/simulator/launch/AndroidAllProvision$ProvisionException : java/io/IOException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
 public final class ee/schimke/composeai/simulator/launch/AndroidNames {
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/AndroidNames;
 	public final fun isPackageName (Ljava/lang/String;)Z
@@ -776,6 +787,18 @@ public final class ee/schimke/composeai/simulator/launch/ProcessDeath$Companion 
 public final class ee/schimke/composeai/simulator/launch/RobolectricAndroidAll {
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/RobolectricAndroidAll;
 	public final fun fileName (Ljava/util/List;I)Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/RobolectricRepository {
+	public static final field ENV Ljava/lang/String;
+	public static final field GOOGLE_MIRROR Ljava/lang/String;
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/RobolectricRepository;
+	public static final field MAVEN_CENTRAL Ljava/lang/String;
+	public static final field URL_PROPERTY Ljava/lang/String;
+	public final fun properties (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Ljava/util/Map;
+	public static synthetic fun properties$default (Lee/schimke/composeai/simulator/launch/RobolectricRepository;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/util/Map;
+	public final fun repositories (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Ljava/util/List;
+	public static synthetic fun repositories$default (Lee/schimke/composeai/simulator/launch/RobolectricRepository;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/util/List;
 }
 
 public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {

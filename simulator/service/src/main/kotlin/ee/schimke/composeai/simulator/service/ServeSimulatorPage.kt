@@ -335,7 +335,7 @@ internal fun simulatorIndexBody(
           """<button id="sim-signout" type="button">Sign out</button>"""
       viewer != null -> """<span class="muted">Signed in as ${html(viewer)}</span>"""
       signIn != null ->
-        """<a class="button primary" href="${html(signIn.startPath)}?return=%2F">Sign in with GitHub</a>"""
+        """<a class="button primary" href="${html(signIn.startPath)}?return=%2F">${html(signIn.label)}</a>"""
       else -> ""
     }
   val list =
@@ -706,7 +706,7 @@ private val SIMULATOR_MODE_ICONS: Map<String, String> = run {
 }
 
 /** [text] as a JavaScript string literal that cannot close its `<script>` element. */
-private fun jsString(text: String): String = JsonPrimitive(text).toString().replace("<", "\\u003c")
+internal fun jsString(text: String): String = JsonPrimitive(text).toString().replace("<", "\\u003c")
 
 internal fun html(text: String): String =
   text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")

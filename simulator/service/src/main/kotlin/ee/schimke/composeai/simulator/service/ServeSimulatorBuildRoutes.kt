@@ -931,7 +931,7 @@ internal fun Route.installSimulatorBuildRoutes(
       val signInLink =
         signIn
           ?.let {
-            """<p><a class="button primary" href="${it.startPath}?return=$returnPath">Sign in with GitHub</a></p>"""
+            """<p><a class="button primary" href="${it.startPath}?return=$returnPath">${html(it.label)}</a></p>"""
           }
           .orEmpty()
       call.respondText(
@@ -1000,7 +1000,7 @@ internal fun Route.installSimulatorBuildRoutes(
       val signInLink =
         signIn
           ?.let {
-            """<p><a class="button primary" href="${it.startPath}?return=$returnPath">Sign in with GitHub</a></p>"""
+            """<p><a class="button primary" href="${it.startPath}?return=$returnPath">${html(it.label)}</a></p>"""
           }
           .orEmpty()
       call.respondText(

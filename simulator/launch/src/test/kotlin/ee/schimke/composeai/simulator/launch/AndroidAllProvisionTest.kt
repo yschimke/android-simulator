@@ -1,7 +1,7 @@
-package ee.schimke.composeai.cli.simulator
+package ee.schimke.composeai.simulator.launch
 
 import com.google.common.truth.Truth.assertThat
-import ee.schimke.composeai.cli.simulator.AndroidAllProvision.Response
+import ee.schimke.composeai.simulator.launch.AndroidAllProvision.Response
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest

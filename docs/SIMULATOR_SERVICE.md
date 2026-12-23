@@ -1,5 +1,8 @@
 # Running registered APKs in the simulator: sessions, cost, and embedding
 
+To run the service yourself, start with [SELF_HOSTING.md](SELF_HOSTING.md). A service with no GitHub
+App signs people in with one shared token (`SIM_SIGN_IN_TOKEN`, `SimTokenAuth`).
+
 ## Decision
 
 The service runs operator-registered Android apps in this Robolectric simulator and

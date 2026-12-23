@@ -1,7 +1,6 @@
-package ee.schimke.composeai.cli.simulator
+package ee.schimke.composeai.simulator.launch
 
 import ee.schimke.composeai.io.composeAiCacheDir
-import ee.schimke.composeai.simulator.launch.RobolectricAndroidAll
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -29,18 +28,18 @@ import java.util.concurrent.ConcurrentHashMap
  * A jar Robolectric already downloaded into Maven's local repository is linked (or copied), not
  * fetched again.
  */
-internal object AndroidAllProvision {
+public object AndroidAllProvision {
   /** One HTTP response: [body] is read (and closed) only for a 200. */
-  class Response(val status: Int, val retryAfterSeconds: Long?, val body: InputStream?)
+  internal class Response(val status: Int, val retryAfterSeconds: Long?, val body: InputStream?)
 
-  fun interface Http {
+  internal fun interface Http {
     @Throws(IOException::class) fun get(url: String): Response
   }
 
   /** Thrown when no repository gave the jar; the launch goes on letting Robolectric fetch it. */
-  class ProvisionException(message: String) : IOException(message)
+  public class ProvisionException(message: String) : IOException(message)
 
-  const val ROUNDS: Int = 4
+  internal const val ROUNDS: Int = 4
   private const val MAX_BACKOFF_SECONDS = 60L
 
   /** `android-all-instrumented-<version>.jar` or `android-all-<version>.jar`, as Maven has it. */
@@ -67,7 +66,7 @@ internal object AndroidAllProvision {
   private const val DEPS_DIR_ENV = "COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR"
 
   /** Where the launcher looks: `-Drobolectric.dependency.dir`, the env var, else the cache. */
-  internal fun defaultDir(): File =
+  public fun defaultDir(): File =
     (System.getProperty("robolectric.dependency.dir")?.takeIf { it.isNotBlank() }
         ?: System.getenv(DEPS_DIR_ENV)?.takeIf { it.isNotBlank() })
       ?.let(::File)
@@ -79,23 +78,29 @@ internal object AndroidAllProvision {
         ?: File(System.getProperty("user.home") ?: ".", ".m2/repository"))
       .absoluteFile
 
-  /** For the CLI: [sdk]'s jar provisioned, downloading it unless [download] is false. */
-  fun provision(
+  /**
+   * [sdk]'s jar provisioned into [dir], downloading it unless [download] is false; the properties
+   * that point Robolectric at it, offline. Throws [ProvisionException] when it cannot be had.
+   */
+  @Throws(ProvisionException::class)
+  public fun provision(
     robolectricJars: List<File>,
     sdk: Int,
     download: Boolean = true,
+    dir: File = defaultDir(),
+    log: (String) -> Unit = { System.err.println("android-simulator: $it") },
   ): Map<String, String> {
     val fileName =
       RobolectricAndroidAll.fileName(robolectricJars, sdk)
         ?: throw ProvisionException("this Robolectric does not name an android-all for SDK $sdk")
     return provision(
       fileName = fileName,
-      dir = defaultDir(),
+      dir = dir,
       mavenLocal = defaultMavenLocal(),
       repositories = if (download) RobolectricRepository.repositories() else emptyList(),
       http = JdkHttp,
       sleep = { Thread.sleep(it) },
-      log = { System.err.println("android-simulator: $it") },
+      log = log,
     )
   }
 

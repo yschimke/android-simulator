@@ -46,6 +46,28 @@ class SimulatorServiceConfigTest {
   }
 
   @Test
+  fun `a sign-in token is long, not the admin's, and instead of GitHub`() {
+    val signIn = "s".repeat(SimulatorServiceConfig.MIN_ADMIN_TOKEN_CHARS)
+    val c = config("SIM_ADMIN_TOKEN" to token, "SIM_SIGN_IN_TOKEN" to signIn)
+    assertEquals(signIn, c.signInToken)
+    assertTrue(signIn !in c.toString(), "the token is never printed")
+    assertTrue("at least" in refused("SIM_ADMIN_TOKEN" to token, "SIM_SIGN_IN_TOKEN" to "short"))
+    assertTrue("must not be" in refused("SIM_ADMIN_TOKEN" to token, "SIM_SIGN_IN_TOKEN" to token))
+    assertTrue(
+      "SIM_GITHUB_CLIENT_ID" in
+        refused(
+          "SIM_ADMIN_TOKEN" to token,
+          "SIM_SIGN_IN_TOKEN" to signIn,
+          "SIM_GITHUB_CLIENT_ID" to "id",
+          "SIM_GITHUB_CLIENT_SECRET" to "secret",
+          "SIM_GITHUB_COOKIE_SECRET" to "c".repeat(32),
+          "SIM_GITHUB_ALLOWED_USERS" to "octocat",
+          "SIM_PUBLIC_URL" to "https://sim.example",
+        ),
+    )
+  }
+
+  @Test
   fun `running apps unsandboxed takes saying so twice`() {
     assertTrue(
       "SIM_ALLOW_UNSANDBOXED" in refused("SIM_ADMIN_TOKEN" to token, "SIM_SANDBOX" to "none"),

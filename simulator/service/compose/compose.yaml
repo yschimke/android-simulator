@@ -1,0 +1,82 @@
+# The simulator service (what sim.coo.ee runs) on a machine of your own: docs/SELF_HOSTING.md.
+#
+#   curl -fsSLO https://raw.githubusercontent.com/yschimke/android-simulator/main/simulator/service/compose/compose.yaml
+#   printf 'SIM_ADMIN_TOKEN=%s\nSIM_SIGN_IN_TOKEN=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
+#   docker compose up -d --build
+name: android-simulator
+
+x-service: &service
+  image: android-simulator-service:local
+  restart: unless-stopped
+  cap_drop: [ALL]
+
+services:
+  # The pages, the API and sign-in. It holds the tokens and runs no app code.
+  web:
+    <<: *service
+    build:
+      context: https://github.com/yschimke/android-simulator.git#v${SIM_VERSION:-1.25.0}:simulator/service # x-release-please-version
+      dockerfile: compose/Dockerfile
+      args:
+        VERSION: ${SIM_VERSION:-1.25.0} # x-release-please-version
+    # This machine only. SIM_LISTEN=0.0.0.0 opens it to the network, where it belongs behind an
+    # HTTPS proxy: SELF_HOSTING.md, "For a team".
+    ports: ["${SIM_LISTEN:-127.0.0.1}:${SIM_PORT:-8080}:8080"]
+    environment:
+      SIM_STATE_DIR: /var/lib/sim-web
+      SIM_RUNNER_SOCKET: /run/sim/run.sock
+      SIM_ADMIN_TOKEN: ${SIM_ADMIN_TOKEN:?put it in .env, at least 32 characters}
+      # One way to sign in: this shared token, or a GitHub App and who it admits.
+      SIM_SIGN_IN_TOKEN: ${SIM_SIGN_IN_TOKEN:-}
+      SIM_GITHUB_CLIENT_ID: ${SIM_GITHUB_CLIENT_ID:-}
+      SIM_GITHUB_CLIENT_SECRET: ${SIM_GITHUB_CLIENT_SECRET:-}
+      SIM_GITHUB_COOKIE_SECRET: ${SIM_GITHUB_COOKIE_SECRET:-}
+      SIM_GITHUB_ALLOWED_USERS: ${SIM_GITHUB_ALLOWED_USERS:-}
+      SIM_GITHUB_ALLOWED_ORGS: ${SIM_GITHUB_ALLOWED_ORGS:-}
+      # The address people open, and whether a proxy in front adds X-Forwarded-For.
+      SIM_PUBLIC_URL: ${SIM_PUBLIC_URL:-}
+      SIM_TRUST_FORWARDED: ${SIM_TRUST_FORWARDED:-}
+      SIM_MAX_SESSIONS: ${SIM_MAX_SESSIONS:-}
+      SIM_MEMORY_BUDGET_MB: ${SIM_MEMORY_BUDGET_MB:-}
+    volumes: ["web:/var/lib/sim-web", "run:/run/sim"]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [runner]
+
+  # The simulators: every app in a bubblewrap jail of its own, in a container with no network and
+  # no token.
+  runner:
+    <<: *service
+    command: [runner]
+    user: "10002:10001"
+    network_mode: none
+    environment:
+      SIM_STATE_DIR: /var/lib/sim-run
+      SIM_RUNNER_SOCKET: /run/sim/run.sock
+      SIM_EGRESS_PROXY: /run/sim-egress/egress.sock
+      SIM_FONTS_DIR: /var/lib/sim-run/fonts
+    volumes: ["runner:/var/lib/sim-run", "run:/run/sim", "egress:/run/sim-egress"]
+    # bubblewrap makes namespaces and mounts a /proc of its own, which Docker's default profiles
+    # refuse.
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+
+  # The apps' only way out, for those registered with `allowHosts`, to the hosts on both lists.
+  # Started once .env has `COMPOSE_PROFILES=internet`.
+  egress:
+    <<: *service
+    profiles: [internet]
+    command: [egress]
+    environment:
+      SIM_EGRESS_LISTEN: /run/sim-egress/egress.sock
+      SIM_EGRESS_HOSTS: ${SIM_EGRESS_HOSTS:-fonts.googleapis.com,fonts.gstatic.com}
+    volumes: ["egress:/run/sim-egress"]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  web:
+  runner:
+  run:
+  egress:

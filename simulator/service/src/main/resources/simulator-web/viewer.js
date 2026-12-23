@@ -569,7 +569,7 @@
         let back = location.pathname + location.search;
         if (resumeCode) back += (location.search ? '&' : '?') + 'resume=' + encodeURIComponent(resumeCode);
         a.href = cfg.signIn + '?return=' + encodeURIComponent(back);
-        a.textContent = 'Sign in with GitHub';
+        a.textContent = cfg.signIn.startsWith('/auth/github/') ? 'Sign in with GitHub' : 'Sign in';
         $('sim-message').appendChild(a);
         toParent('error', { code: body.code, reason: body.reason });
         return;

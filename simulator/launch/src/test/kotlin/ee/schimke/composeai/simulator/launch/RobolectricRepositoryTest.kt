@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator
+package ee.schimke.composeai.simulator.launch
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.Assert.assertThrows

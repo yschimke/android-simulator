@@ -60,6 +60,11 @@ data class SimulatorServiceConfig(
   /** GitHub sign-in, for apps whose access is `signed-in`; null admits only the operator. */
   val github: SimGithubAuthConfig?,
   /**
+   * `SIM_SIGN_IN_TOKEN` (or `_FILE`): sign-in for a self-hosted service with no GitHub App
+   * ([SimTokenAuth]). Whoever holds it runs the `signed-in` apps, as a member. Never with [github].
+   */
+  val signInToken: String? = null,
+  /**
    * `SIM_RELEASE_REFRESH_MINUTES`: how often apps with a release source are brought up to their
    * repository's releases. 0 fetches at start, when a config changes and when the operator asks.
    */
@@ -125,7 +130,7 @@ data class SimulatorServiceConfig(
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
       "sandboxed=$sandboxed, network=${allowHosts?.let { "proxy $it" } ?: "none"}, " +
       "egress=${egressProxy ?: "none"}, egressGrants=${egressGrants ?: "none"}, fonts=${fontsDir ?: "none"}, " +
-      "signIn=${github != null}, guests=${guests ?: "off"}, buildsApp=${githubAppId != null})"
+      "signIn=${if (github != null) "github" else if (signInToken != null) "token" else "none"}, guests=${guests ?: "off"}, buildsApp=${githubAppId != null})"
 
   companion object {
     const val MIN_ADMIN_TOKEN_CHARS = 32
@@ -165,6 +170,7 @@ data class SimulatorServiceConfig(
     val RUNNER_FORBIDDEN: List<String> =
       listOf(
         "SIM_ADMIN_TOKEN",
+        "SIM_SIGN_IN_TOKEN",
         "SIM_GITHUB_CLIENT_SECRET",
         "SIM_GITHUB_COOKIE_SECRET",
         "SIM_GITHUB_APP_PRIVATE_KEY",
@@ -271,6 +277,20 @@ data class SimulatorServiceConfig(
             else null,
         )
       }
+      val signInToken = if (runner) null else secret("SIM_SIGN_IN_TOKEN")
+      if (signInToken != null) {
+        require(github == null) {
+          "SIM_SIGN_IN_TOKEN is for a service with no GitHub sign-in; unset it or " +
+            "SIM_GITHUB_CLIENT_ID"
+        }
+        require(signInToken.length >= MIN_ADMIN_TOKEN_CHARS) {
+          "SIM_SIGN_IN_TOKEN must be at least $MIN_ADMIN_TOKEN_CHARS characters"
+        }
+        // It is handed to everyone who may run an app: the operator's would hand them /admin too.
+        require(signInToken != adminToken) {
+          "SIM_SIGN_IN_TOKEN is shared with visitors: it must not be SIM_ADMIN_TOKEN"
+        }
+      }
       val publicUrl = value("SIM_PUBLIC_URL")?.takeUnless { runner }
       val githubAppId = value("SIM_GITHUB_APP_ID")?.takeUnless { runner }
       val githubAppPrivateKeyPem =
@@ -358,6 +378,7 @@ data class SimulatorServiceConfig(
           },
         trustForwarded = value("SIM_TRUST_FORWARDED") == "1",
         github = github,
+        signInToken = signInToken,
         releaseRefreshMinutes =
           int("SIM_RELEASE_REFRESH_MINUTES", 0..24 * 60)?.toLong()
             ?: DEFAULT_RELEASE_REFRESH_MINUTES,
