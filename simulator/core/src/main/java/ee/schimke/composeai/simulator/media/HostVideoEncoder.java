@@ -37,6 +37,9 @@ public final class HostVideoEncoder extends HostCodec implements Closeable {
   /** Frames a second at most, whatever the app asks for: each is a drawing of the whole screen. */
   private static final int MAX_FPS = 30;
 
+  /** Encoded frames waiting for the client, above which no more are encoded. */
+  private static final int MAX_BACKLOG = 4;
+
   /** How often an unchanged frame is sent again, as a device's encoder does before it stops. */
   private static final int MAX_REPEATS = 10;
 
@@ -90,6 +93,7 @@ public final class HostVideoEncoder extends HostCodec implements Closeable {
   @Override
   public synchronized void configure(MediaFormat format) {
     inputFormat = format;
+    formatReported = false;
     width = format.getInteger(MediaFormat.KEY_WIDTH);
     height = format.getInteger(MediaFormat.KEY_HEIGHT);
     if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) {
@@ -189,6 +193,11 @@ public final class HostVideoEncoder extends HostCodec implements Closeable {
     ByteBuffer bytes = ByteBuffer.allocate(width * height * 4).order(ByteOrder.LITTLE_ENDIAN);
     try (stdin) {
       while (gen == generation) {
+        // A client that falls behind misses screens, and sees the newest once it catches up.
+        if (backlog() >= MAX_BACKLOG) {
+          Thread.sleep(5);
+          continue;
+        }
         int[] pixels = null;
         int w = 0;
         int h = 0;

@@ -127,7 +127,7 @@ public class DisplayMirrorsTest {
 
   /** The middle pixel of each frame of {@link #stream}, as a player shows them. */
   private int[] decoded() throws Exception {
-    File h264 = folder.newFile("out.h264");
+    File h264 = folder.newFile();
     Files.write(h264.toPath(), stream.toByteArray());
     ProcessBuilder builder =
         new ProcessBuilder(
@@ -225,6 +225,36 @@ public class DisplayMirrorsTest {
     } finally {
       thread.quit();
     }
+  }
+
+  @Test
+  public void aClientThatFallsBehindMissesScreensButNotTheLast() throws Exception {
+    for (int i = 0; i < 20; i++) show(0xff000000 | i * 5, WIDTH, HEIGHT);
+    show(0xffff0000, WIDTH, HEIGHT);
+    assertEquals(MediaCodec.BUFFER_FLAG_CODEC_CONFIG, next());
+    int[] frames;
+    int count = 0;
+    do {
+      next();
+      count++;
+      assertTrue("frames " + count, count < 15);
+      frames = decoded();
+    } while ((frames[frames.length - 1] >> 16) < 200);
+  }
+
+  @Test
+  public void configuredAgainItReportsItsFormatAgain() throws Exception {
+    show(0xffff0000, WIDTH, HEIGHT);
+    assertEquals(MediaCodec.INFO_OUTPUT_FORMAT_CHANGED, codec.dequeueOutputBuffer(info, 10_000_000));
+    codec.stop();
+    MediaFormat format = MediaFormat.createVideoFormat("video/avc", WIDTH * 2, HEIGHT);
+    format.setInteger(MediaFormat.KEY_COLOR_FORMAT, CodecCapabilities.COLOR_FormatSurface);
+    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+    virtual.setSurface(codec.createInputSurface());
+    codec.start();
+    show(0xff0000ff, WIDTH, HEIGHT);
+    assertEquals(MediaCodec.INFO_OUTPUT_FORMAT_CHANGED, codec.dequeueOutputBuffer(info, 10_000_000));
+    assertEquals(WIDTH * 2, codec.getOutputFormat().getInteger(MediaFormat.KEY_WIDTH));
   }
 
   @Test

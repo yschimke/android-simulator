@@ -74,7 +74,7 @@ public class HostCodec {
 
   MediaFormat inputFormat;
   volatile MediaFormat outputFormat;
-  private boolean formatReported;
+  boolean formatReported;
   private int sampleRate;
   private int channels;
   private int bitrate;
@@ -100,6 +100,11 @@ public class HostCodec {
   HostCodec(HostCodecs.Kind kind, String ffmpeg) {
     this.kind = kind;
     this.ffmpeg = ffmpeg;
+  }
+
+  /** How much output nobody has taken yet. */
+  synchronized int backlog() {
+    return ready.size();
   }
 
   public synchronized void setAsyncSink(AsyncSink sink) {
