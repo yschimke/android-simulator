@@ -194,6 +194,10 @@ def main() -> int:
             described = sim.command("tiles", op="list")["available"]
             results["frame"] = next(
                 w["frame"] for w in described if w["component"].endswith(".FrameWidget"))
+            # Correct's provider XML is not named *widget_provider*: only its metadata finds it.
+            expect(f"{host}/Correct container",
+                   next(w["container"] for w in described
+                        if w["component"].endswith(".CorrectWidget")), "large")
             for name in ("Correct", "LateText"):
                 results[name].update(first_draw(sim, host, name, out))
                 expect(f"{host}/{name} lateText", results[name]["lateText"], name == "LateText")

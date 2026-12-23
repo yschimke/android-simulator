@@ -42,6 +42,7 @@ final class TileHost {
 
   static final String TILE_ACTION = "androidx.wear.tiles.action.BIND_TILE_PROVIDER";
   static final String WIDGET_ACTION = "androidx.glance.wear.action.BIND_WIDGET_PROVIDER";
+  static final String WIDGET_PROVIDER = "androidx.glance.wear.widget.provider";
   static final String TILE_PREVIEW = "androidx.wear.tiles.PREVIEW";
   /** Launch-time tiles and widgets ({@code --tile}), comma separated components. */
   static final String PROPERTY = "composeai.simulator.tiles";
@@ -227,21 +228,9 @@ final class TileHost {
     return services;
   }
 
-  /** The service's {@code *widget_provider*} XML resource, or 0. */
-  private int widgetXml(ServiceInfo service) {
-    if (service.metaData == null) return 0;
-    for (String key : service.metaData.keySet()) {
-      Object value = service.metaData.get(key);
-      if (!(value instanceof Integer) || (Integer) value == 0) continue;
-      try {
-        if (app.getResources().getResourceEntryName((Integer) value).contains("widget_provider")) {
-          return (Integer) value;
-        }
-      } catch (RuntimeException e) {
-        // Not a resource.
-      }
-    }
-    return 0;
+  /** The service's widget provider XML, by the metadata Glance Wear reads it from, or 0. */
+  static int widgetXml(ServiceInfo service) {
+    return service.metaData == null ? 0 : service.metaData.getInt(WIDGET_PROVIDER, 0);
   }
 
   private Item widget(ServiceInfo service) {

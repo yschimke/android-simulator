@@ -21,7 +21,7 @@
         <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
       </intent-filter>
       <meta-data android:name="androidx.glance.wear.widget.provider"
-          android:resource="@xml/correct_widget_provider" />
+          android:resource="@xml/correct_rows" />
       <meta-data android:name="androidx.wear.tiles.PREVIEW"
           android:resource="@drawable/widget_preview_large" />
       <meta-data android:name="tiles_schema_major_version" android:value="1" />
