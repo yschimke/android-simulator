@@ -167,7 +167,8 @@ jobs:
                 --sdk 36 --test-json build/usb-tests.json
           # samples/gl's GLSurfaceView, and samples/native-gl's engine thread (a native renderer
           # shaped like Unity's player: its x86_64 libraries on the bionic route, drawing through
-          # ANativeWindow and EGL, docs/design/SIMULATOR_UNITY.md), on the host's OpenGL ES.
+          # ANativeWindow and EGL, docs/design/SIMULATOR_UNITY.md; then again in the ELF loader), on
+          # the host's OpenGL ES.
           - name: gl
             build: :simulator-cli:installDist -Pandroid-simulator.bionic=true :samples:gl:assembleDebug :samples:native-gl:assembleDebug
             run: |
@@ -177,6 +178,9 @@ jobs:
               python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
                 --apk samples/native-gl/build/outputs/apk/debug/native-gl-debug.apk \
                 --check native-gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/native-gl-smoke
+              ANDROID_SIMULATOR_ELF_LOADER=on python3 .github/scripts/simulator_smoke.py --cli "$CLI" \
+                --apk samples/native-gl/build/outputs/apk/debug/native-gl-debug.apk \
+                --check native-gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/native-gl-loader-smoke
           # samples/debug-tools' leak, found by LeakCanary.
           - name: leakcanary
             build: :simulator-cli:installDist :samples:debug-tools:assembleDebug
