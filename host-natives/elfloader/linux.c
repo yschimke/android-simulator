@@ -211,8 +211,9 @@ static int s_sigtimedwait(const uint64_t *set, void *info, const struct timespec
     if (s > 0) return end_wait(wait, s);
     uint64_t rest = *set & ~hosts;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    int over = timeout && (now.tv_sec > end.tv_sec || (now.tv_sec == end.tv_sec && now.tv_nsec >= end.tv_nsec));
-    s = others(&rest, info, &(struct timespec){0, over ? 0 : 10000000});
+    int64_t left = timeout ? (end.tv_sec - now.tv_sec) * 1000000000LL + end.tv_nsec - now.tv_nsec : INT64_MAX;
+    int over = left <= 0;
+    s = others(&rest, info, &(struct timespec){0, over ? 0 : left < 10000000 ? left : 10000000});
     if (s > 0 || over) return end_wait(wait, s);
     if (wait >= 0 && atomic_load(&waits[wait].interrupted)) return bionic_set_errno(EINTR), end_wait(wait, -1);
   }

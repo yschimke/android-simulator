@@ -176,6 +176,15 @@ JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_waitsAr
     pthread_join(other, NULL);
     pthread_sigmask(SIG_SETMASK, &before, NULL);
   }
+  // One that nothing ends takes the time it was given: 20 of 1 ms.
+  struct timespec start, end;
+  pthread_sigmask(SIG_BLOCK, &set, &before);
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  for (int i = 0; i < 20; i++) sigtimedwait(&set, NULL, &(struct timespec){0, 1000000});
+  clock_gettime(CLOCK_MONOTONIC, &end);
+  pthread_sigmask(SIG_SETMASK, &before, NULL);
+  long ms = (end.tv_sec - start.tv_sec) * 1000 + (end.tv_nsec - start.tv_nsec) / 1000000;
+  strcat(text, ms < 19 ? "early " : ms < 150 ? "on time " : "slow ");
   strcat(text, now.sa_handler == resume && !(now.sa_flags & SA_SIGINFO) ? "same" : "changed");
   signal(SIGALRM, SIG_DFL);
   signal(SIGVTALRM, SIG_DFL);

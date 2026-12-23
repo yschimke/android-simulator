@@ -254,7 +254,7 @@ public class ElfLibrariesTest {
   public void aWaitEndsForAnotherSignalsHandler() {
     assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
     ElfLibraries.loadLibrary("elflibc");
-    assertEquals("interrupted interrupted interrupted same", ElfFixture.waitsAreInterrupted());
+    assertEquals("interrupted interrupted interrupted on time same", ElfFixture.waitsAreInterrupted());
   }
 
   /** By kill, sigqueue and the others, and one from before there was a handler. */
