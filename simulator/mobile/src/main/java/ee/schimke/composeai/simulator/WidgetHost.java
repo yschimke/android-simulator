@@ -317,6 +317,32 @@ public final class WidgetHost {
     return providers;
   }
 
+  /** The providers a widget picker lists: for the home screen, and not hidden from it. */
+  List<AppWidgetProviderInfo> pickable() {
+    List<AppWidgetProviderInfo> list = new ArrayList<>();
+    for (AppWidgetProviderInfo info : providers()) {
+      if ((info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_HIDE_FROM_PICKER) != 0) {
+        continue;
+      }
+      if ((info.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) == 0) continue;
+      list.add(info);
+    }
+    return list;
+  }
+
+  /** Whether adding a widget of [info] runs its configure activity first. */
+  static boolean configuresOnAdd(AppWidgetProviderInfo info) {
+    return info.configure != null
+        && (info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL)
+            == 0;
+  }
+
+  /** Whether a placed widget of [info] can have its configure activity run again. */
+  static boolean reconfigurable(AppWidgetProviderInfo info) {
+    return info.configure != null
+        && (info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE) != 0;
+  }
+
   private static final int[] PROVIDER_ATTRS = {
     android.R.attr.minWidth,
     android.R.attr.minHeight,
@@ -575,11 +601,7 @@ public final class WidgetHost {
     hosted.cellX = cell[0];
     hosted.cellY = cell[1];
     boolean configure =
-        info.configure != null
-            && (forceConfigure
-                || (info.widgetFeatures
-                        & AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL)
-                    == 0);
+        configuresOnAdd(info) || (forceConfigure && info.configure != null);
     if (configure) {
       home.configure(hosted, info.configure);
       return put(describe(hosted), "configuring", info.configure.getClassName());
@@ -665,12 +687,12 @@ public final class WidgetHost {
     }
   }
 
-  private JSONObject reconfigure(Hosted hosted) {
+  JSONObject reconfigure(Hosted hosted) {
     requireHome();
     if (hosted.info.configure == null) {
       throw new IllegalArgumentException(label(hosted.info) + " has no configure activity");
     }
-    if ((hosted.info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE) == 0) {
+    if (!reconfigurable(hosted.info)) {
       throw new IllegalArgumentException(
           label(hosted.info) + " is not WIDGET_FEATURE_RECONFIGURABLE");
     }
@@ -728,6 +750,23 @@ public final class WidgetHost {
     protocol.event("widget", event(hosted, "resized"));
     sendOptions(hosted);
     return describe(hosted);
+  }
+
+  /**
+   * {@link #resize}, but a widget that has no room to grow where it is moves to the first place
+   * that has, as a person would drag it there. Returns false, changing nothing, when none has.
+   */
+  boolean resizeMoving(Hosted hosted, int spanX, int spanY) {
+    checkSpan(hosted.info, spanX, spanY, minSpan(hosted.info), maxSpan(hosted.info));
+    if (home.fits(hosted.cellX, hosted.cellY, spanX, spanY, hosted.id)) {
+      resize(hosted, spanX, spanY);
+      return true;
+    }
+    int[] cell = home.findCell(spanX, spanY, null, null, hosted.id);
+    if (cell == null) return false;
+    reflowed(hosted, cell[0], cell[1], spanX, spanY);
+    home.widgetsChanged();
+    return true;
   }
 
   /** Moves or reshapes [hosted] because the grid changed under it; options follow a new size. */

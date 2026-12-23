@@ -67,11 +67,7 @@ final class WidgetPicker {
     list.addView(hint, new LinearLayout.LayoutParams(-1, -2));
     list.addView(appHeader(context));
     int shown = 0;
-    for (AppWidgetProviderInfo info : home.widgets.providers()) {
-      if ((info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_HIDE_FROM_PICKER) != 0) {
-        continue;
-      }
-      if ((info.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) == 0) continue;
+    for (AppWidgetProviderInfo info : home.widgets.pickable()) {
       list.addView(row(context, info, widthPx - 2 * pad));
       shown++;
     }

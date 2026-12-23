@@ -33,6 +33,7 @@ dependencies {
   implementation(project(":simulator-glasses"))
   implementation(project(":simulator-car"))
   implementation(project(":simulator-xr"))
+  implementation(project(":simulator-mobile"))
   implementation(project(":simulator-play-billing"))
   implementation(project(":simulator-play-core"))
   implementation(project(":simulator-wear-complications"))

@@ -4459,6 +4459,13 @@ Glance's lazy lists, which use them) need no service and just inflate.
 
 ![A collection widget: configure, a row toggled, the list scrolled, the title opening the app](design/evidence/simulator-launch/launcher-collection.png)
 
+**The Widgets panel.** For a person, the `widgets` [control panel](#control-panels) does this without
+commands: choose one of the app's widgets and **Add** it (its configure activity opens first when it
+has one), then choose a placed widget to change its width and height within the spans it allows,
+open its settings again (**Configure**, for a `WIDGET_FEATURE_RECONFIGURABLE` widget), **Update** or
+**Remove** it. A widget with no room to grow where it is moves to the first place that has, where
+`widget resize` refuses; a change there is no room for says so in the panel's first line.
+
 **The picker and pinning.** `picker` (or Widgets in the wallpaper's or an icon's long-press menu)
 lists the providers with label, span, description and preview: the generated preview the app set
 with `setWidgetPreview` (API 35), else its `previewLayout` inflated, else its `previewImage`, else
@@ -7473,7 +7480,7 @@ sensor's reading, a fake server's mode. Implement `ControlPanel` and register it
 `onSessionStart`; sim.coo.ee shows it under the device, the desktop simulator in its Controls
 window (View › Controls), and the MCP App in a Controls drawer that stays hidden until its ⋯ menu
 opens it (there each control is a plain HTML input, not the panel's document). Every host shows
-the **featured** panels (generally useful whatever the app does: `location`, and on a watch `whs`
+the **featured** panels (generally useful whatever the app does: `location`, `widgets` for an app that has some, and on a watch `whs`
 and `wear-watchface`)
 and those the app is using; the rest wait behind a menu. On sim.coo.ee the featured panels, those
 the app is using and those it has used this session are on the page; an **Add a control panel**
@@ -7537,6 +7544,7 @@ public void onSessionStart(PluginSessionContext context) {
   | `location` (10) | latitude, longitude, accuracy, altitude, speed, bearing | | | holds a location request, current-location request or geofence |
   | `fused-location` (15) | available, settings on, activity and confidence | requests, geofences | Reset | holds a fused location callback, listener, `PendingIntent` or geofence |
   | `whs` (20, watch) | heart rate, steps, distance, calories, floors | exercise state and type, laps, active time, the exercise's distance, steps and calories | Pause, Resume, Lap, End exercise | holds a Health Services callback, passive listener or exercise listener |
+  | `widgets` (22, phone with a home screen) | the widget to add, the placed widget to change, its width and height in cells | the home screen's widgets (or why a change was refused), the chosen widget's size and description | Add, Picker, Show home, Configure, Update, Remove | has a widget on the home screen |
   | `wear-watchface` (24, watch) | the face shown, each slot's complication source, the face's flavor and style options | the face and how many slots are filled | Show watch face | shows its own face or has a complication bound |
   | `wear-complications` (25) | | active slots, pushes, last push | | has a complication slot showing |
   | `wear-widgets` (26, watch) | a switch per tile and Wear Widget the app offers: in the carousel or not | what the carousel holds | Show carousel | has a tile or widget in the carousel |
@@ -7560,7 +7568,8 @@ public void onSessionStart(PluginSessionContext context) {
   manifest declares (and only when it has some), `wear-watchface` from the faces, sources, and the
   showing face's slots and style settings, which an androidx face reports once it has started.
 - **Controls that change.** `controls()` is read once; a panel that offers other controls later
-  registers again with the same id (`wear-watchface` does when the face changes), and the next
+  registers again with the same id (`wear-watchface` does when the face changes, `widgets` when a
+  widget is placed or removed), and the next
   poll sends it whole. sim.coo.ee and the desktop's Controls window play a new document for it
   when its controls differ from those they drew.
 
@@ -7676,8 +7685,8 @@ each pull request; locally, `compose-render render --module :simulator-controls-
 Built-in plugin IDs: `firebase`, `gms-ads`, `gms-auth`, `gms-blockstore`, `gms-cast`, `gms-home`,
 `gms-location`, `gms-maps`, `gms-nearby`, `gms-pay`, `gms-provider-installer`,
 `gms-restore-credential`, `gms-scanner`, `gms-trusted-time`, `health-connect`, `play-billing`,
-`play-core`, `play-install-referrer`, `splash-screen`, `wear-complications`, and on a watch
-`wear-watchface` and `wear-widgets`.
+`play-core`, `play-install-referrer`, `splash-screen`, `wear-complications`, with a phone's home
+screen `widgets`, and on a watch `wear-watchface` and `wear-widgets`.
 
 ## Constraints
 

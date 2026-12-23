@@ -42,6 +42,14 @@
       </intent-filter>
     </activity-alias>
 
+    <!-- The Today widget's settings, which a launcher opens. -->
+    <activity android:name=".TodaySettingsActivity" android:exported="true"
+        android:label="@string/today_settings">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+      </intent-filter>
+    </activity>
+
     <receiver android:name=".TodayWidget" android:exported="false" android:label="Today">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
