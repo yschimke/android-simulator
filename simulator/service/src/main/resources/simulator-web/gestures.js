@@ -197,10 +197,11 @@ const SimGestures = (() => {
         }
         dx = held.x; dy = held.y; state = 'drag'; samples = [];
       }
-      at.x -= dx * scale; at.y -= dy * scale;
+      // Within what the service takes: a finger lifted outside of it would be refused, and stay down.
+      at.x = clamp(at.x - dx * scale, MIN_AT, MAX_AT); at.y = clamp(at.y - dy * scale, MIN_AT, MAX_AT);
       stream.move(KEY, at, t);
       samples.push({ dx, dy, t }); if (samples.length > 24) samples.shift();
-      if (Math.min(at.x, at.y) < MIN_AT || Math.max(at.x, at.y) > MAX_AT) { lift(t); return; }
+      if (Math.min(at.x, at.y) <= MIN_AT || Math.max(at.x, at.y) >= MAX_AT) { lift(t); return; }
       if (isMomentum(t)) {
         coast = { dx, dy, step: size * 16 / clamp(since, 14, 60) }; lift(t); state = 'coast'; later(silent, 90);
         return;

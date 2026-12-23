@@ -180,3 +180,15 @@ test('a cancelled gesture leaves none of its samples to the next', () => {
   assert.deepEqual(sent.map((m) => m.action), ['down', 'cancel', 'down', 'move', 'up']);
   assert.equal(sent[3].history, undefined);
 });
+
+test('a trackpad swipe without end never leaves the coordinates the service takes', () => {
+  for (const way of [1, -1]) {
+    const { sent, stream, actions } = phone();
+    const drag = trackpadDrag(stream, metrics, timers);
+    swipe(drag, Array(80).fill(way * 120));
+    clock.to(clock.now + 500);
+    assert.ok(sent.every((m) => m.y >= -8192 && m.y <= 16384), JSON.stringify(sent.map((m) => m.y)));
+    assert.equal(actions().filter((a) => a === 'down').length, actions().filter((a) => a === 'up').length);
+    assert.ok(actions().filter((a) => a === 'down').length > 1, 'it takes hold again');
+  }
+});
