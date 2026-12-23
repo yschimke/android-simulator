@@ -2,7 +2,6 @@ package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.desktop.FrameReader
 import java.awt.Color
-import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -11,13 +10,13 @@ import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Rule
@@ -32,13 +31,13 @@ class AgloseBridgeTest {
     val pictures = LinkedBlockingQueue<AgloseFrames.Frame>()
     var closed = false
     val answers = mutableMapOf<String, String>()
+    val failures = mutableMapOf("key NOPE" to "key: unknown key: NOPE")
+    val shells = mutableListOf<List<String>>()
 
     override fun command(line: String): String {
       sent += line
       return when {
         line == "ping" -> "pong"
-        line == "ui tree" ->
-          """{"display":{"width":822,"height":1782,"density":2},"activity":"app.Main","windows":[]}"""
         line.startsWith("ui find enabled=true") ->
           """{"count":5,"nodes":[
             {"id":"v1","bounds":[0,0,822,1782],"role":"FrameLayout","clickable":false,"enabled":true},
@@ -47,12 +46,33 @@ class AgloseBridgeTest {
             {"id":"c2","bounds":[168,828,264,876],"text":"Item 1","role":"TextView","clickable":false,"enabled":true,"field":false},
             {"id":"c3","bounds":[0,2000,10,2010],"text":"Below","role":"TextView","clickable":false,"enabled":true,"offscreen":true}]}"""
         line.startsWith("ui find enabled=false") -> """{"count":0,"nodes":[]}"""
-        line == "key NOPE" -> "unknown key: NOPE"
+        line in failures -> throw AgloseCommandFailed("apksim: ${failures[line]}")
         line in answers -> answers.getValue(line)
-        line.startsWith("settle") -> "error: not settled in 3000 ms: a frame is wanted"
         else -> "ok"
       }
     }
+
+    override fun shell(command: List<String>): String {
+      shells += command
+      return "Status: ok"
+    }
+
+    override fun info() =
+      AgloseApp.Info(
+        packageName = "app",
+        activity = "app.Main",
+        apiLevel = 37,
+        width = 822,
+        height = 1782,
+        density = 2.0,
+        rotation = 0,
+        round = false,
+        night = false,
+        fontScale = 1.0,
+        locale = "en-US",
+      )
+
+    override val pid = 42L
 
     override fun screenshot() = ByteArray(0)
 
@@ -76,10 +96,14 @@ class AgloseBridgeTest {
 
   private val apps = mutableListOf<Pair<FakeApp, Boolean>>()
   private val exits = mutableListOf<Int>()
+  private var appLog: (AgloseApp.LogLine) -> Unit = {}
   private val output = ByteArrayOutputStream()
   private val bridge =
     AgloseBridge(
-      launch = { fresh -> FakeApp().also { apps += it to fresh } },
+      launch = { fresh, log ->
+        appLog = log
+        FakeApp().also { apps += it to fresh }
+      },
       out = PrintStream(output),
       onAppExit = { exits += it },
     )
@@ -133,6 +157,7 @@ class AgloseBridgeTest {
     assertTrue("unknown key" in error("""{"cmd":"key","key":"NOPE"}"""))
     assertTrue("holdMs" in error("""{"cmd":"swipe","x1":1,"y1":1,"x2":1,"y2":1,"holdMs":5}"""))
     assertTrue("aglose backend supports" in error("""{"cmd":"clock"}"""))
+    apps.single().first.failures["settle 3000 400"] = "settle: error: not settled after 3000 ms"
     val wait = reply("""{"cmd":"wait","until":"still"}""").getValue("result").jsonObject
     assertEquals("false", wait["still"]?.jsonPrimitive?.content)
   }
@@ -171,9 +196,9 @@ class AgloseBridgeTest {
     app.sent.clear()
     result("""{"cmd":"location","op":"stop"}""")
     assertEquals(listOf("location", "location 48.85 2.35", "location"), app.sent)
-    app.answers["location bike"] = "a route needs at least two points"
+    app.failures["location bike"] = "location: a route needs at least two points"
     assertTrue("two points" in error("""{"cmd":"location","route":"bike"}"""))
-    assertTrue("-90 to 90" in error("""{"cmd":"location","lat":999,"lng":5}"""))
+    assertTrue("go together" in error("""{"cmd":"location","lat":5}"""))
     assertTrue("place" in error("""{"cmd":"location","place":"Paris"}"""))
   }
 
@@ -199,17 +224,18 @@ class AgloseBridgeTest {
     val cellular = result("""{"cmd":"network"}""")
     assertTrue(""""default":"cellular","metered":true""" in cellular, cellular)
     app.sent.clear()
-    assertTrue("not both" in error("""{"cmd":"network","latencyMs":200,"kbps":500}"""))
-    assertEquals(emptyList(), app.sent)
+    result("""{"cmd":"network","latencyMs":200,"kbps":500}""")
+    assertEquals(listOf("network latency 200 bandwidth 500", "network"), app.sent)
   }
 
   @Test
-  fun `sensors are read back by type, and a heart rate needs a sensor for it`() {
+  fun `sensors are read back by type, and what apksim refuses is an error`() {
     bridge.start(fresh = false)
     val app = apps.single().first
     app.answers["sensor"] =
       "sensors: 2, listeners: 0, events: 0; steps: 10.00  [Step Counter, type 19, on-change, 0 listeners, 0 events]"
     assertTrue(""""steps":10""" in result("""{"cmd":"health","steps":10}"""))
+    app.failures["sensor heart-rate 80"] = "sensor: error: this device has no heart-rate sensor"
     assertTrue("no heart-rate sensor" in error("""{"cmd":"health","heartRate":80}"""))
     app.answers["sensor"] += "; heart-rate: 81.00  [Heart rate, type 21, on-change, 0 listeners]"
     assertTrue(""""heartRate":81""" in result("""{"cmd":"health","heartRate":81}"""))
@@ -257,7 +283,7 @@ class AgloseBridgeTest {
       """{"activities":[{"state":"resumed","activity":"app.Detail"},{"state":"stopped","activity":"app.Main"}]}""",
       result("""{"cmd":"activities"}"""),
     )
-    app.answers["permission allow"] = "no permission request is waiting"
+    app.failures["permission allow"] = "permission: no permission request is waiting"
     assertTrue("no permission" in error("""{"cmd":"permissions","answer":"grant"}"""))
   }
 
@@ -276,12 +302,94 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `a battery command says only what changes, and reads the whole back`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["battery"] = "battery: 100%, unplugged, saver off"
+    app.answers["battery 9 unplugged saver on"] = "battery: 9%, unplugged, saver on"
+    assertEquals(
+      """{"level":100,"plugged":"none","charging":false,"powerSave":false}""",
+      result("""{"cmd":"battery"}"""),
+    )
+    assertEquals(
+      """{"level":9,"plugged":"none","charging":false,"powerSave":true}""",
+      result("""{"cmd":"battery","level":9,"plugged":"none","powerSave":true}"""),
+    )
+  }
+
+  @Test
+  fun `an intent goes through the device's shell, its activity in the app's own package`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    result(
+      """{"cmd":"startActivity","intent":{"component":".Detail","extras":{"title":"a 'b","n":7}}}""",
+    )
+    result("""{"cmd":"broadcast","action":"app.PING"}""")
+    assertEquals(
+      listOf(
+        listOf("am", "start", "-W", "-n", "app/.Detail", "--es", "title", "a 'b", "--ei", "n", "7"),
+        listOf("am", "broadcast", "-a", "app.PING"),
+      ),
+      app.shells,
+    )
+    assertTrue("needs a component" in error("""{"cmd":"startActivity"}"""))
+  }
+
+  @Test
+  fun `the log is dumped by level, tag and place, and starts again once cleared`() {
+    bridge.start(fresh = false)
+    fun log(level: Char, tag: String, message: String) =
+      appLog(AgloseApp.LogLine(level, java.time.Instant.EPOCH, 7, tag, message))
+    log('D', "Net", "one")
+    log('W', "Net", "two")
+    log('E', "Ui", "three")
+    fun dump(fields: String = "") =
+      reply("""{"cmd":"logcat"$fields}""").getValue("result").jsonObject
+    fun messages(dump: JsonObject) =
+      dump.getValue("entries").jsonArray.map { it.jsonObject.string("message") }
+    val all = dump()
+    assertEquals(listOf("one", "two", "three"), messages(all))
+    assertTrue(
+      all.getValue("lines").jsonArray.last().jsonPrimitive.content.endsWith("42     7 E Ui: three"),
+    )
+    assertEquals(
+      listOf("three"),
+      messages(dump(""","default":"W","filters":{"Net":"S"}""")),
+    )
+    assertEquals(listOf("two", "three"), messages(dump(""","tail":2""")))
+    val seen = ""","since":${all["next"]},"generation":${all["generation"]}"""
+    assertEquals(emptyList(), messages(dump(seen)))
+    result("""{"cmd":"logcat","op":"clear"}""")
+    log('I', "Ui", "four")
+    val after = dump(seen)
+    assertEquals(listOf("four"), messages(after))
+    assertEquals("true", after["reset"]?.jsonPrimitive?.content)
+    assertTrue("dump or clear" in error("""{"cmd":"logcat","op":"follow"}"""))
+  }
+
+  @Test
+  fun `a log that is full drops its oldest lines, and a place in it still holds`() {
+    val log = AgloseLog(capacity = 2)
+    fun dump(since: Int) =
+      log.handle(Json.parseToJsonElement("""{"since":$since}""").jsonObject, pid = 1)
+    for (message in listOf("one", "two", "three")) {
+      log.add(AgloseApp.LogLine('I', java.time.Instant.EPOCH, 1, "Tag", message))
+    }
+    assertEquals(2, dump(0).getValue("entries").jsonArray.size)
+    assertEquals(3, dump(0).int("next"))
+    assertEquals(1, dump(2).getValue("entries").jsonArray.size)
+  }
+
+  @Test
   fun `a restart is not the app exiting, but the app ending by itself is`() {
     bridge.start(fresh = false)
     reply("""{"cmd":"restart","keepData":false}""")
     assertEquals(listOf(false, true), apps.map { it.second })
     assertTrue(apps.first().first.closed)
     assertEquals(emptyList(), exits)
+    reply("""{"cmd":"resize","widthDp":400,"heightDp":800}""")
+    reply("""{"cmd":"restart"}""")
+    assertTrue("device 400x800" in apps.last().first.sent)
     apps.last().first.exit.complete(AgloseApp.Exit(10, "the app crashed"))
     assertEquals(listOf(10), exits)
     assertEquals("exit", lines().last()["event"]?.jsonPrimitive?.content)
@@ -295,7 +403,10 @@ class AgloseBridgeTest {
       .use {
         FrameReader(file).use { reader ->
           for ((width, height) in listOf(16 to 32, 64 to 48)) {
-            app.pictures += AgloseFrames.Frame(jpeg(width, height), nowMicros())
+            app.pictures +=
+              AgloseFrames.Frame(width, height, nowMicros()) {
+                it.fill(Color.RED.rgb, 0, width * height)
+              }
             val deadline = System.nanoTime() + 10_000_000_000
             var frame: FrameReader.Frame? = null
             while (frame == null && System.nanoTime() < deadline) {
@@ -305,7 +416,7 @@ class AgloseBridgeTest {
             val image = assertNotNull(frame).image
             assertEquals(width to height, image.width to image.height)
             val color = Color(image.getRGB(width / 2, height / 2))
-            assertTrue(color.red > 200 && color.green < 60 && color.blue < 60, "$color")
+            assertEquals(Color.RED, color)
             assertTrue(System.nanoTime() - frame.capturedNanos in 0..10_000_000_000)
           }
         }
@@ -314,14 +425,4 @@ class AgloseBridgeTest {
 
   private fun nowMicros() =
     java.time.Instant.now().let { it.epochSecond * 1_000_000 + it.nano / 1_000 }
-
-  private fun jpeg(width: Int, height: Int): ByteArray {
-    val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
-    image.createGraphics().apply {
-      color = Color.RED
-      fillRect(0, 0, width, height)
-      dispose()
-    }
-    return ByteArrayOutputStream().also { ImageIO.write(image, "jpg", it) }.toByteArray()
-  }
 }

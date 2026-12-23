@@ -15,7 +15,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -30,7 +29,7 @@ import kotlinx.serialization.json.put
  * `--window` shows the app in the simulator's own desktop window.
  */
 internal class AgloseBridge(
-  private val launch: (fresh: Boolean) -> AgloseApp,
+  private val launch: (fresh: Boolean, log: (AgloseApp.LogLine) -> Unit) -> AgloseApp,
   private val out: PrintStream = System.out,
   private val err: PrintStream = System.err,
   /** What the app ending by itself does: the bridge exits with it. */
@@ -39,6 +38,7 @@ internal class AgloseBridge(
   private val onStarted: (AgloseApp) -> Unit = {},
 ) {
   private lateinit var app: AgloseApp
+  private val log = AgloseLog()
 
   /** Starts the app and says `ready`. */
   fun start(fresh: Boolean) {
@@ -80,7 +80,7 @@ internal class AgloseBridge(
   @Volatile private var retired: AgloseApp? = null
 
   private fun started(fresh: Boolean): AgloseApp {
-    val started = launch(fresh)
+    val started = launch(fresh, log::add)
     started.exit.thenAccept { exit ->
       if (retired === started) return@thenAccept
       emit(
@@ -165,32 +165,36 @@ internal class AgloseBridge(
       "resize" -> resize(request)
       "wait" -> settle(request)
       "restart" -> restart(request)
+      "device" -> device.handle(cmd, request).also { size = null }
+      "startActivity" -> am(listOf("start", "-W"), request)
+      "broadcast" -> am(listOf("broadcast"), request)
+      "logcat" -> log.handle(request, app.pid)
       "quit" -> buildJsonObject { put("quit", "ok") }
       else -> device.handle(cmd, request)
     }
   }
 
-  private val device = AgloseDevice { app.command(it) }
+  private val device = AgloseDevice { app }
 
   private fun info(): JsonObject {
-    val tree = Json.parseToJsonElement(app.command("ui tree")).jsonObject
-    val display = tree.getValue("display").jsonObject
-    val width = display.getValue("width").jsonPrimitive.int()
-    val height = display.getValue("height").jsonPrimitive.int()
-    val density = display.getValue("density").jsonPrimitive.doubleOrNull ?: 1.0
+    val info = app.info()
     return buildJsonObject {
       put("backend", "aglose")
-      tree.string("activity")?.let { put("activity", it) }
-      put("width", width)
-      put("height", height)
+      put("package", info.packageName)
+      info.activity?.let { put("activity", it) }
+      put("sdk", info.apiLevel)
+      put("width", info.width)
+      put("height", info.height)
       put(
         "display",
         buildJsonObject {
-          put("width", width)
-          put("height", height)
-          put("densityDpi", (density * DP_DPI).toInt())
-          put("widthDp", (width / density).roundToInt())
-          put("heightDp", (height / density).roundToInt())
+          put("width", info.width)
+          put("height", info.height)
+          put("densityDpi", (info.density * DP_DPI).toInt())
+          put("widthDp", (info.width / info.density).roundToInt())
+          put("heightDp", (info.height / info.density).roundToInt())
+          put("rotation", info.rotation)
+          put("round", info.round)
         },
       )
     }
@@ -221,7 +225,6 @@ internal class AgloseBridge(
     val found =
       listOf(true, false).flatMap { enabled ->
         val answer = app.command("ui find enabled=$enabled limit=$MAX_NODES")
-        if (!answer.startsWith("{")) throw IllegalStateException("apksim: $answer")
         Json.parseToJsonElement(answer).jsonObject.getValue("nodes").jsonArray.map { it.jsonObject }
       }
     val screen = found.firstOrNull()?.let(::bounds) ?: return emptyList()
@@ -316,6 +319,9 @@ internal class AgloseBridge(
     return buildJsonObject { put("typed", text.length) }
   }
 
+  /** The last `resize`, which a restarted app starts without: the window's size, with one. */
+  private var size: String? = null
+
   private fun resize(request: JsonObject): JsonObject {
     val density =
       request.string("density")?.let { name ->
@@ -324,20 +330,24 @@ internal class AgloseBridge(
           ?: throw IllegalArgumentException("resize: unknown density $name")
       }
     val suffix = if (density == null) "" else "@${density / DP_DPI}"
-    val answer =
-      app.command("device ${request.whole("widthDp")}x${request.whole("heightDp")}$suffix")
-    require(!failed(answer)) { "apksim: $answer" }
-    return buildJsonObject { put("answer", answer) }
+    val line = "device ${request.whole("widthDp")}x${request.whole("heightDp")}$suffix"
+    return act(line).also { size = line }
   }
 
   private fun settle(request: JsonObject): JsonObject {
     require(request.string("until") == "still") { "the aglose backend waits only `until: still`" }
     val start = System.nanoTime()
     val maxMs = request.int("ms") ?: request.int("settleMs") ?: STILL_TIMEOUT_MS
-    val answer = app.command("settle $maxMs ${request.int("quietMs") ?: STILL_QUIET_MS}")
+    val why =
+      try {
+        app.command("settle $maxMs ${request.int("quietMs") ?: STILL_QUIET_MS}")
+        null
+      } catch (e: AgloseCommandFailed) {
+        e.message
+      }
     return buildJsonObject {
-      put("still", answer.startsWith("settled"))
-      if (!answer.startsWith("settled")) put("why", answer)
+      put("still", why == null)
+      if (why != null) put("why", why)
       put("waitedMs", (System.nanoTime() - start) / 1_000_000)
     }
   }
@@ -348,6 +358,7 @@ internal class AgloseBridge(
     val start = System.nanoTime()
     close()
     app = started(fresh = !keepData)
+    size?.let(app::command)
     return buildJsonObject {
       put("reason", "restart")
       put("keptData", keepData)
@@ -356,11 +367,11 @@ internal class AgloseBridge(
     }
   }
 
-  /** A command that does something, refused when apksim's answer says that it did not. */
-  private fun act(line: String): JsonObject {
-    val answer = app.command(line)
-    if (failed(answer)) throw IllegalStateException("apksim: $answer")
-    return buildJsonObject { put("answer", answer) }
+  private fun act(line: String): JsonObject = buildJsonObject { put("answer", app.command(line)) }
+
+  private fun am(op: List<String>, request: JsonObject): JsonObject {
+    val args = ApksimBridge.intentArgs(request) { app.info().packageName }
+    return buildJsonObject { put("am", app.shell(listOf("am") + op + args)) }
   }
 
   private fun emit(message: JsonObject) {
@@ -415,20 +426,11 @@ internal class AgloseBridge(
         "resize" to setOf("widthDp", "heightDp", "density"),
         "wait" to setOf("until", "ms", "settleMs", "quietMs"),
         "restart" to setOf("keepData", "clearData"),
+        "startActivity" to ApksimBridge.INTENT_FIELDS,
+        "broadcast" to ApksimBridge.INTENT_FIELDS,
+        "logcat" to AgloseLog.FIELDS,
         "quit" to emptySet(),
       ) + AgloseDevice.FIELDS
-
-    /**
-     * Whether an action's [answer] says it failed. apksim has no one mark for that: most failures
-     * start `error:`, others with their own words, but every action that worked answers `ok` (or,
-     * for `device`, the device).
-     */
-    internal fun failed(answer: String): Boolean = FAILURES.any {
-      answer.startsWith(it, ignoreCase = true)
-    }
-
-    private val FAILURES =
-      listOf("error", "unknown", "not found", "no ", "usage", "its intent", "ongoing")
 
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
@@ -463,9 +465,9 @@ internal class AgloseBridge(
       var pump: FramePump? = null
       val bridge =
         AgloseBridge(
-          launch = { fresh ->
+          launch = { fresh, log ->
             val flags = if (fresh) options + "--fresh" else options
-            apps.start(launcher, apk, flags, System.err::println)
+            apps.start(launcher, apk, flags, System.err::println, log)
           },
           onStarted = { app ->
             pump?.close()

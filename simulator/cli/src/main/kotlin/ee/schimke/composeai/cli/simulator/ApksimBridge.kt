@@ -283,8 +283,8 @@ internal class ApksimBridge(
       "back" -> text(ctl("back")).let { buildJsonObject { put("via", it) } }
       "text" -> typeText(request)
       "rotate" -> rotate(request)
-      "startActivity" -> am(listOf("start", "-W") + intentArgs(request))
-      "broadcast" -> am(listOf("broadcast") + intentArgs(request))
+      "startActivity" -> am(listOf("start", "-W") + intentArgs(request, ::packageName))
+      "broadcast" -> am(listOf("broadcast") + intentArgs(request, ::packageName))
       "forceStop" -> am(listOf("force-stop", packageName()))
       "logcat" -> logcat(request)
       "quit" ->
@@ -580,43 +580,6 @@ internal class ApksimBridge(
     return buildJsonObject { put("am", run.stdoutText().trim()) }
   }
 
-  /** `am` intent arguments from a request's `component`, `action`, `data` and `extras`. */
-  private fun intentArgs(request: JsonObject): List<String> = buildList {
-    // The control channel nests the intent under `intent`; a flat request is taken too.
-    val intent = request["intent"] as? JsonObject ?: request
-    intent.string("component")?.let { addAll(listOf("-n", componentSpec(it))) }
-    intent.string("action")?.let { addAll(listOf("-a", it)) }
-    intent.string("data")?.let { addAll(listOf("-d", it)) }
-    intent.string("type")?.let { addAll(listOf("-t", it)) }
-    intent.string("package")?.let { addAll(listOf("-p", it)) }
-    intent["categories"]?.let { categories ->
-      val names =
-        (categories as? JsonArray)?.map {
-          (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
-            ?: throw IllegalArgumentException("intent categories are strings: $categories")
-        } ?: throw IllegalArgumentException("intent categories are an array: $categories")
-      names.forEach { addAll(listOf("-c", it)) }
-    }
-    intent["flags"]?.let { addAll(listOf("-f", "${intentFlags(it)}")) }
-    require(isNotEmpty()) { "an intent needs a component, action, data, type, package or category" }
-    (intent["extras"] as? JsonObject)?.forEach { (key, value) -> addAll(extraArgs(key, value)) }
-    val known =
-      setOf(
-        "component",
-        "action",
-        "data",
-        "type",
-        "package",
-        "categories",
-        "flags",
-        "extras",
-      )
-    if (request["intent"] is JsonObject) {
-      val unknown = intent.keys - known
-      require(unknown.isEmpty()) { "the apksim backend cannot carry intent fields $unknown" }
-    }
-  }
-
   /** The point a tap aims at: `x`,`y`, or the center of the `index`th node a selector matches. */
   private fun point(request: JsonObject): Triple<Int, Int, Node?> {
     val x = request.number("x")
@@ -656,10 +619,6 @@ internal class ApksimBridge(
     val run = checked(ctl(command))
     return json.parseToJsonElement(run.stdoutText()).jsonObject
   }
-
-  /** `.Main` or a class name alone is an activity of the app's own package. */
-  private fun componentSpec(component: String): String =
-    if ('/' in component) component else "${packageName()}/$component"
 
   private fun packageName(): String =
     component?.substringBefore('/')
@@ -901,6 +860,49 @@ internal class ApksimBridge(
       }
     }
 
+    /** `am` intent arguments from a request's `component`, `action`, `data` and `extras`. */
+    internal fun intentArgs(request: JsonObject, packageName: () -> String): List<String> =
+      buildList {
+        // The control channel nests the intent under `intent`; a flat request is taken too.
+        val intent = request["intent"] as? JsonObject ?: request
+        intent.string("component")?.let {
+          // `.Main` or a class name alone is an activity of the app's own package.
+          addAll(listOf("-n", if ('/' in it) it else "${packageName()}/$it"))
+        }
+        intent.string("action")?.let { addAll(listOf("-a", it)) }
+        intent.string("data")?.let { addAll(listOf("-d", it)) }
+        intent.string("type")?.let { addAll(listOf("-t", it)) }
+        intent.string("package")?.let { addAll(listOf("-p", it)) }
+        intent["categories"]?.let { categories ->
+          val names =
+            (categories as? JsonArray)?.map {
+              (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+                ?: throw IllegalArgumentException("intent categories are strings: $categories")
+            } ?: throw IllegalArgumentException("intent categories are an array: $categories")
+          names.forEach { addAll(listOf("-c", it)) }
+        }
+        intent["flags"]?.let { addAll(listOf("-f", "${intentFlags(it)}")) }
+        require(isNotEmpty()) {
+          "an intent needs a component, action, data, type, package or category"
+        }
+        (intent["extras"] as? JsonObject)?.forEach { (key, value) -> addAll(extraArgs(key, value)) }
+        val known =
+          setOf(
+            "component",
+            "action",
+            "data",
+            "type",
+            "package",
+            "categories",
+            "flags",
+            "extras",
+          )
+        if (request["intent"] is JsonObject) {
+          val unknown = intent.keys - known
+          require(unknown.isEmpty()) { "this backend cannot carry intent fields $unknown" }
+        }
+      }
+
     /**
      * An intent's `flags` as the control channel takes them (`Intents.flags`): an int, a name or an
      * array of both. A name is `FLAG_…`, or short for `FLAG_ACTIVITY_…` or else `FLAG_…`, as
@@ -969,7 +971,7 @@ internal class ApksimBridge(
     /** The selector's fields (`SELECTOR_KEYS`, declared later, so not usable here). */
     private val SELECTOR_FIELDS =
       setOf("text", "textContains", "desc", "descContains", "resourceId", "cls", "clickable")
-    private val INTENT_FIELDS =
+    internal val INTENT_FIELDS =
       setOf(
         "intent",
         "component",

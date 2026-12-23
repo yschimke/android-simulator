@@ -70,6 +70,19 @@ internal class AgloseWindow(private val bridge: AgloseBridge, frames: File, titl
     requests += Request(command, done)
   }
 
+  /** Not queued behind the touches: it asks nothing of the app. */
+  override fun logcat(since: Int, tail: Int?, generation: Int?): JsonObject? =
+    bridge
+      .reply(
+        buildJsonObject {
+          put("cmd", "logcat")
+          put("since", since)
+          tail?.let { put("tail", it) }
+          generation?.let { put("generation", it) }
+        },
+      )["result"]
+      as? JsonObject
+
   override fun touch(action: String, x: Int, y: Int) =
     send("touch") {
       put("action", action)

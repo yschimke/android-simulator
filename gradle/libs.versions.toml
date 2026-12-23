@@ -46,8 +46,8 @@ elfloaderMacosArm64Sha256 = "04075712e55ea132c5aef39d4bb1adcb380430680886080f9d1
 # The JVM client of aglose's apksim (`aglose-bridge`), from the release of our fork
 # (https://github.com/yschimke/apksim) that its client-release.yml publishes, and the SHA-256 of
 # its apksim-launcher.jar. Bump both together.
-agloseClient = "client-b9c9429087ba"
-agloseClientSha256 = "c401ecd410103fd6ba22ae205bccef94eaefa2155e102f6e10c4ab51549ec13d"
+agloseClient = "client-0eb88e5a0e0c"
+agloseClientSha256 = "08c2ad99586d5d94507ccf28f02f684106faff7d88f536be557f892b84b1adc8"
 maven-publish = "0.37.0"
 okhttp = "5.5.1"
 shark = "2.14"
