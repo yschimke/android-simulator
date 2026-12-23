@@ -4,8 +4,6 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
@@ -247,8 +245,45 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
       }
   }
 
+  /**
+   * What a process has written to a command it runs. Writing never waits for the command to read:
+   * the thread that adds to it is the one that hears of the process's end.
+   */
+  private class ChildInput : InputStream() {
+    private val chunks = LinkedBlockingQueue<ByteArray>()
+    private var current = ByteArray(0)
+    private var at = 0
+    private var ended = false
+
+    fun add(bytes: ByteArray) {
+      if (bytes.isNotEmpty()) chunks.put(bytes)
+    }
+
+    /** Nothing follows what was added: an empty chunk. */
+    fun end() = chunks.put(ByteArray(0))
+
+    override fun read(): Int {
+      val one = ByteArray(1)
+      return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+      if (len == 0) return 0
+      if (at == current.size && !ended) {
+        current = chunks.take()
+        at = 0
+        ended = current.isEmpty()
+      }
+      if (ended) return -1
+      val count = minOf(len, current.size - at)
+      current.copyInto(b, off, at, at + count)
+      at += count
+      return count
+    }
+  }
+
   /** A command the process runs (`Runtime.exec`), answered by the device's shell. */
-  private class Child(private val stdin: PipedOutputStream) : AutoCloseable {
+  private class Child(private val stdin: ChildInput) : AutoCloseable {
     lateinit var thread: Thread
 
     fun input(event: JsonObject) {
@@ -257,18 +292,11 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
         thread.interrupt()
         return
       }
-      runCatching {
-        if (event["data"] != null) {
-          stdin.write(event.data())
-          stdin.flush()
-        }
-        if (event["end"] != null) stdin.close()
-      }
+      if (event["data"] != null) stdin.add(event.data())
+      if (event["end"] != null) stdin.end()
     }
 
-    override fun close() {
-      runCatching { stdin.close() }
-    }
+    override fun close() = stdin.end()
 
     companion object {
       fun start(
@@ -286,8 +314,8 @@ internal class DeviceProcesses(private val device: VirtualDevice) {
           (event["environment"] as? JsonObject).orEmpty().mapValues {
             (it.value as? JsonPrimitive)?.contentOrNull.orEmpty()
           }
-        val stdin = PipedInputStream(64 * 1024)
-        val child = Child(PipedOutputStream(stdin))
+        val stdin = ChildInput()
+        val child = Child(stdin)
         fun send(what: String, value: JsonElement) {
           device
             .simulator()

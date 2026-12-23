@@ -5,6 +5,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -157,6 +159,36 @@ class DeviceProcessesTest {
       assertEquals(listOf("started\n"), said)
     }
 
+  @Test
+  fun `input a command does not read keeps no one waiting`() = withDevice { d ->
+    d.push("server.dex", "dex\n035")
+    val exit = CompletableFuture<Int>()
+    val line = "CLASSPATH=/data/local/tmp/server.dex app_process / Main flood"
+    Thread { exit.complete(d.shell(line).exit) }.start()
+    assertEquals(0, exit.get(10, TimeUnit.SECONDS))
+  }
+
+  @Test
+  fun `a line typed in a terminal reaches the server, and Ctrl-C ends it`() = withDevice { d ->
+    d.push("server.dex", "dex\n035")
+    val keys = PipedOutputStream()
+    val terminal = PipedInputStream(keys)
+    val out = ByteArrayOutputStream()
+    val exit = CompletableFuture<Int>()
+    DeviceServices(d.device).use { services ->
+      Thread { exit.complete(services.interactive(terminal, ShellOutput(out, out))) }.start()
+      keys.write("CLASSPATH=/data/local/tmp/server.dex app_process / Main wait\r".toByteArray())
+      d.await { d.device.processes.list().isNotEmpty() }
+      keys.write("hi\r".toByteArray())
+      d.await { d.commands("input").mapNotNull { it.text("data") }.joinToString("") == "hi\r" }
+      keys.write(3)
+      d.await { d.commands("stop").isNotEmpty() }
+      assertEquals("130", d.commands("stop").single().getValue("code").jsonPrimitive.content)
+      keys.write("exit\r".toByteArray())
+      assertEquals(130, exit.get(10, TimeUnit.SECONDS))
+    }
+  }
+
   private fun JsonObject.text(key: String): String? =
     this[key]?.jsonPrimitive?.content?.let {
       java.util.Base64.getDecoder().decode(it).decodeToString()
@@ -232,6 +264,12 @@ class DeviceProcessesTest {
                   command = ["cat", "/data/local/tmp/note"]
                   send({**event, "kind": "child", "child": "c1", "command": command,
                         "environment": {}})
+              elif last == "flood":
+                  send({**event, "kind": "child", "child": "c1", "command": ["sleep", "20"],
+                        "environment": {}})
+                  for _ in range(5):
+                      send({**event, "kind": "childInput", "child": "c1", "data": text("x" * 50000)})
+                  send({**event, "kind": "exit", "code": 0})
               elif last == "nested":
                   command = ["sh", "-c", "app_process / Main wait; echo late"]
                   send({**event, "kind": "child", "child": "c1", "command": command,
