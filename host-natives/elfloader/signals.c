@@ -91,9 +91,11 @@ static void unslot(void *p) {
 #define free unslot
 #define signals_new_thread upstream_signals_new_thread
 #define signals_begin upstream_signals_begin
+#define signal_syscall upstream_signal_syscall  // linux.c's asks it
 #include "upstream/bionic_signals.c"
 #undef signals_new_thread
 #undef signals_begin
+#undef signal_syscall
 
 _Static_assert(sizeof(Thread) <= SLOT && sizeof(Queued) <= SLOT, "a slot's size");
 

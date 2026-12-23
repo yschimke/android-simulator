@@ -1,5 +1,6 @@
 // What Android's libc has and glibc has not, or not as Android's: a signal's handler that waits for
 // another, as a garbage collector stops a thread; and the unwinder, with cleanups on its way.
+#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
 #include <glob.h>
@@ -11,7 +12,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/time.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <unwind.h>
 
@@ -99,6 +100,52 @@ JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_waitsFo
   char text[100];
   snprintf(text, sizeof text, "%d %d %d %d %d %d %s", is_pending, alone, number, by_wait, other, both,
            none == -1 && why == EAGAIN ? "none" : "more");
+  return (*env)->NewStringUTF(env, text);
+}
+
+// Each way to send one, taken by a wait: those that were not are left as letters. One for the process
+// may go to another thread of the JVM's instead, where the handler runs, as on a device.
+static atomic_int elsewhere;
+
+static void took(int signal, siginfo_t* info, void* context) { atomic_store(&elsewhere, 1 + info->si_value.sival_int); }
+
+static int take(const sigset_t* set, int value) {
+  const struct timespec soon = {0, 20000000};
+  siginfo_t info = {0};
+  for (int i = 0; i < 100; i++) {
+    int s = sigtimedwait(set, &info, &soon), other = atomic_exchange(&elsewhere, 0);
+    if (s == SIGPROF || other) return !value || value == (other ? other - 1 : info.si_value.sival_int);
+  }
+  return 0;
+}
+
+JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_takesWhatIsSent(JNIEnv* env, jclass cls) {
+  const union sigval value = {.sival_int = 7};
+  struct sigaction action = {.sa_sigaction = took, .sa_flags = SA_SIGINFO | SA_RESTART};
+  const struct timespec soon = {2, 0};
+  sigset_t set;
+  char text[] = "epqtksr", *next = text;
+  sigemptyset(&set);
+  sigaddset(&set, SIGPROF);
+  pthread_sigmask(SIG_BLOCK, &set, NULL);
+  kill(getpid(), SIGPROF);  // before there is a handler
+  sigaction(SIGPROF, &action, NULL);
+#define TAKES(value) (*next = take(&set, value) ? '+' : *next, next++)
+  TAKES(0);
+  kill(getpid(), SIGPROF);
+  TAKES(0);
+  sigqueue(getpid(), SIGPROF, value);
+  TAKES(7);
+  pthread_sigqueue(pthread_self(), SIGPROF, value);
+  TAKES(7);
+  syscall(SYS_tgkill, getpid(), gettid(), SIGPROF);
+  TAKES(0);
+  raise(SIGPROF);
+  TAKES(0);
+  raise(SIGPROF);
+  *next = syscall(SYS_rt_sigtimedwait, &set, NULL, &soon, 8) == SIGPROF ? '+' : *next;
+  pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+  signal(SIGPROF, SIG_DFL);
   return (*env)->NewStringUTF(env, text);
 }
 

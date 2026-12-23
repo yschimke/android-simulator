@@ -249,6 +249,14 @@ public class ElfLibrariesTest {
     assertEquals("1 30 30 30 12 30 none", ElfFixture.waitsForSignals());
   }
 
+  /** By kill, sigqueue and the others, and one from before there was a handler. */
+  @Test
+  public void aWaitTakesASignalHoweverItWasSent() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("+++++++", ElfFixture.takesWhatIsSent());
+  }
+
   /** And its mask has what the host holds back while it runs. */
   @Test(timeout = 60_000)
   public void aSignalsHandlerMayAskForTheMaskAtAnyMoment() {

@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -123,12 +124,27 @@ static int s_tgkill(int process, int thread, int s) {
   }
   return ((int (*)(int, int, int))bionic_lookup("tgkill"))(process, thread, s);
 }
+static int s_kill(int process, int s) {
+  if (meets(s) && process == getpid()) return kill(process, s);
+  return ((int (*)(int, int))bionic_lookup("kill"))(process, s);
+}
+static int s_sigqueue(int process, int s, uint64_t value) {
+  if (meets(s) && process == getpid()) return sigqueue(process, s, (union sigval){.sival_ptr = (void *)value});
+  return ((int (*)(int, int, uint64_t))bionic_lookup("sigqueue"))(process, s, value);
+}
+static int s_pthread_sigqueue(pthread_t thread, int s, uint64_t value) {
+  if (meets(s)) return pthread_sigqueue(thread, s, (union sigval){.sival_ptr = (void *)value});
+  return ((int (*)(pthread_t, int, uint64_t))bionic_lookup("pthread_sigqueue"))(thread, s, value);
+}
 
 static int s_sigtimedwait(const uint64_t *set, void *info, const struct timespec *timeout) {
   int (*others)(const uint64_t *, void *, const struct timespec *) = bionic_lookup("sigtimedwait");
   uint64_t hosts = *set & OURS & atomic_load(&installed);
   if (!hosts) return others(set, info, timeout);
   sigset_t host = host_set(hosts);
+  // One sent before its action was set waits with the others.
+  int early = others(set, info, &(struct timespec){0, 0});
+  if (early > 0) return early;
   if (hosts == *set) {
     int s = timeout ? sigtimedwait(&host, info, timeout) : sigwaitinfo(&host, info);
     return s < 0 ? bionic_set_errno(errno), -1 : s;
@@ -170,6 +186,36 @@ static int s_sigpending(uint64_t *set) {
   memcpy(&word, &host, sizeof word);
   *set |= word & OURS;
   return 0;
+}
+
+// The system calls of these, by syscall(): upstream's, which asks its own functions (signals.c), but
+// for what is the host's. 0: not one of them, and the kernel answers.
+int upstream_signal_syscall(long n, long a, long b, long c, long d, long *answer);
+int signal_syscall(long n, long a, long b, long c, long d, long *answer) {
+  int r;
+  switch (n) {
+    case SYS_tkill:
+    case SYS_rt_sigqueueinfo:
+      if (meets((int)b)) return 0;
+      break;
+    case SYS_tgkill:
+    case SYS_rt_tgsigqueueinfo:
+      if (meets((int)c)) return 0;
+      break;
+    case SYS_rt_sigprocmask:
+      if (d != 8 || (b && ((int)a < 0 || (int)a > 2))) return 0;
+      r = s_sigprocmask((int)a, (const uint64_t *)b, (uint64_t *)c);
+      return *answer = r < 0 ? -errno : r, 1;
+    case SYS_rt_sigtimedwait:
+      if (d != 8) return 0;
+      r = s_sigtimedwait((const uint64_t *)a, (void *)b, (const struct timespec *)c);
+      return *answer = r < 0 ? -errno : r, 1;
+    case SYS_rt_sigpending:
+      if (b != 8) return 0;
+      r = s_sigpending((uint64_t *)a);
+      return *answer = r < 0 ? -errno : r, 1;
+  }
+  return upstream_signal_syscall(n, a, b, c, d, answer);
 }
 
 // ---------------------------------------------------------------- threads
@@ -310,6 +356,7 @@ void *linux_lookup(const char *name) {
       F("sigwait", s_sigwait), F("sigwait64", s_sigwait),
       F("sigpending", s_sigpending), F("sigpending64", s_sigpending),
       F("pthread_kill", s_pthread_kill), F("raise", s_raise), F("tgkill", s_tgkill),
+      F("kill", s_kill), F("sigqueue", s_sigqueue), F("pthread_sigqueue", s_pthread_sigqueue),
       F("alarm", alarm), F("setitimer", setitimer), F("getitimer", getitimer),
       F("__pthread_cleanup_push", s_cleanup_push), F("__pthread_cleanup_pop", s_cleanup_pop),
       F("pthread_exit", s_pthread_exit), F("pthread_gettid_np", s_pthread_gettid_np),

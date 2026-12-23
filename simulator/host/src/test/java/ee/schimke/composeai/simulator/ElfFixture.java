@@ -38,6 +38,8 @@ final class ElfFixture {
 
   static native String waitsForSignals();
 
+  static native String takesWhatIsSent();
+
   static native String masksInAHandler();
 
   static native String unwinds();
