@@ -1085,6 +1085,23 @@ class AndroidSimulatorCommand(
           configuredDexTranslator.equals("dex2jar", ignoreCase = true) -> false
           else -> bundleSdk == 37
         }
+    val rewrittenGuava = ConcurrentHashMap<String, Boolean>()
+    /**
+     * Whether [apk]'s Guava has to be moved out of the simulator's way, which only classes
+     * converted ahead can be ([BundledGuava]).
+     */
+    fun needsRelocation(apk: File): Boolean =
+      relocationEnabled &&
+        rewrittenGuava.computeIfAbsent("${apk.path}:${apk.length()}:${apk.lastModified()}") {
+          val why = runCatching { BundledGuava.rewritten(apk, relocationRuntime) }.getOrNull()
+          if (why != null && verbose) {
+            System.err.println(
+              "compose-preview android-simulator: ${apk.name} has a Guava of its own ($why): " +
+                "converting its classes ahead",
+            )
+          }
+          why != null
+        }
     /**
      * [apk]'s classes converted; [standalone] those of an APK that runs on a class loader of its
      * own, ahead of the simulator's (the adb device's helpers): its androidx.test is its own then,
@@ -1102,7 +1119,12 @@ class AndroidSimulatorCommand(
       if (context != null && SimulatorBundle.ownerOf(context.apk) != null) {
         fail("a test APK runs against an app's APK, not a bundle: give --instrument the app's APK")
       }
-      if (!eager && useLazyApksimDex && context == null) {
+      if (
+        !eager &&
+          useLazyApksimDex &&
+          context == null &&
+          (configuredDexTranslator.equals("apksim", ignoreCase = true) || !needsRelocation(apk))
+      ) {
         val entry =
           ApkConversionCache.Entry(
             apk,

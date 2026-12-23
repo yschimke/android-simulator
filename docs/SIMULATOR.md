@@ -581,6 +581,13 @@ before this pass Tasks.org stopped on `NoSuchFieldError: ImmutableSet … $r8$cl
 `NoSuchMethodError: Joiner.<init>(String, int)`, and LibreTube on an `IllegalAccessError` reaching
 Guava's package-private `Splitter$Strategy` from OkHttp, into which R8 had merged it.
 
+Only classes converted ahead can be relocated. At API 37 an app's classes are otherwise translated as
+they load, so the launch first compares the Guava in the APK's dex with the simulator's
+(`BundledGuava`): a class or member the app could use that the simulator's copy lacks means the app is
+converted ahead, once. Of 26 F-Droid apps, 12 have Guava and all 12 needed it; the other 14 start
+without converting. `ANDROID_SIMULATOR_DEX_TRANSLATOR=apksim` skips the comparison and `dex2jar` always
+converts ahead.
+
 After converting, `:simulator-core`'s `LibraryRelocation` checks every reference the app makes to a
 Guava class against the simulator's copy: that the class and member exist, are reachable with that
 access, and are static or not, an interface or not, as called. Each package with a reference that

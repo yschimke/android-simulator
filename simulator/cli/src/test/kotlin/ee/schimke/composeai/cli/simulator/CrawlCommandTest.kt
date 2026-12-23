@@ -47,6 +47,12 @@ class CrawlCommandTest {
   }
 
   @Test
+  fun `a crawl given no backend leaves it to the launch`() {
+    assertEquals(emptyList(), CrawlCommand.backendArgs(null))
+    assertEquals(listOf("--backend", "aglose"), CrawlCommand.backendArgs("aglose"))
+  }
+
+  @Test
   fun `the APK is found after a bridge transport option`() {
     assertEquals("app.apk", CrawlCommand.apkArgument(listOf("--transport", "cli", "app.apk")))
     assertEquals("app.apk", CrawlCommand.apkArgument(listOf("--profile", "wear", "app.apk")))
