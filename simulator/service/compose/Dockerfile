@@ -5,7 +5,7 @@
 
 # This release's two archives, each checked by its .sha256. To build from a checkout instead, give
 # a directory holding both, named as below: `--build-context dist=<dir>`.
-FROM debian:trixie-slim AS dist
+FROM eclipse-temurin:21-jre-noble AS download
 ARG VERSION
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl
 WORKDIR /dist
@@ -17,13 +17,16 @@ RUN test -n "$VERSION" || { echo "VERSION is an android-simulator release, such 
     mv "$name-$VERSION.tar.gz" "$name.tar.gz"; \
   done
 
+FROM scratch AS dist
+COPY --from=download /dist/ /
+
 FROM eclipse-temurin:21-jre-noble
 # bubblewrap jails every app; ffmpeg decodes their audio; Mesa draws their OpenGL.
 RUN apt-get update && \
   apt-get install -y --no-install-recommends bubblewrap ca-certificates curl ffmpeg libegl1 \
     libgl1-mesa-dri libgles2 unzip && \
   rm -rf /var/lib/apt/lists/*
-COPY --from=dist simulator-service.tar.gz android-simulator.tar.gz /tmp/dist/
+COPY --from=dist /simulator-service.tar.gz /android-simulator.tar.gz /tmp/dist/
 COPY guest/versions.env /tmp/versions.env
 # Everything a simulator would otherwise download, since the runner has no network: the SDK
 # platform and Robolectric's android-all, both checked against versions.env, and the host builds
