@@ -561,10 +561,10 @@ final class TileHost {
   }
 
   /** Shows the document the app pushed for the widget with [id]; false when there is none. */
-  boolean pushUpdate(int id, byte[] content) {
+  boolean pushUpdate(int id, byte[] content, Bundle extras) {
     for (WidgetClient widget : widgetClients.values()) {
       if (widget.instanceId != id) continue;
-      if (widget.attached()) widget.push(content);
+      if (widget.attached()) widget.push(content, extras);
       return true;
     }
     return false;

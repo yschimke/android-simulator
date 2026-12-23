@@ -6,4 +6,5 @@
   <string name="late_text_label">Late text</string>
   <string name="frame_label">Frame</string>
   <string name="counter_label">Counter</string>
+  <string name="taps_label">Taps</string>
 </resources>

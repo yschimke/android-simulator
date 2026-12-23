@@ -1,11 +1,13 @@
 package ee.schimke.composeai.simulator;
 
 import android.app.Application;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Outline;
 import android.os.Binder;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.view.View;
 import android.view.ViewGroup;
@@ -35,10 +37,19 @@ final class WidgetClient {
 
   interface Listener {
     void rendered(WidgetClient widget, View view, String error);
+
+    /** A tap in the widget sent [pending], the app's {@code PendingIntent} for it. */
+    void tapped(WidgetClient widget, PendingIntent pending);
   }
 
   /** {@code MODIFIER_GRAPHICS_LAYER}, what {@code RemoteModifier.alpha} writes. */
   private static final int GRAPHICS_LAYER = 224;
+
+  /** {@code PendingIntentAction.ACTION_NAME}: the host action a click in a widget runs. */
+  private static final String SEND_PENDING_INTENT = "SendPendingIntent";
+
+  /** {@code WearWidgetCapture.PENDING_INTENT_KEY}: a bundle of them, by the action's value. */
+  private static final String PENDING_INTENTS = "pending_intents";
 
   private static final String PARCEL = "androidx.glance.wear.parcel.";
   private static final String PROTO = "androidx.glance.wear.proto.";
@@ -402,34 +413,40 @@ final class WidgetClient {
 
   private void content(Object rawContent) {
     try {
-      show((byte[]) rawContent.getClass().getField("payload").get(rawContent));
+      Class<?> type = rawContent.getClass();
+      show(
+          (byte[]) type.getField("payload").get(rawContent),
+          (Bundle) type.getField("extras").get(rawContent));
     } catch (ReflectiveOperationException | RuntimeException e) {
       fail(e);
     }
   }
 
   /** Shows the document the app made on its own, in place of any it was asked for and still owes. */
-  void push(byte[] payload) {
+  void push(byte[] payload, Bundle extras) {
     serial++;
     pushes++;
-    show(payload);
+    show(payload, extras);
   }
 
-  /** Plays the document in [payload], a {@code WearWidgetRawContentProto}. */
-  private void show(byte[] payload) {
+  /**
+   * Plays the document in [payload], a {@code WearWidgetRawContentProto}; [extras] has the {@code
+   * PendingIntent}s its clicks send.
+   */
+  private void show(byte[] payload, Bundle extras) {
     try {
       Class<?> contentType = load(PROTO + "WearWidgetRawContentProto");
       Object adapter = contentType.getField("ADAPTER").get(null);
       Object proto = adapter.getClass().getMethod("decode", byte[].class).invoke(adapter, payload);
       Object document = contentType.getMethod("getRc_document").invoke(proto);
       byte[] bytes = (byte[]) document.getClass().getMethod("toByteArray").invoke(document);
-      play(bytes);
+      play(bytes, extras == null ? null : extras.getBundle(PENDING_INTENTS));
     } catch (ReflectiveOperationException | RuntimeException e) {
       fail(e);
     }
   }
 
-  private void play(byte[] rawDocument) throws ReflectiveOperationException {
+  private void play(byte[] rawDocument, Bundle pendingIntents) throws ReflectiveOperationException {
     if (context == null || parent == null) return;
     byte[] document = WidgetOperations.playable(rawDocument);
     try {
@@ -442,6 +459,7 @@ final class WidgetClient {
     this.document = document;
     player = view;
     SimulatorBitmapLoader.setDocumentNormalized(playerType, view, document);
+    listenForTaps(playerType, view, pendingIntents);
     // An override reaches only the names the document has registered, which it does as it first
     // draws: the values go in after that first frame, then on each change.
     view.getViewTreeObserver()
@@ -474,6 +492,43 @@ final class WidgetClient {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     error = null;
     listener.rendered(this, view, null);
+  }
+
+  /**
+   * Has the document's clicks send their {@code PendingIntent}s: Glance Wear writes one as the host
+   * action {@link #SEND_PENDING_INTENT}, with its key in [pendingIntents]. The listener goes on the
+   * document [view] holds, so it is added once that is set. A host action of any other name is left
+   * alone.
+   */
+  private void listenForTaps(Class<?> playerType, View view, Bundle pendingIntents)
+      throws ReflectiveOperationException {
+    if (pendingIntents == null) return;
+    Object remoteDocument = playerType.getMethod("getDocument").invoke(view);
+    Object core = remoteDocument.getClass().getMethod("getDocument").invoke(remoteDocument);
+    Class<?> callbackType = loadRemote("core.CoreDocument$ActionCallback");
+    Object callback =
+        Proxy.newProxyInstance(
+            callbackType.getClassLoader(),
+            new Class<?>[] {callbackType},
+            (proxy, m, args) -> {
+              switch (m.getName()) {
+                case "onAction":
+                  if (SEND_PENDING_INTENT.equals(args[0])) {
+                    PendingIntent pending = pendingIntents.getParcelable(String.valueOf(args[1]));
+                    if (pending != null) listener.tapped(this, pending);
+                  }
+                  return null;
+                case "hashCode":
+                  return System.identityHashCode(proxy);
+                case "equals":
+                  return proxy == args[0];
+                case "toString":
+                  return "WidgetClient.taps";
+                default:
+                  return null;
+              }
+            });
+    core.getClass().getMethod("addActionCallback", callbackType).invoke(core, callback);
   }
 
   /**

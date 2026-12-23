@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.os.Binder;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -199,13 +200,14 @@ public final class TileUpdates {
           {
             data.enforceInterface(PUSH_DESCRIPTOR);
             int id = tileId(payload(data));
-            byte[] content = payload(data);
+            Bundle[] extras = new Bundle[1];
+            byte[] content = payload(data, extras);
             IBinder callback = data.readStrongBinder();
             new Handler(Looper.getMainLooper())
                 .post(
                     () -> {
                       TileHost tiles = host.get();
-                      answer(callback, id, tiles != null && tiles.pushUpdate(id, content));
+                      answer(callback, id, tiles != null && tiles.pushUpdate(id, content, extras[0]));
                     });
             return true;
           }
@@ -216,10 +218,18 @@ public final class TileUpdates {
 
     /** The {@code payload} of a nullable AIDL parcelable, whose size comes first. */
     private static byte[] payload(Parcel data) {
+      return payload(data, null);
+    }
+
+    /** As {@link #payload(Parcel)}, with the {@code Bundle} written after it put in [extras]. */
+    private static byte[] payload(Parcel data, Bundle[] extras) {
       if (data.readInt() == 0) return null;
       int start = data.dataPosition();
       int size = data.readInt();
       byte[] payload = data.createByteArray();
+      if (extras != null && data.dataPosition() < start + size) {
+        extras[0] = data.readTypedObject(Bundle.CREATOR);
+      }
       data.setDataPosition(start + size);
       return payload;
     }

@@ -8,6 +8,7 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
 import android.os.Binder;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
@@ -67,6 +68,17 @@ public class TileUpdatesWireTest {
 
   @Test
   public void pushForAWidgetThatIsNotThereAnswersWithAnError() throws Exception {
+    pushToNoWidget(null);
+  }
+
+  @Test
+  public void pushReadsPastThePendingIntentsOfADocument() throws Exception {
+    Bundle extras = new Bundle();
+    extras.putBundle("pending_intents", new Bundle());
+    pushToNoWidget(extras);
+  }
+
+  private static void pushToNoWidget(Bundle extras) throws Exception {
     List<Integer> answers = new ArrayList<>();
     Binder callback =
         new Binder() {
@@ -80,8 +92,8 @@ public class TileUpdatesWireTest {
         };
     Parcel data = Parcel.obtain();
     data.writeInterfaceToken("androidx.glance.wear.parcel.IWearWidgetUpdateRequester");
-    parcelable(data, new byte[] {0x08, 3}, false);
-    parcelable(data, new byte[] {1, 2, 3}, true);
+    parcelable(data, new byte[] {0x08, 3}, false, null);
+    parcelable(data, new byte[] {1, 2, 3}, true, extras);
     data.writeStrongBinder(callback);
     assertTrue(new TileUpdates.PushBinder(() -> null).transact(2, data, null, IBinder.FLAG_ONEWAY));
     // The app's binder thread is not held up by the main thread.
@@ -92,12 +104,12 @@ public class TileUpdatesWireTest {
   }
 
   /** As the AIDL compiler writes a parcelable: present, its size, the payload, its other fields. */
-  private static void parcelable(Parcel data, byte[] payload, boolean extras) {
+  private static void parcelable(Parcel data, byte[] payload, boolean content, Bundle extras) {
     data.writeInt(1);
     int start = data.dataPosition();
     data.writeInt(0);
     data.writeByteArray(payload);
-    if (extras) data.writeInt(0);
+    if (content) data.writeTypedObject(extras, 0);
     int end = data.dataPosition();
     data.setDataPosition(start);
     data.writeInt(end - start);

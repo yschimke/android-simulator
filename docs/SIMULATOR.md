@@ -5065,6 +5065,10 @@ integrates with:
 
 ![Wear OS global status bar: fallback, active, modes, suppression, scroll-away, and custom TimeText](design/evidence/simulator-launch/wear-global-status-bar.png)
 
+A tap in a Wear Widget sends the `PendingIntent` the widget gave for what is under it, as on a
+watch: an activity opens over the carousel, a broadcast reaches the app's receiver, a service
+starts. Each is a `systemUi` event with the `widget` and what the `tap` became.
+
 **The carousel** holds the app's widgets and what the agent adds (`tiles op:add`, `--tile`, the
 `wear-widgets` panel, or the carousel's own add page): each tile is a whole page, and the Wear Widgets share one page, a scrolling list whose items
 shrink and fade toward the round screen's edges as a `TransformingLazyColumn`'s do, as Samsung's

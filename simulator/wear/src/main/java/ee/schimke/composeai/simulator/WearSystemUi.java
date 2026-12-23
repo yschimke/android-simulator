@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator;
 
 import android.app.Activity;
 import android.app.Application;
+import android.app.PendingIntent;
 import android.app.Notification;
 import android.app.RemoteInput;
 import android.content.ComponentName;
@@ -140,7 +141,23 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     this.stream = stream;
     this.systemData = new SystemData(app);
     this.watchState = new WatchState(app, navigator, systemData);
-    this.tiles = new TileHost(app, navigator, systemData, this::tileRendered, this::widgetRendered);
+    this.tiles =
+        new TileHost(
+            app,
+            navigator,
+            systemData,
+            this::tileRendered,
+            new WidgetClient.Listener() {
+              @Override
+              public void rendered(WidgetClient widget, View view, String error) {
+                widgetRendered(widget, view, error);
+              }
+
+              @Override
+              public void tapped(WidgetClient widget, PendingIntent pending) {
+                run(() -> widgetTapped(widget, pending));
+              }
+            });
     this.watchFaces =
         new WatchFaceHost(
             app,
@@ -1222,6 +1239,14 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
             .put("state", error == null ? "rendered" : "failed")
             .put("error", error)
             .object());
+  }
+
+  /** Sends what a click in a widget asks for, as the watch does. */
+  private JSONObject widgetTapped(WidgetClient client, PendingIntent pending) {
+    return new Protocol.Json()
+        .put("widget", client.component.getClassName())
+        .put("tap", PendingIntents.send(pending, null, navigator))
+        .object();
   }
 
   private void showAddPage() {
