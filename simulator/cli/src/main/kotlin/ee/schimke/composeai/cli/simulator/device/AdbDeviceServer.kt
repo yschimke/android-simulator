@@ -137,10 +137,18 @@ internal class AdbDeviceServer(
       }
       val stream = AdbStream(nextId.getAndIncrement(), message.arg0, name, this)
       streams[stream.localId] = stream
-      send(Message(AdbWire.A_OKAY, stream.localId, stream.remoteId))
       thread("adb-$name".take(60)) {
         try {
-          service.run(stream)
+          val accepted = service.accept()
+          if (accepted == null) {
+            log("refused $name")
+            stream.refuse()
+            return@thread
+          }
+          // A host that has gone is not a reason to skip the service: it finds the stream closed,
+          // and closes what accepting it opened.
+          runCatching { send(Message(AdbWire.A_OKAY, stream.localId, stream.remoteId)) }
+          accepted.run(stream)
         } catch (e: Exception) {
           log("$name failed: $e")
         } finally {
@@ -286,6 +294,15 @@ internal class AdbDeviceServer(
       if (window.availablePermits() == 0) window.release()
     }
 
+    /** Answers the host's `OPEN` with the one `CLSE` that says the stream never opened. */
+    internal fun refuse() {
+      closed = true
+      incoming.put(EOF)
+      if (clseSent.compareAndSet(false, true)) {
+        connection.send(Message(AdbWire.A_CLSE, 0, remoteId))
+      }
+    }
+
     /** Waits (briefly) for the last `WRTE` to be acknowledged, then closes the stream. */
     fun close() {
       openAck?.complete(false)
@@ -315,4 +332,11 @@ internal class AdbDeviceServer(
 /** A service the device runs on an opened stream; returning closes it. */
 internal fun interface AdbService {
   fun run(stream: AdbDeviceServer.AdbStream)
+
+  /**
+   * What to run on the stream, asked before the host hears `OKAY`; null refuses the stream with
+   * `CLSE`. A service that needs a connection makes it here, as `adbd` does: a client such as
+   * Maestro opens `tcp:<port>` until it is accepted, and takes that for its server being up.
+   */
+  fun accept(): AdbService? = this
 }

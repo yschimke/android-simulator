@@ -97,6 +97,36 @@ class AdbPortForwardTest {
   }
 
   @Test
+  fun `a tcp stream is refused while nothing listens on its port, and accepted once it does`() =
+    withDeviceServer { server, _ ->
+      val port = freePort()
+      Socket(InetAddress.getLoopbackAddress(), server.port).use { socket ->
+        socket.soTimeout = 10_000
+        val input = DataInputStream(socket.getInputStream().buffered())
+        val output = BufferedOutputStream(socket.getOutputStream())
+        handshake(input, output)
+        fun open(id: Int): AdbWire.Message {
+          AdbWire.write(
+            output,
+            AdbWire.Message(AdbWire.A_OPEN, id, 0, "tcp:$port\u0000".toByteArray()),
+          )
+          return AdbWire.read(input)
+        }
+
+        val refused = open(10)
+        assertEquals(AdbWire.A_CLSE, refused.command)
+        assertEquals(0, refused.arg0)
+        assertEquals(10, refused.arg1)
+
+        ServerSocket(port, 1, InetAddress.getLoopbackAddress()).use {
+          val accepted = open(11)
+          assertEquals(AdbWire.A_OKAY, accepted.command)
+          assertEquals(11, accepted.arg1)
+        }
+      }
+    }
+
+  @Test
   fun `tcp service bridges adb forward connections to loopback port`() =
     withDeviceServer { server, _ ->
       val echoServer = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
