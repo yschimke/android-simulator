@@ -5973,6 +5973,8 @@ in scrcpy's window to its effect there.
 - **Android 17 and rotation:** scrcpy, up to 5.0, asks Android 17 for the wrong display events and
   does not see the screen turn. Its own reset (MOD+Shift+r) shows the new size; until then the picture is
   fitted into the old one, and taps land in the wrong place.
+- **Recording:** scrcpy 5.0 can crash as a recording starts (about 1 in 10 here). It uses the file
+  before it has opened it when the first frame comes quickly. Run it again.
 - **Not supported:** audio, so scrcpy stops at once without `--no-audio`; other codecs (`--video-codec=h265`, `av1`); scrcpy
   before 2.2, which uses calls that Android 14 removed; and an app's own encoder fed by a surface it
   draws on itself.
