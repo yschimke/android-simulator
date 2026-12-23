@@ -189,9 +189,26 @@ android-simulator aglose-bridge app.apk --window          # in the simulator's o
 android-simulator compare app.apk --with aglose --steps steps.jsonl
 ```
 
-It answers `info`, `ping`, `screenshot`, `hierarchy`, `find`, `tap`, `longPress`, `touch`, `scroll`,
-`swipe`, `key`, `back`, `text`, `rotate`, `resize`, `wait` (`until: still`), `restart` and `quit`,
-and refuses the rest by name, `logcat`, `startActivity` and `broadcast` among them. `--frames FILE`
+It answers these commands, and refuses any other command or field by name, `logcat`,
+`startActivity` and `broadcast` among them. Replies keep the simulator's field names but hold only
+what apksim says.
+
+- The app: `info`, `ping`, `screenshot`, `hierarchy`, `find`, `wait` (`until: still`), `activities`,
+  `recreate`, `restart`, `quit`.
+- Input: `tap`, `longPress`, `touch`, `scroll`, `swipe`, `key`, `back`, `text`, `rotary`. apksim
+  answers once the input is queued, so `wait` before reading what it did.
+- The display: `rotate`, `resize`, `display` (read only), `device`, `fold`, `fontScale`,
+  `qualifiers` (a language, `night`, `notnight`).
+- The device: `location` (`lat` and `lng`, `route` as `run`, `bike`, `drive` or a `.gpx` file, which
+  always loops, `op: stop`), `network` (`mode` `wifi`, `cellular` or `offline`, `wifi`, `data`, and
+  `latencyMs` or `kbps`, not both), `health` (`steps`, and `heartRate` on a watch), `accel` (all of
+  `x`, `y`, `z`), `bluetooth` (`status`, `enable`, `disable`), `timezone`, `clipboard`.
+- What the app asked for: `permissions` (`grant`, `deny`, `answer`, `reset`), `biometric`
+  (`enrolled`, `answer`), `notifications`, `notification` (`tap`, `action`, `dismiss`), `services`,
+  `jobs`, `alarms`. Permission requests are granted, as by default here; `--permissions ask` leaves
+  them for `answer`.
+
+apksim has nothing behind `battery`, a named `place`, or latency and speed together. `--frames FILE`
 writes the live screen in the desktop window's shared frame format: the client's frames are JPEGs,
 so each is decoded first, which holds the window to about 40 frames a second at phone size on a
 machine whose app draws 120.
