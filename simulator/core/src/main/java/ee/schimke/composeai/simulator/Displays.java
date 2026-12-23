@@ -558,6 +558,50 @@ public final class Displays {
     return views;
   }
 
+  /** Whether an input method's window (the simulator's keyboard) shows on display [id]. */
+  static boolean keyboardShown(int id) {
+    for (Root root : roots(id, hidden())) {
+      if (root.params.type == WindowManager.LayoutParams.TYPE_INPUT_METHOD
+          && root.visible()
+          && root.view.isShown()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** A window as an accessibility service is told of it: see {@link #accessibilityWindows}. */
+  public record AccessibleWindow(
+      View view, int type, CharSequence title, android.graphics.Rect bounds, boolean active) {}
+
+  /**
+   * The windows an accessibility service lists on display [id], top-most first: those showing, down
+   * to the first that takes every touch (a dialog, a menu, an activity), which hides what is under
+   * it from the service as on a device. On the main thread.
+   */
+  public static List<AccessibleWindow> accessibilityWindows(int id) {
+    List<AccessibleWindow> windows = new ArrayList<>();
+    View active = activeWindow(id);
+    for (Root root : roots(id, hidden())) {
+      if (!root.visible() || !root.view.isShown()) continue;
+      // Neither touched nor focused: a toast's window, an overlay that only draws.
+      if (!root.touchable() && root.view != active) continue;
+      windows.add(
+          new AccessibleWindow(
+              root.view,
+              root.params.type,
+              root.params.getTitle(),
+              new android.graphics.Rect(
+                  root.location.x,
+                  root.location.y,
+                  root.location.x + root.view.getWidth(),
+                  root.location.y + root.view.getHeight()),
+              root.view == active));
+      if (root.touchable() && root.touchModal()) break;
+    }
+    return windows;
+  }
+
   /**
    * The {@code OnBackInvokedCallback} a device's {@code ViewRootImpl} would hand Back to on display
    * [id]: the focused window's top callback, when that window opted in to the callback API (API 33+

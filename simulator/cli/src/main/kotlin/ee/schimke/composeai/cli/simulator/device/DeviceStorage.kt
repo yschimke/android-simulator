@@ -34,6 +34,21 @@ internal class DeviceStorage(
     return volume(normalized)
   }
 
+  /**
+   * The host file behind [path] for reading: what [resolve] gives, and an installed package's APK
+   * (`/data/app/<package>/base.apk`, which `pm path` prints), which a device lets the shell read
+   * but not write.
+   */
+  fun readable(path: String): File? {
+    resolve(path)?.let {
+      return it
+    }
+    val normalized = normalize(path)
+    if (!APK.matches(normalized)) return null
+    val base = File(root, "data/app")
+    return File(root, normalized.trimStart('/')).takeIf { isContainedIn(it, base) && it.isFile }
+  }
+
   /** `/storage/<uuid>/…` on a mounted volume: its host file, or null. */
   private fun volume(normalized: String): File? {
     if (!normalized.startsWith(STORAGE)) return null
@@ -62,6 +77,7 @@ internal class DeviceStorage(
 
   companion object {
     private const val STORAGE = "/storage/"
+    private val APK = Regex("""/data/app/[A-Za-z0-9_.]+/base\.apk""")
 
     private val AREAS =
       listOf(

@@ -1510,6 +1510,51 @@ class Commands:
             args,
         )
 
+    def instrument(
+        self,
+        *,
+        op: Any = None,
+        run: Any = None,
+        component: Any = None,
+        apk: Any = None,
+        classes: Any = None,
+        arguments: Any = None,
+        package: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`instrument`: an instrumentation APK beside the app (`am instrument`), as a device tool's
+        helper is run: `start` runs `component` from `apk`, its classes already converted to a JVM
+        jar in `classes`, in a class loader and with a context of its own while the app stays up. It
+        must instrument its own package. Each `sendStatus` and the result arrive as
+        `instrumentation` events (`run`, `kind` `status` / `finished`, `code`, `results`). `stop`
+        ends a package's runs (`stopped`); `list` gives those going (`runs`). The adb device sends
+        it
+          op: list / start / stop, default "list"
+          run: the caller's id for the run, which its events carry (`start`)
+          component: `package/class` (`start`)
+          arguments: `{key: string}`
+          package: whose runs to end (`stop`)
+        """
+        return self._send(
+            "instrument",
+            {
+                "op": op,
+                "run": run,
+                "component": component,
+                "apk": apk,
+                "classes": classes,
+                "arguments": arguments,
+                "package": package,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
     def logcat(
         self,
         *,

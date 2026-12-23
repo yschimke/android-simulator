@@ -193,6 +193,10 @@ internal class DeviceShell(private val device: VirtualDevice) {
           else -> simulator(argv, out)
         }
       "am" -> activity(argv, args, out)
+      "pidof" -> pidof(args, out)
+      "dumpsys" ->
+        (if (args.size == 2 && args[0] == "package") device.packages.dump(args[1], out) else null)
+          ?: simulator(argv, out)
       "screencap" -> screencap(args, out)
       "screenrecord" -> screenrecord(args, stdin, out)
       // Android Studio stops its screen recording with `pkill -2 screenrecord`.
@@ -231,6 +235,40 @@ internal class DeviceShell(private val device: VirtualDevice) {
   }
 
   private val files = DeviceFiles(device)
+  private val instrumentation = DeviceInstrumentation(device)
+
+  /**
+   * `pidof <package>`: the simulator's JVM, which every process of the device shares, while the
+   * package has something running in it: the app an activity or a service (`am force-stop` ends
+   * both but not the JVM), a package beside it an `am instrument`. Nothing and exit 1 otherwise.
+   */
+  private fun pidof(args: List<String>, out: ShellOutput): Int {
+    val names = args.filter { !it.startsWith("-") }
+    if (names.isEmpty()) return out.fail("pidof: needs an argument")
+    if (names.none(::running)) return 1
+    return out.line(device.simulator().pid.toString())
+  }
+
+  private fun running(name: String): Boolean {
+    val simulator = device.simulator()
+    fun entries(command: String): List<JsonObject> =
+      (simulator.request(command)[command] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+    return when (name) {
+      VirtualDevice.SYSTEM_PACKAGE -> true
+      device.installed?.packageName ->
+        entries("activities").any { (it["system"] as? JsonPrimitive)?.contentOrNull != "true" } ||
+          entries("services").isNotEmpty()
+      in device.helpers.keys ->
+        (simulator.request("instrument", "op" to JsonPrimitive("list"))["runs"] as? JsonArray)
+          .orEmpty()
+          .any {
+            ((it as? JsonObject)?.get("component") as? JsonPrimitive)
+              ?.contentOrNull
+              ?.startsWith("$name/") == true
+          }
+      else -> false
+    }
+  }
 
   /**
    * `logcat`: dumps (`-d`, `-t`), clears (`-c`), or prints the log and then follows it — each new
@@ -361,6 +399,15 @@ internal class DeviceShell(private val device: VirtualDevice) {
   private fun activity(argv: List<String>, args: List<String>, out: ShellOutput): Int {
     when (args.firstOrNull()) {
       "get-current-user" -> return out.line("0")
+      "instrument" -> return instrumentation.run(args.drop(1), out)
+      "force-stop",
+      "kill" -> {
+        val pkg = args.last()
+        if (pkg in device.helpers.keys) {
+          device.stopInstrumentation(pkg)
+          return 0
+        }
+      }
       "get-config" -> return out.line("config: ${device.config.formFactor.qualifiers}")
       "set-debug-app" -> {
         val flags = args.drop(1).takeWhile { it.startsWith("-") }
@@ -583,6 +630,13 @@ internal object AdbText {
         else -> emptyList()
       }
     }
+    if (argv.firstOrNull() == "dumpsys") {
+      val state = systemState(argv.getOrNull(1), result)
+      // The device's own lines, which tools look for, then all the simulator knows, as JSON.
+      if (state.isNotEmpty()) {
+        return state + Json.encodeToString(JsonElement.serializer(), result)
+      }
+    }
     result["output"]?.let { output ->
       return (output as? JsonPrimitive)?.contentOrNull?.lines()?.let {
         if (it.lastOrNull() == "") it.dropLast(1) else it
@@ -631,6 +685,56 @@ internal object AdbText {
       else -> listOf(Json.encodeToString(JsonElement.serializer(), result))
     }
   }
+
+  /**
+   * The lines of `dumpsys window`, `activity` and `input_method` that tools read off a device:
+   * which window has focus, which activity is resumed, and whether the keyboard shows.
+   */
+  private fun systemState(service: String?, result: JsonObject): List<String> =
+    when (service) {
+      "window" -> {
+        val top = result.string("activity")?.let { component(it, result.string("package")) }
+        listOf(
+          "WINDOW MANAGER WINDOWS (dumpsys window windows)",
+          "  mCurrentFocus=" + (top?.let { "Window{${hash(it)} u0 $it}" } ?: "null"),
+          "  mFocusedApp=" + (top?.let { "ActivityRecord{${hash(it)} u0 $it t1}" } ?: "null"),
+        )
+      }
+      "activity" -> {
+        val resumed =
+          (result["activities"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.firstOrNull { it.string("state") == "resumed" }
+        val name = resumed?.string("activity")
+        val declared = (resumed?.get("intent") as? JsonObject)?.string("component")
+        val top = name?.let { component(it, declared?.substringBefore('/')) }
+        if (top == null) emptyList()
+        else {
+          val record = "ActivityRecord{${hash(top)} u0 $top t1}"
+          listOf(
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)",
+            "  topResumedActivity=$record",
+            "  ResumedActivity: $record",
+          )
+        }
+      }
+      "input_method" ->
+        listOf(
+          "Current Input Method Manager state:",
+          "  mInputShown=${result.string("keyboardShown") == "true"}",
+        )
+      else -> emptyList()
+    }
+
+  /** The activity [name] as a component: the system UI's own are the system package's. */
+  private fun component(name: String, packageName: String?): String {
+    val pkg = if (name.startsWith(SYSTEM_UI)) VirtualDevice.SYSTEM_PACKAGE else packageName
+    return "$pkg/$name"
+  }
+
+  private fun hash(component: String): String = Integer.toHexString(component.hashCode())
+
+  private const val SYSTEM_UI = "ee.schimke.composeai.simulator."
 
   private fun intent(element: JsonElement?): String {
     val intent = element as? JsonObject ?: return ""

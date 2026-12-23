@@ -866,6 +866,27 @@
           "op"
         ]
       },
+      "instrument": {
+        "description": "an instrumentation APK beside the app (`am instrument`), as a device tool's helper is run: `start` runs `component` from `apk`, its classes already converted to a JVM jar in `classes`, in a class loader and with a context of its own while the app stays up. It must instrument its own package. Each `sendStatus` and the result arrive as `instrumentation` events (`run`, `kind` `status` / `finished`, `code`, `results`). `stop` ends a package's runs (`stopped`); `list` gives those going (`runs`). The [adb device](#as-a-device-adb-and-android-studio) sends it",
+        "x-arguments": "`op`? (`list` / `start` / `stop`), `run`, `component`, `apk`, `classes`, `arguments`? (`{key: string}`), `package`",
+        "properties": {
+          "op": { "enum": ["list", "start", "stop"], "default": "list" },
+          "run": {
+            "description": "the caller's id for the run, which its events carry (`start`)"
+          },
+          "component": {
+            "description": "`package/class` (`start`)"
+          },
+          "apk": {},
+          "classes": {},
+          "arguments": {
+            "description": "`{key: string}`"
+          },
+          "package": {
+            "description": "whose runs to end (`stop`)"
+          }
+        }
+      },
       "logcat": {
         "description": "the app's `android.util.Log`, as `threadtime` `lines` and as `entries` (`time`, `level`, `tag`, `message`, `pid`); `follow` streams each as a `log` event. A `dump`'s `next` is the `since` to ask with next time, for only what was logged after; send back its `generation` too (the log's clears) so that a clear since is noticed however far the log has grown again (`reset: true`, and the entries are from its start): how the viewer and the desktop window's Logcat poll without taking `adb logcat`'s follower",
         "x-arguments": "`op` (`dump` / `clear` / `follow` / `stop`), `filters`? (`{tag: level}`), `default`? (level), `regex`?, `tail`?, `since`?, `generation`?",

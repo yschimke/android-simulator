@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator.device
 
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
+import ee.schimke.composeai.cli.simulator.ManifestSignals
 import ee.schimke.composeai.cli.simulator.SimulatorSupervisor
 import ee.schimke.composeai.cli.simulator.SystemApk
 import java.io.File
@@ -21,7 +22,9 @@ import kotlinx.serialization.json.JsonPrimitive
  * package, since a Robolectric sandbox is built around one APK; the adb connection stays up across
  * it, as a device's does across an app's process restart.
  *
- * One app at a time: installing a second package replaces the first.
+ * One app at a time: installing a second package replaces the first. An APK that is there for the
+ * instrumentation it declares ([ApkRole]) is not an app: it stays beside it, and `am instrument`
+ * runs it in the simulator that is already up.
  */
 internal class VirtualDevice(
   val config: Config,
@@ -31,6 +34,8 @@ internal class VirtualDevice(
   private val onLine: (String) -> Unit,
   val log: (String) -> Unit,
   private val withRestoreDir: (List<String>, File) -> List<String> = ::injectRestoreDataProperty,
+  /** An APK's classes as the simulator loads them, in a jar. */
+  private val convertClasses: (apk: File) -> File = { it },
 ) {
 
   data class Config(
@@ -77,6 +82,10 @@ internal class VirtualDevice(
   val packages = PackageInstaller(this)
   val shell = DeviceShell(this)
   val logcat = LogcatHub()
+  val instrumentation = InstrumentationHub()
+
+  /** The APKs installed beside the app, by package ([ApkRole.INSTRUMENTATION]). */
+  val helpers = ConcurrentHashMap<String, HelperPackage>()
   val displayIds = DisplayIdMap()
   val phoneCalls = PhoneCalls(this)
   val environment = ConcurrentHashMap<String, String>()
@@ -239,8 +248,22 @@ internal class VirtualDevice(
       .toMap()
   }
 
-  /** Installs [apk] (copied into the device first), restarting the simulator on it. */
+  /**
+   * Installs [apk] (copied into the device first): an app, restarting the simulator on it, or an
+   * instrumentation APK beside the app that is running.
+   */
   fun install(apk: File): Installed {
+    val signals = ApkRole.signalsOf(apk)
+    if (signals != null && signals.packageName != installed?.packageName) {
+      when (ApkRole.of(signals)) {
+        ApkRole.INSTRUMENTATION -> return installBeside(apk, signals)
+        ApkRole.INPUT_METHOD ->
+          throw IllegalArgumentException(
+            "${signals.packageName} is only an input method, and the simulator has its own keyboard",
+          )
+        ApkRole.APP -> Unit
+      }
+    }
     val staged = stage(apk)
     // Convert outside `lock` so a slow or failing dex2jar conversion neither blocks `stop()`
     // nor tears down the currently running simulator.
@@ -250,11 +273,39 @@ internal class VirtualDevice(
         if (it.packageName != staged.packageName) log("replacing ${it.packageName}")
       }
       installed = staged
+      helpers.remove(staged.packageName)
       bootCommand(command)
     }
     simulator()
     onLine("""{"event":"installed","package":"${staged.packageName}"}""")
     return staged
+  }
+
+  private fun installBeside(apk: File, signals: ManifestSignals): Installed {
+    stopInstrumentation(signals.packageName)
+    val staged = stage(apk)
+    try {
+      helpers[staged.packageName] =
+        HelperPackage(staged.packageName, staged.apk, convertClasses(staged.apk), signals)
+    } catch (e: Exception) {
+      helpers.remove(staged.packageName)
+      staged.apk.parentFile.deleteRecursively()
+      throw e
+    }
+    onLine("""{"event":"installed","package":"${staged.packageName}","beside":true}""")
+    return staged
+  }
+
+  /** `am force-stop` of a package beside the app: its runs end, and the app is left alone. */
+  fun stopInstrumentation(packageName: String) {
+    if (!helpers.containsKey(packageName)) return
+    link
+      ?.takeIf { it.alive && booted }
+      ?.request(
+        "instrument",
+        "op" to JsonPrimitive("stop"),
+        "package" to JsonPrimitive(packageName),
+      )
   }
 
   /** Checks [apk]'s package and copies it to where an installed APK lives on the device. */
@@ -277,6 +328,13 @@ internal class VirtualDevice(
 
   /** Uninstalls [packageName], back to the system UI alone; false when it is not installed. */
   fun uninstall(packageName: String): Boolean {
+    helpers[packageName]?.let { helper ->
+      stopInstrumentation(packageName)
+      helpers.remove(packageName)
+      helper.apk.parentFile.deleteRecursively()
+      onLine("""{"event":"uninstalled","package":"$packageName"}""")
+      return true
+    }
     if (installed?.packageName != packageName) return false
     val command = simulatorCommand(config.systemApk)
     lock.withLock {
@@ -340,7 +398,7 @@ internal class VirtualDevice(
         jdwpPort = jdwpPort,
         waitsForDebugger = suspend,
       ) { line ->
-        if (!logcat.offer(line)) onLine(line)
+        if (!logcat.offer(line) && !instrumentation.offer(line)) onLine(line)
       }
     link = started
     processGeneration.incrementAndGet()

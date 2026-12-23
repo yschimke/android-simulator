@@ -1199,6 +1199,7 @@ final class AdbShell {
         return cmd("notifications");
       case "window":
       case "display":
+      case "input_method":
         a.rest();
         return cmd("info");
       case "device_state":
