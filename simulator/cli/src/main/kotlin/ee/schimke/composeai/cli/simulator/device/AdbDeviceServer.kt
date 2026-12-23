@@ -208,6 +208,10 @@ internal class AdbDeviceServer(
     private val clseSent = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var closed = false
 
+    /** Whether either side has closed it: nothing written now arrives. */
+    val isClosed: Boolean
+      get() = closed
+
     val input: InputStream =
       object : InputStream() {
         private var current: ByteArray = AdbWire.EMPTY

@@ -306,6 +306,15 @@ class DeviceInstrumentationTest {
   }
 
   @Test
+  fun `a group's commands run as one`() = withDevice { d ->
+    assertEquals("a\nb\n", d.shell("true && { echo a; echo b; false; true; }").out)
+    assertEquals("c\n", d.shell("false && { echo a; echo b; }; echo c").out)
+    assertEquals("; }\n", d.shell("{ echo a; { echo '; }'; } | head -1; } | grep ';'").out)
+    assertEquals("{} {\n", d.shell("echo {} {").out)
+    assertEquals(1, d.shell("{ echo a").exit)
+  }
+
+  @Test
   fun `an input method alone is refused, and the app stays`() = withDevice { d ->
     assertFailsWith<IllegalArgumentException> {
       d.device.install(d.apk("com.example.ime", service(".Keys", "android.view.InputMethod")))
@@ -360,6 +369,8 @@ class DeviceInstrumentationTest {
     assertTrue("  mWakefulness=Awake" in dumpsys("power", info.toString()))
     assertTrue("  mWakefulness=Dozing" in dumpsys("power", """{"screen":"ambient"}"""))
     assertTrue("  mInputShown=true" in dumpsys("input_method", info.toString()))
+    val turned = dumpsys("display", """{"display":{"rotation":90}}""")
+    assertTrue(turned.any { "orientation=1}" in it }, turned.toString())
     val activities =
       """{"activities":[{"activity":"$APP.Under","state":"stopped"},
         {"activity":"$APP.Main","state":"resumed","intent":{"component":"$APP/.Main"}}]}"""
@@ -418,6 +429,8 @@ class DeviceInstrumentationTest {
               result = {"launcher": ".Main"}
           elif cmd == "instrument" and op == "list":
               result = {"runs": []}
+          if msg.get("cmd") == "quit":
+              break
           send({"id": msg.get("id"), "ok": True, "result": result})
           if cmd == "instrument" and op == "start":
               event = {"event": "instrumentation", "run": msg["run"]}

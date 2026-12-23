@@ -1571,6 +1571,95 @@ class Commands:
             args,
         )
 
+    def device_process(
+        self,
+        *,
+        op: Any = None,
+        run: Any = None,
+        class_: Any = None,
+        classes: Any = None,
+        arguments: Any = None,
+        properties: Any = None,
+        environment: Any = None,
+        files: Any = None,
+        code: Any = None,
+        data: Any = None,
+        end: Any = None,
+        child: Any = None,
+        stdout: Any = None,
+        stderr: Any = None,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`deviceProcess`: a program run beside the app as `app_process` runs one on a device: `start`
+        calls the `main` of `class` with `arguments`, its `classes` (JVM jars, converted already) in
+        a class loader and on threads of its own. `System.exit`, the standard streams, the main
+        looper and child processes are the run's, not the simulator's; `files` maps a device
+        directory to the host's. It arrives as `deviceProcess` events (`run`, `kind`): `stdout` /
+        `stderr` with `data` (base64), `child` (a `command` it runs, which a `child` command
+        answers), `childInput`, and `exit` with its `code`. `input` writes to its standard input,
+        `stop` kills it (`stopped`), `list` gives those going (`runs`). The adb device sends it
+          op: list / start / stop / input / child, default "list"
+          run: the caller's id for the run, which its events carry
+          class_: the class whose `main` to call (`start`)
+          classes: `[path]` (`start`)
+          arguments: `[string]` (`start`)
+          properties: system properties it reads (`start`)
+          environment: `{name: value}` (`start`)
+          files: `{device directory: host directory}` (`start`)
+          code: its exit code (`stop`), or a child's (`child`)
+          data: base64, for its standard input (`input`)
+          end: ends its standard input (`input`)
+          child: the child answered (`child`)
+          stdout: base64 (`child`)
+          stderr: base64 (`child`)
+        """
+        return self._send(
+            "deviceProcess",
+            {
+                "op": op,
+                "run": run,
+                "class": class_,
+                "classes": classes,
+                "arguments": arguments,
+                "properties": properties,
+                "environment": environment,
+                "files": files,
+                "code": code,
+                "data": data,
+                "end": end,
+                "child": child,
+                "stdout": stdout,
+                "stderr": stderr,
+            },
+            device,
+            timeout,
+            check,
+            args,
+        )
+
+    def local_socket(
+        self,
+        *,
+        op: Any,
+        name: Any,
+        device: str | None = None,
+        timeout: float = 120,
+        check: bool = True,
+        **args: Any,
+    ) -> Any:
+        """`localSocket`: the device's local sockets (`LocalServerSocket`), each a Unix domain socket
+        of the host's: `find` gives the `path` of the one a server listens on (null when none does),
+        `reserve` a path for the caller to listen on, where the device's connections to the name
+        then go, and `release` ends that. The adb device sends it for `adb forward` and `adb
+        reverse`
+          op: find / reserve / release
+          name: as adb writes it: `localabstract:<name>`, `localreserved:` or `localfilesystem:`
+        """
+        return self._send("localSocket", {"op": op, "name": name}, device, timeout, check, args)
+
     def logcat(
         self,
         *,

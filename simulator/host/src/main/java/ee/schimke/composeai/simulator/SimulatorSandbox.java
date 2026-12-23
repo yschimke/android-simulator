@@ -496,6 +496,15 @@ public final class SimulatorSandbox {
             String.class,
             SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowDexFile"),
         ClassParameter.from(boolean.class, false));
+    // Local sockets, on the host's (LocalSockets).
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.net.LocalSocketImpl"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowLocalSocketImpl"),
+        ClassParameter.from(boolean.class, false));
     // Injected input (Espresso's touches and keys) reaches the simulator's windows.
     ReflectionHelpers.callInstanceMethod(
         shadows,
@@ -503,6 +512,14 @@ public final class SimulatorSandbox {
         ClassParameter.from(String.class, "android.hardware.input.InputManager"),
         ClassParameter.from(
             String.class, SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowInputManager"),
+        ClassParameter.from(boolean.class, false));
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.hardware.input.InputManagerGlobal"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowInputManagerGlobal"),
         ClassParameter.from(boolean.class, false));
     // MediaCodecs backed by the host's ffmpeg (HostCodecs), beside Robolectric's.
     ReflectionHelpers.callInstanceMethod(

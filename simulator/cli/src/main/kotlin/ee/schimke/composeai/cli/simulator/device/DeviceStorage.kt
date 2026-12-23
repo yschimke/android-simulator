@@ -49,6 +49,11 @@ internal class DeviceStorage(
     return File(root, normalized.trimStart('/')).takeIf { isContainedIn(it, base) && it.isFile }
   }
 
+  /** The host's directory for each of the device's this holds, by its path there. */
+  fun areas(): Map<String, File> = AREAS.associate { (prefix, dir) ->
+    prefix to File(root, dir).also { it.mkdirs() }
+  }
+
   /** `/storage/<uuid>/…` on a mounted volume: its host file, or null. */
   private fun volume(normalized: String): File? {
     if (!normalized.startsWith(STORAGE)) return null
