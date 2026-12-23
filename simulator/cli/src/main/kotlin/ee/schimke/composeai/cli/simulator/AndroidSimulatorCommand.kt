@@ -3632,7 +3632,7 @@ class AndroidSimulatorCommand(
     if (options.jvmOptions.any { it.startsWith("-Djava.library.path=") }) {
       return HostNatives(emptyList(), emptyMap())
     }
-    // A React Native APK's own libraries as they are, when the ELF loader is asked for.
+    // A React Native APK's own libraries as they are, in the ELF loader.
     ElfLoader.reactNativeLoaderFor(
         apk,
         bundled = { SimulatorRuntimeSupport.locateSidecarDir(ElfLoader.SIDECAR) },
@@ -3682,8 +3682,8 @@ class AndroidSimulatorCommand(
     // the host engine above or not at all, as --blockers then says.
     val engine =
       if (FlutterHostEngine.isFlutter(apk)) setOf(FlutterHostEngine.LIBRARY) else emptySet()
-    // The APK's other libraries (its own C or C++): on a Mac, or when asked, as they are, in the
-    // ELF loader; else its x86_64 ones, readied for glibc beside the host builds.
+    // The APK's other libraries (its own C or C++), as they are, in the ELF loader; without it, its
+    // x86_64 ones, readied for glibc beside the host builds.
     val elf =
       ElfLoader.loaderFor(
           apk,

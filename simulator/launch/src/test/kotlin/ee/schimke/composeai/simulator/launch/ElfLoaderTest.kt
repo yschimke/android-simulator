@@ -59,11 +59,24 @@ class ElfLoaderTest {
   }
 
   @Test
-  fun linuxTakesItOnlyWhenAsked() {
-    assertNull(loader(null, "linux-x86_64"))
-    assertNull(loader("", "linux-x86_64"))
-    assertNull(loader("off", "linux-x86_64"))
+  fun linuxTakesItUnlessToldNotTo() {
+    assertEquals("libelfloader.so", loader(null, "linux-x86_64")?.name)
+    assertEquals("libelfloader.so", loader("", "linux-x86_64")?.name)
     assertEquals("libelfloader.so", loader("on", "linux-x86_64")?.name)
+    assertNull(loader("off", "linux-x86_64"))
+    assertEquals(emptyList(), logs)
+  }
+
+  @Test
+  fun namedStandInsAreForEveryLibraryUnlessTheLoaderIsAskedFor() {
+    val sidecar = sidecar()
+    val app = apk("lib/x86_64/liba.so")
+    fun loader(vararg env: Pair<String, String>, platform: String = "linux-x86_64") =
+      ElfLoader.loaderFor(app, env.toMap()::get, { sidecar }, logs::add, platform)
+    assertNull(loader(BionicLibraries.ENV to "/stand-ins"))
+    assertNotNull(loader(BionicLibraries.ENV to "off"))
+    assertNotNull(loader(BionicLibraries.ENV to "/stand-ins", ElfLoader.ENV to "on"))
+    assertNotNull(loader(BionicLibraries.ENV to "/stand-ins", platform = "macos-arm64"))
     assertEquals(emptyList(), logs)
   }
 
@@ -85,14 +98,15 @@ class ElfLoaderTest {
   }
 
   @Test
-  fun aReactNativeAppKeepsItsOwnRoute() {
+  fun aReactNativeAppOnAMacDoesWithoutUnlessAsked() {
     val app = apk("lib/arm64-v8a/libreactnative.so", "lib/arm64-v8a/liba.so")
     assertNull(loader(null, "macos-arm64", app))
+    assertNotNull(loader("on", "macos-arm64", app))
     assertEquals(emptyList(), logs)
   }
 
   @Test
-  fun aReactNativeAppTakesItWhenAsked() {
+  fun aReactNativeAppOnLinuxRunsAllItsLibrariesInIt() {
     sidecar()
     val host = AppSimulatorHost(home = root, cacheDir = File(root, "cache/composeai/apks"))
     val other = apk("lib/x86_64/liba.so", name = "other.apk")
@@ -105,10 +119,9 @@ class ElfLoaderTest {
         logs::add,
         "linux-x86_64",
       )
-    assertNull(natives(app, null))
     assertNull(natives(app, "off"))
-    assertNull(natives(other, "on"))
-    val dir = assertNotNull(natives(app, "on")).dirs.single()
+    assertNull(natives(other, null))
+    val dir = assertNotNull(natives(app, null)).dirs.single()
     assertTrue(File(dir, "lib/libreactnative.so").isFile)
     assertTrue(File(dir, "lib/liba.so").isFile)
     assertEquals(emptyList(), logs)
@@ -180,8 +193,8 @@ class ElfLoaderTest {
         logs::add,
         "linux-x86_64",
       )
-    assertNull(natives(null))
-    val natives = assertNotNull(natives("on"))
+    assertNull(natives("off"))
+    val natives = assertNotNull(natives(null))
     val dir = natives.dirs.single()
     assertEquals(mapOf(ElfLoader.PROPERTY to dir.path), natives.properties)
     assertTrue(File(dir, "lib/liba.so").isFile)

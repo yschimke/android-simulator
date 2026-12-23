@@ -1,7 +1,9 @@
 # An APK's own native libraries on a glibc host
 
-**Status:** on by default on Linux x86_64: for every library of a React Native APK, and for an
-APK's libraries that no host build serves. LNReader v2.1.4's release APK runs in the simulator on its own x86_64
+**Status:** replaced as the default by the
+[ELF loader](SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader) on 2026-12-23. It runs with
+`ANDROID_SIMULATOR_ELF_LOADER=off` on Linux x86_64: for every library of a React Native APK, and for
+an APK's libraries that no host build serves. LNReader v2.1.4's release APK runs in the simulator on its own x86_64
 libraries: React Native 0.86, Hermes, Expo, Nitro, MMKV, op-sqlite and Reanimated, 30
 libraries in all. Nothing is rebuilt. It draws its welcome screen and opens the library, which
 runs a SQLite query. Its navigation and settings work too. The host-natives React Native
@@ -16,12 +18,10 @@ uses the stand-ins the distribution ships in `lib-bionic/`. `BionicLibraries` (i
 that:
 - `off` turns the route off;
 - a directory of stand-ins (`host-natives/bionic/build.sh <dir>`) is used instead, for any APK
-  with x86_64 libraries.
+  with x86_64 libraries, and the loader is then off unless asked for.
 
-On a Mac, and here with `ANDROID_SIMULATOR_ELF_LOADER=on`, libraries that no host build serves run in
-the [ELF loader](SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader) instead. A React Native APK
-takes this route unless the loader is
-[asked for](SIMULATOR_NATIVE_LIBRARIES.md#react-native-on-the-loader).
+The loader still uses this route's stand-ins for the platform's graphics, audio, windows and native
+main loop, but not its C library.
 
 ## Why it can work
 

@@ -7959,23 +7959,17 @@ What does not, or not yet:
   libraries are affected, and the plan for the rest:
   [`design/SIMULATOR_NATIVE_LIBRARIES.md`](design/SIMULATOR_NATIVE_LIBRARIES.md).
 
-  The second is a React Native APK on a Linux x86_64 host: by default it runs on its own
-  `lib/x86_64` libraries, unrebuilt (since #286, #287 and #290). Their bionic imports bind to
-  stand-ins the distribution ships in `lib-bionic/`, and packed relocations are unpacked at
-  launch. `ANDROID_SIMULATOR_BIONIC=off` turns this off; a directory of stand-ins
-  (`host-natives/bionic/build.sh <dir>`) takes it for any APK with x86_64 libraries. Any other
-  APK's x86_64 libraries that no host build serves take the route too, loaded alongside the host
-  builds (an app's own C, such as Freebloks' `libktx` or Antimine's `libsgtatham`). How it works
-  and what it covers:
-  [`design/SIMULATOR_BIONIC.md`](design/SIMULATOR_BIONIC.md).
-
-  On a Mac with Apple silicon, an APK's own `lib/arm64-v8a` libraries that no host build serves run
-  in the [ELF loader](design/SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader): plain JNI libraries,
-  with no native graphics or audio, and not React Native or Flutter. One it cannot serve fails with
-  an `UnsatisfiedLinkError` that names what it needs. Antimine and MMKV run
-  this way on an M4 Mac.
-  `ANDROID_SIMULATOR_ELF_LOADER=off` turns it off; `on` has a Linux x86_64 host use it in place of
-  the bionic route, for a React Native APK too, and with native graphics and audio.
+  The second is the APK's own libraries that no host build serves, unrebuilt, in the
+  [ELF loader](design/SIMULATOR_NATIVE_LIBRARIES.md#the-elf-loader). One it cannot serve fails with an
+  `UnsatisfiedLinkError` that names what it needs.
+  - On a Linux x86_64 host it runs the `lib/x86_64` ones, with native graphics and audio: an app's own
+    C or C++, games, Unity, and all of a React Native APK's libraries.
+    `ANDROID_SIMULATOR_ELF_LOADER=off` goes back to the [bionic route](design/SIMULATOR_BIONIC.md),
+    which has glibc load them; so does a directory of stand-ins in `ANDROID_SIMULATOR_BIONIC`. With
+    `ANDROID_SIMULATOR_BIONIC=off` as well, neither runs.
+  - On a Mac with Apple silicon it runs the `lib/arm64-v8a` ones: plain JNI libraries, with no native
+    graphics or audio, and not React Native. Antimine and MMKV run this way on an M4 Mac.
+    `ANDROID_SIMULATOR_ELF_LOADER=off` turns it off.
 
   The next is a Flutter debug APK on a Linux x86_64 host. Its `libflutter.so` is not loaded: the
   distribution's `lib-flutter/libflutter.so` stands in for it, a shim that implements the Android

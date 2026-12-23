@@ -55,7 +55,7 @@ final class NativeCode {
     switch (framework) {
       case "React Native":
         return " The simulator runs React Native on Linux x86_64, from the APK's own x86_64"
-            + " libraries (lib-bionic/) or host builds (design/SIMULATOR_REACT_NATIVE.md).";
+            + " libraries (design/SIMULATOR_NATIVE_LIBRARIES.md).";
       case "Flutter":
         return " The simulator runs a Flutter debug APK on Linux x86_64, on Flutter's Linux engine"
             + " for the APK's engine revision (lib-flutter/; design/SIMULATOR_FLUTTER.md).";

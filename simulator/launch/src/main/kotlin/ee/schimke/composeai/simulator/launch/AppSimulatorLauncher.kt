@@ -1825,7 +1825,7 @@ public object AppSimulatorLauncher {
 
   private fun libraryNatives(host: AppSimulatorHost, apk: File, sdk: Int): HostNatives.Resolution {
     val log: (String) -> Unit = { System.err.println("app-simulator: $it") }
-    // A React Native APK's own libraries as they are, when the ELF loader is asked for.
+    // A React Native APK's own libraries as they are, in the ELF loader.
     elfReactNatives(host, apk, log = log)?.let {
       return it
     }
@@ -1866,7 +1866,7 @@ public object AppSimulatorLauncher {
       .getOrDefault(false)
     val skip = libraries.served + flutter.served
     val engine = if (isFlutter) setOf(FlutterEngines.LIBRARY) else emptySet()
-    // On a Mac, or when asked, the ELF loader runs them as they are, in place of the bionic route.
+    // The ELF loader runs them as they are; without it, the bionic route.
     val rest =
       elfNatives(host, apk, skip, engine, log = log)
         ?: restNatives(host, apk, skip = skip + engine, log = log)
@@ -1919,7 +1919,7 @@ public object AppSimulatorLauncher {
 
   /**
    * [elfNatives] for a React Native APK alone, whose libraries then all run in the loader, with no
-   * host builds beside them. Null unless the loader is asked for
+   * host builds beside them. Null when the launch does without the loader
    * ([ElfLoader.reactNativeLoaderFor]).
    */
   internal fun elfReactNatives(
