@@ -3355,7 +3355,7 @@ The simulated device has Google Play services, as a phone or watch from a store 
 that gates code on `GoogleApiAvailability.isGooglePlayServicesAvailable(context) == SUCCESS` takes
 that path. Play services itself does not run: its common clients are answered by simulated ones,
 each with its control command (`auth`, `blockstore`, `restoreCredential`, `gmsLocation`, `maps`,
-`billing`, `playCore`, `cast`, `nearby`, `pay`, `ads`, `scanner`, `referrer`, `healthConnect`), and
+`billing`, `playCore`, `cast`, `nearby`, `pay`, `ads`, `scanner`, `genai`, `referrer`, `healthConnect`), and
 availability is answered as follows:
 
 | Check | Answer (`installed`, the default) |
@@ -3424,6 +3424,50 @@ Wear OS 6 fails them (Play services 25.11):
 App Set ID, TrustedTime, the Install Referrer, fused location, Activity Recognition and Nearby's
 permission checks answer as on a phone. `ModuleInstall` is not simulated (Wear OS 6 reports the
 code scanner's module unavailable).
+
+#### On-device model (Gemini Nano)
+
+ML Kit's GenAI Prompt API (`Generation.getClient()`, `com.google.mlkit:genai-prompt`) gets a
+`GenerativeModel` the simulator answers, in place of AICore. The Agent API (`genai-agent`) is built
+on the same client, so its loop, its sessions and its calls to the app's App Functions are the
+app's real ones: only the model's words come from elsewhere. An app sees no model until asked, as on
+an emulator. Set one up before launch, since apps ask once and keep the answer:
+
+```yaml
+# state.yaml, for --state
+genai:
+  status: available              # unavailable (default) | downloadable | downloading | available
+  tokensPerSecond: 20            # an answer's pace; 0 (default) gives it whole
+```
+
+The Agent API finds an app's functions through the platform's search, which needs API 37, the
+default level: with a lower `--sdk` the agent runs with no tools.
+
+A prompt is answered by the first of these that is set up:
+
+1. **`replies`**: answers given ahead, used in order, for a repeatable test. Each is `{text}`,
+   `{functionCalls: [{name, arguments}]}` or `{error: BUSY}` (a `GenAiException.ErrorCode` name).
+2. **`endpoint` and `model`**: any OpenAI-compatible server, streamed. Gemini Nano 4 is built on
+   Gemma 4, so an open Gemma 4 E2B or E4B is the closest a computer runs:
+   `genai: {endpoint: "http://localhost:11434/v1", model: "gemma4:e4b"}` with Ollama. It is close,
+   not the same: Nano has its own tuning, safety filters and accelerator. The endpoint's traffic is the
+   host's, so the model still answers in airplane mode. No API key is sent.
+3. **The agent driving the simulator.** Each prompt is a `genai` event, `{"event":"genai",
+   "op":"request", "promptId":1, "promptTokens":…, "request":{messages, tools, …}}`, the request in
+   OpenAI's chat format. Answer it with `{"cmd":"genai","op":"respond","promptId":1,"text":"…"}`, or
+   with `functionCalls` or `error` as above. Over MCP, `op: requests` lists what is waiting.
+   Unanswered, it fails with `BUSY` after `timeoutMs` (five minutes).
+
+| Argument | |
+| --- | --- |
+| `op` | `state` (default; sets what it is given), `requests`, `request` + `promptId`, `respond`, `clear` |
+| `downloadOutcome` | `ok`, or anything else for a download that fails |
+| `tokenLimit` | the longest prompt, with its history and tools: 4000, ML Kit's documented limit. A longer one fails with `REQUEST_TOO_LARGE`. Tokens are estimated at four characters each |
+| `modelName` | what `getBaseModelName()` says |
+
+Not simulated: typed (structured) output, context caches, thinking, the `ListenableFuture` client,
+ML Kit's other GenAI APIs (summarization, proofreading and so on), and a release build whose
+shrinker renamed ML Kit's classes.
 
 #### Map tiles
 
@@ -3630,7 +3674,7 @@ and `cast` `addDevice`'s `deviceId`. The last three still read a bare `id` when 
 missing, for older scripts that send no request id.
 
 The Google Play services and Play Store engines (`auth`, `ads`, `billing`, `blockstore`, `cast`,
-`gmsHome`, `gmsLocation`, `healthConnect`, `maps`, `nearby`, `pay`, `playCore`, `referrer`,
+`genai`, `gmsHome`, `gmsLocation`, `healthConnect`, `maps`, `nearby`, `pay`, `playCore`, `referrer`,
 `scanner`) read their section when they are created, before `Application.onCreate`, so the app's
 first read already sees it: owned purchases, Block Store entries and Health Connect records can be
 there from the start. Each treats its section as its baseline: its `clear` returns to it, not to
@@ -6301,8 +6345,10 @@ What the apps share:
   `EXECUTE_APP_FUNCTIONS` (an agent, an assistant) reaches the target app's `AppFunctionService`
   in its own simulator, which runs the function with the caller's package and returns its result
   document; without the permission the call is `ERROR_DENIED`, and an app that is not installed is
-  `ERROR_FUNCTION_NOT_FOUND`. An app calling its own functions needs no permission. API 36
-  (`--sdk 36`).
+  `ERROR_FUNCTION_NOT_FOUND`. An app calling its own functions needs no permission, from any
+  thread. API 36 (`--sdk 36`). From API 37, `searchAppFunctions` and `getAppFunctionStates` find the
+  app's own functions, as an in-app agent (ML Kit's `genai-agent`) looks for its tools; other
+  installed apps' are not listed.
 - **Broadcasts.** What an app sends with `sendBroadcast`, `sendOrderedBroadcast` or
   `sendStickyBroadcast` reaches the other apps too, its extras typed (the intent is marshalled as
   the binder marshals it).
@@ -7548,6 +7594,7 @@ public void onSessionStart(PluginSessionContext context) {
   | `gms-home` (55) | next commissioning's outcome | devices, shares, preferred Thread network | Add a device, Forget Thread networks, Reset | uses the Home APIs |
   | `gms-nearby` (60) | | advertising, discovering, discovered, pending, connected | Accept pending, Reject pending, Disconnect, Reset | advertises, discovers or holds a connection |
   | `gms-scanner` (65) | next barcode value and format, next barcode and document scan, page count | queued barcodes, scans | Reset | scans a barcode or document |
+  | `mlkit-genai` (67) | whether Gemini Nano is there, tokens per second | who answers, waiting prompts, prompts, the last prompt | Reset | asks ML Kit GenAI whether the model is there |
   | `gms-maps` (70) | camera latitude, longitude, zoom, tilt, bearing, map type | overlays | Reset | shows a `MapView` |
   | `play-core` (75) | update available, version code, staleness, priority, flexible, immediate, install status, next update flow, next review | download, review prompts shown | Reset | launches an update flow, listens for install state or asks for a review |
   | `health-connect` (80) | SDK status | granted permissions, records, change log | Revoke all permissions, Reset | calls Health Connect or holds a changes token |
@@ -7675,8 +7722,8 @@ each pull request; locally, `compose-render render --module :simulator-controls-
 
 Built-in plugin IDs: `firebase`, `gms-ads`, `gms-auth`, `gms-blockstore`, `gms-cast`, `gms-home`,
 `gms-location`, `gms-maps`, `gms-nearby`, `gms-pay`, `gms-provider-installer`,
-`gms-restore-credential`, `gms-scanner`, `gms-trusted-time`, `health-connect`, `play-billing`,
-`play-core`, `play-install-referrer`, `splash-screen`, `wear-complications`, and on a watch
+`gms-restore-credential`, `gms-scanner`, `gms-trusted-time`, `health-connect`, `mlkit-genai`,
+`play-billing`, `play-core`, `play-install-referrer`, `splash-screen`, `wear-complications`, and on a watch
 `wear-watchface` and `wear-widgets`.
 
 ## Constraints

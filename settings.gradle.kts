@@ -147,6 +147,10 @@ include(":simulator-gms-scanner")
 
 project(":simulator-gms-scanner").projectDir = file("simulator/gms-scanner")
 
+include(":simulator-mlkit-genai")
+
+project(":simulator-mlkit-genai").projectDir = file("simulator/mlkit-genai")
+
 include(":simulator-gms-utilities")
 
 project(":simulator-gms-utilities").projectDir = file("simulator/gms-utilities")

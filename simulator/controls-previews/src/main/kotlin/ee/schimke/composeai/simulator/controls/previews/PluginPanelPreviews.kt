@@ -23,6 +23,7 @@ internal val PLUGIN_PANELS: List<ControlPanelSpec> =
     ee.schimke.composeai.simulator.gms.home.GmsHomeControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.nearby.GmsNearbyControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.scanner.GmsScannerControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.genai.GenAiControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.maps.GmsMapsControlsSpec.SPEC,
     ee.schimke.composeai.simulator.play.core.PlayCoreControlsSpec.SPEC,
     ee.schimke.composeai.simulator.healthconnect.HealthConnectControlsSpec.SPEC,
@@ -209,6 +210,24 @@ fun CodeScannerPanelPreview() {
         "documentPageCount" to 2,
         "queued" to "0",
         "scans" to "3",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "On-device model", widthDp = 360, heightDp = 480, showBackground = true)
+@Composable
+fun OnDeviceModelPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.genai.GenAiControlsSpec.SPEC,
+      mapOf(
+        "status" to "available",
+        "tokensPerSecond" to 20,
+        "answeredBy" to "agent",
+        "pendingCount" to "1",
+        "requestCount" to "4",
+        "lastPrompt" to "Which talks cover Compose?",
       ),
     ),
   )

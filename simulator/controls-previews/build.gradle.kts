@@ -28,6 +28,7 @@ dependencies {
   implementation(project(":simulator-gms-nearby"))
   implementation(project(":simulator-gms-pay"))
   implementation(project(":simulator-gms-scanner"))
+  implementation(project(":simulator-mlkit-genai"))
   implementation(project(":simulator-gms-utilities"))
   implementation(project(":simulator-health-connect"))
   implementation(project(":simulator-glasses"))

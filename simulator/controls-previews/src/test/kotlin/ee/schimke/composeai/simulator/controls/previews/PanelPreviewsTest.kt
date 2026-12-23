@@ -47,6 +47,7 @@ class PanelPreviewsTest {
         "gms-home" to 7,
         "gms-nearby" to 9,
         "gms-scanner" to 8,
+        "mlkit-genai" to 7,
         "gms-maps" to 8,
         "play-core" to 12,
         "health-connect" to 6,

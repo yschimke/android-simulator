@@ -2890,6 +2890,7 @@ class SimulatorMcp(
         "pay",
         "ads",
         "scanner",
+        "genai",
         "referrer",
         "healthConnect",
         "firebase",
