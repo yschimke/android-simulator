@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,6 +61,24 @@ class AppSimulatorAdbTest {
     assertEquals(-1, runCatching { device.read(ByteBuffer.allocate(1)) }.getOrDefault(-1))
     assertFalse(tunnel.socket.parentFile.exists())
     assertFailsWith<IOException> { tunnel.connect(5_000) }
+  }
+
+  @Test
+  fun `a connection taken as it closes is dropped too`() {
+    repeat(2_000) { round ->
+      val tunnel = AdbTunnel(root)
+      device(tunnel.socket).use { device ->
+        tunnel.close()
+        // Not a blocking read: a connection left open would hang the test, not fail it.
+        device.configureBlocking(false)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        fun open() = runCatching { device.read(ByteBuffer.allocate(1)) }.getOrDefault(-1) == 0
+        while (open()) {
+          assertTrue(System.nanoTime() < deadline, "round $round: still open")
+          Thread.sleep(1)
+        }
+      }
+    }
   }
 
   @Test
