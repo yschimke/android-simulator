@@ -249,6 +249,14 @@ public class ElfLibrariesTest {
     assertEquals("1 30 30 30 12 30 none", ElfFixture.waitsForSignals());
   }
 
+  /** For a signal that has a handler, one that has none, and both. */
+  @Test
+  public void aWaitEndsForAnotherSignalsHandler() {
+    assumeTrue("Linux only", System.getProperty("os.name").equals("Linux"));
+    ElfLibraries.loadLibrary("elflibc");
+    assertEquals("interrupted interrupted interrupted same", ElfFixture.waitsAreInterrupted());
+  }
+
   /** By kill, sigqueue and the others, and one from before there was a handler. */
   @Test
   public void aWaitTakesASignalHoweverItWasSent() {

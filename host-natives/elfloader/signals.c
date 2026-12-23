@@ -24,30 +24,34 @@
 #include "signals.h"
 #include "upstream/elfloader.h"
 
-static __thread sigset_t before;  // the lock's holder's, to go back to
+static sigset_t before;  // the lock's holder's, to go back to: only the holder reads or writes it
 
-static void hold(void) {
+static void hold(sigset_t *was) {
   uint64_t ours = OURS;  // the first word of glibc's sigset_t is the kernel's
   sigset_t set;
   sigemptyset(&set);
   memcpy(&set, &ours, sizeof ours);
-  pthread_sigmask(SIG_BLOCK, &set, &before);
+  pthread_sigmask(SIG_BLOCK, &set, was);
 }
-static void let(void) { pthread_sigmask(SIG_SETMASK, &before, NULL); }
 
 static int held_lock(pthread_mutex_t *lock) {
-  hold();
-  return pthread_mutex_lock(lock);
+  sigset_t was;
+  hold(&was);
+  int r = pthread_mutex_lock(lock);
+  before = was;
+  return r;
 }
 static int held_unlock(pthread_mutex_t *lock) {
+  sigset_t was = before;
   int r = pthread_mutex_unlock(lock);
-  let();
+  pthread_sigmask(SIG_SETMASK, &was, NULL);
   return r;
 }
 static int held_once(pthread_once_t *once, void (*init)(void)) {
-  hold();
+  sigset_t was;
+  hold(&was);
   int r = pthread_once(once, init);
-  let();
+  pthread_sigmask(SIG_SETMASK, &was, NULL);
   return r;
 }
 

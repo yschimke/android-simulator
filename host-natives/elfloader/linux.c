@@ -52,22 +52,69 @@ static sigset_t host_set(uint64_t word) {
   return set;
 }
 
+// The host has one handler for them all, which calls the app's: it tells the thread's wait of upstream's,
+// which one should end (s_sigtimedwait). Not in a variable of the thread's, whose first use may ask the
+// heap for its place.
+static struct { _Atomic int thread, interrupted; } waits[256];
+static _Atomic int waiting;
+static int start_wait(void) {
+  atomic_fetch_add(&waiting, 1);
+  for (int i = 0; i < 256; i++) {
+    int none = 0;
+    if (atomic_load(&waits[i].thread)) continue;
+    if (!atomic_compare_exchange_strong(&waits[i].thread, &none, -1)) continue;
+    atomic_store(&waits[i].interrupted, 0);
+    atomic_store(&waits[i].thread, gettid());
+    return i;
+  }
+  return -1;  // more at once than there is room for: this one's end is not told
+}
+static int end_wait(int i, int answer) {
+  if (i >= 0) atomic_store(&waits[i].thread, 0);
+  atomic_fetch_sub(&waiting, 1);
+  return answer;
+}
+static _Atomic(void *) handlers[65];
+static _Atomic char with_info[65];
+static void run_handler(int s, siginfo_t *info, void *context) {
+  if (atomic_load(&waiting)) {
+    int self = gettid();
+    for (int i = 0; i < 256; i++) {
+      if (atomic_load(&waits[i].thread) == self) atomic_store(&waits[i].interrupted, 1);
+    }
+  }
+  void *handler = atomic_load(&handlers[s]);
+  if (atomic_load(&with_info[s])) ((void (*)(int, siginfo_t *, void *))handler)(s, info, context);
+  else ((void (*)(int))handler)(s);
+}
+
 static int s_sigaction(int s, const ASigaction *a, ASigaction *old) {
   if (!ours(s)) return ((int (*)(int, const void *, void *))bionic_lookup("sigaction"))(s, a, old);
   struct sigaction host, was;
+  void *handler = atomic_load(&handlers[s]);
+  int info = atomic_load(&with_info[s]);
   if (a) {
+    int runs_one = a->handler != (void *)SIG_DFL && a->handler != (void *)SIG_IGN;
     memset(&host, 0, sizeof host);
     host.sa_flags = a->flags & ~0x04000000;  // SA_RESTORER, which glibc sets itself
-    host.sa_sigaction = (void (*)(int, siginfo_t *, void *))a->handler;
+    if (runs_one) host.sa_flags |= SA_SIGINFO;
+    host.sa_sigaction = runs_one ? run_handler : (void (*)(int, siginfo_t *, void *))a->handler;
     // Those that the handler must not hold back: a fault in it is the JVM's to report.
     host.sa_mask = host_set(a->mask & OURS);
+  }
+  if (a && host.sa_sigaction == run_handler) {
+    atomic_store(&with_info[s], (a->flags & SA_SIGINFO) != 0);
+    atomic_store(&handlers[s], a->handler);
   }
   if (sigaction(s, a ? &host : NULL, old ? &was : NULL)) return bionic_set_errno(errno), -1;
   if (a) atomic_fetch_or(&installed, BIT(s));
   if (old) {
     uint64_t mask;
     memcpy(&mask, &was.sa_mask, sizeof mask);
-    *old = (ASigaction){was.sa_flags & ~0x04000000, (void *)was.sa_sigaction, mask, NULL};
+    int flags = was.sa_flags & ~0x04000000;
+    if (was.sa_sigaction != run_handler) handler = (void *)was.sa_sigaction;
+    else if (!info) flags &= ~SA_SIGINFO;
+    *old = (ASigaction){flags, handler, mask, NULL};
   }
   return 0;
 }
@@ -141,7 +188,10 @@ static int s_pthread_sigqueue(pthread_t thread, int s, uint64_t value) {
 static int s_sigtimedwait(const uint64_t *set, void *info, const struct timespec *timeout) {
   int (*others)(const uint64_t *, void *, const struct timespec *) = bionic_lookup("sigtimedwait");
   uint64_t hosts = *set & OURS & atomic_load(&installed);
-  if (!hosts) return others(set, info, timeout);
+  if (!atomic_load(&installed)) return others(set, info, timeout);
+  if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000)) {
+    return bionic_set_errno(EINVAL), -1;
+  }
   sigset_t host = host_set(hosts);
   // One sent before its action was set waits with the others.
   int early = others(set, info, &(struct timespec){0, 0});
@@ -150,26 +200,28 @@ static int s_sigtimedwait(const uint64_t *set, void *info, const struct timespec
     int s = timeout ? sigtimedwait(&host, info, timeout) : sigwaitinfo(&host, info);
     return s < 0 ? bionic_set_errno(errno), -1 : s;
   }
-  // Some of each: in turns, 10 ms at a time.
+  // Others too: in turns, 10 ms at a time. The host's wait ends for a handler, and so does this one.
   struct timespec now, end;
   clock_gettime(CLOCK_MONOTONIC, &end);
-  if (timeout) end.tv_sec += timeout->tv_sec, end.tv_nsec += timeout->tv_nsec;
+  if (timeout) end.tv_sec += timeout->tv_sec > 1000000000 ? 1000000000 : timeout->tv_sec, end.tv_nsec += timeout->tv_nsec;
   if (end.tv_nsec >= 1000000000) end.tv_sec++, end.tv_nsec -= 1000000000;
+  int wait = start_wait();
   for (;;) {
-    int s = sigtimedwait(&host, info, &(struct timespec){0, 0});
-    if (s > 0) return s;
+    int s = hosts ? sigtimedwait(&host, info, &(struct timespec){0, 0}) : 0;
+    if (s > 0) return end_wait(wait, s);
     uint64_t rest = *set & ~hosts;
     clock_gettime(CLOCK_MONOTONIC, &now);
     int over = timeout && (now.tv_sec > end.tv_sec || (now.tv_sec == end.tv_sec && now.tv_nsec >= end.tv_nsec));
     s = others(&rest, info, &(struct timespec){0, over ? 0 : 10000000});
-    if (s > 0 || over) return s;
+    if (s > 0 || over) return end_wait(wait, s);
+    if (wait >= 0 && atomic_load(&waits[wait].interrupted)) return bionic_set_errno(EINTR), end_wait(wait, -1);
   }
 }
 static int s_sigwaitinfo(const uint64_t *set, void *info) {
   return s_sigtimedwait(set, info, NULL);
 }
 static int s_sigwait(const uint64_t *set, int *s) {
-  if (!(*set & OURS & atomic_load(&installed))) {
+  if (!atomic_load(&installed)) {
     return ((int (*)(const uint64_t *, int *))bionic_lookup("sigwait"))(set, s);
   }
   int taken;

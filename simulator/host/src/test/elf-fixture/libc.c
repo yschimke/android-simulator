@@ -149,6 +149,40 @@ JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_takesWh
   return (*env)->NewStringUTF(env, text);
 }
 
+// A wait ends for the handler of another signal, whichever it waits for: each answers with its errno.
+static void* interrupts(void* waiting) {
+  usleep(30000);
+  pthread_kill(*(pthread_t*)waiting, SIGALRM);
+  return NULL;
+}
+
+JNIEXPORT jstring JNICALL Java_ee_schimke_composeai_simulator_ElfFixture_waitsAreInterrupted(JNIEnv* env, jclass cls) {
+  const int sets[3][2] = {{SIGVTALRM, SIGVTALRM}, {SIGVTALRM, SIGUSR2}, {SIGUSR2, SIGUSR2}};
+  struct sigaction action = {.sa_handler = resume}, now;  // not restarted, as such a wait never is
+  pthread_t self = pthread_self(), other;
+  sigset_t set, before;
+  char text[100] = "";
+  sigaction(SIGALRM, &action, NULL);
+  sigaction(SIGALRM, NULL, &now);
+  signal(SIGVTALRM, resume);
+  for (int i = 0; i < 3; i++) {
+    sigemptyset(&set);
+    sigaddset(&set, sets[i][0]);
+    sigaddset(&set, sets[i][1]);
+    pthread_sigmask(SIG_BLOCK, &set, &before);
+    pthread_create(&other, NULL, interrupts, &self);
+    int s = sigtimedwait(&set, NULL, &(struct timespec){2, 0});
+    strcat(text, s == -1 && errno == EINTR ? "interrupted " : s == -1 && errno == EAGAIN ? "late " : "other ");
+    pthread_join(other, NULL);
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
+  }
+  strcat(text, now.sa_handler == resume && !(now.sa_flags & SA_SIGINFO) ? "same" : "changed");
+  signal(SIGALRM, SIG_DFL);
+  signal(SIGVTALRM, SIG_DFL);
+  atomic_store(&resumed, 0);
+  return (*env)->NewStringUTF(env, text);
+}
+
 // A handler that asks for the mask and changes it, while what it interrupts does the same.
 static atomic_int alarms, wrong;
 
