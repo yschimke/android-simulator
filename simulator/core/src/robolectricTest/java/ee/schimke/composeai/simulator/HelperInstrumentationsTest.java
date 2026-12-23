@@ -10,6 +10,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.Application;
 import android.app.Instrumentation;
+import android.content.Context;
 import android.os.Bundle;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowInstrumentation;
 import java.io.File;
@@ -72,6 +73,7 @@ public class HelperInstrumentationsTest {
       status.putString("target", getTargetContext().getPackageName());
       status.putString("files", getContext().getFilesDir().getPath());
       status.putBoolean("ownClasses", getClass().getClassLoader() == getContext().getClassLoader());
+      if ("store".equals(arguments.getString("then"))) store(status);
       sendStatus(3, status);
       switch (arguments.getString("then", "finish")) {
         case "crash":
@@ -88,6 +90,16 @@ public class HelperInstrumentationsTest {
           result.putInt("answer", 42);
           finish(-1, result);
       }
+    }
+
+    /** Uses the names the app has its own data under. */
+    private void store(Bundle status) {
+      Context context = getContext();
+      context.openOrCreateDatabase("shared.db", Context.MODE_PRIVATE, null).close();
+      status.putString("databases", String.join(",", context.databaseList()));
+      status.putBoolean("deleted", context.deleteDatabase("shared.db"));
+      context.getSharedPreferences("shared", Context.MODE_PRIVATE).edit().putInt("n", 2).commit();
+      context.deleteSharedPreferences("shared");
     }
   }
 
@@ -160,6 +172,18 @@ public class HelperInstrumentationsTest {
     assertEquals(-1, finished.getInt("code"));
     assertEquals("42", finished.getJSONObject("results").getString("answer"));
     assertEquals(0, running());
+  }
+
+  @Test
+  public void itsDatabasesAndPreferencesAreNotTheApps() throws Exception {
+    app().openOrCreateDatabase("shared.db", Context.MODE_PRIVATE, null).close();
+    app().getSharedPreferences("shared", Context.MODE_PRIVATE).edit().putInt("n", 1).commit();
+    start("r5", "store");
+    JSONObject results = next("r5").getJSONObject("results");
+    assertTrue(results.toString(), results.getString("databases").contains("shared.db"));
+    assertEquals("true", results.getString("deleted"));
+    assertTrue("the app's database", app().getDatabasePath("shared.db").isFile());
+    assertEquals(1, app().getSharedPreferences("shared", Context.MODE_PRIVATE).getInt("n", 0));
   }
 
   @Test

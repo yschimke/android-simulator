@@ -775,6 +775,7 @@ class SimulatorSessions(
                 network = project.network,
                 launcher = project.launcher,
                 allowHosts = project.allowHosts.toSet(),
+                firebaseAuthEmulator = project.firebaseAuthEmulator,
                 setups = setups,
                 deferred = deferred,
               ),
