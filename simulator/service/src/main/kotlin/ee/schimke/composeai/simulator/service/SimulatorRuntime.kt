@@ -63,6 +63,11 @@ data class SimulatorLaunch(
    * another machine (the desktop window's "Continue in browser").
    */
   val restoreData: Map<SimulatorDevice, ByteArray> = emptyMap(),
+  /**
+   * What each simulator is set to before the app starts, as `--state` takes it
+   * ([SimulatorFixture.LAUNCH_COMMANDS] only); null for none.
+   */
+  val launchState: JsonObject? = null,
 ) {
   /** What the pool holds back for this launch at least, MB: [memoryMb] for each device. */
   val reservedMb: Long
@@ -464,7 +469,8 @@ class LauncherSimulatorRuntime(
     val launchProperties =
       defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty() +
         proxy +
-        firebaseProperties(launch)
+        firebaseProperties(launch) +
+        launch.launchState?.let { mapOf(SimulatorJvm.PROPERTY_STATE to it.toString()) }.orEmpty()
     val session =
       try {
         AppSimulatorLauncher.start(

@@ -25,10 +25,11 @@ import org.json.JSONObject;
  *
  * <ol>
  *   <li>{@code replies}: answers given ahead, used in order (for a repeatable test);
+ *   <li>{@code rules}: answers kept for whatever fits them ({@link ReplyRule}), used every time;
  *   <li>{@code endpoint}: a model behind an OpenAI-compatible API ({@link ChatEndpoint}), such as
  *       the open Gemma model of the same family;
  *   <li>whoever drives the simulator: a {@code genai} event carries the prompt, and {@code op:
- *       respond} answers it.
+ *       respond} answers it, whole or a piece ({@code delta}) at a time.
  * </ol>
  */
 public final class OnDeviceModel {
@@ -41,10 +42,13 @@ public final class OnDeviceModel {
 
   private static final class Pending {
     final JSONObject request;
+    final AsyncQueue out;
     final CompletableFuture<ModelReply> reply = new CompletableFuture<>();
+    final StringBuilder sofar = new StringBuilder();
 
-    Pending(JSONObject request) {
+    Pending(JSONObject request, AsyncQueue out) {
       this.request = request;
+      this.out = out;
     }
   }
 
@@ -59,6 +63,7 @@ public final class OnDeviceModel {
   private final EngineBaseline baseline = EngineBaseline.take("genai");
   private final Map<Integer, Pending> pending = new LinkedHashMap<>();
   private final Queue<JSONObject> replies = new ArrayDeque<>();
+  private List<ReplyRule> rules = new ArrayList<>();
   private Consumer<JSONObject> listener;
   private String status;
   private String modelName;
@@ -111,6 +116,7 @@ public final class OnDeviceModel {
       requests = 0;
       lastPrompt = "";
       replies.clear();
+      rules = new ArrayList<>();
       dropped = new ArrayList<>(pending.values());
       pending.clear();
     }
@@ -195,10 +201,11 @@ public final class OnDeviceModel {
     int tokens = promptTokens(request);
     JSONObject given;
     ChatEndpoint chat = null;
+    List<ReplyRule> kept;
     int id;
     synchronized (this) {
       id = ++requests;
-      lastPrompt = lastText(request);
+      lastPrompt = shorten(userText(request));
       if (!"available".equals(status)) {
         throw new ModelFailure(ModelFailure.NOT_AVAILABLE, "Gemini Nano is " + status);
       }
@@ -208,10 +215,14 @@ public final class OnDeviceModel {
             "The prompt is about " + tokens + " tokens; the limit is " + tokenLimit);
       }
       given = replies.poll();
-      if (given == null && !endpoint.isEmpty()) chat = new ChatEndpoint(endpoint, model, timeoutMs);
+      kept = rules;
+      if (!endpoint.isEmpty()) chat = new ChatEndpoint(endpoint, model, timeoutMs);
     }
-    if (chat != null) return chat.ask(request, out::put);
-    ModelReply reply = given != null ? parseReply(given) : askDriver(id, request, tokens, out);
+    for (int i = 0; given == null && i < kept.size(); i++) given = kept.get(i).replyTo(request);
+    if (given == null) {
+      return chat != null ? chat.ask(request, out::put) : askDriver(id, request, tokens, out);
+    }
+    ModelReply reply = parseReply(given);
     stream(reply.text, out);
     return reply;
   }
@@ -225,7 +236,7 @@ public final class OnDeviceModel {
 
   private ModelReply askDriver(int id, JSONObject request, int tokens, AsyncQueue out)
       throws Exception {
-    Pending mine = new Pending(request);
+    Pending mine = new Pending(request, out);
     long timeout;
     synchronized (this) {
       timeout = timeoutMs;
@@ -235,7 +246,9 @@ public final class OnDeviceModel {
     if (out.isClosed()) mine.reply.cancel(false);
     emit(describe(id, request).put("op", "request").put("promptTokens", tokens));
     try {
-      return mine.reply.get(timeout, TimeUnit.MILLISECONDS);
+      ModelReply reply = mine.reply.get(timeout, TimeUnit.MILLISECONDS);
+      if (mine.sofar.length() == 0) stream(reply.text, out);
+      return reply;
     } catch (TimeoutException e) {
       throw new ModelFailure(ModelFailure.BUSY, "Nobody answered genai prompt " + id);
     } catch (java.util.concurrent.CancellationException e) {
@@ -275,15 +288,25 @@ public final class OnDeviceModel {
     if (to != null) to.accept(body);
   }
 
-  private static String lastText(JSONObject request) {
+  /** The user's last message. */
+  static String userText(JSONObject request) {
     JSONArray messages = request.optJSONArray("messages");
     for (int i = messages == null ? -1 : messages.length() - 1; i >= 0; i--) {
       JSONObject message = messages.optJSONObject(i);
       if (!"user".equals(message.optString("role"))) continue;
-      Object content = message.opt("content");
-      if (content instanceof String) return shorten((String) content);
+      String text = text(message);
+      if (!text.isEmpty()) return text;
     }
     return "";
+  }
+
+  /** The text of a message, whether its content is a string or a list of parts. */
+  static String text(JSONObject message) {
+    JSONArray parts = message.optJSONArray("content");
+    if (parts == null) return message.isNull("content") ? "" : message.optString("content");
+    StringBuilder text = new StringBuilder();
+    for (int i = 0; i < parts.length(); i++) text.append(parts.optJSONObject(i).optString("text"));
+    return text.toString();
   }
 
   private static String shorten(String text) {
@@ -329,7 +352,7 @@ public final class OnDeviceModel {
             "status is one of " + String.join(", ", GenAiControlsSpec.STATUSES));
       }
       status = wanted;
-    } else if (!c.optString("endpoint").isEmpty() || c.has("replies")) {
+    } else if (!c.optString("endpoint").isEmpty() || c.has("replies") || c.has("rules")) {
       status = "available"; // something to answer with, so a model that is there
     }
     if (c.has("downloadOutcome")) downloadOutcome = c.getString("downloadOutcome");
@@ -349,6 +372,16 @@ public final class OnDeviceModel {
       }
       replies.clear();
       replies.addAll(parsed);
+    }
+    if (c.has("rules")) {
+      JSONArray given = c.getJSONArray("rules");
+      List<ReplyRule> parsed = new ArrayList<>();
+      for (int i = 0; i < given.length(); i++) {
+        ReplyRule rule = ReplyRule.parse(given.getJSONObject(i));
+        checkReply(given.getJSONObject(i).getJSONObject("reply"));
+        parsed.add(rule);
+      }
+      rules = parsed;
     }
     if (!endpoint.isEmpty() && model.isEmpty()) {
       throw new IllegalArgumentException("an endpoint needs a model, for example gemma4:e4b");
@@ -376,7 +409,22 @@ public final class OnDeviceModel {
             "no genai prompt " + id + " is waiting; waiting: " + pending.keySet());
       }
     }
+    if (c.has("delta")) {
+      // A piece of an answer still being written; a respond without delta ends it.
+      String piece = c.getString("delta");
+      synchronized (waiting) {
+        waiting.sofar.append(piece);
+      }
+      waiting.out.put(piece);
+      return new JSONObject().put("answering", id);
+    }
     try {
+      String sofar;
+      synchronized (waiting) {
+        sofar = waiting.sofar.toString();
+      }
+      // The pieces are the answer's text, already passed on: the end needs only what they lack.
+      if (!sofar.isEmpty() && !c.has("error")) c = new JSONObject(c.toString()).put("text", sofar);
       waiting.reply.complete(parseReply(c));
     } catch (ModelFailure e) {
       waiting.reply.completeExceptionally(e);
@@ -399,7 +447,10 @@ public final class OnDeviceModel {
   }
 
   synchronized JSONObject stateJson() throws JSONException {
-    String by = !replies.isEmpty() ? "replies" : !endpoint.isEmpty() ? "endpoint" : "agent";
+    String by =
+        !replies.isEmpty()
+            ? "replies"
+            : !rules.isEmpty() ? "rules" : !endpoint.isEmpty() ? "endpoint" : "agent";
     return new JSONObject()
         .put("status", status)
         .put("modelName", modelName)
@@ -410,6 +461,7 @@ public final class OnDeviceModel {
         .put("endpoint", endpoint)
         .put("model", model)
         .put("replies", replies.size())
+        .put("rules", rules.size())
         .put("pending", pending.size())
         .put("requests", requests)
         .put("lastPrompt", lastPrompt);

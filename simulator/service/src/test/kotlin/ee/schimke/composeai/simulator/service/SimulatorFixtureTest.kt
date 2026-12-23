@@ -129,4 +129,51 @@ class SimulatorFixtureTest {
     val bad = SimulatorAppConfig(fixture = json("""{"tap":{"x":1,"y":1}}"""))
     assertTrue(bad.problem()!!.startsWith("fixture: "), bad.problem())
   }
+
+  private val canned =
+    """{"tokensPerSecond":30,"rules":[
+         {"match":"about (\\w+)","reply":{"functionCalls":[
+           {"name":"search","arguments":{"query":"${'$'}1","nested":{"any":[1,true]}}}]}},
+         {"after":"search","reply":{"text":"Try ${'$'}{title:3}"}}]}"""
+
+  @Test
+  fun `the on-device model is set before the app starts, once for the session`() {
+    val fixture = json("""{"battery":{"level":9},"genai":$canned}""")
+    val parsed =
+      assertIs<SimulatorFixture.Parsed.Ok>(
+        SimulatorFixture.steps(fixture, SimulatorMode.PAIRED.devices),
+      )
+    assertEquals(listOf("battery", "battery"), parsed.steps.map { it.decision.cmd })
+    assertEquals(json("""{"genai":$canned}"""), parsed.launchState)
+    assertNull(
+      assertIs<SimulatorFixture.Parsed.Ok>(
+          SimulatorFixture.steps(json("""{"battery":{"level":9}}"""), SimulatorMode.PHONE.devices),
+        )
+        .launchState,
+    )
+  }
+
+  @Test
+  fun `a fixture's on-device model never names a server`() {
+    for ((fixture, why) in
+      listOf(
+        """{"genai":{"endpoint":"http://169.254.169.254/v1","model":"m"}}""" to "SIM_GENAI_URL",
+        """{"genai":{"op":"respond","promptId":1,"text":"a"}}""" to "no \"op\"",
+        """{"genai":[{"status":"available"}]}""" to "is an object",
+        """{"genai":{"status":"maybe"}}""" to "genai",
+        """{"devices":{"phone":{"genai":{"status":"available"}}}}""" to "whole session",
+      )) {
+      val problem = SimulatorFixture.problem(json(fixture))
+      assertTrue(problem != null && why in problem, "$fixture: $problem")
+    }
+    val message = json("""{"cmd":"genai","status":"available","endpoint":"http://127.0.0.1/v1"}""")
+    val allowed =
+      assertIs<Decision.Allowed>(
+        SimulatorControlPolicy.check(message, listOf(SimulatorDevice.PHONE), Tier.OPERATOR),
+      )
+    assertTrue("endpoint" !in allowed.command, "dropped from a command")
+    assertIs<Decision.Refused>(
+      SimulatorControlPolicy.check(message, listOf(SimulatorDevice.PHONE), Tier.VIEWER),
+    )
+  }
 }

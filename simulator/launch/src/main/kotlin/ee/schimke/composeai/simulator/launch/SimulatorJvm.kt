@@ -100,6 +100,12 @@ public object SimulatorJvm {
   /** Default startup location: a city name (e.g. `London`), `lat,lng`, or `none`. */
   public const val PROPERTY_LOCATION: String = "composeai.simulator.location"
 
+  /**
+   * `--state`: what the simulator is set to before the app starts, as JSON (starting with `{`) or
+   * the path of a JSON file.
+   */
+  public const val PROPERTY_STATE: String = "composeai.simulator.state"
+
   /** `--firebase-emulator`: the Firebase emulators the app's SDKs use, as that flag names them. */
   public const val PROPERTY_FIREBASE_EMULATORS: String = "composeai.simulator.firebase.emulators"
   /** `--firebase-live`: `true` lets the app reach the real Firebase, refused otherwise. */

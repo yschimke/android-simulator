@@ -92,6 +92,12 @@ data class SimulatorServiceConfig(
    */
   val defaultLocation: String? = null,
   /**
+   * `SIM_GENAI_URL`: an OpenAI-compatible server's base (`http://nano:8080/v1`), the on-device
+   * model every session's apps share ([SimulatorSharedModel]). Null: a prompt no fixture answers
+   * fails.
+   */
+  val genAiUrl: String? = null,
+  /**
    * `SIM_HOST_NATIVES_DIR`: host builds of apps' native libraries (AndroidX `sqlite-bundled`'s
    * `sqliteJni`, graphics-path, Ink, …), filled ahead of time by `android-simulator host-natives
    * --dir` for this host's platform. Each simulator reads the builds its APK needs there,
@@ -317,6 +323,12 @@ data class SimulatorServiceConfig(
           },
         maxHeap = value("SIM_MAX_HEAP"),
         robolectricDepsDir = value("SIM_ROBOLECTRIC_DEPS_DIR")?.let(::File),
+        genAiUrl =
+          value("SIM_GENAI_URL")
+            ?.takeUnless { runner }
+            ?.also {
+              require(Regex("https?://[^\\s?#]+").matches(it)) { "SIM_GENAI_URL is an http(s) URL" }
+            },
         hostNativesDir =
           value("SIM_HOST_NATIVES_DIR")?.let {
             require(it.startsWith("/")) { "SIM_HOST_NATIVES_DIR is an absolute directory" }
