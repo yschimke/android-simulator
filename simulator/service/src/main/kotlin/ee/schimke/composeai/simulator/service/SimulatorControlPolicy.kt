@@ -211,7 +211,12 @@ object SimulatorControlPolicy {
    * phone's AI glasses). The simulator refuses a display the device does not have.
    */
   private val DISPLAY = mapOf("display" to Arg.Whole(0, 64))
+  /** A finger's: a drag that began on the screen may run past its edges, as a long swipe does. */
+  private val TOUCH_COORD = Arg.Num(-8192.0, 16384.0)
   private val TOUCH_TIME = Arg.Num(0.0, 1e12)
+
+  /** The most fingers one `touch` names. */
+  private const val TOUCH_POINTERS = 10
 
   /** The most samples one `touch` move carries in its `history`. */
   internal const val TOUCH_HISTORY = 32
@@ -429,15 +434,23 @@ object SimulatorControlPolicy {
         Spec(
           Tier.VIEWER,
           mapOf(
-            "action" to Arg.Text(4, setOf("down", "move", "up")),
-            "x" to COORD,
-            "y" to COORD,
+            "action" to
+              Arg.Text(11, setOf("down", "pointerDown", "move", "pointerUp", "up", "cancel")),
+            "x" to TOUCH_COORD,
+            "y" to TOUCH_COORD,
+            // Several fingers: each one's place, and which of them went down or up.
+            "pointers" to
+              Arg.Many(
+                Arg.Obj(mapOf("id" to Arg.Whole(0, 31), "x" to TOUCH_COORD, "y" to TOUCH_COORD)),
+                TOUCH_POINTERS,
+              ),
+            "pointerIndex" to Arg.Whole(0, TOUCH_POINTERS - 1L),
             "display" to Arg.Whole(0, 64),
             // When the client saw it, in its own milliseconds, and the samples a move stands for
             // (`[x, y, t]`, oldest first): the simulator spaces the events as the finger moved,
             // not as they arrived, so a fling keeps its speed.
             "t" to TOUCH_TIME,
-            "history" to Arg.Many(Arg.Many(Arg.Num(-1.0, 1e12), 3), TOUCH_HISTORY),
+            "history" to Arg.Many(Arg.Many(Arg.Num(-8192.0, 1e12), 3), TOUCH_HISTORY),
           ),
         ),
       "tap" to Spec(Tier.VIEWER, mapOf("x" to COORD, "y" to COORD) + SELECTOR + DISPLAY),
@@ -467,6 +480,8 @@ object SimulatorControlPolicy {
             "y" to COORD,
             "vscroll" to Arg.Num(-50.0, 50.0),
             "hscroll" to Arg.Num(-50.0, 50.0),
+            // 0 from a page streaming a wheel: a settle would hold the next one, and the frames.
+            "settleMs" to DURATION,
           ) + DISPLAY,
         ),
       "key" to

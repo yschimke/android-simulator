@@ -573,6 +573,17 @@ class WebPreviewShots {
     shot("viewer-capture-menu", "Viewer: the capture menu")
     page.click("#sim-capture-more")
 
+    // Alt held over the screen: the two fingers a drag would put down, then the pair down.
+    page.hover(".device.live.phone .screen", Page.HoverOptions().setPosition(90.0, 180.0))
+    page.keyboard().down("Alt")
+    await(".screen .finger")
+    shot("viewer-two-fingers", "Viewer: Alt held, where a drag will put its two fingers")
+    page.mouse().down()
+    await(".screen .finger.down")
+    shot("viewer-two-fingers-down", "Viewer: the two fingers down, pinching")
+    page.mouse().up()
+    page.keyboard().up("Alt")
+
     // The command palette and the shortcuts sheet.
     page.click(".device.live.phone .screen", Page.ClickOptions().setPosition(5.0, 5.0))
     page.keyboard().press("Control+KeyK")

@@ -96,7 +96,6 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   private final ExecutorService bridgeThread;
   private final ExecutorService io;
   private final float density;
-  private final int slop;
   private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
   private final AtomicReference<byte[]> nextFrame = new AtomicReference<>();
   private final AtomicBoolean framePosted = new AtomicBoolean();
@@ -161,11 +160,10 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   private boolean paused;
   private boolean destroyed;
   private boolean reloading;
-  private float downX;
-  private float downY;
-  private float lastX;
-  private float lastY;
-  private boolean scrolling;
+  private PageScroll scroll;
+
+  /** How far the page has still to be moved, across and down; guarded by itself. */
+  private final double[] unsent = new double[2];
 
   /** An object of {@code addJavascriptInterface}, and its script's identifier once added. */
   private static final class Bridged {
@@ -184,7 +182,6 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     this.view = view;
     this.id = id;
     this.density = view.getResources().getDisplayMetrics().density;
-    this.slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
     this.engine = Executors.newSingleThreadExecutor(thread("webview-" + id));
     this.bridgeThread = Executors.newSingleThreadExecutor(thread("JavaBridge-" + id));
     this.io = Executors.newFixedThreadPool(2, thread("webview-io-" + id));
@@ -424,6 +421,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
         return access("super_performLongClick", new Class<?>[0]);
       }
       case "onGenericMotionEvent" -> {
+        if (opening != null && scroll().wheel((MotionEvent) a[0])) return true;
         return access("super_onGenericMotionEvent", new Class<?>[] {MotionEvent.class}, a[0]);
       }
       case "onHoverEvent" -> {
@@ -980,40 +978,56 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
 
   private boolean touch(MotionEvent event) {
     if (opening == null) return false;
-    switch (event.getActionMasked()) {
-      case MotionEvent.ACTION_DOWN -> {
+    int action = event.getActionMasked();
+    boolean scrolling = scroll().touch(event);
+    if (action == MotionEvent.ACTION_UP) {
+      if (!scrolling) {
+        // On a tap, not on the down: focus shows the keyboard, which a scroll does not ask for.
         if (!view.hasFocus()) view.requestFocus();
-        downX = lastX = event.getX();
-        downY = lastY = event.getY();
-        scrolling = false;
+        double x = event.getX() / density;
+        double y = event.getY() / density;
+        run(t -> t.tap(x, y));
+      } else {
+        run(this::refreshMetrics);
       }
-      case MotionEvent.ACTION_MOVE -> {
-        if (!scrolling && Math.hypot(event.getX() - downX, event.getY() - downY) > slop) {
-          scrolling = true;
-        }
-        if (scrolling) {
-          double dx = (lastX - event.getX()) / density;
-          double dy = (lastY - event.getY()) / density;
-          lastX = event.getX();
-          lastY = event.getY();
-          double x = downX / density;
-          double y = downY / density;
-          run(t -> t.wheel(x, y, dx, dy));
-        }
-      }
-      case MotionEvent.ACTION_UP -> {
-        if (!scrolling) {
-          double x = event.getX() / density;
-          double y = event.getY() / density;
-          run(t -> t.tap(x, y));
-        } else {
-          run(this::refreshMetrics);
-        }
-        refresh();
-      }
-      default -> {}
+      refresh();
     }
     return true;
+  }
+
+  private PageScroll scroll() {
+    if (scroll == null) {
+      scroll = new PageScroll(view, ViewConfiguration.get(view.getContext()), this::scrollPage);
+    }
+    return scroll;
+  }
+
+  /** Moves the page; movements that come while one is on its way to the browser go as one. */
+  private void scrollPage(double x, double y, double dx, double dy) {
+    if (destroyed || opening == null) return;
+    synchronized (unsent) {
+      boolean waiting = unsent[0] != 0 || unsent[1] != 0;
+      unsent[0] += dx;
+      unsent[1] += dy;
+      if (waiting) return;
+    }
+    engine.execute(
+        () -> {
+          double byX;
+          double byY;
+          synchronized (unsent) {
+            byX = unsent[0];
+            byY = unsent[1];
+            unsent[0] = unsent[1] = 0;
+          }
+          WebViewTab now = tab;
+          if (now == null || now.isClosed() || (byX == 0 && byY == 0)) return;
+          try {
+            now.wheel(x, y, byX, byY);
+          } catch (RuntimeException e) {
+            System.err.println("webview " + id + ": " + e);
+          }
+        });
   }
 
   private boolean handlesKey(int keyCode) {

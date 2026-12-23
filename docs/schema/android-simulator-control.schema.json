@@ -408,17 +408,24 @@
       },
       "touch": {
         "description": "one pointer event, answered at once without settling: for relaying a person's touches as they happen (what the emulator gRPC endpoint of [`--adb`](#as-a-device-adb-and-android-studio) sends)",
-        "x-arguments": "`action` (`down` / `move` / `up`), `x`, `y`, `display`?",
+        "x-arguments": "`action` (`down` / `move` / `up` / `cancel`; more fingers: `pointerDown` / `pointerUp`), `x`, `y`, `pointers`? (every finger down, each with `id`, `x`, `y`), `pointerIndex`? (which of them went down or up), `t`? (when the client saw it, in its own ms), `history`? (`[x, y, t]` samples a move stands for), `display`?",
         "properties": {
           "action": {
             "enum": [
               "down",
+              "pointerDown",
               "move",
-              "up"
+              "pointerUp",
+              "up",
+              "cancel"
             ]
           },
           "x": {},
           "y": {},
+          "pointers": {},
+          "pointerIndex": {},
+          "t": {},
+          "history": {},
           "display": {}
         },
         "required": [

@@ -208,6 +208,7 @@ internal fun simulatorViewerBody(
   <dialog id="sim-share" class="handoff" aria-labelledby="sim-share-title"><h2 id="sim-share-title">Share with an agent</h2><div id="sim-share-body"></div><form method="dialog"><button id="sim-share-close">Close</button></form></dialog>
 </main>
 <script type="application/json" id="sim-config">$config</script>
+<script src="${SimulatorWebAssets.url("gestures.js")}"></script>
 <script src="${SimulatorWebAssets.url("viewer.js")}"></script>"""
 }
 

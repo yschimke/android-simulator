@@ -35,20 +35,15 @@ final class WebSurface extends View {
   private final Rect source = new Rect();
   private final Rect target = new Rect();
   private final float density;
-  private final int slop;
+  private final PageScroll scroll;
   private Bitmap frame;
-  private float downX;
-  private float downY;
-  private float lastX;
-  private float lastY;
-  private boolean scrolling;
   private JSONArray nodes = new JSONArray();
 
   WebSurface(BrowserActivity activity) {
     super(activity);
     this.activity = activity;
     this.density = activity.getResources().getDisplayMetrics().density;
-    this.slop = SystemWork.viewConfiguration(activity).getScaledTouchSlop();
+    this.scroll = new PageScroll(this, SystemWork.viewConfiguration(activity), this::scrollPage);
     setFocusable(true);
     setFocusableInTouchMode(true);
     setBackgroundColor(Color.WHITE);
@@ -83,36 +78,26 @@ final class WebSurface extends View {
 
   @Override
   public boolean onTouchEvent(MotionEvent event) {
-    switch (event.getActionMasked()) {
-      case MotionEvent.ACTION_DOWN:
-        requestFocus();
-        downX = lastX = event.getX();
-        downY = lastY = event.getY();
-        scrolling = false;
-        return true;
-      case MotionEvent.ACTION_MOVE:
-        if (!scrolling && Math.hypot(event.getX() - downX, event.getY() - downY) > slop) {
-          scrolling = true;
-        }
-        if (scrolling) {
-          float dx = event.getX() - lastX;
-          float dy = event.getY() - lastY;
-          lastX = event.getX();
-          lastY = event.getY();
-          ChromiumTab tab = activity.tab();
-          if (tab != null) tab.scroll(css(downX), css(downY), css(dx), css(dy));
-        }
-        return true;
-      case MotionEvent.ACTION_UP:
-        ChromiumTab tab = activity.tab();
-        if (tab != null) {
-          if (!scrolling) tab.tap(css(event.getX()), css(event.getY()));
-          activity.refresh();
-        }
-        return true;
-      default:
-        return true;
+    int action = event.getActionMasked();
+    if (action == MotionEvent.ACTION_DOWN) requestFocus();
+    boolean scrolling = scroll.touch(event);
+    ChromiumTab tab = activity.tab();
+    if (action == MotionEvent.ACTION_UP && tab != null) {
+      if (!scrolling) tab.tap(css(event.getX()), css(event.getY()));
+      activity.refresh();
     }
+    return true;
+  }
+
+  @Override
+  public boolean onGenericMotionEvent(MotionEvent event) {
+    return scroll.wheel(event) || super.onGenericMotionEvent(event);
+  }
+
+  private void scrollPage(double x, double y, double dx, double dy) {
+    ChromiumTab tab = activity.tab();
+    // The tab takes a finger's movement, which the page's is the other way to.
+    if (tab != null) tab.scroll(x, y, -dx, -dy);
   }
 
   private double css(float px) {

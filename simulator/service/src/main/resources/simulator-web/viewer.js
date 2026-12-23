@@ -1943,6 +1943,18 @@
     return strip;
   }
 
+  // The screen a mouse is over, for the key that adds a second finger (wireInput).
+  let hover = null;
+  const pairKey = (e) => e.altKey || (isMac ? e.metaKey : e.ctrlKey);
+  const onPairKey = (e) => {
+    if (!hover) return;
+    // On Windows, Alt let go by itself would move the focus to the browser's menu.
+    if (e.key === 'Alt') e.preventDefault();
+    hover.pair(pairKey(e));
+  };
+  window.addEventListener('keydown', onPairKey);
+  window.addEventListener('keyup', onPairKey);
+
   function wireInput(s, allowed) {
     // A command from this screen goes to its display: the device's own, or the one it shows beside.
     const fire = (cmd, args, device) => outerFire(cmd, s.display !== undefined ? Object.assign({ display: s.display }, args || {}) : args, device);
@@ -1955,20 +1967,16 @@
       const y = Math.max(0, Math.min(h, (e.clientY - r.top - bh) / ch * h));
       return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
     };
-    // Each sample carries when the browser saw it (`t`), and a move carries the samples the frame
-    // coalesced (`history`): the simulator spaces them as the finger moved, not as they arrived,
-    // so its velocity trackers see a fling's real speed.
-    const HISTORY = 32;
-    const sample = (e) => Object.assign(point(e), { t: Math.round(e.timeStamp * 10) / 10 });
-    let activePointerId = null, move = null, history = [], raf = 0;
-    const flush = () => {
-      raf = 0;
-      if (!move) return;
-      const m = Object.assign({ action: 'move' }, move);
-      if (history.length) m.history = history.map((p) => [p.x, p.y, p.t]);
+    const { touchStream, isMouseWheel, trackpadDrag, wheelGlide, pinchZoom } = SimGestures;
+    const fingers = touchStream((m) => {
       fire('touch', m, s.device);
-      move = null; history = [];
-    };
+      if (m.action === 'up' || m.action === 'cancel') setTimeout(() => send({ type: 'requestFrame' }), 120);
+    });
+    // The display's pixels a CSS pixel of the page, its density and its size.
+    const metrics = () => ({
+      scale: (s.w || 1) / (s.screen.clientWidth || 1), w: s.w || 1, h: s.h || 1,
+      density: (s.display === undefined && disp.get(s.device)?.density) || (s.w || 411) / (s.device === 'watch' ? 227 : s.w > s.h ? 891 : 411),
+    });
     s.point = point;
     // Right-click: the screen's own menu, at the point clicked (a long press is press-and-hold).
     s.screen.addEventListener('contextmenu', (e) => {
@@ -2001,32 +2009,81 @@
       e.preventDefault(); s.wrap.focus();
       // A paused or sleeping session: this touch wakes it, rather than landing on a stale frame.
       if (asleep) { send({ type: 'wake' }); return; }
-      if (activePointerId !== null) return;
-      s.screen.setPointerCapture(e.pointerId); activePointerId = e.pointerId;
-      move = null; history = [];
-      fire('touch', Object.assign({ action: 'down' }, sample(e)), s.device);
+      s.screen.setPointerCapture(e.pointerId);
+      // A hand on the screen takes it from a trackpad's swipe or a pinch still going.
+      drag.cancel(e.timeStamp); pinch.cancel(e.timeStamp); glide.cancel();
+      const p = point(e);
+      if (e.pointerType === 'mouse' && pairKey(e)) {
+        pair = { id: e.pointerId, at: p, centre: (hover && hover.over === s && hover.centre) || { x: s.w / 2, y: s.h / 2 } };
+        fingers.down('mouse', p, e.timeStamp); fingers.down('mirror', mirrored(p, pair.centre), e.timeStamp);
+        showPair(p, pair.centre);
+        return;
+      }
+      fingers.down(e.pointerId, p, e.timeStamp);
     });
     s.screen.addEventListener('pointermove', (e) => {
-      if (activePointerId === null && inspect.picking && inspect.device === s.device) { inspectPick(s, point(e), false); return; }
-      if (e.pointerId !== activePointerId) return;
-      const all = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
-      for (const c of all.length ? all : [e]) {
-        if (move) { history.push(move); if (history.length > HISTORY) history.shift(); }
-        move = sample(c);
+      if (!fingers.count && inspect.picking && inspect.device === s.device) { inspectPick(s, point(e), false); return; }
+      if (pair && e.pointerId === pair.id) {
+        const p = point(e);
+        if (e.shiftKey) { pair.centre.x += p.x - pair.at.x; pair.centre.y += p.y - pair.at.y; }
+        pair.at = p;
+        fingers.move('mouse', p, e.timeStamp); fingers.move('mirror', mirrored(p, pair.centre), e.timeStamp);
+        showPair(p, pair.centre);
+        return;
       }
-      if (!raf) raf = requestAnimationFrame(flush);
+      if (!fingers.has(e.pointerId)) {
+        if (e.pointerType === 'mouse' && !s.glasses && s.device !== 'tv') hoverAt(e);
+        return;
+      }
+      const all = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+      for (const c of all.length ? all : [e]) fingers.move(e.pointerId, point(c), c.timeStamp);
     });
     const up = (e) => {
-      if (e.pointerId !== activePointerId) return;
-      activePointerId = null;
-      if (raf) { cancelAnimationFrame(raf); raf = 0; }
-      flush();
-      fire('touch', Object.assign({ action: 'up' }, sample(e)), s.device);
-      setTimeout(() => send({ type: 'requestFrame' }), 120);
+      if (pair && e.pointerId === pair.id) {
+        const p = point(e), t = e.timeStamp;
+        fingers.up('mirror', mirrored(p, pair.centre), t); fingers.up('mouse', p, t);
+        pair = null; showPair(null);
+        return;
+      }
+      fingers.up(e.pointerId, point(e), e.timeStamp);
     };
     s.screen.addEventListener('pointerup', up);
-    s.screen.addEventListener('pointercancel', up);
-    let wheelX = 0, wheelY = 0, wheelDx = 0, wheelDy = 0, wheelRaf = 0, lastStroke = 0;
+    // Taken by the browser or the system: the app sees its gesture cancelled, not a lift.
+    s.screen.addEventListener('pointercancel', (e) => {
+      if (!(pair && e.pointerId === pair.id) && !fingers.has(e.pointerId)) return;
+      pair = null; showPair(null); fingers.cancel(e.timeStamp);
+    });
+    s.screen.addEventListener('pointerleave', () => { if (hover && hover.over === s) hover = null; if (!pair) showPair(null); });
+
+    // Two fingers with a mouse: Alt (or Ctrl, Cmd on a Mac) held, the pointer is one and the other
+    // mirrors it across the middle of the screen; Shift as well moves the two together. They are
+    // drawn while the key is held, before the button is pressed, so it is clear where they will land.
+    let pair = null, marks = null;
+    const mirrored = (p, c) => ({ x: 2 * c.x - p.x, y: 2 * c.y - p.y });
+    function showPair(p, centre) {
+      if (!p) { if (marks) marks.forEach((m) => { m.hidden = true; }); return; }
+      if (!marks) marks = [0, 1].map(() => { const m = document.createElement('div'); m.className = 'finger'; s.screen.appendChild(m); return m; });
+      [p, mirrored(p, centre)].forEach((f, i) => {
+        marks[i].hidden = false; marks[i].classList.toggle('down', !!pair);
+        marks[i].style.left = (f.x / (s.w || 1)) * 100 + '%'; marks[i].style.top = (f.y / (s.h || 1)) * 100 + '%';
+      });
+    }
+    // Shift moves the pair before it goes down too: the middle is wherever it was left, until the
+    // key is let go.
+    function hoverAt(e) {
+      const at = point(e), was = hover && hover.over === s ? hover : null;
+      hover = { over: s, at, pair: hoverPair, centre: was && was.centre };
+      if (hover.centre && e.shiftKey) { hover.centre.x += at.x - was.at.x; hover.centre.y += at.y - was.at.y; }
+      hoverPair(pairKey(e));
+    }
+    function hoverPair(held) {
+      if (pair) return;
+      if (!held || fingers.count || asleep) { hover.centre = null; showPair(null); return; }
+      hover.centre = hover.centre || { x: s.w / 2, y: s.h / 2 };
+      showPair(hover.at, hover.centre);
+    }
+
+    let lastStroke = 0;
     // One touchpad stroke at a time, at most one a stroke's length apart (150 ms).
     const stroke = (gesture) => {
       const now = performance.now();
@@ -2034,37 +2091,43 @@
       lastStroke = now;
       fire('touchpad', { gesture }, s.device);
     };
-    const flushWheel = () => {
-      wheelRaf = 0;
-      const dx = wheelDx, dy = wheelDy;
-      wheelDx = 0; wheelDy = 0;
-      if (!dx && !dy) return;
-      if (s.glasses && allowed.has('touchpad')) {
-        if (dy) stroke(dy > 0 ? 'swipe_forward' : 'swipe_backward');
-      } else if (s.device === 'watch') {
-        const delta = Math.max(-20, Math.min(20, Math.round((-dy / 64) * 1000) / 1000));
-        if (delta) fire('rotary', { delta, count: 1, settleMs: 0 }, s.device);
-      } else if (allowed.has('scroll')) {
-        const vscroll = Math.max(-50, Math.min(50, Math.round((-dy / 64) * 1000) / 1000));
-        const hscroll = Math.max(-50, Math.min(50, Math.round((dx / 64) * 1000) / 1000));
-        if (vscroll || hscroll) fire('scroll', { x: wheelX, y: wheelY, vscroll, hscroll }, s.device);
-      } else {
-        const delta = dy > 0 ? -1 : 1;
-        const cx = (s.w || 0) / 2, cy = (s.h || 0) / 2, sdy = (s.h || 0) * 0.25 * delta;
-        fire('swipe', { x1: cx, y1: cy - sdy, x2: cx, y2: cy + sdy, durationMs: 150 }, s.device);
-      }
-    };
+    // The wheel (gestures.js): a trackpad's two fingers drag the content as one finger does, a
+    // mouse's notches scroll it (a watch's crown turns), and a pinch is two fingers.
+    const drag = trackpadDrag(fingers, metrics);
+    const pinch = pinchZoom(fingers, metrics);
+    const glide = wheelGlide((p, vscroll, hscroll) => {
+      if (s.device !== 'watch') fire('scroll', { x: p.x, y: p.y, vscroll, hscroll, settleMs: 0 }, s.device);
+      else if (vscroll) fire('rotary', { delta: Math.max(-20, Math.min(20, vscroll)), count: 1, settleMs: 0 }, s.device);
+    }, metrics);
+    const touchscreen = !s.glasses && s.device !== 'tv';
+    const zoom = (factor, e) => { drag.cancel(e.timeStamp); glide.cancel(); pinch.by(factor, point(e), e.timeStamp); };
+    let mouseWheel = false, lastWheel = -Infinity;
     s.screen.addEventListener('wheel', (e) => {
       e.preventDefault();
       if (asleep) { send({ type: 'wake' }); return; }
       const unit = e.deltaMode === 1 ? 20 : (e.deltaMode === 2 ? 480 : 1);
-      const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit;
-      const dy = (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * unit;
-      const p = point(e);
-      wheelX = p.x; wheelY = p.y;
-      wheelDx += dx; wheelDy += dy;
-      if (!wheelRaf) wheelRaf = requestAnimationFrame(flushWheel);
+      // One device a gesture: a trackpad's odd event that looks like a notch is still its own.
+      if (e.timeStamp - lastWheel > 300) mouseWheel = isMouseWheel(e);
+      lastWheel = e.timeStamp;
+      const turned = e.shiftKey && !e.deltaX;
+      const dx = (turned ? e.deltaY : e.deltaX) * unit, dy = (turned ? 0 : e.deltaY) * unit;
+      if (s.glasses) { if (dy && allowed.has('touchpad')) stroke(dy > 0 ? 'swipe_forward' : 'swipe_backward'); return; }
+      // Browsers give a trackpad's pinch as the wheel with Ctrl held, whether or not it is.
+      if (e.ctrlKey && touchscreen) { zoom(Math.exp(-(mouseWheel ? Math.sign(dy) * 20 : Math.max(-50, Math.min(50, dy))) / 100), e); return; }
+      if (pinch.active) return;
+      if (mouseWheel || !touchscreen) { if (!fingers.count) glide.wheel(dx, dy, point(e), e.timeStamp); return; }
+      drag.wheel(dx, dy, point(e), e.timeStamp);
     }, { passive: false });
+    // Safari's trackpad pinch, in events of its own. On a touch screen it sends them beside the
+    // fingers' pointer events, which already are the pinch.
+    let safariScale = 1;
+    s.screen.addEventListener('gesturestart', (e) => { e.preventDefault(); safariScale = 1; });
+    s.screen.addEventListener('gesturechange', (e) => {
+      e.preventDefault();
+      if (coarse || asleep || !touchscreen || !e.scale) return;
+      zoom(e.scale / safariScale, e); safariScale = e.scale;
+    });
+    s.screen.addEventListener('gestureend', (e) => { e.preventDefault(); pinch.end(); });
     let typed = '', typedTimer = 0;
     const flushText = () => { typedTimer = 0; if (typed) { fire('text', { text: typed }, s.device); typed = ''; } };
     const KEYS = { Backspace: 'DEL', Delete: 'FORWARD_DEL', Enter: 'ENTER', Tab: 'TAB', ArrowUp: 'DPAD_UP', ArrowDown: 'DPAD_DOWN', ArrowLeft: 'DPAD_LEFT', ArrowRight: 'DPAD_RIGHT', Home: 'MOVE_HOME', End: 'MOVE_END', PageUp: 'PAGE_UP', PageDown: 'PAGE_DOWN' };
@@ -2213,7 +2276,7 @@
     for (const d of m.devices) {
       const r = await command('display', {}, d.device);
       if (!r || !r.ok || !r.result) continue;
-      disp.set(d.device, { night: !!r.result.night, fontScale: Number(r.result.fontScale) || 1 });
+      disp.set(d.device, { night: !!r.result.night, fontScale: Number(r.result.fontScale) || 1, density: Number(r.result.density) || 0 });
     }
   }
   async function displaySet(device, cmd, args) {
@@ -3551,7 +3614,9 @@
     };
     table('On a device\'s screen', [
       ['Click', 'Tap'], ['Drag', 'Swipe'], ['Press and hold', 'Long press'], ['Right-click', 'The screen\'s menu: inspect, paste, screenshot, device buttons'],
-      ['Wheel', 'Scroll (a watch: turn the crown)'], ['Typing', 'Types into the focused field'], ['Esc', 'Back'],
+      ['Wheel', 'Scroll (a watch: turn the crown)'],
+      ['Trackpad, two fingers', 'Swipe, with the app\'s own fling'], ['Trackpad pinch', 'Pinch to zoom at the pointer (with a mouse, Ctrl and the wheel)'],
+      [keyLabel('Alt') + ' and drag', 'Two fingers, mirrored: pinch and turn. Hold Shift too to move both'], ['Typing', 'Types into the focused field'], ['Esc', 'Back'],
     ]);
     const seen = new Set(); const rows = [];
     allEntries().forEach((e) => { if (!e.keys || seen.has(e.keys)) return; seen.add(e.keys); rows.push([keyLabel(e.keys), (e.group === 'Session' || e.group === 'Capture' || e.group === 'View' ? '' : e.group + ': ') + e.label]); });

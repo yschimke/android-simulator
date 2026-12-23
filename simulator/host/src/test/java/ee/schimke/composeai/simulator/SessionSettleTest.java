@@ -17,6 +17,9 @@ public class SessionSettleTest {
     assertEquals(SessionSettle.DEFAULT_MS, SessionSettle.defaultMs("back", true, false));
     assertEquals(SessionSettle.DEFAULT_MS, SessionSettle.defaultMs("tap", true, true));
     assertEquals(0L, SessionSettle.defaultMs("info", false, true));
+    // A person's touch, relayed event by event: its moves and the frames between must not wait.
+    assertEquals(0L, SessionSettle.defaultMs("touch", true, false));
+    assertEquals(SessionSettle.DEFAULT_MS, SessionSettle.defaultMs("scroll", true, false));
   }
 
   @Test

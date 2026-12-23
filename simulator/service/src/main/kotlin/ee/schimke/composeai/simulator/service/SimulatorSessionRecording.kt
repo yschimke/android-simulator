@@ -6,10 +6,12 @@ import ee.schimke.composeai.rcplayer.editstream.RcStreamRecordingFormat
 import java.io.File
 import java.io.OutputStream
 import java.time.Instant
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 
 /**
  * A session recorded while a viewer records a scenario (the page's Record): each device's screen as
@@ -135,6 +137,9 @@ internal class SimulatorSessionRecording(
         listOf(RcRecordedInput.Key(down = true, code), RcRecordedInput.Key(down = false, code))
       return when ((command["cmd"] as? JsonPrimitive)?.contentOrNull) {
         "touch" -> {
+          (command["pointers"] as? JsonArray)?.let {
+            return fingers(it.filterIsInstance<JsonObject>(), command)
+          }
           val x = number("x") ?: return emptyList()
           val y = number("y") ?: return emptyList()
           val action =
@@ -187,6 +192,30 @@ internal class SimulatorSessionRecording(
             listOf(RcRecordedInput.Text(it))
           } ?: emptyList()
         else -> emptyList()
+      }
+    }
+
+    /** Several fingers' [command]: every one of its [pointers] that moved, went down or lifted. */
+    private fun fingers(pointers: List<JsonObject>, command: JsonObject): List<RcRecordedInput> {
+      val index = (command["pointerIndex"] as? JsonPrimitive)?.intOrNull ?: 0
+      val (action, acting) =
+        when ((command["action"] as? JsonPrimitive)?.contentOrNull) {
+          "down" -> RcRecordedInput.Pointer.DOWN to pointers.take(1)
+          "pointerDown" -> RcRecordedInput.Pointer.DOWN to listOfNotNull(pointers.getOrNull(index))
+          "move" -> RcRecordedInput.Pointer.MOVE to pointers
+          "pointerUp" -> RcRecordedInput.Pointer.UP to listOfNotNull(pointers.getOrNull(index))
+          "up" -> RcRecordedInput.Pointer.UP to pointers
+          "cancel" -> RcRecordedInput.Pointer.CANCEL to pointers
+          else -> return emptyList()
+        }
+      return acting.mapNotNull { finger ->
+        fun number(name: String) = (finger[name] as? JsonPrimitive)?.doubleOrNull?.toFloat()
+        RcRecordedInput.Pointer(
+          action,
+          (finger["id"] as? JsonPrimitive)?.intOrNull ?: pointers.indexOf(finger),
+          number("x") ?: return@mapNotNull null,
+          number("y") ?: return@mapNotNull null,
+        )
       }
     }
 
