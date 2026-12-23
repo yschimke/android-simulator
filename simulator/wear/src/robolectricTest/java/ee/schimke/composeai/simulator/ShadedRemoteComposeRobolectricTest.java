@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -8,6 +9,8 @@ import static org.junit.Assert.fail;
 import android.app.Application;
 import android.content.Context;
 import android.view.View;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -73,5 +76,59 @@ public final class ShadedRemoteComposeRobolectricTest {
     View view = (View) playerType.getConstructor(Context.class).newInstance(app);
     assertNotNull(view);
     SimulatorBitmapLoader.installOnPlayer(playerType, view, new SimulatorBitmapLoader(false));
+  }
+
+  /** Two clicks as Livery writes them: the numbers both send are declared inside the first. */
+  @Test
+  public void numbersDeclaredInsideAClickAreFound() throws Exception {
+    Class<?> writer = load("core.WireBuffer");
+    Object buffer = writer.getConstructor().newInstance();
+    Class<?> number = load("core.types.IntegerConstant");
+    Class<?> click = load("core.operations.layout.ClickModifierOperation");
+    Class<?> action = load("core.operations.layout.modifiers.HostNamedActionOperation");
+    Class<?> end = load("core.operations.layout.ContainerEnd");
+    List<Object> operations = new ArrayList<>();
+    read(number, buffer, operations, 50, 9);
+    read(click, buffer, operations);
+    read(number, buffer, operations, 60, 0);
+    read(number, buffer, operations, 61, 1);
+    read(action, buffer, operations, 44, 1, 60);
+    read(end, buffer, operations);
+    read(click, buffer, operations);
+    read(action, buffer, operations, 44, 1, 61);
+    read(end, buffer, operations);
+
+    List<Object> found =
+        WidgetOperations.inActionLists(
+            operations,
+            number,
+            load("core.operations.layout.ActionOperation"),
+            load("core.operations.layout.Container"),
+            end);
+    // Not the one outside a click, which the player loads itself.
+    assertEquals(operations.subList(2, 4), found);
+  }
+
+  private static Class<?> load(String name) throws ClassNotFoundException {
+    return RemoteComposeClasses.load(
+        RuntimeEnvironment.getApplication().getClassLoader(), name);
+  }
+
+  /** Writes an operation of [type] with [fields], and reads it back into [operations]. */
+  private static void read(Class<?> type, Object buffer, List<Object> operations, int... fields)
+      throws Exception {
+    Class<?> bufferType = buffer.getClass();
+    bufferType.getMethod("reset", int.class).invoke(buffer, 1024);
+    Class<?>[] types = new Class<?>[fields.length + 1];
+    Object[] args = new Object[fields.length + 1];
+    types[0] = bufferType;
+    args[0] = buffer;
+    for (int i = 0; i < fields.length; i++) {
+      types[i + 1] = int.class;
+      args[i + 1] = fields[i];
+    }
+    type.getMethod("apply", types).invoke(null, args);
+    bufferType.getMethod("setIndex", int.class).invoke(buffer, 1); // Past the operation's code.
+    type.getMethod("read", bufferType, List.class).invoke(null, buffer, operations);
   }
 }

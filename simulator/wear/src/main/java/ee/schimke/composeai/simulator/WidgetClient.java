@@ -460,6 +460,11 @@ final class WidgetClient {
     player = view;
     SimulatorBitmapLoader.setDocumentNormalized(playerType, view, document);
     listenForTaps(playerType, view, pendingIntents);
+    try {
+      loadActionNumbers(view, document);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("compose-preview launch: widget taps may send the wrong intent: " + e);
+    }
     // An override reaches only the names the document has registered, which it does as it first
     // draws: the values go in after that first frame, then on each change.
     view.getViewTreeObserver()
@@ -538,30 +543,13 @@ final class WidgetClient {
    * variable to reach.
    */
   private void registerNames() throws ReflectiveOperationException {
-    Object context = null;
-    for (Class<?> k = player.getClass(); k != null && context == null; k = k.getSuperclass()) {
-      for (Field field : k.getDeclaredFields()) {
-        if (!field.getType().getName().endsWith(".RemoteComposeView")) continue;
-        field.setAccessible(true);
-        Object view = field.get(player);
-        Field arContext = view.getClass().getDeclaredField("mARContext");
-        arContext.setAccessible(true);
-        context = arContext.get(view);
-      }
-    }
+    Object context = remoteContext(player);
     if (context == null) return;
-    Class<?> bufferType = loadRemote("core.RemoteComposeBuffer");
-    Object buffer =
-        bufferType
-            .getMethod("fromInputStream", java.io.InputStream.class)
-            .invoke(null, new java.io.ByteArrayInputStream(document));
-    ArrayList<Object> ops = new ArrayList<>();
-    bufferType.getMethod("inflateFromBuffer", ArrayList.class).invoke(buffer, ops);
     Class<?> named = loadRemote("core.operations.NamedVariable");
     java.lang.reflect.Method register =
         loadRemote("core.RemoteContext")
             .getMethod("loadVariableName", String.class, int.class, int.class);
-    for (Object op : ops) {
+    for (Object op : operations(document)) {
       if (!named.isInstance(op)) continue;
       register.invoke(
           context,
@@ -569,6 +557,54 @@ final class WidgetClient {
           named.getField("mVarId").getInt(op),
           named.getField("mVarType").getInt(op));
     }
+  }
+
+  /**
+   * Loads the numbers the document declares inside a click's own list of actions, as the watch's
+   * renderer does. The player loads only the texts there, and an action that sends such a number
+   * would send 0: every tap of a widget whose {@code PendingIntent} keys are written that way, as
+   * Livery's are, would send the first.
+   */
+  private void loadActionNumbers(View player, byte[] document) throws ReflectiveOperationException {
+    Object context = remoteContext(player);
+    if (context == null) return;
+    java.lang.reflect.Method apply =
+        loadRemote("core.Operation").getMethod("apply", loadRemote("core.RemoteContext"));
+    List<Object> numbers =
+        WidgetOperations.inActionLists(
+            operations(document),
+            loadRemote("core.types.IntegerConstant"),
+            loadRemote("core.operations.layout.ActionOperation"),
+            loadRemote("core.operations.layout.Container"),
+            loadRemote("core.operations.layout.ContainerEnd"));
+    for (Object number : numbers) apply.invoke(number, context);
+  }
+
+  /** The context [player] plays its document in, or null when its internals moved. */
+  private static Object remoteContext(View player) throws ReflectiveOperationException {
+    for (Class<?> k = player.getClass(); k != null; k = k.getSuperclass()) {
+      for (Field field : k.getDeclaredFields()) {
+        if (!field.getType().getName().endsWith(".RemoteComposeView")) continue;
+        field.setAccessible(true);
+        Object view = field.get(player);
+        Field context = view.getClass().getDeclaredField("mARContext");
+        context.setAccessible(true);
+        return context.get(view);
+      }
+    }
+    return null;
+  }
+
+  /** The operations of [document], in the order written: a container's end with a mark. */
+  private List<Object> operations(byte[] document) throws ReflectiveOperationException {
+    Class<?> bufferType = loadRemote("core.RemoteComposeBuffer");
+    Object buffer =
+        bufferType
+            .getMethod("fromInputStream", java.io.InputStream.class)
+            .invoke(null, new java.io.ByteArrayInputStream(document));
+    ArrayList<Object> ops = new ArrayList<>();
+    bufferType.getMethod("inflateFromBuffer", ArrayList.class).invoke(buffer, ops);
+    return ops;
   }
 
   /** Hands the health values to the player, under the names Glance Wear's widgets read. */
