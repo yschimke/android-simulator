@@ -7,6 +7,8 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.database.DatabaseErrorHandler;
+import android.database.sqlite.SQLiteDatabase;
 import android.os.Bundle;
 import java.io.File;
 import java.io.IOException;
@@ -434,6 +436,48 @@ public final class HelperInstrumentations {
     @Override
     public File getDatabasePath(String name) {
       return name.startsWith("/") ? new File(name) : new File(dir("databases"), leaf(name));
+    }
+
+    // The wrapper's own would open, delete and list the app's: they never ask getDatabasePath.
+
+    @Override
+    public SQLiteDatabase openOrCreateDatabase(
+        String name, int mode, SQLiteDatabase.CursorFactory factory) {
+      return openOrCreateDatabase(name, mode, factory, null);
+    }
+
+    @Override
+    public SQLiteDatabase openOrCreateDatabase(
+        String name,
+        int mode,
+        SQLiteDatabase.CursorFactory factory,
+        DatabaseErrorHandler errorHandler) {
+      int flags = SQLiteDatabase.CREATE_IF_NECESSARY;
+      if ((mode & Context.MODE_ENABLE_WRITE_AHEAD_LOGGING) != 0) {
+        flags |= SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING;
+      }
+      if ((mode & Context.MODE_NO_LOCALIZED_COLLATORS) != 0) {
+        flags |= SQLiteDatabase.NO_LOCALIZED_COLLATORS;
+      }
+      return SQLiteDatabase.openDatabase(
+          getDatabasePath(name).getPath(), factory, flags, errorHandler);
+    }
+
+    @Override
+    public boolean deleteDatabase(String name) {
+      return SQLiteDatabase.deleteDatabase(getDatabasePath(name));
+    }
+
+    @Override
+    public String[] databaseList() {
+      String[] names = dir("databases").list();
+      return names == null ? new String[0] : names;
+    }
+
+    @Override
+    public boolean deleteSharedPreferences(String name) {
+      getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit();
+      return new File(dir("shared_prefs"), leaf(name) + ".xml").delete();
     }
 
     @Override
