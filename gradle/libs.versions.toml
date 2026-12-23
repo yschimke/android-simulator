@@ -40,9 +40,9 @@ angleSha256 = "21c8522bd656cf9aca18709ea2a8390be64753bb13af9d83e4b39051e404160f"
 # The release of host-natives/elfloader that the distribution carries (`lib-elfloader/`), and its
 # archives' SHA-256s from the release's SHA256SUMS. Bump all three together, once elfloader.yml has
 # published a change to its sources: until then the loader is compiled where it is built.
-elfloader = "elfloader-67e452c99b1c"
-elfloaderLinuxX64Sha256 = "e9f8ca07d11596c39ddc11e98718dc4054c70c6eaf8d2745e3489cb363e5c777"
-elfloaderMacosArm64Sha256 = "04075712e55ea132c5aef39d4bb1adcb380430680886080f9d1a5784cad00f5b"
+elfloader = "elfloader-25b6c6050ebe"
+elfloaderLinuxX64Sha256 = "7edc1bec695a499518bc3ae1963037c1d08490b9db53630a180fc931689e9ff4"
+elfloaderMacosArm64Sha256 = "9ac67bbf8977b17557393cd45d0640fe9ab58c4eeee82924f1d66c01a79aeb3c"
 # The JVM client of aglose's apksim (`aglose-bridge`), from the release of our fork
 # (https://github.com/yschimke/apksim) that its client-release.yml publishes, and the SHA-256 of
 # its apksim-launcher.jar. Bump both together.
