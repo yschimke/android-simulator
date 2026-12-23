@@ -239,6 +239,14 @@
     "sha256": "5aeaaeda466ef73686e76e0870a7a34ebeb728bc1b4e2a049426905b68e5314e",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.OnDeviceModelPanelPreview_On-device model": {
+    "captureLabel": "",
+    "functionName": "OnDeviceModelPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "OnDeviceModelPanelPreview_On_device_model-78165473.png",
+    "sha256": "f76e4aadef93b2b5557829d702663a26ca95287868c08037013eea91be86ac28",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.PlayBillingPanelPreview_Play Billing": {
     "captureLabel": "",
     "functionName": "PlayBillingPanelPreview",
