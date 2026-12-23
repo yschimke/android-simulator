@@ -331,8 +331,24 @@ on the page before it runs, under a scrim with its own Start, display and Androi
 and a paired app's watch can be removed before starting or added (and started) later.
 
 The viewer streams a drag as `touch down/move/up` (moves coalesced per animation frame and on the
-socket queue), turns the wheel into proportional, animation-frame-batched `scroll` events at the
-cursor on a phone or `rotary` (`settleMs: 0`) on a watch, renders binary frames onto `<canvas>`
+socket queue), and several fingers on a touch screen as one gesture (`pointerDown`, `pointerUp` and
+each finger's place in `pointers`). What a mouse or trackpad does becomes one of these too
+(`gestures.js`):
+
+- **Two fingers on a trackpad** drag the content under the cursor as one finger does, one to one
+  with the page's own scrolling, so an app answers with its own fling, overscroll, paging and pull
+  to refresh. Android does the same for a touchpad. The finger may run past the screen's edge. It
+  lifts when the trackpad's fingers do: a Mac or Windows trackpad's events go on afterwards as
+  momentum, which the viewer recognises by how it slows and leaves to the app's own fling. Fingers
+  put back on the trackpad stop the fling.
+- **A mouse's wheel** is a `scroll` (`settleMs: 0`) at the cursor, spread over a few frames, that moves the content
+  as far on screen as it would a web page; on a watch it turns the crown (`rotary`, `settleMs: 0`).
+- **A trackpad pinch**, or Ctrl and the wheel, is two fingers either side of the cursor.
+- **Alt and drag** (or Ctrl, Cmd on a Mac) is two fingers with a mouse, the second mirroring the
+  pointer across the middle of the screen, for a pinch or a turn; with Shift as well, they move
+  together. Both are drawn on the screen while the key is held.
+
+The viewer renders binary frames onto `<canvas>`
 off the main thread with `createImageBitmap`, typing into `text` and editing keys into `key`, and
 shows Back, Home (with a launcher), Rotate (phone) and crown and side button (watch).
 

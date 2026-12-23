@@ -29,6 +29,18 @@ class SimulatorSessionRecordingTest {
       listOf(RcRecordedInput.Pointer(RcRecordedInput.Pointer.MOVE, 0, 3f, 4f)),
       inputs("""{"cmd":"touch","action":"move","x":3,"y":4}"""),
     )
+    val fingers = """"x":1,"y":2,"pointers":[{"id":0,"x":1,"y":2},{"id":1,"x":5,"y":6}]"""
+    assertEquals(
+      listOf(RcRecordedInput.Pointer(RcRecordedInput.Pointer.DOWN, 1, 5f, 6f)),
+      inputs("""{"cmd":"touch","action":"pointerDown","pointerIndex":1,$fingers}"""),
+    )
+    assertEquals(
+      listOf(
+        RcRecordedInput.Pointer(RcRecordedInput.Pointer.MOVE, 0, 1f, 2f),
+        RcRecordedInput.Pointer(RcRecordedInput.Pointer.MOVE, 1, 5f, 6f),
+      ),
+      inputs("""{"cmd":"touch","action":"move",$fingers}"""),
+    )
     assertEquals(
       listOf(
         RcRecordedInput.Pointer(RcRecordedInput.Pointer.DOWN, 0, 1f, 2f),

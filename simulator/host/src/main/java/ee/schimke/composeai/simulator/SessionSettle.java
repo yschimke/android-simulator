@@ -18,6 +18,9 @@ final class SessionSettle {
   private SessionSettle() {}
 
   static long defaultMs(String name, boolean changesUi, boolean wear) {
+    // One event of a gesture still going on: a settle holds the channel, so the next one, and every
+    // frame between, would wait for it, and a drag would move four times a second.
+    if ("touch".equals(name)) return 0;
     if ("back".equals(name) && wear) return DEFAULT_WEAR_BACK_MS;
     return changesUi ? DEFAULT_MS : 0;
   }

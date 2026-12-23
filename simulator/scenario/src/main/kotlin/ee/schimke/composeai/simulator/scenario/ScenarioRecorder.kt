@@ -42,6 +42,7 @@ class ScenarioRecorder(
   private var observedCrash: JsonObject? = null
 
   // Pointer gesture tracking for `touch` down/move/up sequences.
+  private var severalFingers = false
   private var downX: Int? = null
   private var downY: Int? = null
   private var downHierarchy: JsonObject? = null
@@ -249,6 +250,7 @@ class ScenarioRecorder(
     val y = (command["y"] as? JsonPrimitive)?.pixel() ?: return
     when (action) {
       "down" -> {
+        severalFingers = false
         downX = x
         downY = y
         lastMoveX = x
@@ -265,7 +267,22 @@ class ScenarioRecorder(
         lastMoveX = x
         lastMoveY = y
       }
+      // Several fingers, or a gesture taken away: neither a tap nor a swipe, and no step says it.
+      "pointerDown",
+      "cancel" -> {
+        severalFingers = action == "pointerDown"
+        downX = null
+        downY = null
+        lastMoveX = null
+        lastMoveY = null
+        downHierarchy = null
+        movedDistance = 0.0
+      }
       "up" -> {
+        if (severalFingers) {
+          severalFingers = false
+          return
+        }
         val sx = downX ?: x
         val sy = downY ?: y
         val hierarchy = downHierarchy ?: preHierarchy ?: queryHierarchy()

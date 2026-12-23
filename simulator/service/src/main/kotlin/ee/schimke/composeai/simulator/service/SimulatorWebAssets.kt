@@ -10,10 +10,11 @@ import io.ktor.server.routing.get
 import java.security.MessageDigest
 
 /**
- * The pages' script and style, from the jar's `simulator-web/` resources: the viewer (`viewer.js`),
- * the index's favourites (`favourites.js`), quick filters (`filters.js`) and Shift (`start.js`) and
- * every page's style (`viewer.css`). Served from this origin, as the embed's CSP allows, each under
- * a URL carrying its content's hash, so a browser keeps it until a release changes it.
+ * The pages' script and style, from the jar's `simulator-web/` resources: the viewer (`viewer.js`)
+ * and its mouse, trackpad and touch (`gestures.js`), the index's favourites (`favourites.js`),
+ * quick filters (`filters.js`) and Shift (`start.js`) and every page's style (`viewer.css`). Served
+ * from this origin, as the embed's CSP allows, each under a URL carrying its content's hash, so a
+ * browser keeps it until a release changes it.
  */
 internal object SimulatorWebAssets {
   class Asset(val bytes: ByteArray, val type: ContentType, val version: String)
@@ -21,6 +22,7 @@ internal object SimulatorWebAssets {
   private val assets: Map<String, Asset> =
     listOf(
         "viewer.js" to ContentType.Application.JavaScript,
+        "gestures.js" to ContentType.Application.JavaScript,
         "favourites.js" to ContentType.Application.JavaScript,
         "filters.js" to ContentType.Application.JavaScript,
         "start.js" to ContentType.Application.JavaScript,

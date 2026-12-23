@@ -275,6 +275,10 @@ jobs:
       - name: Check the shared fixtures against the state schema
         run: python3 -m unittest discover -s fixtures -p 'test_*.py'
 
+      # The viewer page's trackpad, wheel and touch, on a clock of the test's own.
+      - name: Test the viewer's gestures
+        run: node --test simulator/service/src/test/js/gestures.test.mjs
+
   # The check the main branch's ruleset requires, by this name: green only when every job
   # above is, or `changes` left it out. (A job that failed or was cancelled never reads `skipped`.)
   build:

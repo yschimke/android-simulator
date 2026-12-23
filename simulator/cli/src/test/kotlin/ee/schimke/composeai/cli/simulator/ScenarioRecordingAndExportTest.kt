@@ -144,6 +144,19 @@ class ScenarioRecordingAndExportTest {
       homeScreen,
     )
 
+    // A pinch, or a gesture taken away, is no step: neither a tap nor a swipe says what it was.
+    for (action in listOf("down", "pointerDown", "move", "pointerUp", "up", "down", "cancel")) {
+      recorder.onCommand(
+        buildJsonObject {
+          put("cmd", "touch")
+          put("action", action)
+          put("x", 50)
+          put("y", 280)
+        },
+        homeScreen,
+      )
+    }
+
     // 2. Tap second "Add" button -> { text: "Add", index: 1 }
     recorder.onCommand(
       buildJsonObject {

@@ -813,7 +813,8 @@ class ServeSimulatorRoutesTest {
   @Test
   fun `the pages' script and style come from this origin, cached for good under their hash`() {
     start()
-    for (name in listOf("viewer.js", "favourites.js", "filters.js", "start.js", "viewer.css")) {
+    for (name in
+      listOf("viewer.js", "gestures.js", "favourites.js", "filters.js", "start.js", "viewer.css")) {
       val versioned = SimulatorWebAssets.url(name)
       response(versioned).use {
         assertEquals(200, it.code, name)
@@ -1646,6 +1647,22 @@ class ServeSimulatorRoutesTest {
       json("""{"type":"command","cmd":"touch","action":"move","x":2,"y":2}"""),
       queue.snapshot().last(),
     )
+    queue.close()
+  }
+
+  @Test
+  fun `several fingers' moves become the later one, and their lifts are kept`() {
+    fun touch(action: String, x: Int) =
+      json(
+        """{"type":"command","cmd":"touch","action":"$action","x":$x,"y":1,"t":$x,"pointers":[{"id":0,"x":$x,"y":1},{"id":1,"x":9,"y":9}]}""",
+      )
+    val queue = SocketCommandQueue(maxSize = 1)
+    assertTrue(queue.enqueue(touch("move", 1)))
+    assertTrue(queue.enqueue(touch("move", 2)))
+    assertEquals(listOf(touch("move", 2)), queue.snapshot())
+    queue.enqueue(json("""{"type":"command","id":1,"cmd":"tap","x":1,"y":1}"""))
+    assertTrue(queue.enqueue(touch("pointerUp", 3)))
+    assertTrue(queue.enqueue(touch("cancel", 4)))
     queue.close()
   }
 

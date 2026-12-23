@@ -2887,7 +2887,7 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
         val drop = queue.indexOfFirst { isDropSafe(it) }
         if (drop >= 0) {
           queue.removeAt(drop)
-        } else if (!isTouchUp(message) || queue.size >= maxSize + TOUCH_UP_HEADROOM) {
+        } else if (!endsTouch(message) || queue.size >= maxSize + TOUCH_UP_HEADROOM) {
           return false
         }
       }
@@ -2929,14 +2929,18 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
         m.containsKey("frame") &&
         m.keys.all { it in setOf("type", "cmd", "device", "frame") }
 
-    fun isTouchUp(m: JsonObject): Boolean =
-      isPointer(m) && (m["action"] as? JsonPrimitive)?.contentOrNull == "up"
+    fun endsTouch(m: JsonObject): Boolean =
+      isPointer(m) && (m["action"] as? JsonPrimitive)?.contentOrNull in TOUCH_ENDS
+
+    val TOUCH_ENDS = setOf("pointerUp", "up", "cancel")
 
     /**
      * One move for two: the later position, carrying the earlier's samples in its `history` when
-     * both are timed, so the simulator still sees the path and speed the finger took.
+     * both are timed, so the simulator still sees the path and speed the finger took. Several
+     * fingers' moves carry no samples: the later one stands for both.
      */
     fun mergeMoves(prev: JsonObject, next: JsonObject): JsonObject {
+      if ("pointers" in prev || "pointers" in next) return next
       val t = prev["t"] as? JsonPrimitive ?: return next
       val x = prev["x"] as? JsonPrimitive ?: return next
       val y = prev["y"] as? JsonPrimitive ?: return next

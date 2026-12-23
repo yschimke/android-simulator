@@ -280,6 +280,8 @@ button.danger{color:var(--danger)}button.danger:hover{border-color:var(--danger)
 .screen .hl.sel{border-color:var(--accent);background:rgba(53,103,232,.14)}
 .screen .heat{position:absolute;pointer-events:none;border-radius:2px;z-index:1;mix-blend-mode:multiply}
 .screen.picking{cursor:crosshair}
+.screen .finger{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;box-sizing:border-box;border-radius:50%;pointer-events:none;z-index:3;background:rgba(255,255,255,.35);border:2px solid #fff;box-shadow:0 0 0 1.5px rgba(0,0,0,.55),0 1px 5px rgba(0,0,0,.4)}
+.screen .finger.down{background:rgba(53,103,232,.55)}
 .device.dragover .screen{outline:3px dashed var(--accent);outline-offset:4px}
 /* The status bar: which device has the keyboard, and where the commands are. */
 .statusbar{display:flex;align-items:center;gap:12px;margin-top:14px;padding:6px 10px;font-size:12px;border:1px solid var(--edge);border-radius:8px;background:var(--panel)}

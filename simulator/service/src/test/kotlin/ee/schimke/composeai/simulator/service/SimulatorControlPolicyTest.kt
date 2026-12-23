@@ -79,6 +79,18 @@ class SimulatorControlPolicyTest {
   }
 
   @Test
+  fun `a touch may be of several fingers, and run off the screen`() {
+    val pinch =
+      """{"cmd":"touch","action":"pointerDown","x":10.0,"y":-900.0,"pointerIndex":1,"pointers":[{"id":0,"x":10.0,"y":-900.0},{"id":1,"x":30.0,"y":20.0}]}"""
+    assertEquals(obj(pinch), assertIs<Decision.Allowed>(check(pinch)).command)
+    assertIs<Decision.Allowed>(check("""{"cmd":"touch","action":"cancel","x":1,"y":1}"""))
+    val crowd = (0..10).joinToString(",") { """{"id":$it,"x":1,"y":1}""" }
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"touch","action":"move","x":1,"y":1,"pointers":[$crowd]}"""),
+    )
+  }
+
+  @Test
   fun `a viewer sends its own camera's frames but never a host file`() {
     val d =
       assertIs<Decision.Allowed>(

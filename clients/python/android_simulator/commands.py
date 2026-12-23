@@ -717,6 +717,10 @@ class Commands:
         action: Any,
         x: Any,
         y: Any,
+        pointers: Any = None,
+        pointer_index: Any = None,
+        t: Any = None,
+        history: Any = None,
         display: Any = None,
         device: str | None = None,
         timeout: float = 120,
@@ -725,7 +729,7 @@ class Commands:
     ) -> Any:
         """`touch`: one pointer event, answered at once without settling: for relaying a person's
         touches as they happen (what the emulator gRPC endpoint of `--adb` sends)
-          action: down / move / up
+          action: down / pointerDown / move / pointerUp / up / cancel
         """
         return self._send(
             "touch",
@@ -733,6 +737,10 @@ class Commands:
                 "action": action,
                 "x": x,
                 "y": y,
+                "pointers": pointers,
+                "pointerIndex": pointer_index,
+                "t": t,
+                "history": history,
                 "display": display,
             },
             device,
