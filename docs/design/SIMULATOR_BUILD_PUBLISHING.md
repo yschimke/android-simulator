@@ -469,7 +469,7 @@ The `publish` job posts it, sticky on `<!-- sim-build -->`, editing one comment 
 ▶ Run on sim.coo.ee: https://sim.coo.ee/b/q3Zk…      phone + watch · 84 MB · sha256 9f2c…
 Visible to: accounts with write access to owner/repo
 Expires: 1 hour after this PR merges or closes (at the latest 2026-12-13 14:02 UTC)
-Ask again: comment `/sim publish` (maintainers only)
+Ask again: tick the checkbox, or comment `/sim publish`
 ```
 
 ### Opening at the screen a PR changed
