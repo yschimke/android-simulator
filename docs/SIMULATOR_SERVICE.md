@@ -165,18 +165,34 @@ where `allowHosts` names one, and telemetry uploads are taken in the session
 
 ### adb to a session
 
-`config.adb` (off by default) lets the operator start an app's session as an adb device
-(`{"adb":true}` in the start request) and connect adb to it over
-`…/sessions/{id}/adb`, a WebSocket whose binary messages are the adb transport's bytes, 64 KB at most
+`config.adb` (off by default) lets the GitHub accounts in `config.adbUsers` start an app's session as
+an adb device and connect adb to it over `…/sessions/{id}/adb`, a WebSocket whose binary messages are the adb transport's bytes, 64 KB at most
 each. `android-simulator remote adb` is its client
 ([SIMULATOR.md](SIMULATOR.md#on-a-simulator-service)).
 
-adb sets aside two of the lines above: an operator can install and run any APK in the session, not only
+```json
+{ "adb": true, "adbUsers": ["octocat"] }
+```
+
+adb sets aside two of the lines above: who uses it can install and run any APK in the session, not only
 registered ones, and what they send passes no allowlist. What still holds:
 
-- **Who.** The operator tier only (403 `simulator_adb_refused`): never a signed-in account, a guest
-  or an embed, whatever `access` says. The socket takes the session's own secret, not an agent's
-  link.
+- **Who.** An account that `adbUsers` names (403 `simulator_adb_refused` otherwise), and only by
+  allowing that one session in the browser. No credential does instead (403
+  `simulator_adb_approval_required`): not the operator's token, a `remote login` token, a guest's
+  sign-in or an embed. With no GitHub sign-in on the service, or nobody named, there is no adb. The
+  socket takes the session's own secret, not an agent's link.
+- **How it is allowed.** The CLI opens `/auth/adb?app=…&port=…&challenge=…`, as for
+  [a sign-in](#from-the-command-line). The page wants a GitHub sign-in made in that browser within
+  the last 15 minutes, and sends an older one through GitHub again. It shows the app, the account and
+  a short code made from the challenge, which the terminal shows too, so a request another program
+  made can be told apart. **Allow** is a same-origin `POST`, the page cannot be framed, and it answers
+  with a code that is held in memory, spent by its first use, good for two minutes, and bound to the
+  app and the challenge. The CLI starts the session with it and its verifier:
+  `{"adb":true,"adbApproval":{"code","verifier"}}`. `adbUsers` is read again at that point.
+- **What is left to steal.** The secret of the one session, which ends with it. A program running as
+  you, while the command runs, can use the device it gave adb; and one that can click in your browser
+  can allow a session.
 - **Where.** Only on a runner with a jail (503 `simulator_adb_unavailable` otherwise), and not
   macOS's Seatbelt, which has no network of its own. The whole
   device, `android-simulator --adb`, runs in one jail in place of the simulator's JVM. It reads the
@@ -188,8 +204,8 @@ registered ones, and what they send passes no allowlist. What still holds:
   the jail could have replaced.
 - **How much.** One device a session, and two adb connections open at once on the whole service:
   adb takes one, and Maestro opens another of its own. A connection uses one of the runner's four.
-- **How long.** An open connection keeps a session from being paused or abandoned; ten minutes with
-  nothing sent, or `maxSessionMinutes`, ends it. An adb session is never put to sleep, since what adb
+- **How long.** 30 minutes at most, or `maxSessionMinutes` where that is less. An open connection keeps a session from being paused or abandoned; ten minutes with
+  nothing sent ends it sooner. An adb session is never put to sleep, since what adb
   installed would not come back.
 
 It holds one more JVM than another session, `android-simulator`'s own, and converts its app in the

@@ -178,6 +178,11 @@ private constructor(
         signedInAccount = { call -> signedIn(call) },
         clientAddress = { call -> clientAddress(call, config.trustForwarded) },
         signIn = signIn,
+        // GitHub accounts only: a shared sign-in token names nobody an app's `adbUsers` could.
+        adbSignIn =
+          githubAuth?.let { auth ->
+            SimulatorAdbSignIn(auth::recentlySignedIn, SimGithubAuth.START_PATH)
+          },
       )
       installSimulatorBuildRoutes(
         simulator = simulator,

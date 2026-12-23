@@ -37,7 +37,7 @@ class RemoteAdbTest {
               bodies += body
               201 to
                 """{$started"sessionId":"abc","secret":"s3cret","appId":"demo","mode":"phone",
-                "devices":["phone"],"tier":"operator"}"""
+                "devices":["phone"],"tier":"viewer"}"""
             }
             "DELETE" -> {
               deleted.incrementAndGet()
@@ -57,9 +57,10 @@ class RemoteAdbTest {
 
   private fun remote(adb: (List<String>) -> String?) =
     RemoteAdb(
-      RemoteServer("http://127.0.0.1:${service.address.port}", RemoteAuth.Operator("t")),
+      RemoteServer("http://127.0.0.1:${service.address.port}", RemoteAuth.Anonymous),
       PrintStream(out),
       PrintStream(err),
+      approve = { RemoteServer.AdbApproval("c0de", "v3rifier") },
       adb = {
         adbCalls += it
         adb(it)
@@ -72,12 +73,41 @@ class RemoteAdbTest {
   fun `it gives adb a device once the session is live, and takes it away at the end`() {
     val status = remote { "connected to ${it.last()}\n" }.run("demo", "phone", null, 0, true)
     assertEquals(1, status, "the session ended by itself")
-    assertEquals("""{"mode":"phone","adb":true}""", bodies.single())
+    assertEquals(
+      """{"mode":"phone","adb":true,"adbApproval":{"code":"c0de","verifier":"v3rifier"}}""",
+      bodies.single(),
+    )
     val serial = out.toString().trim()
     assertTrue(Regex("127\\.0\\.0\\.1:\\d+").matches(serial), serial)
     assertEquals(listOf(listOf("connect", serial), listOf("disconnect", serial)), adbCalls)
     assertEquals(1, deleted.get())
     assertTrue("the session ended" in err.toString(), err.toString())
+  }
+
+  @Test
+  fun `no session is asked for until one is allowed`() {
+    val remote =
+      RemoteAdb(
+        RemoteServer("http://127.0.0.1:${service.address.port}", RemoteAuth.Anonymous),
+        PrintStream(out),
+        PrintStream(err),
+        approve = { throw IOException("not allowed") },
+        adb = { error("not asked") },
+      )
+    assertFailsWith<IOException> { remote.run("demo", null, null, 0, true) }
+    assertTrue(bodies.isEmpty())
+  }
+
+  @Test
+  fun `the adb server it may start is given no credentials`() {
+    val env =
+      mutableMapOf(
+        "ANDROID_SIMULATOR_ADMIN_TOKEN" to "x",
+        "ANDROID_SIMULATOR_TOKEN" to "y",
+        "ANDROID_HOME" to "/sdk",
+      )
+    RemoteAdb.withoutCredentials(env)
+    assertEquals(mapOf("ANDROID_HOME" to "/sdk"), env.toMap())
   }
 
   @Test

@@ -266,6 +266,12 @@ class SimulatorAppRegistryTest {
 
   @Test
   fun `configs are validated`() {
+    for (login in listOf("", "-a", "a b", "*", "github:a", "a".repeat(40))) {
+      val config = SimulatorAppConfig(adb = true, adbUsers = listOf(login))
+      assertIs<Result.Invalid>(registry.putConfig("demo", config), login)
+    }
+    val many = SimulatorAppConfig(adbUsers = List(21) { "user$it" })
+    assertIs<Result.Invalid>(registry.putConfig("demo", many))
     assertIs<Result.Invalid>(registry.putConfig("demo", SimulatorAppConfig(access = "everyone")))
     assertIs<Result.Invalid>(registry.putConfig("demo", SimulatorAppConfig(memoryMb = 100)))
     assertIs<Result.Invalid>(registry.putConfig("demo", SimulatorAppConfig(memoryMb = 100_000)))

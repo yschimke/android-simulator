@@ -1416,21 +1416,34 @@ class SimulatorSessionsTest {
 
   private fun startAdb(
     kind: Kind = Kind.PAGE,
-    tier: Tier = Tier.OPERATOR,
+    owner: String? = "github:octocat",
     guest: Boolean = false,
     mode: SimulatorMode = SimulatorMode.PHONE,
-  ) = pool.start("demo", mode, kind, tier, "operator", guest = guest, adb = true)
+  ) =
+    pool.start(
+      "demo",
+      mode,
+      kind,
+      Tier.VIEWER,
+      owner,
+      guest = guest,
+      adb = true,
+    )
+
+  private val adbConfig = SimulatorAppConfig(adb = true, adbUsers = listOf("octocat"))
 
   private fun refusal(started: SimulatorSessions.Started) =
     assertIs<SimulatorSessions.Started.Invalid>(started).let { it.status to it.code }
 
   @Test
-  fun `an adb session is the operator's alone, one device, and only of an app that allows it`() {
+  fun `an adb session is of an account the app names, one device, and half an hour at most`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxGuestUsers = 1))
     assertEquals(403 to "simulator_adb_refused", refusal(startAdb()), "off by default")
-    registry.putConfig("demo", SimulatorAppConfig(adb = true))
+    registry.putConfig("demo", adbConfig.copy(maxSessionMinutes = 120))
     val refused = 403 to "simulator_adb_refused"
-    assertEquals(refused, refusal(startAdb(tier = Tier.VIEWER)))
+    for (owner in listOf(null, "operator", "octocat", "github:mallory", "github:token_1")) {
+      assertEquals(refused, refusal(startAdb(owner = owner)), "$owner")
+    }
     assertEquals(refused, refusal(startAdb(kind = Kind.EMBED)))
     assertEquals(refused, refusal(startAdb(guest = true)))
     assertEquals(
@@ -1446,12 +1459,13 @@ class SimulatorSessionsTest {
     val s = assertIs<SimulatorSessions.Started.Ok>(startAdb()).session
     boot(s)
     assertTrue(runtime.launches.single().adb)
+    assertEquals(now.get() + 30 * 60_000L, s.deadlineMillis)
   }
 
   @Test
   fun `an adb connection keeps its session awake while it is used, then the session ends`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
-    registry.putConfig("demo", SimulatorAppConfig(adb = true, maxSessionMinutes = 120))
+    registry.putConfig("demo", adbConfig.copy(maxSessionMinutes = 120))
     val s = assertIs<SimulatorSessions.Started.Ok>(startAdb()).session
     boot(s)
     val adb = pool.connectAdb(s)
@@ -1477,7 +1491,7 @@ class SimulatorSessionsTest {
   @Test
   fun `an adb connection with nothing said on it does not hold its session for ever`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
-    registry.putConfig("demo", SimulatorAppConfig(adb = true, maxSessionMinutes = 120))
+    registry.putConfig("demo", adbConfig.copy(maxSessionMinutes = 120))
     val s = assertIs<SimulatorSessions.Started.Ok>(startAdb()).session
     boot(s)
     pool.connectAdb(s).use {
@@ -1490,7 +1504,7 @@ class SimulatorSessionsTest {
   @Test
   fun `adb connections are few, counted, and only to an adb session`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxPerOwner = 3))
-    registry.putConfig("demo", SimulatorAppConfig(adb = true))
+    registry.putConfig("demo", adbConfig)
     val plain = start("operator")
     boot(plain)
     assertFailsWith<SimulatorCommandException> { pool.connectAdb(plain) }

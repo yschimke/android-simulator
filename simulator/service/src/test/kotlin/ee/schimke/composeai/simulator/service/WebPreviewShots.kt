@@ -143,6 +143,8 @@ class WebPreviewShots {
             isOperator = { it.request.headers[SIMULATOR_ADMIN_HEADER] == TOKEN },
             signedInActor = { null },
             enabled = true,
+            adbSignIn =
+              SimulatorAdbSignIn({ SimSignedIn("octocat", guest = false) }, "/auth/github"),
           )
           // A self-hosted service's sign-in, by its shared token.
           val tokenAuth = SimTokenAuth("t".repeat(32), secure = false)
@@ -1007,6 +1009,40 @@ class WebPreviewShots {
     assertEquals(401, page.navigate("$base/p/example/app/main?variant=sduiDebug")?.status())
     await("a.button.primary")
     shot("branch-link-sign-in", "Branch link: a visitor is asked to sign in")
+    // What `remote adb` opens: nobody named, then asked, then the app's adb gone under the page,
+    // then allowed, which takes a code to the command line's port.
+    page = page.context().newPage()
+    val challenge = SimGithubAuth.challengeOf("v".repeat(43))
+    val callback = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(0), 0)
+    var code: String? = null
+    callback.createContext("/callback") {
+      code = it.requestURI.rawQuery.substringAfter("code=")
+      it.sendResponseHeaders(204, -1)
+      it.close()
+    }
+    callback.start()
+    try {
+      val approval =
+        "$base$SIMULATOR_ADB_APPROVAL_PATH?app=demo&port=${callback.address.port}" +
+          "&challenge=$challenge"
+      assertEquals(403, page.navigate(approval)?.status())
+      shot("adb-refused", "adb: an account the app's config does not name")
+      val config = SimulatorAppConfig(label = "Demo", adb = true, adbUsers = listOf("octocat"))
+      registry.putConfig("demo", config)
+      assertEquals(200, page.navigate(approval)?.status())
+      shot("adb-allow", "adb: one session asked for by `remote adb`, to allow or not")
+      registry.putConfig("demo", config.copy(adb = false))
+      page.click("#sim-adb-allow")
+      await("#sim-adb-message")
+      shot("adb-allow-refused", "adb: allowed after the app's adb was turned off")
+      registry.putConfig("demo", config)
+      page.waitForResponse({ "/auth/adb" in it.url() }) { page.click("#sim-adb-allow") }
+      val deadline = System.nanoTime() + 10_000_000_000
+      while (code == null && System.nanoTime() < deadline) page.waitForTimeout(50.0)
+      assertEquals(43, code?.length, "the command line got its code")
+    } finally {
+      callback.stop(0)
+    }
     // And for the operator, a branch nothing has been published from.
     page = browser.newContext(contextOptions()).newPage()
     assertEquals(404, page.navigate("$base/p/example/app/main")?.status())
