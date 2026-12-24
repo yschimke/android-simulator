@@ -299,6 +299,28 @@ class AgloseLaunchTest {
   }
 
   @Test
+  fun `a watch and a television of another size stay what they are`() {
+    val control = arrayOf("a.apk", "--control", "stdio")
+    fun screen(form: ApkFormFactor, vararg args: String) =
+      bridge(*control, *args, form = form).drop(2).dropLast(1)
+    val small = "w192dp-h192dp-round-watch-xhdpi"
+    assertEquals(
+      listOf("--device", "192x192@2.0", "--device-kind", "watch"),
+      screen(ApkFormFactor.WEAR, "--qualifiers", small),
+    )
+    assertEquals(
+      listOf("--device", "480x480px@320dpi", "--device-kind", "watch"),
+      screen(ApkFormFactor.WEAR, "--screen-size", "480x480"),
+    )
+    assertEquals(
+      listOf("--device", "1280x720px@320dpi", "--device-kind", "tv"),
+      screen(ApkFormFactor.TV, "--screen-size", "1280x720"),
+    )
+    val phone = of("a.apk", "--qualifiers", small, "--backend", "aglose")
+    assertContains(assertIs<AgloseLaunch.Refused>(phone).message, "only for a watch's app")
+  }
+
+  @Test
   fun `a watch has its own screens around the app, where the build has them`() {
     val args = arrayOf("a.apk", "--control", "stdio", "--launcher")
     assertEquals(

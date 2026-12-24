@@ -1,11 +1,13 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.desktop.DesktopInput
+import ee.schimke.composeai.cli.simulator.desktop.DesktopLaunch
 import ee.schimke.composeai.cli.simulator.desktop.DesktopWindow
 import ee.schimke.composeai.cli.simulator.desktop.KeyMapping
 import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -20,15 +22,31 @@ import kotlinx.serialization.json.put
  * The simulator's own [DesktopWindow] over an app of [bridge]: frames from [frames], and mouse and
  * keys sent back as the control channel's commands.
  */
-internal class AgloseWindow(private val bridge: AgloseBridge, frames: File, title: String) :
-  DesktopInput {
+internal class AgloseWindow(
+  private val bridge: AgloseBridge,
+  frames: File,
+  title: String,
+  /**
+   * Whether the device takes the window's size; one that is not a phone or a tablet keeps its own.
+   */
+  private val resizes: Boolean = true,
+) : DesktopInput {
   private class Request(
     val command: JsonObject,
     val done: (JsonObject?, String?) -> Unit = { _, _ -> },
   )
 
   private val requests = LinkedBlockingQueue<Request>()
-  private val window = DesktopWindow(frames, title, WIDTH_DP, HEIGHT_DP, this)
+  /** The panel's at the start, in points: the device's dp, or what its own pixels take up. */
+  private val size: Pair<Int, Int> = run {
+    val info = bridge.reply(buildJsonObject { put("cmd", "info") })["result"] as? JsonObject
+    val display = info?.get("display") as? JsonObject
+    fun side(dp: String, px: String) =
+      if (resizes) display?.int(dp)
+      else display?.int(px)?.let { (it / DesktopLaunch.hostScale()).roundToInt() }
+    (side("widthDp", "width") ?: WIDTH_DP) to (side("heightDp", "height") ?: HEIGHT_DP)
+  }
+  private val window = DesktopWindow(frames, title, size.first, size.second, this)
 
   fun show() {
     window.show()
@@ -113,12 +131,14 @@ internal class AgloseWindow(private val bridge: AgloseBridge, frames: File, titl
       if (key.meta.isNotEmpty()) put("meta", JsonArray(key.meta.map(::JsonPrimitive)))
     }
 
-  override fun resize(widthDp: Int, heightDp: Int, dpi: Int) =
+  override fun resize(widthDp: Int, heightDp: Int, dpi: Int) {
+    if (!resizes) return
     send("resize") {
       put("widthDp", widthDp)
       put("heightDp", heightDp)
       put("density", "${dpi}dpi")
     }
+  }
 
   override fun rotate() = send("rotate") { put("value", "right") }
 

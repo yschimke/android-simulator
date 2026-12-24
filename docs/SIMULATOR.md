@@ -187,7 +187,7 @@ export ANDROID_SIMULATOR_BACKEND=aglose                      # every launch it c
 ```
 
 The launch options it takes are `--control stdio`, `--window`, `--headless`, `--form-factor` (phone,
-wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
+wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
 `--anr-timeout`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
@@ -269,7 +269,7 @@ error here too.
   (`dump`, `clear`), `quit`.
 - Input: `tap`, `longPress`, `touch`, `scroll`, `swipe`, `key`, `back`, `text`, `rotary`. apksim
   answers once the input is queued, so `wait` before reading what it did.
-- The display: `rotate`, `resize`, `device`, `fold`, `fontScale`,
+- The display: `rotate`, `resize` (a watch and a television keep their density), `device`, `fold`, `fontScale`,
   `qualifiers` (a language, `night`, `notnight`, and on a newer build `ldrtl`, `ldltr`), `display` (what the display is and, on a newer build, `cutout`; the cutout is not drawn).
 - Around the app: `keyboard`, `toasts` (`text` and `time`, not those shown while the app starts),
   `lockScreen` (`status`, `lock`, `unlock`; no PIN), `navigationBar` (`mode`).

@@ -349,7 +349,12 @@ internal sealed interface AgloseLaunch {
       val traits =
         if (shape == null || shape == ApkFormFactor.PHONE || shape in SURFACES) traitsOf(file)
         else Traits()
-      val size = if (pixels == null) display.size else "${pixels}px@${display.dpi ?: 240}dpi"
+      if (display.watch && shape != ApkFormFactor.WEAR) {
+        throw Unsupported("apksim takes `round` and `watch` in --qualifiers only for a watch's app")
+      }
+      // The form factor's own density, as in the simulator.
+      val dpi = display.dpi ?: if (shape in KINDS) 320 else 240
+      val size = if (pixels == null) display.size else "${pixels}px@${dpi}dpi"
       if (size == null && display.dpi != null) throw Unsupported(TOGETHER)
       if (preset != null) {
         if (size != null) throw Unsupported("--device sets the display; drop the other size")
@@ -357,7 +362,11 @@ internal sealed interface AgloseLaunch {
           throw Unsupported("--device is for a phone's app, not a ${shape.id}'s")
         }
       }
-      val screen = preset ?: device(shape, size)?.let { listOf("--device", it) }.orEmpty()
+      val screen =
+        preset
+          ?: (device(shape, size)?.let { listOf("--device", it) }.orEmpty() +
+            // A size alone is a phone's or a tablet's.
+            KINDS[shape]?.takeIf { size != null }?.let { listOf(AgloseBridge.KIND, it) }.orEmpty())
       if (launcher && shape != ApkFormFactor.WEAR) {
         throw Unsupported("apksim has --launcher only on a watch")
       }
@@ -509,8 +518,7 @@ internal sealed interface AgloseLaunch {
       when (form) {
         null,
         ApkFormFactor.PHONE -> size
-        ApkFormFactor.WEAR ->
-          if (size == null) "wear" else throw Unsupported("a watch takes no display size on apksim")
+        ApkFormFactor.WEAR -> size ?: "wear"
         ApkFormFactor.TV -> size ?: "tv"
         ApkFormFactor.XR,
         ApkFormFactor.GLIMMER,
@@ -563,11 +571,16 @@ internal sealed interface AgloseLaunch {
         ApkFormFactor.CAR to "auto",
       )
 
+    /** apksim's `--device-kind` of those it can give any size. */
+    private val KINDS = mapOf(ApkFormFactor.WEAR to "watch", ApkFormFactor.TV to "tv")
+
     private class Display(
       val size: String? = null,
       val dpi: Int? = null,
       val locale: String? = null,
       val appearance: String? = null,
+      /** `round` or `watch`, which a watch is on apksim whatever its size. */
+      val watch: Boolean = false,
     )
 
     private val WIDTH = Regex("w(\\d+)dp")
@@ -585,6 +598,7 @@ internal sealed interface AgloseLaunch {
       var locale: String? = null
       var appearance: String? = null
       var portrait: Boolean? = null
+      var watch = false
       // A language's region is a token of its own: `en-rGB`.
       for (token in qualifiers.trimStart('+').split(Regex("-(?!r[A-Z]{2}\\b)"))) {
         when {
@@ -596,6 +610,7 @@ internal sealed interface AgloseLaunch {
             density = DENSITY.matchEntire(token)!!.groupValues[1].toInt() / 160.0
           token == "night" -> appearance = "dark"
           token == "notnight" -> appearance = "light"
+          token == "round" || token == "watch" -> watch = true
           token == "port" -> portrait = true
           token == "land" -> portrait = false
           LOCALE.matches(token) -> locale = token.replace("-r", "-")
@@ -612,7 +627,7 @@ internal sealed interface AgloseLaunch {
         throw Unsupported("--qualifiers $qualifiers: ${w}x$h is the other orientation")
       }
       val size = if (sized) "${w}x$h@${density ?: 1.0}" else null
-      return Display(size, dpi, locale, appearance)
+      return Display(size, dpi, locale, appearance, watch)
     }
 
     /** One APK, or a set of splits. */

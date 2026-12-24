@@ -58,6 +58,8 @@ internal class AgloseBridge(
   packages: List<String> = emptyList(),
   /** The APK that [launch] starts, for `update` and `reload` to replace. */
   private val reload: AgloseReload? = null,
+  /** A watch or a television: a `resize` keeps it one. */
+  private val kept: Boolean = false,
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
   private lateinit var launched: AgloseApp
@@ -515,6 +517,15 @@ internal class AgloseBridge(
           ?: name.removeSuffix("dpi").toDoubleOrNull()
           ?: throw IllegalArgumentException("resize: unknown density $name")
       }
+    if (kept) {
+      // apksim's `device WxH` would make a phone or a tablet of it.
+      val now = (app.info().density * DP_DPI).roundToInt()
+      require(density == null || density.roundToInt() == now) {
+        "resize: the aglose backend keeps a watch's and a television's density, $now dpi"
+      }
+      val line = "size ${request.whole("widthDp")}x${request.whole("heightDp")}"
+      return act(line).also { size = line }
+    }
     val suffix = if (density == null) "" else "@${density / DP_DPI}"
     val line = "device ${request.whole("widthDp")}x${request.whole("heightDp")}$suffix"
     return act(line).also { size = line }
@@ -651,6 +662,9 @@ internal class AgloseBridge(
         AgloseReload.FIELDS +
         AgloseOtherApps.FIELDS
 
+    /** `watch` or `tv`: what a `--device` that is only a size is. */
+    const val KIND = "--device-kind"
+    private val SURFACES = setOf("auto", "xr", "glasses")
     private val NO_CAMERA = setOf("wear", "watch", "tv")
     private const val NO_ACTIVITY = "--no-activity"
     private const val ANIMATOR_SCALE = "animator_duration_scale"
@@ -664,7 +678,7 @@ internal class AgloseBridge(
       listOf("--device", "--fold", "--locale", "--appearance", "--font-scale") +
         listOf("--activity", "--wifi", "--cellular", "--location", "--anr-timeout", "--debug") +
         // A `display` command's comes after it, and has the last word.
-        listOf("--cutout")
+        listOf("--cutout", KIND)
     const val INSPECT = "--inspect-network"
     const val NO_INSPECT = "--no-inspect-network"
     const val REPLAY = "--network-replay"
@@ -702,6 +716,7 @@ internal class AgloseBridge(
           ?: runCatching { AgloseInstall().launcher() }.getOrElse { fail(it.message ?: "$it") }
       if (!launcher.canExecute()) fail("not an executable: $launcher")
       val playServices = AgloseGoogle.available(launcher)
+      val watchOrTv = KIND in rest || value("--device") in NO_CAMERA
       // Data slots of its own, so `--fresh` never clears what the person's own apksim runs keep.
       val options =
         listOf("--headless", "--no-autofill", "--data-slots", "androidsimulator") +
@@ -723,7 +738,7 @@ internal class AgloseBridge(
           (value(REPLAY)?.let { listOf("--network", "replay", File(it).absolutePath) }
             ?: emptyList()) +
           // A phone has cameras in the simulator too. A watch and a television have none.
-          (if (value("--device") in NO_CAMERA) emptyList() else listOf("--camera", "fake"))
+          (if (watchOrTv) emptyList() else listOf("--camera", "fake"))
       value("--debug")?.let { System.err.println("aglose-bridge: JDWP on 127.0.0.1:$it") }
       val window = "--window" in rest
       val frames =
@@ -764,13 +779,21 @@ internal class AgloseBridge(
           playServices = playServices,
           packages = packages,
           reload = reload,
+          kept = watchOrTv,
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
       } catch (e: Exception) {
         fail("the app did not start: ${e.message}")
       }
-      if (window) AgloseWindow(bridge, frames!!, apk.nameWithoutExtension).show()
+      if (window)
+        AgloseWindow(
+            bridge,
+            frames!!,
+            apk.nameWithoutExtension,
+            resizes = !watchOrTv && value("--device") !in SURFACES,
+          )
+          .show()
       if (AgloseReload.LIVE in rest) {
         checkNotNull(project) { "--live needs --project <dir>" }
           .watch { changed ->
@@ -807,6 +830,7 @@ internal class AgloseBridge(
 
     private const val USAGE =
       """usage: android-simulator aglose-bridge <app.apk> [--apksim <launcher>] [--device NAME|WxH@D]
+                                       [--device-kind watch|tv]
                                        [--locale xx-YY] [--appearance dark|light]
                                        [--font-scale N] [--fresh] [--data-from DIR] [--launcher]
                                        [--watchface FACE] [--activity PKG/CLASS]
@@ -832,6 +856,7 @@ ordinary options.
                      otherwise the first launch downloads it (about 420 MB; Linux only)
 --apksim <launcher>  another apksim's launcher script; or ANDROID_SIMULATOR_AGLOSE_APKSIM
 --device NAME        apksim's device: phone (default), tablet, foldable, wear, 411x891@2, ...
+--device-kind KIND   watch or tv: what a --device that is only a size is, besides a phone or a tablet
 --fold POSTURE       a folding device's at the start: open (default), half or closed
 --locale, --appearance, --font-scale, --location LAT,LNG, --anr-timeout SECONDS, --debug PORT,
 --build FIELD=VALUE (repeatable)       as apksim's own
