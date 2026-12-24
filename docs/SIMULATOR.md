@@ -311,14 +311,18 @@ error here too.
   screens.
 - Google Play services and the Play Store, answered to Google's own clients in the app, so an app
   that R8 shrank works too: `billing` (`addProduct`, `grant`, `revoke`, `available`, and `outcome`
-  as `ok`, `pending`, `user_canceled` or `error`), `playCore`, `maps` (the camera's `lat`, `lng` and `zoom`, `tap`, and `tapMarker` by `title`; a
-  marker is listed by where it is on the view), `scanner` (`scanBarcode`, `barcodeOutcome:
-  canceled`; no documents), `auth` (`action: sms` only, and `{hash}` in the `message` is the app's),
-  `blockstore` (`state`, `put` with a `value`, `clear`), `referrer` (its text) and `firebase`
-  (`fcmSend` with `data` and `notification`, `fcmToken`). Fused location, geofences, Google sign-in
-  and the Wearable Data Layer are answered too: the account is `test.user@example.com`, chosen on a
-  sheet that waits for a tap. Each reply has apksim's own words as `status`. All but `firebase` need
-  a build of our fork later than 2026.12.23.4, which the bridge looks for by itself.
+  as `ok`, `pending`, `user_canceled` or `error`), `playCore`, `maps` (the camera's `lat`, `lng` and
+  `zoom`, `tap`, and `tapMarker` by `title`; a marker is listed by where it is on the view),
+  `scanner` (`scanBarcode`, `barcodeOutcome: canceled`; no documents), `auth` (`signIn`, `signOut`,
+  `addAccount`, `removeAccount` and `selectAccount` by `email`, `picker`, `sms`, where `{hash}` in
+  the `message` is the app's, and `clear`; no names, tokens or errors to set), `passkeys` (`add` with `rpId`, `userId` and
+  `userName`, and `clear`), `restoreCredential` (`state`, `clear`), `ads` (`adOutcome`, `errorCode`;
+  no advertising id), `blockstore`
+  (`state`, `put` with a `value`, `clear`), `referrer` (its text) and `firebase` (`fcmSend` with
+  `data` and `notification`, `fcmToken`). Fused location, geofences, Google sign-in and the Wearable
+  Data Layer are answered too, and a sign-in or a passkey takes the current account without asking, as here by
+  default. Each reply has apksim's own words as `status`. All but `firebase` need a build of our
+  fork later than 2026.12.23.4, which the bridge looks for by itself.
 
 - [App widgets](#home-screen-and-widgets): `widgets`, and `widget` (`add`, `remove`, `resize`, `update`,
   `reconfigure`, and `pin` with `answer`), on a home screen that opens with the first one; it needs no
