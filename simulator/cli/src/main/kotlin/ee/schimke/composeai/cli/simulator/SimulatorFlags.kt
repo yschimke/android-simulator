@@ -236,6 +236,7 @@ private val LAUNCH_SWITCH_FLAGS: Set<String> =
     "--prepare",
     "--prepare-runtime",
     "--privacy-canaries",
+    "--relaunch",
     "--screen-lock",
     "--screen-reader",
     "--screensaver",

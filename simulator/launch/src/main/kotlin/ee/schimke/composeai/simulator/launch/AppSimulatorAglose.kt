@@ -1,0 +1,97 @@
+package ee.schimke.composeai.simulator.launch
+
+import java.io.File
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * One app on one device run by [aglose's apksim](https://github.com/aglose/apksim), in a jail:
+ * `android-simulator <apk> --backend aglose`, in place of the simulator's JVM. It answers the same
+ * control channel, less what apksim cannot do, which its `ready` event's `capabilities` say.
+ *
+ * [AppSimulatorApksim] is the Android CLI's apksim, which is unrelated. The app has no network, as
+ * there.
+ */
+public object AppSimulatorAglose {
+  /** What [AppSimulatorHost.agloseApksim]'s backend is called, here and on the command line. */
+  public const val ID: String = "aglose"
+
+  /** The API level apksim's framework is; there is no other. */
+  public const val SDK: Int = 37
+
+  /** The devices whose display apksim can give any size; the others have the one they have. */
+  private val SIZED =
+    setOf(AppSimulatorDevice.PHONE, AppSimulatorDevice.WATCH, AppSimulatorDevice.TV)
+
+  /** The devices it can be. */
+  public val devices: Set<AppSimulatorDevice> =
+    SIZED + setOf(AppSimulatorDevice.CAR, AppSimulatorDevice.XR, AppSimulatorDevice.GLIMMER)
+
+  /** The bridge's own heap: it relays, and reads the app's log and its traffic. */
+  private const val BRIDGE_HEAP = "192m"
+
+  /** Null when [host] can start sessions on it; otherwise why not, in a few words. */
+  public fun unavailableReason(host: AppSimulatorHost): String? {
+    val apksim = host.agloseApksim ?: return "no apksim is installed for it"
+    return AppSimulatorBridge.unavailableReason(host)
+      ?: if (launcher(apksim).canExecute()) null else "$apksim has no apksim"
+  }
+
+  /**
+   * Starts [launch]'s one app on apksim; [onEvent] as [AppSimulatorLauncher.start]'s. Its API level
+   * is [SDK] whatever [launch] says.
+   *
+   * @throws IllegalArgumentException when [launch] is more than one app on one of [devices].
+   * @throws IllegalStateException when [unavailableReason] says why.
+   */
+  public fun start(
+    launch: AppSimulatorLaunch,
+    host: AppSimulatorHost,
+    onEvent: (AppSimulatorDevice, JsonObject) -> Unit = { _, _ -> },
+  ): AppSimulatorSession {
+    val app = AppSimulatorBridge.app(launch, devices, ID)
+    unavailableReason(host)?.let { throw IllegalStateException(it) }
+    val apksim = checkNotNull(host.agloseApksim).absoluteFile
+    return AppSimulatorBridge.start(launch, host, app, onEvent) { place ->
+      AppSimulatorBridge.Plan(
+        command =
+          command(
+            java = place.java,
+            cliJars = place.cliJars,
+            launcher = launcher(apksim),
+            apk = place.apk,
+            device = app.device,
+            setup = launch.setups[app.device],
+            home = place.home,
+            tmp = place.tmp,
+          ),
+        reads = setOf(apksim),
+      )
+    }
+  }
+
+  /** The bridge's command line, its variables set by `env` in the jail. Pure, for tests. */
+  internal fun command(
+    java: File,
+    cliJars: List<File>,
+    launcher: File,
+    apk: File,
+    device: AppSimulatorDevice,
+    setup: AppSimulatorDeviceSetup?,
+    home: File,
+    tmp: File,
+  ): List<String> = buildList {
+    add("/usr/bin/env")
+    // AgloseBridge.LAUNCHER_ENV, in the CLI's module.
+    add("ANDROID_SIMULATOR_AGLOSE_APKSIM=${launcher.path}")
+    add("TMPDIR=${tmp.path}")
+    addAll(AppSimulatorBridge.jvm(java, BRIDGE_HEAP, cliJars, home, tmp))
+    addAll(listOf(apk.path, "--backend", ID, "--control", "stdio", "--headless", "--relaunch"))
+    addAll(listOf("--form-factor", device.formFactor))
+    if (device !in SIZED) return@buildList
+    val preset = setup?.preset
+    if (preset != null) addAll(listOf("--device", preset))
+    else setup?.qualifiers?.let { addAll(listOf("--qualifiers", it)) }
+  }
+
+  private fun launcher(apksim: File) = File(apksim, "apksim")
+}

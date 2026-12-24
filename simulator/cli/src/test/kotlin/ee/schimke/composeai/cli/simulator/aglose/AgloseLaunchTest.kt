@@ -56,6 +56,16 @@ class AgloseLaunchTest {
   private val builds = mutableListOf<List<String>>()
 
   @Test
+  fun `relaunch takes the place of keep-alive, and is this backend's alone`() {
+    val args = arrayOf("a.apk", "--relaunch", "--control", "stdio")
+    assertEquals(
+      listOf("a.apk", "--fresh", "--relaunch"),
+      assertIs<AgloseLaunch.Aglose>(of(*args, "--backend", "aglose")).bridgeArgs,
+    )
+    assertContains(assertIs<AgloseLaunch.Refused>(of(*args)).message, "only for --backend aglose")
+  }
+
+  @Test
   fun `a project's APK is built when none is given, and the bridge gets the project`() {
     val apk = File("built.apk")
     val project = arrayOf("--project", "dir", "--module=wear", "--gradle-arg", "--offline")
