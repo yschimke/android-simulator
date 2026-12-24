@@ -87,7 +87,8 @@ public data class AppSimulatorLaunch(
   public val apks: Map<AppSimulatorDevice, File>,
   /**
    * `--network`: `wifi`, `cellular`, `ethernet`, `vpn`, `captive`, `bluetooth` or `offline`; null
-   * is wifi. A paired watch is on `bluetooth` through its phone.
+   * is wifi. A paired watch is on `wear`: Bluetooth through its phone, else its own Wi-Fi
+   * ([SimulatorJvm.pairedWatchNetwork]).
    */
   public val network: String? = null,
   /** `--launcher`: a home screen (phone) or the watch face and system UI (watch) under the app. */

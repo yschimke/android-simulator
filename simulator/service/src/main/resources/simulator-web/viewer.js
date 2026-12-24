@@ -3408,6 +3408,46 @@
 
   // ---- App: the app's lifecycle and the device's state, as an operator tests them ----------------
   const appDevice = () => $('sim-app-device').value || focused;
+  // The network section shows the picked device's: a watch has its own three radios.
+  let appNetwork = null;
+  $('sim-app-device').addEventListener('change', () => { if (appNetwork) appNetwork(); });
+  function networkTools(s, { row, out, btn, run }) {
+    const body = el('div'); s.appendChild(body); const o = out(s);
+    const press = (b, on) => b.setAttribute('aria-pressed', String(!!on));
+    const group = (parent, label) => { const seg = el('span', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', label); parent.appendChild(seg); return seg; };
+    return () => {
+      const device = appDevice();
+      body.innerHTML = ''; o.hidden = true;
+      let state = {}; const shown = [];
+      const show = (res) => { if (res && res.ok && res.result) { state = res.result; shown.forEach((f) => f()); } };
+      const set = async (args, done) => show(await run(o, 'network', args, done));
+      const toggle = (parent, label, key) => {
+        const b = btn(parent, label, () => set({ [key]: !state[key] }, label + (state[key] ? ' off' : ' on')));
+        shown.push(() => press(b, state[key])); press(b, false);
+      };
+      const choice = (parent, label, options, value, args) => {
+        const seg = group(parent, label);
+        options.forEach(([v, text]) => { const b = btn(seg, text, () => set(args(v), label + ': ' + text)); shown.push(() => press(b, value() === v)); press(b, false); });
+      };
+      const r = row(body);
+      if (device === 'watch') {
+        body.insertBefore(el('p', 'note', 'Automatic picks as Wear OS does: Bluetooth through the phone, then Wi‑Fi, then LTE.'), r);
+        choice(r, 'Network', [['wear', 'Automatic'], ['offline', 'Offline']], () => state.mode, (mode) => ({ mode }));
+        const line = row(body); line.appendChild(el('span', 'note', 'Radios:')); const radios = group(line, 'Radios');
+        toggle(radios, 'Bluetooth', 'bluetooth'); toggle(radios, 'Wi‑Fi', 'wifi'); toggle(radios, 'Airplane mode', 'airplane');
+        const lte = row(body); lte.appendChild(el('span', 'note', 'LTE:'));
+        choice(lte, 'LTE', [['none', 'None'], ['off', 'Off'], ['auto', 'Automatic'], ['on', 'On']], () => state.mobile, (mobile) => (state.mode === 'wear' ? { mobile } : { mode: 'wear', mobile }));
+        const more = group(row(body), 'Options'); toggle(more, 'Wi‑Fi first when charging', 'wifiWhenCharging'); toggle(more, 'Metered', 'metered');
+        const now = el('p', 'note'); body.appendChild(now);
+        const names = { bluetooth: 'Bluetooth, through the phone', wifi: 'Wi‑Fi', cellular: 'LTE' };
+        shown.push(() => { now.textContent = 'Connected by: ' + (state.default ? names[state.default] || state.default : 'nothing'); });
+      } else {
+        choice(r, 'Network', [['wifi', 'Wi‑Fi'], ['cellular', 'Cellular'], ['offline', 'Offline']], () => state.mode, (mode) => ({ mode }));
+        const more = group(r, 'Options'); toggle(more, 'Airplane mode', 'airplane'); toggle(more, 'Metered', 'metered');
+      }
+      if (device) command('network', {}, device).then((res) => { if (device === appDevice()) show(res); });
+    };
+  }
   function renderAppTools(m) {
     const c = new Set(m.commands || []);
     const root = $('sim-app'); root.innerHTML = '';
@@ -3472,18 +3512,7 @@
       s.addEventListener('toggle', () => {});
       list.appendChild(el('p', 'note', 'Refresh to read what the app has been granted.'));
     }
-    if (c.has('network')) {
-      const s = section('Network'); const r = row(s); const o = out(s);
-      const seg = el('span', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Network'); r.appendChild(seg);
-      [['wifi', 'Wi‑Fi'], ['cellular', 'Cellular'], ['offline', 'Offline']].forEach(([mode, label]) => {
-        const b = btn(seg, label, async () => { const res = await run(o, 'network', { mode }, label); if (res && res.ok) seg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
-        b.setAttribute('aria-pressed', 'false');
-      });
-      let airplane = false, metered = false;
-      const air = btn(r, 'Airplane mode', async () => { airplane = !airplane; const res = await run(o, 'network', { airplane }, 'Airplane mode ' + (airplane ? 'on' : 'off')); if (res && res.ok) air.setAttribute('aria-pressed', String(airplane)); else airplane = !airplane; });
-      const met = btn(r, 'Metered', async () => { metered = !metered; const res = await run(o, 'network', { metered }, 'Metered ' + (metered ? 'on' : 'off')); if (res && res.ok) met.setAttribute('aria-pressed', String(metered)); else metered = !metered; });
-      air.setAttribute('aria-pressed', 'false'); met.setAttribute('aria-pressed', 'false');
-    }
+    if (c.has('network')) { appNetwork = networkTools(section('Network'), { row, out, btn, run }); appNetwork(); } else appNetwork = null;
     if (c.has('qualifiers') || c.has('timezone')) {
       const s = section('Language and region');
       const chips = (values, onPick, label) => { const r = row(s); r.setAttribute('aria-label', label); values.forEach(([v, text]) => btn(r, text, () => onPick(v))); return r; };

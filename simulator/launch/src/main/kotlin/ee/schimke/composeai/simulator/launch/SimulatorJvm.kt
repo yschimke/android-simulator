@@ -89,13 +89,25 @@ public object SimulatorJvm {
   public const val PROPERTY_NETWORK: String = "composeai.simulator.network"
 
   /**
-   * A paired watch's network, from the launch's [network] (the phone's): Bluetooth to its phone,
-   * which proxies its traffic, so it has internet only while the phone does; airplane mode is both
-   * devices'. A state file's `devices.watch.network` puts the watch on Wi-Fi of its own.
+   * A paired watch's network, from the launch's [network] (the phone's): `wear`, which chooses as
+   * Wear OS does: Bluetooth through its phone, else Wi-Fi, else LTE where the watch has it (`lte`).
+   * Airplane mode is both devices'. A phone that is `offline` or `captive` has no Wi-Fi the watch
+   * could join either (`no-wifi`). A state file's `devices.watch.network` changes any of it.
    */
   public fun pairedWatchNetwork(network: String?): String =
-    if (network?.split(',')?.any { it.trim() == "airplane" } == true) "bluetooth,airplane"
-    else "bluetooth"
+    network
+      .orEmpty()
+      .split(',')
+      .map { it.trim() }
+      .let { named ->
+        listOfNotNull(
+            "wear",
+            "lte".takeIf { it in named },
+            "no-wifi".takeIf { named.any { it in setOf("offline", "captive", "no-wifi") } },
+            "airplane".takeIf { it in named },
+          )
+          .joinToString(",")
+      }
 
   /** Default startup location: a city name (e.g. `London`), `lat,lng`, or `none`. */
   public const val PROPERTY_LOCATION: String = "composeai.simulator.location"

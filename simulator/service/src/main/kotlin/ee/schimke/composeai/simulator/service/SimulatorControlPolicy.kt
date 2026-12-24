@@ -796,8 +796,11 @@ object SimulatorControlPolicy {
         Spec(
           Tier.OPERATOR,
           mapOf(
-            "mode" to Arg.Text(9, SimulatorAppConfig.NETWORK_MODES.toSet()),
+            "mode" to Arg.Text(9, (SimulatorAppConfig.NETWORK_MODES + "wear").toSet()),
             "wifi" to Arg.Flag,
+            "bluetooth" to Arg.Flag,
+            "mobile" to Arg.Text(4, setOf("none", "off", "auto", "on")),
+            "wifiWhenCharging" to Arg.Flag,
             "data" to Arg.Flag,
             "airplane" to Arg.Flag,
             "metered" to Arg.Flag,

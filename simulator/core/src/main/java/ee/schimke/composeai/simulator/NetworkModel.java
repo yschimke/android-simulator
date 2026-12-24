@@ -33,14 +33,19 @@ public final class NetworkModel {
      * connected, with internet only while the phone has it, and never the home network's names,
      * which the watch's own DNS does not resolve.
      */
-    BLUETOOTH;
+    BLUETOOTH,
+    /**
+     * A watch's own choice between Bluetooth through its phone, Wi-Fi and LTE, as Wear OS makes it
+     * ({@link NetworkModel#wearNetworks}).
+     */
+    WEAR;
 
     String id() {
       return name().toLowerCase(Locale.ROOT);
     }
 
     boolean usesWifi() {
-      return this == WIFI || this == VPN || this == CAPTIVE;
+      return this == WIFI || this == VPN || this == CAPTIVE || this == WEAR;
     }
 
     static Mode of(String id) {
@@ -51,7 +56,7 @@ public final class NetworkModel {
         if (id.equalsIgnoreCase("mobile") || id.equalsIgnoreCase("data")) return CELLULAR;
         if (id.equalsIgnoreCase("none")) return OFFLINE;
         throw new IllegalArgumentException(
-            "network mode is offline, wifi, cellular, ethernet, vpn, captive or bluetooth, not "
+            "network mode is offline, wifi, cellular, ethernet, vpn, captive, bluetooth or wear, not "
                 + id);
       }
     }
@@ -66,7 +71,47 @@ public final class NetworkModel {
     VPN
   }
 
+  /** A watch's cellular radio, in {@link Mode#WEAR}: the watch's Mobile setting. */
+  enum Mobile {
+    /** A watch without LTE. */
+    NONE,
+    OFF,
+    /** On while neither Bluetooth nor Wi-Fi has a network, or an app asks for cellular. */
+    AUTO,
+    /** Always on. */
+    ON;
+
+    String id() {
+      return name().toLowerCase(Locale.ROOT);
+    }
+
+    static Mobile of(String id) {
+      try {
+        return valueOf(id.trim().toUpperCase(Locale.ROOT));
+      } catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException("mobile is none, off, auto or on, not " + id);
+      }
+    }
+  }
+
   Mode mode = Mode.WIFI;
+  Mobile mobile = Mobile.NONE;
+
+  /**
+   * Whether a charging watch prefers Wi-Fi to its phone's Bluetooth, as Wear OS does. Off by
+   * default: a simulated device starts on a charger, and a watch is mostly used off one.
+   */
+  boolean wifiWhenCharging;
+
+  /** Whether the device is on a charger, for {@link #wifiWhenCharging}. */
+  boolean charging;
+
+  /** Whether an app's {@code requestNetwork} asks for Wi-Fi: a watch turns it on for that. */
+  boolean wifiRequested;
+
+  /** Whether an app's {@code requestNetwork} asks for cellular. */
+  boolean cellularRequested;
+
   boolean airplane;
   boolean wifiRadio = true;
 
@@ -137,9 +182,36 @@ public final class NetworkModel {
       case BLUETOOTH:
         if (!airplane && bluetoothRadio && phoneConnected) up.add(Transport.BLUETOOTH);
         break;
+      case WEAR:
+        return wearNetworks();
       case OFFLINE:
         break;
     }
+    return up;
+  }
+
+  /**
+   * The networks a watch has up, default last, as Wear OS's connectivity service decides (its
+   * {@code WearWifiMediator}, {@code WearCellularMediator} and proxy network scores, published with
+   * the Android 9 and 10 SDK sources). Bluetooth through the phone is preferred, and is a network
+   * only while the phone has internet. While it is up the other radios stay off, unless an app
+   * requests one. Without it Wi-Fi comes up, then LTE where Wi-Fi has nothing to join. On a charger
+   * Wi-Fi comes up too and outranks Bluetooth ({@link #wifiWhenCharging}).
+   */
+  private List<Transport> wearNetworks() {
+    boolean proxy = !airplane && bluetoothRadio && phoneConnected && phoneInternet;
+    boolean onCharger = wifiWhenCharging && charging;
+    boolean wifi = wifiRadio && wifiConnected && (!proxy || wifiRequested || onCharger);
+    boolean cellular =
+        !airplane
+            && data
+            && (mobile == Mobile.ON
+                || (mobile == Mobile.AUTO && (cellularRequested || (!proxy && !wifi))));
+    List<Transport> up = new ArrayList<>();
+    if (cellular) up.add(Transport.CELLULAR);
+    if (proxy && onCharger) up.add(Transport.BLUETOOTH);
+    if (wifi) up.add(Transport.WIFI);
+    if (proxy && !onCharger) up.add(Transport.BLUETOOTH);
     return up;
   }
 

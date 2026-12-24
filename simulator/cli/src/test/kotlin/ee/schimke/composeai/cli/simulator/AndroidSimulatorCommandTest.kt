@@ -1186,16 +1186,21 @@ class LaunchCommandTest {
     assertTrue(watchOptions.globalStatusBar)
     assertEquals("com.example.watch/.AnalogFace", watchOptions.watchface)
     assertEquals(listOf(".WeatherTile"), watchOptions.tiles)
-    // The watch reaches the internet over Bluetooth through its phone.
+    // The watch picks its own network, Bluetooth through its phone first.
     assertNull(phoneOptions.network)
-    assertEquals("bluetooth", watchOptions.network)
+    assertEquals("wear", watchOptions.network)
   }
 
   @Test
-  fun `a paired watch is on Bluetooth, in airplane mode when the phone is`() {
-    assertEquals("bluetooth", SimulatorJvm.pairedWatchNetwork(null))
-    assertEquals("bluetooth", SimulatorJvm.pairedWatchNetwork("cellular"))
-    assertEquals("bluetooth,airplane", SimulatorJvm.pairedWatchNetwork("wifi,airplane"))
+  fun `a paired watch picks its network as Wear OS does, given what the phone has`() {
+    assertEquals("wear", SimulatorJvm.pairedWatchNetwork(null))
+    assertEquals("wear", SimulatorJvm.pairedWatchNetwork("cellular"))
+    assertEquals("wear,airplane", SimulatorJvm.pairedWatchNetwork("wifi,airplane"))
+    assertEquals("wear,lte", SimulatorJvm.pairedWatchNetwork("wifi, lte"))
+    assertEquals("wear,lte,no-wifi", SimulatorJvm.pairedWatchNetwork("wear,lte,no-wifi"))
+    // Nothing for either to reach.
+    assertEquals("wear,no-wifi", SimulatorJvm.pairedWatchNetwork("offline"))
+    assertEquals("wear,no-wifi", SimulatorJvm.pairedWatchNetwork("captive"))
   }
 
   @Test
