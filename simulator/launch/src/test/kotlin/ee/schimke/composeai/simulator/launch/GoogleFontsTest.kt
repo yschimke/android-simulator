@@ -3,7 +3,6 @@ package ee.schimke.composeai.simulator.launch
 import java.io.File
 import java.io.IOException
 import java.net.URI
-import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -13,6 +12,7 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Rule
+import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /** [GoogleFonts]: what a simulator's `font` event asks for, and how the cache is filled. */

@@ -20,8 +20,6 @@ dependencies {
   testImplementation(kotlin("test"))
 }
 
-tasks.withType<Test>().configureEach { useJUnitPlatform() }
-
 // The panels here that draw themselves (`PanelDocuments`), captured at build time into
 // `simulator-panels/<id>.rc` for the plugin that owns each panel to ship as a resource: the
 // capture runs on this JVM with Compose and Skia, which the Android sandbox the plugin runs in

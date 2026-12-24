@@ -3,10 +3,10 @@ package ee.schimke.composeai.simulator.launch
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.junit.Rule
+import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /** [FlutterEngines.resolve]: a Flutter debug APK's engine, from a provisioned directory. */
