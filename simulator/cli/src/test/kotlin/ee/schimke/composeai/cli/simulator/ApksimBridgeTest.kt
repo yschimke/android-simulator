@@ -691,6 +691,32 @@ class ApksimBridgeTest {
   }
 
   @Test
+  fun `with relaunch a quit still ends the app`() {
+    val state = tmp.newFolder()
+    val exits = mutableListOf<Int>()
+    session(
+      null,
+      state,
+      """{"id":1,"cmd":"quit"}""",
+      """{"id":2,"cmd":"apksim","args":["version"]}""",
+      """{"id":3,"cmd":"wait","ms":500}""",
+      relaunch = true,
+      exits = exits,
+    )
+    assertThat(exits).containsExactly(0)
+    assertThat(File(state, "launches").readText().trim()).isEqualTo("1")
+  }
+
+  @Test
+  fun `a log read from a cursor holds every line since`() {
+    val log = ApksimLog()
+    val lines = (1..500).map { "line $it" }
+    log.update(lines)
+    val dump = log.dump(buildJsonObject { put("since", 1) })
+    assertThat(dump["lines"]!!.jsonArray).hasSize(499)
+  }
+
+  @Test
   fun `with relaunch an app that cannot start again ends the bridge`() {
     val state = tmp.newFolder()
     File(state, "fail-launch-2").createNewFile()

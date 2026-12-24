@@ -75,6 +75,8 @@ internal class ApksimBridge(
   private val profileInfo = linkedMapOf<String, JsonPrimitive>()
   private val control = controlSocket?.let(::ApksimControl)
   @Volatile private var socketFailed = false
+  /** An accepted `quit` ends the app for good: [relaunch] is for one that finished by itself. */
+  @Volatile private var quitting = false
   /** Held by a request, and by a [relaunch] throughout, so neither sees the other's half. */
   private val turn = ReentrantLock(/* fair= */ true)
   private val log = ApksimLog()
@@ -145,6 +147,7 @@ internal class ApksimBridge(
   }
 
   private fun finish(): Int {
+    quitting = true
     app?.let(::stop)
     control?.close()
     return 0
@@ -193,7 +196,7 @@ internal class ApksimBridge(
       var code = process.waitFor()
       var reason = exitReason(code)
       val ranMs = (System.nanoTime() - startedAt) / 1_000_000
-      val again = relaunch && code == 0 && ranMs >= relaunchAfterMs
+      val again = relaunch && !quitting && code == 0 && ranMs >= relaunchAfterMs
       if (again && startAgain(process)) return@thread
       synchronized(lifecycle) {
         val failed =
@@ -345,7 +348,13 @@ internal class ApksimBridge(
       "logcat" -> logcat(request)
       "quit" ->
         if (ended != null) buildJsonObject { put("quit", "the app had ended; the bridge ends") }
-        else text(ctl("quit")).let { buildJsonObject { put("quit", it) } }
+        else {
+          quitting = true
+          runCatching { text(ctl("quit")) }
+            .onFailure { quitting = false }
+            .getOrThrow()
+            .let { buildJsonObject { put("quit", it) } }
+        }
       "restart" -> restart(request)
       // An escape hatch for what is not mapped yet: `{"cmd":"apksim","args":["dumpsys","window"]}`.
       "apksim" -> {

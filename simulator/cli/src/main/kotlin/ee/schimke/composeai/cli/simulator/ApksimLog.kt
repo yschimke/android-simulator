@@ -66,7 +66,7 @@ internal class ApksimLog(private val capacity: Int = CAPACITY) {
           LEVELS.indexOf(parts?.get(3) ?: "V") >= least &&
             regex?.containsMatchIn(parts?.get(5) ?: line) != false
         }
-    val shown = matched.takeLast((int("tail") ?: int("lines") ?: DEFAULT_TAIL).coerceAtLeast(0))
+    val shown = matched.takeLast((int("tail") ?: int("lines") ?: CAPACITY).coerceAtLeast(0))
     return buildJsonObject {
       put("lines", JsonArray(shown.map { JsonPrimitive(it.first) }))
       put(
@@ -98,7 +98,6 @@ internal class ApksimLog(private val capacity: Int = CAPACITY) {
     const val CAPACITY = 2_000
     /** How many of the last lines must match for a read to join the one before it. */
     private const val JOIN = 8
-    private const val DEFAULT_TAIL = 200
     private const val LEVELS = "VDIWEF"
 
     /** `12-24 12:03:35.981 20354 20355 W tag: message`. */
