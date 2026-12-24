@@ -1,39 +1,31 @@
 {
   "entries": [
     {
-      "annotatedBasename": "ConferencesPreview_Conferences-408e2048.a11y.png",
-      "cleanBasename": "ConferencesPreview_Conferences-408e2048.png",
+      "annotatedBasename": "InspectedScreenPreview-a497c61b.a11y.png",
+      "cleanBasename": "InspectedScreenPreview-a497c61b.png",
       "findings": [],
-      "functionName": "ConferencesPreview",
-      "module": "redraw",
-      "previewId": "ee.schimke.composeai.samples.redraw.MainActivityKt.ConferencesPreview_Conferences",
-      "rendersDir": "redraw",
-      "sourceFile": "src/main/kotlin/ee/schimke/composeai/samples/redraw/MainActivity.kt",
-      "variant": ""
-    },
-    {
-      "annotatedBasename": "SessionsDesignedPreview_Sessions_design_loaded-c6e57fa1.a11y.png",
-      "cleanBasename": "SessionsDesignedPreview_Sessions_design_loaded-c6e57fa1.png",
-      "findings": [],
-      "functionName": "SessionsDesignedPreview",
-      "module": "redraw",
-      "previewId": "ee.schimke.composeai.samples.redraw.MainActivityKt.SessionsDesignedPreview_Sessions, design loaded",
-      "rendersDir": "redraw",
-      "sourceFile": "src/main/kotlin/ee/schimke/composeai/samples/redraw/MainActivity.kt",
-      "variant": ""
-    },
-    {
-      "annotatedBasename": "SessionsLoadingPreview_Sessions_design_loading-162ac9e7.a11y.png",
-      "cleanBasename": "SessionsLoadingPreview_Sessions_design_loading-162ac9e7.png",
-      "findings": [],
-      "functionName": "SessionsLoadingPreview",
-      "module": "redraw",
-      "previewId": "ee.schimke.composeai.samples.redraw.MainActivityKt.SessionsLoadingPreview_Sessions, design loading",
-      "rendersDir": "redraw",
-      "sourceFile": "src/main/kotlin/ee/schimke/composeai/samples/redraw/MainActivity.kt",
+      "functionName": "InspectedScreenPreview",
+      "module": "inspected",
+      "previewId": "ee.schimke.composeai.samples.inspected.MainActivityKt.InspectedScreenPreview",
+      "rendersDir": "inspected",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/samples/inspected/MainActivity.kt",
       "variant": ""
     }
   ],
   "scope": "changed-previews",
-  "status": "atf-unavailable"
+  "status": "atf-unavailable",
+  "uncheckedPreviews": [
+    {
+      "module": "redraw",
+      "previewId": "ee.schimke.composeai.samples.redraw.MainActivityKt.ConferencesPreview_Conferences"
+    },
+    {
+      "module": "redraw",
+      "previewId": "ee.schimke.composeai.samples.redraw.MainActivityKt.SessionsDesignedPreview_Sessions, design loaded"
+    },
+    {
+      "module": "redraw",
+      "previewId": "ee.schimke.composeai.samples.redraw.MainActivityKt.SessionsLoadingPreview_Sessions, design loading"
+    }
+  ]
 }
