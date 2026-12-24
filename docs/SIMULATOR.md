@@ -187,7 +187,7 @@ export ANDROID_SIMULATOR_BACKEND=aglose                      # every launch it c
 ```
 
 The launch options it takes are `--control stdio`, `--window`, `--headless`, `--form-factor` (phone,
-wear, tv), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
+wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
 `--font-scale`, `--one-process`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`, and
 `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
@@ -286,6 +286,20 @@ error here too.
   `tap` (by `slot`). With no face, `complication` asks one of the app's sources for its data and `tap` fires it, but
   nothing is drawn. Faces need a build of our fork later than 2026.12.23.4, like the watch's
   screens.
+
+- [App widgets](#home-screen-and-widgets): `widgets`, and `widget` (`add`, `remove`, `resize`, `update`,
+  `reconfigure`, and `pin` with `answer`), on a home screen that opens with the first one; it needs no
+  `--launcher`.
+- A headset (`--form-factor xr`): `xr`, with `space`, the view, the head, `focus`, `roomGuides`,
+  `passthroughOpacity` and the `action`s. A panel's `bounds` are its place on the screen.
+- AI glasses: `glasses` (the state, and `action: camera`) and `touchpad` (`gesture` only). An app with a
+  phone half and an activity for the glasses runs that activity on their own screen, and with
+  `--form-factor phone` its phone half with glasses connected: `screenshot` takes their `display`, which
+  `glasses` names, while `hierarchy` and `tap` are the phone's.
+- A car app (`--form-factor car`) opens on its Car App Library screens.
+
+Widgets, the headset, the glasses and the car need a build of our fork later than 2026.12.23.4: with the
+one that is downloaded, those form factors are refused.
 
 apksim has nothing behind a named `place`. `--frames FILE` writes the live screen in the desktop
 window's shared frame format, from the raw pixels that apksim shares, so no frame is encoded or
