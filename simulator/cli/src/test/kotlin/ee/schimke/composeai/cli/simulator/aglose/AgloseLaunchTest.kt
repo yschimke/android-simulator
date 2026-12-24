@@ -2,6 +2,7 @@ package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -22,6 +23,8 @@ class AgloseLaunchTest {
     glasses: Boolean = true,
     stopsClock: Boolean = true,
     cutouts: Boolean = true,
+    snapshot: File? = null,
+    startsFromData: Boolean = true,
   ) =
     AgloseLaunch.of(
       args.toList(),
@@ -36,6 +39,8 @@ class AgloseLaunchTest {
       glasses = { glasses },
       stopsClock = { stopsClock },
       cutouts = { cutouts },
+      snapshot = { name, _ -> snapshot ?: error("no snapshot by the name $name") },
+      startsFromData = { startsFromData },
     )
 
   @Test
@@ -44,6 +49,25 @@ class AgloseLaunchTest {
     assertEquals(listOf("--cutout", "hole"), AgloseBridge.passed(bridge))
     val without = of("a.apk", "--cutout", "tall", "--backend", "aglose", cutouts = false)
     assertContains(assertIs<AgloseLaunch.Refused>(without).message, "no --cutout")
+  }
+
+  @Test
+  fun `a launch starts from a snapshot that apksim saved, and from no other`() {
+    val dir = Files.createTempDirectory("snapshot").toFile()
+    fun launch(startsFromData: Boolean = true, snapshot: File? = dir) =
+      of(
+        *arrayOf("a.apk", "--from-snapshot", "onboarded", "--backend", "aglose"),
+        snapshot = snapshot,
+        startsFromData = startsFromData,
+      )
+    fun refusal(launch: AgloseLaunch) = assertIs<AgloseLaunch.Refused>(launch).message
+    assertContains(refusal(launch()), "saved in the simulator")
+    dir.resolve("apksim-data.json").writeText("{}")
+    val args = assertIs<AgloseLaunch.Aglose>(launch()).bridgeArgs
+    assertEquals(listOf("a.apk", "--fresh", "--data-from", dir.path), args.take(4))
+    assertContains(refusal(launch(startsFromData = false)), "has no snapshots")
+    assertContains(refusal(launch(snapshot = null)), "by the name onboarded")
+    dir.deleteRecursively()
   }
 
   private fun bridge(

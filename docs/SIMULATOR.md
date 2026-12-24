@@ -190,13 +190,17 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout` and `--from-snapshot`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
 Gradle project stays in this simulator and says why, and `--backend robolectric` puts one launch
 back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check --backend aglose` runs the common checks there; `findings`, which it has no command for, is skipped with the reason. `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
+
+[Named snapshots](#named-snapshots) work there too, on a newer build. apksim keeps them in a layout of its own, so a
+launch starts only from a snapshot that its own backend saved; `list` says which with `backend`. The app's keystore
+keys are in them, and a `--state` document is not.
 
 An app's [other processes](#an-apps-other-processes) run there too, each an apksim of its own (about
 190 MB) that starts when something first calls into it. Services, receivers and providers run in

@@ -54,9 +54,10 @@ internal class AgloseBridge(
   private lateinit var app: AgloseApp
   private val log = AgloseLog()
 
-  /** Starts the app and says `ready`. */
-  fun start(fresh: Boolean) {
-    app = started(fresh)
+  /** Starts the app, on the data saved in [from] when there is one, and says `ready`. */
+  fun start(fresh: Boolean, from: String? = null) {
+    // This start's alone: a `restart` keeps the app's own data since, or clears it.
+    app = started(fresh, more = from?.let { listOf(AgloseSnapshots.FROM, it) }.orEmpty())
     google.started()
     http.started(record = inspectNetwork)
     emit(
@@ -96,14 +97,18 @@ internal class AgloseBridge(
   /** The app whose exit is this bridge's doing, not its own. */
   @Volatile private var retired: AgloseApp? = null
 
-  private fun started(fresh: Boolean, activity: Boolean = true): AgloseApp {
+  private fun started(
+    fresh: Boolean,
+    activity: Boolean = true,
+    more: List<String> = emptyList(),
+  ): AgloseApp {
     val run = AgloseLog.Run()
     val kept =
       clock.options() +
         (animatorScale?.let { listOf("--anim-scale", it) } ?: emptyList()) +
         (permissionPolicy?.let { listOf("--permissions", it) } ?: emptyList()) +
         (device.cutout?.let { listOf("--cutout", it) } ?: emptyList())
-    val options = if (activity) kept else kept + NO_ACTIVITY
+    val options = (if (activity) kept else kept + NO_ACTIVITY) + more
     val started = launch(fresh, options) { log.add(it, run) }
     if (car) started.command("car show")
     run.pid = started.pid
@@ -217,6 +222,7 @@ internal class AgloseBridge(
       in AgloseHttp.FIELDS -> http.handle(request)
       in AgloseFiles.FIELDS -> files.handle(request)
       in AgloseData.FIELDS -> data.handle(cmd, request)
+      in AgloseSnapshots.FIELDS -> snapshots.handle(request)
       else -> device.handle(cmd, request).also { if (cmd == "permissions") keepPolicy(request) }
     }
   }
@@ -251,6 +257,7 @@ internal class AgloseBridge(
   private val http = AgloseHttp(event = ::emit) { app }
   private val files = AgloseFiles { app }
   private val data = AgloseData(files::names) { app }
+  private val snapshots = AgloseSnapshots { app }
   private val surfaces = AgloseSurfaces { app }
 
   private fun info(): JsonObject {
@@ -553,7 +560,8 @@ internal class AgloseBridge(
         AgloseGoogle.FIELDS +
         AgloseHttp.FIELDS +
         AgloseFiles.FIELDS +
-        AgloseData.FIELDS
+        AgloseData.FIELDS +
+        AgloseSnapshots.FIELDS
 
     private val NO_CAMERA = setOf("wear", "watch", "tv")
     private const val NO_ACTIVITY = "--no-activity"
@@ -653,7 +661,7 @@ internal class AgloseBridge(
           playServices = playServices,
         )
       try {
-        bridge.start(fresh = "--fresh" in rest)
+        bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
       } catch (e: Exception) {
         fail("the app did not start: ${e.message}")
       }
@@ -677,7 +685,7 @@ internal class AgloseBridge(
     private const val USAGE =
       """usage: android-simulator aglose-bridge <app.apk> [--apksim <launcher>] [--device NAME|WxH@D]
                                        [--locale xx-YY] [--appearance dark|light]
-                                       [--font-scale N] [--fresh] [--launcher]
+                                       [--font-scale N] [--fresh] [--data-from DIR] [--launcher]
                                        [--watchface FACE] [--activity PKG/CLASS]
                                        [--glasses] [--car]
                                        [--permissions grant|deny|ask]
@@ -703,6 +711,7 @@ ordinary options.
 --locale, --appearance, --font-scale, --location LAT,LNG, --anr-timeout SECONDS, --debug PORT,
 --build FIELD=VALUE (repeatable)       as apksim's own
 --fresh              wipe the app's data first
+--data-from DIR      start on a copy of the data in DIR, a snapshot that the `snapshot` command saved
 --launcher           on a watch, its own screens around the app: a watch face, the list of apps,
                      notifications and tiles (not in the apksim build this version downloads)
 --watchface FACE     start on this watch face instead of an activity: a class of the app's, or an

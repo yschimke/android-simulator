@@ -4,6 +4,7 @@ import ee.schimke.composeai.cli.FlutterHostEngine
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.aglose.AgloseBridge
 import ee.schimke.composeai.cli.simulator.aglose.AgloseLaunch
+import ee.schimke.composeai.cli.simulator.aglose.AgloseSnapshots
 import ee.schimke.composeai.cli.simulator.browser.BrowserBroker
 import ee.schimke.composeai.cli.simulator.browser.BrowserLaunch
 import ee.schimke.composeai.cli.simulator.desktop.ApkLauncherInfo
@@ -1372,6 +1373,11 @@ class AndroidSimulatorCommand(
         if (desktop) fail("--desktop keeps the app's data in its profile; drop --from-snapshot")
         runCatching { NamedSnapshots.resolve(value, hostApk?.let(ApkFormFactor::packageOf)) }
           .getOrElse { fail(it.message ?: "invalid --from-snapshot") }
+          .also {
+            if (File(it, AgloseSnapshots.ABOUT).isFile) {
+              fail("--from-snapshot $value: saved on apksim; start it with --backend aglose")
+            }
+          }
       }
     val formFactor =
       args.flagValue("--form-factor")?.let {
