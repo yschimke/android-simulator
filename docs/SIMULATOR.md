@@ -431,7 +431,8 @@ error here too.
   `--form-factor phone` its phone half with glasses connected: `screenshot` takes their `display`, which
   `glasses` names, while `hierarchy` and `tap` are the phone's.
 - A car app (`--form-factor car`) opens on its Car App Library screens, drawn by our plugin for apksim
-  ([`simulator/apksim-plugins`](../simulator/apksim-plugins/README.md)), which the distribution carries.
+  ([`simulator/apksim-plugins`](../simulator/apksim-plugins/README.md)), which the distribution carries. So is
+  a headset's room (`--form-factor xr`).
 
 Widgets, the headset, the glasses and the car need a build of our fork later than 2026.12.23.4: with the
 one that is downloaded, those form factors are refused.
