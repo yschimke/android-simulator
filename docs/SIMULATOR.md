@@ -201,6 +201,9 @@ The app is not sandboxed, and starts with no data; when it ends, a control clien
 [Named snapshots](#named-snapshots) work there too, on a newer build. apksim keeps them in a layout of its own, so a
 launch starts only from a snapshot that its own backend saved; `list` says which with `backend`. The app's keystore
 keys are in them, and a `--state` document is not.
+`backup` and `restore` work there on a newer build still. Android's own backup code picks the files, in the app's agent
+where it has one. A set is in apksim's layout too, `excludedFiles` only counts what was left out, and Play services' data is
+not in it.
 
 An app's [other processes](#an-apps-other-processes) run there too, each an apksim of its own (about
 190 MB) that starts when something first calls into it. Services, receivers and providers run in

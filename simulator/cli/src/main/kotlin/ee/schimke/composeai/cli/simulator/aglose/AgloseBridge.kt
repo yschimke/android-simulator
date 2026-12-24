@@ -223,6 +223,7 @@ internal class AgloseBridge(
       in AgloseFiles.FIELDS -> files.handle(request)
       in AgloseData.FIELDS -> data.handle(cmd, request)
       in AgloseSnapshots.FIELDS -> snapshots.handle(request)
+      in AgloseBackup.FIELDS -> backup.handle(cmd, request)
       else -> device.handle(cmd, request).also { if (cmd == "permissions") keepPolicy(request) }
     }
   }
@@ -258,6 +259,8 @@ internal class AgloseBridge(
   private val files = AgloseFiles { app }
   private val data = AgloseData(files::names) { app }
   private val snapshots = AgloseSnapshots { app }
+  private val backup =
+    AgloseBackup(restart = { restart(keepData = false, reason = "restore", from = it) }) { app }
   private val surfaces = AgloseSurfaces { app }
 
   private fun info(): JsonObject {
@@ -465,15 +468,25 @@ internal class AgloseBridge(
   }
 
   /** The app's process again; its data is kept unless `keepData` is false. */
-  private fun restart(keepData: Boolean, activity: Boolean = true): JsonObject {
+  private fun restart(
+    keepData: Boolean,
+    activity: Boolean = true,
+    reason: String = "restart",
+    from: File? = null,
+  ): JsonObject {
     val start = System.nanoTime()
     close()
-    app = started(fresh = !keepData, activity)
+    app =
+      started(
+        fresh = !keepData,
+        activity,
+        from?.let { listOf(AgloseSnapshots.FROM, it.path) }.orEmpty(),
+      )
     google.started()
     size?.let(app::command)
     http.started(record = false)
     return buildJsonObject {
-      put("reason", "restart")
+      put("reason", reason)
       put("keptData", keepData)
       put("totalMs", (System.nanoTime() - start) / 1_000_000)
       put("info", info())
@@ -561,7 +574,8 @@ internal class AgloseBridge(
         AgloseHttp.FIELDS +
         AgloseFiles.FIELDS +
         AgloseData.FIELDS +
-        AgloseSnapshots.FIELDS
+        AgloseSnapshots.FIELDS +
+        AgloseBackup.FIELDS
 
     private val NO_CAMERA = setOf("wear", "watch", "tv")
     private const val NO_ACTIVITY = "--no-activity"
