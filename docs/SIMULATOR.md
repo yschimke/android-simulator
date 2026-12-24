@@ -328,7 +328,9 @@ error here too.
   `data` and `notification`, `fcmToken`), `sms` (`from` and `body`, to Play services' SMS Retriever and
   User Consent only: with no app waiting there it is an error, as apksim delivers no text messages) and `gmsLocation` (`lat`
   and `lng`, `available`, `settingsEnabled`, `activity` with `confidence`, which stays until `clear`,
-  and `geofence` with `transition`; it needs a build of our fork with `gms-location`). Google sign-in and the Wearable
+  and `geofence` with `transition`; it needs a build of our fork with `gms-location`), and `pay` (as the simulator's,
+  with `error` and `developer_error` as Google's 8 and 10; `clear` leaves the saved passes; it needs a build of our fork
+  with `--experimental-gms-wallet`). Google sign-in and the Wearable
   Data Layer are answered too, and a sign-in or a passkey takes the current account without asking, as here by
   default. Each reply has apksim's own words as `status`. All but `firebase` need a build of our
   fork later than 2026.12.23.4, which the bridge looks for by itself.

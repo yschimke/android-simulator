@@ -1423,6 +1423,36 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `Google Pay pays with the simulator's card until told otherwise`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    assertTrue("pay sheet ok" in app.sent)
+    assertTrue("pay card VISA 4242" in app.sent)
+    app.answers["pay"] =
+      "ready=on sheet=error 10 card=MASTERCARD 4242 token=a b paid=2 passes=cancel 8 " +
+        "saved=[genericObjects 1.a, offerObjects 1.b]"
+    val state =
+      googleResult(
+        """{"cmd":"pay","readyToPay":true,"outcome":"developer_error","cardLast4":"4242",""" +
+          """"paymentToken":"a b","savePassesOutcome":"canceled"}""",
+      )
+    assertEquals(
+      listOf("pay ready on", "pay sheet error 10", "pay passes cancel", "pay") +
+        listOf("pay card MASTERCARD 4242", "pay token a b", "pay"),
+      app.sent.takeLast(7),
+    )
+    assertEquals(
+      """{"readyToPay":true,"payApiAvailable":true,"outcome":"developer_error",""" +
+        """"cardNetwork":"MASTERCARD","cardLast4":"4242","paymentToken":"a b",""" +
+        """"savePassesOutcome":"canceled","payments":2,"savedPassesCount":2""",
+      state.toString().substringBefore(",\"status\""),
+    )
+    googleResult("""{"cmd":"pay","action":"clear"}""")
+    assertTrue("pay token default" in app.sent)
+    assertContains(googleError("""{"cmd":"pay","outcome":"maybe"}"""), "not maybe")
+  }
+
+  @Test
   fun `Play services' location, activity and geofences`() {
     withGoogle.start(fresh = true)
     val app = google.single()
