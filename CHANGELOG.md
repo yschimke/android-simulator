@@ -1,5 +1,49 @@
 # Changelog
 
+## [1.28.0](https://github.com/yschimke/android-simulator/compare/v1.27.0...v1.28.0) (2026-12-24)
+
+
+### Features
+
+* **simulator:** backup and restore on the aglose backend ([#765](https://github.com/yschimke/android-simulator/issues/765)) ([7d7b1e9](https://github.com/yschimke/android-simulator/commit/7d7b1e9ecb8a67e22abf32c066fca7c59384601b))
+* **simulator:** camera, screen recording, network and files on the aglose backend ([#753](https://github.com/yschimke/android-simulator/issues/753)) ([133f3fb](https://github.com/yschimke/android-simulator/commit/133f3fb0fc3f14d653ed3bf5af52e65a7c5cb588))
+* **simulator:** composition, theme, StrictMode and leaks on the aglose backend ([#775](https://github.com/yschimke/android-simulator/issues/775)) ([4f12fbf](https://github.com/yschimke/android-simulator/commit/4f12fbf3cfa78ad09fa5145868cd613c5a97c18f))
+* **simulator:** content providers, the error report and findings on the aglose backend ([#774](https://github.com/yschimke/android-simulator/issues/774)) ([d812256](https://github.com/yschimke/android-simulator/commit/d8122562e642ebb04d1c68850c7c79296e5e7441))
+* **simulator:** cutouts, keyboard, toasts, lock screen and navigation bar on the aglose backend ([#759](https://github.com/yschimke/android-simulator/issues/759)) ([d1cf8ca](https://github.com/yschimke/android-simulator/commit/d1cf8ca01332d624a6d7206df9bc157432109c6d))
+* **simulator:** give a watch Bluetooth, Wi-Fi and optional LTE, chosen as Wear OS does ([#744](https://github.com/yschimke/android-simulator/issues/744)) ([ee9ef3e](https://github.com/yschimke/android-simulator/commit/ee9ef3e03eaae4ab94c58e740097fe2fc2e31595))
+* **simulator:** golden screenshots and the common checks on the aglose backend ([#757](https://github.com/yschimke/android-simulator/issues/757)) ([35cc4c9](https://github.com/yschimke/android-simulator/commit/35cc4c9e782f96fd03a134cedb2b11c916f31210))
+* **simulator:** Google accounts, passkeys and ads on the aglose backend ([#755](https://github.com/yschimke/android-simulator/issues/755)) ([5383019](https://github.com/yschimke/android-simulator/commit/5383019a8e7949022d88aeb3fa3dda00a84018e0))
+* **simulator:** Google Cast on the aglose backend ([#764](https://github.com/yschimke/android-simulator/issues/764)) ([5615506](https://github.com/yschimke/android-simulator/commit/5615506edd8e34f4f0af8d7a879c2d080d1121f0))
+* **simulator:** Google Home on the aglose backend ([#770](https://github.com/yschimke/android-simulator/issues/770)) ([8e57638](https://github.com/yschimke/android-simulator/commit/8e57638a6c3f99e42b776ca66bba8cef48abff93))
+* **simulator:** Google Pay on the aglose backend ([#761](https://github.com/yschimke/android-simulator/issues/761)) ([74fa862](https://github.com/yschimke/android-simulator/commit/74fa862534c135efcf9164c71a5c47850e811882))
+* **simulator:** Google Play services on the aglose backend ([#752](https://github.com/yschimke/android-simulator/issues/752)) ([9d68329](https://github.com/yschimke/android-simulator/commit/9d68329d9a22e4ea385dcfe504e195a03c22c9c8))
+* **simulator:** Health Services and other processes on the aglose backend ([#751](https://github.com/yschimke/android-simulator/issues/751)) ([a8986a5](https://github.com/yschimke/android-simulator/commit/a8986a5312b506ae29bf42f18cde9198f3d2ffea))
+* **simulator:** launch options, databases and preferences on the aglose backend ([#756](https://github.com/yschimke/android-simulator/issues/756)) ([9480e1a](https://github.com/yschimke/android-simulator/commit/9480e1a9b0a4932279807eb2b8f72173dc783a16))
+* **simulator:** let every page viewer set a watch's network ([#768](https://github.com/yschimke/android-simulator/issues/768)) ([54e2f0e](https://github.com/yschimke/android-simulator/commit/54e2f0e6be3d663feca63642c64979d9eb6187ee))
+* **simulator:** live reload, and watch and TV sizes, on the aglose backend ([#773](https://github.com/yschimke/android-simulator/issues/773)) ([6005bf8](https://github.com/yschimke/android-simulator/commit/6005bf83aeb3ac2d3f7e750e849881e0d84f2eea))
+* **simulator:** move the aglose backend to our Linux build 2026.12.23.3 ([#742](https://github.com/yschimke/android-simulator/issues/742)) ([d398bb1](https://github.com/yschimke/android-simulator/commit/d398bb1359c95ac1df53360c3770a516e222231d))
+* **simulator:** move the aglose backend to our Linux build 2026.12.23.4 ([#743](https://github.com/yschimke/android-simulator/issues/743)) ([e2f25d6](https://github.com/yschimke/android-simulator/commit/e2f25d662e306b6e95f136e517c6b798b85c911d))
+* **simulator:** named snapshots on the aglose backend ([#763](https://github.com/yschimke/android-simulator/issues/763)) ([5de6e39](https://github.com/yschimke/android-simulator/commit/5de6e394931e6ee1e55d332bcbf7d6668dc6d396))
+* **simulator:** Nearby Connections on the aglose backend ([#766](https://github.com/yschimke/android-simulator/issues/766)) ([ea67697](https://github.com/yschimke/android-simulator/commit/ea676972447c1a9bc03446649f49d688cc9bc6c5))
+* **simulator:** scenarios on the aglose backend ([#776](https://github.com/yschimke/android-simulator/issues/776)) ([e37a8e3](https://github.com/yschimke/android-simulator/commit/e37a8e36a3755d27e09f678acef513fb293783df))
+* **simulator:** settings, shell, packages, pickers and process death on the aglose backend ([#747](https://github.com/yschimke/android-simulator/issues/747)) ([3b31194](https://github.com/yschimke/android-simulator/commit/3b31194d103f9e544899e668e35d1e5730c58c45))
+* **simulator:** several apps on one device on the aglose backend ([#769](https://github.com/yschimke/android-simulator/issues/769)) ([43252b8](https://github.com/yschimke/android-simulator/commit/43252b8adaea44eceea0a7d3aff5f761a1f3f6a2))
+* **simulator:** SMS codes and Play services location on the aglose backend ([#758](https://github.com/yschimke/android-simulator/issues/758)) ([238bea4](https://github.com/yschimke/android-simulator/commit/238bea4a0930563700d9f6aa1e18b14be6fdc1b3))
+* **simulator:** the watch's own screens and notification replies on the aglose backend ([#748](https://github.com/yschimke/android-simulator/issues/748)) ([cacb8c8](https://github.com/yschimke/android-simulator/commit/cacb8c801ce8c54d309c01f5926f91260366975a))
+* **simulator:** watch faces and complications on the aglose backend ([#750](https://github.com/yschimke/android-simulator/issues/750)) ([059db18](https://github.com/yschimke/android-simulator/commit/059db18db3167effe32fcbd9a103f88861825938))
+* **simulator:** weather and a step goal on the aglose backend ([#745](https://github.com/yschimke/android-simulator/issues/745)) ([74ac374](https://github.com/yschimke/android-simulator/commit/74ac3740e53f0e461b98a7a81026b49c2377f149))
+* **simulator:** widgets, headset, AI glasses and car apps on the aglose backend ([#754](https://github.com/yschimke/android-simulator/issues/754)) ([3c6e06f](https://github.com/yschimke/android-simulator/commit/3c6e06f74a13d2c75d3e1793086b7a1480364a60))
+
+
+### Bug Fixes
+
+* **simulator:** --cutout reaches apksim when it launches ([#762](https://github.com/yschimke/android-simulator/issues/762)) ([8228401](https://github.com/yschimke/android-simulator/commit/82284018591fa61a91091952ecf59fbbfc07eae9))
+* **simulator:** a tile by its full component name on the aglose backend ([#749](https://github.com/yschimke/android-simulator/issues/749)) ([b33cbfd](https://github.com/yschimke/android-simulator/commit/b33cbfd7819324e82248771eae7c4cefe5d2ed7e))
+* **simulator:** never delete a file a backup is pointed at ([#767](https://github.com/yschimke/android-simulator/issues/767)) ([2e7038a](https://github.com/yschimke/android-simulator/commit/2e7038a6b10c6ddec2de295969e802311e7fa8a0))
+* **simulator:** one device per id in Google Home on the aglose backend ([#772](https://github.com/yschimke/android-simulator/issues/772)) ([800e9aa](https://github.com/yschimke/android-simulator/commit/800e9aa8fd308e9562681e86945ebb68372b0311))
+* **simulator:** several apps on an aglose device: checked commands, http and toasts by app, restart ([#771](https://github.com/yschimke/android-simulator/issues/771)) ([af49e18](https://github.com/yschimke/android-simulator/commit/af49e18a2be82d6843b42782a051eda34a3478ee))
+* **wear:** send the right PendingIntent for each tap in a widget ([#740](https://github.com/yschimke/android-simulator/issues/740)) ([31630c9](https://github.com/yschimke/android-simulator/commit/31630c955a638965d8bd3838ddce4861706b6fb2))
+
 ## [1.27.0](https://github.com/yschimke/android-simulator/compare/v1.26.0...v1.27.0) (2026-12-23)
 
 

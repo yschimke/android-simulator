@@ -15,10 +15,10 @@ services:
   web:
     <<: *service
     build:
-      context: https://github.com/yschimke/android-simulator.git#v${SIM_VERSION:-1.27.0}:simulator/service # x-release-please-version
+      context: https://github.com/yschimke/android-simulator.git#v${SIM_VERSION:-1.28.0}:simulator/service # x-release-please-version
       dockerfile: compose/Dockerfile
       args:
-        VERSION: ${SIM_VERSION:-1.27.0} # x-release-please-version
+        VERSION: ${SIM_VERSION:-1.28.0} # x-release-please-version
     # This machine only. SIM_LISTEN=0.0.0.0 opens it to the network, where it belongs behind an
     # HTTPS proxy: SELF_HOSTING.md, "For a team".
     ports: ["${SIM_LISTEN:-127.0.0.1}:${SIM_PORT:-8080}:8080"]
