@@ -11,9 +11,9 @@ import kotlinx.serialization.json.put
 
 /**
  * Google Play services and the Play Store: purchases, updates and reviews, Maps, the code scanner,
- * accounts, passkeys, ads, SMS codes, location, Block Store, the install referrer and push
- * messages. apksim answers Google's own clients in the app when it is started with [FLAG], which a
- * build older than that does not have.
+ * accounts, passkeys, Google Pay, ads, SMS codes, location, Block Store, the install referrer and
+ * push messages. apksim answers Google's own clients in the app when it is started with [FLAG],
+ * which a build older than that does not have.
  *
  * Every reply has apksim's own words as `status`, beside what of them has a field here.
  */
@@ -26,7 +26,13 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
   fun started() {
     updates.clear()
     location.started()
-    if (enabled) (DEFAULTS + ACCOUNTS).forEach { app().command(it) }
+    if (!enabled) return
+    (DEFAULTS + ACCOUNTS).forEach { app().command(it) }
+    try {
+      PAY.forEach { app().command(it) }
+    } catch (_: AgloseCommandFailed) {
+      // A build from before Google Pay: `pay` says so when it is asked.
+    }
   }
 
   fun handle(cmd: String, request: JsonObject): JsonObject {
@@ -43,6 +49,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
       "passkeys" -> passkeys(request)
       "restoreCredential" -> restoreCredential(request)
       "ads" -> ads(request)
+      "pay" -> pay(request)
       "blockstore" -> blockstore(request)
       "sms" -> sms(request)
       "gmsLocation" -> location.handle(request)
@@ -382,6 +389,47 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
     }
   }
 
+  /** Google Pay's sheet and card, and saving passes to Google Wallet. */
+  private fun pay(request: JsonObject): JsonObject {
+    when (val action = request.string("action")) {
+      null -> {}
+      "clear" -> PAY.forEach(::act)
+      else -> unsupported("pay", action, "clear")
+    }
+    request.boolean("readyToPay")?.let { act("pay ready ${if (it) "on" else "off"}") }
+    request.string("outcome")?.let { act("pay sheet ${choice("pay", "outcome", it, PAYMENTS)}") }
+    request.string("savePassesOutcome")?.let {
+      act("pay passes ${choice("pay", "savePassesOutcome", it, PASSES)}")
+    }
+    request.boolean("payApiAvailable")?.let { act("pay passes ${if (it) "on" else "off"}") }
+    val network = request.string("cardNetwork")
+    val last4 = request.string("cardLast4")
+    if (network != null || last4 != null) {
+      val card = network ?: PAY_STATUS.find(act("pay"))?.groupValues?.get(3) ?: "VISA"
+      act(
+        "pay card ${token("cardNetwork", card)}${last4?.let { " " + token("cardLast4", it) }.orEmpty()}",
+      )
+    }
+    request.string("paymentToken")?.let { act("pay token ${line("paymentToken", it)}") }
+    val status = act("pay")
+    val now = PAY_STATUS.matchEntire(status)?.destructured ?: return status(status)
+    val (ready, sheet, cardNetwork, cardLast4, token, paid, passes, saved) = now
+    return buildJsonObject {
+      put("readyToPay", ready == "on")
+      put("payApiAvailable", passes != "off")
+      put("outcome", PAYMENTS.entries.firstOrNull { it.value == sheet }?.key ?: sheet)
+      put("cardNetwork", cardNetwork)
+      put("cardLast4", cardLast4)
+      if (token != "default") put("paymentToken", token)
+      if (passes != "off") {
+        put("savePassesOutcome", PASSES.entries.firstOrNull { it.value == passes }?.key ?: passes)
+      }
+      put("payments", paid.toInt())
+      put("savedPassesCount", saved.split(", ").count(String::isNotEmpty))
+      put("status", status)
+    }
+  }
+
   private fun load(status: String) = status.substringAfter(" load=", "").substringBefore(' ')
 
   private fun blockstore(request: JsonObject): JsonObject {
@@ -487,6 +535,10 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
     /** The simulator's own account, which its picker takes without asking. */
     private const val ACCOUNT = "simulator@example.com"
     private val ACCOUNTS = listOf("google accounts $ACCOUNT", "google choose first")
+    /** The simulator's own card, which its sheet pays with without asking. */
+    private val PAY =
+      listOf("pay ready on", "pay sheet ok", "pay card VISA 4242", "pay token default") +
+        listOf("pay passes ok")
     private val PICKERS = mapOf("auto" to "first", "ask" to "ask", "cancel" to "cancel")
 
     /** The commands here, and each one's fields. */
@@ -505,6 +557,9 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         "passkeys" to setOf("add", "clear"),
         "restoreCredential" to setOf("action"),
         "ads" to setOf("action", "adOutcome", "errorCode"),
+        "pay" to
+          setOf("action", "readyToPay", "payApiAvailable", "outcome", "savePassesOutcome") +
+            setOf("cardNetwork", "cardLast4", "paymentToken"),
         "blockstore" to setOf("action", "key", "value"),
         "referrer" to setOf("referrer"),
         "sms" to setOf("from", "body"),
@@ -526,6 +581,19 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         "error" to "decline",
         "declined" to "decline",
       )
+    /** As [PURCHASES], for the payment sheet; an error's number is Google's. */
+    private val PAYMENTS =
+      mapOf(
+        "ok" to "ok",
+        "approved" to "ok",
+        "canceled" to "cancel",
+        "cancelled" to "cancel",
+        "error" to "error 8",
+        "declined" to "error 8",
+        "developer_error" to "error 10",
+      )
+    private val PASSES =
+      mapOf("ok" to "ok", "canceled" to "cancel", "cancelled" to "cancel", "error" to "error")
     private val UPDATE_FLOWS =
       mapOf("ok" to "accept", "canceled" to "cancel", "cancelled" to "cancel", "error" to "fail")
     private val REVIEWS = mapOf("ok" to "done", "error" to "quota")
@@ -556,6 +624,11 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
 
     private val BILLING =
       Regex("""available=(on|off) purchase=(\w+) products=(.*) purchases=\[(.*)]""")
+    private val PAY_STATUS =
+      Regex(
+        """ready=(on|off) sheet=(.+?) card=(\S+) (\d+) token=(.*) paid=(\d+) """ +
+          """passes=(\w+)(?: \d+)? saved=\[(.*)]""",
+      )
     private val CAMERA = Regex("""camera=(-?[\d.]+,-?[\d.]+) zoom=([\d.]+)""")
     private val MARKER = Regex("""(?:^|, )(.*?)@(-?\d+),(-?\d+)( hidden)?(?=, |])""")
   }
