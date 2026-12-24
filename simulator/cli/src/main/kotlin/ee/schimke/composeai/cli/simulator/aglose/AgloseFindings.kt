@@ -77,8 +77,10 @@ internal class AgloseFindings(
   fun handle(request: JsonObject): JsonObject {
     // `scan` is not the rules' own: they judge what they are given.
     val asked = JSONObject(JsonObject(request - setOf("cmd", "id", "device", "scan")).toString())
+    val rules = findings.enabledIds()
     val answer = findings.command(asked)
-    if (request.boolean("clear") == true) judged = null
+    // A rule turned on since has not judged the screen that is there.
+    if (request.boolean("clear") == true || findings.enabledIds() != rules) judged = null
     if (request.boolean("scan") != true || !findings.anySnapshot()) return answered(answer)
     judge()
     val again = JSONObject()

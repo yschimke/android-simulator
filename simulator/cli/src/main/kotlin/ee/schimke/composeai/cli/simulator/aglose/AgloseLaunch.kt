@@ -73,6 +73,8 @@ internal sealed interface AgloseLaunch {
           ?: false
       },
       cutouts: () -> Boolean = { takes(env, "--cutout") },
+      // The builds that have it also have the `leaks` command.
+      strictMode: () -> Boolean = { takes(env, AgloseBridge.STRICT) },
       snapshot: (name: String, apk: File) -> File = { name, apk ->
         NamedSnapshots.resolve(name, ApkFormFactor.packageOf(apk))
       },
@@ -109,6 +111,7 @@ internal sealed interface AgloseLaunch {
             glasses,
             stopsClock,
             cutouts,
+            strictMode,
             snapshot,
             startsFromData,
             severalApps,
@@ -144,6 +147,7 @@ internal sealed interface AgloseLaunch {
       glasses: () -> Boolean,
       stopsClock: () -> Boolean,
       cutouts: () -> Boolean,
+      strictMode: () -> Boolean,
       snapshot: (String, File) -> File,
       startsFromData: () -> Boolean,
       severalApps: () -> Boolean,
@@ -253,6 +257,15 @@ internal sealed interface AgloseLaunch {
           AgloseReload.LIVE -> live = true
           AgloseFindings.ENABLE,
           AgloseFindings.IGNORE -> passed += listOf(flag, value())
+          AgloseBridge.STRICT,
+          AgloseLeaks.DETECT -> {
+            if (!strictMode()) {
+              throw Unsupported(
+                "this apksim build has no $flag; name one with ${AgloseBridge.LAUNCHER_ENV}",
+              )
+            }
+            passed += flag
+          }
           "--install" -> beside += File(value())
           "--apps" -> directory = File(value())
           AgloseBridge.INSPECT,

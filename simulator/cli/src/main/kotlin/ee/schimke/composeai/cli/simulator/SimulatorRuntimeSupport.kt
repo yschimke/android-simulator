@@ -180,6 +180,7 @@ internal object SimulatorRuntimeSupport {
       "lib-usage-psi" -> "composeai.cli.libUsagePsiDir"
       "lib-simulator" -> "composeai.cli.libSimulatorDir"
       "lib-dex2jar" -> "composeai.cli.libDex2jarDir"
+      "lib-leaks" -> "composeai.cli.libLeaksDir"
       "lib-apps" -> "composeai.cli.libAppsDir"
       else -> "composeai.cli.${sidecarName.replace('-', '.')}Dir"
     }
