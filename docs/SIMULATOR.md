@@ -286,6 +286,16 @@ error here too.
   `tap` (by `slot`). With no face, `complication` asks one of the app's sources for its data and `tap` fires it, but
   nothing is drawn. Faces need a build of our fork later than 2026.12.23.4, like the watch's
   screens.
+- Google Play services and the Play Store, answered to Google's own clients in the app, so an app
+  that R8 shrank works too: `billing` (`addProduct`, `grant`, `revoke`, `available`, and `outcome`
+  as `ok`, `pending`, `user_canceled` or `error`), `playCore`, `maps` (the camera's `lat`, `lng` and `zoom`, `tap`, and `tapMarker` by `title`; a
+  marker is listed by where it is on the view), `scanner` (`scanBarcode`, `barcodeOutcome:
+  canceled`; no documents), `auth` (`action: sms` only, and `{hash}` in the `message` is the app's),
+  `blockstore` (`state`, `put` with a `value`, `clear`), `referrer` (its text) and `firebase`
+  (`fcmSend` with `data` and `notification`, `fcmToken`). Fused location, geofences, Google sign-in
+  and the Wearable Data Layer are answered too: the account is `test.user@example.com`, chosen on a
+  sheet that waits for a tap. Each reply has apksim's own words as `status`. All but `firebase` need
+  a build of our fork later than 2026.12.23.4, which the bridge looks for by itself.
 
 apksim has nothing behind a named `place`. `--frames FILE` writes the live screen in the desktop
 window's shared frame format, from the raw pixels that apksim shares, so no frame is encoded or
