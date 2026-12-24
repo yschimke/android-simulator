@@ -196,6 +196,8 @@ internal data class SimulatorStartRequestV1(
    */
   val adb: Boolean = false,
   val adbApproval: SimulatorAdbApprovalV1? = null,
+  /** What runs the app, one of `/status.json`'s `backends` by id; absent for the simulator. */
+  val backend: String? = null,
 )
 
 /** One session's approval ([SimulatorAdbApprovals]): the browser's code, and what answers it. */
@@ -320,6 +322,8 @@ internal data class SimulatorStartedV1(
   val pending: List<String> = emptyList(),
   /** Set when it is an adb device: where its transport is, a WebSocket. */
   val adbPath: String? = null,
+  /** What runs it, when the request named one. */
+  val backend: String? = null,
 )
 
 /** What a visitor may know about an app: nothing about its files. */
@@ -504,6 +508,7 @@ internal fun Route.installSimulatorRoutes(
       version = s.version,
       pending = s.launch.deferred.map { it.id },
       adbPath = if (s.adb) "$SIMULATOR_API/sessions/${s.id}/adb" else null,
+      backend = s.backend,
     )
 
   fun HandedOver.wire(device: SimulatorDevice) =
@@ -842,6 +847,8 @@ internal fun Route.installSimulatorRoutes(
           .associate { stage -> stage.id to live.count { it.stage == stage } }
           .filterValues { it > 0 },
       sdks = if (enabled) withContext(Dispatchers.IO) { sessions.runtime.sdks() } else emptyList(),
+      backends =
+        if (enabled) withContext(Dispatchers.IO) { sessions.runtime.backends() } else emptyList(),
       jvm = SimulatorJvmStatusV1.now(),
       runtime =
         if (enabled) withContext(Dispatchers.IO) { sessions.runtime.runtimeStatus() } else null,
@@ -1124,6 +1131,7 @@ internal fun Route.installSimulatorRoutes(
               deferred = if (resumed == null) asked.deferred else emptySet(),
               resume = resumed?.devices.orEmpty(),
               adb = request.adb,
+              backend = request.backend,
             )
           }
           .also { simulator.settleGuestStart(guestAccount, it) }
@@ -1853,6 +1861,7 @@ internal fun Route.installSimulatorRoutes(
           embed = false,
           allowedParents = emptyList(),
           sdks = withContext(Dispatchers.IO) { sessions.runtime.sdks() },
+          backends = withContext(Dispatchers.IO) { sessions.runtime.backends() },
           signInPath = signIn?.startPath,
         ),
       ),
@@ -2880,11 +2889,20 @@ private fun laneMessage(session: SimulatorSessions.Session, now: Long): String =
   // A watch app with complication sources or Wear Widgets gets the watch's system UI by default.
   put(
     "launcher",
-    session.launch.launcher ||
-      session.launch.apks[SimulatorDevice.WATCH]?.let {
-        runCatching { AppSimulatorLauncher.hasWearSurfaces(it) }.getOrDefault(false)
-      } == true,
+    session.answers("home") &&
+      (session.launch.launcher ||
+        session.launch.apks[SimulatorDevice.WATCH]?.let {
+          runCatching { AppSimulatorLauncher.hasWearSurfaces(it) }.getOrDefault(false)
+        } == true),
   )
+  session.backend?.let { id ->
+    fun strings(values: Collection<String>) =
+      kotlinx.serialization.json.JsonArray(values.map(::JsonPrimitive))
+    put("backend", id)
+    put("limits", strings(session.capabilities.values.flatMap { it.limits }.distinct()))
+    // What the page does without a command of its own to look for in `commands`.
+    put("missing", strings(listOf("audio", "displayList").filterNot(session::answers)))
+  }
   put(
     "pending",
     kotlinx.serialization.json.JsonArray(
@@ -2932,6 +2950,7 @@ private fun laneMessage(session: SimulatorSessions.Session, now: Long): String =
     "commands",
     kotlinx.serialization.json.JsonArray(
       SimulatorControlPolicy.commands(session.tier, session.readsLogs, session.setsWatchNetwork)
+        .filter(session::answers)
         .map(::JsonPrimitive),
     ),
   )

@@ -76,6 +76,8 @@ internal data class SimulatorStatusV1(
   val sessions: Map<String, Int>,
   /** The Android API levels a device may run. */
   val sdks: List<Int>,
+  /** What else can run an app here ([SimulatorRuntime.backends]), with why one cannot now. */
+  val backends: List<SimulatorBackendV1> = emptyList(),
   val jvm: SimulatorJvmStatusV1,
   val runtime: SimulatorRuntimeStatusV1? = null,
   val recentLaunches: List<SimulatorRecentLaunchV1> = emptyList(),
@@ -189,6 +191,12 @@ internal fun simulatorStatusBody(status: SimulatorStatusV1): String {
         stat("Sessions", sessionsLine),
         stat("Android API levels", html(status.sdks.joinToString(", ").ifEmpty { "none" })),
       ) +
+        status.backends.map {
+          stat(
+            "Backend: ${it.id}",
+            html(it.unavailable?.let { why -> "unavailable: $why" } ?: "ready"),
+          )
+        } +
         runtimeStats +
         listOf(
           stat(

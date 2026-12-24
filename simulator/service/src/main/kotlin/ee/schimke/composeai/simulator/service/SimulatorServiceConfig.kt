@@ -52,6 +52,8 @@ data class SimulatorServiceConfig(
    * Format face then runs on it, as `android-simulator --dwf-runtime`. Null runs a face as it is.
    */
   val dwfRuntimeApk: File? = null,
+  /** `SIM_APKSIM_HOME`: an Android CLI's `$HOME` with its apksim, to offer as a backend. */
+  val apksimHome: File? = null,
   /**
    * Whether the service is behind a proxy it trusts to append the visitor's address to
    * `X-Forwarded-For` (the edge Caddy): per-address limits then key on the visitor, not the proxy.
@@ -375,6 +377,11 @@ data class SimulatorServiceConfig(
             File(it).also { apk ->
               require(apk.isFile) { "SIM_DWF_RUNTIME_APK names no file: $it" }
             }
+          },
+        apksimHome =
+          value("SIM_APKSIM_HOME")?.let {
+            require(it.startsWith("/")) { "SIM_APKSIM_HOME is an absolute directory" }
+            File(it)
           },
         trustForwarded = value("SIM_TRUST_FORWARDED") == "1",
         github = github,

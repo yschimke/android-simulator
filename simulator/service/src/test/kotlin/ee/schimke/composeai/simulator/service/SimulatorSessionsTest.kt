@@ -75,6 +75,74 @@ class SimulatorSessionsTest {
     awaitStage(s, SimulatorStage.LIVE)
   }
 
+  private fun startOn(
+    backend: String,
+    mode: SimulatorMode = SimulatorMode.PHONE,
+    kind: Kind = Kind.PAGE,
+    setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),
+  ) = pool.start("demo", mode, kind, Tier.VIEWER, "github:me", setups = setups, backend = backend)
+
+  @Test
+  fun `a session on another backend offers what that says it can do`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    runtime.others = listOf(runtime.apksim)
+    val fixture =
+      kotlinx.serialization.json.buildJsonObject {
+        put(
+          "location",
+          kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"latitude":51.5,"longitude":-0.1}""",
+          ),
+        )
+        put("fontScale", kotlinx.serialization.json.Json.parseToJsonElement("""{"value":1.3}"""))
+      }
+    registry.putConfig("demo", SimulatorAppConfig(fixture = fixture))
+    val shots = mutableListOf<String>()
+    pool.onStartupFrame = { session, _ -> shots += session.id }
+
+    val s = assertIs<SimulatorSessions.Started.Ok>(startOn("apksim")).session
+    boot(s)
+    assertEquals("apksim", runtime.launches.single().backend)
+    assertTrue(s.answers("tap"))
+    assertFalse(s.answers("fontScale"))
+    // The app still runs, set up as far as its backend can be.
+    val sent = runtime.commands.map { (it.command["cmd"] as JsonPrimitive).content }
+    assertTrue("location" in sent, "$sent")
+    assertFalse("fontScale" in sent, "$sent")
+    assertTrue(s.readsLogs, "a member reads their app's log on any backend")
+    // Its picture and its times are not the simulator's.
+    now.addAndGet(3_000)
+    pool.frame(s, SimulatorDevice.PHONE, force = true)
+    assertEquals(emptyList(), shots)
+    assertEquals(emptyList(), pool.timings.snapshot("demo").launches)
+    // It has no state to come back to, so a paused one ends.
+    assertFalse(s.resumable)
+    pool.pause(s)
+    assertTrue(pool.hibernate(s))
+    assertEquals(SimulatorStage.CLOSED, s.stage)
+    // The simulator, by contrast, has everything.
+    assertTrue(start().answers("fontScale"))
+  }
+
+  @Test
+  fun `a backend is refused what it cannot run`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    fun code(started: SimulatorSessions.Started) =
+      assertIs<SimulatorSessions.Started.Invalid>(started).code
+    assertEquals("simulator_backend_invalid", code(startOn("apksim")), "none is offered")
+    runtime.others = listOf(runtime.apksim.copy(devices = listOf("phone")))
+    assertEquals("simulator_backend_invalid", code(startOn("other")))
+    assertEquals("simulator_backend_invalid", code(startOn("apksim", SimulatorMode.PAIRED)))
+    assertEquals("simulator_backend_invalid", code(startOn("apksim", SimulatorMode.WATCH)))
+    assertEquals("simulator_backend_invalid", code(startOn("apksim", kind = Kind.EMBED)))
+    val sdk36 = mapOf(SimulatorDevice.PHONE to SimulatorDeviceSetup(sdk = 36))
+    assertEquals("simulator_backend_invalid", code(startOn("apksim", setups = sdk36)))
+    runtime.others = listOf(runtime.apksim.copy(unavailable = "no Android CLI"))
+    val refused = assertIs<SimulatorSessions.Started.Unavailable>(startOn("apksim"))
+    assertTrue("no Android CLI" in refused.reason, refused.reason)
+    assertTrue(runtime.launches.isEmpty())
+  }
+
   @Test
   fun `a launch reports its phases as the slowest device reaches them, then logs them`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))

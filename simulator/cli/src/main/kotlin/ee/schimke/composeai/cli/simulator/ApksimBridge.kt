@@ -7,7 +7,9 @@ import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -53,6 +55,13 @@ internal class ApksimBridge(
    * simulator does, so `restart` can start it again; `quit` ends the bridge.
    */
   private val keepAlive: Boolean = false,
+  /**
+   * The app finishing (Back from its first screen) starts it again, its data kept: there is no home
+   * screen to go to. One that finishes as soon as it has started, or crashes, ends as without this.
+   */
+  private val relaunch: Boolean = false,
+  /** An app that finishes sooner than this after starting would only do so again. */
+  private val relaunchAfterMs: Long = 2_000,
 ) {
   private val json = Json { ignoreUnknownKeys = true }
   @Volatile private var app: Process? = null
@@ -66,6 +75,9 @@ internal class ApksimBridge(
   private val profileInfo = linkedMapOf<String, JsonPrimitive>()
   private val control = controlSocket?.let(::ApksimControl)
   @Volatile private var socketFailed = false
+  /** Held by a request, and by a [relaunch] throughout, so neither sees the other's half. */
+  private val turn = ReentrantLock(/* fair= */ true)
+  private val log = ApksimLog()
 
   /** Runs until stdin closes or the app exits; returns the exit status for the process. */
   fun run(input: BufferedReader): Int {
@@ -94,6 +106,7 @@ internal class ApksimBridge(
             engine?.let { put("engine", it) }
             put("instance", instance)
             put("transport", transport())
+            put("capabilities", capabilities())
           }
             .toMap(),
       ),
@@ -105,13 +118,30 @@ internal class ApksimBridge(
         err.println("apksim-bridge: not a JSON object: $line")
         return@forEach
       }
-      val answer = reply(request)
+      val answer = turn.withLock { reply(request) }
       emit(answer)
       // With keepAlive, an accepted `quit` ends the bridge too (a refused one ends nothing).
       val accepted = (answer["ok"] as? JsonPrimitive)?.booleanOrNull == true
       if (keepAlive && accepted && request.string("cmd") == "quit") return finish()
     }
     return finish()
+  }
+
+  /**
+   * What this backend answers, for a client to offer only that: the commands mapped here whose
+   * apksim command the running engine lists in its own `help`, so an older or newer Android CLI is
+   * described as it is, and what the app finds missing on it. An engine that does not say is taken
+   * to have them all.
+   */
+  private fun capabilities(): JsonObject {
+    val help = runCatching {
+      ctl("help")
+    }
+      .getOrNull()
+      ?.takeIf { it.exit == 0 }
+      ?.stdoutText()
+      .orEmpty()
+    return ApksimCapabilities.of(help, FIELDS.keys)
   }
 
   private fun finish(): Int {
@@ -129,6 +159,7 @@ internal class ApksimBridge(
     val flags = launchFlags.filter { it != "--fresh" } + if (fresh) listOf("--fresh") else listOf()
     val ready = CompletableFuture<JsonObject>()
     idle = ready
+    lastShot = null // A new engine counts its frames from nothing.
     component = null
     startup.clear()
     val process = cli.start(listOf(apk.absolutePath, "--instance", instance) + flags)
@@ -157,8 +188,11 @@ internal class ApksimBridge(
       }
     // The app ending (its last activity finished, a crash, an ANR) ends the bridge, as the
     // simulator's JVM ending does; with keepAlive it waits for a restart.
+    val startedAt = System.nanoTime()
     thread(isDaemon = true, name = "apksim-$instance-exit") {
       val code = process.waitFor()
+      val ranMs = (System.nanoTime() - startedAt) / 1_000_000
+      if (relaunch && code == 0 && ranMs >= relaunchAfterMs && startAgain(process)) return@thread
       synchronized(lifecycle) {
         if (app !== process) return@thread // Replaced by a restart.
         emit(
@@ -178,6 +212,15 @@ internal class ApksimBridge(
       onAppExit(code)
     }
     return info
+  }
+
+  /** Starts the app again after [finished], unless a `restart` already has; false if it cannot. */
+  private fun startAgain(finished: Process): Boolean = turn.withLock {
+    synchronized(lifecycle) { if (app !== finished) return true }
+    err.println("apksim-bridge: the app finished; starting it again")
+    runCatching { restart(buildJsonObject { put("settle", false) }) }
+      .onFailure { err.println("apksim-bridge: ${it.message}") }
+      .isSuccess
   }
 
   /**
@@ -277,12 +320,18 @@ internal class ApksimBridge(
       "hierarchy" -> hierarchy(request)
       "find" -> find(request)
       "tap" -> tap(request)
+      "touch" -> touch(request)
+      "scroll" -> scroll(request)
       "longPress" -> longPress(request)
       "swipe" -> swipe(request)
       "key" -> key(request)
       "back" -> text(ctl("back")).let { buildJsonObject { put("via", it) } }
       "text" -> typeText(request)
       "rotate" -> rotate(request)
+      "resize" -> resize(request)
+      "display" -> display()
+      "uimode" -> uimode(request)
+      "location" -> location(request)
       "startActivity" -> am(listOf("start", "-W") + intentArgs(request, ::packageName))
       "broadcast" -> am(listOf("broadcast") + intentArgs(request, ::packageName))
       "forceStop" -> am(listOf("force-stop", packageName()))
@@ -335,6 +384,13 @@ internal class ApksimBridge(
    * control socket takes about 0.1 s; through the CLI, about half a second, settling more coarsely.
    */
   private fun waitStill(request: JsonObject): JsonObject {
+    // A plain wait: `ms` of real time.
+    if ("until" !in request) {
+      val ms = request.number("ms")?.toLong()
+      require(ms != null && ms >= 0) { "wait: `ms` or `until: still` is required" }
+      Thread.sleep(ms)
+      return buildJsonObject { put("waitedMs", ms) }
+    }
     require(request.string("until") == "still") { "the apksim backend waits only `until: still`" }
     val quietMs = request.number("quietMs")?.toLong() ?: STILL_QUIET_MS
     val timeoutMs =
@@ -377,15 +433,52 @@ internal class ApksimBridge(
 
   private fun screenshot(request: JsonObject): JsonObject {
     val path = request.string("path")?.let(::File)
+    val known = request.string("ifNoneMatch")
+    // Read before the PNG: a frame drawn while it is made then counts as a later one.
+    val frame = frameCounters()
+    lastShot?.let { last ->
+      if (known == last.digest && frame != null && frame == last.frame) return unchanged(known)
+    }
     val bytes = screenshotBytes()
+    val digest = sha256(bytes)
+    lastShot = Shot(digest, frame)
+    if (known == digest) return unchanged(digest)
     path?.writeBytes(bytes)
     val (width, height) = pngSize(bytes)
     return buildJsonObject {
       put("width", width)
       put("height", height)
+      put("digest", digest)
+      // PNG whatever `format` asked for, and saying so: apksim makes no other.
+      put("codec", "png")
       if (path != null) put("path", path.absolutePath)
       else put("png", Base64.getEncoder().encodeToString(bytes))
     }
+  }
+
+  /** The last screenshot's digest, and the compositor's counters when it was taken. */
+  private class Shot(val digest: String, val frame: String?)
+
+  @Volatile private var lastShot: Shot? = null
+
+  private fun unchanged(digest: String): JsonObject = buildJsonObject {
+    put("unchanged", true)
+    put("digest", digest)
+  }
+
+  /**
+   * How many buffers and transactions the compositor has taken (`gpu`), which move whenever the
+   * screen may have: under a millisecond to read, against about 0.1 s for a PNG. Null when this
+   * engine does not count them, or only the slower CLI could be asked.
+   */
+  private fun frameCounters(): String? {
+    if (transport() != "socket") return null
+    val line = runCatching { ctl("gpu") }.getOrNull()?.takeIf { it.exit == 0 } ?: return null
+    return FRAME_COUNTERS.findAll(line.stdoutText())
+      .map { it.value }
+      .toList()
+      .takeIf { it.size == 2 }
+      ?.joinToString(" ")
   }
 
   /** A PNG of the screen: apksim's socket answers with the bytes, the CLI writes a file. */
@@ -434,6 +527,33 @@ internal class ApksimBridge(
       node?.let { put("node", it.toJson()) }
       put("input", output)
     }
+  }
+
+  /**
+   * One step of a finger: `down`, `move`, `up` or `cancel`, at the time it arrives. A move's
+   * `history` is not replayed: apksim stamps events itself, so only where the finger is now counts.
+   */
+  private fun touch(request: JsonObject): JsonObject {
+    val action = request.string("action")
+    require(action == null || action !in setOf("pointerDown", "pointerUp")) {
+      "touch: the apksim backend has one finger"
+    }
+    require(action in TOUCH_ACTIONS) { "touch: `action` is ${TOUCH_ACTIONS.joinToString()}" }
+    val finger = (request["pointers"] as? JsonArray)?.firstOrNull() as? JsonObject ?: request
+    val x = finger.number("x")?.toInt()
+    val y = finger.number("y")?.toInt()
+    require(x != null && y != null) { "touch: `x` and `y` are required" }
+    return buildJsonObject { put("input", text(input(listOf(action!!, "$x", "$y")))) }
+  }
+
+  /** A mouse wheel at a point: apksim's amounts are the control channel's (up is positive). */
+  private fun scroll(request: JsonObject): JsonObject {
+    val x = request.number("x")
+    val y = request.number("y")
+    require(x != null && y != null) { "scroll: `x` and `y` are required" }
+    val amounts = listOf(request.number("vscroll") ?: 0.0, request.number("hscroll") ?: 0.0)
+    val line = listOf("scroll", "${x.toInt()}", "${y.toInt()}") + amounts.map { "$it" }
+    return buildJsonObject { put("input", text(input(line))) }
   }
 
   private fun longPress(request: JsonObject): JsonObject {
@@ -552,22 +672,74 @@ internal class ApksimBridge(
     return buildJsonObject { put("rotate", text(run)) }
   }
 
+  /** Another size, in dp, at the display's density: apksim's own is fixed for the session. */
+  private fun resize(request: JsonObject): JsonObject {
+    val density = profileInfo["densityDpi"]?.intOrNull
+    checkNotNull(density) { "resize: apksim did not say the display's density" }
+    val (width, height) =
+      listOf("widthDp", "heightDp").map { key ->
+        val dp = request.number(key)
+        require(dp != null && dp > 0) { "resize: `$key` is required" }
+        Math.round(dp * density / 160.0)
+      }
+    val resized = text(ctl("resize $width $height"))
+    return JsonObject(display() + ("resize" to JsonPrimitive(resized)))
+  }
+
+  /** The display's size, density (pixels a dp) and night mode. */
+  private fun display(): JsonObject {
+    val display = displayOf(ctlJson("windows"))
+    return buildJsonObject {
+      display?.forEach { (key, value) -> put(key, value) }
+      profileInfo["densityDpi"]?.intOrNull?.let { put("density", it / 160.0) }
+      put("night", NIGHT.find(text(ctl("night")))?.groupValues?.get(1) == "yes")
+    }
+  }
+
+  private fun uimode(request: JsonObject): JsonObject {
+    request.string("night")?.let { night ->
+      require(night in setOf("yes", "no", "auto")) { "uimode: `night` is yes, no or auto" }
+      text(ctl("night $night"))
+    }
+    return display()
+  }
+
+  /** Where the device is: `lat` and `lng` (with `altitude`, `accuracy`), or just reading it. */
+  private fun location(request: JsonObject): JsonObject {
+    val lat = request.number("lat")
+    val lng = request.number("lng")
+    require((lat == null) == (lng == null)) { "location: `lat` and `lng` go together" }
+    if (lat != null) {
+      val altitude = request.number("altitude")
+      val accuracy = request.number("accuracy")
+      val rest =
+        if (accuracy != null) listOf(altitude ?: 0.0, accuracy) else listOfNotNull(altitude)
+      text(ctl((listOf("location", "set", lat, lng) + rest).joinToString(" ")))
+    } else {
+      require(request.keys.none { it == "altitude" || it == "accuracy" }) {
+        "location: `lat` and `lng` are required"
+      }
+    }
+    val position = ctlJson("location state")["position"] as? JsonObject
+    return buildJsonObject {
+      for ((ours, theirs) in LOCATION_FIELDS) position?.get(theirs)?.let { put(ours, it) }
+    }
+  }
+
   private fun logcat(request: JsonObject): JsonObject {
     val op = request.string("op") ?: "dump"
-    require(op == "dump") { "logcat: the apksim backend supports op dump only (not $op)" }
-    val lines = request.int("tail") ?: request.int("lines") ?: LOGCAT_LINES
+    require(op == "dump" || op == "clear") { "logcat: `op` is dump or clear, not $op" }
     val run =
       checked(
-        send("logcat -t $lines") {
-          cli.run(listOf("logcat", "--instance", instance, "-t", "$lines"), COMMAND_TIMEOUT_MS)
+        send("logcat -t ${ApksimLog.CAPACITY}") {
+          cli.run(
+            listOf("logcat", "--instance", instance, "-t", "${ApksimLog.CAPACITY}"),
+            COMMAND_TIMEOUT_MS,
+          )
         },
       )
-    return buildJsonObject {
-      put(
-        "lines",
-        JsonArray(run.stdoutText().lines().filter(String::isNotBlank).map(::JsonPrimitive)),
-      )
-    }
+    log.update(run.stdoutText().lines().filter(String::isNotBlank))
+    return if (op == "clear") log.clear() else log.dump(request)
   }
 
   private fun am(args: List<String>): JsonObject {
@@ -995,21 +1167,28 @@ internal class ApksimBridge(
       mapOf(
         "info" to setOf("display"),
         "ping" to emptySet(),
-        "screenshot" to setOf("path", "display"),
+        // `format` and `quality` are a wish: the answer's `codec` says PNG.
+        "screenshot" to setOf("path", "display", "format", "quality", "ifNoneMatch"),
         "hierarchy" to setOf("path", "flat"),
         "find" to setOf("selector") + SELECTOR_FIELDS,
         "tap" to POINT_FIELDS,
+        "touch" to setOf("action", "x", "y", "pointers", "pointerIndex", "display", "t", "history"),
+        "scroll" to setOf("x", "y", "vscroll", "hscroll", "settleMs", "display"),
         "longPress" to POINT_FIELDS + "durationMs",
         "swipe" to setOf("x1", "y1", "x2", "y2", "durationMs", "holdMs", "steps"),
         "key" to setOf("key", "longPress"),
         "back" to setOf("display"),
         "text" to setOf("text", "replace"),
         "rotate" to setOf("value"),
+        "resize" to setOf("widthDp", "heightDp"),
+        "display" to setOf("display"),
+        "uimode" to setOf("night"),
+        "location" to setOf("lat", "lng", "altitude", "accuracy"),
         // Not `forceStop`: apksim's `am start -S` is refused (one app process, one task).
         "startActivity" to INTENT_FIELDS + "display",
         "broadcast" to INTENT_FIELDS,
         "forceStop" to emptySet(),
-        "logcat" to setOf("op", "tail", "lines"),
+        "logcat" to ApksimLog.FIELDS,
         "wait" to setOf("until", "ms", "settleMs", "quietMs", "display"),
         "snapshotData" to setOf("to"),
         "quit" to emptySet(),
@@ -1056,34 +1235,27 @@ internal class ApksimBridge(
     private const val EXIT_GRACE_MS = 500L
     private const val LONG_PRESS_MS = 600
     private const val SWIPE_MS = 300
-    private const val LOGCAT_LINES = 200
 
     private val PROFILE_LINE = Regex("""profile (\S+): \d+x\d+ @(\d+)dpi \((\d+)x(\d+) dp\)""")
 
-    val SUPPORTED =
-      listOf(
-        "info",
-        "ping",
-        "screenshot",
-        "hierarchy",
-        "find",
-        "tap",
-        "longPress",
-        "swipe",
-        "key",
-        "back",
-        "text",
-        "rotate",
-        "startActivity",
-        "broadcast",
-        "forceStop",
-        "logcat",
-        "wait",
-        "snapshotData",
-        "quit",
-        "restart",
-        "apksim",
+    /** The commands this backend answers: what [checkFields] knows the fields of. */
+    val SUPPORTED: List<String> = FIELDS.keys.toList()
+
+    private val TOUCH_ACTIONS = setOf("down", "move", "up", "cancel")
+    private val FRAME_COUNTERS = Regex("""\b(?:latches|transactions)=\d+""")
+    /** `Night mode: no (configuration night=no)`: what is shown, not the setting (`auto`). */
+    private val NIGHT = Regex("""configuration night=(\w+)""")
+    private val LOCATION_FIELDS =
+      mapOf(
+        "lat" to "latitude",
+        "lng" to "longitude",
+        "altitude" to "altitude",
+        "accuracy" to "accuracy",
       )
+
+    private fun sha256(bytes: ByteArray): String =
+      java.util.HexFormat.of()
+        .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
 
     private val SELECTOR_KEYS =
       setOf("text", "textContains", "desc", "descContains", "resourceId", "cls", "clickable")
@@ -1159,7 +1331,14 @@ internal class ApksimBridge(
         rest.flagValue("--instance")
           ?: "sim-${apk.nameWithoutExtension}-${ProcessHandle.current().pid()}"
       val flags = buildList {
-        rest.flagValue("--profile")?.let { addAll(listOf("--profile", it)) }
+        val display = runCatching {
+          ApksimProfiles.of(rest.flagValue("--profile"), rest.flagValue("--qualifiers"))
+        }
+        display.exceptionOrNull()?.let {
+          System.err.println("apksim-bridge: ${it.message}")
+          exitProcess(EXIT_NOT_STARTED)
+        }
+        display.getOrThrow()?.let { addAll(listOf("--profile", it)) }
         if ("--fresh" in rest) add("--fresh")
         // apksim fails (exit 2) with no display unless headless; with none, run without a window.
         val window = "--window" in rest && hasDisplay()
@@ -1188,6 +1367,7 @@ internal class ApksimBridge(
             flags,
             controlSocket = socket,
             keepAlive = "--keep-alive" in rest,
+            relaunch = "--relaunch" in rest,
           )
           .run(System.`in`.bufferedReader())
       exitProcess(code)
@@ -1217,20 +1397,23 @@ internal class ApksimBridge(
     const val TRANSPORT_ENV = "ANDROID_SIMULATOR_APKSIM_TRANSPORT"
 
     private const val USAGE =
-      """usage: android-simulator apksim-bridge <app.apk> [--profile NAME] [--instance NAME] [--fresh]
-                                       [--headless | --window] [--transport socket|cli]
-                                       [--keep-alive]
+      """usage: android-simulator apksim-bridge <app.apk> [--profile NAME] [--qualifiers Q] [--instance NAME]
+                                       [--fresh] [--headless | --window] [--transport socket|cli]
+                                       [--keep-alive | --relaunch]
                                        [--data-layer-hub PORT|PATH --data-layer-node ID]
 
 Run the APK in the Android CLI's experimental `android apksim` (the real AOSP framework on a host
 ART; macOS arm64 and Linux x86_64) and speak the simulator's JSON-lines control protocol on stdio:
 a `ready` event, then one reply per request. The commands mapped: info, ping, screenshot,
-hierarchy, find, tap, longPress, swipe, key, back, text, rotate, startActivity, broadcast,
-forceStop, logcat (dump), wait (until still), restart (keepData, settle), quit; {"cmd":"apksim","args":[...]} runs any `android apksim` subcommand.
+hierarchy, find, tap, touch, scroll, longPress, swipe, key, back, text, rotate, resize, display,
+uimode, location, startActivity, broadcast, forceStop, logcat (dump), wait, restart (keepData,
+settle), quit; {"cmd":"apksim","args":[...]} runs any `android apksim` subcommand. `ready` has the
+backend's `capabilities`: the commands this Android CLI's engine really answers.
 The app's log goes to stderr. simulator_launch with `backend: "apksim"` starts this.
 
 --profile NAME   apksim's device profile: phone (default), phone-small, foldable, tablet, tv, wear,
-                 auto
+                 auto, or a profile's JSON file
+--qualifiers Q   the profile's display as Android qualifiers (w192dp-h192dp-round-watch-xhdpi)
 --instance NAME  apksim's data sandbox (~/.apksim/run/NAME); default: one per bridge
 --fresh          wipe the app's data first
 --data-layer-hub PORT|PATH  experimental: join the Wearable Data Layer hub there, as
@@ -1239,6 +1422,7 @@ The app's log goes to stderr. simulator_launch with `backend: "apksim"` starts t
 --window         show apksim's window (default headless)
 --keep-alive     when the app ends (its last activity finished, a crash), report it and keep the
                  bridge running for `restart` (`quit` ends it); by default the bridge ends with it
+--relaunch       when the app finishes, start it again with its data, as there is no home screen
 --transport T    socket (default): commands go over the engine's control socket, falling back to
                  `android apksim` when it is missing; cli: always `android apksim` (about 0.6 s a
                  command). Also ANDROID_SIMULATOR_APKSIM_TRANSPORT.

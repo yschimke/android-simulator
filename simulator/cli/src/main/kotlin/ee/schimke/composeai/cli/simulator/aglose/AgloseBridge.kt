@@ -23,12 +23,15 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * `android-simulator aglose-bridge <apk>`: runs the APK in aglose's apksim, through that project's
@@ -153,6 +156,10 @@ internal class AgloseBridge(
           buildJsonObject {
             put("event", "ready")
             put("backend", "aglose")
+            // What it answers, as every backend may say: see `docs/SIMULATOR.md`.
+            putJsonObject("capabilities") {
+              putJsonArray("commands") { FIELDS.keys.forEach { add(it) } }
+            }
           },
       ),
     )

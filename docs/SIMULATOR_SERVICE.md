@@ -271,6 +271,29 @@ installed beside it and set as the watch face, over the watch's system UI, as `a
 --dwf-runtime <apk> face.apk` runs it. The runtime is proprietary: it is never downloaded, and an
 upload never supplies it. Without one, a face runs as it is.
 
+## Other backends
+
+A session can run on another engine than this simulator. The app's page then has a menu for it, a
+session's start takes `"backend": "<id>"`, and `/status.json` lists each under `backends` with why it
+is unavailable, if it is. The session's lane names the `commands` that the backend answers, its
+`limits` and what is `missing`; the page hides the rest. Such a session is one app on one device. It
+cannot be embedded or paired, takes no API level, skips fixture steps that the backend has no command
+for, and ends where another would hibernate.
+
+There is one, the Android CLI's [apksim](SIMULATOR.md#the-apksim-backend-experimental), on Linux
+x86_64 with the sandbox on. `SIM_APKSIM_HOME` names a directory that the runner can read and that
+holds an Android CLI with its apksim, about 1 GB. Make it with the Android CLI's own launcher, as its
+`$HOME`:
+
+```sh
+export HOME=/opt/android-cli ANDROID_CLI_APKSIM=1
+install -D "$(command -v android)" $HOME/bin/android   # the launcher, not a wrapper around it
+$HOME/bin/android --no-metrics apksim -- version       # downloads the CLI and apksim
+```
+
+Each session gets a home of its own in its jail, with these files read-only. The Android CLI comes
+under Google's terms: it is not in this project's image or archives.
+
 ## Apps from GitHub releases
 
 An app's config may name where its APKs come from, instead of an upload:

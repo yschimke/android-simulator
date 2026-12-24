@@ -363,6 +363,12 @@ public class AppSimulatorHost(
    * fonts, and a Flutter app's `google_fonts` falls back, as offline.
    */
   public var fonts: GoogleFonts? = null
+
+  /**
+   * An Android CLI installed for [AppSimulatorApksim], as its own `$HOME`: `bin/android`, and what
+   * that downloaded under `.android`. Null: no session runs on apksim.
+   */
+  public var apksimHome: File? = null
 }
 
 /**

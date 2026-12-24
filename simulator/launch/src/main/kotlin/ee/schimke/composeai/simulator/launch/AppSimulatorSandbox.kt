@@ -210,8 +210,8 @@ public class AppSimulatorSandbox(
       owner.workDir.absoluteFile.also(File::mkdirs).let {
         Files.createTempDirectory(it.toPath(), "sim-").toFile()
       }
-    private val home = File(dir, "home").also(File::mkdirs)
-    private val tmp = File(dir, "tmp").also(File::mkdirs)
+    internal val home = File(dir, "home").also(File::mkdirs)
+    internal val tmp = File(dir, "tmp").also(File::mkdirs)
 
     /**
      * A pooled jail's app files, linked in by the host at the bind: beside [dir], not in it, since
@@ -306,6 +306,8 @@ public class AppSimulatorSandbox(
       reads: Set<File>,
       extraWrite: Set<File> = emptySet(),
       sockets: Set<File> = emptySet(),
+      /** Read-only, where the program looks for it: the path inside, to the one here. */
+      readAt: Map<File, File> = emptyMap(),
     ): List<String> =
       owner.sandbox.wrap(
         command,
@@ -315,6 +317,7 @@ public class AppSimulatorSandbox(
           network = SandboxPolicy.Network.NONE,
           home = home,
           environment = owner.environment,
+          readAt = readAt,
           loopbackPorts = setOfNotNull(relayPort),
           sockets = sockets,
         ),

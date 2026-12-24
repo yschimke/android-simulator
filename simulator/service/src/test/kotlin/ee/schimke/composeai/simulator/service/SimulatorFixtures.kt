@@ -127,6 +127,27 @@ internal class FakeSimulatorRuntime(
 
   override fun adbUnavailableReason(): String? = adbReason
 
+  /** What [backends] offers beside the simulator. */
+  @Volatile var others: List<SimulatorBackendV1> = emptyList()
+
+  override fun backends(): List<SimulatorBackendV1> = others
+
+  /** A backend like apksim, that answers little: its `ready` says so ([readyEvent]). */
+  val apksim =
+    SimulatorBackendV1("apksim", "apksim", "No network", listOf("phone", "watch"), sdk = 37)
+
+  private fun readyEvent(launch: SimulatorLaunch): JsonObject = buildJsonObject {
+    put("event", "ready")
+    if (launch.backend != null) {
+      put(
+        "capabilities",
+        kotlinx.serialization.json.Json.parseToJsonElement(
+          """{"commands":["info","logcat","screenshot","tap","touch","location"],"limits":["one app"]}""",
+        ),
+      )
+    }
+  }
+
   /** Launches that fail to start at all, as a runtime that throws. */
   @Volatile var failsToStart: (SimulatorLaunch) -> Boolean = { false }
   /** What [sdks] offers. */
@@ -255,10 +276,7 @@ internal class FakeSimulatorRuntime(
       paused = false
     }
 
-    fun ready() =
-      (launch.mode.devices - launch.deferred).forEach {
-        emit(it, buildJsonObject { put("event", "ready") })
-      }
+    fun ready() = (launch.mode.devices - launch.deferred).forEach { emit(it, readyEvent(launch)) }
 
     override fun close() {
       closed = true
@@ -283,7 +301,7 @@ internal class FakeSimulatorRuntime(
     processes += process
     if (bootEvents) {
       for (device in launch.mode.devices - launch.deferred) {
-        onEvent(device, buildJsonObject { put("event", "ready") })
+        onEvent(device, readyEvent(launch))
       }
     }
     return process

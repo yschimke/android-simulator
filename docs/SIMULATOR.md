@@ -84,14 +84,25 @@ apksim-bridge <apk>`, which speaks [the control channel](#the-control-channel) o
 commands. It takes `apk`, `headless`, `formFactor` (as apksim's profile: phone, wear, tv, car as
 `auto`) and `fresh`, and refuses the other launch arguments. These commands are mapped: `info`,
 `ping`, `screenshot`, `hierarchy`, `find`, `tap` and `longPress` (by point or
-[selector](#the-control-channel)), `swipe`, `key`, `back`, `text`, `rotate`, `startActivity`,
-`broadcast`, `forceStop`, `logcat` (`dump`), `wait` (`until: still`) and `quit`; `{"cmd":"apksim","args":[...]}` runs any
+[selector](#the-control-channel)), `touch` (one finger), `scroll`, `swipe`, `key`, `back`, `text`,
+`rotate`, `resize`, `display`, `uimode`, `location`, `startActivity`, `broadcast`, `forceStop`,
+`logcat`, `wait` (`until: still`, or `ms`) and `quit`; `{"cmd":"apksim","args":[...]}` runs any
 `android apksim` subcommand (`dumpsys`, `am`, `ctl <instance> ...`). `restart` starts the app again
 in its instance, keeping its data unless `keepData` is false, about 2 s. The bridge ends when the app
 does, unless it was started with `--keep-alive`: then it reports the `exit` and waits for a `restart`
-(or `quit`), as `crawl` needs when Back finishes the last activity. Any other command, and any field a
+(or `quit`), as `crawl` needs when Back finishes the last activity. With `--relaunch` it starts the
+app again itself, its data kept. Any other command, and any field a
 mapped command cannot honour here (another display, `startActivity`'s `forceStop`, `screenshot`'s
 `vision`), answers an error naming the backend. The app's log is `simulator_logs`'.
+
+**What a backend can do.** A backend's `ready` event may carry `capabilities`:
+`{"commands": [...], "limits": [...]}`. `commands` are the control commands it answers, and `limits`
+say in words what it lacks. `apksim-bridge` lists the commands that the installed Android CLI's engine
+has, so an older one offers fewer. A client offers only those commands. A backend that sends no
+`capabilities`, as this simulator, answers the whole control channel. All that a backend must do is
+start an APK and answer `screenshot`.
+
+A server can offer it too: see [Other backends](SIMULATOR_SERVICE.md#other-backends).
 
 apksim checks APK signatures as a device does (a debug build is signed). Commands go over the
 control socket that apksim's engine serves for the app (`~/.apksim/run/<instance>/control.sock`,
