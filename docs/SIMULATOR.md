@@ -195,7 +195,7 @@ wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width wi
 `--network-replay` (a HAR file), and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
 Gradle project stays in this simulator and says why, and `--backend robolectric` puts one launch
-back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check`, `scenario`, `privacy` and `compare`'s other side always use this simulator.
+back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check --backend aglose` runs the common checks there; `displayCutout` and `findings`, which it has no command for, are skipped with the reason. `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
 
 An app's [other processes](#an-apps-other-processes) run there too, each an apksim of its own (about
@@ -249,7 +249,7 @@ error here too.
 - Input: `tap`, `longPress`, `touch`, `scroll`, `swipe`, `key`, `back`, `text`, `rotary`. apksim
   answers once the input is queued, so `wait` before reading what it did.
 - The display: `rotate`, `resize`, `display` (read only), `device`, `fold`, `fontScale`,
-  `qualifiers` (a language, `night`, `notnight`).
+  `qualifiers` (a language, `night`, `notnight`, and on a newer build `ldrtl`, `ldltr`).
 - The device: `location` (`lat` and `lng`, `route` as `run`, `bike`, `drive` or a `.gpx` file, which
   always loops, `op: stop`), `network` (`mode` `wifi`, `cellular` or `offline`, `wifi`, `data`,
   `latencyMs` and `kbps`), `settings` (`get`, `put`, `delete`), `getprop`, `shell` (apksim's own
@@ -291,7 +291,7 @@ error here too.
   `connectionReset`, `eof` or `timeout`, not `dnsError` or `tlsError`. There is no `netlog` or
   `logcat`, and a recording to replay is chosen at launch, where a request it lacks gets a 599.
   `http` needs a build of our fork later than 2026.12.23.4.
-- What the app asked for: `permissions` (`grant`, `deny`, `answer`, `reset`), `biometric`
+- What the app asked for: `permissions` (`grant`, `deny`, `answer`, and on a newer build `policy`, `reset`), `biometric`
   (`enrolled`, `answer`), `pick` (`files`, `path` or `cancel`, for the one picker that waits; no
   spaces in a path), `notifications` (`op: clear`), `notification` (`tap`, `action`, `dismiss`, and
   `reply` with one line of `text`), `services`, `jobs`, `alarms`. Permission requests are granted, as by default here; `--permissions ask` leaves

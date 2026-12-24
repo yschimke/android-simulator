@@ -98,7 +98,10 @@ internal class AgloseBridge(
 
   private fun started(fresh: Boolean, activity: Boolean = true): AgloseApp {
     val run = AgloseLog.Run()
-    val kept = clock.options() + (animatorScale?.let { listOf("--anim-scale", it) } ?: emptyList())
+    val kept =
+      clock.options() +
+        (animatorScale?.let { listOf("--anim-scale", it) } ?: emptyList()) +
+        (permissionPolicy?.let { listOf("--permissions", it) } ?: emptyList())
     val options = if (activity) kept else kept + NO_ACTIVITY
     val started = launch(fresh, options) { log.add(it, run) }
     if (car) started.command("car show")
@@ -211,7 +214,7 @@ internal class AgloseBridge(
       in AgloseHttp.FIELDS -> http.handle(request)
       in AgloseFiles.FIELDS -> files.handle(request)
       in AgloseData.FIELDS -> data.handle(cmd, request)
-      else -> device.handle(cmd, request)
+      else -> device.handle(cmd, request).also { if (cmd == "permissions") keepPolicy(request) }
     }
   }
 
@@ -223,6 +226,14 @@ internal class AgloseBridge(
       setting.string("value")?.let { animatorScale = it }
       if (setting.boolean("deleted") == true) animatorScale = null
     }
+  }
+
+  /** How permission requests are answered, when not as the launch said. */
+  private var permissionPolicy: String? = null
+
+  private fun keepPolicy(request: JsonObject) {
+    if (request.boolean("reset") == true) permissionPolicy = "grant"
+    request.string("policy")?.let { permissionPolicy = it }
   }
 
   private val clock = AgloseClock(time, timeZone) { app }
@@ -243,8 +254,10 @@ internal class AgloseBridge(
     return buildJsonObject {
       put("backend", "aglose")
       put("package", info.packageName)
-      info.activity?.let { put("activity", it) }
-      watch.surface()?.let { put("surface", it) }
+      val surface = watch.surface()
+      // One behind the home or lock screen is stopped: nothing of the app is in front.
+      if (surface != null || !behind()) info.activity?.let { put("activity", it) }
+      surface?.let { put("surface", it) }
       put("sdk", info.apiLevel)
       put("width", info.width)
       put("height", info.height)
@@ -262,6 +275,9 @@ internal class AgloseBridge(
       )
     }
   }
+
+  private fun behind(): Boolean =
+    Regex(" behind=(\\S+)").find(app.command("info"))?.let { it.groupValues[1] != "none" } ?: false
 
   private fun screenshot(request: JsonObject): JsonObject {
     val png = request.int("display")?.let(surfaces::screenshot) ?: app.screenshot()

@@ -17,6 +17,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -257,6 +258,9 @@ class AgloseBridgeTest {
     app.sent.clear()
     result("""{"cmd":"qualifiers","value":"+fr-rFR-night"}""")
     assertEquals(listOf("locale fr-FR", "appearance dark"), app.sent.take(2))
+    app.sent.clear()
+    result("""{"cmd":"qualifiers","value":"+ar-ldrtl"}""")
+    assertEquals(listOf("locale ar", "debug rtl on"), app.sent.take(2))
     app.sent.clear()
     assertTrue("not land" in error("""{"cmd":"qualifiers","value":"+land"}"""))
     assertEquals(emptyList(), app.sent)
@@ -1340,6 +1344,35 @@ class AgloseBridgeTest {
     assertEquals(listOf(".lock"), data.list()?.toList())
     fields("""{"cmd":"clearData"}""")
     assertEquals(2, apps.size)
+  }
+
+  @Test
+  fun `an app behind the home screen has no activity in front`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["info"] = "width=1 activity=app.Main behind=none kind=phone name=phone"
+    assertEquals("app.Main", fields("""{"cmd":"info"}""")["activity"]?.jsonPrimitive?.content)
+    app.answers["info"] = "width=1 activity=app.Main behind=home kind=phone name=phone"
+    assertNull(fields("""{"cmd":"info"}""")["activity"])
+  }
+
+  @Test
+  fun `the permission policy holds for the next start too, and a reset grants again`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["permission"] = "waiting: none; granted: none"
+    fields("""{"cmd":"permissions","reset":true,"policy":"deny"}""")
+    assertEquals(
+      listOf("permission reset", "permission policy deny"),
+      app.sent.filter { it.startsWith("permission ") },
+    )
+    fields("""{"cmd":"restart"}""")
+    assertEquals(listOf("--permissions", "deny"), started.last())
+    apps.last().first.answers["permission"] = "waiting: none; granted: none"
+    fields("""{"cmd":"permissions","reset":true}""")
+    fields("""{"cmd":"restart"}""")
+    assertEquals(listOf("--permissions", "grant"), started.last())
+    assertContains(error("""{"cmd":"permissions","policy":"maybe"}"""), "not maybe")
   }
 
   @Test
