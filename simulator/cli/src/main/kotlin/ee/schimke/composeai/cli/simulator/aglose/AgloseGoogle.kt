@@ -11,15 +11,16 @@ import kotlinx.serialization.json.put
 
 /**
  * Google Play services and the Play Store: purchases, updates and reviews, Maps, the code scanner,
- * accounts, passkeys, Google Pay, Cast, ads, SMS codes, location, Block Store, the install referrer
- * and push messages. apksim answers Google's own clients in the app when it is started with [FLAG],
- * which a build older than that does not have.
+ * accounts, passkeys, Google Pay, Cast, Nearby Connections, ads, SMS codes, location, Block Store,
+ * the install referrer and push messages. apksim answers Google's own clients in the app when it is
+ * started with [FLAG], which a build older than that does not have.
  *
  * Every reply has apksim's own words as `status`, beside what of them has a field here.
  */
 internal class AgloseGoogle(private val enabled: Boolean, private val app: () -> AgloseApp) {
   private val location = AgloseGmsLocation(app)
   private val cast = AgloseCast(app)
+  private val nearby = AgloseNearby(app)
 
   /**
    * After each start: what apksim shows a sheet for goes through at once, as the simulator has it.
@@ -33,6 +34,11 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
       PAY.forEach { app().command(it) }
     } catch (_: AgloseCommandFailed) {
       // A build from before Google Pay: `pay` says so when it is asked.
+    }
+    try {
+      nearby.started()
+    } catch (_: AgloseCommandFailed) {
+      // As before, for Nearby Connections.
     }
   }
 
@@ -55,6 +61,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
       "sms" -> sms(request)
       "gmsLocation" -> location.handle(request)
       "cast" -> cast.handle(request)
+      "nearby" -> nearby.handle(request)
       "referrer" -> {
         request.string("referrer")?.let { act("referrer ${token("referrer", it)}") }
         buildJsonObject { put("referrer", act("referrer")) }
@@ -567,6 +574,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         "sms" to setOf("from", "body"),
         "gmsLocation" to AgloseGmsLocation.FIELDS,
         "cast" to AgloseCast.FIELDS,
+        "nearby" to AgloseNearby.FIELDS,
         "firebase" to setOf("action", "data", "notification"),
       )
 

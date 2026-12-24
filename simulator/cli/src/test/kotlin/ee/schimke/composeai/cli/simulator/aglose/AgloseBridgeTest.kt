@@ -1502,6 +1502,46 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `the phones around, their connections and what they send`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    assertTrue("nearby answer ask" in app.sent)
+    app.answers["nearby"] =
+      "advertising=app.svc as=\"My phone\" discovering=none phones=[] answer=ask sent=[]"
+    googleResult(
+      """{"cmd":"nearby","action":"discoverEndpoint","endpointId":"E1","endpointName":"An Ann"}""",
+    )
+    assertEquals(listOf("nearby", "nearby add id=E1 An Ann", "nearby"), app.sent.takeLast(3))
+    app.answers["nearby"] =
+      "advertising=app.svc as=\"My phone\" discovering=none phones=[E1 \"An Ann\" found, E2 \"Bo, B\" to accept, " +
+        "E3 \"Cy\" connected] answer=ask sent=[Cy bytes \"E4 \"x\" near] answer=\"]"
+    val state =
+      googleResult(
+        """{"cmd":"nearby","action":"incomingConnection","endpointId":"E1","autoAccept":true}""",
+      )
+    assertEquals(
+      listOf("nearby", "nearby connect E1", "nearby accept E1", "nearby"),
+      app.sent.takeLast(4),
+    )
+    assertEquals(
+      """{"advertising":true,"advertisingServiceId":"app.svc","advertisingEndpointName":"My phone",""" +
+        """"discovering":false,"discoveryServiceId":"","discoveredEndpoints":[""" +
+        """{"endpointId":"E1","endpointName":"An Ann"}],"pendingConnections":[""" +
+        """{"endpointId":"E2","endpointName":"Bo, B","localAccepted":true}],"connectedEndpoints":[""" +
+        """{"endpointId":"E3","endpointName":"Cy"}]""",
+      state.toString().substringBefore(",\"status\""),
+    )
+    googleResult("""{"cmd":"nearby","action":"receivePayload","endpointId":"E3","text":"a b"}""")
+    assertTrue("nearby send-bytes E3 YSBi" in app.sent)
+    assertContains(googleError("""{"cmd":"nearby","action":"accept"}"""), "`endpointId`")
+    googleResult("""{"cmd":"nearby","action":"clear"}""")
+    assertEquals(
+      listOf("nearby remove E3", "nearby transfer ok", "nearby fail ok", "nearby answer ask"),
+      app.sent.takeLast(5).dropLast(1),
+    )
+  }
+
+  @Test
   fun `Play services' location, activity and geofences`() {
     withGoogle.start(fresh = true)
     val app = google.single()
