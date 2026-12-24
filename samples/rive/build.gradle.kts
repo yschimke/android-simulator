@@ -35,7 +35,7 @@ android {
 dependencies {
   // At the version host-natives/rive builds. Renovate moves it; the index resolves a newer one to
   // its nearest build until a recipe for it is released.
-  implementation("app.rive:rive-android:11.17.0")
+  implementation("app.rive:rive-android:11.17.2")
   implementation(platform(libs.compose.bom.stable))
   implementation(libs.compose.ui)
   implementation(libs.compose.foundation)
