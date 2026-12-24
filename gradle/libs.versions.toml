@@ -24,7 +24,7 @@ kotlin = "2.4.21"
 # samples/rive only: an Android app for the Rive simulator check.
 agp = "9.5.2"
 compose-bom-stable = "2026.09.00"
-activity-compose = "1.13.0"
+activity-compose = "1.13.1"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 ktfmt = "0.28.0"
