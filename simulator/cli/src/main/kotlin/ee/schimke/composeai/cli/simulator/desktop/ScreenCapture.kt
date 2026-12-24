@@ -337,7 +337,7 @@ private constructor(
 
   companion object {
     /** `ffmpeg` on the `PATH` with `libx264`, looked for once. */
-    private val ffmpeg: String? by lazy {
+    val ffmpeg: String? by lazy {
       val exe = if (System.getProperty("os.name").startsWith("Windows")) "ffmpeg.exe" else "ffmpeg"
       val found =
         System.getenv("PATH")
