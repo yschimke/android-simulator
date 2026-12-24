@@ -1687,6 +1687,7 @@ class AgloseBridgeTest {
             "data/shared_prefs/user.xml",
             "data/app_x/y",
             "device/sdcard/Android/data/app/files/a/b.txt",
+            "device/user_de/files/alarm.txt",
           )) {
           dir.resolve(file).apply { parentFile.mkdirs() }.writeText("ab")
         }
@@ -1695,21 +1696,24 @@ class AgloseBridgeTest {
     }
     val to = tmp.newFolder()
     val set = fields("""{"cmd":"backup","to":"$to"}""")
-    assertEquals(3, set.int("files"))
+    assertEquals(4, set.int("files"))
     assertEquals(4, set.int("excludedFiles"))
     assertEquals(
-      """["root:app_x/y","sharedpref:user.xml","external:a/b.txt"]""",
+      """["root:app_x/y","sharedpref:user.xml","external:a/b.txt","device_file:alarm.txt"]""",
       set.getValue("included").toString(),
     )
     val none = fields("""{"cmd":"backup","to":"$to/none","transport":"d2d"}""")
     assertEquals("no reason", none.string("disabled"))
-    assertContains(error("""{"cmd":"backup","to":"$to"}"""), "not empty")
+    assertContains(error("""{"cmd":"backup","to":"$to"}"""), "not an empty directory")
+    val taken = tmp.newFile().apply { writeText("mine") }
+    assertContains(error("""{"cmd":"backup","to":"$taken"}"""), "not an empty directory")
+    assertEquals("mine", taken.readText())
     assertContains(error("""{"cmd":"restore","from":"${tmp.root}"}"""), "not one")
     assertEquals("restore", fields("""{"cmd":"restore","from":"$to"}""").string("reason"))
     assertEquals(listOf("--data-from", "$to"), started.last())
     apps.last().first.onCommand = app.onCommand
     val now = fields("""{"cmd":"restore"}""")
-    assertEquals(3, now.getValue("backup").jsonObject.int("files"))
+    assertEquals(4, now.getValue("backup").jsonObject.int("files"))
     assertEquals("--data-from", started.last().first())
     assertTrue(!File(started.last().last()).exists())
     // Nothing to back up: the new phone starts with nothing.

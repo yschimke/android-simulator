@@ -53,8 +53,10 @@ internal class AgloseBackup(
   private fun backup(to: File, transport: String): JsonObject {
     val kind =
       requireNotNull(KINDS[transport]) { "a backup's transport is cloud, d2d or reinstall" }
-    require(to.list().isNullOrEmpty()) { "$to is not empty" }
-    if (to.exists()) Files.delete(to.toPath())
+    if (to.exists()) {
+      require(to.isDirectory && to.list()?.isEmpty() == true) { "$to is not an empty directory" }
+      Files.delete(to.toPath())
+    }
     val path = to.path.replace("%", "%25").replace(" ", "%20")
     val answer = runCatching { app().command("data backup $path $kind") }
     val disabled =
@@ -63,7 +65,11 @@ internal class AgloseBackup(
       }
     val saved = answer.getOrNull()?.let { Json.parseToJsonElement(it).jsonObject }.orEmpty()
     val files =
-      to.walkTopDown().filter { it.isFile && it.name != AgloseSnapshots.ABOUT }.toList().sorted()
+      to
+        .walkTopDown()
+        .filter { it.isFile && it != to.resolve(AgloseSnapshots.ABOUT) }
+        .toList()
+        .sorted()
     return buildJsonObject {
       put("hostPath", to.path)
       put("transport", transport)
@@ -80,13 +86,14 @@ internal class AgloseBackup(
   /** A file of the set as backup rules name it: `sharedpref:user.xml`. */
   private fun named(file: File): String {
     val path = file.invariantSeparatorsPath
-    if (path.startsWith("device/")) {
+    if (path.startsWith("device/sdcard/")) {
       return "external:" +
         path.substringAfter("/Android/data/").split("/").drop(2).joinToString("/")
     }
-    val inData = path.removePrefix("data/")
-    val domain = DOMAINS[inData.substringBefore('/')] ?: return "root:$inData"
-    return "$domain:" + inData.substringAfter('/')
+    val prefix = if (path.startsWith(PROTECTED)) "device_" else ""
+    val inData = path.removePrefix(PROTECTED).removePrefix("data/")
+    val domain = DOMAINS[inData.substringBefore('/')] ?: return "${prefix}root:$inData"
+    return "$prefix$domain:" + inData.substringAfter('/')
   }
 
   companion object {
@@ -97,6 +104,9 @@ internal class AgloseBackup(
       )
 
     private const val CLOUD = "cloud"
+
+    /** Device protected storage, in a set. */
+    private const val PROTECTED = "device/user_de/"
     private const val NOTHING = "nothing is backed up: "
 
     /** Our transports, and apksim's: what Play restores after an uninstall is the cloud's set. */
