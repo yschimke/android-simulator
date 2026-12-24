@@ -32,6 +32,13 @@ internal interface AgloseApp : AutoCloseable {
   /** Completes when the app ends: its exit status and why. */
   val exit: CompletableFuture<Exit>
 
+  /**
+   * The apps, when several are installed on the device. This is then the device: what it is asked
+   * is asked of the app in front, and [exit] is its first app's.
+   */
+  val installed: AgloseInstalled?
+    get() = null
+
   data class Exit(val status: Int, val reason: String)
 
   data class Info(
@@ -58,6 +65,37 @@ internal interface AgloseApp : AutoCloseable {
   )
 }
 
+/** The apps of a device with several. */
+internal interface AgloseInstalled {
+  /** What each does now, in the order they were given, the launch's own first. */
+  fun state(): List<State>
+
+  /** One app, by its [State.name], in front or not. */
+  fun app(name: String): AgloseApp
+
+  /** Tells [listener] the state now and at each change, from a thread of its own. */
+  fun follow(listener: (List<State>) -> Unit)
+
+  /** @param status `stopped`, `starting`, `running` or `background` */
+  data class State(val name: String, val status: String, val front: Boolean)
+
+  companion object {
+    /** Of a line `mode=app front=NAME apps=NAME:STATUS:PORT:0,... shade=closed`. */
+    fun parse(line: String): List<State> {
+      val words =
+        line
+          .split(' ')
+          .filter { '=' in it }
+          .associate { it.substringBefore('=') to it.substringAfter('=') }
+      val apps = words["apps"] ?: throw IOException("not the state of a device's apps: $line")
+      return apps.split(',').map {
+        val (name, status) = it.split(':')
+        State(name, status, front = name == words["front"])
+      }
+    }
+  }
+}
+
 /** The app answered that a command failed; any other [IOException] is the app gone or hung. */
 internal class AgloseCommandFailed(message: String) : IOException(message)
 
@@ -81,12 +119,16 @@ internal interface AgloseFrames : AutoCloseable {
 
 /** Starts apps in the apksim whose launcher script is given. */
 internal fun interface AgloseApps {
-  /** [output] gets what the launcher and the app print, [log] the app's log. */
+  /**
+   * [output] gets what the launcher and the app print, [log] the app's log. The apps [beside] it
+   * are on the same device, and start when they are opened or another app needs them.
+   */
   fun start(
     launcher: File,
     apk: File,
     options: List<String>,
     output: (String) -> Unit,
     log: (AgloseApp.LogLine) -> Unit,
+    beside: List<File>,
   ): AgloseApp
 }

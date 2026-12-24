@@ -17,14 +17,22 @@ internal class AgloseClientApps : AgloseApps {
     options: List<String>,
     output: (String) -> Unit,
     log: (AgloseApp.LogLine) -> Unit,
-  ): AgloseApp =
-    App(
+    beside: List<File>,
+  ): AgloseApp {
+    val device = if (beside.isEmpty()) null else AgloseSharedDevice(beside)
+    val launch =
       ApksimLaunch.of(launcher.toPath(), apk.toPath())
         .options(*options.toTypedArray())
-        .output(output)
+        .output {
+          device?.heard(it)
+          output(it)
+        }
         .log { log(AgloseApp.LogLine(it.level(), it.time(), it.thread(), it.tag(), it.message())) }
-        .start(),
-    )
+    if (device != null)
+      launch.processBuilder { device.process(it.arguments(), it.folder().toFile()) }
+    val app = App(launch.start())
+    return device?.started(app) ?: app
+  }
 
   private class App(private val instance: ApksimInstance) : AgloseApp {
     override fun command(line: String): String =

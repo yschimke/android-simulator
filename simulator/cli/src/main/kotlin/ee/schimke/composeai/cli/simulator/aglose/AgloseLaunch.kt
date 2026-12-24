@@ -73,6 +73,11 @@ internal sealed interface AgloseLaunch {
         NamedSnapshots.resolve(name, ApkFormFactor.packageOf(apk))
       },
       startsFromData: () -> Boolean = { takes(env, AgloseSnapshots.FROM) },
+      severalApps: () -> Boolean = {
+        env(AgloseBridge.LAUNCHER_ENV)
+          ?.ifBlank { null }
+          ?.let { AgloseBridge.takesSeveral(File(it)) } ?: false
+      },
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }
@@ -101,6 +106,7 @@ internal sealed interface AgloseLaunch {
             cutouts,
             snapshot,
             startsFromData,
+            severalApps,
           )
         unavailable()?.let { throw Unsupported(it) }
         Aglose(bridgeArgs)
@@ -127,7 +133,10 @@ internal sealed interface AgloseLaunch {
       cutouts: () -> Boolean,
       snapshot: (String, File) -> File,
       startsFromData: () -> Boolean,
+      severalApps: () -> Boolean,
     ): List<String> {
+      val beside = mutableListOf<File>()
+      var directory: File? = null
       var apk: File? = null
       var control = false
       var window: Boolean? = null
@@ -223,6 +232,8 @@ internal sealed interface AgloseLaunch {
           "--dwf-runtime" -> runtime = value()
           "--one-process" -> oneProcess = true
           "--from-snapshot" -> from = value()
+          "--install" -> beside += File(value())
+          "--apps" -> directory = File(value())
           AgloseBridge.INSPECT,
           AgloseBridge.NO_INSPECT -> network += flag
           AgloseBridge.REPLAY -> network += listOf(flag, value())
@@ -270,11 +281,44 @@ internal sealed interface AgloseLaunch {
       }
       val file = apk ?: throw Unsupported("it needs an APK")
       if (file.extension.lowercase() !in PACKAGES) throw Unsupported("$file is not an APK")
+      directory?.let { dir ->
+        val here = file.absoluteFile
+        beside +=
+          dir
+            .listFiles { f -> f.isFile && f.extension.lowercase() == "apk" }
+            ?.filter { it.absoluteFile != here }
+            ?.sortedBy { it.name }
+            ?: throw Unsupported("--apps takes a directory of APKs; $dir is not one")
+      }
+      if (beside.isNotEmpty()) {
+        beside
+          .firstOrNull { it.extension.lowercase() !in PACKAGES || !it.isFile }
+          ?.let { throw Unsupported("$it is not an APK") }
+        if (!severalApps()) {
+          throw Unsupported(
+            "this apksim build runs one app without its window; name one with ${AgloseBridge.LAUNCHER_ENV}",
+          )
+        }
+        // Each is one app's, and every app on the device is started with the same options.
+        val alone =
+          mapOf(
+            "--from-snapshot" to (from != null),
+            "--debug" to (debug || debugPort != null),
+            "--watchface" to (face != null),
+            "--launcher" to launcher,
+          )
+        alone.entries
+          .firstOrNull { it.value }
+          ?.let { throw Unsupported("apksim takes no ${it.key} with several apps on the device") }
+      }
       val shape = form ?: runCatching { formFactorOf(file) }.getOrNull()
       if (shape in SURFACES && !glasses()) {
         throw Unsupported(
           "this apksim build has no ${shape!!.id} device; name one with ${AgloseBridge.LAUNCHER_ENV}",
         )
+      }
+      if (beside.isNotEmpty() && (shape == ApkFormFactor.GLIMMER || shape == ApkFormFactor.CAR)) {
+        throw Unsupported("apksim runs one app on a ${shape.id} device")
       }
       val traits =
         if (shape == null || shape == ApkFormFactor.PHONE || shape in SURFACES) traitsOf(file)
@@ -307,6 +351,7 @@ internal sealed interface AgloseLaunch {
       val data = from?.let { saved(it, file, snapshot, startsFromData) }
       return buildList {
         add(file.path)
+        beside.forEach { addAll(listOf(AgloseBridge.BESIDE, it.path)) }
         // A launch starts with no data, as the simulator's does; a `restart` keeps it.
         add("--fresh")
         data?.let { addAll(listOf(AgloseSnapshots.FROM, it.path)) }

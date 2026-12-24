@@ -25,6 +25,7 @@ class AgloseLaunchTest {
     cutouts: Boolean = true,
     snapshot: File? = null,
     startsFromData: Boolean = true,
+    severalApps: Boolean = true,
   ) =
     AgloseLaunch.of(
       args.toList(),
@@ -41,7 +42,29 @@ class AgloseLaunchTest {
       cutouts = { cutouts },
       snapshot = { name, _ -> snapshot ?: error("no snapshot by the name $name") },
       startsFromData = { startsFromData },
+      severalApps = { severalApps },
     )
+
+  @Test
+  fun `other apps go on the same device, on a build that puts several on one`() {
+    val dir = Files.createTempDirectory("apks").toFile()
+    fun apk(name: String) = dir.resolve(name).apply { writeText("") }.path
+    val (a, b, c) = listOf("a.apk", "b.apk", "c.apk").map(::apk)
+    dir.resolve("notes.txt").writeText("")
+    fun beside(vararg args: String) = bridge(*args).drop(1).takeWhile { it != "--fresh" }
+    assertEquals(listOf("--beside", b, "--beside", c), beside(a, "--install", b, "--install", c))
+    assertEquals(listOf("--beside", b, "--beside", c), beside(a, "--apps", dir.path))
+    fun refusal(vararg args: String, severalApps: Boolean = true) =
+      assertIs<AgloseLaunch.Refused>(
+          of(a, *args, "--backend", "aglose", severalApps = severalApps),
+        )
+        .message
+    assertContains(refusal("--install", b, severalApps = false), "one app without its window")
+    assertContains(refusal("--install", "$b.gone"), "is not an APK")
+    assertContains(refusal("--apps", b), "takes a directory")
+    assertContains(refusal("--install", b, "--debug"), "no --debug with several apps")
+    dir.deleteRecursively()
+  }
 
   @Test
   fun `a cutout goes by apksim's name, to a build that has them`() {
