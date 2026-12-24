@@ -208,6 +208,19 @@ and arm64, about 420 MB) is downloaded on first use, checked against its SHA-256
 ahead of time. On a Mac, or for another build, name its launcher in
 `ANDROID_SIMULATOR_AGLOSE_APKSIM`.
 
+To try work in the fork before it is in one of those builds (Linux only), build a commit, a branch
+or a checkout of it. That takes about a minute on top of the downloaded build, and a commit is built
+once:
+
+```sh
+export APKSIM_JDK=/path/to/jdk-24                            # a JDK 22 or later
+export ANDROID_SIMULATOR_AGLOSE_APKSIM="$(scripts/aglose-source-build.sh main)"
+android-simulator app.apk --backend aglose
+```
+
+An app's first launch on a new build takes some seconds longer. The first source build also downloads
+the Android framework with its classes (240 MB).
+
 To build with another client, name its jar (`scripts/build-client.sh` in apksim makes it):
 `-Pandroid-simulator.agloseClient=<apksim>/work/dist/apksim-launcher.jar`. The apksim that runs has
 to be our fork's, from its [Linux build](https://github.com/yschimke/apksim/releases) 2026.12.23.2
