@@ -114,10 +114,16 @@ internal class AgloseNearby(private val app: () -> AgloseApp) {
 
   private class Phone(val id: String, val name: String, val state: String)
 
-  private fun phones(status: String): List<Phone> =
-    PHONE.findAll(status.substringAfter(" phones=[", "").substringBefore("] answer="))
-      .map { Phone(it.groupValues[1], it.groupValues[2], it.groupValues[3]) }
-      .toList()
+  /** One after the other from the list's start: a name may have what ends the list. */
+  private fun phones(status: String): List<Phone> = buildList {
+    var at = status.indexOf(PHONES) + PHONES.length
+    while (true) {
+      val phone = PHONE.matchAt(status, at) ?: break
+      add(Phone(phone.groupValues[1], phone.groupValues[2], phone.groupValues[3]))
+      at = phone.range.last + 1
+      if (status.startsWith(", ", at)) at += 2 else break
+    }
+  }
 
   private fun word(field: String, value: String): String {
     require(value.isNotEmpty() && value.none(Char::isWhitespace)) {
@@ -137,6 +143,7 @@ internal class AgloseNearby(private val app: () -> AgloseApp) {
     /** apksim's words for a connection asked for: before the app has accepted it, and after. */
     private val PENDING = setOf("asked", "to accept")
     private val ADVERTISED = Regex("""^advertising=(\S+) as="(.*)" discovering=""")
+    private const val PHONES = " phones=["
     private val PHONE = Regex("""(\S+) "([^"]*)" (near|found|asked|to accept|connected)""")
   }
 }
