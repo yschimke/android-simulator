@@ -364,6 +364,7 @@ public final class FixtureCarService extends CarAppService {
     }
   }
 
+  @androidx.annotation.OptIn(markerClass = androidx.car.app.annotations.ExperimentalCarApi.class)
   static final class SectionsScreen extends Screen {
     SectionsScreen(CarContext context) {
       super(context);
