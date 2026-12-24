@@ -49,6 +49,7 @@ expect 'its service' 'car: ee.schimke.composeai.samples.cartemplates/.FixtureCar
 expect 'a service it lacks' 'error: no car app Nothing' 'car show Nothing'
 expect 'the start' ok 'car show'
 shown 'Templates, lists of 6'
+expect 'nothing of the app to keep' "error: only a plugin's screen is open" 'rec checkpoint now'
 expect 'startCarApp to itself' tapped 'tap-text Again'
 shown 'Opened with itself'
 

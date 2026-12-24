@@ -835,7 +835,13 @@ internal class AgloseBridge(
 
     /** `watch` or `tv`: what a `--device` that is only a size is. */
     const val KIND = "--device-kind"
-    private val SURFACES = setOf("auto", "xr", "glasses")
+    private const val XR = "xr"
+
+    /**
+     * A headset's Home Space panel for an app that asks for no size, as the Android XR emulator's.
+     */
+    private const val XR_PANEL = "1024x640@2"
+    private val SURFACES = setOf("auto", XR, "glasses")
     private val NO_CAMERA = setOf("wear", "watch", "tv")
     private const val NO_ACTIVITY = "--no-activity"
     private const val ANIMATOR_SCALE = "animator_duration_scale"
@@ -869,7 +875,12 @@ internal class AgloseBridge(
     /** What of the bridge's own arguments apksim takes as they are. */
     internal fun passed(args: List<String>): List<String> = PASSED.flatMap { flag ->
       val value = args.indexOf(flag).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
-      if (value == null) emptyList() else listOf(flag, value)
+      when {
+        value == null -> emptyList()
+        // apksim has no such device: a screen of that size, and our plugin.
+        flag == "--device" && value == XR -> listOf(flag, XR_PANEL)
+        else -> listOf(flag, value)
+      }
     }
 
     fun main(args: List<String>) {
@@ -918,6 +929,7 @@ internal class AgloseBridge(
           listOf("--launcher", GLASSES).filter { it in rest } +
           listOf(AgloseGoogle.FLAG).filter { playServices } +
           (if (CAR in rest) listOf(PLUGIN, plugin("car").path) else emptyList()) +
+          (if (value("--device") == XR) listOf(PLUGIN, plugin("xr").path) else emptyList()) +
           // `theme`, `leaks` and `strictMode`. A plugin makes a start cold, as the Play services
           // do.
           (if (playServices || marked || STRICT in rest || AgloseLeaks.DETECT in rest)
