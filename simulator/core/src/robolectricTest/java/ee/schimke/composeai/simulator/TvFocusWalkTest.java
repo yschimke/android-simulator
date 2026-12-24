@@ -84,6 +84,45 @@ public class TvFocusWalkTest {
     }
   }
 
+  /** A list of ten items that scrolls down in two views, each reused for the item after next. */
+  public static class RecyclingList extends Activity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+      super.onCreate(savedInstanceState);
+      LinearLayout list = new LinearLayout(this);
+      list.setOrientation(LinearLayout.VERTICAL);
+      Button[] views = {new Button(this), new Button(this)};
+      for (int i = 0; i < 2; i++) {
+        Button other = views[1 - i];
+        views[i].setText("Item " + i);
+        views[i].setAllCaps(false);
+        views[i].setOnKeyListener(
+            (view, keyCode, event) -> {
+              int item = Integer.parseInt(((Button) view).getText().toString().substring(5));
+              int next = item + (keyCode == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
+              boolean vertical =
+                  keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_UP;
+              if (event.getAction() == KeyEvent.ACTION_DOWN && vertical && next >= 0 && next < 10) {
+                other.setText("Item " + next);
+                other.requestFocus();
+              }
+              return true;
+            });
+        list.addView(views[i]);
+      }
+      setContentView(list);
+    }
+  }
+
+  @Test
+  public void aListThatReusesItsViewsIsWalkedToItsEnd() throws Exception {
+    Robolectric.buildActivity(RecyclingList.class).setup();
+    shadowOf(Looper.getMainLooper()).idle();
+    assertEquals(10, reached(command("{\"op\":\"audit\"}")).size());
+    JSONObject moved = command("{\"op\":\"to\",\"label\":\"Item 7\"}");
+    assertEquals("Item 7", moved.getJSONObject("focused").getString("text"));
+  }
+
   private Grid launch(String trap) {
     Grid.trap = trap;
     Grid activity = Robolectric.buildActivity(Grid.class).setup().get();

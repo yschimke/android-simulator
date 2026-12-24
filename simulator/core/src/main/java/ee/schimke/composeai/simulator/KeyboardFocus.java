@@ -391,9 +391,9 @@ final class KeyboardFocus {
       List<FocusedNode> traps = new ArrayList<>();
       if (reached.size() < 2) return traps;
       for (FocusedNode node : reached.values()) {
-        Map<Integer, String> from = led.get(node.key);
+        Map<Integer, String> from = led.get(idOf(node));
         if (from.size() == keyCodes.length
-            && from.values().stream().allMatch(node.key::equals)) {
+            && from.values().stream().allMatch(idOf(node)::equals)) {
           traps.add(node);
         }
       }
@@ -410,19 +410,27 @@ final class KeyboardFocus {
       }
       Integer keyCode = nextKey(target);
       if (keyCode == null) return false;
-      String from = current.key;
+      String from = idOf(current);
       sendKey(keyCode, 0, displayId, pump);
       arrive();
-      led.get(from).put(keyCode, current == null ? from : current.key);
+      led.get(from).put(keyCode, current == null ? from : idOf(current));
       return true;
+    }
+
+    /**
+     * Which control [node] is. A scrolling list shows its next item in a view that held an earlier
+     * one, so a view counts as another control once it shows something else.
+     */
+    private String idOf(FocusedNode node) {
+      return node.key.endsWith(":-1") ? node.key + " " + node.label() : node.key;
     }
 
     private void arrive() {
       current = inspectFocused(displayId);
       if (current == null) return;
       if (!current.visible) recordInvisible(current);
-      reached.putIfAbsent(current.key, current);
-      led.computeIfAbsent(current.key, key -> new HashMap<>());
+      reached.putIfAbsent(idOf(current), current);
+      led.computeIfAbsent(idOf(current), key -> new HashMap<>());
     }
 
     private Integer nextKey(Point target) {
@@ -431,13 +439,13 @@ final class KeyboardFocus {
       // Breadth first over the known presses, keeping the first press of each path.
       Map<String, Integer> firstPress = new HashMap<>();
       ArrayDeque<String> queue = new ArrayDeque<>();
-      queue.add(current.key);
+      queue.add(idOf(current));
       while (!queue.isEmpty()) {
         String key = queue.remove();
         for (Map.Entry<Integer, String> press : led.get(key).entrySet()) {
           String to = press.getValue();
-          if (to.equals(current.key) || firstPress.containsKey(to)) continue;
-          int first = key.equals(current.key) ? press.getKey() : firstPress.get(key);
+          if (to.equals(idOf(current)) || firstPress.containsKey(to)) continue;
+          int first = key.equals(idOf(current)) ? press.getKey() : firstPress.get(key);
           if (untried(reached.get(to), target) != null) return first;
           firstPress.put(to, first);
           queue.add(to);
@@ -450,7 +458,7 @@ final class KeyboardFocus {
       Integer best = null;
       int bestTowards = 0;
       for (int keyCode : keyCodes) {
-        if (led.get(node.key).containsKey(keyCode)) continue;
+        if (led.get(idOf(node)).containsKey(keyCode)) continue;
         int towards = target == null ? 0 : towards(node.bounds, target, keyCode);
         if (best == null || towards > bestTowards) {
           best = keyCode;
