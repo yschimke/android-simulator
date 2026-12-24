@@ -4,6 +4,7 @@ import ee.schimke.composeai.simulator.launch.AndroidAllProvision
 import ee.schimke.composeai.simulator.launch.AppDataArchive
 import ee.schimke.composeai.simulator.launch.AppSimulatorAdb
 import ee.schimke.composeai.simulator.launch.AppSimulatorAdbSession
+import ee.schimke.composeai.simulator.launch.AppSimulatorAglose
 import ee.schimke.composeai.simulator.launch.AppSimulatorApksim
 import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
 import ee.schimke.composeai.simulator.launch.AppSimulatorDeviceSetup
@@ -299,6 +300,11 @@ class LauncherSimulatorRuntime(
    * offered as a [backends] entry. Null offers none.
    */
   private val apksimHome: File? = null,
+  /**
+   * `SIM_AGLOSE_APKSIM`: an installed build of aglose's apksim ([AppSimulatorHost.agloseApksim]),
+   * offered as a [backends] entry. Null offers none.
+   */
+  private val agloseApksim: File? = null,
   /** `SIM_LOCATION`: default startup location (`Mountain View`, `London`, `lat,lng`, or `none`). */
   private val defaultLocation: String? = null,
   /**
@@ -451,28 +457,46 @@ class LauncherSimulatorRuntime(
   }
 
   override fun backends(): List<SimulatorBackendV1> {
-    if (apksimHome == null) return emptyList()
-    val homeDir = home()
-    val unavailable =
-      if (homeDir == null) "the android-simulator distribution is not installed"
-      else AppSimulatorApksim.unavailableReason(host(homeDir))
-    return listOf(
-      SimulatorBackendV1(
-        id = AppSimulatorApksim.ID,
-        label = "Android CLI apksim (experimental)",
-        summary =
-          "Google's Android ${AppSimulatorApksim.SDK} framework, without the simulator's own " +
-            "features: no network, sound, home screen or Google Play services",
-        devices = AppSimulatorApksim.devices.map { it.serverDevice().id },
-        sdk = AppSimulatorApksim.SDK,
-        unavailable = unavailable,
-      ),
-    )
+    if (apksimHome == null && agloseApksim == null) return emptyList()
+    val host = home()?.let(::host)
+    fun unavailable(reason: (AppSimulatorHost) -> String?): String? =
+      if (host == null) "the android-simulator distribution is not installed" else reason(host)
+    return buildList {
+      if (agloseApksim != null) {
+        add(
+          SimulatorBackendV1(
+            id = AppSimulatorAglose.ID,
+            label = "apksim (experimental)",
+            summary =
+              "aglose's apksim, on Android ${AppSimulatorAglose.SDK}'s framework: no network, " +
+                "sound or home screen",
+            devices = AppSimulatorAglose.devices.map { it.serverDevice().id },
+            sdk = AppSimulatorAglose.SDK,
+            unavailable = unavailable(AppSimulatorAglose::unavailableReason),
+          ),
+        )
+      }
+      if (apksimHome != null) {
+        add(
+          SimulatorBackendV1(
+            id = AppSimulatorApksim.ID,
+            label = "Android CLI apksim (experimental)",
+            summary =
+              "Google's Android ${AppSimulatorApksim.SDK} framework, without the simulator's own " +
+                "features: no network, sound, home screen or Google Play services",
+            devices = AppSimulatorApksim.devices.map { it.serverDevice().id },
+            sdk = AppSimulatorApksim.SDK,
+            unavailable = unavailable(AppSimulatorApksim::unavailableReason),
+          ),
+        )
+      }
+    }
   }
 
   override fun hostRoots(): List<String> =
     listOfNotNull(
       apksimHome?.absolutePath,
+      agloseApksim?.absolutePath,
       stateDir.absolutePath,
       appsDir.absolutePath,
       hostNativesDir?.absolutePath,
@@ -602,14 +626,17 @@ class LauncherSimulatorRuntime(
     apks: Map<AppSimulatorDevice, File>,
     onEvent: (SimulatorDevice, JsonObject) -> Unit,
   ): SimulatorProcess {
-    require(launch.backend == AppSimulatorApksim.ID) { "no backend ${launch.backend}" }
+    val start =
+      when (launch.backend) {
+        AppSimulatorAglose.ID -> AppSimulatorAglose::start
+        AppSimulatorApksim.ID -> AppSimulatorApksim::start
+        else -> throw IllegalArgumentException("no backend ${launch.backend}")
+      }
     onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id} on ${launch.backend}")
     launch.apks.keys.forEach { onEvent(it, LAUNCHED_EVENT) }
     val session =
-      AppSimulatorApksim.start(
-        AppSimulatorLaunch(apks = apks, setups = launcherSetups(launch)),
-        host,
-      ) { device, event ->
+      start(AppSimulatorLaunch(apks = apks, setups = launcherSetups(launch)), host) { device, event
+        ->
         runCatching { onEvent(device.serverDevice(), event) }
           .onFailure { onLog("serve: simulator event: $it") }
       }
@@ -780,6 +807,7 @@ class LauncherSimulatorRuntime(
         it.hostNativesDir = hostNativesDir?.takeIf(File::isDirectory)
         it.fonts = fonts
         it.apksimHome = apksimHome
+        it.agloseApksim = agloseApksim
       }
   }
 

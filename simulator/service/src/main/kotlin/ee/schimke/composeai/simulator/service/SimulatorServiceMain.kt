@@ -244,6 +244,7 @@ private constructor(
         egress = config.egressProxy,
         dwfRuntime = config.dwfRuntimeApk,
         apksimHome = config.apksimHome,
+        agloseApksim = config.agloseApksim,
         defaultLocation = config.defaultLocation,
         poolSizes =
           config.pool.mapKeys { (id, _) -> AppSimulatorDevice.entries.single { it.id == id } },

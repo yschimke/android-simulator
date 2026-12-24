@@ -201,7 +201,7 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--findings`, `--findings-ignore`, on a newer build `--strict-mode` and `--detect-leaks`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--findings`, `--findings-ignore`, on a newer build `--strict-mode` and `--detect-leaks`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,

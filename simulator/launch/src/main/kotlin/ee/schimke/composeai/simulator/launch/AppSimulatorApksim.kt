@@ -1,9 +1,6 @@
 package ee.schimke.composeai.simulator.launch
 
-import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
-import ee.schimke.composeai.simulator.launch.sandbox.Seatbelt
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -52,11 +49,10 @@ public object AppSimulatorApksim {
   /** Null when [host] can start apksim sessions; otherwise why not, in a few words. */
   public fun unavailableReason(host: AppSimulatorHost): String? {
     val home = host.apksimHome ?: return "no Android CLI is installed for it"
+    AppSimulatorBridge.unavailableReason(host)?.let {
+      return it
+    }
     return when {
-      host.sandbox == null -> "it runs an app's native code, so it needs a sandbox"
-      host.sandbox?.sandbox is Seatbelt -> "it runs in a Linux sandbox only"
-      AppSimulatorAdb.cliJars(host) == null ->
-        "the android-simulator distribution has no command (`lib/`)"
       !android(home).canExecute() || !File(home, CLI_BINARY).canExecute() ->
         "$home has no Android CLI"
       installed(home).none { File(it, "apksim").isDirectory } ->
@@ -77,85 +73,25 @@ public object AppSimulatorApksim {
     host: AppSimulatorHost,
     onEvent: (AppSimulatorDevice, JsonObject) -> Unit = { _, _ -> },
   ): AppSimulatorSession {
-    require(launch.apks.size == 1 && launch.installs.values.all { it.isEmpty() }) {
-      "an apksim session is one app on one device"
-    }
-    require(launch.deferred.isEmpty() && launch.restoreData.isEmpty() && launch.plugins.isEmpty()) {
-      "an apksim session starts at once, afresh and without plugins"
-    }
-    val (device, given) = launch.apks.entries.first()
-    require(device in devices) { "apksim is no ${device.id}" }
+    val app = AppSimulatorBridge.app(launch, devices, ID)
     unavailableReason(host)?.let { throw IllegalStateException(it) }
-    val sandbox = checkNotNull(host.sandbox)
-    sandbox.unavailableReason()?.let {
-      throw IllegalStateException("the simulator's sandbox cannot run here: $it")
-    }
-    val java = AppSimulatorLauncher.javaBinary(host.java)
-    checkNotNull(java) { "apksim-bridge needs Java 21+" }
-    val apk = given.absoluteFile
-    val app = AppSimulatorApp(device, ApkPackage.name(apk) ?: apk.nameWithoutExtension)
-    val session =
-      AppSimulatorLauncher.Session(
-        apps = listOf(app),
-        launched = listOf(app),
-        launchApp = { startBridge(it, apk, launch, host, java.absoluteFile) },
-        buses = emptyMap(),
-        hubs = emptyList(),
-        sdcards = emptyList(),
-        held = emptyList(),
-        onEvent = onEvent,
-        closedFlag = AtomicBoolean(false),
-        // Its data is the jail's, gone with it: a session that ended does not come back empty.
-        maxStarts = 1,
-      )
-    try {
-      session.ensure(app)
-    } catch (e: Throwable) {
-      session.close()
-      throw e
-    }
-    return session
-  }
-
-  private fun startBridge(
-    app: AppSimulatorApp,
-    apk: File,
-    launch: AppSimulatorLaunch,
-    host: AppSimulatorHost,
-    java: File,
-  ): AppSimulatorLauncher.DeviceProcess {
     val cli = checkNotNull(host.apksimHome).absoluteFile
-    val jail = checkNotNull(host.sandbox).simulator()
-    try {
-      val command =
-        command(
-          java = java,
-          cliJars =
-            checkNotNull(AppSimulatorAdb.cliJars(host)) { "the distribution has no command" },
-          android = android(cli),
-          apk = apk,
-          device = app.device,
-          setup = launch.setups[app.device],
-          home = jail.home,
-          tmp = jail.tmp,
-        )
-      val jailed =
-        jail.wrap(
-          command,
-          reads =
-            setOfNotNull(
-              SandboxPolicy.jdkOf(java),
-              apk,
-              AppSimulatorAdb.home(host),
-              android(cli),
-            ),
-          readAt = provision(cli, jail.home),
-        )
-      val process = host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
-      return AppSimulatorLauncher.DeviceProcess(app, process, jail)
-    } catch (e: Throwable) {
-      runCatching { jail.close() }
-      throw e
+    return AppSimulatorBridge.start(launch, host, app, onEvent) { place ->
+      AppSimulatorBridge.Plan(
+        command =
+          command(
+            java = place.java,
+            cliJars = place.cliJars,
+            android = android(cli),
+            apk = place.apk,
+            device = app.device,
+            setup = launch.setups[app.device],
+            home = place.home,
+            tmp = place.tmp,
+          ),
+        reads = setOf(android(cli)),
+        readAt = provision(cli, place.home),
+      )
     }
   }
 
@@ -192,15 +128,7 @@ public object AppSimulatorApksim {
     // ApksimCli.ANDROID_ENV, in the CLI's module.
     add("ANDROID_SIMULATOR_APKSIM_ANDROID=${android.path}")
     add("TMPDIR=${tmp.path}")
-    add(java.path)
-    addAll(listOf("-Xmx$BRIDGE_HEAP", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1"))
-    add("-Djava.awt.headless=true")
-    add("-Djava.io.tmpdir=${tmp.path}")
-    // Java reads user.home from the account's passwd entry, not HOME.
-    add("-Duser.home=${home.path}")
-    add("-cp")
-    add(cliJars.joinToString(File.pathSeparator) { it.path })
-    add(AppSimulatorAdb.MAIN_CLASS)
+    addAll(AppSimulatorBridge.jvm(java, BRIDGE_HEAP, cliJars, home, tmp))
     addAll(listOf("apksim-bridge", apk.path, "--headless", "--relaunch", "--instance", INSTANCE))
     addAll(listOf("--profile", PRESETS[setup?.preset] ?: PROFILES.getValue(device)))
     if (setup?.preset == null) setup?.qualifiers?.let { addAll(listOf("--qualifiers", it)) }
