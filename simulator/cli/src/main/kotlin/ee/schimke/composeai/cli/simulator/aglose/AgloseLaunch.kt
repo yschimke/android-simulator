@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
+import ee.schimke.composeai.cli.simulator.DwfRuntimeCommand
 import ee.schimke.composeai.cli.simulator.LaunchTopology
 import ee.schimke.composeai.cli.simulator.flagValuesAll
 import java.io.File
@@ -36,12 +37,12 @@ internal sealed interface AgloseLaunch {
         if (env(AgloseBridge.LAUNCHER_ENV).isNullOrBlank()) AgloseInstall().unavailable() else null
       },
       formFactorOf: (File) -> ApkFormFactor = { ApkFormFactor.detect(it) },
-      // The build that AgloseInstall downloads has no watch's screens yet.
-      watchScreens: () -> Boolean = {
-        env(AgloseBridge.LAUNCHER_ENV)
-          ?.ifBlank { null }
-          ?.let { AgloseBridge.takes(File(it), "--launcher") } ?: false
-      },
+      isFormatFace: (File) -> Boolean = { it.isFile && ApkFormFactor.inspect(it).isWffWatchFace },
+      faceRuntime: () -> File? = { DwfRuntimeCommand.resolveAuto(allowAdbPull = false) },
+      // The build that AgloseInstall downloads has neither a watch's screens nor watch faces yet.
+      watchScreens: () -> Boolean = { takes(env, "--launcher") },
+      // `--dwf-runtime` went when the faces came: before, a face was bound and not drawn.
+      watchFaces: () -> Boolean = { takes(env, "--watchface") && !takes(env, "--dwf-runtime") },
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }
@@ -56,7 +57,8 @@ internal sealed interface AgloseLaunch {
       }
       if (backend == LaunchTopology.ROBOLECTRIC) return Simulator()
       return try {
-        val bridgeArgs = bridgeArgs(args, formFactorOf, watchScreens)
+        val bridgeArgs =
+          bridgeArgs(args, formFactorOf, isFormatFace, faceRuntime, watchScreens, watchFaces)
         unavailable()?.let { throw Unsupported(it) }
         Aglose(bridgeArgs)
       } catch (e: Unsupported) {
@@ -65,10 +67,17 @@ internal sealed interface AgloseLaunch {
       }
     }
 
+    private fun takes(env: (String) -> String?, option: String): Boolean =
+      env(AgloseBridge.LAUNCHER_ENV)?.ifBlank { null }?.let { AgloseBridge.takes(File(it), option) }
+        ?: false
+
     private fun bridgeArgs(
       args: List<String>,
       formFactorOf: (File) -> ApkFormFactor,
+      isFormatFace: (File) -> Boolean,
+      faceRuntime: () -> File?,
       watchScreens: () -> Boolean,
+      watchFaces: () -> Boolean,
     ): List<String> {
       var apk: File? = null
       var control = false
@@ -77,6 +86,8 @@ internal sealed interface AgloseLaunch {
       var display = Display()
       var fontScale: String? = null
       var launcher = false
+      var face: String? = null
+      var runtime: String? = null
       var oneProcess = false
       var i = 0
       while (i < args.size) {
@@ -105,6 +116,8 @@ internal sealed interface AgloseLaunch {
           "--qualifiers" -> display = display(value())
           "--font-scale" -> fontScale = value()
           "--launcher" -> launcher = true
+          "--watchface" -> face = value()
+          "--dwf-runtime" -> runtime = value()
           "--one-process" -> oneProcess = true
           // The one level apksim has.
           "--sdk" ->
@@ -121,6 +134,21 @@ internal sealed interface AgloseLaunch {
           }
         }
       }
+      // A face in the Watch Face Format has no code: what runs is Google's runtime, showing it.
+      val formatFace =
+        face?.let(::File)?.takeIf { it.extension.lowercase() == "apk" }
+          // With a name too: it can only be this one face's.
+          ?: apk?.takeIf(isFormatFace)
+      if (formatFace != null) {
+        if (apk != null && apk != formatFace) {
+          throw Unsupported("apksim runs one app, and $formatFace needs Google's runtime as that")
+        }
+        face = formatFace.absolutePath
+        apk = runtime(runtime, faceRuntime)
+        form = ApkFormFactor.WEAR
+      } else if (runtime != null) {
+        throw Unsupported("--dwf-runtime is for a face in the Watch Face Format")
+      }
       val file = apk ?: throw Unsupported("it needs an APK")
       if (file.extension.lowercase() !in PACKAGES) throw Unsupported("$file is not an APK")
       val shape = form ?: runCatching { formFactorOf(file) }.getOrNull()
@@ -133,6 +161,14 @@ internal sealed interface AgloseLaunch {
           "this apksim build has no --launcher; name one with ${AgloseBridge.LAUNCHER_ENV}",
         )
       }
+      if (face != null && shape != ApkFormFactor.WEAR) {
+        throw Unsupported("apksim has --watchface only on a watch")
+      }
+      if (face != null && !watchFaces()) {
+        throw Unsupported(
+          "this apksim build shows no watch faces; name one with ${AgloseBridge.LAUNCHER_ENV}",
+        )
+      }
       return buildList {
         add(file.path)
         // A launch starts with no data, as the simulator's does; a `restart` keeps it.
@@ -142,6 +178,7 @@ internal sealed interface AgloseLaunch {
         display.appearance?.let { addAll(listOf("--appearance", it)) }
         fontScale?.let { addAll(listOf("--font-scale", it)) }
         if (launcher) add("--launcher")
+        face?.let { addAll(listOf("--watchface", it)) }
         if (oneProcess) addAll(listOf(AgloseBridge.PROCESSES, "one"))
         // As the simulator: a control channel gets no window unless asked for one.
         if (window ?: !control) add("--window")
@@ -149,6 +186,24 @@ internal sealed interface AgloseLaunch {
         add(if (control) "--keep-alive" else "--no-control")
       }
     }
+
+    private fun runtime(asked: String?, found: () -> File?): File =
+      when (asked?.lowercase()) {
+        null,
+        "auto" ->
+          found()
+            ?: throw Unsupported(
+              "a face in the Watch Face Format needs Google's runtime there: " +
+                "`android-simulator dwf-runtime pull --from-adb`, or --dwf-runtime <apk>",
+            )
+        "none",
+        "rc",
+        "builtin" -> throw Unsupported("apksim has no --dwf-runtime $asked")
+        else ->
+          File(asked).absoluteFile.also {
+            if (!it.isFile) throw Unsupported("no such --dwf-runtime APK: $it")
+          }
+      }
 
     /** apksim's `--device`: the display asked for, else the form factor's; null for its phone. */
     private fun device(form: ApkFormFactor?, size: String?): String? =

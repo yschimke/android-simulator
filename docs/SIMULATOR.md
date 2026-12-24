@@ -188,8 +188,9 @@ export ANDROID_SIMULATOR_BACKEND=aglose                      # every launch it c
 
 The launch options it takes are `--control stdio`, `--window`, `--headless`, `--form-factor` (phone,
 wear, tv), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
-`--font-scale`, `--one-process` and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by
-name. With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
+`--font-scale`, `--one-process`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`, and
+`--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
+With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
 Gradle project stays in this simulator and says why, and `--backend robolectric` puts one launch
 back. `check`, `shots`, `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
@@ -216,7 +217,7 @@ ahead of time. On a Mac, or for another build, name its launcher in
 
 To try work in the fork before it is in one of those builds (Linux only), build a commit, a branch
 or a checkout of it. That takes about a minute on top of the downloaded build, and a commit is built
-once:
+once. Watch faces also need `ANDROID_HOME`, as the part of apksim that draws them is an APK:
 
 ```sh
 export APKSIM_JDK=/path/to/jdk-24                            # a JDK 22 or later
@@ -275,6 +276,16 @@ error here too.
   is drawn), `ongoing` (`list`, `tap`), and the `surface` in `info` and `activities`. They, and a
   notification's `reply`, need a build of our fork later than 2026.12.23.4: with the one that is
   downloaded, `--launcher` is refused.
+- Watch faces, on a Wear app: `--watchface <class>` starts on one of the app's, and an APK in the
+  Watch Face Format (as the app, or with `--watchface face.apk` and no app) is drawn by Google's
+  runtime, from `--dwf-runtime` or `android-simulator dwf-runtime pull --from-adb`. apksim has no
+  renderer of its own for these, and shows one app, so such a face has no app beside it. `watchface`
+  takes `status`, `set`, `unset`, `config` (`values` with option ids, no spaces in them; no `flavor`), `complication` (`component`, a
+  source of the app's or `battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`,
+  `notifications`, `steps` or `heart-rate`; not a made-up one), `uncomplication` (by `slot`) and
+  `tap` (by `slot`). With no face, `complication` asks one of the app's sources for its data and `tap` fires it, but
+  nothing is drawn. Faces need a build of our fork later than 2026.12.23.4, like the watch's
+  screens.
 
 apksim has nothing behind a named `place`. `--frames FILE` writes the live screen in the desktop
 window's shared frame format, from the raw pixels that apksim shares, so no frame is encoded or
