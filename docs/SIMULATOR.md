@@ -1145,7 +1145,10 @@ works. It draws `ListTemplate` (single or sectioned), `GridTemplate`, `PaneTempl
 `SignInTemplate`, `SectionedItemTemplate`, `MapWithContentTemplate`, and `NavigationTemplate` as
 plain views: the header (its back or app-icon action, title and end actions), the action strip,
 tabs, search/sign-in inputs, rows with their texts (`DistanceSpan` and `DurationSpan` expanded),
-secondary actions and toggles, grid items, and actions. A tap sends the item's click (a toggle's
+secondary actions and toggles, grid items in a grid (a section's too), and actions, a list's or
+grid's own floating over it. Images draw where the template has them (`CarIcon`, the app's own or a
+standard one, in its tint), and an action in its `CarColor` background; an action with only an icon
+is described by the icon's resource name, or `(icon)`. A tap sends the item's click (a toggle's
 checked change, a tab selection, search/input submit, or a selectable list's selection of its row)
 to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's `invalidate()`
 and screen-stack changes draw the new template. `CarToast` shows as a toast. `samples/car` is a
@@ -1184,10 +1187,11 @@ its end action leaves; anything else starts as an activity. Each is a `car` even
 "startCarApp"`, with what `handled` it (`newIntent`, `navigation`, `phone`, `activity`), the
 `action` and the `data`.
 
-Not simulated for a car: icons and images (`CarIcon`), colour spans (`ForegroundCarColorSpan`), the
-navigation and map templates' surfaces (`setSurfaceCallback`), alerts, the microphone and location
-from the host, live vehicle telemetry values from `CarHardwareManager` (the manager initializes
-cleanly on both AAOS and projected Android Auto with empty property lists), and media apps
+Not simulated for a car: colour and icon spans in texts (`ForegroundCarColorSpan`, `CarIconSpan`),
+the limit of five templates in a task (a real host closes an app that goes past it), the navigation
+and map templates' surfaces (`setSurfaceCallback`), alerts, the microphone and location from the
+host, live vehicle telemetry values from `CarHardwareManager` (the manager initializes cleanly on
+both AAOS and projected Android Auto with empty property lists), and media apps
 (`MediaBrowserService`, which Android Auto draws itself). Host validation is the simulator's: it
 replaces the app's `HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app that allow-lists
 Android Auto's and AAOS's signed hosts runs unchanged. The app's template is read from its

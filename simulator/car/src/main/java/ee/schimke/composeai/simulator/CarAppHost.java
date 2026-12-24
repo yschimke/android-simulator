@@ -373,10 +373,17 @@ final class CarAppHost {
     }
   }
 
-  /** Reads items from a {@code ListDelegate} ({@code SectionedItemTemplate}). */
+  /**
+   * Reads a {@code ListDelegate}'s items, as a host does for a {@code SectionedItemTemplate}'s
+   * sections: from the app's own list where the library keeps it as this expects, and else as a host
+   * asks for them. The second goes through the library's serialization, which Robolectric's {@code
+   * __robo_data__} field on a {@code CarSpan} fails (as in {@link #topTemplate}).
+   */
   List<Object> readListDelegate(Object listDelegate) {
     List<Object> out = new java.util.ArrayList<>();
     if (listDelegate == null) return out;
+    List<Object> own = CarValues.ownItems(listDelegate);
+    if (own != null) return own;
     try {
       int size = (int) listDelegate.getClass().getMethod("getSize").invoke(listDelegate);
       if (size <= 0) return out;
@@ -386,22 +393,18 @@ final class CarAppHost {
               onDoneType.getClassLoader(),
               new Class<?>[] {onDoneType},
               (proxy, method, args) -> {
-                if ("onDone".equals(method.getName())
-                    && args != null
-                    && args.length > 0
-                    && args[0] instanceof Iterable<?>) {
-                  for (Object item : (Iterable<?>) args[0]) out.add(item);
+                if (method.getDeclaringClass() == Object.class) {
+                  return objectMethod(proxy, method, args);
                 }
-                return method.getDeclaringClass() == Object.class
-                    ? objectMethod(proxy, method, args)
-                    : null;
+                out.addAll(CarValues.deliveredItems(method.getName(), args));
+                return null;
               });
       listDelegate
           .getClass()
           .getMethod("requestItemRange", int.class, int.class, onDoneType)
           .invoke(listDelegate, 0, size - 1, cb);
     } catch (ReflectiveOperationException | RuntimeException e) {
-      System.err.println("car: failed to read ListDelegate: " + e);
+      System.err.println("car: failed to read a section's items: " + describe(e));
     }
     return out;
   }

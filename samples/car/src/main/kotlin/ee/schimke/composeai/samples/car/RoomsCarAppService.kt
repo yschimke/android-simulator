@@ -11,6 +11,7 @@ import androidx.car.app.Session
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarColor
+import androidx.car.app.model.CarIcon
 import androidx.car.app.model.CarLocation
 import androidx.car.app.model.Distance
 import androidx.car.app.model.DistanceSpan
@@ -105,19 +106,32 @@ class RoomsScreen(carContext: CarContext) : Screen(carContext) {
   }
 }
 
-/** A [PaneTemplate] for one room, with an action that switches its lights. */
+/**
+ * A [PaneTemplate] for one room, with a picture, an action that switches its lights and one that is
+ * off while they are.
+ */
 class RoomScreen(carContext: CarContext, private val room: String) : Screen(carContext) {
   override fun onGetTemplate(): Template {
     val on = House.lights.getValue(room)
     val pane =
       Pane.Builder()
         .addRow(Row.Builder().setTitle("Lights").addText(if (on) "On" else "Off").build())
+        .setImage(CarIcon.APP_ICON)
         .addAction(
           Action.Builder()
             .setTitle(if (on) "Turn off" else "Turn on")
             .setOnClickListener {
               House.lights[room] = !on
               invalidate()
+            }
+            .build(),
+        )
+        .addAction(
+          Action.Builder()
+            .setTitle("Dim")
+            .setEnabled(on)
+            .setOnClickListener {
+              CarToast.makeText(carContext, "$room dimmed", CarToast.LENGTH_SHORT).show()
             }
             .build(),
         )
@@ -136,13 +150,14 @@ class ScenesScreen(carContext: CarContext) : Screen(carContext) {
       list.addItem(
         GridItem.Builder()
           .setTitle(scene)
-          .setImage(androidx.car.app.model.CarIcon.APP_ICON)
+          .setImage(CarIcon.APP_ICON)
           .setOnClickListener {
             CarToast.makeText(carContext, "$scene started", CarToast.LENGTH_SHORT).show()
           }
           .build(),
       )
     }
+    list.addItem(GridItem.Builder().setTitle("Away").setLoading(true).build())
     return GridTemplate.Builder()
       .setHeader(Header.Builder().setTitle("Scenes").setStartHeaderAction(Action.BACK).build())
       .setSingleList(list.build())
