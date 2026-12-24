@@ -375,35 +375,13 @@ final class CarAppHost {
 
   /** Reads items from a {@code ListDelegate} ({@code SectionedItemTemplate}). */
   List<Object> readListDelegate(Object listDelegate) {
-    List<Object> out = new java.util.ArrayList<>();
-    if (listDelegate == null) return out;
+    if (listDelegate == null) return new java.util.ArrayList<>();
     try {
-      int size = (int) listDelegate.getClass().getMethod("getSize").invoke(listDelegate);
-      if (size <= 0) return out;
-      Class<?> onDoneType = load("OnDoneCallback");
-      Object cb =
-          Proxy.newProxyInstance(
-              onDoneType.getClassLoader(),
-              new Class<?>[] {onDoneType},
-              (proxy, method, args) -> {
-                if ("onDone".equals(method.getName())
-                    && args != null
-                    && args.length > 0
-                    && args[0] instanceof Iterable<?>) {
-                  for (Object item : (Iterable<?>) args[0]) out.add(item);
-                }
-                return method.getDeclaringClass() == Object.class
-                    ? objectMethod(proxy, method, args)
-                    : null;
-              });
-      listDelegate
-          .getClass()
-          .getMethod("requestItemRange", int.class, int.class, onDoneType)
-          .invoke(listDelegate, 0, size - 1, cb);
-    } catch (ReflectiveOperationException | RuntimeException e) {
+      return CarListDelegates.items(listDelegate, load("OnDoneCallback"));
+    } catch (ClassNotFoundException e) {
       System.err.println("car: failed to read ListDelegate: " + e);
+      return new java.util.ArrayList<>();
     }
-    return out;
   }
 
   /** Stops the session and lets the service go, as leaving the car app does. */

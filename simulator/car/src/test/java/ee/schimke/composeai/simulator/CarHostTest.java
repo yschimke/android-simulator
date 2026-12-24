@@ -138,4 +138,63 @@ public class CarHostTest {
     assertEquals(3, CarTextFormat.contentLimit(3)); // ROUTE_LIST
     assertEquals(4, CarTextFormat.contentLimit(4)); // PANE
   }
+
+  /** The car app library's {@code Bundleable}, as the host reads it. */
+  public static final class FakeBundleable {
+    private final Object value;
+
+    FakeBundleable(Object value) {
+      this.value = value;
+    }
+
+    public Object get() {
+      return value;
+    }
+  }
+
+  /** The car app library's {@code OnDoneCallback}: these two methods, and no {@code onDone}. */
+  public interface FakeOnDoneCallback {
+    default void onSuccess(FakeBundleable response) {}
+
+    default void onFailure(FakeBundleable response) {}
+  }
+
+  public static final class FakeListDelegate {
+    private final List<String> items;
+    private final boolean fails;
+
+    FakeListDelegate(List<String> items, boolean fails) {
+      this.items = items;
+      this.fails = fails;
+    }
+
+    public int getSize() {
+      return items.size();
+    }
+
+    public void requestItemRange(int start, int endInclusive, FakeOnDoneCallback callback) {
+      if (fails) callback.onFailure(new FakeBundleable("no"));
+      else callback.onSuccess(new FakeBundleable(items.subList(start, endInclusive + 1)));
+    }
+  }
+
+  @Test
+  public void aSectionsItemsAreReadFromItsDelegate() {
+    List<String> items = Arrays.asList("Coffee", "Toast");
+    assertEquals(
+        items,
+        CarListDelegates.items(new FakeListDelegate(items, false), FakeOnDoneCallback.class));
+  }
+
+  @Test
+  public void aSectionWhoseItemsFailOrAreNoneIsEmpty() {
+    assertEquals(
+        Collections.emptyList(),
+        CarListDelegates.items(
+            new FakeListDelegate(Arrays.asList("Coffee"), true), FakeOnDoneCallback.class));
+    assertEquals(
+        Collections.emptyList(),
+        CarListDelegates.items(
+            new FakeListDelegate(Collections.emptyList(), false), FakeOnDoneCallback.class));
+  }
 }
