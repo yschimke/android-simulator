@@ -148,4 +148,18 @@ class AgloseReloadTest {
     bridge.ask("""{"cmd":"update","apk":"${next.path}"}""")
     assertEquals("next" to false, starts.last())
   }
+
+  @Test
+  fun `an app that update started is compared with what it was, not with the file since`() {
+    val bridge = bridge(project())
+    val next = dir.resolve("next.apk").apply { writeText("next") }
+    bridge.ask("""{"cmd":"update","apk":"${next.path}"}""")
+    assertEquals("next" to false, starts.last())
+    // A build writes over it: what runs is the copy, and the caller's own file is left alone.
+    next.writeText("two")
+    apk.writeText("two")
+    assertEquals("apk", bridge.ask("""{"cmd":"reload"}""").mode())
+    assertEquals("two" to false, starts.last())
+    assertTrue(next.isFile)
+  }
 }

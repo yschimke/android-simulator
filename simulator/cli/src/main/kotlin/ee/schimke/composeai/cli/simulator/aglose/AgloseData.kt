@@ -17,8 +17,9 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
- * What the app keeps (`db`, `prefs`, `datastore`), over apksim's commands of the same names, which
- * answer JSON. [entries] lists the names in one of the app's folders.
+ * What the app keeps (`db`, `prefs`, `datastore`) and what content providers do (`content`), over
+ * apksim's commands of the same names, which answer JSON. [entries] lists the names in one of the
+ * app's folders.
  */
 internal class AgloseData(
   private val entries: (String) -> List<String>,
@@ -28,6 +29,8 @@ internal class AgloseData(
     when (cmd) {
       "db" -> db(request)
       "prefs" -> prefs(request)
+      "content",
+      "query" -> content(cmd, request)
       else -> datastore(request)
     }
 
@@ -241,6 +244,69 @@ internal class AgloseData(
       },
     )
 
+  /** `query` is `content`'s own first `op`, under a name of its own. */
+  private fun content(cmd: String, request: JsonObject): JsonObject {
+    val op = request.string("op") ?: "query"
+    val fields =
+      CONTENT_OPS[op]
+        ?: throw IllegalArgumentException(
+          "$cmd: `op` is ${CONTENT_OPS.keys.joinToString()}, not $op",
+        )
+    val extra = request.keys.intersect(CONTENT) - fields - setOf("op", "uri")
+    require(extra.isEmpty()) { "$cmd: $op takes no ${extra.joinToString()}" }
+    val uri = requireNotNull(request.string("uri")) { "$cmd: `uri` is required" }
+    fun strings(field: String) = (request[field] as? JsonArray)?.map(::plain)
+    val answer =
+      ask(
+        buildString {
+          append("content $op ${uri.replace(Regex("\\s"), "%20")}")
+          strings("projection")?.let { append(" columns=${word(it.joinToString(":"))}") }
+          request.string("selection")?.let { append(" where=${word(it)}") }
+          strings("args")?.let {
+            append(" args=${base64(JsonArray(it.map(::JsonPrimitive)).toString())}")
+          }
+          request.string("sort")?.let { append(" sort=${word(it)}") }
+          if (op == "query") append(" limit=${request.int("limit") ?: ROWS}")
+          if ("values" in fields) append(" values=${base64(values(cmd, request).toString())}")
+        },
+      )
+    val rows = answer["rows"]?.jsonArray ?: return answer
+    // As the simulator has them: text, whatever the column's type.
+    val cells = rows.map { row -> JsonArray(row.jsonArray.map(::cell)) }
+    return JsonObject(answer + ("rows" to JsonArray(cells)))
+  }
+
+  private fun cell(value: JsonElement): JsonElement =
+    when (value) {
+      is JsonNull -> value
+      is JsonObject -> JsonPrimitive("<blob>")
+      else -> JsonPrimitive(plain(value))
+    }
+
+  /** Plain values, or `{"type":...,"value":...}` as a shell's `--bind` has them. */
+  private fun values(cmd: String, request: JsonObject): JsonObject {
+    val given =
+      requireNotNull(request["values"] as? JsonObject) { "$cmd: `values`, an object, is required" }
+    return JsonObject(
+      given.mapValues { (name, value) ->
+        val type = (value as? JsonObject)?.string("type") ?: return@mapValues value
+        val text = value["value"]?.let(::plain).orEmpty()
+        val typed =
+          when (type) {
+            "string" -> JsonPrimitive(text)
+            "boolean" -> text.toBooleanStrictOrNull()?.let(::JsonPrimitive)
+            "int",
+            "long" -> text.toLongOrNull()?.let(::JsonPrimitive)
+            "float",
+            "double" -> text.toDoubleOrNull()?.let(::JsonPrimitive)
+            "null" -> JsonNull
+            else -> throw IllegalArgumentException("$cmd: unknown value type $type for $name")
+          }
+        requireNotNull(typed) { "$cmd: $name is no $type: $text" }
+      },
+    )
+  }
+
   private fun names(of: Collection<String>) = JsonArray(of.sorted().map(::JsonPrimitive))
 
   private fun base64(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
@@ -256,6 +322,17 @@ internal class AgloseData(
     private const val PREFERENCES = ".preferences_pb"
     private const val SHARED = "sharedprefs"
     private val INTERNAL = setOf("android_metadata", "room_master_table")
+
+    /** The simulator's own limit. */
+    private const val ROWS = 50
+    private val CONTENT_OPS =
+      mapOf(
+        "query" to setOf("projection", "selection", "args", "sort", "limit"),
+        "insert" to setOf("values"),
+        "update" to setOf("values", "selection", "args"),
+        "delete" to setOf("selection", "args"),
+      )
+    private val CONTENT = CONTENT_OPS.values.flatten().toSet() + setOf("op", "uri")
     private val OPS = listOf("list", "get", "set", "remove", "clear")
 
     val FIELDS =
@@ -263,6 +340,8 @@ internal class AgloseData(
         "db" to setOf("name", "sql", "args", "limit", "write"),
         "prefs" to setOf("op", "name", "store", "key", "value", "type"),
         "datastore" to setOf("name"),
+        "content" to CONTENT,
+        "query" to CONTENT,
       )
   }
 }

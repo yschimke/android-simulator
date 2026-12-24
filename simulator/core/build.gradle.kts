@@ -51,6 +51,8 @@ dependencies {
   api(project(":simulator-plugin-api"))
   // Finding, launching and driving the host Chromium of `--browser device` (and `--browser host`).
   api(project(":simulator-chromium"))
+  // The findings' rules and the error report, which the CLI has too for its other backends.
+  api(project(":simulator-findings"))
 
   val robolectricSlices: List<Provider<MinimalExternalModuleDependency>> =
     listOf(
@@ -177,6 +179,7 @@ testing {
         implementation(project(":simulator-plugin-api"))
         // The WebView's engine (SimulatorShadowWebViewTest); org.json is the sandbox's.
         implementation(project(":simulator-chromium"))
+        implementation(project(":simulator-findings"))
         implementation(libs.robolectric)
         implementation(files(androidJar))
         // HostGl (SimulatorShadowGLSurfaceViewTest draws with the host's EGL where it has one).

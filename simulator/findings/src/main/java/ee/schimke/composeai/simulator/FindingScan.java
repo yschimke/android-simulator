@@ -15,12 +15,12 @@ import org.json.JSONObject;
  * pixels under its text. Plain data in, hits out, so the rules run (and are tested) without a
  * device; {@link FindingWatch} builds the input from a {@link Hierarchy} snapshot and a screenshot.
  */
-final class FindingScan {
+public final class FindingScan {
 
   private FindingScan() {}
 
   /** One accessibility node: bounds in screen pixels. */
-  static final class Node {
+  public static final class Node {
     String cls;
     String text;
     String desc;
@@ -28,10 +28,10 @@ final class FindingScan {
     /** Its resource id, or a Compose test tag with {@code testTagsAsResourceId}. */
     String id;
 
-    int left;
-    int top;
-    int right;
-    int bottom;
+    public int left;
+    public int top;
+    public int right;
+    public int bottom;
     final Set<String> flags = new HashSet<>();
     final List<Node> children = new ArrayList<>();
     Node parent;
@@ -49,7 +49,7 @@ final class FindingScan {
      */
     int[] textBox;
 
-    Node(String cls, int left, int top, int right, int bottom) {
+    public Node(String cls, int left, int top, int right, int bottom) {
       this.cls = cls;
       this.left = left;
       this.top = top;
@@ -57,17 +57,17 @@ final class FindingScan {
       this.bottom = bottom;
     }
 
-    Node text(String text) {
+    public Node text(String text) {
       this.text = text;
       return this;
     }
 
-    Node desc(String desc) {
+    public Node desc(String desc) {
       this.desc = desc;
       return this;
     }
 
-    Node id(String id) {
+    public Node id(String id) {
       this.id = id;
       return this;
     }
@@ -88,12 +88,12 @@ final class FindingScan {
       return textBox != null ? textBox : new int[] {left, top, right, bottom};
     }
 
-    Node flag(String flag) {
+    public Node flag(String flag) {
       flags.add(flag);
       return this;
     }
 
-    Node add(Node child) {
+    public Node add(Node child) {
       child.parent = this;
       children.add(child);
       return this;
@@ -133,20 +133,20 @@ final class FindingScan {
   }
 
   /** The screen the nodes are on. Insets are in pixels; zero when there is no such bar. */
-  static final class Screen {
+  public static final class Screen {
     final int width;
     final int height;
     final float density;
-    boolean round;
-    int statusBar;
-    int navigationBar;
-    int ime;
+    public boolean round;
+    public int statusBar;
+    public int navigationBar;
+    public int ime;
 
     /**
      * The display cutout's bounding rects the window reaches into, in screen pixels ({@code left,
      * top, right, bottom} each): empty with no cutout, or a window kept clear of it.
      */
-    final List<int[]> cutouts = new ArrayList<>();
+    public final List<int[]> cutouts = new ArrayList<>();
 
     /**
      * A window's own cutout rects, by its index in the scan, where it reaches into a different part
@@ -159,7 +159,7 @@ final class FindingScan {
       return windowCutouts.getOrDefault(window, cutouts);
     }
 
-    Screen(int width, int height, float density) {
+    public Screen(int width, int height, float density) {
       this.width = width;
       this.height = height;
       this.density = density;
@@ -171,12 +171,12 @@ final class FindingScan {
   }
 
   /** A rule broken: the rule's id, what it is about (for de-duplication), and why. */
-  static final class Hit {
-    final String id;
-    final String subject;
-    final String summary;
-    final String confidence;
-    final JSONObject evidence;
+  public static final class Hit {
+    public final String id;
+    public final String subject;
+    public final String summary;
+    public final String confidence;
+    public final JSONObject evidence;
 
     Hit(String id, String subject, String summary, String confidence, JSONObject evidence) {
       this.id = id;
@@ -193,7 +193,7 @@ final class FindingScan {
   }
 
   /** Pixels under a text node, row-major ARGB, for {@code a11y.contrast}. */
-  interface Pixels {
+  public interface Pixels {
     /** The pixels inside [node]'s bounds, or null when they cannot be read. */
     int[] under(Node node);
   }
@@ -208,7 +208,7 @@ final class FindingScan {
    * contrast check). The pixel rules judge only the top-most window: under a dialog the screen is
    * dimmed or covered, and its pixels are not the nodes'.
    */
-  static List<Hit> scan(List<Node> windows, Screen screen, Predicate<String> on, Pixels pixels) {
+  public static List<Hit> scan(List<Node> windows, Screen screen, Predicate<String> on, Pixels pixels) {
     List<Node> all = new ArrayList<>();
     for (int i = 0; i < windows.size(); i++) {
       windows.get(i).window = i;
@@ -285,7 +285,7 @@ final class FindingScan {
   }
 
   private static JSONObject evidence(Node n) {
-    Protocol.Json json = new Protocol.Json().put("cls", n.cls).put("bounds", n.bounds());
+    FindingJson json = new FindingJson().put("cls", n.cls).put("bounds", n.bounds());
     if (n.text != null) json.put("text", n.text);
     if (n.desc != null) json.put("desc", n.desc);
     if (n.id != null) json.put("resourceId", n.id);
@@ -394,7 +394,7 @@ final class FindingScan {
                 (long) (ta[2] - ta[0]) * (ta[3] - ta[1]), (long) (tb[2] - tb[0]) * (tb[3] - tb[1]));
         if (smaller <= 0 || overlap * 4 < smaller) continue;
         JSONObject evidence =
-            new Protocol.Json()
+            new FindingJson()
                 .put("first", evidence(a))
                 .put("second", evidence(b))
                 .put("overlap", Math.round(100.0 * overlap / smaller) + "%")

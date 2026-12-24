@@ -64,7 +64,7 @@ final class FindingWatch {
 
   static FindingWatch create(
       Application app, Navigator navigator, Protocol protocol, Supplier<Bitmap> screenshot) {
-    Findings findings = Findings.install(protocol);
+    Findings findings = Findings.install(protocol::event);
     FindingWatch watch = new FindingWatch(app, navigator, findings, screenshot);
     findings.context(watch::topActivity);
     protocol.addListener(watch::onEvent);

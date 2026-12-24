@@ -251,6 +251,8 @@ internal sealed interface AgloseLaunch {
           AgloseReload.PROJECT,
           in AgloseReload.OPTIONS -> project += listOf(flag, value())
           AgloseReload.LIVE -> live = true
+          AgloseFindings.ENABLE,
+          AgloseFindings.IGNORE -> passed += listOf(flag, value())
           "--install" -> beside += File(value())
           "--apps" -> directory = File(value())
           AgloseBridge.INSPECT,

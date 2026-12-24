@@ -65,6 +65,10 @@ include(":simulator-chromium")
 
 project(":simulator-chromium").projectDir = file("simulator/chromium")
 
+include(":simulator-findings")
+
+project(":simulator-findings").projectDir = file("simulator/findings")
+
 include(":simulator-plugin-api")
 
 project(":simulator-plugin-api").projectDir = file("simulator/plugin-api")

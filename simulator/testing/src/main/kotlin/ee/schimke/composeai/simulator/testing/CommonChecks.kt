@@ -133,10 +133,15 @@ public class CommonChecks(
       )
     }
     sim.events.filter { it.string("event") == "finding" }.forEach(::keep)
+    // Another backend may have no answer to a rule: that is no pass.
+    val unchecked = answer["unchecked"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
     val byRule = found.values.groupBy { it.string("id") }
     return enabled.map { id ->
       val hits = byRule[id].orEmpty()
       val name = "$FINDINGS:$id"
+      if (hits.isEmpty() && id in unchecked) {
+        return@map CheckResult(name, CheckOutcome.SKIPPED, "this backend does not check it")
+      }
       if (hits.isEmpty()) return@map CheckResult(name, CheckOutcome.PASSED, "nothing found")
       val first = hits.first()
       val skill = first["skill"] as? JsonObject

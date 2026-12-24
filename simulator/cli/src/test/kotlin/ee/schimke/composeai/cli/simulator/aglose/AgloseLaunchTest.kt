@@ -244,6 +244,12 @@ class AgloseLaunchTest {
   }
 
   @Test
+  fun `the findings' rules are the bridge's own`() {
+    val rules = listOf("--findings", "a11y", "--findings-ignore", "a11y.contrast")
+    assertEquals(listOf("a.apk", "--fresh") + rules, bridge("a.apk", *rules.toTypedArray()).take(6))
+  }
+
+  @Test
   fun `the display's options become apksim's`() {
     val control = arrayOf("a.apk", "--control", "stdio")
     assertEquals(
