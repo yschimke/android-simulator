@@ -13,7 +13,7 @@ import kotlinx.serialization.json.put
  * The control protocol's commands that apksim's device shell answers (settings, properties, the
  * package, starting the app), a shell line itself, and the app leaving the screen or dying.
  */
-internal class AgloseShell(private val app: () -> AgloseApp) {
+internal class AgloseShell(private val watch: AgloseWatch, private val app: () -> AgloseApp) {
 
   fun handle(cmd: String, request: JsonObject): JsonObject =
     when (cmd) {
@@ -29,7 +29,7 @@ internal class AgloseShell(private val app: () -> AgloseApp) {
       }
       "home" -> {
         act("home")
-        JsonObject(emptyMap())
+        buildJsonObject { watch.surface()?.let { put("surface", it) } }
       }
       "kill" ->
         buildJsonObject {
