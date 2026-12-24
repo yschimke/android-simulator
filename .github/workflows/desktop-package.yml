@@ -76,7 +76,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: 17.0.21+100000002
+          java-version: '17'
 
       # `:simulator-core` compiles against a platform's android.jar, and not every runner image (the
       # macOS ones) has an SDK; this one sets ANDROID_HOME on all four.
