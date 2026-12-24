@@ -34,6 +34,8 @@ internal class AgloseBridge(
   private val launch: (fresh: Boolean, log: (AgloseApp.LogLine) -> Unit) -> AgloseApp,
   private val out: PrintStream = System.out,
   private val err: PrintStream = System.err,
+  /** The app is a car's: its Car App Library service is shown, as a car's host would. */
+  private val car: Boolean = false,
   /** What the app ending by itself does: the bridge exits with it. */
   private val onAppExit: (Int) -> Unit = { exitProcess(it) },
   /** Called with each app started, the one a `restart` starts too: the live frames' source. */
@@ -91,6 +93,7 @@ internal class AgloseBridge(
   private fun started(fresh: Boolean): AgloseApp {
     val run = AgloseLog.Run()
     val started = launch(fresh) { log.add(it, run) }
+    if (car) started.command("car show")
     run.pid = started.pid
     started.exit.thenAccept { exit ->
       if (retired === started) return@thenAccept
@@ -190,6 +193,7 @@ internal class AgloseBridge(
       in AgloseFace.FIELDS -> face.handle(request)
       in AgloseHealth.FIELDS -> health.handle(request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
+      in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
       in AgloseHttp.FIELDS -> http.handle(request)
       in AgloseFiles.FIELDS -> files.handle(request)
@@ -206,6 +210,7 @@ internal class AgloseBridge(
   private val media = AgloseMedia(event = ::emit) { app }
   private val http = AgloseHttp(event = ::emit) { app }
   private val files = AgloseFiles { app }
+  private val surfaces = AgloseSurfaces { app }
 
   private fun info(): JsonObject {
     val info = app.info()
@@ -233,7 +238,7 @@ internal class AgloseBridge(
   }
 
   private fun screenshot(request: JsonObject): JsonObject {
-    val png = app.screenshot()
+    val png = request.int("display")?.let(surfaces::screenshot) ?: app.screenshot()
     val (width, height) = ApksimBridge.pngSize(png)
     return buildJsonObject {
       put("width", width)
@@ -454,7 +459,7 @@ internal class AgloseBridge(
       mapOf(
         "info" to emptySet(),
         "ping" to emptySet(),
-        "screenshot" to setOf("path"),
+        "screenshot" to setOf("path", "display"),
         // `flat` or not: it is a list either way.
         "hierarchy" to setOf("flat"),
         "find" to POINT - setOf("x", "y", "index"),
@@ -484,6 +489,7 @@ internal class AgloseBridge(
         AgloseFace.FIELDS +
         AgloseHealth.FIELDS +
         AgloseMedia.FIELDS +
+        AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +
         AgloseHttp.FIELDS +
         AgloseFiles.FIELDS
@@ -493,6 +499,8 @@ internal class AgloseBridge(
     const val INSPECT = "--inspect-network"
     const val NO_INSPECT = "--no-inspect-network"
     const val REPLAY = "--network-replay"
+    const val GLASSES = "--glasses"
+    const val CAR = "--car"
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
     fun main(args: List<String>) {
@@ -520,11 +528,19 @@ internal class AgloseBridge(
           listOf("--status-bar", "off", "--nav-bar", "off") +
           // The simulator's default too: a request is granted, not left waiting.
           listOf("--permissions", value("--permissions") ?: "grant") +
-          listOf("--device", "--locale", "--appearance", "--font-scale", "--wifi", "--cellular")
+          listOf(
+              "--device",
+              "--locale",
+              "--appearance",
+              "--font-scale",
+              "--activity",
+              "--wifi",
+              "--cellular",
+            )
             .flatMap { flag -> value(flag)?.let { listOf(flag, it) } ?: emptyList() } +
-          // The face is what is in front, and an app that is only one has no activity to start.
-          listOf("--no-activity").filter { "--watchface" in rest } +
-          listOf("--launcher").filter { it in rest } +
+          // A face is what is in front, and a face's or a car's app may have no activity to start.
+          listOf("--no-activity").filter { "--watchface" in rest || CAR in rest } +
+          listOf("--launcher", GLASSES).filter { it in rest } +
           listOf(AgloseGoogle.FLAG).filter { playServices } +
           // As the simulator: a component that names a process runs in it, started on first use.
           // A build from before the option runs them all in one, whatever is asked.
@@ -558,6 +574,7 @@ internal class AgloseBridge(
           },
           out = protocol,
           inspectNetwork = INSPECT in rest,
+          car = CAR in rest,
           onAppExit = { if ("--keep-alive" !in rest) exitProcess(it) },
           playServices = playServices,
         )
@@ -587,7 +604,8 @@ internal class AgloseBridge(
       """usage: android-simulator aglose-bridge <app.apk> [--apksim <launcher>] [--device NAME|WxH@D]
                                        [--locale xx-YY] [--appearance dark|light]
                                        [--font-scale N] [--fresh] [--launcher]
-                                       [--watchface FACE]
+                                       [--watchface FACE] [--activity PKG/CLASS]
+                                       [--glasses] [--car]
                                        [--permissions grant|deny|ask]
                                        [--processes declared|one]
                                        [--wifi on|off] [--cellular on|off]
@@ -612,6 +630,9 @@ ordinary options.
                      notifications and tiles (not in the apksim build this version downloads)
 --watchface FACE     start on this watch face instead of an activity: a class of the app's, or an
                      APK in the Watch Face Format with Google's runtime as the app
+--activity PKG/CLASS start this activity instead of the launcher one
+--glasses            AI glasses connected to the phone, for an app that shows a screen on them
+--car                show the app's Car App Library service, as a car does (with --device auto)
 --permissions POLICY how the app's permission requests are answered: grant (default), deny, or
                      ask, which waits for the `permissions` command's `answer`
 --processes WHICH    declared (default) gives each `android:process` of the app a process of its own

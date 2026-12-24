@@ -18,6 +18,8 @@ class AgloseLaunchTest {
     watchFaces: Boolean = true,
     formatFace: Boolean = false,
     runtime: File? = null,
+    traits: AgloseLaunch.Traits = AgloseLaunch.Traits(),
+    glasses: Boolean = true,
   ) =
     AgloseLaunch.of(
       args.toList(),
@@ -28,10 +30,17 @@ class AgloseLaunchTest {
       faceRuntime = { runtime },
       watchScreens = { watchScreens },
       watchFaces = { watchFaces },
+      traitsOf = { traits },
+      glasses = { glasses },
     )
 
-  private fun bridge(vararg args: String, form: ApkFormFactor = ApkFormFactor.PHONE) =
-    assertIs<AgloseLaunch.Aglose>(of(*args, "--backend", "aglose", form = form)).bridgeArgs
+  private fun bridge(
+    vararg args: String,
+    form: ApkFormFactor = ApkFormFactor.PHONE,
+    traits: AgloseLaunch.Traits = AgloseLaunch.Traits(),
+  ) =
+    assertIs<AgloseLaunch.Aglose>(of(*args, "--backend", "aglose", form = form, traits = traits))
+      .bridgeArgs
 
   @Test
   fun `a launch that names no backend stays in the simulator`() {
@@ -161,6 +170,38 @@ class AgloseLaunchTest {
   }
 
   @Test
+  fun `a headset, AI glasses and a car run where the build has them`() {
+    val args = arrayOf("a.apk", "--control", "stdio")
+    fun started(vararg options: String) = listOf("a.apk", "--fresh", *options, "--keep-alive")
+    assertEquals(started("--device", "xr"), bridge(*args, form = ApkFormFactor.XR))
+
+    val projected = AgloseLaunch.Traits(projectedActivity = "app/app.Glasses")
+    assertEquals(
+      started("--device", "glasses", "--activity", "app/app.Glasses"),
+      bridge(*args, form = ApkFormFactor.GLIMMER, traits = projected),
+    )
+    assertEquals(started("--device", "glasses"), bridge(*args, form = ApkFormFactor.GLIMMER))
+    // Its phone half has the glasses connected.
+    assertEquals(
+      started("--glasses"),
+      bridge(*args, "--form-factor", "phone", form = ApkFormFactor.GLIMMER, traits = projected),
+    )
+
+    assertEquals(
+      started("--device", "auto", "--car"),
+      bridge(*args, form = ApkFormFactor.CAR, traits = AgloseLaunch.Traits(carApp = true)),
+    )
+    assertEquals(started("--device", "auto"), bridge(*args, form = ApkFormFactor.CAR))
+
+    for (form in listOf(ApkFormFactor.XR, ApkFormFactor.GLIMMER, ApkFormFactor.CAR)) {
+      val old = of(*args, "--backend", "aglose", form = form, glasses = false)
+      assertContains(assertIs<AgloseLaunch.Refused>(old).message, "has no ${form.id} device")
+    }
+    val phone = of(*args, "--backend", "aglose", traits = projected, glasses = false)
+    assertEquals(started(), assertIs<AgloseLaunch.Aglose>(phone).bridgeArgs)
+  }
+
+  @Test
   fun `the flag refuses what apksim cannot do, by name`() {
     fun refused(vararg args: String, form: ApkFormFactor = ApkFormFactor.PHONE) =
       assertIs<AgloseLaunch.Refused>(of(*args, "--backend", "aglose", form = form)).message
@@ -169,7 +210,7 @@ class AgloseLaunchTest {
     assertContains(refused("a.apk", "b.apk"), "one APK")
     assertContains(refused("--project", "."), "--project")
     assertContains(refused("a.simapp"), "a.simapp")
-    assertContains(refused("a.apk", form = ApkFormFactor.XR), "xr")
+    assertContains(refused("a.apk", form = ApkFormFactor.QUEST), "quest")
     assertContains(refused("a.apk", "--qualifiers", "w360dp"), "width and height")
     assertContains(refused("a.apk", "--qualifiers", "w360dp-h640dp-land"), "orientation")
     assertContains(refused("a.apk", "--qualifiers", "w360dp-h640dp-round"), "`round`")

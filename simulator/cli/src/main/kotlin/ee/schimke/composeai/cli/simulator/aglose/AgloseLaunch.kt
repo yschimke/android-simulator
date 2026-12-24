@@ -3,8 +3,10 @@ package ee.schimke.composeai.cli.simulator.aglose
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.DwfRuntimeCommand
 import ee.schimke.composeai.cli.simulator.LaunchTopology
+import ee.schimke.composeai.cli.simulator.ManifestSignals
 import ee.schimke.composeai.cli.simulator.flagValuesAll
 import java.io.File
+import java.util.zip.ZipFile
 
 /**
  * An ordinary `android-simulator <apk>` launch run on aglose's apksim instead: `--backend aglose`
@@ -21,6 +23,14 @@ internal sealed interface AgloseLaunch {
   data class Aglose(val bridgeArgs: List<String>) : AgloseLaunch
 
   data class Refused(val message: String) : AgloseLaunch
+
+  /** What a launch takes from the APK's manifest beside its form factor. */
+  data class Traits(
+    /** `package/class` of the activity for AI glasses' display. */
+    val projectedActivity: String? = null,
+    /** It has a Car App Library service, for a car's host to show. */
+    val carApp: Boolean = false,
+  )
 
   private class Unsupported(message: String) : Exception(message)
 
@@ -43,6 +53,9 @@ internal sealed interface AgloseLaunch {
       watchScreens: () -> Boolean = { takes(env, "--launcher") },
       // `--dwf-runtime` went when the faces came: before, a face was bound and not drawn.
       watchFaces: () -> Boolean = { takes(env, "--watchface") && !takes(env, "--dwf-runtime") },
+      traitsOf: (File) -> Traits = ::traits,
+      // The builds that have it also have the headset, the glasses' own screen and a car's host.
+      glasses: () -> Boolean = { takes(env, AgloseBridge.GLASSES) },
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }
@@ -58,7 +71,16 @@ internal sealed interface AgloseLaunch {
       if (backend == LaunchTopology.ROBOLECTRIC) return Simulator()
       return try {
         val bridgeArgs =
-          bridgeArgs(args, formFactorOf, isFormatFace, faceRuntime, watchScreens, watchFaces)
+          bridgeArgs(
+            args,
+            formFactorOf,
+            isFormatFace,
+            faceRuntime,
+            watchScreens,
+            watchFaces,
+            traitsOf,
+            glasses,
+          )
         unavailable()?.let { throw Unsupported(it) }
         Aglose(bridgeArgs)
       } catch (e: Unsupported) {
@@ -78,6 +100,8 @@ internal sealed interface AgloseLaunch {
       faceRuntime: () -> File?,
       watchScreens: () -> Boolean,
       watchFaces: () -> Boolean,
+      traitsOf: (File) -> Traits,
+      glasses: () -> Boolean,
     ): List<String> {
       var apk: File? = null
       var control = false
@@ -168,6 +192,14 @@ internal sealed interface AgloseLaunch {
       val file = apk ?: throw Unsupported("it needs an APK")
       if (file.extension.lowercase() !in PACKAGES) throw Unsupported("$file is not an APK")
       val shape = form ?: runCatching { formFactorOf(file) }.getOrNull()
+      if (shape in SURFACES && !glasses()) {
+        throw Unsupported(
+          "this apksim build has no ${shape!!.id} device; name one with ${AgloseBridge.LAUNCHER_ENV}",
+        )
+      }
+      val traits =
+        if (shape == null || shape == ApkFormFactor.PHONE || shape in SURFACES) traitsOf(file)
+        else Traits()
       val device = device(shape, display.size)
       if (launcher && shape != ApkFormFactor.WEAR) {
         throw Unsupported("apksim has --launcher only on a watch")
@@ -196,6 +228,16 @@ internal sealed interface AgloseLaunch {
         if (launcher) add("--launcher")
         face?.let { addAll(listOf("--watchface", it)) }
         addAll(network)
+        // As the simulator: the glasses' activity on their own screen, or the phone's half with
+        // glasses connected to project onto.
+        if (traits.projectedActivity != null) {
+          if (shape == ApkFormFactor.GLIMMER) {
+            addAll(listOf("--activity", traits.projectedActivity))
+          } else if (shape != ApkFormFactor.XR && shape != ApkFormFactor.CAR) {
+            if (glasses()) add(AgloseBridge.GLASSES)
+          }
+        }
+        if (shape == ApkFormFactor.CAR && traits.carApp) add(AgloseBridge.CAR)
         if (oneProcess) addAll(listOf(AgloseBridge.PROCESSES, "one"))
         // As the simulator: a control channel gets no window unless asked for one.
         if (window ?: !control) add("--window")
@@ -230,8 +272,39 @@ internal sealed interface AgloseLaunch {
         ApkFormFactor.WEAR ->
           if (size == null) "wear" else throw Unsupported("a watch takes no display size on apksim")
         ApkFormFactor.TV -> size ?: "tv"
+        ApkFormFactor.XR,
+        ApkFormFactor.GLIMMER,
+        ApkFormFactor.CAR -> {
+          val name = SURFACES.getValue(form)
+          if (size == null) name
+          else throw Unsupported("apksim's $name device takes no display size")
+        }
         else -> throw Unsupported("apksim has no ${form.id} device")
       }
+
+    private fun traits(apk: File): Traits = runCatching {
+      val signals =
+        ZipFile(apk).use { zip ->
+          ManifestSignals.read(
+            zip.getInputStream(zip.getEntry("AndroidManifest.xml")).readBytes(),
+          )
+        }
+      Traits(
+        signals.projectedActivities.firstOrNull()?.let { "${signals.packageName}/$it" },
+        signals.components.any {
+          it.kind == "service" && ApkFormFactor.CAR_APP_SERVICE in it.actions
+        },
+      )
+    }
+      .getOrDefault(Traits())
+
+    /** The form factors only newer builds have, and apksim's `--device` for each. */
+    private val SURFACES =
+      mapOf(
+        ApkFormFactor.XR to "xr",
+        ApkFormFactor.GLIMMER to "glasses",
+        ApkFormFactor.CAR to "auto",
+      )
 
     private class Display(
       val size: String? = null,

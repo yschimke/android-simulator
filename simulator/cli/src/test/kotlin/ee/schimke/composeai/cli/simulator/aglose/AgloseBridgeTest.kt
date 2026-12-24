@@ -507,6 +507,97 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `widgets are named as in the simulator, by class, short class or label`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    val info =
+      """{"providers":[{"provider":"app.Clock","label":"Time"}],"widgets":[],"shown":false}"""
+    app.answers["widget info"] = info
+    assertEquals(info, result("""{"cmd":"widgets"}"""))
+    fun sent(request: String): List<String> {
+      app.sent.clear()
+      result(request)
+      return app.sent.filter { it != "widget info" }
+    }
+    assertEquals(
+      listOf("widget add app.Clock 2x1 0,3"),
+      sent(
+        """{"cmd":"widget","action":"add","provider":"Clock","spanX":2,"spanY":1,"cellX":0,"cellY":3}""",
+      ),
+    )
+    for (name in listOf("Time", ".Clock", "app/.Clock", "app/app.Clock")) {
+      assertEquals(
+        listOf("widget add app.Clock"),
+        sent("""{"cmd":"widget","action":"add","provider":"$name"}"""),
+      )
+    }
+    assertEquals(
+      listOf("widget resize 4 3x2"),
+      sent("""{"cmd":"widget","action":"resize","widgetId":4,"spanX":3,"spanY":2}"""),
+    )
+    assertEquals(
+      listOf("widget configure 4"),
+      sent("""{"cmd":"widget","action":"reconfigure","widgetId":4}"""),
+    )
+    assertEquals(listOf("widget update"), sent("""{"cmd":"widget","action":"update"}"""))
+    assertEquals(
+      listOf("widget pin accept"),
+      sent("""{"cmd":"widget","action":"pin","answer":"accept"}"""),
+    )
+    assertContains(error("""{"cmd":"widget","action":"add","provider":"ock"}"""), "[app.Clock]")
+    assertContains(error("""{"cmd":"widget","action":"remove"}"""), "widgetId")
+    assertContains(
+      error("""{"cmd":"widget","action":"add","provider":"Clock","spanX":2}"""),
+      "together",
+    )
+  }
+
+  @Test
+  fun `a headset's view and head keep what a command leaves out`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["xr info"] =
+      """{"space":"full","scene":true,"yaw":5,"pitch":0,"distance":1.6,"focus":null,"guides":true,""" +
+        """"passthrough":1,"panels":[{"name":"main","width":2048,"height":1280,"metres":[1.024,0.64],""" +
+        """"position":[0,0.5,0],"bounds":[1,2,3,4]}],"head":[0,0.25,1.5,0,-3],"planes":5,"anchors":0,""" +
+        """"persistedAnchors":0}"""
+    val described =
+      result("""{"cmd":"xr","space":"full","pitch":10,"head":{"x":1},"roomGuides":false}""")
+    assertEquals(
+      listOf("xr space full", "xr view 5.0 10.0 1.6", "xr guides off", "xr head 1.0 0.25 1.5 0 -3"),
+      app.sent.filter { it.startsWith("xr ") && it != "xr info" },
+    )
+    assertContains(described, """"focus":"none","roomGuides":true""")
+    assertContains(described, """"head":{"x":0,"y":0.25,"z":1.5,"yaw":0,"pitch":-3}""")
+    assertContains(described, """"widthMeters":1.024,"heightMeters":0.64,"x":0,"y":0.5,"z":0""")
+    app.sent.clear()
+    result("""{"cmd":"xr"}""")
+    assertEquals(listOf("xr info"), app.sent)
+    assertContains(error("""{"cmd":"xr","action":"spin"}"""), "not spin")
+  }
+
+  @Test
+  fun `AI glasses have the simulator's names, and a screen of their own`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["glasses info"] =
+      """{"display":2,"device":"Glasses","active":true,"battery":80,"charging":true,"visuals":true,"audio":true}"""
+    val described = result("""{"cmd":"glasses","batteryLevel":30,"visualsOn":false}""")
+    assertContains(described, """"deviceName":"Glasses","active":true,"batteryLevel":80""")
+    assertTrue("glasses battery 30 charging" in app.sent)
+    assertTrue("glasses visuals off" in app.sent)
+    assertEquals(
+      """{"gesture":"swipe_forward","display":2}""",
+      result("""{"cmd":"touchpad","gesture":"swipe_forward"}"""),
+    )
+    assertTrue("glasses swipe forward" in app.sent)
+    assertContains(error("""{"cmd":"touchpad","gesture":"pinch"}"""), "not pinch")
+    assertContains(error("""{"cmd":"screenshot","display":3}"""), "the glasses' 2")
+    app.failures["glasses info"] = "no glasses are connected"
+    assertContains(error("""{"cmd":"screenshot","display":2}"""), "no display 2")
+  }
+
+  @Test
   fun `a battery command says only what changes, and reads the whole back`() {
     bridge.start(fresh = false)
     val app = apps.single().first
