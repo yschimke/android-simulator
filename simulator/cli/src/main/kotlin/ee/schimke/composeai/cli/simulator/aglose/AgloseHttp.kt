@@ -37,7 +37,9 @@ internal class AgloseHttp(
   private val app: () -> AgloseApp,
 ) {
   private class Exchange(val id: Long, val row: JsonObject, var detail: JsonObject?) {
-    val weight = detail?.let { (it.text("reqBody") + it.text("respBody")).length } ?: 0
+    /** Of the bodies still kept. */
+    val weight
+      get() = detail?.let { it.text("reqBody").length + it.text("respBody").length } ?: 0
   }
 
   private val lock = Any()
@@ -147,7 +149,7 @@ internal class AgloseHttp(
         var weight = kept.sumOf { it.weight.toLong() }
         for (old in kept) {
           if (weight <= KEEP_CHARS || old === exchange) break
-          if (old.detail != null) weight -= old.weight
+          weight -= old.weight
           old.detail = null
         }
         event(JsonObject(mapOf("event" to JsonPrimitive("http")) + summary(exchange)))
@@ -432,7 +434,7 @@ internal class AgloseHttp(
   }
 
   /**
-   * [pattern] with a `*`, before its last character if it had none: one URL, not all it is part of.
+   * [pattern] with a `*`, at its start if it had none: a URL that ends so, not all it is part of.
    */
   private fun whole(pattern: String): String {
     require(pattern.none { it.isWhitespace() }) { "a pattern has no spaces: $pattern" }
@@ -440,7 +442,7 @@ internal class AgloseHttp(
     require("://" in pattern && pattern.substringAfter("://").trimEnd('/').contains('/')) {
       "apksim needs a path or a `*` in the URL $pattern"
     }
-    return pattern.dropLast(1) + "*" + pattern.last()
+    return "*$pattern"
   }
 
   private fun base64(bytes: ByteArray) =

@@ -190,12 +190,12 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
 Gradle project stays in this simulator and says why, and `--backend robolectric` puts one launch
-back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check --backend aglose` runs the common checks there; `displayCutout` and `findings`, which it has no command for, are skipped with the reason. `scenario`, `privacy` and `compare`'s other side always use this simulator.
+back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check --backend aglose` runs the common checks there; `findings`, which it has no command for, is skipped with the reason. `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
 
 An app's [other processes](#an-apps-other-processes) run there too, each an apksim of its own (about
@@ -248,8 +248,10 @@ error here too.
   (`dump`, `clear`), `quit`.
 - Input: `tap`, `longPress`, `touch`, `scroll`, `swipe`, `key`, `back`, `text`, `rotary`. apksim
   answers once the input is queued, so `wait` before reading what it did.
-- The display: `rotate`, `resize`, `display` (read only), `device`, `fold`, `fontScale`,
-  `qualifiers` (a language, `night`, `notnight`, and on a newer build `ldrtl`, `ldltr`).
+- The display: `rotate`, `resize`, `device`, `fold`, `fontScale`,
+  `qualifiers` (a language, `night`, `notnight`, and on a newer build `ldrtl`, `ldltr`), `display` (what the display is and, on a newer build, `cutout`; the cutout is not drawn).
+- Around the app: `keyboard`, `toasts` (`text` and `time`, not those shown while the app starts),
+  `lockScreen` (`status`, `lock`, `unlock`; no PIN), `navigationBar` (`mode`).
 - The device: `location` (`lat` and `lng`, `route` as `run`, `bike`, `drive` or a `.gpx` file, which
   always loops, `op: stop`), `network` (`mode` `wifi`, `cellular` or `offline`, `wifi`, `data`,
   `latencyMs` and `kbps`), `settings` (`get`, `put`, `delete`), `getprop`, `shell` (apksim's own

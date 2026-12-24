@@ -101,7 +101,8 @@ internal class AgloseBridge(
     val kept =
       clock.options() +
         (animatorScale?.let { listOf("--anim-scale", it) } ?: emptyList()) +
-        (permissionPolicy?.let { listOf("--permissions", it) } ?: emptyList())
+        (permissionPolicy?.let { listOf("--permissions", it) } ?: emptyList()) +
+        (device.cutout?.let { listOf("--cutout", it) } ?: emptyList())
     val options = if (activity) kept else kept + NO_ACTIVITY
     val started = launch(fresh, options) { log.add(it, run) }
     if (car) started.command("car show")
@@ -118,6 +119,7 @@ internal class AgloseBridge(
       )
       onAppExit(exit.status)
     }
+    ui.started(started)
     onStarted(started)
     return started
   }
@@ -188,7 +190,7 @@ internal class AgloseBridge(
       }
       "back" -> act("back")
       "text" -> text(request)
-      "rotate" -> act("rotate ${request.string("value") ?: "right"}")
+      "rotate" -> rotate(request.string("value") ?: "right")
       "resize" -> resize(request)
       "wait" -> settle(request)
       "restart" -> restart(request.boolean("keepData") ?: (request.boolean("clearData") != true))
@@ -208,6 +210,7 @@ internal class AgloseBridge(
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
       in AgloseFace.FIELDS -> face.handle(request)
       in AgloseHealth.FIELDS -> health.handle(request)
+      in AgloseUi.FIELDS -> ui.handle(cmd, request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
@@ -243,6 +246,7 @@ internal class AgloseBridge(
   private val device = AgloseDevice(watch) { app }
   private val shell = AgloseShell(watch) { app }
   private val health = AgloseHealth { app }
+  private val ui = AgloseUi { app }
   private val media = AgloseMedia(event = ::emit) { app }
   private val http = AgloseHttp(event = ::emit) { app }
   private val files = AgloseFiles { app }
@@ -411,6 +415,18 @@ internal class AgloseBridge(
   /** The last `resize`, which a restarted app starts without: the window's size, with one. */
   private var size: String? = null
 
+  /**
+   * Left, right, portrait and landscape are apksim's own; a rotation in degrees is reached by
+   * quarter turns.
+   */
+  private fun rotate(value: String): JsonObject {
+    val degrees = value.toIntOrNull() ?: return act("rotate $value")
+    require(degrees in 0..270 && degrees % 90 == 0) { "rotate: 0, 90, 180 or 270, not $value" }
+    val turns = (degrees / 90 - app.info().rotation / 90).mod(4)
+    if (turns == 0) return buildJsonObject { put("answer", "unchanged") }
+    return (1..turns).map { act("rotate right") }.last()
+  }
+
   private fun resize(request: JsonObject): JsonObject {
     val density =
       request.string("density")?.let { name ->
@@ -531,6 +547,7 @@ internal class AgloseBridge(
         AgloseWatch.FIELDS +
         AgloseFace.FIELDS +
         AgloseHealth.FIELDS +
+        AgloseUi.FIELDS +
         AgloseMedia.FIELDS +
         AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +

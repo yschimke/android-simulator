@@ -1228,7 +1228,7 @@ class AgloseBridgeTest {
     // One path, with and without a query, over either scheme.
     val type = "204 0 application/octet-stream - -"
     val more =
-      listOf("http", "https").flatMap { listOf("* $it://h.x/m*e $type", "* $it://h.x/me?* $type") }
+      listOf("http", "https").flatMap { listOf("* *$it://h.x/me $type", "* $it://h.x/me?* $type") }
     assertEquals("network rule set 5 $first ${more.joinToString(" ")}", rules(app))
     val sent = app.sent.size
     assertTrue(
@@ -1495,6 +1495,14 @@ class AgloseBridgeTest {
     fields("""{"cmd":"files","op":"pull","path":"files","to":"$out"}""")
     assertEquals("hi", out.resolve("files/a.txt").readText())
     fields("""{"cmd":"files","op":"push","path":"files","from":"$out/files/a.txt"}""")
+    val self = data.resolve("files/a.txt")
+    assertTrue(
+      "itself" in error("""{"cmd":"files","op":"pull","path":"files/a.txt","to":"$self"}"""),
+    )
+    assertEquals("hi", self.readText())
+    out.resolve("tree/empty").mkdirs()
+    fields("""{"cmd":"files","op":"push","path":"files/tree","from":"$out/tree"}""")
+    assertTrue(data.resolve("files/tree/empty").isDirectory)
     assertTrue("climbs out" in error("""{"cmd":"files","op":"read","path":"../out/files/a.txt"}"""))
     assertTrue("outside" in error("""{"cmd":"files","op":"list","path":"/etc"}"""))
     assertTrue("recursively" in error("""{"cmd":"files","op":"delete","path":"files"}"""))
@@ -1503,6 +1511,81 @@ class AgloseBridgeTest {
     assertEquals(listOf(".lock"), data.list()?.toList())
     fields("""{"cmd":"clearData"}""")
     assertEquals(2, apps.size)
+  }
+
+  @Test
+  fun `a cutout is set by our name, read back, and kept over a restart`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["cutout"] = "hole [Rect(30, 30 - 98, 97)] safe=Rect(0, 97 - 0, 0)"
+    val cutout = fields("""{"cmd":"display","cutout":"punch-hole"}""").getValue("cutout").jsonObject
+    assertContains(app.sent, "cutout hole")
+    assertEquals(
+      """{"name":"punch-hole","boundingRects":[{"left":30,"top":30,"right":98,"bottom":97}],""" +
+        """"safeInsets":{"left":0,"top":97,"right":0,"bottom":0}}""",
+      cutout.toString(),
+    )
+    fields("""{"cmd":"restart"}""")
+    assertEquals(listOf("--cutout", "hole"), started.last())
+    assertContains(error("""{"cmd":"display","cutout":"big"}"""), "not big")
+  }
+
+  @Test
+  fun `the keyboard, the lock screen and the navigation bar are apksim's`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["keyboard"] = "software keyboard on, showing (642 px)"
+    assertEquals(
+      """{"shown":true,"heightPx":642,"software":true}""",
+      fields("""{"cmd":"keyboard","op":"show"}""").toString(),
+    )
+    assertContains(app.sent, "keyboard soft on")
+    assertContains(app.sent, "keyboard show")
+    app.answers["keyboard"] = "software keyboard off, hidden"
+    assertEquals(
+      """{"shown":false,"heightPx":0,"software":false}""",
+      fields("""{"cmd":"keyboard"}""").toString(),
+    )
+    app.answers["info"] = "width=1 activity=app.Main behind=lock kind=phone name=phone"
+    val locked = fields("""{"cmd":"lockScreen","op":"lock"}""")
+    assertContains(app.sent, "lock")
+    assertEquals("true", locked["locked"]?.jsonPrimitive?.content)
+    app.answers["bars"] = "status on (shown), nav off"
+    assertEquals(
+      """{"mode":"none","visible":false}""",
+      fields("""{"cmd":"navigationBar","mode":"none"}""").toString(),
+    )
+    assertContains(app.sent, "bars nav off")
+  }
+
+  @Test
+  fun `toasts are kept from the event feed, each once`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    assertContains(app.sent, "events on")
+    app.answers["events 0"] =
+      """{"next":3,"missed":0,"events":[{"seq":1,"timeMs":5,"kind":"activity","detail":"a"},""" +
+        """{"seq":3,"timeMs":7,"kind":"toast","detail":"Saved"}]}"""
+    val one = """{"toasts":[{"text":"Saved","time":7}]}"""
+    assertEquals(one, fields("""{"cmd":"toasts"}""").toString())
+    app.answers["events 3"] = """{"next":3,"missed":0,"events":[]}"""
+    assertEquals(one, fields("""{"cmd":"toasts","clear":true}""").toString())
+    assertContains(app.sent, "events 3")
+    assertEquals("""{"toasts":[]}""", fields("""{"cmd":"toasts"}""").toString())
+  }
+
+  @Test
+  fun `a rotation in degrees is reached by quarter turns`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.sent.clear()
+    fields("""{"cmd":"rotate","value":270}""")
+    assertEquals(List(3) { "rotate right" }, app.sent.filter { it.startsWith("rotate") })
+    app.sent.clear()
+    fields("""{"cmd":"rotate","value":0}""")
+    assertEquals(emptyList(), app.sent.filter { it.startsWith("rotate") })
+    fields("""{"cmd":"rotate","value":"landscape"}""")
+    assertContains(app.sent, "rotate landscape")
   }
 
   @Test
@@ -1625,6 +1708,7 @@ class AgloseBridgeTest {
     assertEquals("string 100%25%20sure", set(""""value":"100% sure""""))
     assertEquals("long 4", set(""""value":4,"type":"long""""))
     assertEquals("""set ["a%20b","c"]""", set(""""value":["a b","c"]"""))
+    assertEquals("string [\"a\"]", set(""""value":["a"],"type":"string""""))
     fields("""{"cmd":"prefs","op":"set","name":"s","key":"t","value":null}""")
     assertEquals("prefs remove s t", app.sent.last())
     fields("""{"cmd":"prefs","op":"clear","name":"s"}""")
