@@ -188,7 +188,9 @@ export ANDROID_SIMULATOR_BACKEND=aglose                      # every launch it c
 
 The launch options it takes are `--control stdio`, `--window`, `--headless`, `--form-factor` (phone,
 wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
-`--font-scale`, `--one-process`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
+`desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
+`--anr-timeout`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
@@ -274,6 +276,10 @@ error here too.
 - The app's storage: `files` (every `op`; its data and `/sdcard`, not `/data/local/tmp` or a USB
   drive), read and written in apksim's folders on this machine, and `clearData`, after which the app
   starts again with none.
+- [Its databases and preferences](#databases-and-datastore): `db`, `datastore`, and `prefs` on
+  SharedPreferences. A DataStore is only read there, and proto and MMKV stores are listed or left
+  out, not read. After a `db` write, a screen that watches a Room query updates when the app itself
+  writes next, not at once. They need a build with apksim's `db` and `prefs` commands.
 - [What the app sends](#inspecting-traffic), `http`: `record`, `clear`, `exchange`, `limit`, `har` (a
   path) and `routes`, `addRoute`, `clearRoutes`, with the `http` event. apksim's own inspector reads
   the traffic, so some things differ. Requests to `localhost` and `127.0.0.1` are neither listed nor

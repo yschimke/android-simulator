@@ -102,6 +102,10 @@ internal class AgloseFiles(private val app: () -> AgloseApp) {
     }
   }
 
+  /** The files right in one of the app's own folders; none when there is no such folder. */
+  fun names(folder: String): List<String> =
+    dataDir().resolve(folder).listFiles().orEmpty().filter { it.isFile }.map { it.name }.sorted()
+
   private fun dataDir(): File {
     // The folder's name can have spaces, so it is read up to the word after it.
     val stats = app().command("stats")
