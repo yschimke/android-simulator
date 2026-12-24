@@ -169,6 +169,22 @@ class AglosePrivacyTest {
   }
 
   @Test
+  fun `a request from before the consent counts though a later one ended first`() {
+    start()
+    result("""{"cmd":"privacy","consentGranted":true}""")
+    val body = """{"clip":"CANARY-CLIP-9e4f2a7c"}"""
+    sent(1, System.currentTimeMillis() + 60_000, "https://api.shop.com/a", body)
+    val after = result("""{"cmd":"privacy","scan":true}""")
+    assertEquals(emptyList(), after.list("preConsentViolations"))
+    sent(2, 1000, "https://api.shop.com/a", body)
+    val late = result("""{"cmd":"privacy","scan":true}""")
+    assertEquals(
+      listOf("api.shop.com"),
+      late.list("preConsentViolations").map { it.string("destination") },
+    )
+  }
+
+  @Test
   fun `a tracker that could not be reached is a call to it all the same`() {
     start()
     answers["network detail 1"] = """{"id":1,"url":"t.appsflyer.com:443"}"""

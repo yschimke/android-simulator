@@ -41,7 +41,8 @@ internal class AglosePrivacy(
   private val accesses = LinkedHashMap<String, JsonObject>()
   private val egress = LinkedHashMap<String, JsonObject>()
   private val trackers = LinkedHashMap<String, JsonObject>()
-  private val requests = mutableListOf<AgloseHttp.Request>()
+  /** The first call to each host before and after the consent, for hosts that are named later. */
+  private val calls = LinkedHashMap<String, Call>()
   private var lastRequest = 0L
   private val log = ArrayDeque<AgloseApp.LogLine>()
   private var consentMs: Long? = null
@@ -84,7 +85,7 @@ internal class AglosePrivacy(
     }
     synchronized(log) { log.clear() }
     listOf(accesses, egress, trackers).forEach { it.clear() }
-    requests.clear()
+    calls.clear()
     consentMs = null
     consentLabel = null
   }
@@ -94,7 +95,6 @@ internal class AglosePrivacy(
     reads(pkg)
     for (request in http().requests(lastRequest)) {
       lastRequest = request.id
-      requests += request
       sent(request, pkg)
     }
     val self = attribution.attributeFrames(emptyList(), pkg)
@@ -136,8 +136,13 @@ internal class AglosePrivacy(
     }
   }
 
+  /** A request without its headers and body, which are not kept once they were looked through. */
+  private class Call(val at: Long, val method: String, val url: String)
+
   private fun sent(request: AgloseHttp.Request, pkg: String) {
     val host = hostOf(request.url)
+    val call = Call(request.at, request.method, request.url)
+    calls.putIfAbsent("$host|${before(request.at)}", call)
     val tracker = SdkAttribution.trackerSdkForHost(host)
     // apksim does not say which code sent it, so only a known host names an SDK.
     val sdk =
@@ -145,7 +150,7 @@ internal class AglosePrivacy(
       else attribution.attributeFrames(emptyList(), pkg)
     if (tracker != null) {
       val key = "$host|${before(request.at)}"
-      val record = tracked(request, host, sdk.toJson().kotlin())
+      val record = tracked(call, host, sdk.toJson().kotlin())
       if (trackers.putIfAbsent(key, record) == null) tell("tracker", record)
     }
     val encoding = request.headers.find { it.first.equals("Content-Encoding", true) }?.second
@@ -156,16 +161,15 @@ internal class AglosePrivacy(
     found.forEach { left("http", host ?: request.url, it, sdk, request.at) }
   }
 
-  private fun tracked(request: AgloseHttp.Request, host: String?, sdk: JsonElement) =
-    buildJsonObject {
-      put("timestampMs", request.at)
-      put("channel", "http")
-      put("destination", host)
-      put("detail", "${request.method} ${request.url}")
-      put("sdk", sdk)
-      put("stack", JsonArray(emptyList()))
-      put("beforeConsent", before(request.at))
-    }
+  private fun tracked(request: Call, host: String?, sdk: JsonElement) = buildJsonObject {
+    put("timestampMs", request.at)
+    put("channel", "http")
+    put("destination", host)
+    put("detail", "${request.method} ${request.url}")
+    put("sdk", sdk)
+    put("stack", JsonArray(emptyList()))
+    put("beforeConsent", before(request.at))
+  }
 
   private fun left(
     channel: String,
@@ -191,7 +195,10 @@ internal class AglosePrivacy(
       put("stack", JsonArray(emptyList()))
       put("beforeConsent", before(at))
     }
-    val key = listOf(channel, destination, canary.id(), encoding, sdk.id()).joinToString("|")
+    // Requests come as they end, so one from before the consent can follow one from after it. When
+    // a log line or file is found says less, and once is enough for those.
+    val early = channel == "http" && before(at)
+    val key = listOf(channel, destination, canary.id(), encoding, sdk.id(), early).joinToString("|")
     if (egress.putIfAbsent(key, record) == null) tell("egress", record)
   }
 
@@ -212,7 +219,7 @@ internal class AglosePrivacy(
         .map { JsonObject(it + ("violationType" to JsonPrimitive(type))) }
     val sent = egress.values.filter { it.string("channel") == "http" }
     val more =
-      requests
+      calls.values
         .filter { hostOf(it.url).let { h -> within(h, extra) && !SdkAttribution.isTrackerHost(h) } }
         .map {
           val host = hostOf(it.url)
