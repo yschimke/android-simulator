@@ -294,18 +294,32 @@ final class KeyboardFocus {
     return unreachable(label != null ? "\"" + label + "\"" : c.toString(), "D-pad", walk.reached());
   }
 
-  /** Where the control [c] asks for is drawn, or null when it isn't on the screen (yet). */
-  private static Point centerOf(List<Hierarchy.Node> nodes, String label, JSONObject c)
+  /**
+   * Where the control [c] asks for is drawn, or null when it isn't on the screen (yet). One that can
+   * be pressed, or a label inside one, comes before other text that reads the same.
+   */
+  private static Point centerOf(List<Hierarchy.Node> screen, String label, JSONObject c)
+      throws JSONException {
+    Rect pressable = boundsOf(screen, null, true, label, c);
+    Rect found = pressable != null ? pressable : boundsOf(screen, null, false, label, c);
+    return found == null ? null : new Point(found.centerX(), found.centerY());
+  }
+
+  private static Rect boundsOf(
+      List<Hierarchy.Node> nodes,
+      Rect clickable,
+      boolean onlyClickable,
+      String label,
+      JSONObject c)
       throws JSONException {
     for (Hierarchy.Node node : nodes) {
+      Rect target = node.has("clickable") || !onlyClickable ? node.bounds : clickable;
       FocusedNode seen =
           new FocusedNode(
               "", node.cls, node.text, node.desc, node.hint, node.id, node.bounds, true, false,
               false, false, false);
-      if (!node.bounds.isEmpty() && matches(seen, label, c)) {
-        return new Point(node.bounds.centerX(), node.bounds.centerY());
-      }
-      Point inside = centerOf(node.children, label, c);
+      if (target != null && !target.isEmpty() && matches(seen, label, c)) return target;
+      Rect inside = boundsOf(node.children, target, onlyClickable, label, c);
       if (inside != null) return inside;
     }
     return null;
@@ -565,6 +579,11 @@ final class KeyboardFocus {
           if (window == null) return null;
           Rect windowBounds = new Rect();
           window.getGlobalVisibleRect(windowBounds);
+          // That is from the window's own corner, and a control's bounds are on the screen: a dialog's
+          // window isn't at the screen's corner.
+          int[] onScreen = new int[2];
+          window.getLocationOnScreen(onScreen);
+          windowBounds.offset(onScreen[0], onScreen[1]);
           View focused = window.findFocus();
           if (focused == null) return null;
           // If the focused view hosts virtual accessibility nodes (e.g., AndroidComposeView),
