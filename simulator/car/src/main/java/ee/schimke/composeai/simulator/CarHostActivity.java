@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -326,7 +327,10 @@ public final class CarHostActivity extends Activity {
             text(label != null ? label : (id != null ? id : "Tab"), 16, active ? BACKGROUND : ON_SURFACE, active);
         view.setPadding(dp(14), dp(8), dp(14), dp(8));
         view.setBackground(rounded(active ? ACCENT : SURFACE));
-        iconBeside(view, get(tab, "getIcon"), 20);
+        if (iconBeside(view, get(tab, "getIcon"), 20)) {
+          // A host draws a tab's icon in the tab's own colour.
+          view.setCompoundDrawableTintList(ColorStateList.valueOf(view.getCurrentTextColor()));
+        }
         if (delegate != null && id != null) {
           view.setOnClickListener(v -> host.selectTab(delegate, id));
         }
@@ -770,6 +774,11 @@ public final class CarHostActivity extends Activity {
       return appIcon;
     }
     Object carIcon = get(action, "getIcon");
+    if (title == null && carIcon == null) {
+      // Action.TYPE_PAN is 65540, TYPE_COMPOSE_MESSAGE 65541: standard ones the host names.
+      if (Integer.valueOf(65540).equals(type)) title = "Pan";
+      else if (Integer.valueOf(65541).equals(type)) title = "Compose";
+    }
     Object flags = get(action, "getFlags");
     // Action.FLAG_PRIMARY
     boolean primary = flags instanceof Integer && ((Integer) flags & 1) != 0;
