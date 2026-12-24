@@ -292,10 +292,12 @@ error here too.
   `zoom`, `tap`, and `tapMarker` by `title`; a marker is listed by where it is on the view),
   `scanner` (`scanBarcode`, `barcodeOutcome: canceled`; no documents), `auth` (`signIn`, `signOut`,
   `addAccount`, `removeAccount` and `selectAccount` by `email`, `picker`, `sms`, where `{hash}` in
-  the `message` is the app's, and `clear`; no names, tokens or errors to set), `blockstore`
+  the `message` is the app's, and `clear`; no names, tokens or errors to set), `passkeys` (`add` with `rpId`, `userId` and
+  `userName`, and `clear`), `restoreCredential` (`state`, `clear`), `ads` (`adOutcome`, `errorCode`;
+  no advertising id), `blockstore`
   (`state`, `put` with a `value`, `clear`), `referrer` (its text) and `firebase` (`fcmSend` with
   `data` and `notification`, `fcmToken`). Fused location, geofences, Google sign-in and the Wearable
-  Data Layer are answered too, and a sign-in takes the current account without asking, as here by
+  Data Layer are answered too, and a sign-in or a passkey takes the current account without asking, as here by
   default. Each reply has apksim's own words as `status`. All but `firebase` need a build of our
   fork later than 2026.12.23.4, which the bridge looks for by itself.
 

@@ -11,8 +11,9 @@ import kotlinx.serialization.json.put
 
 /**
  * Google Play services and the Play Store: purchases, updates and reviews, Maps, the code scanner,
- * SMS codes, Block Store, the install referrer and push messages. apksim answers Google's own
- * clients in the app when it is started with [FLAG], which a build older than that does not have.
+ * accounts, passkeys, ads, SMS codes, Block Store, the install referrer and push messages. apksim
+ * answers Google's own clients in the app when it is started with [FLAG], which a build older than
+ * that does not have.
  *
  * Every reply has apksim's own words as `status`, beside what of them has a field here.
  */
@@ -37,6 +38,9 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
       "maps" -> maps(request)
       "scanner" -> scanner(request)
       "auth" -> auth(request)
+      "passkeys" -> passkeys(request)
+      "restoreCredential" -> restoreCredential(request)
+      "ads" -> ads(request)
       "blockstore" -> blockstore(request)
       "referrer" -> {
         request.string("referrer")?.let { act("referrer ${token("referrer", it)}") }
@@ -283,6 +287,99 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
     act("google accounts ${emails.distinct().joinToString(" ").ifEmpty { "none" }}")
   }
 
+  /** Google Password Manager's passkeys, of the current account. */
+  private fun passkeys(request: JsonObject): JsonObject {
+    if (request.boolean("clear") == true) act("google passkeys clear")
+    val added =
+      (request["add"] as? JsonObject)?.let { add ->
+        val other = add.keys - setOf("rpId", "userId", "userName")
+        require(other.isEmpty()) { "passkeys: the aglose backend's `add` has no ${other.first()}" }
+        val user = token("userName", add.string("userName") ?: "user")
+        val id = add.string("userId")?.let { " " + token("userId", it) }.orEmpty()
+        act("google passkeys add ${token("rpId", add.required("rpId"))} $user$id")
+          .removePrefix("ok ")
+      }
+    val status = act("google passkeys")
+    return buildJsonObject {
+      put("passkeys", JsonArray(passkeys(status.removePrefix("passkeys=[").removeSuffix("]"))))
+      added?.let {
+        val key = passkeys(it.substringBefore(" public-key=")).single()
+        put(
+          "added",
+          JsonObject(key + ("publicKey" to JsonPrimitive(it.substringAfter("public-key=")))),
+        )
+      }
+      put("status", status)
+    }
+  }
+
+  private fun passkeys(text: String): List<JsonObject> =
+    PASSKEY.findAll(text).toList().map {
+      val (user, rpId, id, userId) = it.destructured
+      buildJsonObject {
+        put("credentialId", id)
+        put("rpId", rpId)
+        put("userId", userId)
+        put("userName", user)
+      }
+    }
+
+  private fun restoreCredential(request: JsonObject): JsonObject {
+    when (val action = request.string("action")) {
+      null,
+      "state" -> {}
+      "clear" -> act("google restore-key clear")
+      else -> unsupported("restoreCredential", action, "state or clear")
+    }
+    val status = act("google restore-key")
+    val key = RESTORE_KEY.matchEntire(status)?.destructured ?: return status(status)
+    val (id, rpId, userId, blob) = key
+    return buildJsonObject {
+      put("credentialId", id)
+      put("rpId", rpId)
+      put("userId", userId)
+      put("largeBlobBytes", blob.toInt())
+      put("status", status)
+    }
+  }
+
+  private fun ads(request: JsonObject): JsonObject {
+    when (val action = request.string("action")) {
+      null,
+      "state" -> {}
+      "clear" -> {
+        act("ads load ok")
+        act("ads show ask")
+      }
+      else -> unsupported("ads", action, "state or clear")
+    }
+    val before = AD_LOADS.indexOf(load(act("ads")))
+    val code = (request["errorCode"] as? JsonPrimitive)?.let { it.content.toIntOrNull() ?: -1 }
+    require(code == null || code in AD_LOADS.indices) {
+      "ads: `errorCode` is 0 (internal), 1 (invalid request), 2 (network) or 3 (no fill)"
+    }
+    when (val outcome = request.string("adOutcome")?.lowercase()) {
+      "ok" -> act("ads load ok")
+      "error" -> act("ads load ${AD_LOADS[code ?: NO_FILL]}")
+      null ->
+        if (code != null) {
+          require(before >= 0) { "ads: `errorCode` goes with `adOutcome` error" }
+          act("ads load ${AD_LOADS[code]}")
+        }
+      else -> throw IllegalArgumentException("ads: `adOutcome` is ok or error, not $outcome")
+    }
+    val status = act("ads")
+    val failure = AD_LOADS.indexOf(load(status))
+    return buildJsonObject {
+      put("initialized", "initialized=true" in status)
+      put("adOutcome", if (failure < 0) "ok" else "error")
+      if (failure >= 0) put("errorCode", failure)
+      put("status", status)
+    }
+  }
+
+  private fun load(status: String) = status.substringAfter(" load=", "").substringBefore(' ')
+
   private fun blockstore(request: JsonObject): JsonObject {
     when (val action = request.string("action")) {
       null,
@@ -378,6 +475,9 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         "maps" to setOf("action", "lat", "lng", "lon", "zoom", "title"),
         "scanner" to setOf("action", "value", "format", "barcodeOutcome"),
         "auth" to setOf("action", "message", "email", "picker"),
+        "passkeys" to setOf("add", "clear"),
+        "restoreCredential" to setOf("action"),
+        "ads" to setOf("action", "adOutcome", "errorCode"),
         "blockstore" to setOf("action", "key", "value"),
         "referrer" to setOf("referrer"),
         "firebase" to setOf("action", "data", "notification"),
@@ -417,6 +517,13 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
       mapOf("channelId" to "channel_id", "clickAction" to "click_action", "imageUrl" to "image")
     /** As `sms` has it. */
     private const val SMS_SENDER = "+15550100"
+
+    /** Google's error codes of a load that failed, 0 to 3. */
+    private val AD_LOADS = listOf("internal", "invalid", "network", "no-fill")
+    private const val NO_FILL = 3
+    private val PASSKEY = Regex("""(?:^|, )(.*?)@([^@\s]+) id=([\w-]+) user-id=([\w-]+)""")
+    private val RESTORE_KEY =
+      Regex("""restore-key=([\w-]+) rp-id=(\S+) user-id=([\w-]+) blob=(\d+)""")
 
     private val BILLING =
       Regex("""available=(on|off) purchase=(\w+) products=(.*) purchases=\[(.*)]""")

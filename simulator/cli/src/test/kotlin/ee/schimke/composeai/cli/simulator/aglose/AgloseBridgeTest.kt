@@ -1194,4 +1194,59 @@ class AgloseBridgeTest {
       "no account z@x.com",
     )
   }
+
+  @Test
+  fun `passkeys and the restore key`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    app.answers["google passkeys"] =
+      "passkeys=[ada@x.com@example.com id=a-1 user-id=dQ, Ada L@site.org id=b_2 user-id=dg]"
+    app.answers["google passkeys add example.com ada dQ"] =
+      "ok ada@example.com id=c3 user-id=dQ public-key=MFkw"
+    val added =
+      googleResult(
+        """{"cmd":"passkeys","add":{"rpId":"example.com","userName":"ada","userId":"dQ"}}""",
+      )
+    assertEquals(
+      """{"passkeys":[{"credentialId":"a-1","rpId":"example.com","userId":"dQ","userName":"ada@x.com"},""" +
+        """{"credentialId":"b_2","rpId":"site.org","userId":"dg","userName":"Ada L"}],""" +
+        """"added":{"credentialId":"c3","rpId":"example.com","userId":"dQ","userName":"ada","publicKey":"MFkw"}""",
+      added.toString().substringBefore(""","status""""),
+    )
+    assertContains(
+      googleError("""{"cmd":"passkeys","add":{"rpId":"example.com","otherDevice":true}}"""),
+      "no otherDevice",
+    )
+    app.answers["google restore-key"] = "restore-key=k-1 rp-id=example.com user-id=dQ blob=5"
+    assertEquals(
+      """{"credentialId":"k-1","rpId":"example.com","userId":"dQ","largeBlobBytes":5""",
+      googleResult("""{"cmd":"restoreCredential","action":"clear"}""")
+        .toString()
+        .substringBefore(""","status""""),
+    )
+    assertTrue("google restore-key clear" in app.sent)
+    app.answers["google restore-key"] = "restore-key=none"
+    assertEquals(
+      """{"status":"restore-key=none"}""",
+      googleResult("""{"cmd":"restoreCredential"}""").toString(),
+    )
+  }
+
+  @Test
+  fun `ads fail as told`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    app.answers["ads"] = "initialized=true load=ok show=ask loaded={banner=1}"
+    googleResult("""{"cmd":"ads","adOutcome":"error"}""")
+    assertTrue("ads load no-fill" in app.sent)
+    googleResult("""{"cmd":"ads","adOutcome":"error","errorCode":2}""")
+    assertTrue("ads load network" in app.sent)
+    assertContains(googleError("""{"cmd":"ads","errorCode":2}"""), "goes with")
+    assertContains(googleError("""{"cmd":"ads","adOutcome":"error","errorCode":9}"""), "no fill")
+    app.answers["ads"] = "initialized=true load=no-fill show=ask loaded={}"
+    assertEquals(
+      """{"initialized":true,"adOutcome":"error","errorCode":3""",
+      googleResult("""{"cmd":"ads"}""").toString().substringBefore(""","status""""),
+    )
+  }
 }
