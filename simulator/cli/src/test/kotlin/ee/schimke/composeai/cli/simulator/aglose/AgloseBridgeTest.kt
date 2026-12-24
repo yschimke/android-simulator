@@ -1589,6 +1589,53 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `a backup names its files as the rules do, and restores on a new phone`() {
+    bridge.start(fresh = true)
+    val app = apps.last().first
+    app.onCommand = { line ->
+      Regex("data backup (\\S+) (cloud|d2d)").matchEntire(line)?.let {
+        if (it.groupValues[2] == "d2d") {
+          throw AgloseCommandFailed("apksim: error: data: nothing is backed up: no reason")
+        }
+        val dir = File(it.groupValues[1])
+        for (file in
+          listOf(
+            "apksim-data.json",
+            "data/shared_prefs/user.xml",
+            "data/app_x/y",
+            "device/sdcard/Android/data/app/files/a/b.txt",
+          )) {
+          dir.resolve(file).apply { parentFile.mkdirs() }.writeText("ab")
+        }
+        """{"rules":"dataExtractionRules","notTaken":4}"""
+      }
+    }
+    val to = tmp.newFolder()
+    val set = fields("""{"cmd":"backup","to":"$to"}""")
+    assertEquals(3, set.int("files"))
+    assertEquals(4, set.int("excludedFiles"))
+    assertEquals(
+      """["root:app_x/y","sharedpref:user.xml","external:a/b.txt"]""",
+      set.getValue("included").toString(),
+    )
+    val none = fields("""{"cmd":"backup","to":"$to/none","transport":"d2d"}""")
+    assertEquals("no reason", none.string("disabled"))
+    assertContains(error("""{"cmd":"backup","to":"$to"}"""), "not empty")
+    assertContains(error("""{"cmd":"restore","from":"${tmp.root}"}"""), "not one")
+    assertEquals("restore", fields("""{"cmd":"restore","from":"$to"}""").string("reason"))
+    assertEquals(listOf("--data-from", "$to"), started.last())
+    apps.last().first.onCommand = app.onCommand
+    val now = fields("""{"cmd":"restore"}""")
+    assertEquals(3, now.getValue("backup").jsonObject.int("files"))
+    assertEquals("--data-from", started.last().first())
+    assertTrue(!File(started.last().last()).exists())
+    // Nothing to back up: the new phone starts with nothing.
+    apps.last().first.onCommand = app.onCommand
+    fields("""{"cmd":"restore","transport":"d2d"}""")
+    assertEquals(emptyList(), started.last())
+  }
+
+  @Test
   fun `a cutout is set by our name, read back, and kept over a restart`() {
     bridge.start(fresh = false)
     val app = apps.single().first
