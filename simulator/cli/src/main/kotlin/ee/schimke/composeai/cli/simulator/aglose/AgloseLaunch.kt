@@ -329,7 +329,11 @@ internal sealed interface AgloseLaunch {
 
     /** What of the `--state` files apksim starts with: a clock, and nothing else yet. */
     private fun state(files: List<File>, stopsClock: () -> Boolean): List<String> {
-      val state = StateFiles.merge(files)?.let { Json.parseToJsonElement(it).jsonObject }
+      val resolved = StateFiles.resolve(files)
+      if (resolved.services.isNotEmpty()) {
+        throw Unsupported("apksim takes only `clock` of a --state file, not `services`")
+      }
+      val state = resolved.state?.let { Json.parseToJsonElement(it).jsonObject }
       val sections = state.orEmpty() - setOf("schema", "name")
       (sections.keys - "clock").firstOrNull()?.let {
         throw Unsupported("apksim takes only `clock` of a --state file, not `$it`")

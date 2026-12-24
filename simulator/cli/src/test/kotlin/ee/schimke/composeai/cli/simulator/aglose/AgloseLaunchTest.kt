@@ -99,6 +99,7 @@ class AgloseLaunchTest {
       return assertIs<AgloseLaunch.Refused>(launch).message
     }
     assertContains(refusal("settings:\n  key: a\n"), "not `settings`")
+    assertContains(refusal("services:\n  - name: api\n    command: [run]\n"), "not `services`")
     assertContains(refusal("clock:\n  rate: 2\n"), "no `rate`")
     val stopped = "clock:\n  time: \"2026-06-01T09:30:00Z\"\n  frozen: true\n"
     assertContains(refusal(stopped, stopsClock = false), "cannot stop its clock")

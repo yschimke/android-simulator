@@ -181,7 +181,8 @@ internal class AgloseData(
 
   /** apksim's type for a value, and the value as its command takes it. */
   private fun put(value: JsonElement, type: String?): Pair<String, String> {
-    if (value is JsonArray || type.equals("stringset", ignoreCase = true)) {
+    val inferred = type.isNullOrEmpty() && value is JsonArray
+    if (inferred || type.equals("stringset", ignoreCase = true)) {
       val items = (value as? JsonArray) ?: listOf(value)
       return "set" to buildJsonArray { items.forEach { add(JsonPrimitive(plain(it))) } }.toString()
     }

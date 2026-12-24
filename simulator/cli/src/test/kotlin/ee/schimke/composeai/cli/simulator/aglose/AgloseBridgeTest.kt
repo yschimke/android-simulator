@@ -1228,7 +1228,7 @@ class AgloseBridgeTest {
     // One path, with and without a query, over either scheme.
     val type = "204 0 application/octet-stream - -"
     val more =
-      listOf("http", "https").flatMap { listOf("* $it://h.x/m*e $type", "* $it://h.x/me?* $type") }
+      listOf("http", "https").flatMap { listOf("* *$it://h.x/me $type", "* $it://h.x/me?* $type") }
     assertEquals("network rule set 5 $first ${more.joinToString(" ")}", rules(app))
     val sent = app.sent.size
     assertTrue(
@@ -1432,6 +1432,14 @@ class AgloseBridgeTest {
     fields("""{"cmd":"files","op":"pull","path":"files","to":"$out"}""")
     assertEquals("hi", out.resolve("files/a.txt").readText())
     fields("""{"cmd":"files","op":"push","path":"files","from":"$out/files/a.txt"}""")
+    val self = data.resolve("files/a.txt")
+    assertTrue(
+      "itself" in error("""{"cmd":"files","op":"pull","path":"files/a.txt","to":"$self"}"""),
+    )
+    assertEquals("hi", self.readText())
+    out.resolve("tree/empty").mkdirs()
+    fields("""{"cmd":"files","op":"push","path":"files/tree","from":"$out/tree"}""")
+    assertTrue(data.resolve("files/tree/empty").isDirectory)
     assertTrue("climbs out" in error("""{"cmd":"files","op":"read","path":"../out/files/a.txt"}"""))
     assertTrue("outside" in error("""{"cmd":"files","op":"list","path":"/etc"}"""))
     assertTrue("recursively" in error("""{"cmd":"files","op":"delete","path":"files"}"""))
@@ -1637,6 +1645,7 @@ class AgloseBridgeTest {
     assertEquals("string 100%25%20sure", set(""""value":"100% sure""""))
     assertEquals("long 4", set(""""value":4,"type":"long""""))
     assertEquals("""set ["a%20b","c"]""", set(""""value":["a b","c"]"""))
+    assertEquals("string [\"a\"]", set(""""value":["a"],"type":"string""""))
     fields("""{"cmd":"prefs","op":"set","name":"s","key":"t","value":null}""")
     assertEquals("prefs remove s t", app.sent.last())
     fields("""{"cmd":"prefs","op":"clear","name":"s"}""")

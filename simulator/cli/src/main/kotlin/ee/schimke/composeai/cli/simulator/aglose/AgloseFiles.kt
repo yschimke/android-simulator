@@ -153,10 +153,16 @@ internal class AgloseFiles(private val app: () -> AgloseApp) {
   }
 
   private fun copy(from: File, to: File): Int {
-    require(!to.startsWith(from) || to == from) { "$to is inside $from" }
-    val files = from.walkTopDown().filter { it.isFile && it.name != LOCK }.toList()
-    if (from.isDirectory) to.mkdirs()
-    files.forEach { it.copyTo(to.resolve(it.relativeTo(from)).normalize(), overwrite = true) }
+    val source = from.canonicalFile
+    val target = to.canonicalFile
+    // `copyTo` deletes what it overwrites before it reads.
+    require(target != source) { "$to is the file itself" }
+    require(!target.startsWith(source)) { "$to is inside $from" }
+    val (directories, files) =
+      from.walkTopDown().filter { it.name != LOCK }.toList().partition { it.isDirectory }
+    fun placed(file: File) = to.resolve(file.relativeTo(from)).normalize()
+    directories.forEach { placed(it).mkdirs() }
+    files.forEach { it.copyTo(placed(it), overwrite = true) }
     return files.size
   }
 
