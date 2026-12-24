@@ -190,10 +190,10 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout` and `--from-snapshot`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
-With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
+With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several devices or a
 Gradle project stays in this simulator and says why, and `--backend robolectric` puts one launch
 back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check --backend aglose` runs the common checks there; `findings`, which it has no command for, is skipped with the reason. `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
@@ -210,6 +210,14 @@ An app's [other processes](#an-apps-other-processes) run there too, each an apks
 the process they name; activities and jobs run in the app's default one, and the control channel has
 only that one, `logcat` included. This needs a build of our fork later than 2026.12.23.4, and an earlier one runs all
 of the app in one process.
+
+[Several apps on one device](#a-directory-of-apps-started-when-needed) (`--install`, `--apps` beside an APK) run there on a newer
+build, each in an apksim of its own that starts when it is opened or another app needs it. They start each other's
+activities, also for a result, bind services, use providers and send broadcasts. `foreground`, `"device":"phone/<package>"`, `info`'s
+`onScreen` and `otherApps`, and the `foreground` and `appStarting` events are as here. What differs: every app gets the
+launch's options, `restart` and `clearData` are the whole device's, `logcat` has all the apps' lines under one process ID, there is no home screen
+(when the last app in front is left, commands fail until `foreground`), and `split`, `--home`, snapshots and `--debug` are not
+there. The session ends with its first app.
 
 A `WebView` there shows web addresses, pages the app gives it as text and pages in its own files.
 Pages use the app's network and share its `CookieManager`'s cookies. `shouldInterceptRequest`, the

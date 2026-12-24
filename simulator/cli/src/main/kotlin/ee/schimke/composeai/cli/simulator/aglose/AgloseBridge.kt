@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.ApksimBridge
 import ee.schimke.composeai.cli.simulator.flagValuesAll
 import java.awt.Rectangle
@@ -50,14 +51,24 @@ internal class AgloseBridge(
   /** apksim's `--clock` and `--timezone` for the first start. */
   time: String? = null,
   timeZone: String? = null,
+  /** The packages on the device in the order they were given, when there are several. */
+  packages: List<String> = emptyList(),
 ) {
-  private lateinit var app: AgloseApp
+  /** What was launched: the app, or the device when several are installed on it. */
+  private lateinit var launched: AgloseApp
+
+  /** The app that the request at hand names, on the thread that answers it. */
+  private val named = ThreadLocal<AgloseApp>()
+  private val app: AgloseApp
+    get() = named.get() ?: launched
+
+  private val others = AgloseOtherApps(packages, event = ::emit) { launched }
   private val log = AgloseLog()
 
   /** Starts the app, on the data saved in [from] when there is one, and says `ready`. */
   fun start(fresh: Boolean, from: String? = null) {
     // This start's alone: a `restart` keeps the app's own data since, or clears it.
-    app = started(fresh, more = from?.let { listOf(AgloseSnapshots.FROM, it) }.orEmpty())
+    launched = started(fresh, more = from?.let { listOf(AgloseSnapshots.FROM, it) }.orEmpty())
     google.started()
     http.started(record = inspectNetwork)
     emit(
@@ -88,7 +99,7 @@ internal class AgloseBridge(
   }
 
   fun close() {
-    val old = app
+    val old = launched
     media.finish("quit")
     retired = old
     old.close()
@@ -125,13 +136,19 @@ internal class AgloseBridge(
       onAppExit(exit.status)
     }
     ui.started(started)
+    started.installed?.follow { if (retired !== started) others.follow(it) }
     onStarted(started)
     return started
   }
 
   internal fun reply(request: JsonObject): JsonObject {
     val result = runCatching {
-      handle(request)
+      try {
+        others.named(request)?.let(named::set)
+        handle(request)
+      } finally {
+        named.remove()
+      }
     }
       .fold(
         onSuccess = {
@@ -161,7 +178,9 @@ internal class AgloseBridge(
     require(unsupported.isEmpty()) {
       "$cmd: the aglose backend does not take ${unsupported.sorted().joinToString()}"
     }
+    others.check(cmd, request)
     return when (cmd) {
+      in AgloseOtherApps.FIELDS -> others.foreground(request)
       "ping" -> buildJsonObject { put("pong", app.command("ping") == "pong") }
       "info" -> info()
       "screenshot" -> screenshot(request)
@@ -287,6 +306,7 @@ internal class AgloseBridge(
           put("round", info.round)
         },
       )
+      others.describe(info.packageName).forEach { (key, value) -> put(key, value) }
     }
   }
 
@@ -476,7 +496,7 @@ internal class AgloseBridge(
   ): JsonObject {
     val start = System.nanoTime()
     close()
-    app =
+    launched =
       started(
         fresh = !keepData,
         activity,
@@ -575,7 +595,8 @@ internal class AgloseBridge(
         AgloseFiles.FIELDS +
         AgloseData.FIELDS +
         AgloseSnapshots.FIELDS +
-        AgloseBackup.FIELDS
+        AgloseBackup.FIELDS +
+        AgloseOtherApps.FIELDS
 
     private val NO_CAMERA = setOf("wear", "watch", "tv")
     private const val NO_ACTIVITY = "--no-activity"
@@ -596,6 +617,9 @@ internal class AgloseBridge(
     const val REPLAY = "--network-replay"
     const val GLASSES = "--glasses"
     const val CAR = "--car"
+
+    /** Another app on the same device. */
+    const val BESIDE = "--beside"
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
     /** What of the bridge's own arguments apksim takes as they are. */
@@ -617,6 +641,9 @@ internal class AgloseBridge(
       val rest = args.drop(1)
       fun value(flag: String) =
         rest.indexOf(flag).takeIf { it >= 0 }?.let { rest.getOrNull(it + 1) }
+      val beside = rest.flagValuesAll(BESIDE).map { File(it).absoluteFile }
+      beside.firstOrNull { !it.isFile }?.let { fail("no such APK: $it") }
+      val packages = if (beside.isEmpty()) emptyList() else (listOf(apk) + beside).map(::packageOf)
       val launcher =
         (value("--apksim") ?: System.getenv(LAUNCHER_ENV))?.ifBlank { null }?.let(::File)
           ?: runCatching { AgloseInstall().launcher() }.getOrElse { fail(it.message ?: "$it") }
@@ -658,7 +685,7 @@ internal class AgloseBridge(
         AgloseBridge(
           launch = { fresh, more, log ->
             val flags = if (fresh) options + more + "--fresh" else options + more
-            apps.start(launcher, apk, flags, System.err::println, log)
+            apps.start(launcher, apk, flags, System.err::println, log, beside)
           },
           onStarted = { app ->
             // Here rather than by apksim's own option, which only logs that it failed.
@@ -673,6 +700,7 @@ internal class AgloseBridge(
           car = CAR in rest,
           onAppExit = { if ("--keep-alive" !in rest) exitProcess(it) },
           playServices = playServices,
+          packages = packages,
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
@@ -691,6 +719,15 @@ internal class AgloseBridge(
     }
       .getOrDefault(false)
 
+    /** Whether [launcher]'s apksim puts several apps on a device with no window. */
+    fun takesSeveral(launcher: File): Boolean = runCatching {
+      "HeadlessShell" in launcher.readText()
+    }
+      .getOrDefault(false)
+
+    private fun packageOf(apk: File): String =
+      ApkFormFactor.packageOf(apk) ?: fail("$apk is not a readable APK")
+
     private fun fail(message: String): Nothing {
       System.err.println("aglose-bridge: $message")
       exitProcess(ApksimBridge.EXIT_NOT_STARTED)
@@ -701,7 +738,7 @@ internal class AgloseBridge(
                                        [--locale xx-YY] [--appearance dark|light]
                                        [--font-scale N] [--fresh] [--data-from DIR] [--launcher]
                                        [--watchface FACE] [--activity PKG/CLASS]
-                                       [--glasses] [--car]
+                                       [--glasses] [--car] [--beside OTHER.apk]...
                                        [--permissions grant|deny|ask]
                                        [--processes declared|one]
                                        [--clock ISO[,frozen]] [--timezone ZONE]
@@ -733,6 +770,8 @@ ordinary options.
 --activity PKG/CLASS start this activity instead of the launcher one
 --glasses            AI glasses connected to the phone, for an app that shows a screen on them
 --car                show the app's Car App Library service, as a car does (with --device auto)
+--beside OTHER.apk   another app on the same device, repeatable: started when it is opened (the
+                     `foreground` command) or an app needs it, with the same options
 --permissions POLICY how the app's permission requests are answered: grant (default), deny, or
                      ask, which waits for the `permissions` command's `answer`
 --processes WHICH    declared (default) gives each `android:process` of the app a process of its own
