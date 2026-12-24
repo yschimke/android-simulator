@@ -308,8 +308,8 @@ internal class AgloseBridge(
         if (ended || launched !== behind) return@withLock
         // The app may be ending instead, which [startAgain] is for.
         runCatching {
-            if (app.info().activity == null) shell.handle("launch", JsonObject(emptyMap()))
-          }
+          if (app.info().activity == null) shell.handle("launch", JsonObject(emptyMap()))
+        }
           .onFailure { err.println("aglose-bridge: ${it.message}") }
       }
     }
