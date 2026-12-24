@@ -4,9 +4,11 @@ import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.DwfRuntimeCommand
 import ee.schimke.composeai.cli.simulator.LaunchTopology
 import ee.schimke.composeai.cli.simulator.ManifestSignals
+import ee.schimke.composeai.cli.simulator.device.Jdwp
 import ee.schimke.composeai.cli.simulator.flagValuesAll
 import java.io.File
 import java.util.zip.ZipFile
+import kotlin.math.roundToInt
 
 /**
  * An ordinary `android-simulator <apk>` launch run on aglose's apksim instead: `--backend aglose`
@@ -108,6 +110,11 @@ internal sealed interface AgloseLaunch {
       var window: Boolean? = null
       var form: ApkFormFactor? = null
       var display = Display()
+      var preset: List<String>? = null
+      var pixels: String? = null
+      var debug = false
+      var debugPort: String? = null
+      val passed = mutableListOf<String>()
       var fontScale: String? = null
       var launcher = false
       var face: String? = null
@@ -139,6 +146,37 @@ internal sealed interface AgloseLaunch {
                   ?: throw Unsupported("unknown --form-factor $id")
             }
           "--qualifiers" -> display = display(value())
+          "--device" ->
+            value().let {
+              preset = PRESETS[it.lowercase()] ?: throw Unsupported("apksim has no --device $it")
+            }
+          "--screen-size" ->
+            value().let {
+              if (!PIXELS.matches(it)) throw Unsupported("--screen-size takes pixels, not $it")
+              pixels = it
+            }
+          "--location" ->
+            value().filterNot(Char::isWhitespace).let {
+              if (!PLACE.matches(it)) {
+                throw Unsupported("apksim's --location takes `lat,lng`, not $it")
+              }
+              passed += listOf(flag, it)
+            }
+          "--anr-timeout" ->
+            value().let {
+              if (it.toIntOrNull() !in 0..3600) {
+                throw Unsupported("apksim's --anr-timeout takes 0 to 3600 whole seconds, not $it")
+              }
+              passed += listOf(flag, it)
+            }
+          "--fingerprint" -> passed += listOf(AgloseBridge.BUILD, "FINGERPRINT=${value()}")
+          "--model" -> passed += listOf(AgloseBridge.BUILD, "MODEL=${value()}")
+          "--debug" -> debug = true
+          "--debug-port" ->
+            value().let {
+              if (it.toIntOrNull() !in 1..65535) throw Unsupported("--debug-port takes a port")
+              debugPort = it
+            }
           "--font-scale" -> fontScale = value()
           "--launcher" -> launcher = true
           "--watchface" -> face = value()
@@ -200,7 +238,15 @@ internal sealed interface AgloseLaunch {
       val traits =
         if (shape == null || shape == ApkFormFactor.PHONE || shape in SURFACES) traitsOf(file)
         else Traits()
-      val device = device(shape, display.size)
+      val size = if (pixels == null) display.size else "${pixels}px@${display.dpi ?: 240}dpi"
+      if (size == null && display.dpi != null) throw Unsupported(TOGETHER)
+      if (preset != null) {
+        if (size != null) throw Unsupported("--device sets the display; drop the other size")
+        if (shape != null && shape != ApkFormFactor.PHONE) {
+          throw Unsupported("--device is for a phone's app, not a ${shape.id}'s")
+        }
+      }
+      val screen = preset ?: device(shape, size)?.let { listOf("--device", it) }.orEmpty()
       if (launcher && shape != ApkFormFactor.WEAR) {
         throw Unsupported("apksim has --launcher only on a watch")
       }
@@ -221,13 +267,17 @@ internal sealed interface AgloseLaunch {
         add(file.path)
         // A launch starts with no data, as the simulator's does; a `restart` keeps it.
         add("--fresh")
-        device?.let { addAll(listOf("--device", it)) }
+        addAll(screen)
         display.locale?.let { addAll(listOf("--locale", it)) }
         display.appearance?.let { addAll(listOf("--appearance", it)) }
         fontScale?.let { addAll(listOf("--font-scale", it)) }
         if (launcher) add("--launcher")
         face?.let { addAll(listOf("--watchface", it)) }
         addAll(network)
+        addAll(passed)
+        if (debug || debugPort != null) {
+          addAll(listOf("--debug", debugPort ?: "${Jdwp.freePort()}"))
+        }
         // As the simulator: the glasses' activity on their own screen, or the phone's half with
         // glasses connected to project onto.
         if (traits.projectedActivity != null) {
@@ -282,6 +332,23 @@ internal sealed interface AgloseLaunch {
         else -> throw Unsupported("apksim has no ${form.id} device")
       }
 
+    private const val TOGETHER =
+      "apksim takes a display's width and height together in --qualifiers"
+    private val PIXELS = Regex("[1-9]\\d*x[1-9]\\d*")
+    private val PLACE = Regex("-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?")
+
+    /**
+     * `--device`'s names. apksim's own `foldable` has no hinge, so the one that folds is Pixel's.
+     */
+    private val PRESETS =
+      mapOf(
+        "phone" to emptyList(),
+        "foldable" to listOf("--device", "pixel-10-pro-fold"),
+        "foldable-folded" to listOf("--device", "pixel-10-pro-fold", "--fold", "closed"),
+        "tablet" to listOf("--device", "tablet"),
+        "desktop" to listOf("--device", "desktop"),
+      )
+
     private fun traits(apk: File): Traits = runCatching {
       val signals =
         ZipFile(apk).use { zip ->
@@ -308,6 +375,7 @@ internal sealed interface AgloseLaunch {
 
     private class Display(
       val size: String? = null,
+      val dpi: Int? = null,
       val locale: String? = null,
       val appearance: String? = null,
     )
@@ -344,16 +412,17 @@ internal sealed interface AgloseLaunch {
           else -> throw Unsupported("apksim starts with no `$token` in --qualifiers")
         }
       }
-      val sized = width != null || height != null || density != null || portrait != null
+      val sized = width != null || height != null || portrait != null
+      val dpi = density?.let { (it * 160).roundToInt() }
       val (w, h) = (width ?: 0) to (height ?: 0)
       if (sized && (w == 0 || h == 0)) {
-        throw Unsupported("apksim takes a display's width and height together in --qualifiers")
+        throw Unsupported(TOGETHER)
       }
       if (portrait != null && portrait != (h >= w)) {
         throw Unsupported("--qualifiers $qualifiers: ${w}x$h is the other orientation")
       }
       val size = if (sized) "${w}x$h@${density ?: 1.0}" else null
-      return Display(size, locale, appearance)
+      return Display(size, dpi, locale, appearance)
     }
 
     /** One APK, or a set of splits. */

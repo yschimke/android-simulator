@@ -66,6 +66,58 @@ class AgloseLaunchTest {
   }
 
   @Test
+  fun `device presets and an exact size become apksim's`() {
+    fun screen(vararg args: String) =
+      bridge("a.apk", "--control", "stdio", *args).drop(2).dropLast(1)
+    assertEquals(emptyList(), screen("--device", "phone"))
+    assertEquals(listOf("--device", "pixel-10-pro-fold"), screen("--device", "foldable"))
+    assertEquals(
+      listOf("--device", "pixel-10-pro-fold", "--fold", "closed"),
+      screen("--device=foldable-folded"),
+    )
+    assertEquals(
+      listOf("--device", "1080x2400px@420dpi", "--appearance", "dark"),
+      screen("--screen-size", "1080x2400", "--qualifiers", "420dpi-night"),
+    )
+    assertEquals(listOf("--device", "720x1280px@240dpi"), screen("--screen-size", "720x1280"))
+    for (args in
+      listOf(
+        listOf("--device", "watch"),
+        listOf("--device", "tablet", "--screen-size", "720x1280"),
+        listOf("--screen-size", "720"),
+        listOf("--qualifiers", "xhdpi"),
+      )) assertIs<AgloseLaunch.Refused>(of("a.apk", "--backend", "aglose", *args.toTypedArray()))
+    assertIs<AgloseLaunch.Refused>(
+      of("a.apk", "--backend", "aglose", "--device", "tablet", form = ApkFormFactor.WEAR),
+    )
+  }
+
+  @Test
+  fun `where the device is, what it calls itself and a debugger's port are passed on`() {
+    val control = arrayOf("a.apk", "--control", "stdio")
+    assertEquals(
+      listOf("a.apk", "--fresh", "--location", "51.5,-0.12", "--anr-timeout", "0") +
+        listOf("--build", "FINGERPRINT=a/b:1", "--build", "MODEL=Pixel 9") +
+        listOf("--debug", "5005", "--keep-alive"),
+      bridge(
+        *control,
+        "--location=51.5, -0.12",
+        "--anr-timeout=0",
+        "--fingerprint=a/b:1",
+        "--model=Pixel 9",
+        "--debug-port=5005",
+      ),
+    )
+    assertContains(bridge(*control, "--debug"), "--debug")
+    for ((flag, value) in
+      listOf("--location" to "London", "--anr-timeout" to "1.5", "--debug-port" to "0")) assertIs<
+      AgloseLaunch.Refused,
+    >(
+      of("a.apk", "--backend", "aglose", flag, value),
+    )
+  }
+
+  @Test
   fun `the display's options become apksim's`() {
     val control = arrayOf("a.apk", "--control", "stdio")
     assertEquals(

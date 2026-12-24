@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.ApksimBridge
+import ee.schimke.composeai.cli.simulator.flagValuesAll
 import java.awt.Rectangle
 import java.io.BufferedReader
 import java.io.File
@@ -496,6 +497,12 @@ internal class AgloseBridge(
 
     private val NO_CAMERA = setOf("wear", "watch", "tv")
     const val PROCESSES = "--processes"
+    const val BUILD = "--build"
+
+    /** Options that apksim has under the same names. */
+    private val PASSED =
+      listOf("--device", "--fold", "--locale", "--appearance", "--font-scale") +
+        listOf("--activity", "--wifi", "--cellular", "--location", "--anr-timeout", "--debug")
     const val INSPECT = "--inspect-network"
     const val NO_INSPECT = "--no-inspect-network"
     const val REPLAY = "--network-replay"
@@ -528,16 +535,8 @@ internal class AgloseBridge(
           listOf("--status-bar", "off", "--nav-bar", "off") +
           // The simulator's default too: a request is granted, not left waiting.
           listOf("--permissions", value("--permissions") ?: "grant") +
-          listOf(
-              "--device",
-              "--locale",
-              "--appearance",
-              "--font-scale",
-              "--activity",
-              "--wifi",
-              "--cellular",
-            )
-            .flatMap { flag -> value(flag)?.let { listOf(flag, it) } ?: emptyList() } +
+          PASSED.flatMap { flag -> value(flag)?.let { listOf(flag, it) } ?: emptyList() } +
+          rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.
           listOf("--no-activity").filter { "--watchface" in rest || CAR in rest } +
           listOf("--launcher", GLASSES).filter { it in rest } +
@@ -551,6 +550,7 @@ internal class AgloseBridge(
             ?: emptyList()) +
           // A phone has cameras in the simulator too. A watch and a television have none.
           (if (value("--device") in NO_CAMERA) emptyList() else listOf("--camera", "fake"))
+      value("--debug")?.let { System.err.println("aglose-bridge: JDWP on 127.0.0.1:$it") }
       val window = "--window" in rest
       val frames =
         value("--frames")?.let(::File)
@@ -624,7 +624,9 @@ ordinary options.
                      otherwise the first launch downloads it (about 420 MB; Linux only)
 --apksim <launcher>  another apksim's launcher script; or ANDROID_SIMULATOR_AGLOSE_APKSIM
 --device NAME        apksim's device: phone (default), tablet, foldable, wear, 411x891@2, ...
---locale, --appearance, --font-scale   as apksim's own
+--fold POSTURE       a folding device's at the start: open (default), half or closed
+--locale, --appearance, --font-scale, --location LAT,LNG, --anr-timeout SECONDS, --debug PORT,
+--build FIELD=VALUE (repeatable)       as apksim's own
 --fresh              wipe the app's data first
 --launcher           on a watch, its own screens around the app: a watch face, the list of apps,
                      notifications and tiles (not in the apksim build this version downloads)
