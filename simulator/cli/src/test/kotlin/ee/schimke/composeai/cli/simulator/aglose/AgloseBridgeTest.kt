@@ -1398,6 +1398,55 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `a text message is for Play services`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    app.answers["sms"] = "retriever=false consent=false hash=h"
+    app.answers["sms +15550100 code {hash}"] = "retrieved"
+    assertEquals(
+      "retrieved",
+      googleResult("{\"cmd\":\"sms\",\"body\":\"code {hash}\"}")["playServices"]
+        ?.jsonPrimitive
+        ?.content,
+    )
+    app.failures["sms 123 hi"] = "the app is not waiting for a message"
+    assertContains(
+      googleError("{\"cmd\":\"sms\",\"from\":\"123\",\"body\":\"hi\"}"),
+      "passed this one to nobody (apksim: the app is not waiting for a message)",
+    )
+  }
+
+  @Test
+  fun `Play services' location, activity and geofences`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    app.answers["gms-location"] =
+      "location=51.5,-0.12 updates=2 activity=walking confidence=60 from=command activity-updates=1 transitions=0 " +
+        "geofences=[the park, north @51.5,-0.12 r=200.0 inside, b @1.0E-5,2.0 r=50.0 unknown]"
+    app.shellAnswers["settings get secure location_mode"] = "3"
+    val state =
+      googleResult(
+        "{\"cmd\":\"gmsLocation\",\"activity\":\"WALKING\",\"confidence\":60,\"geofence\":\"the park, north\"}",
+      )
+    assertTrue("gms-location activity walking 60" in app.sent)
+    assertTrue("gms-location geofence the park, north enter" in app.sent)
+    assertEquals(
+      "{\"available\":true,\"settingsEnabled\":true,\"lastLocation\":{\"lat\":51.5,\"lng\":-0.12}," +
+        "\"activity\":\"WALKING\",\"activityConfidence\":60,\"listeners\":2,\"geofences\":[" +
+        "{\"id\":\"the park, north\",\"lat\":51.5,\"lng\":-0.12,\"radiusMeters\":200.0,\"inside\":true}," +
+        "{\"id\":\"b\",\"lat\":1.0E-5,\"lng\":2.0,\"radiusMeters\":50.0,\"inside\":false}]," +
+        "\"geofenceTriggered\":true",
+      state.toString().substringBefore(",\"status\""),
+    )
+    googleResult("{\"cmd\":\"gmsLocation\",\"settingsEnabled\":false}")
+    assertEquals("location none", app.sent.last { it.startsWith("location ") })
+    assertTrue(listOf("settings", "put", "secure", "location_mode", "0") in app.shells)
+    googleResult("{\"cmd\":\"gmsLocation\",\"settingsEnabled\":true}")
+    assertEquals("location 51.5 -0.12", app.sent.last { it.startsWith("location ") })
+    assertContains(googleError("{\"cmd\":\"gmsLocation\",\"confidence\":5}"), "`activity`'s")
+  }
+
+  @Test
   fun `the app's files are those of apksim's folders on this machine`() {
     bridge.start(fresh = false)
     val app = apps.single().first

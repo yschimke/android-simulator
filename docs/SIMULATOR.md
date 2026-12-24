@@ -319,7 +319,10 @@ error here too.
   `userName`, and `clear`), `restoreCredential` (`state`, `clear`), `ads` (`adOutcome`, `errorCode`;
   no advertising id), `blockstore`
   (`state`, `put` with a `value`, `clear`), `referrer` (its text) and `firebase` (`fcmSend` with
-  `data` and `notification`, `fcmToken`). Fused location, geofences, Google sign-in and the Wearable
+  `data` and `notification`, `fcmToken`), `sms` (`from` and `body`, to Play services' SMS Retriever and
+  User Consent only: with no app waiting there it is an error, as apksim delivers no text messages) and `gmsLocation` (`lat`
+  and `lng`, `available`, `settingsEnabled`, `activity` with `confidence`, which stays until `clear`,
+  and `geofence` with `transition`; it needs a build of our fork with `gms-location`). Google sign-in and the Wearable
   Data Layer are answered too, and a sign-in or a passkey takes the current account without asking, as here by
   default. Each reply has apksim's own words as `status`. All but `firebase` need a build of our
   fork later than 2026.12.23.4, which the bridge looks for by itself.
