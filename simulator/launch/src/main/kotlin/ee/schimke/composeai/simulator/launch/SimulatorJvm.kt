@@ -103,7 +103,7 @@ public object SimulatorJvm {
         listOfNotNull(
             "wear",
             "lte".takeIf { it in named },
-            "no-wifi".takeIf { "offline" in named || "captive" in named },
+            "no-wifi".takeIf { named.any { it in setOf("offline", "captive", "no-wifi") } },
             "airplane".takeIf { it in named },
           )
           .joinToString(",")

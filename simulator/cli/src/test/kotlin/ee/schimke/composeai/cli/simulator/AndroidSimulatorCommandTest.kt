@@ -1197,6 +1197,7 @@ class LaunchCommandTest {
     assertEquals("wear", SimulatorJvm.pairedWatchNetwork("cellular"))
     assertEquals("wear,airplane", SimulatorJvm.pairedWatchNetwork("wifi,airplane"))
     assertEquals("wear,lte", SimulatorJvm.pairedWatchNetwork("wifi, lte"))
+    assertEquals("wear,lte,no-wifi", SimulatorJvm.pairedWatchNetwork("wear,lte,no-wifi"))
     // Nothing for either to reach.
     assertEquals("wear,no-wifi", SimulatorJvm.pairedWatchNetwork("offline"))
     assertEquals("wear,no-wifi", SimulatorJvm.pairedWatchNetwork("captive"))
