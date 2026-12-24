@@ -241,6 +241,7 @@ final class CarScreen {
     @Override
     public void template(Node t) {
       boolean same = t.kind().equals(kind);
+      Node last = template;
       int at = scroll == null ? 0 : scroll.getScrollY();
       String before = title;
       error = null;
@@ -248,7 +249,7 @@ final class CarScreen {
       kind = t.kind();
       title = plain(titleOf(t));
       showMap(kind.equals("NavigationTemplate") || kind.startsWith("Map") || kind.endsWith("NavigationTemplate"));
-      if (same && kind.equals("SearchTemplate") && search != null) {  // the field stays, with the user's text and focus
+      if (same && kind.equals("SearchTemplate") && search != null && sameSearch(last, t)) {  // the field stays, with the user's text and focus
         ViewGroup page = (ViewGroup) scroll.getParent();
         page.removeViewAt(0);
         page.addView(header(t), 0);
@@ -260,6 +261,12 @@ final class CarScreen {
         ScrollView now = scroll;
         now.post(() -> now.scrollTo(0, at));
       }
+    }
+
+    /** Whether two search templates are one screen's, updated: another screen's has a hint or first text of its own. */
+    private static boolean sameSearch(Node a, Node b) {
+      return a != null && java.util.Objects.equals(a.string("mSearchHint"), b.string("mSearchHint"))
+          && java.util.Objects.equals(a.string("mInitialSearchText"), b.string("mInitialSearchText"));
     }
 
     @Override
@@ -578,8 +585,8 @@ final class CarScreen {
     }
 
     private void search(LinearLayout to, Node t) {
-      Node delegate = t.node("mSearchCallbackDelegate");
-      search = field(t.string("mSearchHint") == null ? "Search" : t.string("mSearchHint"), t.string("mInitialSearchText"), delegate);
+      search = field(t.string("mSearchHint") == null ? "Search" : t.string("mSearchHint"), t.string("mInitialSearchText"),
+          () -> template.node("mSearchCallbackDelegate"));  // the template shown now, as the field outlives the one it came with
       to.addView(search);
       results = column();
       to.addView(results);
@@ -593,7 +600,7 @@ final class CarScreen {
     }
 
     /** A text field that tells the app of each change, and of Enter: ISearchCallback and IInputCallback are alike. */
-    private EditText field(String hint, String text, Node delegate) {
+    private EditText field(String hint, String text, java.util.function.Supplier<Node> delegate) {
       EditText field = new EditText(this);
       field.setSingleLine(true);
       field.setTextColor(ON_SURFACE);
@@ -605,7 +612,7 @@ final class CarScreen {
       if (text != null) field.setText(text);
       field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
       field.setOnEditorActionListener((v, id, event) -> {
-        if (event == null || event.getAction() == android.view.KeyEvent.ACTION_DOWN) host.send(delegate, 3, field.getText().toString());
+        if (event == null || event.getAction() == android.view.KeyEvent.ACTION_DOWN) host.send(delegate.get(), 3, field.getText().toString());
         return true;
       });
       field.addTextChangedListener(new TextWatcher() {
@@ -617,7 +624,7 @@ final class CarScreen {
 
         @Override
         public void afterTextChanged(Editable s) {
-          host.send(delegate, 2, s.toString());
+          host.send(delegate.get(), 2, s.toString());
         }
       });
       margin(field, 0, 4, 0, 12);
@@ -636,7 +643,7 @@ final class CarScreen {
         case "QRCodeSignInMethod" -> to.addView(text(String.valueOf(method.get("mUri")), 20, ACCENT));  // a car draws its QR code
         case "ProviderSignInMethod" -> to.addView(buttons(List.of(method.node("mAction")), null));
         case "InputSignInMethod" -> {
-          EditText field = field(String.valueOf(plain(method.node("mHint"))), plain(method.node("mDefaultValue")), method.node("mInputCallbackDelegate"));
+          EditText field = field(String.valueOf(plain(method.node("mHint"))), plain(method.node("mDefaultValue")), () -> method.node("mInputCallbackDelegate"));
           if (method.integer("mInputType", 1) == 2) {
             field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
           }
