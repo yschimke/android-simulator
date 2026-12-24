@@ -48,6 +48,39 @@ class SimulatorControlPolicyTest {
   }
 
   @Test
+  fun `a viewer sets the watch's network, never the phone's`() {
+    val pair = listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH)
+    fun viewer(text: String, watchNetwork: Boolean = true) =
+      SimulatorControlPolicy.check(obj(text), pair, Tier.VIEWER, watchNetwork = watchNetwork)
+    val lte =
+      """{"cmd":"network","device":"watch","mode":"wear","mobile":"auto","bluetooth":false,"data":false}"""
+    val d = assertIs<Decision.Allowed>(viewer(lte))
+    assertEquals(SimulatorDevice.WATCH, d.device)
+    // Mobile data's own switch is the operator's.
+    assertEquals(
+      obj("""{"cmd":"network","mode":"wear","mobile":"auto","bluetooth":false}"""),
+      d.command,
+    )
+    assertIs<Decision.Refused>(viewer(lte, watchNetwork = false))
+    assertIs<Decision.Refused>(viewer("""{"cmd":"network","device":"phone","wifi":false}"""))
+    // No device named is the first, the phone.
+    assertIs<Decision.Refused>(viewer("""{"cmd":"network","wifi":false}"""))
+    assertIs<Decision.Refused>(
+      viewer("""{"cmd":"network","device":"watch","mode":"ethernet"}"""),
+    )
+    assertTrue("network" !in SimulatorControlPolicy.commands(Tier.VIEWER))
+    assertTrue("network" in SimulatorControlPolicy.commands(Tier.VIEWER, watchNetwork = true))
+
+    val state =
+      obj("""{"mode":"wear","default":"wifi","traffic":{"lanHosts":{"nas.local":null}}}""")
+    assertEquals(
+      obj("""{"mode":"wear","default":"wifi"}"""),
+      SimulatorControlPolicy.result(d, Tier.VIEWER, state),
+    )
+    assertEquals(state, SimulatorControlPolicy.result(d, Tier.OPERATOR, state))
+  }
+
+  @Test
   fun `input commands pass with only their own arguments`() {
     val d =
       assertIs<Decision.Allowed>(

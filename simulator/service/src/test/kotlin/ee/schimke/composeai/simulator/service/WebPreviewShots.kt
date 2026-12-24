@@ -141,7 +141,7 @@ class WebPreviewShots {
           installSimulatorRoutes(
             sim,
             isOperator = { it.request.headers[SIMULATOR_ADMIN_HEADER] == TOKEN },
-            signedInActor = { null },
+            signedInActor = { it.request.headers[MEMBER_HEADER] },
             enabled = true,
             adbSignIn =
               SimulatorAdbSignIn({ SimSignedIn("octocat", guest = false) }, "/auth/github"),
@@ -1022,6 +1022,43 @@ class WebPreviewShots {
     assertEquals(401, page.navigate("$base/p/example/app/main?variant=sduiDebug")?.status())
     await("a.button.primary")
     shot("branch-link-sign-in", "Branch link: a visitor is asked to sign in")
+    // A signed-in member, not the operator: the App tab has the watch's network, not the phone's.
+    registry.putConfig(
+      "demo",
+      SimulatorAppConfig(label = "Demo", access = "signed-in", network = "wifi"),
+    )
+    runtime.answers["network"] =
+      Json.parseToJsonElement(
+        """{"mode":"wear","airplane":false,"wifi":true,"bluetooth":true,"mobile":"none","wifiWhenCharging":false,"metered":false,"default":"wifi"}""",
+      )
+    val visit = page
+    val member =
+      browser.newContext(
+        contextOptions().setExtraHTTPHeaders(mapOf(MEMBER_HEADER to "github:member")),
+      )
+    page = member.newPage()
+    watch(page)
+    page.navigate("$base/simulator/demo?mode=paired")
+    await(".device.pending.watch button.go")
+    page.click(".device.pending.watch button.go")
+    await(".device.live.watch")
+    ready(SimulatorDevice.WATCH)
+    // The tools panel starts closed for a new visitor.
+    page.keyboard().press("Alt+KeyB")
+    page.click("#sim-tab-app")
+    await("#sim-app .note:has-text(\"Connected by: Wi\")")
+    page.waitForTimeout(500.0)
+    shot("viewer-member-watch-network", "Viewer: a signed-in member's App tab, the watch's network")
+    page.click("#sim-app button:has-text(\"Bluetooth\")")
+    await("#sim-app .result:has-text(\"Bluetooth off\")")
+    val switched =
+      runtime.commands.last { (it.command["cmd"] as? JsonPrimitive)?.content == "network" }
+    assertEquals(SimulatorDevice.WATCH, switched.device)
+    assertEquals(JsonPrimitive(false), switched.command["bluetooth"])
+    member.close()
+    runtime.answers.remove("network")
+    registry.putConfig("demo", SimulatorAppConfig(label = "Demo"))
+    page = visit
     // What `remote adb` opens: nobody named, then asked, then the app's adb gone under the page,
     // then allowed, which takes a code to the command line's port.
     page = page.context().newPage()
@@ -1185,6 +1222,9 @@ class WebPreviewShots {
 
   private companion object {
     const val TOKEN = "web-previews"
+
+    /** Who is signed in, by the account it names; not the operator. */
+    const val MEMBER_HEADER = "X-Preview-Member"
     const val FIXED_TIME = 1_767_225_600_000L // 2026-01-01T00:00:00Z
     val ACCENT = Color(0x67, 0x50, 0xA4)
 

@@ -2340,13 +2340,24 @@ internal fun runCommand(
   }
   return when (
     val decision =
-      SimulatorControlPolicy.check(message, session.devices, session.tier, session.readsLogs)
+      SimulatorControlPolicy.check(
+        message,
+        session.devices,
+        session.tier,
+        session.readsLogs,
+        session.setsWatchNetwork,
+      )
   ) {
     is SimulatorControlPolicy.Decision.Refused ->
       reply(false, "error" to JsonPrimitive(decision.reason))
     is SimulatorControlPolicy.Decision.Allowed ->
       try {
-        val result = simulator.sessions.command(session, decision)
+        val result =
+          SimulatorControlPolicy.result(
+            decision,
+            session.tier,
+            simulator.sessions.command(session, decision),
+          )
         val completed =
           if (SimulatorControlDocuments.isDocumentRequest(decision)) {
             SimulatorControlDocuments.complete(decision, result) {
@@ -3252,9 +3263,22 @@ private fun laneMessage(session: SimulatorSessions.Session, now: Long): String =
   put(
     "commands",
     kotlinx.serialization.json.JsonArray(
-      SimulatorControlPolicy.commands(session.tier, session.readsLogs).map(::JsonPrimitive),
+      SimulatorControlPolicy.commands(session.tier, session.readsLogs, session.setsWatchNetwork)
+        .map(::JsonPrimitive),
     ),
   )
+  // A viewer sets the watch's network, never the phone's.
+  if (session.tier == SimulatorControlPolicy.Tier.VIEWER && session.setsWatchNetwork) {
+    put(
+      "commandDevices",
+      buildJsonObject {
+        put(
+          "network",
+          kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(SimulatorDevice.WATCH.id))),
+        )
+      },
+    )
+  }
 }
   .toString()
 
