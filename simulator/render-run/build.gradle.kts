@@ -24,8 +24,6 @@ dependencies {
   testImplementation(kotlin("test"))
 }
 
-tasks.withType<Test>().configureEach { useJUnitPlatform() }
-
 tasks.named<Tar>("distTar") {
   compression = Compression.GZIP
   archiveExtension.set("tar.gz")

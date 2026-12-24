@@ -16,8 +16,6 @@ dependencies {
   testImplementation(kotlin("test"))
 }
 
-tasks.withType<Test>().configureEach { useJUnitPlatform() }
-
 // `display_list_benchmark.py`'s converter: frames → documents and their images.
 tasks.register<JavaExec>("displayListRc") {
   description =

@@ -1,26 +1,26 @@
 package ee.schimke.simulator.device
 
 import ee.schimke.composeai.simulator.SimulatorHooks
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import org.json.JSONObject
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
 
 class SimulatorDeviceTest {
   private val description = Description.createTestDescription("a.B", "c")
 
-  @BeforeTest
+  @Before
   fun reset() {
     SimulatorHooks.reset()
     System.clearProperty("composeai.simulator.browser")
   }
 
-  @AfterTest
+  @After
   fun clear() {
     System.clearProperty("composeai.simulator.browser")
   }

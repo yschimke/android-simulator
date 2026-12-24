@@ -2,13 +2,13 @@ package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.HostNativesProvision
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Rule
+import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class AgloseInstallTest {

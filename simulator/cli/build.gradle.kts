@@ -845,6 +845,7 @@ tasks.register<Test>("desktopPreviews") {
   description = "Paints the desktop windows into build/desktop-previews (under a display)."
   testClassesDirs = sourceSets.test.get().output.classesDirs
   classpath = sourceSets.test.get().runtimeClasspath
+  useJUnitPlatform()
   filter { includeTestsMatching("*.DesktopPreviewShots") }
   // `-Pdesktop.previews.extraScale=1.5`: the windows as a 150% Linux desktop shows them
   // (HostUiScale's fraction, which Java's X11 toolkit leaves to the windows), into their own
