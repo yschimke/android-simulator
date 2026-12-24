@@ -190,22 +190,29 @@ internal class ApksimBridge(
     // simulator's JVM ending does; with keepAlive it waits for a restart.
     val startedAt = System.nanoTime()
     thread(isDaemon = true, name = "apksim-$instance-exit") {
-      val code = process.waitFor()
+      var code = process.waitFor()
+      var reason = exitReason(code)
       val ranMs = (System.nanoTime() - startedAt) / 1_000_000
-      if (relaunch && code == 0 && ranMs >= relaunchAfterMs && startAgain(process)) return@thread
+      val again = relaunch && code == 0 && ranMs >= relaunchAfterMs
+      if (again && startAgain(process)) return@thread
       synchronized(lifecycle) {
-        if (app !== process) return@thread // Replaced by a restart.
+        val failed =
+          if (again && app == null) ended else null // Nothing runs: this exit is the end.
+        if (failed != null) {
+          code = EXIT_NOT_STARTED
+          reason = "it finished and could not start again: $failed"
+        } else if (app !== process) return@thread // Replaced by a restart.
         emit(
           buildJsonObject {
             put("event", "exit")
             put("code", code)
-            put("reason", exitReason(code))
+            put("reason", reason)
           },
         )
         out.flush()
         err.flush()
         if (keepAlive) {
-          ended = "exit $code: ${exitReason(code)}"
+          ended = "exit $code: $reason"
           return@thread
         }
       }

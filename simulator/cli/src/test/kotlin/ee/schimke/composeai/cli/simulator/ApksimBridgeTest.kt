@@ -691,6 +691,28 @@ class ApksimBridgeTest {
   }
 
   @Test
+  fun `with relaunch an app that cannot start again ends the bridge`() {
+    val state = tmp.newFolder()
+    File(state, "fail-launch-2").createNewFile()
+    val exits = mutableListOf<Int>()
+    val session =
+      session(
+        null,
+        state,
+        """{"id":1,"cmd":"apksim","args":["ctl","test","quit"]}""",
+        """{"id":2,"cmd":"wait","ms":500}""",
+        """{"id":3,"cmd":"ping"}""",
+        """{"id":4,"cmd":"apksim","args":["version"]}""",
+        """{"id":5,"cmd":"ping"}""",
+        relaunch = true,
+        exits = exits,
+      )
+    val exit = session.lines.single { it["event"]?.jsonPrimitive?.content == "exit" }
+    assertThat(exit["reason"]!!.jsonPrimitive.content).contains("could not start again")
+    assertThat(exits).containsExactly(2)
+  }
+
+  @Test
   fun `with keepAlive a restart that does not start leaves the app stopped and quit ends`() {
     val state = tmp.newFolder()
     File(state, "fail-launch-2").createNewFile()
