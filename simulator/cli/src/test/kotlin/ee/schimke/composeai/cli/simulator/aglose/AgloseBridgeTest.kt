@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
@@ -1105,5 +1106,19 @@ class AgloseBridgeTest {
     assertEquals(listOf(".lock"), data.list()?.toList())
     fields("""{"cmd":"clearData"}""")
     assertEquals(2, apps.size)
+  }
+
+  @Test
+  fun `a recording that ffmpeg cannot convert is kept as it was recorded`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    val media = AgloseMedia(ffmpeg = { "/bin/false" }, event = {}) { app }
+    fun send(json: String) = media.handle("screenrecord", Json.parseToJsonElement(json).jsonObject)
+    send("""{"op":"start","path":"${tmp.root}/a.mp4"}""")
+    File(app.sent.last { it.startsWith("record start") }.split(" ")[2]).writeText("movie")
+    val message = assertFailsWith<IllegalStateException> { send("""{"op":"stop"}""") }.message!!
+    val kept = File(message.substringAfter("the recording is "))
+    assertEquals("movie", kept.readText())
+    kept.delete()
   }
 }
