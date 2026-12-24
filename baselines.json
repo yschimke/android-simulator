@@ -1,4 +1,28 @@
 {
+  "samples:inspected/activity__FaultActivity": {
+    "captureLabel": "",
+    "functionName": "FaultActivity",
+    "module": "samples:inspected",
+    "renderBasename": "activity__FaultActivity.png",
+    "sha256": "43d2ae742044417dea8eb30edd8382fc718fc2d561fdc98e46e7eb9bd5fafbfc",
+    "sourceFile": null
+  },
+  "samples:inspected/activity__MainActivity": {
+    "captureLabel": "",
+    "functionName": "MainActivity",
+    "module": "samples:inspected",
+    "renderBasename": "activity__MainActivity.png",
+    "sha256": "e22bc8e1edc710f2c279ea67b35937d8038f982ba0d4713743b2d4fcb4c8ae42",
+    "sourceFile": null
+  },
+  "samples:inspected/ee.schimke.composeai.samples.inspected.MainActivityKt.InspectedScreenPreview": {
+    "captureLabel": "",
+    "functionName": "InspectedScreenPreview",
+    "module": "samples:inspected",
+    "renderBasename": "InspectedScreenPreview-a497c61b.png",
+    "sha256": "a203a722244299e7b044108daa7f9f9d12e835d9cd0dd64347d39a22204dbbb2",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/samples/inspected/MainActivity.kt"
+  },
   "samples:redraw/activity__MainActivity": {
     "captureLabel": "",
     "functionName": "MainActivity",

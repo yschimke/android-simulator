@@ -2,6 +2,14 @@
 
 Auto-generated from `main`. Browse inline or compare against PR branches.
 
+## samples:inspected
+
+| Preview | Image |
+|---------|-------|
+| `FaultActivity` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:inspected/activity__FaultActivity.png" width="150" /> |
+| `MainActivity` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:inspected/activity__MainActivity.png" width="150" /> |
+| `InspectedScreenPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:inspected/InspectedScreenPreview-a497c61b.png" width="150" /> |
+
 ## samples:redraw
 
 | Preview | Image |
