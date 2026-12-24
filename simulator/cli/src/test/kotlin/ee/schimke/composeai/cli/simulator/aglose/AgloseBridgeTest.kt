@@ -15,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -33,6 +34,7 @@ class AgloseBridgeTest {
     val answers = mutableMapOf<String, String>()
     val failures = mutableMapOf("key NOPE" to "key: unknown key: NOPE")
     val shells = mutableListOf<List<String>>()
+    val shellAnswers = mutableMapOf<String, String>()
 
     override fun command(line: String): String {
       sent += line
@@ -54,7 +56,7 @@ class AgloseBridgeTest {
 
     override fun shell(command: List<String>): String {
       shells += command
-      return "Status: ok"
+      return shellAnswers[command.joinToString(" ")] ?: "Status: ok"
     }
 
     override fun info() =
@@ -499,4 +501,118 @@ class AgloseBridgeTest {
 
   private fun nowMicros() =
     java.time.Instant.now().let { it.epochSecond * 1_000_000 + it.nano / 1_000 }
+
+  private fun fields(request: String): JsonObject {
+    val reply = reply(request)
+    return assertNotNull(reply["result"]?.jsonObject, "$reply")
+  }
+
+  @Test
+  fun `settings are read, put and deleted, and one that is not there is null`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.shellAnswers["settings get global here"] = "0"
+    app.shellAnswers["settings get global gone"] = "null"
+    assertEquals(
+      "0",
+      fields("""{"cmd":"settings","namespace":"global","key":"here"}""")["value"]
+        ?.jsonPrimitive
+        ?.content,
+    )
+    assertEquals(
+      JsonNull,
+      fields("""{"cmd":"settings","op":"get","namespace":"global","key":"gone"}""")["value"],
+    )
+    fields("""{"cmd":"settings","namespace":"secure","key":"mine","value":"a b"}""")
+    assertEquals(listOf("settings", "put", "secure", "mine", "a b"), app.shells.last())
+    fields("""{"cmd":"settings","op":"delete","namespace":"secure","key":"mine"}""")
+    assertEquals(listOf("settings", "delete", "secure", "mine"), app.shells.last())
+    val ran = app.shells.size
+    assertTrue("`op`" in error("""{"cmd":"settings","op":"list","namespace":"global","key":"k"}"""))
+    assertTrue("`namespace`" in error("""{"cmd":"settings","namespace":"mine","key":"k"}"""))
+    assertEquals(ran, app.shells.size)
+  }
+
+  @Test
+  fun `a shell line goes as it is, words are quoted, and a failure says its status`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    fun base64(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
+    app.answers["tabshell full " + base64("echo a && echo b")] = "ok 0 " + base64("a\nb\n")
+    app.answers["tabshell full " + base64("'echo' 'it'\\''s'")] = "ok 0 " + base64("it's\n")
+    app.answers["tabshell full " + base64("true")] = "ok 0"
+    app.answers["tabshell full " + base64("nosuch")] = "ok 127 " + base64("not found\n")
+    fun output(request: String) =
+      fields(request).getValue("result").jsonObject["output"]?.jsonPrimitive?.content
+    assertEquals("a\nb\n", output("""{"cmd":"shell","command":"echo a && echo b"}"""))
+    assertEquals("it's\n", output("""{"cmd":"shell","args":["echo","it's"]}"""))
+    assertEquals("", output("""{"cmd":"shell","command":"true"}"""))
+    assertEquals("shell: exit 127: not found", error("""{"cmd":"shell","command":"nosuch"}"""))
+    assertTrue("required" in error("""{"cmd":"shell"}"""))
+    assertTrue("required" in error("""{"cmd":"shell","command":"a","args":["b"]}"""))
+  }
+
+  @Test
+  fun `properties and the package are read from what the shell prints`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.shellAnswers["getprop"] = "[ro.build.tags]: [test-keys]\n[ro.empty]: []"
+    val properties = fields("""{"cmd":"getprop"}""").getValue("properties").jsonObject
+    assertEquals("test-keys", properties["ro.build.tags"]?.jsonPrimitive?.content)
+    assertEquals("", properties["ro.empty"]?.jsonPrimitive?.content)
+    app.shellAnswers["dumpsys package app"] =
+      "  Package [app] (1):\n    versionCode=7 minSdk=26 targetSdk=36\n    versionName=1.0"
+    app.shellAnswers["pm path app"] = "package:/app.apk"
+    val info = fields("""{"cmd":"package"}""")
+    assertEquals(
+      listOf("1.0", "7", "36", "/app.apk"),
+      listOf("versionName", "versionCode", "targetSdk", "path").map {
+        info[it]?.jsonPrimitive?.content
+      },
+    )
+    app.shellAnswers["pm list packages"] = "package:app\npackage:other"
+    assertEquals(
+      """["other"]""",
+      fields("""{"cmd":"packages","filter":"oth"}""")["packages"].toString(),
+    )
+  }
+
+  @Test
+  fun `the node at a pixel is the deepest one the hierarchy lists`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["ui at 200 850"] = """{"path":["w1","v1","c2","c99"]}"""
+    app.answers["ui at 5 9000"] = """{"path":[]}"""
+    val node = fields("""{"cmd":"nodeAt","x":200,"y":850}""").getValue("node").jsonObject
+    assertEquals("Item 1", node["text"]?.jsonPrimitive?.content)
+    assertEquals(JsonNull, fields("""{"cmd":"nodeAt","x":5,"y":9000}""")["node"])
+  }
+
+  @Test
+  fun `the app leaves the screen, comes back, dies and starts a service`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    fields("""{"cmd":"home"}""")
+    assertEquals("home", app.sent.last())
+    assertEquals("app.Main", fields("""{"cmd":"launch"}""")["activity"]?.jsonPrimitive?.content)
+    assertEquals(listOf("monkey", "-p", "app"), app.shells.last().take(3))
+    fields("""{"cmd":"kill"}""")
+    assertEquals("process-death", app.sent.last())
+    fields("""{"cmd":"startService","component":".Sync"}""")
+    assertEquals(listOf("am", "start-service", "-n", "app/.Sync"), app.shells.last())
+  }
+
+  @Test
+  fun `a picker gets files or is cancelled, and a phone has no ambient mode`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    fields("""{"cmd":"pick","answer":"next","files":["/tmp/a.png","/sdcard/b.png"]}""")
+    assertEquals("pick /tmp/a.png /sdcard/b.png", app.sent.last())
+    fields("""{"cmd":"pick","cancel":true}""")
+    assertEquals("pick cancel", app.sent.last())
+    assertTrue("space" in error("""{"cmd":"pick","path":"/tmp/a b.png"}"""))
+    assertTrue("required" in error("""{"cmd":"pick"}"""))
+    assertTrue("watch" in error("""{"cmd":"ambient","value":true}"""))
+    assertEquals("pick cancel", app.sent.last())
+  }
 }

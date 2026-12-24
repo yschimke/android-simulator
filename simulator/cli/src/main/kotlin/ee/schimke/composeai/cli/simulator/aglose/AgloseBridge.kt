@@ -12,6 +12,7 @@ import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -145,6 +146,7 @@ internal class AgloseBridge(
               put("nodes", JsonArray(it))
             }
           }
+      "nodeAt" -> nodeAt(request)
       "tap" -> tap(request)
       "touch" ->
         act("touch ${request.string("action")} ${request.whole("x")} ${request.whole("y")}")
@@ -170,14 +172,17 @@ internal class AgloseBridge(
       "restart" -> restart(request)
       "device" -> device.handle(cmd, request).also { size = null }
       "startActivity" -> am(listOf("start", "-W"), request)
+      "startService" -> am(listOf("start-service"), request)
       "broadcast" -> am(listOf("broadcast"), request)
       "logcat" -> log.handle(request)
       "quit" -> buildJsonObject { put("quit", "ok") }
+      in AgloseShell.FIELDS -> shell.handle(cmd, request)
       else -> device.handle(cmd, request)
     }
   }
 
   private val device = AgloseDevice { app }
+  private val shell = AgloseShell { app }
 
   private fun info(): JsonObject {
     val info = app.info()
@@ -224,16 +229,26 @@ internal class AgloseBridge(
    * Its `offscreen` also marks a row behind an app's bottom bar, which the simulator's hierarchy
    * keeps, so what is off the display is told by the bounds, the first node being a whole window.
    */
-  private fun nodes(): List<JsonObject> {
+  private fun nodes(): List<JsonObject> = found().map(::node)
+
+  /** [nodes] as apksim says them. */
+  private fun found(): List<JsonObject> {
     val found =
       listOf(true, false).flatMap { enabled ->
         val answer = app.command("ui find enabled=$enabled limit=$MAX_NODES")
         Json.parseToJsonElement(answer).jsonObject.getValue("nodes").jsonArray.map { it.jsonObject }
       }
     val screen = found.firstOrNull()?.let(::bounds) ?: return emptyList()
-    return found
-      .filter { it.boolean("offscreen") != true || bounds(it).intersects(screen) }
-      .map(::node)
+    return found.filter { it.boolean("offscreen") != true || bounds(it).intersects(screen) }
+  }
+
+  /** The deepest node [nodes] lists of those drawn at a pixel; `ui at` counts bare layouts too. */
+  private fun nodeAt(request: JsonObject): JsonObject {
+    val at = app.command("ui at ${request.whole("x")} ${request.whole("y")}")
+    val path = Json.parseToJsonElement(at).jsonObject["path"]?.jsonArray.orEmpty()
+    val listed = found().associateBy { it["id"] }
+    val node = path.asReversed().firstNotNullOfOrNull(listed::get)
+    return buildJsonObject { put("node", node?.let(::node) ?: JsonNull) }
   }
 
   private fun bounds(node: JsonObject): Rectangle {
@@ -418,6 +433,7 @@ internal class AgloseBridge(
         // `flat` or not: it is a list either way.
         "hierarchy" to setOf("flat"),
         "find" to POINT - setOf("x", "y", "index"),
+        "nodeAt" to setOf("x", "y"),
         "tap" to POINT,
         "longPress" to POINT + "durationMs",
         "touch" to setOf("action", "x", "y"),
@@ -431,10 +447,11 @@ internal class AgloseBridge(
         "wait" to setOf("until", "ms", "settleMs", "quietMs"),
         "restart" to setOf("keepData", "clearData"),
         "startActivity" to ApksimBridge.INTENT_FIELDS,
+        "startService" to ApksimBridge.INTENT_FIELDS,
         "broadcast" to ApksimBridge.INTENT_FIELDS,
         "logcat" to AgloseLog.FIELDS,
         "quit" to emptySet(),
-      ) + AgloseDevice.FIELDS
+      ) + AgloseShell.FIELDS + AgloseDevice.FIELDS
 
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
