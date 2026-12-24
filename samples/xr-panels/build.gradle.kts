@@ -30,6 +30,9 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
     }
   }
+  // Jetpack XR's alphas mark what an app has to call (Session.create, requestFullSpaceMode) as
+  // theirs.
+  lint { disable += "RestrictedApi" }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
