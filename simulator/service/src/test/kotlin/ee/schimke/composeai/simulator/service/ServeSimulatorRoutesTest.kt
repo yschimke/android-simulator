@@ -1109,6 +1109,47 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `a session on another backend says what it lacks`() {
+    runtime.others = listOf(runtime.apksim)
+    start()
+    registerPair()
+    val page = call("/simulator/demo", admin = true).second
+    assertContains(page, "id=\"sim-backend\"")
+    val (code, started) = startSession("phone", extra = ""","backend":"apksim"""")
+    assertEquals(201, code)
+    assertEquals("apksim", started["backend"]!!.jsonPrimitive.content)
+    val messages = LinkedBlockingQueue<JsonObject>()
+    val socket =
+      client.newWebSocket(
+        Request.Builder()
+          .url(
+            "ws://127.0.0.1:$port${started["socketPath"]!!.jsonPrimitive.content}?secret=${started["secret"]!!.jsonPrimitive.content}",
+          )
+          .build(),
+        object : WebSocketListener() {
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            messages += json(text)
+          }
+        },
+      )
+    try {
+      val lane = generateSequence {
+        messages.poll(10, TimeUnit.SECONDS)
+      }
+        .first { it["type"]!!.jsonPrimitive.content == "lane" }
+      fun names(key: String) = lane[key]!!.jsonArray.map { it.jsonPrimitive.content }
+      assertEquals("apksim", lane["backend"]!!.jsonPrimitive.content)
+      assertEquals(listOf("one app"), names("limits"))
+      assertTrue("tap" in names("commands"))
+      assertFalse("permissions" in names("commands"))
+      assertEquals(setOf("audio", "displayList"), names("missing").toSet())
+    } finally {
+      socket.close(1000, null)
+    }
+    assertEquals(422, startSession("phone", extra = ""","backend":"nope"""").first)
+  }
+
+  @Test
   fun `the socket streams stages, the lane and frames for both paired devices`() {
     start()
     registerPair()

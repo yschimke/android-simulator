@@ -41,7 +41,7 @@ public object AppSimulatorAdb {
   public const val PROPERTY_TUNNEL: String = "composeai.simulator.adbTunnel"
 
   /** The CLI's entry point, run in the jail. */
-  private const val MAIN_CLASS = "ee.schimke.composeai.cli.simulator.SimulatorMainKt"
+  internal const val MAIN_CLASS = "ee.schimke.composeai.cli.simulator.SimulatorMainKt"
 
   /** The CLI's own heap: it relays, and reads the APKs adb installs; the app has its own JVM. */
   private const val DEVICE_HEAP = "512m"
@@ -218,11 +218,11 @@ public object AppSimulatorAdb {
     properties.forEach { (name, value) -> addAll(listOf("--jvm-opt", "-D$name=$value")) }
   }
 
-  private fun home(host: AppSimulatorHost): File? =
+  internal fun home(host: AppSimulatorHost): File? =
     (host.home ?: AppSimulatorLauncher.distribution())?.absoluteFile
 
   /** The CLI's jars in the distribution, or null when it holds none (a jars-only install). */
-  private fun cliJars(host: AppSimulatorHost): List<File>? =
+  internal fun cliJars(host: AppSimulatorHost): List<File>? =
     home(host)
       ?.resolve("lib")
       ?.listFiles { file -> file.name.endsWith(".jar") }

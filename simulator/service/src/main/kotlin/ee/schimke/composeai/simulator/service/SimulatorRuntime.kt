@@ -4,6 +4,7 @@ import ee.schimke.composeai.simulator.launch.AndroidAllProvision
 import ee.schimke.composeai.simulator.launch.AppDataArchive
 import ee.schimke.composeai.simulator.launch.AppSimulatorAdb
 import ee.schimke.composeai.simulator.launch.AppSimulatorAdbSession
+import ee.schimke.composeai.simulator.launch.AppSimulatorApksim
 import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
 import ee.schimke.composeai.simulator.launch.AppSimulatorDeviceSetup
 import ee.schimke.composeai.simulator.launch.AppSimulatorHost
@@ -79,6 +80,11 @@ data class SimulatorLaunch(
    * and its home screen shown. One device, in a jail ([SimulatorRuntime.adbUnavailableReason]).
    */
   val adb: Boolean = false,
+  /**
+   * What runs the app, one of [SimulatorRuntime.backends] by id; null for the simulator. One
+   * device, with none of the app's `allowHosts` or state.
+   */
+  val backend: String? = null,
 ) {
   /** What the pool holds back for this launch at least, MB: [memoryMb] for each device. */
   val reservedMb: Long
@@ -191,6 +197,12 @@ interface SimulatorRuntime : AutoCloseable {
    */
   fun adbUnavailableReason(): String? = "this server's runner has no adb"
 
+  /**
+   * What else can run an app here ([SimulatorLaunch.backend]), whether or not it can now. Asked
+   * once [availability] says the runtime is ready.
+   */
+  fun backends(): List<SimulatorBackendV1> = emptyList()
+
   /** Runtime fast-path and pool diagnostics for `/status` and `/status.json`. */
   fun runtimeStatus(): SimulatorRuntimeStatusV1? = null
 
@@ -282,6 +294,11 @@ class LauncherSimulatorRuntime(
    * ([AppSimulatorLaunch.dwfRuntime]). Converted in place of the face, which has no code.
    */
   private val dwfRuntime: File? = null,
+  /**
+   * `SIM_APKSIM_HOME`: an Android CLI's `$HOME` holding its apksim ([AppSimulatorHost.apksimHome]),
+   * offered as a [backends] entry. Null offers none.
+   */
+  private val apksimHome: File? = null,
   /** `SIM_LOCATION`: default startup location (`Mountain View`, `London`, `lat,lng`, or `none`). */
   private val defaultLocation: String? = null,
   /**
@@ -433,8 +450,29 @@ class LauncherSimulatorRuntime(
     return AppSimulatorAdb.unavailableReason(host(homeDir))
   }
 
+  override fun backends(): List<SimulatorBackendV1> {
+    if (apksimHome == null) return emptyList()
+    val homeDir = home()
+    val unavailable =
+      if (homeDir == null) "the android-simulator distribution is not installed"
+      else AppSimulatorApksim.unavailableReason(host(homeDir))
+    return listOf(
+      SimulatorBackendV1(
+        id = AppSimulatorApksim.ID,
+        label = "Android CLI apksim (experimental)",
+        summary =
+          "Google's Android ${AppSimulatorApksim.SDK} framework, without the simulator's own " +
+            "features: no network, sound, home screen or Google Play services",
+        devices = AppSimulatorApksim.devices.map { it.serverDevice().id },
+        sdk = AppSimulatorApksim.SDK,
+        unavailable = unavailable,
+      ),
+    )
+  }
+
   override fun hostRoots(): List<String> =
     listOfNotNull(
+      apksimHome?.absolutePath,
       stateDir.absolutePath,
       appsDir.absolutePath,
       hostNativesDir?.absolutePath,
@@ -468,6 +506,7 @@ class LauncherSimulatorRuntime(
     val apks = launch.apks.mapKeys { (device, _) -> device.launcherDevice() }
     // Refused before anything is converted or unpacked, so a refusal leaves nothing behind.
     val proxy = proxyProperties(launch)
+    if (launch.backend != null) return startBackend(launch, host, apks, onEvent)
     if (launch.adb) return startAdb(launch, host, apks, approvals, onEvent)
     // The pool shows "converting" only while a conversion actually runs: a first conversion of a
     // build takes up to a minute, and [SimulatorPrewarm] has normally done it already, in which
@@ -554,6 +593,27 @@ class LauncherSimulatorRuntime(
           .onFailure { onLog("serve: simulator event: $it") }
       }
     return LauncherProcess(session, approvals = approvals)
+  }
+
+  /** [launch] on its [SimulatorLaunch.backend]: nothing to convert, and no prepared JVM to use. */
+  private fun startBackend(
+    launch: SimulatorLaunch,
+    host: AppSimulatorHost,
+    apks: Map<AppSimulatorDevice, File>,
+    onEvent: (SimulatorDevice, JsonObject) -> Unit,
+  ): SimulatorProcess {
+    require(launch.backend == AppSimulatorApksim.ID) { "no backend ${launch.backend}" }
+    onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id} on ${launch.backend}")
+    launch.apks.keys.forEach { onEvent(it, LAUNCHED_EVENT) }
+    val session =
+      AppSimulatorApksim.start(
+        AppSimulatorLaunch(apks = apks, setups = launcherSetups(launch)),
+        host,
+      ) { device, event ->
+        runCatching { onEvent(device.serverDevice(), event) }
+          .onFailure { onLog("serve: simulator event: $it") }
+      }
+    return LauncherProcess(session)
   }
 
   private fun launchProperties(launch: SimulatorLaunch): Map<String, String> =
@@ -719,6 +779,7 @@ class LauncherSimulatorRuntime(
         it.cacheMaxBytes = cacheMaxBytes
         it.hostNativesDir = hostNativesDir?.takeIf(File::isDirectory)
         it.fonts = fonts
+        it.apksimHome = apksimHome
       }
   }
 

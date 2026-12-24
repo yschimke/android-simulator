@@ -368,7 +368,7 @@ body.fs .device.phone .rail,body.fs .device.phone .foot,body.fs .device.phone .o
 @media (max-width:600px){.split .lbl,#sim-stop{font-size:12px}.split .lbl{display:none}.topbar .ident strong{max-width:30vw}}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:40;background:#1b1d21;color:#fff;padding:8px 14px;border-radius:999px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
 .toast[hidden]{display:none}
-.audio-btn.icon-btn{display:inline-flex}
+.audio-btn.icon-btn:not([hidden]){display:inline-flex}
 .app-tools button,.inspect-bar button,.logcat-bar button{font-size:13px;padding:5px 10px}.app-tools .seg button{padding:5px 10px}
 /* Continue on desktop */
 .handoff{width:min(560px,92vw);padding:18px 22px}

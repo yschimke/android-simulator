@@ -45,6 +45,10 @@ internal fun simulatorViewerBody(
    */
   sdks: List<Int> = emptyList(),
   /**
+   * What else can run the app ([SimulatorRuntime.backends]): the page offers those that can now.
+   */
+  backends: List<SimulatorBackendV1> = emptyList(),
+  /**
    * The app's startup screens this caller may load, by name, each when it was taken
    * ([SimulatorAppSummaryV1.startupShots]): for a page that learns nothing from the app list (an
    * embed). Null leaves the page to learn them there.
@@ -53,6 +57,21 @@ internal fun simulatorViewerBody(
 ): String {
   val config = buildJsonObject {
     put("sdks", JsonArray(sdks.map(::JsonPrimitive)))
+    put(
+      "backends",
+      JsonArray(
+        backends
+          .filter { it.unavailable == null && !embed }
+          .map {
+            buildJsonObject {
+              put("id", it.id)
+              put("label", it.label)
+              put("summary", it.summary)
+              put("devices", JsonArray(it.devices.map(::JsonPrimitive)))
+            }
+          },
+      ),
+    )
     put(
       "profiles",
       JsonArray(
@@ -102,6 +121,7 @@ internal fun simulatorViewerBody(
     <div class="ident">$home<strong id="sim-title">${html(label ?: appId)}</strong>
       <span id="sim-mode-wrap" hidden><select id="sim-mode" aria-label="Device"></select></span>
       <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
+      <span id="sim-backend-wrap" hidden><select id="sim-backend" aria-label="Runs on"></select></span>
       <span id="sim-live" class="live-pill" hidden><i aria-hidden="true"></i><span id="sim-live-label">Live</span> <span id="sim-remaining" class="muted"></span></span>
     </div>
     <div class="actions">

@@ -23,6 +23,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -226,6 +227,10 @@ class SimulatorRunner(
             )
             // Absent from a runner that has no adb, which sim-web then does not offer.
             put("adb", runtime.adbUnavailableReason() ?: ADB_READY)
+            put(
+              "backends",
+              RunnerWire.json.encodeToJsonElement(BACKENDS, runtime.backends()),
+            )
             put("sdks", buildJsonArray { runtime.sdks().forEach { add(JsonPrimitive(it)) } })
             runtime.runtimeStatus()?.let { rs ->
               put(
@@ -337,6 +342,10 @@ class SimulatorRunner(
                 launchState =
                   (frame["launchState"] as? JsonObject)?.let(SimulatorFixture::launchState),
                 adb = frame["adb"]?.jsonPrimitive?.contentOrNull == "true",
+                backend =
+                  frame["backend"]?.jsonPrimitive?.contentOrNull?.also { id ->
+                    require(runtime.backends().any { it.id == id }) { "no backend $id" }
+                  },
               ),
             ) { device, event ->
               send(
@@ -485,6 +494,9 @@ class SimulatorRunner(
 
   companion object {
     const val MAX_CONNECTIONS: Int = 4
+
+    /** `hello`'s `backends`. */
+    internal val BACKENDS = ListSerializer(SimulatorBackendV1.serializer())
 
     /** `hello`'s `adb` when sessions can be adb devices; anything else is why not. */
     const val ADB_READY: String = "ready"

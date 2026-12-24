@@ -862,6 +862,7 @@ internal fun Route.installSimulatorBuildRoutes(
               setups = asked.setups,
               deferred = asked.deferred,
               startLink = startLink,
+              backend = request.backend,
             )
           }
           .also { simulator.settleGuestStart(guestAccount, it) }
@@ -886,6 +887,7 @@ internal fun Route.installSimulatorBuildRoutes(
               expiresAtEpochMillis = s.deadlineMillis,
               version = s.version,
               pending = s.launch.deferred.map { it.id },
+              backend = s.backend,
             ),
           ),
         )
@@ -964,6 +966,7 @@ internal fun Route.installSimulatorBuildRoutes(
           embed = false,
           allowedParents = emptyList(),
           sdks = withContext(Dispatchers.IO) { sessions.runtime.sdks() },
+          backends = withContext(Dispatchers.IO) { sessions.runtime.backends() },
           label = build.label(),
           modes = build.modes,
           signInPath = signIn?.startPath,

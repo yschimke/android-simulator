@@ -31,7 +31,7 @@ class ApksimBridgeTest {
    * `ctl quit`, and the `ctl`, `input`, `screenshot` and `logcat` subcommands the bridge calls.
    */
   private fun fakeAndroid(state: File): File =
-    tmp.newFile("android").apply {
+    File(tmp.newFolder(), "android").apply {
       writeText(
         """
         #!/usr/bin/env bash
@@ -47,6 +47,10 @@ class ApksimBridgeTest {
                 {"virtual":true,"class":"android.widget.TextView","bounds":[100,200,300,260],"shown":true,"text":"Sign in","clickable":true},
                 {"class":"android.widget.TextView","bounds":[0,0,10,10],"shown":false,"text":"Hidden"}]}}]}' ;;
               back) echo "back -> app/.Main" ;;
+              help) printf 'windows  JSON\n             more of it\ninput tap X Y   touch\nscreenshot  PNG\nnight [yes|no]  mode\nquit  exit\n' ;;
+              night) echo "Night mode: auto (configuration night=yes)" ;;
+              "location state") echo '{"enabled":true,"position":{"latitude":51.5,"longitude":-0.1,"altitude":10,"accuracy":5}}' ;;
+              resize*) echo "display -> resized" ;;
               quit) touch "${'$'}state/quit"; echo "bye" ;;
             esac ;;
           input) echo "${'$'}4 ${'$'}5 ${'$'}6 handled" ;;
@@ -85,12 +89,13 @@ class ApksimBridgeTest {
     vararg requests: String,
     keepAlive: Boolean = false,
     exits: MutableList<Int> = mutableListOf(),
+    relaunch: Boolean = false,
   ): Session {
     val out = ByteArrayOutputStream()
     val err = ByteArrayOutputStream()
     val bridge =
       ApksimBridge(
-        apk = tmp.newFile("app.apk"),
+        apk = File(tmp.newFolder(), "app.apk").apply { createNewFile() },
         instance = "test",
         launchFlags = listOf("--headless"),
         cli = ApksimCli(fakeAndroid(state).path),
@@ -99,6 +104,8 @@ class ApksimBridgeTest {
         err = PrintStream(err, true),
         onAppExit = { exits += it },
         keepAlive = keepAlive,
+        relaunch = relaunch,
+        relaunchAfterMs = 0,
       )
     val code = bridge.run(requests.joinToString("\n").reader().buffered())
     assertThat(code).isEqualTo(0)
@@ -129,6 +136,116 @@ class ApksimBridgeTest {
     // The app's own output is the simulator's log, and closing stdin quits the app.
     assertThat(session.logs).contains("DROIDSIM-RUN idle")
     assertThat(session.calls).contains("ctl test quit")
+  }
+
+  @Test
+  fun `ready's capabilities are the commands this engine has the means for`() {
+    val capabilities = session().lines.first()["capabilities"]!!.jsonObject
+    val commands = capabilities["commands"]!!.jsonArray.map { it.jsonPrimitive.content }
+    assertThat(commands).containsAtLeast("tap", "touch", "screenshot", "info", "uimode", "restart")
+    // This stand-in's `help` lists no rotate, location or logcat.
+    assertThat(commands).containsNoneOf("rotate", "location", "logcat", "fold")
+    assertThat(capabilities["limits"]!!.jsonArray).isNotEmpty()
+  }
+
+  @Test
+  fun `an engine without help is taken to have every command`() {
+    val commands = ApksimCapabilities.of("", listOf("tap", "location"))["commands"]!!.jsonArray
+    assertThat(commands.map { it.jsonPrimitive.content }).containsExactly("location", "tap")
+  }
+
+  @Test
+  fun `a finger's steps and a wheel reach apksim's input`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"touch","action":"down","x":10.4,"y":20,"t":5}""",
+        """{"id":2,"cmd":"touch","action":"move","pointers":[{"id":0,"x":11,"y":21}],"history":[[1,2,3]]}""",
+        """{"id":3,"cmd":"touch","action":"pointerDown","x":1,"y":1}""",
+        """{"id":4,"cmd":"scroll","x":5,"y":6,"vscroll":-1.5,"settleMs":0}""",
+      )
+    assertThat(session.calls)
+      .containsAtLeast(
+        "input --instance test down 10 20",
+        "input --instance test move 11 21",
+        "input --instance test scroll 5 6 -1.5 0.0",
+      )
+    assertThat(session.reply(3)["error"]!!.jsonPrimitive.content).contains("one finger")
+  }
+
+  @Test
+  fun `the display's night mode, size and place are apksim's`() {
+    val session =
+      session(
+        """{"id":1,"cmd":"uimode","night":"yes"}""",
+        """{"id":2,"cmd":"resize","widthDp":400,"heightDp":800}""",
+        """{"id":3,"cmd":"location","lat":51.5,"lng":-0.1,"accuracy":5}""",
+        """{"id":4,"cmd":"location","lat":51.5}""",
+      )
+    val display = session.reply(1)["result"]!!.jsonObject
+    assertThat(display["night"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(display["density"]!!.jsonPrimitive.content).isEqualTo("2.625")
+    assertThat(session.reply(3)["result"]!!.jsonObject["lng"]!!.jsonPrimitive.content)
+      .isEqualTo("-0.1")
+    assertThat(session.reply(4)["ok"]!!.jsonPrimitive.content).isEqualTo("false")
+    assertThat(session.calls)
+      .containsAtLeast(
+        "ctl test night yes",
+        "ctl test resize 1050 2100",
+        "ctl test location set 51.5 -0.1 0.0 5.0",
+      )
+  }
+
+  @Test
+  fun `a screenshot the caller already has is not sent again`() {
+    val first = session("""{"id":1,"cmd":"screenshot","format":"jpeg","quality":70}""").reply(1)
+    val result = first["result"]!!.jsonObject
+    assertThat(result["codec"]!!.jsonPrimitive.content).isEqualTo("png")
+    val digest = result["digest"]!!.jsonPrimitive.content
+    val again =
+      session("""{"id":1,"cmd":"screenshot","ifNoneMatch":"$digest"}""")
+        .reply(1)["result"]!!
+        .jsonObject
+    assertThat(again["unchanged"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(again).doesNotContainKey("png")
+  }
+
+  @Test
+  fun `a log read again is joined to the last, and counted from where a viewer was`() {
+    val log = ApksimLog(capacity = 4)
+    fun line(n: Int) = "12-24 12:00:00.00$n  1  2 I Tag: line $n"
+    fun dump(since: Int, vararg more: Pair<String, String>) =
+      log.dump(
+        buildJsonObject {
+          put("since", since)
+          more.forEach { (key, value) -> put(key, value) }
+        },
+      )
+    fun messages(result: JsonObject) =
+      result["entries"]!!.jsonArray.map { it.jsonObject["message"]!!.jsonPrimitive.content }
+    log.update(listOf(line(1), line(2)))
+    log.update(listOf(line(1), line(2), line(3)))
+    assertThat(messages(dump(0))).containsExactly("line 1", "line 2", "line 3").inOrder()
+    log.update((2..6).map(::line))
+    val next = dump(3)
+    assertThat(messages(next)).containsExactly("line 4", "line 5", "line 6").inOrder()
+    assertThat(next["next"]!!.jsonPrimitive.content).isEqualTo("6")
+    assertThat(messages(dump(0, "default" to "W"))).isEmpty()
+    log.clear()
+    log.update((2..6).map(::line))
+    assertThat(messages(dump(0))).isEmpty()
+  }
+
+  @Test
+  fun `qualifiers become an apksim profile`() {
+    val watch = ApksimProfiles.json("wear", "w192dp-h192dp-round-watch-xhdpi")
+    assertThat(watch["width"]!!.jsonPrimitive.content).isEqualTo("384")
+    assertThat(watch["densityDpi"]!!.jsonPrimitive.content).isEqualTo("320")
+    assertThat(watch["round"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(watch["deviceType"]!!.jsonPrimitive.content).isEqualTo("wear")
+    val phone = ApksimProfiles.json("phone", "w411dp-h914dp-420dpi")
+    assertThat(phone["height"]!!.jsonPrimitive.content).isEqualTo("2399")
+    assertThrows(IllegalArgumentException::class.java) { ApksimProfiles.json("phone", "land") }
+    assertThat(ApksimProfiles.of("tv", null)).isEqualTo("tv")
   }
 
   @Test
@@ -310,7 +427,7 @@ class ApksimBridgeTest {
         """{"id":3,"cmd":"back","display":2}""",
         """{"id":4,"cmd":"back","display":0}""",
         """{"id":5,"cmd":"startActivity","intent":{"component":".Main"},"forceStop":true,"savedState":"x"}""",
-        """{"id":7,"cmd":"logcat","tail":3}""",
+        """{"id":7,"cmd":"logcat","tail":1}""",
       )
     assertThat(session.calls)
       .containsAtLeast("input --instance test keydown ENTER", "input --instance test keyup ENTER")
@@ -320,7 +437,8 @@ class ApksimBridgeTest {
     assertThat(session.reply(4)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
     assertThat(session.reply(5)["error"]!!.jsonPrimitive.content)
       .contains("does not take forceStop, savedState")
-    assertThat(session.calls).contains("logcat --instance test -t 3")
+    val log = session.reply(7)["result"]!!.jsonObject["lines"]!!.jsonArray
+    assertThat(log.map { it.jsonPrimitive.content }).containsExactly("two")
   }
 
   @Test
@@ -548,6 +666,76 @@ class ApksimBridgeTest {
     assertThat(session.reply(6)["ok"]!!.jsonPrimitive.content).isEqualTo("false")
     assertThat(session.reply(7)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
     assertThat(session.lines.none { it["id"]?.jsonPrimitive?.content == "8" }).isTrue()
+  }
+
+  @Test
+  fun `with relaunch an app that finishes is started again, its data kept`() {
+    val state = tmp.newFolder()
+    val exits = mutableListOf<Int>()
+    val session =
+      session(
+        null,
+        state,
+        """{"id":1,"cmd":"apksim","args":["ctl","test","quit"]}""",
+        """{"id":2,"cmd":"wait","ms":500}""",
+        """{"id":3,"cmd":"wait","ms":100}""",
+        """{"id":4,"cmd":"tap","x":1,"y":2}""",
+        relaunch = true,
+        exits = exits,
+      )
+    assertThat(session.lines.count { it["event"]?.jsonPrimitive?.content == "restarted" })
+      .isEqualTo(1)
+    assertThat(session.reply(4)["ok"]!!.jsonPrimitive.content).isEqualTo("true")
+    assertThat(File(state, "launches").readText().trim()).isEqualTo("2")
+    assertThat(session.calls.none { "--fresh" in it }).isTrue()
+  }
+
+  @Test
+  fun `with relaunch a quit still ends the app`() {
+    val state = tmp.newFolder()
+    val exits = mutableListOf<Int>()
+    session(
+      null,
+      state,
+      """{"id":1,"cmd":"quit"}""",
+      """{"id":2,"cmd":"apksim","args":["version"]}""",
+      """{"id":3,"cmd":"wait","ms":500}""",
+      relaunch = true,
+      exits = exits,
+    )
+    assertThat(exits).containsExactly(0)
+    assertThat(File(state, "launches").readText().trim()).isEqualTo("1")
+  }
+
+  @Test
+  fun `a log read from a cursor holds every line since`() {
+    val log = ApksimLog()
+    val lines = (1..500).map { "line $it" }
+    log.update(lines)
+    val dump = log.dump(buildJsonObject { put("since", 1) })
+    assertThat(dump["lines"]!!.jsonArray).hasSize(499)
+  }
+
+  @Test
+  fun `with relaunch an app that cannot start again ends the bridge`() {
+    val state = tmp.newFolder()
+    File(state, "fail-launch-2").createNewFile()
+    val exits = mutableListOf<Int>()
+    val session =
+      session(
+        null,
+        state,
+        """{"id":1,"cmd":"apksim","args":["ctl","test","quit"]}""",
+        """{"id":2,"cmd":"wait","ms":500}""",
+        """{"id":3,"cmd":"ping"}""",
+        """{"id":4,"cmd":"apksim","args":["version"]}""",
+        """{"id":5,"cmd":"ping"}""",
+        relaunch = true,
+        exits = exits,
+      )
+    val exit = session.lines.single { it["event"]?.jsonPrimitive?.content == "exit" }
+    assertThat(exit["reason"]!!.jsonPrimitive.content).contains("could not start again")
+    assertThat(exits).containsExactly(2)
   }
 
   @Test

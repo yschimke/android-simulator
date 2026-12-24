@@ -55,6 +55,7 @@ class RemoteSimulatorRuntime(
   @Volatile private var roots: List<String> = emptyList()
   @Volatile private var levels: List<Int> = emptyList()
   @Volatile private var adb: String? = null
+  @Volatile private var others: List<SimulatorBackendV1> = emptyList()
   @Volatile private var cachedRuntimeStatus: SimulatorRuntimeStatusV1? = null
 
   override fun availability(): SimulatorRuntime.Availability =
@@ -69,6 +70,15 @@ class RemoteSimulatorRuntime(
           ?.mapNotNull { it.jsonPrimitive.contentOrNull?.toIntOrNull() }
           .orEmpty()
       adb = hello?.get("adb")?.jsonPrimitive?.contentOrNull
+      // Absent from an older runner, which has only the simulator.
+      others =
+        hello
+          ?.get("backends")
+          ?.let { el ->
+            runCatching { RunnerWire.json.decodeFromJsonElement(SimulatorRunner.BACKENDS, el) }
+              .getOrNull()
+          }
+          .orEmpty()
       cachedRuntimeStatus =
         (hello?.get("runtimeStatus") as? JsonObject)?.let { el ->
           runCatching {
@@ -94,6 +104,8 @@ class RemoteSimulatorRuntime(
       SimulatorRunner.ADB_READY -> null
       else -> said
     }
+
+  override fun backends(): List<SimulatorBackendV1> = others
 
   override fun runtimeStatus(): SimulatorRuntimeStatusV1? = cachedRuntimeStatus
 
@@ -129,6 +141,7 @@ class RemoteSimulatorRuntime(
           if (!launch.builtInFirebaseAuth) put("builtInFirebaseAuth", false)
           launch.launchState?.let { put("launchState", it) }
           if (launch.adb) put("adb", true)
+          launch.backend?.let { put("backend", it) }
           put("setups", SimulatorRunner.setupsJson(launch.setups))
           put("deferred", buildJsonArray { launch.deferred.forEach { add(it.id) } })
           if (launch.restoreData.isNotEmpty()) {

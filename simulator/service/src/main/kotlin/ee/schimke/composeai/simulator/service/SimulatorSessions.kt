@@ -185,17 +185,36 @@ class SimulatorSessions(
     /**
      * A launch its owner can come back to: a signed-in page's, not an anonymous embed's. Idle or
      * abandoned, it is hibernated rather than ended, and its page's `?launch=` URL wakes it. Not an
-     * adb device: what adb installed and pushed would not come back.
+     * adb device: what adb installed and pushed would not come back. Nor one on another [backend],
+     * which has no saved state to come back to.
      */
     val resumable: Boolean
+      get() = owned && launch.backend == null
+
+    /** A signed-in member's own session on the service's page, and no adb device. */
+    private val owned: Boolean
       get() = kind == Kind.PAGE && ownerKey != null && !guest && !launch.adb
+
+    /** What runs the app when it is not the simulator ([SimulatorLaunch.backend]). */
+    val backend: String?
+      get() = launch.backend
+
+    /** What each device's backend said it can do as it came up; none from the simulator. */
+    internal val capabilities = ConcurrentHashMap<SimulatorDevice, SimulatorCapabilities>()
+
+    /** Whether [device] has [cmd], by what its backend says: the simulator has them all. */
+    fun answers(device: SimulatorDevice, cmd: String): Boolean =
+      capabilities[device]?.let { cmd in it.commands } ?: true
+
+    /** Whether any of its devices has [cmd]. */
+    fun answers(cmd: String): Boolean = devices.any { answers(it, cmd) }
 
     /**
      * Whether its viewer may read the app's log: the operator, and a signed-in member in a session
      * of their own. Not a guest, nor an embed's visitor.
      */
     val readsLogs: Boolean
-      get() = tier == SimulatorControlPolicy.Tier.OPERATOR || resumable
+      get() = tier == SimulatorControlPolicy.Tier.OPERATOR || owned
 
     /**
      * Whether its viewer may set the watch's own network: anyone on the service's page, not an
@@ -475,20 +494,30 @@ class SimulatorSessions(
   fun all(): List<Session> = sessions.values.sortedBy { it.createdAtMillis }
 
   /** What [appId] in [mode] is charged before it has been measured, MB. */
-  fun estimateMb(appId: String, mode: SimulatorMode, adb: Boolean = false): Long =
-    estimates[estimateKey(appId, mode, adb)]?.toLong()
+  fun estimateMb(
+    appId: String,
+    mode: SimulatorMode,
+    adb: Boolean = false,
+    backend: String? = null,
+  ): Long =
+    estimates[estimateKey(appId, mode, adb, backend)]?.toLong()
+      ?: BACKEND_ESTIMATE_MB.takeIf { backend != null }
       ?: (DEFAULT_ESTIMATE_MB.getValue(mode) + if (adb) ADB_ESTIMATE_MB else 0)
 
   /** An adb device is its simulator and `android-simulator` beside it, so it is learned apart. */
-  private fun estimateKey(appId: String, mode: SimulatorMode, adb: Boolean): String =
-    "$appId/${mode.id}" + if (adb) "/adb" else ""
+  private fun estimateKey(
+    appId: String,
+    mode: SimulatorMode,
+    adb: Boolean,
+    backend: String?,
+  ): String = "$appId/${mode.id}" + (if (adb) "/adb" else "") + backend?.let { "/$it" }.orEmpty()
 
   /**
    * What [s] counts against the budget: its measured memory (or, before that, the estimate), but
    * never less than its app's `memoryMb` reserves.
    */
   private fun chargeMb(s: Session): Long =
-    maxOf(s.rssMb ?: estimateMb(s.appId, s.mode, s.adb), s.launch.reservedMb)
+    maxOf(s.rssMb ?: estimateMb(s.appId, s.mode, s.adb, s.backend), s.launch.reservedMb)
 
   /**
    * Why [setups] and [deferred] do not fit [mode] on this runtime, or null when they do: each names
@@ -524,6 +553,38 @@ class SimulatorSessions(
     return null
   }
 
+  /**
+   * Why a session on [backend] cannot be [mode] with [setups], or null when it can (always, with
+   * none): one device it can be, from the page, at its own API level, started at once and afresh.
+   */
+  private fun refusedBackend(
+    backend: String?,
+    mode: SimulatorMode,
+    kind: Kind,
+    setups: Map<SimulatorDevice, SimulatorDeviceSetup>,
+    afresh: Boolean,
+  ): Started? {
+    if (backend == null) return null
+    fun invalid(reason: String) = Started.Invalid(422, "simulator_backend_invalid", reason)
+    val offered = runtime.backends()
+    val chosen =
+      offered.firstOrNull { it.id == backend }
+        ?: return invalid("no backend $backend here: it has ${offered.map { it.id }}")
+    chosen.unavailable?.let {
+      return Started.Unavailable("simulator_backend_unavailable", "$backend cannot run here: $it")
+    }
+    val sdk = setups.values.firstNotNullOfOrNull { it.sdk }
+    return when {
+      kind != Kind.PAGE -> invalid("an embedded session runs on the simulator only")
+      mode.devices.size != 1 || !afresh ->
+        invalid("a session on $backend is one device, started afresh")
+      mode.devices.single().id !in chosen.devices ->
+        invalid("$backend is one of ${chosen.devices}, not ${mode.id}")
+      sdk != null && sdk != chosen.sdk -> invalid("$backend runs API level ${chosen.sdk} only")
+      else -> null
+    }
+  }
+
   fun start(
     appId: String,
     mode: SimulatorMode,
@@ -545,6 +606,8 @@ class SimulatorSessions(
      * approved this one ([SimulatorAdbApprovals]).
      */
     adb: Boolean = false,
+    /** What runs it, one of [SimulatorRuntime.backends]; null for the simulator. */
+    backend: String? = null,
   ): Started {
     sweep()
     val app =
@@ -615,9 +678,13 @@ class SimulatorSessions(
         return Started.Unavailable("simulator_adb_unavailable", it)
       }
     }
+    refusedBackend(backend, mode, kind, setups, !adb && deferred.isEmpty() && resume.isEmpty())
+      ?.let {
+        return it
+      }
     val needMb =
       maxOf(
-        estimateMb(appId, mode, adb),
+        estimateMb(appId, mode, adb, backend),
         (app.config.memoryMb ?: 0).toLong() * apks.size.coerceAtLeast(1),
       )
     if (needMb > capacity.memoryBudgetMb) {
@@ -685,6 +752,7 @@ class SimulatorSessions(
                 restoreData = resume.mapNotNull { (d, h) -> h.data?.let { d to it } }.toMap(),
                 launchState = fixture.launchState,
                 adb = adb,
+                backend = backend,
               ),
             fixture = fixture.steps,
             responders = responders,
@@ -725,6 +793,8 @@ class SimulatorSessions(
     setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),
     deferred: Set<SimulatorDevice> = emptySet(),
     startLink: String? = null,
+    /** As [start]'s. */
+    backend: String? = null,
   ): Started {
     sweep()
     val appId = "build:${build.buildId}"
@@ -767,10 +837,14 @@ class SimulatorSessions(
         return Started.Unavailable(availability.code, availability.reason)
       SimulatorRuntime.Availability.Ready -> Unit
     }
-    if (estimateMb(appId, mode) > capacity.memoryBudgetMb) {
+    refusedBackend(backend, mode, Kind.PAGE, setups, deferred.isEmpty())?.let {
+      return it
+    }
+    val needMb = estimateMb(appId, mode, backend = backend)
+    if (needMb > capacity.memoryBudgetMb) {
       return Started.Unavailable(
         "simulator_too_large",
-        "$appId in ${mode.id} needs about ${estimateMb(appId, mode)} MB; this server lends the " +
+        "$appId in ${mode.id} needs about $needMb MB; this server lends the " +
           "simulator ${capacity.memoryBudgetMb} MB",
       )
     }
@@ -825,6 +899,7 @@ class SimulatorSessions(
                 setups = setups,
                 deferred = deferred,
                 launchState = fixture.launchState,
+                backend = backend,
               ),
             fixture = fixture.steps,
             responders = responders,
@@ -930,7 +1005,8 @@ class SimulatorSessions(
         // only here: `admitted` is not added again.
         val running = sessions.values.filter { it.stage.holdsMemory && it !in reclaim }
         if (bootsInUse(running) >= capacity.maxConcurrentBoots) break
-        val need = maxOf(estimateMb(next.appId, next.mode, next.adb), next.launch.reservedMb)
+        val need =
+          maxOf(estimateMb(next.appId, next.mode, next.adb, next.backend), next.launch.reservedMb)
         var used = running.sumOf(::chargeMb)
         var count = running.size
         if (count >= capacity.maxSessions || used + need > capacity.memoryBudgetMb) {
@@ -1088,6 +1164,11 @@ class SimulatorSessions(
   ): String? {
     for (step in session.fixture) {
       if (step.device !in devices) continue
+      // Set up as far as the app's backend can be: running the app is what it is for.
+      if (!session.answers(step.device, step.decision.cmd)) {
+        onLog("serve: simulator ${session.id}: ${session.backend} has no ${step.decision.cmd}")
+        continue
+      }
       if (session.stage.ended) return null
       val failure =
         runCatching {
@@ -1237,6 +1318,7 @@ class SimulatorSessions(
         }
       "ready" -> {
         if (session.stage.booting) setStage(session, SimulatorStage.BOOTING)
+        SimulatorCapabilities.of(event)?.let { session.capabilities[device] = it }
         applyDisplayInfo(session, device, event)
         session.ready += device
         (event["startup"] as? JsonObject)?.let { session.timeline.childStartup(device, it) }
@@ -1446,7 +1528,9 @@ class SimulatorSessions(
         phases = phases,
         childStartup = childStartup,
       )
-    runCatching { timings.record(record) }.onFailure { onLog("serve: launch timing: $it") }
+    // What the simulator's launches take, which another backend's would mislead.
+    if (session.backend == null)
+      runCatching { timings.record(record) }.onFailure { onLog("serve: launch timing: $it") }
     val primary = childStartup.values.firstOrNull()
     val dex = primary?.get("dex") as? JsonObject
     val phaseMs = phases.associate { it.phase to it.durationMillis }
@@ -1776,15 +1860,15 @@ class SimulatorSessions(
    */
   fun hibernate(session: Session, evenIfShown: Boolean = false): Boolean {
     // A guest's session is never kept asleep: it ends, and gives up its guest place. Nor is an adb
-    // device: what adb installed, pushed and left running is not saved.
+    // device: what adb installed, pushed and left running is not saved. Nor another backend's.
     if (
-      (session.guest || session.adb) &&
+      (session.guest || session.adb || session.backend != null) &&
         session.stage == SimulatorStage.PAUSED &&
         session.inFlight.get() == 0
     ) {
       close(
         session.id,
-        "${if (session.guest) "a guest's" else "an adb device's"} paused session ends rather than sleeping",
+        "${if (session.guest) "a guest's" else if (session.adb) "an adb device's" else "a ${session.backend}"} paused session ends rather than sleeping",
       )
       return true
     }
@@ -2243,6 +2327,8 @@ class SimulatorSessions(
 
   private fun offerStartup(session: Session, frame: Frame) {
     val callback = onStartupFrame ?: return
+    // The app's picture is the simulator's, which is what a start gives by default.
+    if (session.backend != null) return
     val liveAt = session.firstLiveAtMillis ?: return
     val since = clock() - liveAt
     if (since < STARTUP_SETTLE_MILLIS || since > STARTUP_WINDOW_MILLIS) return
@@ -2446,7 +2532,7 @@ class SimulatorSessions(
     }
     session.cpuSample = now to sample.cpuSeconds
     if (session.stage == SimulatorStage.LIVE || session.stage == SimulatorStage.PAUSED) {
-      val key = estimateKey(session.appId, session.mode, session.adb)
+      val key = estimateKey(session.appId, session.mode, session.adb, session.backend)
       estimates.merge(key, sample.rssMb.toDouble()) { old, new ->
         maxOf(new, old * 0.8 + new * 0.2)
       }
@@ -2497,6 +2583,12 @@ class SimulatorSessions(
 
     /** What an adb device is charged above its mode's estimate, MB: the CLI's own JVM. */
     private const val ADB_ESTIMATE_MB = 400L
+
+    /**
+     * What a session on another backend is charged before it is measured, MB: apksim's engine took
+     * about 270 for a small app, the CLI starting it 90 and the bridge to it about 100.
+     */
+    private const val BACKEND_ESTIMATE_MB = 600L
 
     /**
      * What a session is charged before it is measured, MB. Measured on the released CLI: a trivial

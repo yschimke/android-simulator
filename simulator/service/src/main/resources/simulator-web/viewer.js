@@ -190,12 +190,31 @@
   const showSdkPicker = params.has('sdk');
   const requestedSdk = sdkParam ? Number(sdkParam) : NaN;
   const defaultSdk = SDKS.includes(requestedSdk) ? requestedSdk : SDKS[0];
+  // What else can run the app, beside the simulator ("Simulator", which has every feature here): a
+  // session is then one device, and its lane says what that backend can do. `?backend=<id>` picks it.
+  const BACKENDS = cfg.backends || [];
+  const chosenBackend = () => BACKENDS.find((b) => b.id === $('sim-backend').value);
+  function initBackends() {
+    if (!BACKENDS.length) return;
+    const sel = $('sim-backend');
+    sel.appendChild(new Option('Simulator', ''));
+    BACKENDS.forEach((b) => { const o = new Option(b.label, b.id); o.title = b.summary; sel.appendChild(o); });
+    if (BACKENDS.some((b) => b.id === params.get('backend'))) sel.value = params.get('backend');
+    sel.onchange = () => {
+      if (sel.value) params.set('backend', sel.value); else params.delete('backend');
+      history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
+      describeBackend(); initPlan(planModes, available.find((d) => plan.get(d).shown));
+    };
+    $('sim-backend-wrap').hidden = false;
+    describeBackend();
+  }
+  const describeBackend = () => { const b = chosenBackend(); say(b ? b.summary + '.' : ''); };
   const DEVICES = ['phone', 'watch', 'tv', 'glimmer', 'xr', 'quest', 'car'];
   const PAIRED_DEVICES = ['phone', 'watch'];
   const NAMES = { phone: 'Phone', watch: 'Watch', tv: 'TV', glimmer: 'Glasses', xr: 'XR', quest: 'Quest', car: 'Car' };
   const ADD_NAMES = { phone: 'phone', watch: 'watch', tv: 'TV', glimmer: 'glasses', xr: 'XR', quest: 'Quest', car: 'car' };
   const ANDROID = { 33: '13', 34: '14', 35: '15', 36: '16', 37: '17' };
-  let available = [], pairable = false, stageInfo = null, sessionDevices = null;
+  let planModes = [], available = [], pairable = false, stageInfo = null, sessionDevices = null;
   // device -> { shown, profile, sdk, state: idle | queued | starting | running, initial, since, error }
   const plan = new Map();
   const cards = new Map();
@@ -209,8 +228,16 @@
   let startupShots = null;
 
   function initPlan(modes, wanted) {
-    available = DEVICES.filter((d) => modes.includes(d) || (PAIRED_DEVICES.includes(d) && modes.includes('paired')));
-    pairable = modes.includes('paired');
+    planModes = modes;
+    const all = DEVICES.filter((d) => modes.includes(d) || (PAIRED_DEVICES.includes(d) && modes.includes('paired')));
+    // A backend is offered an app it has a device for, and then only on those devices, one at a time.
+    const sel = $('sim-backend');
+    for (const o of sel.options) { const b = BACKENDS.find((x) => x.id === o.value); if (b) o.disabled = all.length > 0 && !all.some((d) => b.devices.includes(d)); }
+    if (sel.selectedOptions[0] && sel.selectedOptions[0].disabled) { sel.value = ''; describeBackend(); }
+    const backend = chosenBackend();
+    available = all.filter((d) => !backend || backend.devices.includes(d));
+    pairable = !backend && modes.includes('paired');
+    for (const [d, card] of cards) if (!available.includes(d)) { card.wrap.remove(); cards.delete(d); }
     const shown =
       wanted === 'paired' && pairable ? PAIRED_DEVICES.slice()
         : wanted && available.includes(wanted) ? [wanted]
@@ -231,6 +258,9 @@
     if (p.state === 'starting' || (p.state === 'queued' && !p.initial && session)) {
       return p.state === 'queued' ? 'Waiting for the session to go live' : 'Booting the ' + device + ', paired with the running devices';
     }
+    // The server's phases and times are the simulator's own.
+    const backend = chosenBackend();
+    if (backend && stageInfo && stageInfo.stage !== 'queued') return 'Starting on ' + backend.id;
     return stageInfo ? stageInfo.label : 'Asking for a simulator';
   }
 
@@ -330,7 +360,7 @@
     }
     renderAdd();
     const idle = available.filter((d) => plan.get(d).shown && plan.get(d).state === 'idle');
-    $('sim-start').hidden = !!session || idle.length < 2;
+    $('sim-start').hidden = !!session || idle.length < 2 || !!chosenBackend();
     $('sim-start').textContent = idle.length > 2 ? 'Start all' : 'Start both';
   }
 
@@ -340,7 +370,7 @@
   // server).
   function launchProgress() {
     const m = stageInfo;
-    if (!m || typeof m.progress !== 'number') return null;
+    if (!m || typeof m.progress !== 'number' || chosenBackend()) return null;
     const since = Date.now() - (m.receivedAt || Date.now());
     const rate = m.etaMillis > 0 ? (1 - m.progress) / m.etaMillis : 0;
     return Math.min(0.995, m.progress + Math.min(0.1, rate * since));
@@ -365,6 +395,7 @@
   // Start [list]: with no session, a session that starts them (and holds the app's other devices,
   // waiting); with one, each joins it once it is live.
   async function startDevices(list) {
+    if (!session && chosenBackend()) list = list.slice(0, 1);
     const pairedStart = pairable && list.every((d) => PAIRED_DEVICES.includes(d));
     if (!session) {
       for (const d of available) {
@@ -386,11 +417,13 @@
       now.forEach((d) => { const p = plan.get(d); p.state = 'queued'; p.initial = true; p.error = null; p.since = Date.now(); });
     }
     now.forEach((d) => { plan.get(d).initial = true; });
-    const sessionSet = pairable && now.length && now.every((d) => PAIRED_DEVICES.includes(d)) ? PAIRED_DEVICES : now;
+    const backend = chosenBackend();
+    if (backend) now.splice(1).forEach((d) => { plan.get(d).state = 'idle'; });
+    const sessionSet = !backend && pairable && now.length && now.every((d) => PAIRED_DEVICES.includes(d)) ? PAIRED_DEVICES : now;
     const devices = sessionSet.map((d) => {
       const p = plan.get(d), entry = { device: d, start: now.includes(d) };
       if (p.profile && p.profile !== (profilesOf(d)[0] || {}).id) entry.profile = p.profile;
-      if (p.sdk && p.sdk !== SDKS[0]) entry.sdk = p.sdk;
+      if (!backend && p.sdk && p.sdk !== SDKS[0]) entry.sdk = p.sdk;
       return entry;
     });
     return devices.length ? devices : undefined;
@@ -549,12 +582,12 @@
     const devices = startBody();
     const mode = devices ? undefined : ($('sim-mode').value || params.get('mode') || undefined);
     renderPlan();
-    const version = chosenVersion();
+    const version = chosenVersion(), backend = (chosenBackend() || {}).id;
     let r;
     try {
       r = await fetch(cfg.startPath || (cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions'), {
         method: 'POST', headers: headers(), credentials: 'same-origin',
-        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed, devices, start: params.get('start') || undefined, resume: resumeCode || undefined }),
+        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed, devices, start: params.get('start') || undefined, resume: resumeCode || undefined, backend: resumeCode ? undefined : backend }),
       });
     } catch (e) { $('sim-start').disabled = false; resetPlan(); say('Could not reach the server.'); return; }
     const body = await r.json().catch(() => ({}));
@@ -621,7 +654,7 @@
   function attachSession(body) {
     session = body;
     audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
-    $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true; $('sim-live').hidden = false; $('sim-desktop').hidden = !!cfg.embed; $('sim-agent').hidden = !!cfg.embed; liveStage(null);
+    $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true; $('sim-backend-wrap').hidden = true; $('sim-live').hidden = false; $('sim-desktop').hidden = !!cfg.embed; $('sim-agent').hidden = !!cfg.embed; liveStage(null);
     sessionDevices = (body.devices || []).concat(body.pending || []);
     renderPlan();
     connect();
@@ -769,7 +802,7 @@
         // A lane that changes only what a device shows (a view switch) keeps the settings and
         // control panels: reloading them queues a command per panel ahead of the next frame.
         const same = lane && laneKey(lane) === laneKey(m);
-        lane = m; buildDevices(m); onLanePlan(m);
+        lane = m; buildDevices(m); onLanePlan(m); backendLane(m);
         if (!same) { initDisplay(m); loadControls(m); logcatLane(m); sideLane(m); hostsLane(m); }
         statusBar();
         countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break; }
@@ -2010,6 +2043,7 @@ if (s.canvas) {
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
     setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);
+    $('sim-backend-wrap').hidden = !BACKENDS.length;
     say(reason || 'The session ended.');
     pending.forEach((resolve) => resolve({ ok: false, error: 'the session ended' })); pending.clear();
     toParent('ended', { stage: m.stage, code: m.code, reason });
@@ -2268,13 +2302,20 @@ if (s.canvas) {
     const st = disp.get(device) || {};
     return allowedNow().has('uimode') ? { label: 'Dark theme', checked: !!st.night, keys: 'Alt+KeyT', run: () => displaySet(device, 'uimode', { night: st.night ? 'no' : 'yes' }) } : null;
   }
+  // What a session's backend lacks: told once, and what the page would offer without asking hidden.
+  const missing = (what) => !!lane && (lane.missing || []).includes(what);
+  function backendLane(m) {
+    $('sim-audio').hidden = missing('audio');
+    $('sim-save-rc').hidden = missing('displayList');
+    if (m.backend) say('Running on ' + m.backend + (m.limits && m.limits.length ? ': ' + m.limits.join('; ') : '') + '.');
+  }
   function deviceMenu(device) {
     const allowed = allowedNow();
     const st = disp.get(device) || {};
     const acts = actionsOf(device).filter((a) => !a.rail);
     const items = [{ head: NAMES[device] || device }];
-    items.push({ label: 'Save screenshot', run: () => screenshot(device) }, { label: 'Copy screenshot', run: () => copyScreenshot(device) },
-      { label: 'Save as Remote Compose', run: () => saveRc(device) });
+    items.push({ label: 'Save screenshot', run: () => screenshot(device) }, { label: 'Copy screenshot', run: () => copyScreenshot(device) });
+    if (!missing('displayList')) items.push({ label: 'Save as Remote Compose', run: () => saveRc(device) });
     if (acts.length) { items.push({ sep: true }); acts.forEach((a) => items.push({ label: a.label, hint: a.keys, run: () => a.run(device) })); }
     const theme = themeItem(device);
     if (theme) items.push({ sep: true }, Object.assign({ hint: theme.keys }, theme));
@@ -3228,7 +3269,7 @@ if (s.canvas) {
       { group: 'Session', label: 'Keyboard shortcuts', keys: 'Mod+Slash', run: openKeys, always: true },
       on && { group: 'Capture', label: 'Save screenshot', keys: 'Alt+KeyS', run: () => screenshot() },
       on && { group: 'Capture', label: 'Copy screenshot', keys: 'Alt+KeyC', run: () => copyScreenshot() },
-      on && { group: 'Capture', label: 'Save as Remote Compose', run: () => saveRc() },
+      on && !missing('displayList') && { group: 'Capture', label: 'Save as Remote Compose', run: () => saveRc() },
       on && { group: 'Capture', label: recorder ? 'Stop recording video' : 'Record video', keys: 'Alt+KeyV', run: () => (recorder ? stopRecording() : startRecording()) },
       on && $('sim-record-scenario') && { group: 'Capture', label: scenarioRecording ? 'Stop recording scenario' : 'Record scenario', run: toggleScenarioRecording },
       on && { group: 'View', label: $('sim-side').hidden ? 'Show tools panel' : 'Hide tools panel', keys: 'Alt+KeyB', run: () => setSideClosed(!$('sim-side').hidden) },
@@ -3546,6 +3587,7 @@ if (s.canvas) {
   // `?run=1` (the index's launch buttons) starts the app once discovered, unless a session is being
   // resumed. It is dropped from the address first, so a reload after the session ends does not
   // start another.
+  initBackends();
   (async () => {
     await discover();
     const resumed = (await fromDesktop()) || (await resumeLaunch());

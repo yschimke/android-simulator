@@ -392,6 +392,24 @@ class SimulatorRunnerTest {
   }
 
   @Test
+  fun `a runner's other backends are offered, and one is asked for over the wire`() {
+    fake.others = listOf(fake.apksim, fake.apksim.copy(id = "other", unavailable = "not here"))
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    assertEquals(emptyList(), web.backends())
+    web.availability()
+    assertEquals(fake.others, web.backends())
+    val events = LinkedBlockingQueue<JsonObject>()
+    web.start(launch(apk()).copy(backend = "apksim")) { _, event -> events += event }
+    assertEquals("apksim", fake.launches.single().backend)
+    val ready = assertNotNull(events.poll(5, TimeUnit.SECONDS))
+    assertTrue("tap" in assertNotNull(SimulatorCapabilities.of(ready)).commands)
+    assertFailsWith<SimulatorCommandException> {
+      web.start(launch(apk(), "s2").copy(backend = "none")) { _, _ -> }
+    }
+  }
+
+  @Test
   fun `a runner without adb says so`() {
     fake.adbReason = "no jail"
     runner()

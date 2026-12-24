@@ -125,6 +125,18 @@ class SimulatorServiceConfigTest {
   }
 
   @Test
+  fun `apksim's Android CLI is an absolute directory`() {
+    assertNull(config("SIM_ADMIN_TOKEN" to token).apksimHome)
+    assertEquals(
+      File("/opt/android-cli"),
+      config("SIM_ADMIN_TOKEN" to token, "SIM_APKSIM_HOME" to "/opt/android-cli").apksimHome,
+    )
+    assertTrue(
+      "absolute" in refused("SIM_ADMIN_TOKEN" to token, "SIM_APKSIM_HOME" to "android-cli"),
+    )
+  }
+
+  @Test
   fun `a proxy network names its hosts, never every host`() {
     assertTrue("SIM_ALLOW_HOSTS" in refused("SIM_ADMIN_TOKEN" to token, "SIM_NETWORK" to "proxy"))
     assertEquals(
