@@ -20,6 +20,7 @@ public final class InspectPlugin implements ApksimPlugin {
   public void onInstall(PluginContext context) {
     AppStack.install(context.application());
     PersonalReads.install(Boolean.parseBoolean(context.options().get("reads")));
+    Marks.put(context.application(), context.options());
     if (Boolean.parseBoolean(context.options().get("strict"))) StrictModeWatch.on();
     Leaks.install(context.application());
     context.addCommand("strictmode", StrictModeWatch::command);

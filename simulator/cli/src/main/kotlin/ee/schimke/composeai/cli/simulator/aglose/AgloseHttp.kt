@@ -90,6 +90,36 @@ internal class AgloseHttp(
     }
   }
 
+  /**
+   * One request the app made, whatever became of it; or a connection (`CONNECT`, its [url] a host
+   * and port) or lookup (`DNS`, a host) that failed or was not read, so that there is no request.
+   */
+  class Request(
+    val id: Long,
+    val at: Long,
+    val method: String,
+    val url: String,
+    val headers: List<Pair<String, String>>,
+    val body: ByteArray,
+  )
+
+  /** The requests that ended since the one numbered [after], of those kept. */
+  fun requests(after: Long): List<Request> {
+    pull()
+    return synchronized(lock) { kept.filter { it.id > after } }
+      .map { e ->
+        val detail = e.detail ?: JsonObject(emptyMap())
+        Request(
+          e.id,
+          e.row.long("t") ?: 0,
+          e.row.string("method").orEmpty(),
+          detail.string("url") ?: e.row.string("url").orEmpty(),
+          pairs(detail, "reqHeaders"),
+          detail.bytes("reqBody"),
+        )
+      }
+  }
+
   private fun record(on: Boolean) =
     synchronized(lock) {
       if (on && !recording) {

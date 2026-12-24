@@ -79,6 +79,9 @@ internal class AgloseBridge(
   private val relaunch: Boolean = false,
   /** An app that ran for less than this ended as it started, and would again. */
   private val relaunchAfterMs: Long = 2_000,
+  /** `--privacy-canaries`, and the APK that `privacy` names SDKs from. */
+  private val canaries: Boolean = false,
+  private val apk: File? = null,
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
   private lateinit var launched: AgloseApp
@@ -157,6 +160,7 @@ internal class AgloseBridge(
     // This start's alone: a `restart` keeps the app's own data since, or clears it.
     launched = started(fresh, more = from?.let { listOf(AgloseSnapshots.FROM, it) }.orEmpty())
     google.started()
+    privacy.started()
     read(others.first).http.started(record = inspectNetwork)
     emit(
       JsonObject(
@@ -246,6 +250,7 @@ internal class AgloseBridge(
       launch(fresh, options) {
         log.add(it, run)
         entries.add(it)
+        privacy.logged(it)
       }
     if (car) started.command("car show")
     run.pid = started.pid
@@ -418,6 +423,7 @@ internal class AgloseBridge(
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
       in AgloseHttp.FIELDS -> read(others.current(request)).http.handle(request)
       in AgloseFiles.FIELDS -> files.handle(request)
+      in AglosePrivacy.FIELDS -> privacy.handle(request)
       in AgloseErrors.FIELDS -> errors.also { entries.flush() }.handle(request)
       in AgloseFindings.FIELDS -> findings.handle(request).also { if (findings.watching()) watcher }
       in AgloseData.FIELDS -> data.handle(cmd, request)
@@ -475,6 +481,8 @@ internal class AgloseBridge(
   private val health = AgloseHealth { app }
   private val media = AgloseMedia(event = ::emit) { app }
   private val files = AgloseFiles { app }
+  private val privacy =
+    AglosePrivacy(canaries, ::emit, { read(others.first).http }, files, { apk }) { launched }
   private val data = AgloseData(files::names) { app }
   private val snapshots = AgloseSnapshots { app }
   private val backup =
@@ -720,6 +728,7 @@ internal class AgloseBridge(
         from?.let { listOf(AgloseSnapshots.FROM, it.path) }.orEmpty(),
       )
     google.started()
+    privacy.started()
     size?.let(app::command)
     read(others.first).http.started(record = false)
     return buildJsonObject {
@@ -812,6 +821,7 @@ internal class AgloseBridge(
         AgloseGoogle.FIELDS +
         AgloseHttp.FIELDS +
         AgloseFiles.FIELDS +
+        AglosePrivacy.FIELDS +
         AgloseData.FIELDS +
         AgloseErrors.FIELDS +
         AgloseFindings.FIELDS +
@@ -883,6 +893,8 @@ internal class AgloseBridge(
           ?: runCatching { AgloseInstall().launcher() }.getOrElse { fail(it.message ?: "$it") }
       if (!launcher.canExecute()) fail("not an executable: $launcher")
       val playServices = AgloseGoogle.available(launcher)
+      val marked = AglosePrivacy.FLAG in rest
+      val slots = if (marked) AglosePrivacy.DATA_SLOTS else "androidsimulator"
       fun rules(flag: String) =
         rest
           .flagValuesAll(flag)
@@ -894,7 +906,7 @@ internal class AgloseBridge(
       val watchOrTv = KIND in rest || value("--device") in NO_CAMERA
       // Data slots of its own, so `--fresh` never clears what the person's own apksim runs keep.
       val options =
-        listOf("--headless", "--no-autofill", "--data-slots", "androidsimulator") +
+        listOf("--headless", "--no-autofill", "--data-slots", slots) +
           // The simulator's own screen has no system bars, so neither has this one.
           listOf("--status-bar", "off", "--nav-bar", "off") +
           // The simulator's default too: a request is granted, not left waiting.
@@ -908,10 +920,11 @@ internal class AgloseBridge(
           (if (CAR in rest) listOf(PLUGIN, plugin("car").path) else emptyList()) +
           // `theme`, `leaks` and `strictMode`. A plugin makes a start cold, as the Play services
           // do.
-          (if (playServices || STRICT in rest || AgloseLeaks.DETECT in rest)
+          (if (playServices || marked || STRICT in rest || AgloseLeaks.DETECT in rest)
             listOf(PLUGIN, plugin("inspect").path)
           else emptyList()) +
           (if (STRICT in rest) listOf(PLUGIN_OPTION, "inspect.strict=true") else emptyList()) +
+          (if (marked) AglosePrivacy.options(place = "--location" in rest) else emptyList()) +
           // As the simulator: a component that names a process runs in it, started on first use.
           // A build from before the option runs them all in one, whatever is asked.
           (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
@@ -953,7 +966,7 @@ internal class AgloseBridge(
             pump = frames?.let { FramePump(app, it, System.err::println) }
           },
           out = protocol,
-          inspectNetwork = INSPECT in rest,
+          inspectNetwork = INSPECT in rest || marked,
           time = value(CLOCK),
           timeZone = value(TIME_ZONE),
           car = CAR in rest,
@@ -966,6 +979,8 @@ internal class AgloseBridge(
           rulesOff = rules(AgloseFindings.IGNORE),
           detectLeaks = AgloseLeaks.DETECT in rest,
           relaunch = RELAUNCH in rest,
+          canaries = marked,
+          apk = apk,
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
@@ -1081,6 +1096,8 @@ ordinary options.
                      leaves some off
 --strict-mode        Android's StrictMode on the app from its start (the `strictMode` command)
 --detect-leaks       analyse the activities that the app closed and still holds, as `leaks` events
+--privacy-canaries   mark the device's id, clipboard and place, and follow them (the `privacy`
+                     command), in app data of its own; reads of personal data are listed as well
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`

@@ -1,6 +1,8 @@
 package ee.schimke.composeai.simulator.apksim.inspect;
 
 import android.net.Uri;
+import dev.apksim.plugin.ApksimPlugin;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,6 +67,10 @@ final class PersonalReads {
           Map.of("query", "?"),
           "android.content.ContentProviderClient",
           Map.of("query", "?"));
+
+  /** An apksim from before {@code ApksimPlugin.onCall} never calls {@link #called}. */
+  private static final boolean HEARS =
+      Arrays.stream(ApksimPlugin.class.getMethods()).anyMatch(m -> m.getName().equals("onCall"));
 
   private static volatile boolean on = true;
   private static final Map<String, Kept> KEPT = new LinkedHashMap<>();
@@ -199,6 +205,7 @@ final class PersonalReads {
   /** `reads [on | off | clear]`. */
   static String command(String[] a) throws JSONException {
     if (a.length > 2) return USAGE;
+    if (!HEARS) return "error: this apksim does not tell plugins which methods the app calls, which `reads` needs";
     switch (a.length == 1 ? "" : a[1]) {
       case "" -> {}
       case "on" -> on = true;

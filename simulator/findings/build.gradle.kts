@@ -1,5 +1,6 @@
 // What a run noticed: the runtime findings' rules and what they make of a screen (`Findings`,
-// `FindingScan`), and the error report (`ErrorReport`).
+// `FindingScan`), the error report (`ErrorReport`), and what the privacy audit looks for and whose it
+// is (`PrivacyCanaries`, `SdkAttribution`).
 //
 // Plain Java on the JDK alone, as `:simulator-chromium` is and for its reasons: the simulator JVM
 // loads it in Robolectric's sandbox (through `:simulator-core`), and `:simulator-cli` judges an app
