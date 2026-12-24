@@ -1441,8 +1441,22 @@ class AgloseBridgeTest {
     googleResult("{\"cmd\":\"gmsLocation\",\"settingsEnabled\":false}")
     assertEquals("location none", app.sent.last { it.startsWith("location ") })
     assertTrue(listOf("settings", "put", "secure", "location_mode", "0") in app.shells)
+    app.answers["gms-location"] =
+      "location=none updates=0 activity=still confidence=100 geofences=[]"
     googleResult("{\"cmd\":\"gmsLocation\",\"settingsEnabled\":true}")
     assertEquals("location 51.5 -0.12", app.sent.last { it.startsWith("location ") })
+    // A place given while the location is away waits for it too.
+    googleResult("""{"cmd":"gmsLocation","available":false,"lat":1,"lng":2}""")
+    googleResult("""{"cmd":"gmsLocation","settingsEnabled":true}""")
+    assertEquals("location none", app.sent.last { it.startsWith("location ") })
+    googleResult("""{"cmd":"gmsLocation","available":true}""")
+    assertEquals("location 1.0 2.0", app.sent.last { it.startsWith("location ") })
+    // One that came by `location` meanwhile stays.
+    googleResult("""{"cmd":"gmsLocation","available":false}""")
+    app.answers["gms-location"] =
+      "location=3.0,4.0 updates=0 activity=still confidence=100 geofences=[]"
+    googleResult("""{"cmd":"gmsLocation","action":"clear"}""")
+    assertEquals("location none", app.sent.last { it.startsWith("location ") })
     assertContains(googleError("{\"cmd\":\"gmsLocation\",\"confidence\":5}"), "`activity`'s")
   }
 

@@ -12,11 +12,15 @@ import kotlinx.serialization.json.put
  * geofences. apksim has one location for the platform and Play services, a fix each second.
  */
 internal class AgloseGmsLocation(private val app: () -> AgloseApp) {
-  /** The place there was before the location was taken away. */
+  /** The place to go back to while the location is taken away. */
   private var away: Pair<String, String>? = null
+  private var available = true
+  private var enabled = true
 
   fun started() {
     away = null
+    available = true
+    enabled = true
   }
 
   fun handle(request: JsonObject): JsonObject {
@@ -35,26 +39,19 @@ internal class AgloseGmsLocation(private val app: () -> AgloseApp) {
     require(transition == null || geofence != null) { "gmsLocation: `transition` is `geofence`'s" }
     val doing = activity?.let { ALIASES[it] ?: it }
 
+    val was = available && enabled
     if (action == "clear") {
       act("gms-location activity auto")
-      switch(on = true)
-      giveBack()
+      available = true
     }
-    when (request.boolean("available")) {
-      false -> takeAway()
-      true -> giveBack()
-      null -> {}
-    }
-    request.boolean("settingsEnabled")?.let { on ->
-      // A fix switches the location on again, so there is none while it is off.
-      if (!on) takeAway()
-      switch(on)
-      if (on && request.boolean("available") != false) giveBack()
-    }
-    if (lat != null) {
-      act("location $lat $lng")
-      away = null
-    }
+    request.boolean("available")?.let { available = it }
+    // A fix switches the location on again, so there is none while it is off.
+    val on = request.boolean("settingsEnabled") ?: (enabled || action == "clear")
+    if (was && !(available && on)) takeAway()
+    if (on != enabled || "settingsEnabled" in request) switch(on)
+    enabled = on
+    if (lat != null) away = "$lat" to "$lng"
+    if (available && enabled && (lat != null || !was)) giveBack(replace = lat != null)
     doing?.let { act("gms-location activity $it${confidence?.let { c -> " $c" }.orEmpty()}") }
     geofence?.let { act("gms-location geofence $it ${transition ?: "enter"}") }
     return state(triggered = geofence != null)
@@ -109,8 +106,9 @@ internal class AgloseGmsLocation(private val app: () -> AgloseApp) {
     act("location none")
   }
 
-  private fun giveBack() {
-    away?.let { (lat, lng) -> act("location $lat $lng") }
+  /** One that came by the `location` command meanwhile stays, unless this is to [replace] it. */
+  private fun giveBack(replace: Boolean) {
+    away?.let { (lat, lng) -> if (replace || fix() == null) act("location $lat $lng") }
     away = null
   }
 
