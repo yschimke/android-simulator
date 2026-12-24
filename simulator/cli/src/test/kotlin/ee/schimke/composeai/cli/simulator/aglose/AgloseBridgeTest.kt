@@ -8,11 +8,14 @@ import java.io.IOException
 import java.io.PrintStream
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
@@ -29,11 +32,11 @@ class AgloseBridgeTest {
   @get:Rule val tmp = TemporaryFolder()
 
   private class FakeApp(override val pid: Long) : AgloseApp {
-    val sent = mutableListOf<String>()
+    val sent = CopyOnWriteArrayList<String>()
     val pictures = LinkedBlockingQueue<AgloseFrames.Frame>()
     var closed = false
     var activity = "app.Main"
-    val answers = mutableMapOf<String, String>()
+    val answers: MutableMap<String, String> = ConcurrentHashMap()
     val failures = mutableMapOf("key NOPE" to "key: unknown key: NOPE")
     val shells = mutableListOf<List<String>>()
     val shellAnswers = mutableMapOf<String, String>()
@@ -789,6 +792,57 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `the cameras see a picture or the test card`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["camera"] = "camera image; open: none"
+    val picture = tmp.newFile("a code.png")
+    app.sent.clear()
+    assertEquals(
+      """{"answer":"camera image; open: none"}""",
+      result("""{"cmd":"camera","image":"$picture"}"""),
+    )
+    result("""{"cmd":"camera","image":null}""")
+    assertEquals(
+      listOf("camera image $picture", "camera", "camera pattern", "camera"),
+      app.sent.toList(),
+    )
+    assertTrue("no such image" in error("""{"cmd":"camera","image":"/none.png"}"""))
+  }
+
+  @Test
+  fun `a recording is kept at its path when it stops, at its limit or with the app`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    val file = File(tmp.root, "movies/a tour.avi")
+    fun start(more: String = "") = result("""{"cmd":"screenrecord","path":"$file"$more}""")
+    assertTrue(""""state":"recording"""" in start())
+    val movie = app.sent.last().removePrefix("record start ")
+    assertTrue(' ' !in movie, movie)
+    assertTrue("is running" in error("""{"cmd":"screenrecord","path":"$file"}"""))
+    File(movie).writeText("frames")
+    assertTrue(""""state":"stopped"""" in result("""{"cmd":"screenrecord","op":"stop"}"""))
+    assertEquals("record stop", app.sent.last())
+    assertEquals("frames", file.readText())
+    assertTrue(!File(movie).exists())
+    assertEquals("""{"state":"idle"}""", result("""{"cmd":"screenrecord"}"""))
+    assertTrue("no recording" in error("""{"cmd":"screenrecord","op":"stop"}"""))
+
+    fun events() = lines().filter { it["event"]?.jsonPrimitive?.content == "screenrecord" }
+    start(""","maxSeconds":1""")
+    val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+    while (events().isEmpty() && System.nanoTime() < end) Thread.sleep(20)
+    assertEquals("timeLimit", events().single()["reason"]?.jsonPrimitive?.content)
+
+    // Turned meanwhile: apksim has stopped by itself, and what there is is kept.
+    app.failures["record stop"] = "not recording"
+    start()
+    bridge.close()
+    assertEquals("quit", events().last()["reason"]?.jsonPrimitive?.content)
+    assertEquals("stopped", events().last()["state"]?.jsonPrimitive?.content)
+  }
+
+  @Test
   fun `an intent goes through the device's shell, its activity in the app's own package`() {
     bridge.start(fresh = false)
     val app = apps.single().first
@@ -1098,6 +1152,99 @@ class AgloseBridgeTest {
     )
   }
 
+  private fun exchange(app: FakeApp, id: Int, status: Int, path: String = "/a?q=x%20y") {
+    fun base64(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
+    val url = "https://api.example.com$path"
+    app.answers["network exchanges $id"] = "[]"
+    app.answers["network detail $id"] =
+      """{"id":$id,"method":"GET","url":"$url","status":$status,"reqHeaders":[["Cookie","REDACTED"]],
+        "respHeaders":[["Content-Type","application/json"]],"reqBody":"","reqCut":false,
+        "respBody":"${base64(if (status == 0) "refused" else "{}")}","respCut":false}"""
+    // Last: the bridge looks by itself while it records, and then asks for the rest.
+    app.answers["network exchanges ${id - 1}"] =
+      """[{"id":$id,"t":1000,"method":"GET","url":"$url","status":$status,"ms":7,"reqBytes":0,"respBytes":2,"http":"HTTP/2"}]"""
+  }
+
+  @Test
+  fun `what the app sends is listed once recording, in full and as a HAR`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["network exchanges 0"] = """[{"id":3,"method":"GET","url":"u","status":200}]"""
+    app.answers["network exchanges 3"] = "[]"
+    fields("""{"cmd":"http","record":true}""")
+    exchange(app, 4, 200)
+    val har = tmp.root.resolve("out.har")
+    val listed = fields("""{"cmd":"http","har":"$har"}""")
+    val row = listed.getValue("exchanges").jsonArray.single().jsonObject
+    assertEquals(
+      listOf("1", "complete", "200", "h2", "7"),
+      listOf("id", "state", "code", "protocol", "ms").map { row[it]?.jsonPrimitive?.content },
+    )
+    assertContains(output.toString(), """{"event":"http","id":1,"state":"complete"""")
+    val whole = fields("""{"cmd":"http","exchange":1}""")
+    assertEquals("{}", whole["responseBody"]?.jsonObject?.get("text")?.jsonPrimitive?.content)
+    val entry =
+      Json.parseToJsonElement(har.readText())
+        .jsonObject["log"]!!
+        .jsonObject["entries"]!!
+        .jsonArray
+        .single()
+        .jsonObject
+    assertEquals(
+      """[{"name":"q","value":"x y"}]""",
+      entry["request"]!!.jsonObject["queryString"].toString(),
+    )
+    exchange(app, 5, 0)
+    val failed = fields("""{"cmd":"http"}""").getValue("exchanges").jsonArray.last().jsonObject
+    assertEquals("refused", failed["error"]?.jsonPrimitive?.content)
+    // A new run of the app numbers its exchanges from one, and the list goes on.
+    fields("""{"cmd":"http","record":false}""")
+    assertTrue("no exchange 9" in error("""{"cmd":"http","exchange":9}"""))
+    assertTrue("redact" in error("""{"cmd":"http","redact":false}"""))
+  }
+
+  @Test
+  fun `routes are apksim's rules, all at once, and again after a restart`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    fun rules(of: FakeApp) = of.sent.last { it.startsWith("network rule") }
+    fields(
+      """{"cmd":"http","routes":[{"match":{"method":"GET","url":"https://h.x/feed*"},
+        "respond":{"status":503,"delayMs":20,"body":{"a":1}}}]}"""
+        .replace("\n", ""),
+    )
+    val body = Base64.getEncoder().encodeToString("""{"a":1}""".toByteArray())
+    val first = "GET https://h.x/feed* 503 20 application/json;charset=utf-8 $body -"
+    assertEquals("network rule set 1 $first", rules(app))
+    fields(
+      """{"cmd":"http","addRoute":{"match":{"host":"h.x","path":"/me"},"respond":{"status":204}}}""",
+    )
+    // One path, with and without a query, over either scheme.
+    val type = "204 0 application/octet-stream - -"
+    val more =
+      listOf("http", "https").flatMap { listOf("* $it://h.x/m*e $type", "* $it://h.x/me?* $type") }
+    assertEquals("network rule set 5 $first ${more.joinToString(" ")}", rules(app))
+    val sent = app.sent.size
+    assertTrue(
+      "route 3: apksim fails a request by connectionReset, eof, timeout, not dnsError" in
+        error("""{"cmd":"http","addRoute":{"match":{"url":"*"},"fail":"dnsError"}}"""),
+    )
+    assertEquals(sent, app.sent.size)
+    fields("""{"cmd":"restart"}""")
+    assertEquals("network rule set 5 $first ${more.joinToString(" ")}", rules(apps.last().first))
+    fields("""{"cmd":"http","clearRoutes":true}""")
+    assertEquals("network rule set 0", rules(apps.last().first).trim())
+    fields(
+      """{"cmd":"http","routes":[{"match":{"url":"*/a"},"fail":"timeout"},
+        {"fail":{"kind":"connectionReset","delayMs":5}}]}"""
+        .replace("\n", ""),
+    )
+    assertEquals(
+      "network rule set 2 * */a fail 0 timeout - - * * fail 5 reset - -",
+      rules(apps.last().first),
+    )
+  }
+
   @Test
   fun `a map's camera and markers`() {
     withGoogle.start(fresh = true)
@@ -1248,5 +1395,58 @@ class AgloseBridgeTest {
       """{"initialized":true,"adOutcome":"error","errorCode":3""",
       googleResult("""{"cmd":"ads"}""").toString().substringBefore(""","status""""),
     )
+  }
+
+  @Test
+  fun `the app's files are those of apksim's folders on this machine`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    val data = tmp.root.resolve("a slot").apply { mkdirs() }
+    data.resolve(".lock").writeText("")
+    app.answers["stats"] = "frames=1 pid=2 data=$data clockAheadMs=0 lastDown=none"
+    val pkg = app.info().packageName
+    fields("""{"cmd":"files","op":"write","path":"files/a.txt","text":"hi"}""")
+    fields("""{"cmd":"files","op":"write","path":"/sdcard/Download/b","base64":"/w=="}""")
+    assertEquals("hi", data.resolve("files/a.txt").readText())
+    assertEquals(1, tmp.root.resolve("a slot.device/sdcard/Download/b").length())
+    val read = fields("""{"cmd":"files","op":"read","path":"/data/data/$pkg/files/a.txt"}""")
+    assertEquals("hi", read["text"]?.jsonPrimitive?.content)
+    assertEquals(
+      "/w==",
+      fields("""{"cmd":"files","op":"read","path":"/storage/emulated/0/Download/b"}""")["base64"]
+        ?.jsonPrimitive
+        ?.content,
+    )
+    val names =
+      fields("""{"cmd":"files","op":"list","recursive":true}""").getValue("entries").jsonArray.map {
+        it.jsonObject.getValue("name").jsonPrimitive.content
+      }
+    assertEquals(listOf("files", "files/a.txt"), names)
+    val out = tmp.root.resolve("out").apply { mkdirs() }
+    fields("""{"cmd":"files","op":"pull","path":"files","to":"$out"}""")
+    assertEquals("hi", out.resolve("files/a.txt").readText())
+    fields("""{"cmd":"files","op":"push","path":"files","from":"$out/files/a.txt"}""")
+    assertTrue("climbs out" in error("""{"cmd":"files","op":"read","path":"../out/files/a.txt"}"""))
+    assertTrue("outside" in error("""{"cmd":"files","op":"list","path":"/etc"}"""))
+    assertTrue("recursively" in error("""{"cmd":"files","op":"delete","path":"files"}"""))
+    assertTrue("whole" in error("""{"cmd":"files","op":"delete","path":".","recursive":true}"""))
+    fields("""{"cmd":"files","op":"delete","path":"files","recursive":true}""")
+    assertEquals(listOf(".lock"), data.list()?.toList())
+    fields("""{"cmd":"clearData"}""")
+    assertEquals(2, apps.size)
+  }
+
+  @Test
+  fun `a recording that ffmpeg cannot convert is kept as it was recorded`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    val media = AgloseMedia(ffmpeg = { "/bin/false" }, event = {}) { app }
+    fun send(json: String) = media.handle("screenrecord", Json.parseToJsonElement(json).jsonObject)
+    send("""{"op":"start","path":"${tmp.root}/a.mp4"}""")
+    File(app.sent.last { it.startsWith("record start") }.split(" ")[2]).writeText("movie")
+    val message = assertFailsWith<IllegalStateException> { send("""{"op":"stop"}""") }.message!!
+    val kept = File(message.substringAfter("the recording is "))
+    assertEquals("movie", kept.readText())
+    kept.delete()
   }
 }
