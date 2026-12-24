@@ -138,4 +138,75 @@ public class CarHostTest {
     assertEquals(3, CarTextFormat.contentLimit(3)); // ROUTE_LIST
     assertEquals(4, CarTextFormat.contentLimit(4)); // PANE
   }
+
+  /** What the library hands a host's {@code OnDoneCallback}. */
+  public static final class FakeBundleable {
+    private final Object value;
+
+    FakeBundleable(Object value) {
+      this.value = value;
+    }
+
+    public Object get() {
+      return value;
+    }
+  }
+
+  @Test
+  public void aSectionsItemsComeInOnSuccessesBundleable() throws Exception {
+    Object[] sent = {new FakeBundleable(Arrays.asList("Garage", "Gate"))};
+    assertEquals(Arrays.asList("Garage", "Gate"), CarValues.deliveredItems("onSuccess", sent));
+    assertEquals(
+        Collections.emptyList(), CarValues.deliveredItems("onSuccess", new Object[] {null}));
+    Object[] failure = {new FakeBundleable("could not serialize")};
+    assertEquals(Collections.emptyList(), CarValues.deliveredItems("onFailure", failure));
+  }
+
+  /** Stands in for {@code ListDelegateImpl} and the stub that holds its list. */
+  public static final class FakeListDelegate {
+    private final Object mStub = new FakeRemoteList();
+  }
+
+  private static final class FakeRemoteList {
+    private final List<String> mContent = Arrays.asList("Garage", "Gate");
+  }
+
+  @Test
+  public void aSectionsItemsAreReadFromTheAppsOwnList() {
+    assertEquals(Arrays.asList("Garage", "Gate"), CarValues.ownItems(new FakeListDelegate()));
+    assertNull(CarValues.ownItems("another library's"));
+  }
+
+  /** Stands in for {@code CarColor}. */
+  public static final class FakeCarColor {
+    private final int type;
+
+    FakeCarColor(int type) {
+      this.type = type;
+    }
+
+    public int getType() {
+      return type;
+    }
+
+    public int getColor() {
+      return 0xFF111111;
+    }
+
+    public int getColorDark() {
+      return 0xFFEEEEEE;
+    }
+  }
+
+  @Test
+  public void coloursAreTheDarkScreens() {
+    int otherwise = 0xFF000001;
+    int primary = 0xFF000002;
+    assertEquals(otherwise, CarValues.color(null, otherwise, primary));
+    assertEquals(otherwise, CarValues.color(new FakeCarColor(1), otherwise, primary));
+    assertEquals(primary, CarValues.color(new FakeCarColor(2), otherwise, primary));
+    assertEquals(0xFFEEEEEE, CarValues.color(new FakeCarColor(0), otherwise, primary));
+    assertEquals(0xFFFFFFFF, CarValues.on(0xFF1F242A));
+    assertEquals(0xFF0E1114, CarValues.on(0xFFFDD663));
+  }
 }

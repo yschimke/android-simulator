@@ -2,20 +2,29 @@ package ee.schimke.composeai.simulator;
 
 import android.app.Activity;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.window.OnBackInvokedDispatcher;
 import java.util.ArrayList;
 import java.util.List;
 import org.robolectric.shadow.api.Shadow;
@@ -29,9 +38,9 @@ import org.robolectric.shadows.ShadowPackageManager;
  * back as the template's click and checked-change delegates. The car's back key is the host's
  * back.
  *
- * <p>The templates draw as text: icons and images ({@code CarIcon}), colours ({@code CarColor}),
- * spans and the navigation / map templates' surfaces are left out. A template this does not know
- * shows its class name, and whatever rows or actions it has.
+ * <p>Icons and images ({@code CarIcon}) draw in the tint the app gave them, and actions in their
+ * background colour. Colour and icon spans in texts and the navigation / map templates' surfaces are
+ * left out. A template this does not know shows its class name, and whatever rows or actions it has.
  *
  * <p>Declared to the package manager by {@link #register}, not by any manifest: {@link
  * ApkAppLoader} starts it in place of the launcher when the launch is a car's.
@@ -52,9 +61,16 @@ public final class CarHostActivity extends Activity {
   private static final int SECONDARY = 0xFF9AA0A6;
   private static final int ACCENT = 0xFF8AB4F8;
 
+  /** Marks an item's title among its views. */
+  private static final String ITEM_TITLE = "car-item-title";
+  /** {@code IMAGE_TYPE_LARGE}, the same number for a {@code Row} and a {@code GridItem}. */
+  private static final Integer LARGE = 2;
+
   private CarAppHost host;
   private LinearLayout header;
   private LinearLayout body;
+  /** A list's, grid's or section list's own actions, which a host floats over it. */
+  private LinearLayout floating;
 
   public CarHostActivity() {}
 
@@ -97,8 +113,18 @@ public final class CarHostActivity extends Activity {
     body.setOrientation(LinearLayout.VERTICAL);
     body.setPadding(dp(16), 0, dp(16), dp(16));
     scroll.addView(body, new ViewGroup.LayoutParams(-1, -2));
-    root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+    FrameLayout content = new FrameLayout(this);
+    content.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+    floating = new LinearLayout(this);
+    floating.setOrientation(LinearLayout.HORIZONTAL);
+    FrameLayout.LayoutParams corner =
+        new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+    corner.setMargins(dp(16), dp(16), dp(16), dp(16));
+    content.addView(floating, corner);
+    root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
     setContentView(root);
+
+    registerBack();
 
     ComponentName service = CarAppHost.find(getApplication());
     if (service == null) {
@@ -115,6 +141,18 @@ public final class CarHostActivity extends Activity {
               else render(template);
             });
     host.start();
+  }
+
+  /**
+   * Back for an app that is opted in to back callbacks, as one targeting Android 16 is by default:
+   * its activities, this one included, get no {@link #onBackPressed}, and without a callback Back
+   * would close the car's screen. The registration is ignored for any other app.
+   */
+  private void registerBack() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+    getOnBackInvokedDispatcher()
+        .registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
   }
 
   @Override
@@ -134,15 +172,20 @@ public final class CarHostActivity extends Activity {
 
   private void showError(String error) {
     System.err.println("car: " + error);
-    header.removeAllViews();
-    body.removeAllViews();
+    clear();
     header.addView(text("Car app error", 22, ON_SURFACE, true));
     body.addView(text(error, 16, SECONDARY, false));
   }
 
-  private void render(Object template) {
+  private void clear() {
     header.removeAllViews();
     body.removeAllViews();
+    floating.removeAllViews();
+    body.setPadding(dp(16), 0, dp(16), dp(16));
+  }
+
+  private void render(Object template) {
+    clear();
     if (template instanceof CarAppHost.HostScreen) {
       CarAppHost.HostScreen screen = (CarAppHost.HostScreen) template;
       System.err.println("car: showing the host's " + screen.title);
@@ -196,25 +239,29 @@ public final class CarHostActivity extends Activity {
           if (sectionTitle != null) body.addView(text(sectionTitle, 14, ACCENT, true));
           items(get(section, "getItemList"));
         }
-        actions(list(get(template, "getActions")));
+        floatingActions(list(get(template, "getActions")));
         break;
       case "GridTemplate":
         grid(get(template, "getSingleList"));
-        actions(list(get(template, "getActions")));
+        floatingActions(list(get(template, "getActions")));
         break;
       case "PaneTemplate":
         Object pane = get(template, "getPane");
         if (Boolean.TRUE.equals(get(pane, "isLoading"))) {
           body.addView(text("Loading…", 18, SECONDARY, false));
         }
+        ImageView paneImage = image(get(pane, "getImage"), 160);
+        if (paneImage != null) body.addView(paneImage);
         for (Object row : list(get(pane, "getRows"))) body.addView(item(row));
         actions(list(get(pane, "getActions")));
         break;
       case "MessageTemplate":
       case "LongMessageTemplate":
+        ImageView messageIcon = image(get(template, "getIcon"), 72);
+        if (messageIcon != null) body.addView(messageIcon);
         String message = carText(get(template, "getMessage"));
         if (message != null) body.addView(text(message, 18, ON_SURFACE, false));
-        String debug = (String) get(template, "getDebugMessage");
+        String debug = carText(get(template, "getDebugMessage"));
         if (debug != null) body.addView(text(debug, 14, SECONDARY, false));
         actions(list(get(template, "getActions")));
         actions(list(get(template, "getActionList")));
@@ -279,6 +326,7 @@ public final class CarHostActivity extends Activity {
             text(label != null ? label : (id != null ? id : "Tab"), 16, active ? BACKGROUND : ON_SURFACE, active);
         view.setPadding(dp(14), dp(8), dp(14), dp(8));
         view.setBackground(rounded(active ? ACCENT : SURFACE));
+        iconBeside(view, get(tab, "getIcon"), 20);
         if (delegate != null && id != null) {
           view.setOnClickListener(v -> host.selectTab(delegate, id));
         }
@@ -397,6 +445,10 @@ public final class CarHostActivity extends Activity {
     input.setBackground(rounded(SURFACE));
     input.setPadding(dp(14), dp(10), dp(14), dp(10));
     input.setSingleLine(true);
+    // InputSignInMethod.INPUT_TYPE_PASSWORD
+    if (Integer.valueOf(2).equals(get(method, "getInputType"))) {
+      input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    }
     if (hint != null) input.setHint(hint);
     if (defVal != null) input.setText(defVal);
     if (delegate != null) {
@@ -438,11 +490,13 @@ public final class CarHostActivity extends Activity {
       if (sectionItems.isEmpty()) {
         String empty = carText(get(section, "getNoItemsMessage"));
         if (empty != null) body.addView(text(empty, 16, SECONDARY, false));
+      } else if (isGridItem(sectionItems.get(0))) {
+        gridItems(sectionItems);
       } else {
         for (Object item : sectionItems) body.addView(item(item));
       }
     }
-    actions(list(get(template, "getActions")));
+    floatingActions(list(get(template, "getActions")));
   }
 
   private void renderMapWithContentTemplate(Object template) {
@@ -458,6 +512,8 @@ public final class CarHostActivity extends Activity {
       String routing = carText(get(navInfo, "getMessage"));
       if (routing != null) body.addView(text(routing, 18, ON_SURFACE, true));
       Object step = get(navInfo, "getCurrentStep");
+      ImageView maneuver = image(get(get(step, "getManeuver"), "getIcon"), 72);
+      if (maneuver != null) body.addView(maneuver);
       String cue = carText(get(step, "getCue"));
       if (cue != null) body.addView(text(cue, 20, ON_SURFACE, true));
       String road = carText(get(step, "getRoad"));
@@ -540,7 +596,7 @@ public final class CarHostActivity extends Activity {
       View row = item(items.get(i));
       if (onSelected != null) {
         int index = i;
-        TextView title = (TextView) ((LinearLayout) row).getChildAt(0);
+        TextView title = row.findViewWithTag(ITEM_TITLE);
         titles.add(title);
         labels.add(title.getText().toString());
         row.setOnClickListener(
@@ -566,28 +622,74 @@ public final class CarHostActivity extends Activity {
   private void grid(Object itemList) {
     if (itemList == null) return;
     List<Object> items = list(get(itemList, "getItems"));
+    if (items.isEmpty()) {
+      String empty = carText(get(itemList, "getNoItemsMessage"));
+      if (empty != null) body.addView(text(empty, 16, SECONDARY, false));
+    }
+    gridItems(items);
+  }
+
+  private void gridItems(List<Object> items) {
     int columns = 4;
     LinearLayout row = null;
     for (int i = 0; i < items.size(); i++) {
       if (i % columns == 0) {
         row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        body.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams across = new LinearLayout.LayoutParams(-1, -2);
+        // Its outer cells' margins are outside the rows' edges, which they line up with.
+        across.setMargins(-dp(4), 0, -dp(4), 0);
+        body.addView(row, across);
       }
       View cell = item(items.get(i));
-      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1f);
+      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1f);
       params.setMargins(dp(4), dp(4), dp(4), dp(4));
       row.addView(cell, params);
     }
     while (row != null && row.getChildCount() < columns) {
-      row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1f);
+      params.setMargins(dp(4), dp(4), dp(4), dp(4));
+      row.addView(new View(this), params);
     }
   }
 
-  /** A {@code Row}, {@code GridItem} or other item: its title, its texts, and its click. */
+  private static boolean isGridItem(Object item) {
+    return "GridItem".equals(item.getClass().getSimpleName());
+  }
+
+  /**
+   * A {@code Row}, {@code GridItem} or other item: its image, title, texts, and click. A row's
+   * images are beside its texts, a grid item's above them.
+   */
   private View item(Object item) {
-    LinearLayout box = new LinearLayout(this);
-    box.setOrientation(LinearLayout.VERTICAL);
+    boolean cell = isGridItem(item);
+    LinearLayout texts = new LinearLayout(this);
+    texts.setOrientation(LinearLayout.VERTICAL);
+    LinearLayout box = texts;
+    if (cell) {
+      box.setGravity(Gravity.CENTER_HORIZONTAL);
+      ImageView image = image(get(item, "getImage"), LARGE.equals(get(item, "getImageType")) ? 72 : 40);
+      if (image != null) box.addView(image);
+    } else {
+      ImageView image =
+          image(get(item, "getImage"), LARGE.equals(get(item, "getRowImageType")) ? 64 : 32);
+      ImageView end = image(get(item, "getEndImage"), 32);
+      boolean browsable = Boolean.TRUE.equals(get(item, "isBrowsable"));
+      if (image != null || end != null || browsable) {
+        box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        if (image != null) {
+          ((LinearLayout.LayoutParams) image.getLayoutParams()).setMarginEnd(dp(16));
+          box.addView(image);
+        }
+        box.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (end != null) box.addView(end);
+        if (browsable) {
+          box.addView(new Chevron(this), new LinearLayout.LayoutParams(dp(12), dp(20)));
+        }
+      }
+    }
     box.setPadding(dp(16), dp(12), dp(16), dp(12));
     box.setBackground(rounded(SURFACE));
     String title = carText(get(item, "getTitle"));
@@ -598,20 +700,32 @@ public final class CarHostActivity extends Activity {
       Object delegate = get(toggle, "getOnCheckedChangeDelegate");
       box.setOnClickListener(v -> host.checkedChange(delegate, !checked));
     }
-    box.addView(text(title != null ? title : item.getClass().getSimpleName(), 18, ON_SURFACE, false));
+    boolean loading = Boolean.TRUE.equals(get(item, "isLoading"));
+    if (title == null && !loading) title = item.getClass().getSimpleName();
+    TextView titleView = text(title != null ? title : "", 18, ON_SURFACE, false);
+    titleView.setTag(ITEM_TITLE);
+    texts.addView(titleView);
     for (Object line : list(get(item, "getTexts"))) {
       String value = carText(line);
-      if (value != null) box.addView(text(value, 14, SECONDARY, false));
+      if (value != null) texts.addView(text(value, 14, SECONDARY, false));
     }
     String single = carText(get(item, "getText"));
-    if (single != null) box.addView(text(single, 14, SECONDARY, false));
+    if (single != null) texts.addView(text(single, 14, SECONDARY, false));
+    if (loading) texts.addView(text("Loading…", 14, SECONDARY, false));
+    if (cell) {
+      for (int i = 0; i < texts.getChildCount(); i++) {
+        if (texts.getChildAt(i) instanceof TextView) {
+          ((TextView) texts.getChildAt(i)).setGravity(Gravity.CENTER_HORIZONTAL);
+        }
+      }
+    }
     List<Object> rowActions = list(get(item, "getActions"));
     if (!rowActions.isEmpty()) {
       LinearLayout actionRow = new LinearLayout(this);
       actionRow.setOrientation(LinearLayout.HORIZONTAL);
       actionRow.setPadding(0, dp(6), 0, 0);
       for (Object a : rowActions) actionRow.addView(action(a, false));
-      box.addView(actionRow);
+      texts.addView(actionRow);
     }
     Object click = get(item, "getOnClickDelegate");
     if (click != null && toggle == null) box.setOnClickListener(v -> host.click(click));
@@ -630,35 +744,116 @@ public final class CarHostActivity extends Activity {
     body.addView(row);
   }
 
-  /** An {@code Action}: its title, or its standard type's ({@code BACK}, {@code APP_ICON}). */
+  private void floatingActions(List<Object> actions) {
+    if (actions.isEmpty()) return;
+    for (Object a : actions) floating.addView(action(a, false));
+    // What is last in the list can still be scrolled clear of them.
+    body.setPadding(dp(16), 0, dp(16), dp(88));
+  }
+
+  /**
+   * An {@code Action}: its icon and title, or its standard type's ({@code BACK}, {@code
+   * APP_ICON}). One with only an icon is described by the icon's resource name, or "(icon)".
+   */
   private View action(Object action, boolean start) {
     String title = carText(get(action, "getTitle"));
     Object type = get(action, "getType");
     // Action.TYPE_APP_ICON is 65538, TYPE_BACK 65539 (TYPE_STANDARD | 2, | 3).
     boolean back = Integer.valueOf(65539).equals(type);
-    if (title == null) {
-      title =
-          back
-              ? "←"
-              : Integer.valueOf(65538).equals(type) ? "●" : start ? "" : "(icon)";
+    if (Integer.valueOf(65538).equals(type)) {
+      ImageView appIcon = new ImageView(this);
+      appIcon.setImageDrawable(CarIconImages.appIcon(this));
+      appIcon.setContentDescription("App icon");
+      LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(dp(32), dp(32));
+      at.setMargins(dp(8), dp(4), dp(12), dp(4));
+      appIcon.setLayoutParams(at);
+      return appIcon;
     }
-    TextView view = text(title, 16, back ? ON_SURFACE : ACCENT, true);
+    Object carIcon = get(action, "getIcon");
+    Object flags = get(action, "getFlags");
+    // Action.FLAG_PRIMARY
+    boolean primary = flags instanceof Integer && ((Integer) flags & 1) != 0;
+    Object background = get(action, "getBackgroundColor");
+    int fill = CarValues.color(background, primary ? ACCENT : SURFACE, ACCENT);
+    boolean filled = !back && !start;
+    int on =
+        back || !filled ? ON_SURFACE : fill == SURFACE ? ACCENT : CarValues.on(fill);
+    TextView view = text(title != null ? title : back ? "←" : "", 16, on, true);
     view.setPadding(dp(12), dp(8), dp(12), dp(8));
+    if (!back) {
+      boolean drawn = iconBeside(view, carIcon, 24);
+      if (title == null) {
+        String name = CarIconImages.name(this, carIcon);
+        if (drawn) view.setContentDescription(name != null ? name : "(icon)");
+        else if (!start) view.setText("(icon)");
+      }
+    }
     Object click = get(action, "getOnClickDelegate");
-    if (back && click == null) {
+    if (Boolean.FALSE.equals(get(action, "isEnabled"))) {
+      view.setEnabled(false);
+      view.setAlpha(0.4f);
+    } else if (back && click == null) {
       view.setOnClickListener(v -> host.back());
     } else if (click != null) {
       view.setOnClickListener(v -> host.click(click));
     }
-    if (!back && !start) view.setBackground(rounded(SURFACE));
+    if (filled) view.setBackground(rounded(fill));
     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
     params.setMargins(dp(4), 0, dp(4), 0);
     view.setLayoutParams(params);
     return view;
   }
 
+  /** [carIcon] in a view [size] dp high, or null when there is none to draw. */
+  private ImageView image(Object carIcon, int size) {
+    Drawable drawable = CarIconImages.drawable(this, carIcon, ON_SURFACE, ACCENT);
+    if (drawable == null) return null;
+    ImageView view = new ImageView(this);
+    view.setImageDrawable(drawable);
+    view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    int width = drawable.getIntrinsicWidth();
+    int height = drawable.getIntrinsicHeight();
+    // A picture keeps its shape, up to twice as wide as it is high.
+    double shape = width > 0 && height > 0 ? Math.min(2.0, (double) width / height) : 1.0;
+    LinearLayout.LayoutParams params =
+        new LinearLayout.LayoutParams((int) Math.round(dp(size) * shape), dp(size));
+    params.setMargins(0, dp(4), 0, dp(4));
+    view.setLayoutParams(params);
+    return view;
+  }
+
+  /** Puts [carIcon] before [view]'s text; false when there is none to draw. */
+  private boolean iconBeside(TextView view, Object carIcon, int size) {
+    Drawable drawable = CarIconImages.drawable(this, carIcon, view.getCurrentTextColor(), ACCENT);
+    if (drawable == null) return false;
+    drawable.setBounds(0, 0, dp(size), dp(size));
+    view.setCompoundDrawablesRelative(drawable, null, null, null);
+    if (view.length() > 0) view.setCompoundDrawablePadding(dp(8));
+    return true;
+  }
+
   // ---------------------------------------------------------------------------------------------
   // Views and reflection
+
+  /** The mark of a row that opens another screen: a drawing, so it is no text on the screen. */
+  private static final class Chevron extends View {
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    Chevron(Context context) {
+      super(context);
+      paint.setColor(SECONDARY);
+      paint.setStyle(Paint.Style.STROKE);
+      paint.setStrokeWidth(2 * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+      float w = getWidth();
+      float h = getHeight();
+      canvas.drawLine(w * 0.25f, h * 0.2f, w * 0.75f, h * 0.5f, paint);
+      canvas.drawLine(w * 0.75f, h * 0.5f, w * 0.25f, h * 0.8f, paint);
+    }
+  }
 
   private TextView text(String value, int sp, int color, boolean bold) {
     TextView view = new TextView(this);
@@ -694,14 +889,8 @@ public final class CarHostActivity extends Activity {
     return CarTextFormat.formatDuration(seconds);
   }
 
-  /** [target]'s no-argument [getter], or null when it has none or [target] is null. */
   private static Object get(Object target, String getter) {
-    if (target == null) return null;
-    try {
-      return target.getClass().getMethod(getter).invoke(target);
-    } catch (ReflectiveOperationException | RuntimeException e) {
-      return null;
-    }
+    return CarValues.get(target, getter);
   }
 
   private static List<Object> list(Object value) {
