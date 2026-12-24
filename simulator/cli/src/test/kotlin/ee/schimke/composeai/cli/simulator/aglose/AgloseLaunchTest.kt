@@ -40,7 +40,8 @@ class AgloseLaunchTest {
 
   @Test
   fun `a cutout goes by apksim's name, to a build that has them`() {
-    assertContains(bridge("a.apk", "--cutout", "punch-hole").joinToString(" "), "--cutout hole")
+    val bridge = bridge("a.apk", "--cutout", "punch-hole")
+    assertEquals(listOf("--cutout", "hole"), AgloseBridge.passed(bridge))
     val without = of("a.apk", "--cutout", "tall", "--backend", "aglose", cutouts = false)
     assertContains(assertIs<AgloseLaunch.Refused>(without).message, "no --cutout")
   }
