@@ -227,8 +227,10 @@ error here too.
 - The device: `location` (`lat` and `lng`, `route` as `run`, `bike`, `drive` or a `.gpx` file, which
   always loops, `op: stop`), `network` (`mode` `wifi`, `cellular` or `offline`, `wifi`, `data`,
   `latencyMs` and `kbps`), `battery` (`level`, `plugged` or `charging`, `powerSave`), `health`
-  (`steps`, and `heartRate` on a watch), `accel` (all of `x`, `y`, `z`), `bluetooth` (`status`,
-  `enable`, `disable`), `timezone`, `clipboard`.
+  (`steps`, and on a watch `heartRate` and `stepGoal`), `weather` (on a watch; not `isDay` or the
+  texts, and `hours` and `days` join those set before), `accel` (all of `x`, `y`, `z`), `bluetooth`
+  (`status`, `enable`, `disable`), `timezone`, `clipboard`. `weather` and `stepGoal` need a build of
+  our fork later than 2026.12.23.4, and a client from it.
 - What the app asked for: `permissions` (`grant`, `deny`, `answer`, `reset`), `biometric`
   (`enrolled`, `answer`), `notifications`, `notification` (`tap`, `action`, `dismiss`), `services`,
   `jobs`, `alarms`. Permission requests are granted, as by default here; `--permissions ask` leaves

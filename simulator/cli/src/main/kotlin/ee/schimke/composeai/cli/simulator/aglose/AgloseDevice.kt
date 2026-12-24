@@ -2,6 +2,7 @@ package ee.schimke.composeai.cli.simulator.aglose
 
 import java.io.File
 import java.util.Base64
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -32,6 +33,7 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
       "location" -> location(request)
       "network" -> network(request)
       "health" -> health(request)
+      "weather" -> weather(request)
       "accel" -> accel(request)
       "battery" -> battery(request)
       "rotary" -> rotary(request)
@@ -168,6 +170,12 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
   private fun health(request: JsonObject): JsonObject {
     request.int("heartRate")?.let { act("sensor heart-rate $it") }
     request.int("steps")?.let { act("sensor steps $it") }
+    // "watch worn, heart-rate 72, steps 1200 of 8000, interactive"
+    val goal =
+      request.int("stepGoal")?.let {
+        val answer = act("watch step-goal $it")
+        checkNotNull(STEP_GOAL.find(answer)) { "apksim: $answer" }.groupValues[1].toInt()
+      }
     val sensors = act("sensor").split("; ")
     // "heart_rate: 80.00  [Goldfish Heart rate sensor, type 21, ...]"
     fun reading(type: Int) =
@@ -180,7 +188,110 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
     return buildJsonObject {
       put("heartRate", reading(HEART_RATE))
       put("steps", reading(STEP_COUNTER))
+      if (goal != null) put("stepGoal", goal)
     }
+  }
+
+  /**
+   * The weather a watch gives its watch faces. apksim takes degrees Celsius and answers in the
+   * watch's unit; its high and low are those of day 0. Its hours and days cannot be taken away one
+   * by one, so the ones given here join those set before.
+   */
+  private fun weather(request: JsonObject): JsonObject {
+    val unit = request["temperatureUnit"]?.let { fahrenheit(it as? JsonPrimitive) }
+    val hours = request.forecasts("hours", HOUR_FIELDS)
+    val days = request.forecasts("days", DAY_FIELDS)
+    val inFahrenheit = unit ?: (weatherState().string("temperatureUnit") == "F")
+    fun celsius(degrees: Double) = if (inFahrenheit) (degrees - 32) / 1.8 else degrees
+
+    fun JsonObject.degrees(field: String, word: String) =
+      number(field)?.let { listOf(word, String.format(Locale.ROOT, "%.2f", celsius(it))) }.orEmpty()
+    fun JsonObject.highLow() = degrees("temperatureHigh", "high") + degrees("temperatureLow", "low")
+    fun JsonObject.condition(field: String) =
+      this[field]?.let { listOf(weatherCondition(it as? JsonPrimitive)) }.orEmpty()
+    fun JsonObject.rest() =
+      int("chanceOfPrecipitation")?.let { listOf("precip", "$it") }.orEmpty() +
+        int("uvIndex")?.let { listOf("uv", "$it") }.orEmpty()
+
+    // Every line is made, and so checked, before the first one is sent.
+    val now =
+      request.condition("condition") + request.degrees("temperature", "temp") + request.rest()
+    val today = request.highLow()
+    val lines = mutableListOf<List<String>>()
+    if (now.isNotEmpty()) lines += now
+    if (today.isNotEmpty()) lines += listOf("day", "0") + today
+    hours.forEachIndexed { index, hour ->
+      lines +=
+        listOf("hour", "${hour.int("hour") ?: (index + 1)}") +
+          hour.condition("condition") +
+          hour.degrees("temperature", "temp") +
+          hour.rest()
+    }
+    days.forEachIndexed { index, day ->
+      val night = day.condition("conditionNight")
+      lines +=
+        listOf("day", "${day.int("day") ?: (index + 1)}") +
+          day.condition(if ("conditionDay" in day) "conditionDay" else "condition") +
+          (if (night.isEmpty()) night else listOf("night") + night) +
+          day.highLow() +
+          day.rest()
+    }
+    if (unit != null) lines.add(0, listOf("unit", if (unit) "f" else "c"))
+    // Last, because setting any weather turns it on.
+    request.boolean("available")?.let { lines += listOf(onOff(it)) }
+    lines.forEach { act("watch weather ${it.joinToString(" ")}") }
+    return weatherState()
+  }
+
+  private fun weatherState(): JsonObject {
+    // "weather on now clear precip 10 uv 3 temp 21C; day 0 clear precip 10 uv 3 night clear ..."
+    val answer = act("watch weather")
+    val (on, condition, precipitation, uv, temperature, unit) =
+      checkNotNull(WEATHER.find(answer)) { "apksim: $answer" }.destructured
+    val (high, low) = checkNotNull(TODAY.find(answer)) { "apksim: $answer" }.destructured
+    return buildJsonObject {
+      put("available", on == "on")
+      put("condition", CONDITIONS.indexOf(condition))
+      put("temperature", temperature.toInt())
+      put("temperatureHigh", high.toInt())
+      put("temperatureLow", low.toInt())
+      put("temperatureUnit", unit)
+      put("chanceOfPrecipitation", precipitation.toInt())
+      put("uvIndex", uv.toInt())
+    }
+  }
+
+  private fun fahrenheit(unit: JsonPrimitive?): Boolean =
+    when (unit?.contentOrNull?.uppercase()) {
+      "F",
+      "FAHRENHEIT" -> true
+      "C",
+      "CELSIUS" -> false
+      else -> throw IllegalArgumentException("weather: `temperatureUnit` is C or F, not $unit")
+    }
+
+  /** By name, or by its number in the Watch Face Format. */
+  private fun weatherCondition(condition: JsonPrimitive?): String {
+    val name = condition?.contentOrNull.orEmpty().lowercase().replace('_', '-').replace(' ', '-')
+    return CONDITIONS.getOrNull(name.toIntOrNull() ?: CONDITIONS.indexOf(name))
+      ?: throw IllegalArgumentException(
+        "weather: a condition is one of ${CONDITIONS.joinToString()}, not $condition",
+      )
+  }
+
+  private fun JsonObject.forecasts(key: String, fields: Set<String>): List<JsonObject> {
+    val list = (this[key] ?: return emptyList()) as? JsonArray
+    return requireNotNull(list) { "weather: `$key` is an array" }
+      .map { it.jsonObject }
+      .onEach {
+        val unsupported = it.keys - fields
+        require(unsupported.isEmpty()) {
+          "weather: the aglose backend's `$key` do not take ${unsupported.sorted().joinToString()}"
+        }
+        require((it.keys - setOf("hour", "day")).isNotEmpty()) {
+          "weather: an empty entry in `$key`"
+        }
+      }
   }
 
   private fun accel(request: JsonObject): JsonObject {
@@ -482,7 +593,20 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
       mapOf(
         "location" to setOf("lat", "lng", "route", "loop", "op"),
         "network" to setOf("mode", "wifi", "data", "latencyMs", "kbps"),
-        "health" to setOf("heartRate", "steps"),
+        "health" to setOf("heartRate", "steps", "stepGoal"),
+        "weather" to
+          setOf(
+            "available",
+            "condition",
+            "temperature",
+            "temperatureHigh",
+            "temperatureLow",
+            "temperatureUnit",
+            "chanceOfPrecipitation",
+            "uvIndex",
+            "hours",
+            "days",
+          ),
         "accel" to setOf("x", "y", "z"),
         "battery" to setOf("level", "plugged", "charging", "powerSave"),
         "rotary" to setOf("delta", "count", "intervalMs"),
@@ -512,6 +636,44 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
 
     /** Its plain `foldable` has no hinge. */
     private const val FOLDABLE = "pixel-10-pro-fold"
+    private val STEP_GOAL = Regex("""steps \d+ of (\d+)""")
+
+    /** The Watch Face Format's conditions, each at its number. */
+    private val CONDITIONS =
+      listOf(
+        "unknown",
+        "clear",
+        "cloudy",
+        "fog",
+        "heavy-rain",
+        "heavy-snow",
+        "rain",
+        "snow",
+        "sunny",
+        "thunderstorm",
+        "sleet",
+        "light-snow",
+        "light-rain",
+        "mist",
+        "partly-cloudy",
+        "windy",
+      )
+    private val WEATHER =
+      Regex("""^weather (on|off) now (\S+) precip (\d+) uv (\d+) temp (-?\d+)([CF])""")
+    private val TODAY = Regex("""; day 0 .*? high (-?\d+)[CF] low (-?\d+)[CF]""")
+    private val HOUR_FIELDS =
+      setOf("hour", "condition", "temperature", "chanceOfPrecipitation", "uvIndex")
+    private val DAY_FIELDS =
+      setOf(
+        "day",
+        "condition",
+        "conditionDay",
+        "conditionNight",
+        "temperatureHigh",
+        "temperatureLow",
+        "chanceOfPrecipitation",
+        "uvIndex",
+      )
     private val PLUGS = listOf("ac", "usb", "wireless")
     private val BATTERY = Regex("""battery: (\d+)%, (\w+).*, saver (on|off)""")
     private val ROUTES = listOf("run", "bike", "drive")

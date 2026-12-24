@@ -316,6 +316,77 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `weather goes in as Celsius and comes back in the watch's unit`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["watch weather"] =
+      "weather on now rain precip 80 uv 1 temp 50F; hour 2 snow precip 80 uv 1 temp 32F; " +
+        "day 0 rain precip 80 uv 1 night rain high 59F low 41F; " +
+        "day 1 sunny precip 80 uv 1 night clear high 68F low 41F"
+    assertEquals(
+      """{"available":true,"condition":6,"temperature":50,"temperatureHigh":59,""" +
+        """"temperatureLow":41,"temperatureUnit":"F","chanceOfPrecipitation":80,"uvIndex":1}""",
+      result(
+        """{"cmd":"weather","condition":"RAIN","temperature":50,"temperatureHigh":59,""" +
+          """"temperatureLow":41,"temperatureUnit":"F","chanceOfPrecipitation":80,"uvIndex":1,""" +
+          """"hours":[{"hour":2,"condition":7,"temperature":32}],""" +
+          """"days":[{"conditionDay":"SUNNY","conditionNight":"clear","temperatureHigh":68},""" +
+          """{"condition":"FOG"}]}""",
+      ),
+    )
+    assertEquals(
+      listOf(
+        "watch weather unit f",
+        "watch weather rain temp 10.00 precip 80 uv 1",
+        "watch weather day 0 high 15.00 low 5.00",
+        "watch weather hour 2 snow temp 0.00",
+        "watch weather day 1 sunny night clear high 20.00",
+        "watch weather day 2 fog",
+        "watch weather",
+      ),
+      app.sent.takeLast(7),
+    )
+    // With no unit given, degrees are in the watch's.
+    result("""{"cmd":"weather","temperature":212,"available":false}""")
+    assertEquals(
+      listOf("watch weather temp 100.00", "watch weather off", "watch weather"),
+      app.sent.takeLast(3),
+    )
+  }
+
+  @Test
+  fun `weather that cannot be set changes nothing`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["watch weather"] =
+      "weather on now clear precip 10 uv 3 temp 21C; " +
+        "day 0 clear precip 10 uv 3 night clear high 24C low 16C"
+    for (request in
+      listOf(
+        """{"cmd":"weather","temperature":3,"hours":[{"condition":"hail"}]}""",
+        """{"cmd":"weather","temperature":3,"days":[{"conditionDay":1,"chanceOfPrecipitationNight":4}]}""",
+        """{"cmd":"weather","temperature":3,"temperatureUnit":"K"}""",
+      )) {
+      assertTrue(error(request).startsWith("weather: "), error(request))
+    }
+    assertTrue(app.sent.none { it.startsWith("watch weather ") })
+  }
+
+  @Test
+  fun `a step goal is set on the watch and read back`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["watch step-goal 8000"] =
+      "watch worn, heart-rate 72, steps 1200 of 8000, interactive"
+    app.answers["sensor"] =
+      "heart_rate: 72.00  [Heart, type 21, on]; steps: 1200.00  [Steps, type 19, on]"
+    assertEquals(
+      """{"heartRate":72,"steps":1200,"stepGoal":8000}""",
+      result("""{"cmd":"health","stepGoal":8000}"""),
+    )
+  }
+
+  @Test
   fun `an intent goes through the device's shell, its activity in the app's own package`() {
     bridge.start(fresh = false)
     val app = apps.single().first
