@@ -74,6 +74,7 @@ internal class AgloseBridge(
 
   fun close() {
     val old = app
+    media.finish("quit")
     retired = old
     old.close()
   }
@@ -87,6 +88,7 @@ internal class AgloseBridge(
     run.pid = started.pid
     started.exit.thenAccept { exit ->
       if (retired === started) return@thenAccept
+      media.finish(AgloseMedia.EXIT)
       emit(
         buildJsonObject {
           put("event", "exit")
@@ -179,6 +181,7 @@ internal class AgloseBridge(
       in AgloseShell.FIELDS -> shell.handle(cmd, request)
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
       in AgloseHealth.FIELDS -> health.handle(request)
+      in AgloseMedia.FIELDS -> media.handle(cmd, request)
       else -> device.handle(cmd, request)
     }
   }
@@ -187,6 +190,7 @@ internal class AgloseBridge(
   private val device = AgloseDevice(watch) { app }
   private val shell = AgloseShell(watch) { app }
   private val health = AgloseHealth { app }
+  private val media = AgloseMedia(event = ::emit) { app }
 
   private fun info(): JsonObject {
     val info = app.info()
@@ -456,8 +460,14 @@ internal class AgloseBridge(
         "broadcast" to ApksimBridge.INTENT_FIELDS,
         "logcat" to AgloseLog.FIELDS,
         "quit" to emptySet(),
-      ) + AgloseShell.FIELDS + AgloseDevice.FIELDS + AgloseWatch.FIELDS + AgloseHealth.FIELDS
+      ) +
+        AgloseShell.FIELDS +
+        AgloseDevice.FIELDS +
+        AgloseWatch.FIELDS +
+        AgloseHealth.FIELDS +
+        AgloseMedia.FIELDS
 
+    private val NO_CAMERA = setOf("wear", "watch", "tv")
     const val PROCESSES = "--processes"
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
@@ -491,8 +501,10 @@ internal class AgloseBridge(
           listOf("--launcher").filter { it in rest } +
           // As the simulator: a component that names a process runs in it, started on first use.
           // A build from before the option runs them all in one, whatever is asked.
-          if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
-          else emptyList()
+          (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
+          else emptyList()) +
+          // A phone has cameras in the simulator too. A watch and a television have none.
+          (if (value("--device") in NO_CAMERA) emptyList() else listOf("--camera", "fake"))
       val window = "--window" in rest
       val frames =
         value("--frames")?.let(::File)

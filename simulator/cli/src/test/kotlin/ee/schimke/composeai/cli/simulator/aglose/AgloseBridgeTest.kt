@@ -591,6 +591,57 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `the cameras see a picture or the test card`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["camera"] = "camera image; open: none"
+    val picture = tmp.newFile("a code.png")
+    app.sent.clear()
+    assertEquals(
+      """{"answer":"camera image; open: none"}""",
+      result("""{"cmd":"camera","image":"$picture"}"""),
+    )
+    result("""{"cmd":"camera","image":null}""")
+    assertEquals(
+      listOf("camera image $picture", "camera", "camera pattern", "camera"),
+      app.sent.toList(),
+    )
+    assertTrue("no such image" in error("""{"cmd":"camera","image":"/none.png"}"""))
+  }
+
+  @Test
+  fun `a recording is kept at its path when it stops, at its limit or with the app`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    val file = File(tmp.root, "movies/a tour.avi")
+    fun start(more: String = "") = result("""{"cmd":"screenrecord","path":"$file"$more}""")
+    assertTrue(""""state":"recording"""" in start())
+    val movie = app.sent.last().removePrefix("record start ")
+    assertTrue(' ' !in movie, movie)
+    assertTrue("is running" in error("""{"cmd":"screenrecord","path":"$file"}"""))
+    File(movie).writeText("frames")
+    assertTrue(""""state":"stopped"""" in result("""{"cmd":"screenrecord","op":"stop"}"""))
+    assertEquals("record stop", app.sent.last())
+    assertEquals("frames", file.readText())
+    assertTrue(!File(movie).exists())
+    assertEquals("""{"state":"idle"}""", result("""{"cmd":"screenrecord"}"""))
+    assertTrue("no recording" in error("""{"cmd":"screenrecord","op":"stop"}"""))
+
+    fun events() = lines().filter { it["event"]?.jsonPrimitive?.content == "screenrecord" }
+    start(""","maxSeconds":1""")
+    val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+    while (events().isEmpty() && System.nanoTime() < end) Thread.sleep(20)
+    assertEquals("timeLimit", events().single()["reason"]?.jsonPrimitive?.content)
+
+    // Turned meanwhile: apksim has stopped by itself, and what there is is kept.
+    app.failures["record stop"] = "not recording"
+    start()
+    bridge.close()
+    assertEquals("quit", events().last()["reason"]?.jsonPrimitive?.content)
+    assertEquals("stopped", events().last()["state"]?.jsonPrimitive?.content)
+  }
+
+  @Test
   fun `an intent goes through the device's shell, its activity in the app's own package`() {
     bridge.start(fresh = false)
     val app = apps.single().first

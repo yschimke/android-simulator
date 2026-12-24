@@ -263,6 +263,12 @@ error here too.
   day as well. The active time runs by itself, and the elevation gained follows
   `absoluteElevationMeters`. There is no `lap` or `permissionLost`. It needs a build of our fork
   later than 2026.12.23.4.
+- `camera` (`image`, or none for the test card; not `video`, `frame`, `live` or `size`): a phone or
+  tablet there has a back and a front camera, a watch and a television have none.
+- `screenrecord` (`start`, `stop`, `status`, `path`, `format`, `fps` up to 30, `maxSeconds`): apksim
+  writes Motion-JPEG, which the host's `ffmpeg` makes an MP4 or GIF of when it stops. Without
+  `ffmpeg`, or with an `.avi` path, the AVI itself is kept. Turning or resizing the display ends the
+  movie there, and the next `stop` keeps what it has.
 - What the app asked for: `permissions` (`grant`, `deny`, `answer`, `reset`), `biometric`
   (`enrolled`, `answer`), `pick` (`files`, `path` or `cancel`, for the one picker that waits; no
   spaces in a path), `notifications` (`op: clear`), `notification` (`tap`, `action`, `dismiss`, and
