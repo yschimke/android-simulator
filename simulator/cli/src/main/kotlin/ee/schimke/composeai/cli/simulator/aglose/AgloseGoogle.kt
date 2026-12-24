@@ -11,14 +11,15 @@ import kotlinx.serialization.json.put
 
 /**
  * Google Play services and the Play Store: purchases, updates and reviews, Maps, the code scanner,
- * accounts, passkeys, Google Pay, ads, SMS codes, location, Block Store, the install referrer and
- * push messages. apksim answers Google's own clients in the app when it is started with [FLAG],
+ * accounts, passkeys, Google Pay, Cast, ads, SMS codes, location, Block Store, the install referrer
+ * and push messages. apksim answers Google's own clients in the app when it is started with [FLAG],
  * which a build older than that does not have.
  *
  * Every reply has apksim's own words as `status`, beside what of them has a field here.
  */
 internal class AgloseGoogle(private val enabled: Boolean, private val app: () -> AgloseApp) {
   private val location = AgloseGmsLocation(app)
+  private val cast = AgloseCast(app)
 
   /**
    * After each start: what apksim shows a sheet for goes through at once, as the simulator has it.
@@ -53,6 +54,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
       "blockstore" -> blockstore(request)
       "sms" -> sms(request)
       "gmsLocation" -> location.handle(request)
+      "cast" -> cast.handle(request)
       "referrer" -> {
         request.string("referrer")?.let { act("referrer ${token("referrer", it)}") }
         buildJsonObject { put("referrer", act("referrer")) }
@@ -564,6 +566,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         "referrer" to setOf("referrer"),
         "sms" to setOf("from", "body"),
         "gmsLocation" to AgloseGmsLocation.FIELDS,
+        "cast" to AgloseCast.FIELDS,
         "firebase" to setOf("action", "data", "notification"),
       )
 

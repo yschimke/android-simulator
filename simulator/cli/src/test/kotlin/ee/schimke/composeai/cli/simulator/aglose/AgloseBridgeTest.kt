@@ -1453,6 +1453,49 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `a Cast session, its receiver and what plays`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    app.answers["cast"] = "receivers=[Living Room TV, Kitchen] session=none messages=[]"
+    assertEquals(
+      """{"castStateName":"NOT_CONNECTED","connected":false,"suspended":false,"devices":[""" +
+        """{"friendlyName":"Living Room TV"},{"friendlyName":"Kitchen"}],"activeDevice":null,""" +
+        """"playerStateName":"IDLE""",
+      googleResult("""{"cmd":"cast"}""").toString().substringBefore("\",\"status\""),
+    )
+    app.answers["cast"] =
+      "receivers=[Living Room TV, Kitchen] session=connected on=\"Kitchen\" app=CC1AD845 volume=25 muted " +
+        "media=paused 1.5/60.0 item=1/2 \"One: a film\" https://media.example/1.mp4 load=fail messages=[ns {\"a\":[1]}]"
+    val state =
+      googleResult(
+        """{"cmd":"cast","action":"connect","device":"Kitchen","volume":0.25,"mute":true,""" +
+          """"positionMs":1500}""",
+      )
+    assertEquals(
+      listOf("cast connect Kitchen", "cast volume 25", "cast mute on", "cast seek 1.5", "cast"),
+      app.sent.takeLast(5),
+    )
+    assertContains(
+      state.toString(),
+      """"castStateName":"CONNECTED","connected":true,"suspended":false""",
+    )
+    assertContains(
+      state.toString(),
+      """"activeDevice":{"friendlyName":"Kitchen"},"volume":0.25,"mute":true,""" +
+        """"playerStateName":"PAUSED","streamPositionMs":1500,"streamDurationMs":60000,""" +
+        """"mediaTitle":"One: a film","contentId":"https://media.example/1.mp4"""",
+    )
+    googleResult("""{"cmd":"cast","action":"clear"}""")
+    assertEquals(
+      listOf("cast disconnect", "cast remove Living Room TV", "cast remove Kitchen") +
+        listOf("cast add Living Room TV", "cast launch ok", "cast load ok", "cast"),
+      app.sent.takeLast(7),
+    )
+    assertContains(googleError("""{"cmd":"cast","action":"volume"}"""), "`volume` is required")
+    assertContains(googleError("""{"cmd":"cast","action":"receiver"}"""), "no receiver")
+  }
+
+  @Test
   fun `Play services' location, activity and geofences`() {
     withGoogle.start(fresh = true)
     val app = google.single()
