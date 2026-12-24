@@ -2141,7 +2141,8 @@ class SimulatorMcp(
           "network and app errors once each with a count; files {op: list|read|write|mkdir|delete|pull|push, path (relative " +
           "to the data dir, /data/data/<pkg>/…, /sdcard/…), to?, from?, text?, recursive?}; " +
           "content {op: query|insert|update|delete, uri, values?, selection?, args?}; network " +
-          "{mode?: wifi|cellular|ethernet|vpn|captive|offline, wifi?, data?, airplane?, " +
+          "{mode?: wifi|cellular|ethernet|vpn|captive|wear|offline, wifi?, bluetooth?, data?, airplane?, " +
+          "mobile?: none|off|auto|on (a watch's LTE), wifiWhenCharging?, " +
           "metered?, cellular?: 5g|lte|3g|2g, latencyMs?, kbps?, block? [hosts], dataSaver?} " +
           "(ConnectivityManager, its callbacks and the app's real traffic: offline, connections " +
           "fail as on a device); networkSecurity {host? (a name or a list), enforce?, " +
@@ -2325,7 +2326,7 @@ class SimulatorMcp(
             "path":{"type":"string"},"to":{"type":"string"},"from":{"type":"string"},"recursive":{"type":"boolean"},
             "values":{"type":["object","array"]},"filters":{"type":"object"},"default":{"type":"string"},"regex":{"type":"string"},"tail":{"type":"integer"},
             "wifi":{"type":"boolean"},"airplane":{"type":"boolean"},"data":{"type":["boolean","string"],"description":"network: mobile data on/off; dataLayer: payload bytes, base64"},
-            "mode":{"type":"string","anyOf":[{"enum":["wifi","cellular","ethernet","vpn","captive","bluetooth","offline","gesture","buttons","none"]},{"type":"string"}],"description":"network: wifi|cellular|ethernet|vpn|captive|bluetooth|offline; navigationBar: gesture|buttons|none; a plugin's own modes"},"metered":{"type":["boolean","null"]},
+            "mode":{"type":"string","anyOf":[{"enum":["wifi","cellular","ethernet","vpn","captive","bluetooth","wear","offline","gesture","buttons","none"]},{"type":"string"}],"description":"network: wifi|cellular|ethernet|vpn|captive|bluetooth|wear|offline (wear: a watch choosing Bluetooth through its phone, then Wi-Fi, then LTE); navigationBar: gesture|buttons|none; a plugin's own modes"},"metered":{"type":["boolean","null"]},"bluetooth":{"type":"boolean","description":"network: the Bluetooth radio"},"mobile":{"type":"string","enum":["none","off","auto","on"],"description":"network: a wear watch's LTE"},"wifiWhenCharging":{"type":"boolean"},
             "cellular":{"type":"string","enum":["5g","lte","3g","2g"]},"downKbps":{"type":"integer"},"upKbps":{"type":"integer"},
             "latencyMs":{"type":"integer"},"kbps":{"type":"integer"},"block":{"type":"array","items":{"type":"string"}},"dataSaver":{"type":"boolean"},
             "networks":{"type":"array","items":{"type":"object"}},"ssid":{"type":"string"},"bssid":{"type":"string"},"rssi":{"type":"integer"},

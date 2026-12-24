@@ -1151,7 +1151,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `query` | `uri`, `projection`?, `selection`?, `args`?, `sort`?, `limit`? | a content provider query |
 | `content` | `op` (`query` / `insert` / `update` / `delete`), `uri`, `values`?, as `query` | provider reads and writes; `values` is `{"col":value}` or `{"col":{"type":"long","value":1}}` |
 | `settings` | `op` (`get` / `put` / `delete`), `namespace` (`system` / `secure` / `global`), `key`, `value`? | `Settings.*`; a put the system acts on is applied (below) |
-| `network` | `mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `bluetooth` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `lanHosts`? (name → address), `dataSaver`? | the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state |
+| `network` | `mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `bluetooth` / `wear` / `offline`), `wifi`?, `bluetooth`?, `data`?, `mobile`? (a `wear` watch's LTE: `none` / `off` / `auto` / `on`), `wifiWhenCharging`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `lanHosts`? (name → address), `dataSaver`? | the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state |
 | `networkSecurity` | `host`? (a name, or a list), `enforce`?, `userCertificates`? (PEM or DER files) | the app's [network security config](#network-security-config) (`source`, `base`, `domainConfigs`, `debugOverrides`), the cleartext requests it refused (`enforcement`) and the handshakes its trust anchors and pins refused (`trust`); with `host`, which configuration each host gets and whether it may use cleartext; with `userCertificates`, the device's user-installed CAs |
 | `hosts` | `allow`? (a host, or a list), `deny`? (a host, or a list), `forget`? (a host, or a list) | answered by the CLI, with `--desktop --host-approval`: the hosts the sandboxed app asked for off `--allow-host` this session (`state` `pending` / `granted` / `denied`, `by`, `port`, the proxy's `connections` and `refused`); `allow` lets one through for the session (its subdomains too) and answers the connections waiting on it, `deny` refuses it, `forget` asks again next time ([below](#as-a-desktop-app)); on sim.coo.ee, the operator's, for an app whose config sets `hostApproval` ([SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md)) |
 | `wifi` | `op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`? | access points in range, the one associated with, and the app's peer-to-peer requests |
@@ -2743,7 +2743,7 @@ string[] int[]`).
 ### Network, Wi-Fi and Bluetooth
 
 The device's radios and what it is connected through, as an app sees them and as its traffic meets
-them. `launch --network wifi|cellular|ethernet|vpn|captive|bluetooth|offline` (with `,airplane`, or
+them. `launch --network wifi|cellular|ethernet|vpn|captive|bluetooth|wear|offline` (with `,airplane`, or
 `airplane` alone) starts in a mode; `network` changes it at run time.
 
 **Networks.** `ConnectivityManager` answers from the simulator's networks, each with consistent
@@ -2757,7 +2757,8 @@ transports, capabilities, link properties (`wlan0`, `rmnet_data0`, `eth0`, `tun0
 | `ethernet` | Ethernet, unmetered | stays in airplane mode |
 | `vpn` | a VPN (`TRANSPORT_VPN` and Wi-Fi, no `NOT_VPN`) over a Wi-Fi network | a `NOT_VPN` request (the default `NetworkRequest`) sees the Wi-Fi network |
 | `captive` | Wi-Fi behind a captive portal: `CAPTIVE_PORTAL`, never `VALIDATED`; no internet | |
-| `bluetooth` | a watch's Bluetooth link to its phone, which proxies its traffic: `TRANSPORT_BLUETOOTH`, unmetered, about 700 / 300 kbps, `bt-pan` | a paired watch's default. Up only while a phone is connected over the Data Layer, and `VALIDATED` with internet only while the phone's own network has it: a phone offline, captive or in airplane mode leaves the watch connected with nothing reachable, and the phone leaving takes the network away (`onLost`). Off the home network: its names do not resolve ([below](#home-network-names)). Gone in airplane mode |
+| `bluetooth` | a watch's Bluetooth link to its phone, which proxies its traffic: `TRANSPORT_BLUETOOTH`, unmetered, about 700 / 300 kbps, `bt-pan` | the link alone, with no other radio. Up only while a phone is connected over the Data Layer, and `VALIDATED` with internet only while the phone's own network has it: a phone offline, captive or in airplane mode leaves the watch connected with nothing reachable, and the phone leaving takes the network away (`onLost`). Off the home network: its names do not resolve ([below](#home-network-names)). Gone in airplane mode |
+| `wear` | what Wear OS would choose: Bluetooth through the phone, else Wi-Fi, else LTE ([below](#a-watchs-networks)) | a paired watch's default |
 | `offline` | none: `getActiveNetwork()` and `getActiveNetworkInfo()` are null | |
 
 `metered` overrides metering (a metered hotspot, an unmetered plan); `downKbps` / `upKbps` override
@@ -2772,13 +2773,12 @@ and `onBlockedStatusChanged`; one that changes is `onCapabilitiesChanged`; one t
 `getNetworkCapabilities` and `NetworkInfo` agree with the callbacks. `dataSaver` sets
 `getRestrictBackgroundStatus` and sends `ACTION_RESTRICT_BACKGROUND_CHANGED`.
 
-**A paired watch** is on `bluetooth`: `--network` names the phone's network (airplane mode is
-both devices'), and the watch reaches the internet only through it, so `--network offline`, or a
-`network` command taking the phone offline at run time, cuts the watch off too. Each device tells
-the other over the Data Layer when its network gains or loses the internet (the hub's frames, not
-seen by apps); the agent playing the phone (`--data-layer agent`) says so with `connect`'s
-`internet` (default true) and `{"cmd":"dataLayer","action":"network","internet":false}`. A watch
-with Wi-Fi of its own is `devices: { watch: { network: { mode: wifi } } }` in a state file.
+**A paired watch** is on `wear` ([below](#a-watchs-networks)): `--network` names the phone's
+network, and `airplane` is both devices'. A phone started `offline` or `captive` starts the watch
+out of reach of Wi-Fi too, so both are cut off. Each device tells the other over the Data Layer when
+its network gains or loses the internet (the hub's frames, not seen by apps); the agent playing the
+phone (`--data-layer agent`) says so with `connect`'s `internet` (default true) and
+`{"cmd":"dataLayer","action":"network","internet":false}`.
 
 **Radios.** `wifi`, `data` and `airplane` are the device's switches, and `airplane_mode_on`,
 `wifi_on`, `mobile_data` and `bluetooth_on` in `Settings.Global` follow them (a `settings put` of
@@ -2803,6 +2803,43 @@ proxies see only the resolver. Server sockets the app opens (an `SSLServerSocket
 through the gate's own factory too, so they can accept once the client factory is set, but the
 connections they accept are not shaped: the client end is. The reply's `traffic` counts what was
 `refused` and `cut`.
+
+#### A watch's networks
+
+In `wear` mode the watch has three radios and picks between them as Wear OS does. Android's guide
+([network access on Wear OS](https://developer.android.com/training/wearables/data/network-access))
+gives the order; the details are those of the connectivity service in the published Wear SDK
+sources (Android 10), and later releases may differ:
+
+| | Comes up | Preferred over |
+| --- | --- | --- |
+| Bluetooth, through the phone | while the phone is connected and has internet itself | Wi-Fi and LTE |
+| Wi-Fi | when Bluetooth has no network, or an app's `requestNetwork` asks for `TRANSPORT_WIFI` | LTE |
+| LTE (`mobile: auto`) | when neither has a network, or an app's `requestNetwork` asks for `TRANSPORT_CELLULAR` | |
+
+So a watch started without its phone is on Wi-Fi, moves to Bluetooth when the phone joins, and
+back when the phone leaves, goes offline or turns its Bluetooth off. A radio an app asked for goes
+off again when the app unregisters its callback, at once: a watch keeps it about 30 seconds more.
+Unlike a watch, a bandwidth asked for in a request turns no radio on.
+
+The options are `network`'s, at run time or in a state file:
+
+- `bluetooth`, `wifi`: each radio's switch.
+- `mobile`: `none` (the default, a watch without LTE), `off`, `auto` or `on` (always up, as the
+  watch's Mobile setting). `launch --network wifi,lte` starts the paired watch with `auto`. Mobile
+  `data` off, or airplane mode, takes it away.
+- `wifi disconnect`: no Wi-Fi network in reach, so LTE takes over if there is one.
+  `launch --network wear,no-wifi` starts a watch that way.
+- `wifiWhenCharging`: a watch on a charger turns Wi-Fi on and prefers it to Bluetooth. Wear OS does
+  this by default. Here it is off, because a simulated device starts on a charger.
+
+```yaml
+devices:
+  watch:
+    network: { mobile: auto, bluetooth: false }   # an LTE watch, out and about
+```
+
+A watch launched alone is on plain `wifi`; `launch --network wear` gives it these rules.
 
 #### Home network names
 

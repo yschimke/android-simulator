@@ -95,8 +95,7 @@ public final class WifiSim {
   }
 
   private boolean connected() {
-    NetworkModel m = network.model;
-    return m.wifiRadio && m.wifiConnected && m.mode.usesWifi();
+    return network.model.networks().contains(NetworkModel.Transport.WIFI);
   }
 
   // ---------------------------------------------------------------------------------------------

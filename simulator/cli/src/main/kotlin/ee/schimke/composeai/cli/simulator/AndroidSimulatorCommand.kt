@@ -4317,7 +4317,19 @@ class AndroidSimulatorCommand(
      * control channel's `network` command switches between at run time.
      */
     val NETWORK_MODES =
-      listOf("wifi", "cellular", "ethernet", "vpn", "captive", "bluetooth", "offline", "airplane")
+      listOf(
+        "wifi",
+        "cellular",
+        "ethernet",
+        "vpn",
+        "captive",
+        "bluetooth",
+        "wear",
+        "offline",
+        "airplane",
+        "lte",
+        "no-wifi",
+      )
 
     /**
      * The display's size in pixels and its density, from Robolectric qualifiers
@@ -4871,7 +4883,9 @@ class AndroidSimulatorCommand(
         --network <mode>      Start on wifi (default), cellular (metered), ethernet, vpn,
                               captive (Wi-Fi without internet) or offline; add ,airplane
                               (or just airplane) for airplane mode. Offline, the app's
-                              real connections fail as on a device.
+                              real connections fail as on a device. A paired watch is on
+                              wear: Bluetooth through its phone, else Wi-Fi, else LTE if
+                              ,lte gives it that radio.
         --location <place>    Default startup location: a city name (e.g. London, New York,
                               Tokyo), coordinates `lat,lng`, or `none` (default: Mountain View,
                               matching the Android Emulator; or $LOCATION_ENV). Offline Geocoder

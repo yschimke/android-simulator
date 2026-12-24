@@ -286,8 +286,11 @@
     "networkEntry": {
       "type": "object",
       "properties": {
-        "mode": { "enum": ["wifi", "cellular", "ethernet", "vpn", "captive", "bluetooth", "offline"] },
+        "mode": { "enum": ["wifi", "cellular", "ethernet", "vpn", "captive", "bluetooth", "wear", "offline"] },
         "wifi": { "type": "boolean" },
+        "bluetooth": { "type": "boolean" },
+        "mobile": { "description": "A `wear` watch's LTE.", "enum": ["none", "off", "auto", "on"] },
+        "wifiWhenCharging": { "description": "A `wear` watch on a charger prefers Wi-Fi to Bluetooth.", "type": "boolean" },
         "data": { "type": "boolean" },
         "airplane": { "type": "boolean" },
         "metered": { "type": "boolean" },

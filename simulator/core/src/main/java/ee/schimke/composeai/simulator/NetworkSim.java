@@ -143,17 +143,22 @@ public final class NetworkSim {
   /**
    * Creates the networks before the application's {@code onCreate()}, from {@code launch --network}
    * ({@code composeai.simulator.network}): a mode, {@code airplane}, or both ({@code
-   * cellular,airplane}). Wi-Fi by default.
+   * cellular,airplane}). Wi-Fi by default. For a watch on {@code wear}, {@code lte} gives it a
+   * cellular radio and {@code no-wifi} puts it out of reach of any Wi-Fi network.
    */
   static void connect(Application app) {
     instance = new NetworkSim(app);
     String launch = System.getProperty("composeai.simulator.network", "wifi");
+    boolean noWifi = false;
     for (String part : launch.split(",")) {
       String p = part.trim();
       if (p.isEmpty()) continue;
       if (p.equalsIgnoreCase("airplane")) instance.model.airplane(true);
+      else if (p.equalsIgnoreCase("lte")) instance.model.mobile = NetworkModel.Mobile.AUTO;
+      else if (p.equalsIgnoreCase("no-wifi")) noWifi = true;
       else instance.model.mode(Mode.of(p));
     }
+    if (noWifi) instance.model.wifiConnected = false;
     instance.writeSettings();
     instance.apply(false);
     for (JSONObject entry : LaunchState.take("network")) {
@@ -190,13 +195,15 @@ public final class NetworkSim {
   public static boolean sharesInternet() {
     NetworkSim sim = instance;
     // A watch on Bluetooth borrows its phone's link; it has none of its own to share.
-    return sim == null || (sim.model.internet() && sim.model.mode != Mode.BLUETOOTH);
+    return sim == null
+        || (sim.model.internet() && sim.model.defaultTransport() != Transport.BLUETOOTH);
   }
 
   /**
    * A Data Layer peer [node] connected, or its network changed: [internet] is whether its own
    * network reaches the internet; null when it left. A watch's {@code bluetooth} network is up while
-   * a peer is connected, and reaches the internet while one of them does. Call on the main thread.
+   * a peer is connected, and reaches the internet while one of them does; on {@code wear} the watch
+   * chooses again. Call on the main thread.
    */
   public static void peerNetwork(String node, Boolean internet) {
     synchronized (peerInternet) {
@@ -208,10 +215,15 @@ public final class NetworkSim {
     boolean connectedBefore = sim.model.phoneConnected;
     boolean internetBefore = sim.model.phoneInternet;
     sim.readPeers();
-    if (sim.model.mode != Mode.BLUETOOTH) return;
+    if (!sim.followsPhone()) return;
     if (connectedBefore != sim.model.phoneConnected || internetBefore != sim.model.phoneInternet) {
       sim.apply(true);
     }
+  }
+
+  /** Whether this device's networks depend on its phone and the Bluetooth link to it. */
+  private boolean followsPhone() {
+    return model.mode == Mode.BLUETOOTH || model.mode == Mode.WEAR;
   }
 
   private static void runListeners() {
@@ -229,7 +241,7 @@ public final class NetworkSim {
    * phone's peers hear that their Bluetooth link to it did.
    */
   void bluetoothRadioChanged(boolean on) {
-    if (model.mode != Mode.BLUETOOTH) {
+    if (!followsPhone()) {
       runListeners();
       return;
     }
@@ -281,7 +293,14 @@ public final class NetworkSim {
   void attach(Navigator navigator, BluetoothSim bluetooth) {
     this.navigator = navigator;
     this.bluetooth = bluetooth;
+    if (launchBluetooth != null && bluetooth != null) {
+      bluetooth.setEnabled(launchBluetooth);
+      launchBluetooth = null;
+    }
   }
+
+  /** The Bluetooth switch a launch's {@code network} state asked for, before the radio exists. */
+  private Boolean launchBluetooth;
 
   public WifiSim wifi() {
     return wifi;
@@ -298,7 +317,9 @@ public final class NetworkSim {
    * {@code mode}, {@code wifi} / {@code data} / {@code airplane} (radios), {@code metered} (true,
    * false, or null for the transport's own), {@code cellular} (generation), {@code downKbps} /
    * {@code upKbps} (the capabilities' estimates), {@code latencyMs} / {@code kbps} (the real
-   * traffic), {@code block} (hosts), {@code dataSaver}, plus {@code routes} / {@code addRoute} /
+   * traffic), {@code block} (hosts), {@code dataSaver}; for a watch on {@code wear}, {@code
+   * bluetooth} (that radio), {@code mobile} (none, off, auto or on: its LTE) and {@code
+   * wifiWhenCharging}; plus {@code routes} / {@code addRoute} /
    * {@code clearRoutes} / {@code replay} / {@code replayMiss} / {@code ignoreQueryParams} / {@code
    * matchBody}. Each optional; returns the state.
    */
@@ -308,6 +329,12 @@ public final class NetworkSim {
     if (c.has("airplane")) setAirplane(c.getBoolean("airplane"));
     if (c.has("wifi")) model.wifiRadio = c.getBoolean("wifi");
     if (c.has("data")) model.data = c.getBoolean("data");
+    if (c.has("mobile")) model.mobile = NetworkModel.Mobile.of(c.getString("mobile"));
+    if (c.has("wifiWhenCharging")) model.wifiWhenCharging = c.getBoolean("wifiWhenCharging");
+    if (c.has("bluetooth")) {
+      if (bluetooth == null) launchBluetooth = c.getBoolean("bluetooth");
+      else bluetooth.setEnabled(c.getBoolean("bluetooth"));
+    }
     if (c.has("metered")) model.metered = c.isNull("metered") ? null : c.getBoolean("metered");
     if (c.has("cellular")) cellular = generation(c.getString("cellular"));
     if (c.has("downKbps")) downKbps = c.getInt("downKbps");
@@ -366,6 +393,8 @@ public final class NetworkSim {
         .put("wifiBeforeAirplane", model.wifiBeforeAirplane)
         .put("associated", model.wifiConnected)
         .put("data", model.data)
+        .put("mobile", model.mobile.id())
+        .put("wifiWhenCharging", model.wifiWhenCharging)
         .put("metered", model.metered)
         .put("cellular", cellular)
         .put("downKbps", downKbps)
@@ -394,6 +423,8 @@ public final class NetworkSim {
       model.wifiBeforeAirplane = part.getBoolean("wifiBeforeAirplane");
       model.wifiConnected = part.getBoolean("associated");
       model.data = part.getBoolean("data");
+      model.mobile = NetworkModel.Mobile.of(part.optString("mobile", model.mobile.id()));
+      model.wifiWhenCharging = part.optBoolean("wifiWhenCharging", model.wifiWhenCharging);
       model.metered = part.isNull("metered") ? null : part.getBoolean("metered");
       cellular = generation(part.getString("cellular"));
       downKbps = part.getInt("downKbps");
@@ -1008,7 +1039,37 @@ public final class NetworkSim {
 
   /** Called on each simulator cycle: callbacks registered since the last one hear the state. */
   void cycle() {
-    sync();
+    if (model.mode == Mode.WEAR && readDemand()) apply(true);
+    else sync();
+  }
+
+  /**
+   * What makes a watch turn a radio on besides losing its phone: apps' outstanding requests, and
+   * the charger. Whether any of it changed.
+   */
+  private boolean readDemand() {
+    boolean wifiWanted = false;
+    boolean cellularWanted = false;
+    synchronized (registrations) {
+      for (Registration r : order) {
+        if (r.kind != Kind.REQUEST || r.request == null) continue;
+        // A named Wi-Fi network is WifiSim's to grant.
+        if (r.request.getNetworkSpecifier() != null) continue;
+        wifiWanted |= r.request.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        cellularWanted |= r.request.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+      }
+    }
+    boolean charging =
+        model.wifiWhenCharging
+            && app.getSystemService(android.os.BatteryManager.class).isCharging();
+    boolean changed =
+        wifiWanted != model.wifiRequested
+            || cellularWanted != model.cellularRequested
+            || charging != model.charging;
+    model.wifiRequested = wifiWanted;
+    model.cellularRequested = cellularWanted;
+    model.charging = charging;
+    return changed;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1029,6 +1090,8 @@ public final class NetworkSim {
         .put("wifi", model.wifiRadio)
         .put("data", model.data)
         .put("bluetooth", bluetooth == null ? null : bluetooth.isOn())
+        .put("mobile", model.mobile.id())
+        .put("wifiWhenCharging", model.wifiWhenCharging)
         .put("connected", def != null)
         .put("internet", model.internet())
         .put("lan", model.onLan())

@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import ee.schimke.composeai.simulator.NetworkModel.Mode;
 import ee.schimke.composeai.simulator.NetworkModel.Transport;
 import java.util.Arrays;
+import java.util.List;
 import org.junit.Test;
 
 public class NetworkModelTest {
@@ -41,6 +42,89 @@ public class NetworkModelTest {
     assertFalse(m.onLan());
     m.mode(Mode.VPN);
     assertTrue(m.onLan());
+  }
+
+  /** A paired watch whose phone is connected and online. */
+  private static NetworkModel watch() {
+    NetworkModel m = new NetworkModel();
+    m.mode(Mode.of("wear"));
+    m.phoneConnected = true;
+    m.phoneInternet = true;
+    return m;
+  }
+
+  @Test
+  public void aWatchPrefersItsPhoneThenWifiThenLte() {
+    NetworkModel m = watch();
+    m.mobile = NetworkModel.Mobile.AUTO;
+    // The other radios rest while the phone is there.
+    assertEquals(List.of(Transport.BLUETOOTH), m.networks());
+    assertFalse(m.onLan());
+    m.phoneConnected = false;
+    assertEquals(List.of(Transport.WIFI), m.networks());
+    assertTrue(m.internet());
+    // Out of reach of Wi-Fi, or with it switched off.
+    m.wifiConnected = false;
+    assertEquals(List.of(Transport.CELLULAR), m.networks());
+    assertTrue(m.isMetered(Transport.CELLULAR));
+    m.wifiConnected = true;
+    m.wifiRadio = false;
+    assertEquals(List.of(Transport.CELLULAR), m.networks());
+    m.phoneConnected = true;
+    assertEquals(List.of(Transport.BLUETOOTH), m.networks());
+  }
+
+  @Test
+  public void aWatchStartedWithoutItsPhoneIsOnWifi() {
+    NetworkModel m = new NetworkModel();
+    m.mode(Mode.WEAR);
+    assertEquals(Transport.WIFI, m.defaultTransport());
+    assertTrue(m.internet());
+  }
+
+  @Test
+  public void aPhoneWithoutInternetOrBluetoothIsNoNetwork() {
+    NetworkModel m = watch();
+    m.phoneInternet = false;
+    assertEquals(List.of(Transport.WIFI), m.networks());
+    m.phoneInternet = true;
+    m.bluetoothRadio = false;
+    assertEquals(List.of(Transport.WIFI), m.networks());
+    // Without LTE nothing is left.
+    m.wifiRadio = false;
+    assertNull(m.defaultTransport());
+    assertFalse(m.internet());
+  }
+
+  @Test
+  public void aWatchTurnsOnARadioAnAppRequests() {
+    NetworkModel m = watch();
+    m.wifiRequested = true;
+    m.cellularRequested = true;
+    // No LTE in this watch.
+    assertEquals(List.of(Transport.WIFI, Transport.BLUETOOTH), m.networks());
+    m.mobile = NetworkModel.Mobile.AUTO;
+    assertEquals(
+        List.of(Transport.CELLULAR, Transport.WIFI, Transport.BLUETOOTH), m.networks());
+    m.mobile = NetworkModel.Mobile.OFF;
+    m.wifiRequested = false;
+    assertEquals(List.of(Transport.BLUETOOTH), m.networks());
+    m.mobile = NetworkModel.Mobile.ON;
+    m.cellularRequested = false;
+    assertEquals(List.of(Transport.CELLULAR, Transport.BLUETOOTH), m.networks());
+    m.airplane(true);
+    assertNull(m.defaultTransport());
+  }
+
+  @Test
+  public void aChargingWatchPrefersWifiOnlyWhenAsked() {
+    NetworkModel m = watch();
+    m.charging = true;
+    assertEquals(Transport.BLUETOOTH, m.defaultTransport());
+    m.wifiWhenCharging = true;
+    assertEquals(List.of(Transport.BLUETOOTH, Transport.WIFI), m.networks());
+    m.charging = false;
+    assertEquals(List.of(Transport.BLUETOOTH), m.networks());
   }
 
   @Test

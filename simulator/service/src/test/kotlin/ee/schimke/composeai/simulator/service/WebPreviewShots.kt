@@ -533,6 +533,19 @@ class WebPreviewShots {
     page.click("#sim-tab-app")
     await("#sim-app section")
     shot("viewer-app", "Viewer: App tools: links, lifecycle, permissions, network, locale")
+    // A watch's network: its three radios, and what it picked with no phone and Wi-Fi off.
+    runtime.answers["network"] =
+      Json.parseToJsonElement(
+        """{"mode":"wear","airplane":false,"wifi":false,"bluetooth":true,"mobile":"auto","wifiWhenCharging":false,"metered":false,"default":"cellular"}""",
+      )
+    page.selectOption("#sim-app-device", "watch")
+    await("#sim-app .note:has-text(\"Connected by: LTE\")")
+    page.evaluate(
+      "[...document.querySelectorAll('#sim-app h3')].find((h) => h.textContent === 'Network').scrollIntoView()",
+    )
+    page.waitForTimeout(200.0)
+    shot("viewer-app-watch-network", "Viewer: App tools, a watch's Bluetooth, Wi-Fi and LTE")
+    runtime.answers.remove("network")
 
     // Storage: the app's preferences, edited in place, and a database's rows. One answer serves
     // each command's list and its read.

@@ -1267,7 +1267,10 @@ class Commands:
         *,
         mode: Any = None,
         wifi: Any = None,
+        bluetooth: Any = None,
         data: Any = None,
+        mobile: Any = None,
+        wifi_when_charging: Any = None,
         airplane: Any = None,
         metered: Any = None,
         cellular: Any = None,
@@ -1284,7 +1287,10 @@ class Commands:
         **args: Any,
     ) -> Any:
         """`network`: the networks, radios and the app's real traffic (below); returns the state
-          mode: wifi / cellular / ethernet / vpn / captive / bluetooth / offline
+          mode: wifi / cellular / ethernet / vpn / captive / bluetooth / wear / offline
+          bluetooth: the Bluetooth radio
+          mobile: none / off / auto / on
+          wifi_when_charging: a `wear` watch on a charger prefers Wi-Fi to Bluetooth
           cellular: `5g` / `lte` / `3g` / `2g`
           block: hosts
           lan_hosts: name → address
@@ -1294,7 +1300,10 @@ class Commands:
             {
                 "mode": mode,
                 "wifi": wifi,
+                "bluetooth": bluetooth,
                 "data": data,
+                "mobile": mobile,
+                "wifiWhenCharging": wifi_when_charging,
                 "airplane": airplane,
                 "metered": metered,
                 "cellular": cellular,
