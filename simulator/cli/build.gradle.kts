@@ -148,6 +148,8 @@ dependencies {
   // simulator's own `--browser device`. Its `org.json` is compile-only (android-all's, in the
   // simulator), so the CLI brings one.
   implementation(project(":simulator-chromium"))
+  // The same rules judge an app on the aglose backend, from what apksim says of its screen.
+  implementation(project(":simulator-findings"))
   implementation(libs.json.org)
 
   implementation(libs.kotlinx.serialization.json)

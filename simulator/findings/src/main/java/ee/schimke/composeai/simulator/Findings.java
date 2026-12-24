@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.json.JSONArray;
@@ -29,7 +30,7 @@ import org.json.JSONObject;
  * <p>Each finding is reported once per rule and subject (the node's label, the stack's app frame)
  * as a {@code finding} event, and kept for the {@code findings} command.
  */
-final class Findings {
+public final class Findings {
 
   static final String PROPERTY = "composeai.simulator.findings";
   static final String IGNORE_PROPERTY = "composeai.simulator.findingsIgnore";
@@ -48,8 +49,8 @@ final class Findings {
   }
 
   /** One rule: what it checks, how bad breaking it is, and what fixes it. */
-  static final class Rule {
-    final String id;
+  public static final class Rule {
+    public final String id;
     final Severity severity;
     final String rule;
 
@@ -88,8 +89,8 @@ final class Findings {
     }
 
     JSONObject toJson() {
-      Protocol.Json json =
-          new Protocol.Json()
+      FindingJson json =
+          new FindingJson()
               .put("id", id)
               .put("severity", severity.json())
               .put("rule", rule)
@@ -97,7 +98,7 @@ final class Findings {
       if (skill != null) {
         json.put(
             "skill",
-            new Protocol.Json()
+            new FindingJson()
                 .put("id", skill)
                 .put("section", section)
                 .put("install", "android skills add " + skill)
@@ -112,7 +113,7 @@ final class Findings {
       "https://developer.android.com/guide/topics/ui/accessibility/apps";
 
   /** Every rule, in the order `findings rules` lists them. */
-  static final List<Rule> RULES =
+  public static final List<Rule> RULES =
       List.of(
           new Rule(
               "crash.uncaught",
@@ -308,7 +309,7 @@ final class Findings {
   }
 
   /** The rule ids [selectors] name: {@code all}, a group, a group with {@code .*}, or an id. */
-  static Set<String> select(String selectors) {
+  public static Set<String> select(String selectors) {
     Set<String> ids = new LinkedHashSet<>();
     if (selectors == null) return ids;
     for (String raw : selectors.split(",")) {
@@ -364,39 +365,39 @@ final class Findings {
   private Supplier<String> context = () -> null;
   private int sequence;
 
-  Findings(Consumer<JSONObject> events, String enable, String ignore) {
+  public Findings(Consumer<JSONObject> events, String enable, String ignore) {
     this.events = events;
     enabled.addAll(select(enable));
     ignored.addAll(select(ignore));
   }
 
   /** The {@link #PROPERTY} and {@link #IGNORE_PROPERTY} selections, installed as current. */
-  static Findings install(Protocol protocol) {
+  static Findings install(BiConsumer<String, JSONObject> events) {
     Findings findings;
     try {
       findings =
           new Findings(
-              line -> protocol.event("finding", line),
+              line -> events.accept("finding", line),
               System.getProperty(PROPERTY),
               System.getProperty(IGNORE_PROPERTY));
     } catch (IllegalArgumentException e) {
       // A misspelt --findings selects nothing rather than ending the session; say so loudly.
       System.err.println("simulator: --findings: " + e.getMessage());
-      protocol.event(
+      events.accept(
           "error",
-          new Protocol.Json().put("kind", "findings").put("message", e.getMessage()).object());
-      findings = new Findings(line -> protocol.event("finding", line), null, null);
+          new FindingJson().put("kind", "findings").put("message", e.getMessage()).object());
+      findings = new Findings(line -> events.accept("finding", line), null, null);
     }
     current = findings;
     return findings;
   }
 
   /** What each finding says it happened in: the top activity, say. */
-  void context(Supplier<String> context) {
+  public void context(Supplier<String> context) {
     this.context = context;
   }
 
-  synchronized boolean on(String id) {
+  public synchronized boolean on(String id) {
     return enabled.contains(id) && !ignored.contains(id);
   }
 
@@ -407,7 +408,7 @@ final class Findings {
   }
 
   /** Whether any hierarchy-snapshot rule is on. */
-  synchronized boolean anySnapshot() {
+  public synchronized boolean anySnapshot() {
     for (Rule rule : RULES) if (rule.snapshot && on(rule.id)) return true;
     return false;
   }
@@ -416,15 +417,15 @@ final class Findings {
    * Records a finding of rule [id] about [subject], once per rule and subject, and reports it.
    * Returns whether it was new. [confidence] is {@code high}, {@code medium} or {@code low}.
    */
-  boolean add(String id, String subject, String summary, String confidence, JSONObject evidence) {
+  public boolean add(String id, String subject, String summary, String confidence, JSONObject evidence) {
     Rule rule = rule(id);
     JSONObject finding;
     synchronized (this) {
       if (!on(id)) return false;
       if (!seen.add(id + "\u0000" + subject)) return false;
       counts.merge(id, 1, Integer::sum);
-      Protocol.Json json =
-          new Protocol.Json()
+      FindingJson json =
+          new FindingJson()
               .put("seq", ++sequence)
               .put("id", id)
               .put("severity", rule.severity.json())
@@ -435,7 +436,7 @@ final class Findings {
       if (rule.skill != null) {
         json.put(
             "skill",
-            new Protocol.Json()
+            new FindingJson()
                 .put("id", rule.skill)
                 .put("section", rule.section)
                 .put("install", "android skills add " + rule.skill)
@@ -465,7 +466,7 @@ final class Findings {
    * every rule. Returns the rules on, the findings after {@code since} (a {@code seq}; all
    * without), {@code next} to pass as the next {@code since}, and a count per rule.
    */
-  synchronized JSONObject command(JSONObject c) throws JSONException {
+  public synchronized JSONObject command(JSONObject c) throws JSONException {
     if (c.optBoolean("reset", false)) {
       enabled.clear();
       ignored.clear();
@@ -485,8 +486,8 @@ final class Findings {
     for (JSONObject finding : kept) if (finding.optLong("seq") > since) found.put(finding);
     JSONArray on = new JSONArray();
     for (Rule rule : RULES) if (on(rule.id)) on.put(rule.id);
-    Protocol.Json result =
-        new Protocol.Json()
+    FindingJson result =
+        new FindingJson()
             .put("enabled", on)
             .put("ignored", new JSONArray(new ArrayList<>(ignored)))
             .put("findings", found)
@@ -513,7 +514,7 @@ final class Findings {
   }
 
   /** The rules ids that are on, for tests and `info`. */
-  synchronized List<String> enabledIds() {
+  public synchronized List<String> enabledIds() {
     List<String> ids = new ArrayList<>();
     for (Rule rule : RULES) if (on(rule.id)) ids.add(rule.id);
     return Collections.unmodifiableList(ids);

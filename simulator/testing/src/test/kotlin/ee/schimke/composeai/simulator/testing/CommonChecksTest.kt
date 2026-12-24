@@ -438,6 +438,23 @@ class CommonChecksTest {
   }
 
   @Test
+  fun aRuleThatTheBackendDoesNotCheckIsSkipped() {
+    val rules = listOf("app.error", "a11y.contrast").map(::JsonPrimitive)
+    val answer = buildJsonObject {
+      put("enabled", JsonArray(rules))
+      put("unchecked", JsonArray(rules.take(1)))
+      put("findings", JsonArray(emptyList()))
+    }
+    val session =
+      object : ee.schimke.composeai.simulator.launch.AppSimulatorSession by NoSession {
+        override fun command(device: AppSimulatorDevice, command: JsonObject, timeoutMillis: Long) =
+          answer
+      }
+    val results = CommonChecks(Simulator(session, EventLog()), File("unused")).findings()
+    assertEquals(listOf(CheckOutcome.SKIPPED, CheckOutcome.PASSED), results.map { it.outcome })
+  }
+
+  @Test
   fun aCheckNameThatIsNoCheckFails() {
     CommonChecks.requireKnown(setOf("firstFrame", "ignoredPermissions"))
     CommonChecks.requireKnown(null)

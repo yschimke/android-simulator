@@ -3,15 +3,18 @@ package ee.schimke.composeai.cli.simulator.aglose
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.ApksimBridge
 import ee.schimke.composeai.cli.simulator.flagValuesAll
+import ee.schimke.composeai.simulator.Findings
 import java.awt.Rectangle
 import java.io.BufferedReader
 import java.io.File
+import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 import kotlin.math.roundToInt
 import kotlin.system.exitProcess
@@ -60,6 +63,9 @@ internal class AgloseBridge(
   private val reload: AgloseReload? = null,
   /** A watch or a television: a `resize` keeps it one. */
   private val kept: Boolean = false,
+  /** The rules of `--findings` and `--findings-ignore`. */
+  rules: String? = null,
+  rulesOff: String? = null,
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
   private lateinit var launched: AgloseApp
@@ -93,6 +99,32 @@ internal class AgloseBridge(
   }
 
   private val log = AgloseLog()
+  private val errors = AgloseErrors { app }
+  private val findings = AgloseFindings(rules, rulesOff, ::emit) { app }
+
+  private val entries = AgloseLogEntries {
+    errors.logged(it)
+    findings.logged(it)
+  }
+
+  /** Judges each screen the app comes to, between requests, once a rule asks for it. */
+  private val watcher by lazy {
+    thread(isDaemon = true, name = "aglose-findings") {
+      while (!ended) {
+        Thread.sleep(AgloseFindings.EVERY_MS)
+        if (!findings.watching() || !turn.tryLock()) continue
+        try {
+          if (!ended) findings.look()
+        } catch (_: IOException) {
+          // The app is ending, or none is in front.
+        } catch (e: RuntimeException) {
+          err.println("aglose-bridge: findings: $e")
+        } finally {
+          turn.unlock()
+        }
+      }
+    }
+  }
 
   /** Starts the app, on the data saved in [from] when there is one, and says `ready`. */
   fun start(fresh: Boolean, from: String? = null) {
@@ -109,6 +141,7 @@ internal class AgloseBridge(
           },
       ),
     )
+    if (findings.watching()) watcher
   }
 
   /** Answers requests until `quit` or [input] ends, then ends the app. */
@@ -120,7 +153,7 @@ internal class AgloseBridge(
         err.println("aglose-bridge: not a JSON object: $line")
         continue
       }
-      turn.withLock { emit(reply(request)) }
+      emit(reply(request))
       if (request.string("cmd") == "quit") break
     }
     turn.withLock {
@@ -130,9 +163,11 @@ internal class AgloseBridge(
     return 0
   }
 
-  /** Held for a request, and by an edit's own reload while it starts the app again. */
+  /**
+   * Held for a request, a window's too, and by an edit's own reload while it starts the app again.
+   */
   private val turn = ReentrantLock()
-  private var ended = false
+  @Volatile private var ended = false
 
   /** `--live`: the sources changed. The app answers requests until the build is done. */
   fun edited() {
@@ -170,12 +205,21 @@ internal class AgloseBridge(
         (permissionPolicy?.let { listOf("--permissions", it) } ?: emptyList()) +
         (device.cutout?.let { listOf("--cutout", it) } ?: emptyList())
     val options = (if (activity) kept else kept + NO_ACTIVITY) + more
-    val started = launch(fresh, options) { log.add(it, run) }
+    val started =
+      launch(fresh, options) {
+        log.add(it, run)
+        entries.add(it)
+      }
     if (car) started.command("car show")
     run.pid = started.pid
     started.exit.thenAccept { exit ->
       if (retired === started) return@thenAccept
       media.finish(AgloseMedia.EXIT)
+      entries.flush()
+      AgloseFindings.stall(exit.reason)?.let {
+        errors.stalled(it)
+        findings.stalled(it)
+      }
       emit(
         buildJsonObject {
           put("event", "exit")
@@ -188,11 +232,17 @@ internal class AgloseBridge(
     read(others.first).ui.started(started)
     if (started.installed != null) others.started()
     started.installed?.follow { if (retired !== started) others.follow(it) }
+    errors.started()
+    findings.started(started)
     onStarted(started)
     return started
   }
 
-  internal fun reply(request: JsonObject): JsonObject {
+  internal fun reply(request: JsonObject): JsonObject =
+    // The log is this bridge's own: a window reads it whatever the app is doing.
+    if (request.string("cmd") == "logcat") answer(request) else turn.withLock { answer(request) }
+
+  private fun answer(request: JsonObject): JsonObject {
     val result = runCatching {
       try {
         others.named(request)?.let(named::set)
@@ -291,6 +341,8 @@ internal class AgloseBridge(
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
       in AgloseHttp.FIELDS -> read(others.current(request)).http.handle(request)
       in AgloseFiles.FIELDS -> files.handle(request)
+      in AgloseErrors.FIELDS -> errors.also { entries.flush() }.handle(request)
+      in AgloseFindings.FIELDS -> findings.handle(request).also { if (findings.watching()) watcher }
       in AgloseData.FIELDS -> data.handle(cmd, request)
       in AgloseSnapshots.FIELDS -> snapshots.handle(request)
       in AgloseBackup.FIELDS -> backup.handle(cmd, request)
@@ -657,6 +709,8 @@ internal class AgloseBridge(
         AgloseHttp.FIELDS +
         AgloseFiles.FIELDS +
         AgloseData.FIELDS +
+        AgloseErrors.FIELDS +
+        AgloseFindings.FIELDS +
         AgloseSnapshots.FIELDS +
         AgloseBackup.FIELDS +
         AgloseReload.FIELDS +
@@ -716,6 +770,14 @@ internal class AgloseBridge(
           ?: runCatching { AgloseInstall().launcher() }.getOrElse { fail(it.message ?: "$it") }
       if (!launcher.canExecute()) fail("not an executable: $launcher")
       val playServices = AgloseGoogle.available(launcher)
+      fun rules(flag: String) =
+        rest
+          .flagValuesAll(flag)
+          .joinToString(",")
+          .ifEmpty { null }
+          ?.also {
+            runCatching { Findings.select(it) }.onFailure { e -> fail("$flag: ${e.message}") }
+          }
       val watchOrTv = KIND in rest || value("--device") in NO_CAMERA
       // Data slots of its own, so `--fresh` never clears what the person's own apksim runs keep.
       val options =
@@ -780,6 +842,8 @@ internal class AgloseBridge(
           packages = packages,
           reload = reload,
           kept = watchOrTv,
+          rules = rules(AgloseFindings.ENABLE),
+          rulesOff = rules(AgloseFindings.IGNORE),
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
@@ -843,6 +907,7 @@ internal class AgloseBridge(
                                        [--network-replay FILE.har]
                                        [--project DIR [--module M] [--variant V]
                                         [--gradle-arg ARG]... [--live]]
+                                       [--findings RULES [--findings-ignore RULES]]
                                        [--frames FILE] [--window]
                                        [--keep-alive] [--no-control]
        android-simulator aglose-bridge --install
@@ -883,6 +948,9 @@ ordinary options.
 --project DIR        the app's Gradle build: the `reload` command builds the APK again and starts the
                      app on it, its data kept. --module (app) and --variant (debug) say which APK
 --live               with --project: reload after every edit to the sources
+--findings RULES     report what is wrong with each screen, and a crash, as `finding` events: all, a
+                     group (a11y) or a rule (a11y.contrast), comma-separated; --findings-ignore
+                     leaves some off
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`

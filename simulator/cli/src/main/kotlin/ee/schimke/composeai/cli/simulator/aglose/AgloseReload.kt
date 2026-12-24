@@ -103,7 +103,8 @@ internal class AgloseReload(
         "$next is $updated, not $running: its data cannot carry over (pass keepData: false)"
       }
     }
-    return replace(next, request) { restart(it, "update") }
+    // The build may write to the same file again, and what runs is compared with that.
+    return replace(if (work == null) next else copy(next), request) { restart(it, "update") }
   }
 
   private fun replace(

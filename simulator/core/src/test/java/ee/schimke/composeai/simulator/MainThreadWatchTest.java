@@ -99,7 +99,7 @@ public class MainThreadWatchTest {
         });
     System.setProperty(Findings.PROPERTY, "anr");
     try {
-      Findings.install(protocol);
+      Findings.install(protocol::event);
     } finally {
       System.clearProperty(Findings.PROPERTY);
     }
@@ -154,7 +154,7 @@ public class MainThreadWatchTest {
         });
     System.setProperty(Findings.PROPERTY, "anr");
     try {
-      Findings.install(protocol);
+      Findings.install(protocol::event);
     } finally {
       System.clearProperty(Findings.PROPERTY);
     }

@@ -190,12 +190,12 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--findings`, `--findings-ignore`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,
 stays in this simulator and says why, and `--backend robolectric` puts one launch
-back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check --backend aglose` runs the common checks there; `findings`, which it has no command for, is skipped with the reason. `scenario`, `privacy` and `compare`'s other side always use this simulator.
+back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
 
 [Live reload](#live-reload) there is simpler. `reload` and `--live` always have Gradle build the APK
@@ -307,6 +307,18 @@ error here too.
   SharedPreferences. A DataStore is only read there, and proto and MMKV stores are listed or left
   out, not read. After a `db` write, a screen that watches a Room query updates when the app itself
   writes next, not at once. They need a build with apksim's `db` and `prefs` commands.
+- `content` (and `query`): `query`, `insert`, `update` and `delete` on any provider the app can reach. apksim
+  has no `content://settings`: that is `settings`. It needs a build with apksim's `content` command.
+- `errors` (`list`, `clear`): the app's own from its log, its crashes and hangs, the requests that
+  failed (the newest few by name, the rest under `dropped`), and as `simulator` the framework's
+  native methods that apksim has nothing behind. apksim's own counts start again when the app does.
+- `findings`, with the `finding` event and `--findings` at launch: the simulator's own rules, on
+  apksim's accessibility tree, insets and screenshot. The screen is judged by itself when it comes
+  to rest. `anr.main-stall` is only reported when a hang ends the app (`--anr-timeout`), and since apksim does
+  not say how large a text is, `a11y.contrast` holds large text to 4.5:1 too. `unchecked` in the answer
+  names the rules that are on and that nothing there checks: `app.error`, `app.fgs-not-started`,
+  `state.unparcelable`, `perm.ignored`, `anr.main-thread-blocking`, `compose.recomposition-loop`,
+  `back.predictive-disabled`, `a11y.unreachable`, `a11y.focus-trap` and `a11y.invisible-focus`.
 - [What the app sends](#inspecting-traffic), `http`: `record`, `clear`, `exchange`, `limit`, `har` (a
   path) and `routes`, `addRoute`, `clearRoutes`, with the `http` event. apksim's own inspector reads
   the traffic, so some things differ. Requests to `localhost` and `127.0.0.1` are neither listed nor
@@ -438,6 +450,9 @@ surfaces can evolve independently while `:simulator-host` stages them together i
   modules into the `firebase` control-channel command.
 - `:simulator-host` — thin composition root (`Session`, `SimulatorControl`, `SimulatorSandbox`,
   `LaunchMain`, `-javaagent` hot swap, and `META-INF/services`) that exports all modules.
+- `:simulator-findings` — what a run noticed: the runtime findings' rules (`Findings`, `FindingScan`)
+  and the error report (`ErrorReport`). Plain Java on the JDK and `org.json`, for the simulator JVM
+  and for the CLI, which judges an app on the aglose backend with it.
 - `:simulator-chromium` — the host Chromium of the browser modes: finding one (`ChromiumFinder`),
   launching it (`Chromium`), its DevTools client (`Cdp`), and the guard that keeps a page's
   navigation to an app's scheme from Chromium (`ExternalNavigations`). Plain Java on the JDK and
