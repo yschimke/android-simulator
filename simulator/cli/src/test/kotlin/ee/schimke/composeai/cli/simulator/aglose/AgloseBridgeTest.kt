@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.PrintStream
+import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -15,6 +16,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -39,11 +41,15 @@ class AgloseBridgeTest {
     var activity = "app.Main"
     val answers: MutableMap<String, String> = ConcurrentHashMap()
     val failures = mutableMapOf("key NOPE" to "key: unknown key: NOPE")
+    var onCommand: (String) -> String? = { null }
     val shells = mutableListOf<List<String>>()
     val shellAnswers = mutableMapOf<String, String>()
 
     override fun command(line: String): String {
       sent += line
+      onCommand(line)?.let {
+        return it
+      }
       return when {
         line == "ping" -> "pong"
         line.startsWith("ui find enabled=true") ->
@@ -1541,6 +1547,45 @@ class AgloseBridgeTest {
     assertEquals(listOf(".lock"), data.list()?.toList())
     fields("""{"cmd":"clearData"}""")
     assertEquals(2, apps.size)
+  }
+
+  @Test
+  fun `snapshots are saved by name, listed, deleted, and are the first start's alone`() {
+    bridge.start(fresh = true, from = "/saved")
+    assertEquals(listOf("--data-from", "/saved"), started.last())
+    fields("""{"cmd":"restart"}""")
+    assertEquals(emptyList(), started.last())
+
+    val root = Files.createTempDirectory("snap shots").toFile()
+    val app = FakeApp(pid = 9)
+    val snapshots = AgloseSnapshots({ root }) { app }
+    fun send(line: String) = snapshots.handle(Json.parseToJsonElement(line).jsonObject)
+    app.onCommand = { line ->
+      if (line.startsWith("data save ")) {
+        val dir = File(line.removePrefix("data save ").replace("%20", " "))
+        dir.mkdirs()
+        dir.resolve("apksim-data.json").writeText("{}")
+        """{"package":"com.example","versionCode":7,"permissions":[],"path":"$dir","files":3}"""
+      } else null
+    }
+    val pkg = app.info().packageName
+    val saved = send("""{"save":"on"}""")
+    val dir = root.resolve(pkg).resolve("on")
+    assertEquals(dir.path, saved.string("path"))
+    assertEquals("aglose", saved.string("backend"))
+    assertEquals(3, saved.int("files"))
+    assertTrue(dir.resolve("snapshot.json").isFile)
+    assertContains(assertFails { send("""{"save":"on"}""") }.message!!, "overwrite")
+    assertContains(assertFails { send("""{"save":"../on"}""") }.message!!, "a snapshot name")
+    send("""{"save":"on","overwrite":true}""")
+    root.resolve("$pkg/theirs").mkdirs()
+    val listed = send("{}").getValue("snapshots").jsonArray.map { it.jsonObject }
+    assertEquals(listOf("on", "theirs"), listed.map { it.string("name") })
+    assertEquals(listOf("aglose", "robolectric"), listed.map { it.string("backend") })
+    send("""{"delete":"on"}""")
+    assertContains(assertFails { send("""{"delete":"on"}""") }.message!!, "no snapshot")
+    assertEquals(listOf("theirs"), root.resolve(pkg).list()?.toList())
+    root.deleteRecursively()
   }
 
   @Test

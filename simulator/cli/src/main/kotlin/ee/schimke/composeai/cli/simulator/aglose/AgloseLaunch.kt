@@ -4,6 +4,7 @@ import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.DwfRuntimeCommand
 import ee.schimke.composeai.cli.simulator.LaunchTopology
 import ee.schimke.composeai.cli.simulator.ManifestSignals
+import ee.schimke.composeai.cli.simulator.NamedSnapshots
 import ee.schimke.composeai.cli.simulator.StateFiles
 import ee.schimke.composeai.cli.simulator.device.Jdwp
 import ee.schimke.composeai.cli.simulator.flagValuesAll
@@ -68,6 +69,10 @@ internal sealed interface AgloseLaunch {
           ?: false
       },
       cutouts: () -> Boolean = { takes(env, "--cutout") },
+      snapshot: (name: String, apk: File) -> File = { name, apk ->
+        NamedSnapshots.resolve(name, ApkFormFactor.packageOf(apk))
+      },
+      startsFromData: () -> Boolean = { takes(env, AgloseSnapshots.FROM) },
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }
@@ -94,6 +99,8 @@ internal sealed interface AgloseLaunch {
             glasses,
             stopsClock,
             cutouts,
+            snapshot,
+            startsFromData,
           )
         unavailable()?.let { throw Unsupported(it) }
         Aglose(bridgeArgs)
@@ -118,6 +125,8 @@ internal sealed interface AgloseLaunch {
       glasses: () -> Boolean,
       stopsClock: () -> Boolean,
       cutouts: () -> Boolean,
+      snapshot: (String, File) -> File,
+      startsFromData: () -> Boolean,
     ): List<String> {
       var apk: File? = null
       var control = false
@@ -135,6 +144,7 @@ internal sealed interface AgloseLaunch {
       var face: String? = null
       var runtime: String? = null
       var oneProcess = false
+      var from: String? = null
       val network = mutableListOf<String>()
       var i = 0
       while (i < args.size) {
@@ -212,6 +222,7 @@ internal sealed interface AgloseLaunch {
           "--watchface" -> face = value()
           "--dwf-runtime" -> runtime = value()
           "--one-process" -> oneProcess = true
+          "--from-snapshot" -> from = value()
           AgloseBridge.INSPECT,
           AgloseBridge.NO_INSPECT -> network += flag
           AgloseBridge.REPLAY -> network += listOf(flag, value())
@@ -293,10 +304,12 @@ internal sealed interface AgloseLaunch {
           "this apksim build shows no watch faces; name one with ${AgloseBridge.LAUNCHER_ENV}",
         )
       }
+      val data = from?.let { saved(it, file, snapshot, startsFromData) }
       return buildList {
         add(file.path)
         // A launch starts with no data, as the simulator's does; a `restart` keeps it.
         add("--fresh")
+        data?.let { addAll(listOf(AgloseSnapshots.FROM, it.path)) }
         addAll(screen)
         display.locale?.let { addAll(listOf("--locale", it)) }
         display.appearance?.let { addAll(listOf("--appearance", it)) }
@@ -325,6 +338,28 @@ internal sealed interface AgloseLaunch {
         // Its last activity finished, or a crash: a client can `restart` it, as in the simulator.
         add(if (control) "--keep-alive" else "--no-control")
       }
+    }
+
+    /** The snapshot that a launch of [apk] starts from, which must be one that apksim saved. */
+    private fun saved(
+      name: String,
+      apk: File,
+      snapshot: (String, File) -> File,
+      startsFromData: () -> Boolean,
+    ): File {
+      if (!startsFromData()) {
+        throw Unsupported(
+          "this apksim build has no snapshots; name one with ${AgloseBridge.LAUNCHER_ENV}",
+        )
+      }
+      val dir = runCatching {
+        snapshot(name, apk)
+      }
+        .getOrElse { throw Unsupported(it.message ?: "$it") }
+      if (!dir.resolve(AgloseSnapshots.ABOUT).isFile) {
+        throw Unsupported("the snapshot $dir was saved in the simulator, not on apksim")
+      }
+      return dir
     }
 
     /** What of the `--state` files apksim starts with: a clock, and nothing else yet. */
