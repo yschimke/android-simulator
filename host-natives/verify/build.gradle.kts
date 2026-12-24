@@ -77,7 +77,7 @@ val sqlCipherAars =
   configurations.create("sqlCipherAars") {
     isTransitive = false
     dependencies.add(project.dependencies.create("net.zetetic:sqlcipher-android:$sqlCipherVersion@aar"))
-    dependencies.add(project.dependencies.create("androidx.sqlite:sqlite-android:2.7.0@aar"))
+    dependencies.add(project.dependencies.create("androidx.sqlite:sqlite-android:2.7.1@aar"))
   }
 val sqlCipherDir: File =
   (findProperty("sqlCipherDir") as String?)?.let(::File)
