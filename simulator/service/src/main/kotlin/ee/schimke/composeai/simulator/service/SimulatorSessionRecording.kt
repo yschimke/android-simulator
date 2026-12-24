@@ -21,9 +21,9 @@ import kotlinx.serialization.json.intOrNull
  * `<name>.state.yaml` it starts from when there is one), so `--scenario` replays the file with the
  * scenario's selectors rather than the recorded coordinates.
  *
- * The screen comes from the device's [SimulatorRemoteDisplay], as `?render=rc` draws it: a version
- * each time the device draws a new frame. Typed text is withheld from the input records, as a
- * recording keeps it by default; the scenario, which needs it to replay, keeps it.
+ * The screen comes from the device's [SimulatorRemoteDisplay], as Remote Compose documents: a
+ * version each time the device draws a new frame. Typed text is withheld from the input records, as
+ * a recording keeps it by default; the scenario, which needs it to replay, keeps it.
  *
  * Thread-safe: the socket's frame loop and command loop both call it.
  */

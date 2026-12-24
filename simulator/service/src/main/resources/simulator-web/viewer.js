@@ -635,8 +635,7 @@
     ws = new WebSocket(scheme + '//' + location.host + session.socketPath + '?secret=' + encodeURIComponent(session.secret));
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
-      picturesSent = wantPictures();
-      send({ type: 'hello', binary: canBitmap && !!utf8, codecs: ['jpeg', 'png'], ack: true, audio: true, displays: true, pictures: picturesSent });
+      send({ type: 'hello', binary: canBitmap && !!utf8, codecs: ['jpeg', 'png'], ack: true, audio: true, displays: true });
       if (audioEnabled) send({ type: 'audio', enabled: true });
     };
     ws.onmessage = (e) => {
@@ -650,9 +649,6 @@
 
   function ackFrame(seq) { if (seq != null) send({ type: 'frameAck', seq }); }
 
-  // What the screens drew, for a page that measures it (.github/benchmarks/viewer_frontends.js):
-  // `painted` counts the frames drawn to a screen, `paintedAt` is the latest's performance.now().
-  const frameStats = (window.simFrameStats = { painted: 0, paintedAt: 0 });
   function paintFrame(s, source, w, h, seq) {
     if (seq != null && seq < (s.drawnSeq || 0)) return;
     if (seq != null) s.drawnSeq = seq;
@@ -663,286 +659,10 @@
       }
       s.ctx.globalCompositeOperation = 'copy';
       s.ctx.drawImage(source, 0, 0);
-      frameStats.painted++; frameStats.paintedAt = performance.now();
     }
     const nw = w || source.width, nh = h || source.height;
     if (nw && nh && (s.w !== nw || s.h !== nh)) { s.w = nw; s.h = nh; size(s); }
     s.wait.hidden = true;
-  }
-
-  // Experimental (`?render=rc`): a device's own screen drawn by the Remote Compose player from
-  // the service's documents of it, not shown as the frame's picture. A frame still says when the
-  // screen changed; the screen comes as a stream of changesets (below). The
-  // documents' images are URLs, which the player does not fetch yet (rc-players 4.5.2 reads every
-  // bitmap as inline bytes): its paint context is taught to, keeping each image the page has seen.
-  //
-  // The choice is kept in a cookie (`sim-render`), so the next page draws the same way: a page's
-  // `?render=` (`rc`, `cmp`, or `pictures`, the default) wins and is kept, and a page without one
-  // takes the cookie's. An embed takes its address alone: it is in another site's page.
-  const RENDER_COOKIE = 'sim-render';
-  const RENDER_MODES = ['rc', 'cmp'];
-  const renderMode = (() => {
-    const asked = new URLSearchParams(location.search).get('render');
-    if (cfg.embed) return asked;
-    if (asked !== null) {
-      const keep = RENDER_MODES.includes(asked) ? asked : null;
-      document.cookie = RENDER_COOKIE + '=' + (keep || '') + '; path=/; SameSite=Lax; max-age='
-        + (keep ? 60 * 60 * 24 * 365 : 0);
-      return keep;
-    }
-    const kept = document.cookie.split('; ').find((c) => c.startsWith(RENDER_COOKIE + '='));
-    const mode = kept && kept.slice(RENDER_COOKIE.length + 1);
-    return RENDER_MODES.includes(mode) ? mode : null;
-  })();
-  const renderRc = renderMode === 'rc' || renderMode === 'cmp';
-  const rcImages = new Map();
-  function rcTeach(player) {
-    const proto = Object.getPrototypeOf(player.paintContext);
-    if (proto.rcUrlBitmaps) return false;
-    const load = proto.loadBitmap;
-    proto.loadBitmap = function (id, encoding, type, w, h, bytes) {
-      if (encoding !== 1) return load.call(this, id, encoding, type, w, h, bytes);
-      if (this.bitmapPromises.has(id)) return;
-      const url = new TextDecoder().decode(bytes);
-      let image = rcImages.get(url);
-      if (!image) {
-        image = new Promise((resolve) => {
-          const img = new Image();
-          img.onload = () => resolve(img);
-          img.onerror = () => resolve(null);
-          img.src = url;
-        });
-        rcImages.set(url, image);
-        if (rcImages.size > 512) rcImages.delete(rcImages.keys().next().value);
-      }
-      this.bitmapPromises.set(id, image.then((img) => { if (img) this.bitmapCache.set(id, img); }));
-    };
-    proto.rcUrlBitmaps = true;
-    return true;
-  }
-  // The screen as an RC stream (`displayList.rcstream`, rc-players' RC_STREAM.md): the service
-  // sends the first document whole and each after it as a changeset from the one the page holds,
-  // which rc-players' Wasm receiver applies to give the next document to load. A frame says the
-  // screen changed: the page tells the stream, and the service sends what the page lacks once the
-  // page has acked what it shows, skipping the screens it missed. Where the stream cannot open
-  // (no Wasm, no socket), each frame fetches a whole document (`displayList.rc`) instead.
-  // `window.rcStreamStats` counts what came, for a test or a curious reader.
-  const rcStreamStats = (window.rcStreamStats = { documents: 0, changesets: 0, bytes: 0, shown: 0, shownAt: 0, errors: 0, fetched: 0 });
-  let rcReceiver = null;
-  function loadRcReceiver() {
-    if (!rcReceiver) rcReceiver = import('/rc-player/edit-stream/rcEdits.mjs');
-    return rcReceiver;
-  }
-  let rcStreams = 0;
-  // The latest frame's seq goes with the document shown for it, as a picture's goes with it.
-  // A frame that comes while one draws waits, as the latest one: its seq and its size (a rotation).
-  function rcFrame(s, device, w, h, seq) {
-    const rc = s.rc || (s.rc = { busy: false, again: false, seq: 0, w: 0, h: 0, chain: Promise.resolve() });
-    if (rc.dropped) return;
-    if (seq != null && seq > rc.seq) rc.seq = seq;
-    if (w && h) { rc.w = w; rc.h = h; }
-    if (renderMode === 'cmp' && rc.cmp !== null) { cmpFrame(s, rc, device); return; }
-    if (rc.stream === undefined) { rcOpen(s, rc, device); return; }
-    if (rc.stream === 'opening') return;
-    if (rc.stream) {
-      if (rc.stream.readyState === 1) rc.stream.send('frame');
-      return;
-    }
-    if (rc.busy) { rc.again = true; return; }
-    rc.busy = true;
-    rcFetch(s, rc, device).catch((e) => log('render=rc: ' + (e && e.message || e))).finally(() => {
-      rc.busy = false;
-      if (rc.again) { rc.again = false; rcFrame(s, device); }
-    });
-  }
-  async function rcOpen(s, rc, device) {
-    rc.stream = 'opening';
-    let edits;
-    try { edits = await loadRcReceiver(); } catch (e) {
-      if (rc.dropped) return;
-      log('render=rc: no stream receiver, fetching documents (' + (e && e.message || e) + ')');
-      rc.stream = null;
-      rcFrame(s, device);
-      return;
-    }
-    // The screen may have gone, or the session ended, while the receiver loaded.
-    if (rc.dropped || !session) return;
-    const key = 'screen-' + (++rcStreams);
-    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(scheme + '//' + location.host + session.statusPath + '/displayList.rcstream?device=' +
-      encodeURIComponent(device) + '&viewer=1&secret=' + encodeURIComponent(session.secret));
-    socket.binaryType = 'arraybuffer';
-    let opened = false;
-    const flush = () => {
-      for (let up = edits.rcStreamUpstream(key); up; up = edits.rcStreamUpstream(key)) {
-        if (socket.readyState === 1) socket.send(up);
-      }
-    };
-    socket.onopen = () => {
-      if (rc.dropped) { socket.close(); return; }
-      opened = true; rc.stream = socket;
-    };
-    socket.onmessage = (e) => {
-      if (!(e.data instanceof ArrayBuffer)) return;
-      const frame = new Uint8Array(e.data);
-      if (frame[0] === 0x02) rcStreamStats.documents++;
-      else if (frame[0] === 0x03) rcStreamStats.changesets++;
-      rcStreamStats.bytes += frame.byteLength;
-      // In order, one at a time: a version is shown before the next frame is applied.
-      rc.chain = rc.chain.then(async () => {
-        const version = edits.rcStreamReceive(key, frame);
-        if (!version) {
-          const error = edits.rcStreamLastError();
-          if (error) { rcStreamStats.errors++; log('render=rc: ' + error); }
-          flush();
-          return;
-        }
-        flush();
-        await rcShow(s, rc, version.buffer.slice(version.byteOffset, version.byteOffset + version.byteLength), rc.seq);
-        rcStreamStats.shown++; rcStreamStats.shownAt = performance.now();
-        edits.rcStreamShown(key);
-        flush();
-      }).catch((err) => { rcStreamStats.errors++; log('render=rc: ' + (err && err.message || err)); });
-    };
-    rc.socket = socket;
-    socket.onclose = (e) => {
-      edits.rcStreamClose(key);
-      if (rc.dropped || (rc.stream !== socket && rc.stream !== 'opening')) return;
-      // The service closed it on purpose (the session ended, or refused it): it stays closed.
-      if (opened && (e.code === 1000 || e.code === 1008)) { rc.stream = null; return; }
-      // A stream that never opened falls back to documents; one that ends reopens. Either way the
-      // screen is drawn now: the frame that opened it is spent, and a still screen sends no other.
-      rc.stream = opened && session ? undefined : null;
-      if (session) rcFrame(s, device);
-    };
-  }
-  // Every screen's stream and framed player, closed as its screen goes: the screens are rebuilt
-  // when the devices change or the session socket reconnects.
-  function rcDropAll() {
-    screens.forEach((s) => {
-      const rc = s.rc;
-      if (!rc) return;
-      rc.dropped = true;
-      if (rc.socket && rc.socket.readyState <= 1) rc.socket.close();
-      if (rc.cmp && rc.cmp.remove) rc.cmp.remove();
-    });
-    screens.clear();
-  }
-  // Experimental (`?render=cmp`): the screen's RC stream played by rc-players' Compose
-  // Multiplatform player, a Wasm app the service serves from this origin (`/rc-player/cmp/`),
-  // framed over the screen. The player opens the stream itself and the service pushes each new
-  // screen to it, so a frame here only makes the frame: input stays on this page (the frame takes
-  // no pointer), and the picture beneath it stays hidden. Where the service has no CMP player,
-  // `?render=rc` instead. `window.rcPlayerStream` in the frame counts what came.
-  let cmpProbe = null;
-  // The player's files fetched while the app launches, so the frame finds them in the browser's
-  // cache rather than starting its ~23 MB of Wasm and fonts only once the screen's stream exists.
-  // Low priority, read through and dropped: the cache keeps them (the service sends each an ETag
-  // and an hour's max-age). `window.cmpPrewarm` says when they were all in, for a test.
-  const CMP_FILES = ['rcPlayer.mjs', 'rcPlayer.import-object.mjs', 'rcPlayer.js-builtins.mjs',
-    'js-joda.esm.js', 'skiko.mjs', 'rcPlayer.wasm', 'skiko.wasm'];
-  function cmpPrewarm() {
-    const base = '/rc-player/cmp/';
-    const drain = (name) => fetch(base + name, { priority: 'low', credentials: 'same-origin' })
-      .then(async (r) => {
-        if (!r.ok || !r.body) return null;
-        const reader = r.body.getReader();
-        while (!(await reader.read()).done) { /* into the cache, not this page's memory */ }
-        return r;
-      })
-      .catch(() => null);
-    const fonts = fetch(base + 'fonts/fonts.json', { priority: 'low', credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((list) => {
-        const files = new Set();
-        for (const family of (list && list.families) || []) {
-          for (const font of family.fonts || []) if (font.file) files.add('fonts/' + font.file);
-        }
-        return Promise.all([...files].map(drain));
-      })
-      .catch(() => null);
-    window.cmpPrewarm = { done: false };
-    Promise.all(CMP_FILES.map(drain).concat([fonts])).then(() => {
-      window.cmpPrewarm = { done: true, at: performance.now() };
-    });
-  }
-  if (renderMode === 'cmp' && cfg.cmpPlayer) cmpPrewarm();
-  function cmpShown(s) { return !!(s.rc && s.rc.cmp && s.rc.cmp.remove); }
-  function cmpRecording(s) { return !!recorder && cmpShown(s); }
-  // Frames carry pictures only for a page that draws them: an RC mode draws the screen itself and
-  // takes each frame as the signal that it changed (the service then sends the header alone), save
-  // while a recording copies the pictures from beneath the CMP player's frame.
-  let picturesSent = true;
-  function wantPictures() { return !renderRc || (renderMode === 'cmp' && !!recorder); }
-  function syncPictures() {
-    const want = wantPictures();
-    if (want === picturesSent) return;
-    picturesSent = want;
-    send({ type: 'pictures', enabled: want });
-  }
-  function cmpFrame(s, rc, device) {
-    // The frame's size follows the device's (a rotation), as a drawn picture's would.
-    if (rc.w && rc.h && (s.w !== rc.w || s.h !== rc.h)) { s.w = rc.w; s.h = rc.h; size(s); }
-    if (rc.cmp) return;
-    if (rc.cmp === 'checking') return;
-    rc.cmp = 'checking';
-    if (!cmpProbe) cmpProbe = Promise.resolve(!!cfg.cmpPlayer);
-    cmpProbe.then((ok) => {
-      if (rc.dropped || !session) return;
-      if (!ok) {
-        log('render=cmp: the service has no CMP player; playing as render=rc');
-        rc.cmp = null;
-        rcFrame(s, device);
-        return;
-      }
-      const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const stream = scheme + '//' + location.host + session.statusPath + '/displayList.rcstream?device=' +
-        encodeURIComponent(device) + '&viewer=1&secret=' + encodeURIComponent(session.secret);
-      const frame = document.createElement('iframe');
-      frame.className = 'cmp';
-      frame.title = (NAMES[device] || device) + ' screen';
-      frame.setAttribute('tabindex', '-1');
-      frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;background:transparent';
-      frame.onload = () => { s.wait.hidden = true; };
-      // A Google Font a device names comes from this host's cache, once per family.
-      frame.src = '/rc-player/cmp/index.html?stream=' + encodeURIComponent(stream) + '&googleFonts=/fonts/google/';
-      if (s.canvas) s.canvas.style.visibility = 'hidden';
-      if (s.img) s.img.style.visibility = 'hidden';
-      s.screen.appendChild(frame);
-      rc.cmp = frame;
-    });
-  }
-  async function rcFetch(s, rc, device) {
-    const r = await fetch(session.statusPath + '/displayList.rc?device=' + encodeURIComponent(device), {
-      headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    rcStreamStats.fetched++;
-    await rcShow(s, rc, await r.arrayBuffer(), rc.seq);
-    rcStreamStats.shownAt = performance.now();
-  }
-  async function rcShow(s, rc, bytes, seq) {
-    const RC = await loadRcPlayer();
-    if (!rc.canvas) {
-      rc.canvas = document.createElement('canvas');
-      rc.player = new RC.RcdPlayer(rc.canvas);
-      rc.player.pause();
-      rc.player.setDensity(1);
-    }
-    const width = rc.w || s.w, height = rc.h || s.h;
-    if (width && height && (rc.canvas.width !== width || rc.canvas.height !== height)) {
-      rc.canvas.width = width; rc.canvas.height = height;
-    }
-    await rc.player.loadFromArrayBuffer(bytes);
-    // The first document loaded before the player knew URLs: once more.
-    if (rcTeach(rc.player)) await rc.player.loadFromArrayBuffer(bytes);
-    await rc.player.fontsReady();
-    rc.player.repaint();
-    if (s.canvas) {
-      if (s.canvas.isConnected) paintFrame(s, rc.canvas, rc.canvas.width, rc.canvas.height, seq || null);
-    } else {
-      s.img.src = rc.canvas.toDataURL('image/png');
-      s.wait.hidden = true;
-    }
   }
 
   function onBinaryFrame(buf) {
@@ -957,10 +677,6 @@
     }
     const s = screens.get(screenKey(m.device, m.display));
     if (!s) { ackFrame(m.seq); return; }
-    // `?render=cmp` draws in its frame, out of a recording's reach: while one runs, the picture is
-    // drawn too, unseen beneath it, for the recording to copy.
-    if (renderRc && m.display == null) { rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); if (!cmpRecording(s)) { ackFrame(m.seq); return; } }
-    if (m.codec === 'none') { ackFrame(m.seq); return; }
     const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
     createImageBitmap(blob).then((bmp) => {
       if (s.canvas && s.canvas.isConnected) paintFrame(s, bmp, m.widthPx, m.heightPx, m.seq);
@@ -1064,8 +780,6 @@
       }
       case 'frame': {
         const s = screens.get(screenKey(m.device, m.display)); if (!s) { ackFrame(m.seq); break; }
-        if (renderRc && m.display == null) { rcFrame(s, m.device, m.widthPx, m.heightPx, m.seq); if (!cmpRecording(s)) { ackFrame(m.seq); break; } }
-        if (m.codec === 'none') { ackFrame(m.seq); break; }
         const url = 'data:image/' + (m.codec || 'png') + ';base64,' + m.dataBase64;
         if (s.canvas) {
           const i = new Image();
@@ -1569,26 +1283,15 @@
   // needs it.
   let rcPlayer = null;
   function loadRcPlayer() {
-    if (!rcPlayer) rcPlayer = Promise.all([new Promise((resolve, reject) => {
+    if (!rcPlayer) rcPlayer = new Promise((resolve, reject) => {
       if (window.RC && window.RC.RcdPlayer) { resolve(window.RC); return; }
       const script = document.createElement('script');
       script.src = '/rc-player/bundle.js';
       script.onload = () => (window.RC && window.RC.RcdPlayer ? resolve(window.RC) : reject(new Error('no player')));
       script.onerror = () => reject(new Error('the player did not load'));
       document.head.appendChild(script);
-    }), loadRoboto()]).then(([RC]) => RC);
+    });
     return rcPlayer;
-  }
-  // The TypeScript player draws Android's sans-serif as `Roboto, sans-serif`, which few computers
-  // other than Android and some Linux have: elsewhere a Medium (500) title fell back to a system
-  // face's Regular, and a SemiBold (600) one to its Bold. The Roboto Flex the CMP player ships
-  // (served beside it, where the build staged it) is named Roboto here, every weight one variable
-  // file, as the device's Roboto is. Only for `?render=rc` (the control panels draw their own
-  // text). Without it, or if it fails, the system's faces as before.
-  function loadRoboto() {
-    if (renderMode !== 'rc' || !cfg.cmpPlayer || typeof FontFace === 'undefined' || !document.fonts) return Promise.resolve();
-    const face = new FontFace('Roboto', 'url(/rc-player/cmp/fonts/RobotoFlex.ttf)', { weight: '100 1000' });
-    return face.load().then(() => { document.fonts.add(face); }, (e) => { log('Roboto for the RC player: ' + (e && e.message || e)); });
   }
   // An input's edit as the value `controls set` takes, or undefined while it is not one (a
   // half-typed number): the simulator checks the range again.
@@ -1800,7 +1503,7 @@
 
   const foldState = new Map();
   function buildDevices(m) {
-    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); rcDropAll();
+    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
     const allowed = new Set(m.commands);
     for (const d of m.devices) {
       const device = d.device;
@@ -2166,12 +1869,7 @@
     screens.forEach((s) => {
       if (typeof device === 'string' && s.device !== device) return;
       const name = fileStem() + (screens.size > 1 ? (s.fileKey || s.device) + '-' : '') + when + '.png';
-      if (cmpShown(s)) {
-        // The CMP player draws in its frame, which a page cannot read back: the device's own.
-        fetch(session.statusPath + '/screenshot?device=' + encodeURIComponent(s.device), {
-          headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' })
-          .then((r) => (r.ok ? r.blob() : null)).then((blob) => { if (blob) saveBlob(blob, name); }, () => {});
-      } else if (s.canvas) {
+if (s.canvas) {
         if (!s.drawnSeq && s.wait && !s.wait.hidden) return;
         s.canvas.toBlob((blob) => { if (blob) saveBlob(blob, name); }, 'image/png');
       } else if (s.img && s.img.src) {
@@ -2235,7 +1933,6 @@
     };
     rec.start(1000);
     recorder = rec; recordStarted = Date.now();
-    syncPictures();
     loop();
     const btn = $('sim-record'), pill = $('sim-rec-indicator');
     btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.title = 'Stop recording and save the video';
@@ -2253,7 +1950,6 @@
   function stopRecording() {
     if (!recorder) return;
     const rec = recorder; recorder = null;
-    syncPictures();
     cancelAnimationFrame(recordRaf); clearInterval(recordTimer);
     try { if (rec.state !== 'inactive') rec.stop(); } catch (_) {}
     const btn = $('sim-record');
@@ -2310,7 +2006,7 @@
     if (fsOn) exitFull();
     stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; $('sim-desktop').hidden = true; sharingReset(); sideReset(); closeMenus();
     $('sim-audio').hidden = true; $('sim-stop').hidden = true; $('sim-start').hidden = false; $('sim-start').disabled = false;
-    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); rcDropAll();
+    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
     setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);
@@ -2626,7 +2322,7 @@
   }
   // A device's screen as a Remote Compose document (experimental): its drawing operations, with
   // their images in it, which a Remote Compose player draws at any size. The server writes it from
-  // the device's display list (`displayList.rc?whole=true`).
+  // the device's display list (`displayList.rc`).
   async function saveRc(device) {
     closeMenus();
     if (!session) return;
@@ -2636,7 +2332,7 @@
       try {
         // A screen beside the device's own (the glasses) names its display.
         const display = s.display !== undefined ? '&display=' + encodeURIComponent(s.display) : '';
-        const r = await fetch(session.statusPath + '/displayList.rc?whole=true&device=' + encodeURIComponent(s.device) + display, {
+        const r = await fetch(session.statusPath + '/displayList.rc?device=' + encodeURIComponent(s.device) + display, {
           headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         saveBlob(await r.blob(), fileStem() + (screens.size > 1 ? (s.fileKey || s.device) + '-' : '') + when + '.rc');
@@ -2687,34 +2383,8 @@
     if (s.w && s.h) parts.push(s.w + '×' + s.h + ' px');
     if (d.profile) { const p = profileOf(d.profile); if (p) parts.push(p.label); }
     $('sim-status-device').textContent = parts.join(' · ');
-    renderLink();
     $('sim-status-keys').textContent = (screens.size > 1 ? 'Typing goes to the ' + (NAMES[s.device] || s.device).toLowerCase() + ' · ' : 'Click to tap, type to type · ') + 'right-click for more';
   }
-  // A quiet way to try the screen drawn by rc-players' Wasm player (`?render=cmp`), and back. A
-  // link, not a switch: the reload wakes the same launch (`?launch=`), and the page it opens keeps
-  // the choice (`sim-render`, above), back being `?render=pictures`. Shown only where the service
-  // has that player (the page's config says), and not in an embed, whose sessions do not outlive the page.
-  function renderLink() {
-    const a = $('sim-status-render');
-    if (cfg.embed) return;
-    if (!cfg.cmpPlayer) return;
-    // From the address as it is now: it gains `?launch=` once the session starts.
-    const to = new URLSearchParams(params);
-    // From either RC player, back to the pictures: the TypeScript one (`rc`) has no link of its own.
-    const cmp = renderMode !== null;
-    to.set('render', cmp ? 'pictures' : 'cmp');
-    a.href = location.pathname + (to.toString() ? '?' + to : '') + location.hash;
-    // Says how the screen is drawn now, then where the link goes: a bare "Pictures" in an RC mode
-    // read as the mode in use.
-    a.textContent = renderMode === 'cmp' ? 'Wasm player · back to pictures'
-      : renderMode === 'rc' ? 'RC player · back to pictures' : 'Pictures · try the Wasm player';
-    a.title = cmp ? 'The screen is drawn from its RC stream by ' + (renderMode === 'cmp' ? 'the Compose Multiplatform (Wasm) player' : 'the TypeScript Remote Compose player')
-        + '. Show the device\'s own pictures again (the default)'
-      : 'The screen is the device\'s own pictures. Experimental: draw it with the Compose Multiplatform player, compiled to Wasm, from its RC stream';
-    a.hidden = false;
-  }
-  renderLink();
-  $('sim-status-render').addEventListener('click', renderLink);
   $('sim-status-palette').onclick = () => openPalette();
   $('sim-status-help').onclick = () => openKeys();
 

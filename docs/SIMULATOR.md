@@ -4550,8 +4550,9 @@ steps:
   records the session as an [RC stream recording](https://github.com/yschimke/rc-players/blob/main/docs/design/RC_STREAM_RECORDING.md),
   which the viewer saves as `<app>.rcrec` when the recording stops
   (`GET /api/simulator/v1/sessions/{id}/recordings/{recording}.rcrec`, with the session's secret,
-  until the session ends). Each device's screen is a track, a version each time it draws a new frame
-  as `?render=rc` shows it, with the images it names. What the viewer did is in it as input records
+  until the session ends). Each device's screen is a track, a version each time it draws a new frame,
+  as a [Remote Compose document](design/SIMULATOR_DISPLAY_LISTS.md#experimental-remote-compose), with
+  the images it names. What the viewer did is in it as input records
   (taps, touches, swipes, scrolls, rotary, keys and text, with typed text withheld: only its length),
   so a player shows what went on. They don't drive a replay: the recorded scenario goes in as assets
   (`android-simulator:scenario/<name>.yaml`, and `android-simulator:state/<name>.state.yaml`), and

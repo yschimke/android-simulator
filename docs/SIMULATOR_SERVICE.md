@@ -255,11 +255,6 @@ its URL names; a provider font comes from the CSS API's TrueType URL on `fonts.g
 kept only if it is a font file of at most 16 MB. A font that cannot be had is marked missing for a
 day. Without `SIM_FONTS_DIR`, apps have no Google Fonts and fall back, as offline.
 
-A device's display list names text in such a font (`google:<Family>`) rather than sending the
-file, and the cmp player fetches the family from `/fonts/google/<family>/fonts.json` and its faces.
-`sim-web` asks the runner for them (`googleFontManifest`, and `googleFontFile` in 4 MB pieces), so
-it needs no access to the cache; it serves only faces the cache holds for that family.
-
 | Before (no cache) / after | |
 |---|---|
 | Play services provider (the glimmer sample's Google Sans Flex) | ![](design/evidence/simulator-fonts/fonts-play-glimmer.png) |
@@ -328,15 +323,7 @@ An app's config may name where its APKs come from, instead of an upload:
   when the client opts in with `hello`), `event`, `result`, `ended`. Client → server: `hello`
   (`{"type":"hello","binary":true,"codecs":["jpeg","png"],"ack":true}`), `frameAck` (`{"type":"frameAck","seq":…}`),
   `command` (`{"type":"command","cmd":"touch","action":"down","x":…,"y":…,"device":"watch"}`; with
-  an `id` it is answered), `visibility`, `wake`, `requestFrame`, `view`, `pictures`.
-- A page that draws the screen without the frames' pictures (`?render=rc`, an RC player fed by
-  `displayList.rcstream`) says `"pictures":false` in its `hello`, or `{"type":"pictures","enabled":false}`
-  later: its main screens' frames then carry only their header (`codec` `none`, no image), still
-  the signal that the screen changed. `enabled: true` brings the pictures back, the current one at
-  once. Side displays' frames always carry theirs.
-- The page's `?render=` (`rc`, the TypeScript RC player; `cmp`, rc-players' Wasm player; or
-  `pictures`, the default) is kept in a cookie, `sim-render`, so a page opened without one draws the
-  same way. `?render=pictures` forgets it. An embed goes by its address alone.
+  an `id` it is answered), `visibility`, `wake`, `requestFrame`, `view`.
 - While a launch boots, its `stage` (and `GET …/sessions/{id}`) also carries `phase`: `queued`,
   `starting`, `converting`, `jvm` (the simulator's JVM starting), `sandbox` (Robolectric loading
   Android), `application` (providers and `Application.onCreate()`), `firstActivity` (to its first
@@ -358,16 +345,11 @@ An app's config may name where its APKs come from, instead of an upload:
   `swipe_up`, `swipe_down`, `tap`), a viewer command, rather than scrolling or typing.
 - `POST …/commands` (header `X-Simulator-Session-Secret`): one command, answered — the agent's route.
 - `GET …/screenshot?device=watch`: the current PNG.
-- Experimental: `GET …/displayList.rc?device=watch` (the session's secret): the screen as a Remote
-  Compose document, its images URLs under `…/displayList/{device}/{token}/{sha-256}.png`. The
-  viewer page with `?render=rc` draws each device's own screen from these documents with the Remote
-  Compose player, rather than showing the frames' pictures
-  ([design](design/SIMULATOR_DISPLAY_LISTS.md#experimental-remote-compose)). With `&whole=true`,
-  a capture to keep (`<device>.rc`): its images are in the document, so it draws without the
-  service. The capture menu's **Save as Remote Compose** saves one for each screen.
-- Experimental: `WS …/displayList.rcstream?device=watch&secret=` (the session's secret): the
-  screen as an RC stream, the first document whole and each after it as a changeset, which
-  `?render=rc` plays ([design](design/SIMULATOR_DISPLAY_LISTS.md#the-screen-as-an-rc-stream)).
+- Experimental: `GET …/displayList.rc?device=watch` (the session's secret; `&display=` for a screen
+  beside the device's own): the screen as a Remote Compose document to keep (`<device>.rc`), its
+  images in it, so it draws without the service
+  ([design](design/SIMULATOR_DISPLAY_LISTS.md#experimental-remote-compose)). The capture menu's
+  **Save as Remote Compose** saves one for each screen.
 
 In place of `mode`, a start may name each device with its display and API level, and whether it
 starts now:
