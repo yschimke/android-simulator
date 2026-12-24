@@ -20,6 +20,7 @@ class AgloseLaunchTest {
     runtime: File? = null,
     traits: AgloseLaunch.Traits = AgloseLaunch.Traits(),
     glasses: Boolean = true,
+    stopsClock: Boolean = true,
   ) =
     AgloseLaunch.of(
       args.toList(),
@@ -32,6 +33,7 @@ class AgloseLaunchTest {
       watchFaces = { watchFaces },
       traitsOf = { traits },
       glasses = { glasses },
+      stopsClock = { stopsClock },
     )
 
   private fun bridge(
@@ -63,6 +65,34 @@ class AgloseLaunchTest {
     )
     assertEquals(listOf("a.apk", "--fresh", "--window", "--no-control"), bridge("a.apk"))
     assertEquals(listOf("a.apk", "--fresh", "--no-control"), bridge("--headless", "a.apk"))
+  }
+
+  @Test
+  fun `a state file's clock is the one the app starts with, and any other section is refused`() {
+    val file = File.createTempFile("state", ".yaml").apply { deleteOnExit() }
+    fun options(yaml: String): List<String> {
+      file.writeText(yaml)
+      return bridge("a.apk", "--control", "stdio", "--state", file.path).drop(2).dropLast(1)
+    }
+    assertEquals(
+      listOf("--clock", "2026-06-01T07:30:00Z,frozen", "--timezone", "Europe/Paris"),
+      options(
+        "clock:\n  time: \"2026-06-01T09:30:00\"\n  timeZone: Europe/Paris\n  frozen: true\n",
+      ),
+    )
+    assertEquals(
+      listOf("--clock", "2026-06-01T09:30:00Z"),
+      options("clock:\n  time: \"2026-06-01T09:30:00Z\"\n"),
+    )
+    fun refusal(yaml: String, stopsClock: Boolean = true): String {
+      file.writeText(yaml)
+      val launch = of("a.apk", "--state", file.path, "--backend", "aglose", stopsClock = stopsClock)
+      return assertIs<AgloseLaunch.Refused>(launch).message
+    }
+    assertContains(refusal("settings:\n  key: a\n"), "not `settings`")
+    assertContains(refusal("clock:\n  rate: 2\n"), "no `rate`")
+    val stopped = "clock:\n  time: \"2026-06-01T09:30:00Z\"\n  frozen: true\n"
+    assertContains(refusal(stopped, stopsClock = false), "cannot stop its clock")
   }
 
   @Test

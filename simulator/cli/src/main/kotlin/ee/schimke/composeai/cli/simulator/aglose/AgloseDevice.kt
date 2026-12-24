@@ -401,24 +401,19 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
     return buildJsonObject { put("answer", act("fold")) }
   }
 
-  /** Night mode and the language; anything else would need a display of another shape. */
+  /** Night mode, direction and language; anything else would need a display of another shape. */
   private fun qualifiers(request: JsonObject): JsonObject {
     val value = request.required("value")
     require(value.startsWith("+")) { "qualifiers: the aglose backend only adds (`+night`)" }
-    val lines = buildList {
-      var rest = value.drop(1)
-      LOCALE.matchAt(rest, 0)?.let {
-        add("locale ${it.value.replace("-r", "-")}")
-        rest = rest.substring(it.range.last + 1).removePrefix("-")
+    // A language's region is a part of its own: `en-rGB`.
+    val lines =
+      value.drop(1).split(Regex("-(?!r[A-Z]{2}\\b)")).map { part ->
+        QUALIFIERS[part]
+          ?: part.takeIf(LOCALE::matches)?.let { "locale ${it.replace("-r", "-")}" }
+          ?: throw IllegalArgumentException(
+            "qualifiers: the aglose backend takes a language, ${QUALIFIERS.keys.joinToString()}, not $part",
+          )
       }
-      if (rest.isNotEmpty()) {
-        val appearance = mapOf("night" to "dark", "notnight" to "light")[rest]
-        require(appearance != null) {
-          "qualifiers: the aglose backend takes a language, night and notnight, not $rest"
-        }
-        add("appearance $appearance")
-      }
-    }
     lines.forEach(::act)
     return display()
   }
@@ -441,6 +436,13 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
 
   private fun permissions(request: JsonObject): JsonObject {
     if (request.boolean("reset") == true) act("permission reset")
+    val policy = request.string("policy") ?: "grant".takeIf { request.boolean("reset") == true }
+    if (policy != null) {
+      require(policy in POLICIES) {
+        "permissions: `policy` is ${POLICIES.joinToString()}, not $policy"
+      }
+      act("permission policy $policy")
+    }
     request.strings("grant").forEach { act("permission grant $it") }
     request.strings("deny").forEach { act("permission revoke $it") }
     when (val answer = request.string("answer")) {
@@ -647,7 +649,7 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
         "qualifiers" to setOf("value"),
         "timezone" to setOf("value"),
         "clipboard" to setOf("text"),
-        "permissions" to setOf("grant", "deny", "answer", "reset"),
+        "permissions" to setOf("policy", "grant", "deny", "answer", "reset"),
         "biometric" to setOf("answer", "enrolled"),
         "notifications" to setOf("op"),
         "notification" to setOf("key", "op", "index", "text"),
@@ -656,6 +658,16 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
         "services" to emptySet(),
         "jobs" to setOf("run"),
         "alarms" to emptySet(),
+      )
+
+    private val POLICIES = listOf("grant", "deny", "ask")
+
+    private val QUALIFIERS =
+      mapOf(
+        "ldrtl" to "debug rtl on",
+        "ldltr" to "debug rtl off",
+        "night" to "appearance dark",
+        "notnight" to "appearance light",
       )
 
     private const val MS = 1000
