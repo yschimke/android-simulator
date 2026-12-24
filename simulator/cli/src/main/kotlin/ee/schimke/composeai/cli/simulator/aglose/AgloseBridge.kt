@@ -9,6 +9,7 @@ import java.io.File
 import java.io.PrintStream
 import java.nio.file.Files
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import kotlin.math.roundToInt
 import kotlin.system.exitProcess
@@ -62,7 +63,28 @@ internal class AgloseBridge(
   private val app: AgloseApp
     get() = named.get() ?: launched
 
-  private val others = AgloseOtherApps(packages, event = ::emit) { launched }
+  private val others = AgloseOtherApps(packages, event = ::emit, up = ::up) { launched }
+
+  /** What is read from an app by its own numbering of it, so each app's apart. */
+  private inner class Read(view: () -> AgloseApp) {
+    val ui = AgloseUi(view)
+    val http = AgloseHttp(event = ::emit, view)
+  }
+
+  /** By package; the launch's own app has the empty one when it is alone. */
+  private val reads = ConcurrentHashMap<String, Read>()
+
+  private fun read(pkg: String): Read =
+    reads.computeIfAbsent(pkg) { Read { if (pkg.isEmpty()) launched else others.app(pkg) } }
+
+  /** Another app of the device runs, for the first time or again. */
+  private fun up(pkg: String) {
+    val first = !reads.containsKey(pkg)
+    val read = read(pkg)
+    read.ui.started(others.app(pkg))
+    read.http.started(record = first && inspectNetwork)
+  }
+
   private val log = AgloseLog()
 
   /** Starts the app, on the data saved in [from] when there is one, and says `ready`. */
@@ -70,7 +92,7 @@ internal class AgloseBridge(
     // This start's alone: a `restart` keeps the app's own data since, or clears it.
     launched = started(fresh, more = from?.let { listOf(AgloseSnapshots.FROM, it) }.orEmpty())
     google.started()
-    http.started(record = inspectNetwork)
+    read(others.first).http.started(record = inspectNetwork)
     emit(
       JsonObject(
         info() +
@@ -135,7 +157,8 @@ internal class AgloseBridge(
       )
       onAppExit(exit.status)
     }
-    ui.started(started)
+    read(others.first).ui.started(started)
+    if (started.installed != null) others.started()
     started.installed?.follow { if (retired !== started) others.follow(it) }
     onStarted(started)
     return started
@@ -234,11 +257,11 @@ internal class AgloseBridge(
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
       in AgloseFace.FIELDS -> face.handle(request)
       in AgloseHealth.FIELDS -> health.handle(request)
-      in AgloseUi.FIELDS -> ui.handle(cmd, request)
+      in AgloseUi.FIELDS -> read(others.current(request)).ui.handle(cmd, request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
-      in AgloseHttp.FIELDS -> http.handle(request)
+      in AgloseHttp.FIELDS -> read(others.current(request)).http.handle(request)
       in AgloseFiles.FIELDS -> files.handle(request)
       in AgloseData.FIELDS -> data.handle(cmd, request)
       in AgloseSnapshots.FIELDS -> snapshots.handle(request)
@@ -272,9 +295,7 @@ internal class AgloseBridge(
   private val device = AgloseDevice(watch) { app }
   private val shell = AgloseShell(watch) { app }
   private val health = AgloseHealth { app }
-  private val ui = AgloseUi { app }
   private val media = AgloseMedia(event = ::emit) { app }
-  private val http = AgloseHttp(event = ::emit) { app }
   private val files = AgloseFiles { app }
   private val data = AgloseData(files::names) { app }
   private val snapshots = AgloseSnapshots { app }
@@ -496,6 +517,7 @@ internal class AgloseBridge(
   ): JsonObject {
     val start = System.nanoTime()
     close()
+    named.remove() // it was an app of the device that has ended
     launched =
       started(
         fresh = !keepData,
@@ -504,7 +526,7 @@ internal class AgloseBridge(
       )
     google.started()
     size?.let(app::command)
-    http.started(record = false)
+    read(others.first).http.started(record = false)
     return buildJsonObject {
       put("reason", reason)
       put("keptData", keepData)

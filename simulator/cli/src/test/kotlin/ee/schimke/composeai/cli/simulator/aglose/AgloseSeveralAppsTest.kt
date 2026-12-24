@@ -18,7 +18,11 @@ class AgloseSeveralAppsTest {
   private inner class FakeApp(private val name: String?) : AgloseApp {
     override fun command(line: String): String {
       sent += (name ?: "device") to line
-      return if (line.startsWith("info")) "behind=none" else "ok"
+      return when {
+        line.startsWith("info") -> "behind=none"
+        line.startsWith("network exchanges") -> "[]"
+        else -> "ok"
+      }
     }
 
     override fun shell(command: List<String>) = command("shell")
@@ -144,6 +148,29 @@ class AgloseSeveralAppsTest {
     assertFailsWith<IllegalArgumentException> {
       AgloseOtherApps(listOf("a", "a"), {}) { FakeApp(null) }
     }
+  }
+
+  @Test
+  fun `each app's exchanges and toasts are read by its own numbers`() {
+    val up = "shop:background:7:0,wallet:running:8:0"
+    state = state("app front=wallet", up)
+    changed(state)
+    assertContains(sent, "wallet" to "events on")
+    sent.clear()
+    reply("""{"cmd":"http","record":true}""")
+    reply("""{"cmd":"http","record":true,"device":"phone/com.shop"}""")
+    assertEquals(
+      listOf("wallet", "shop"),
+      sent.filter { it.second.startsWith("network exchanges") }.map { it.first }.distinct(),
+    )
+  }
+
+  @Test
+  fun `a restart that names the first app goes on with the new device`() {
+    val answer = reply("""{"cmd":"restart","device":"phone/com.shop"}""")
+    assertEquals(true, answer.boolean("ok"), "$answer")
+    val last = sent.last().first
+    assertEquals("device", last, "asked of the device that ended: $sent")
   }
 
   @Test

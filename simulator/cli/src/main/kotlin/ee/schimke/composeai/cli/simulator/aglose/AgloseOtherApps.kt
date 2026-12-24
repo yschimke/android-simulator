@@ -16,6 +16,8 @@ internal class AgloseOtherApps(
   /** In the order that [AgloseInstalled.state] has the apps; empty with one app. */
   private val packages: List<String>,
   private val event: (JsonObject) -> Unit,
+  /** An app other than the first has started: called with its package once it takes commands. */
+  private val up: (String) -> Unit = {},
   private val device: () -> AgloseApp,
 ) {
   init {
@@ -25,6 +27,21 @@ internal class AgloseOtherApps(
 
   private val installed: AgloseInstalled
     get() = checkNotNull(device().installed) { "this launch has one app" }
+
+  /** The launch's own app; empty when it is the only one. */
+  val first: String = packages.firstOrNull().orEmpty()
+
+  fun app(pkg: String): AgloseApp = installed.app(state(pkg).name)
+
+  /** The app that [request] is for: the one it names, else the one in front. */
+  fun current(request: JsonObject): String {
+    if (packages.isEmpty()) return first
+    packageOf(request)?.let {
+      return it
+    }
+    val front = installed.state().indexOfFirst { it.front }
+    return packages.getOrNull(front) ?: throw AgloseCommandFailed("no app is in front")
+  }
 
   private fun state(pkg: String): AgloseInstalled.State = installed.state()[packages.indexOf(pkg)]
 
@@ -93,12 +110,26 @@ internal class AgloseOtherApps(
     )
   }
 
+  private val running = mutableSetOf<String>()
+
+  /** The device starts, for the first time or again, with its first app. */
+  @Synchronized
+  fun started() {
+    running.clear()
+    running += first
+  }
+
   private var onScreen: String? = null
   private var starting: String? = null
 
   /** The apps' state, at the start and at each change. */
   @Synchronized
   fun follow(apps: List<AgloseInstalled.State>) {
+    for ((pkg, app) in packages.zip(apps)) {
+      if (app.status == STOPPED || app.status == STARTING) running -= pkg
+      // It may end again before it has answered.
+      else if (running.add(pkg)) runCatching { up(pkg) }
+    }
     val front = apps.indexOfFirst { it.front }.takeIf { it >= 0 }
     val up = front?.takeIf { apps[it].status != STARTING }?.let(packages::get)
     val coming = front?.takeIf { apps[it].status == STARTING }?.let(packages::get)
