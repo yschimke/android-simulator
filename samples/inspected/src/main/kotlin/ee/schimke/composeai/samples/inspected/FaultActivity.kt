@@ -9,12 +9,12 @@ import com.android.tracker.Tracker
 import java.io.File
 
 /**
- * `inspected://fault?leak=1&strict=slow|context|unclosed|own&reads=1&send=1`. `leak` keeps the activity in a
- * static, so it is still held once it is closed. `slow` makes one slow call three times and says so
- * (`StrictMode.noteSlowCall`); `context` asks the application for the window manager, which wants an
- * activity; `unclosed` opens a file and a query and closes neither; `own` sets policies of the
- * app's own. `reads` has [Tracker] ask for personal data twice, and `send` has it
- * log the clipboard, keep the device's id hashed in a file, and send both to its host.
+ * `inspected://fault?leak=1&strict=slow|context|unclosed|own&reads=1&send=1`. `leak` keeps the
+ * activity in a static, so it is still held once it is closed. `slow` makes one slow call three
+ * times and says so (`StrictMode.noteSlowCall`); `context` asks the application for the window
+ * manager, which wants an activity; `unclosed` opens a file and a query and closes neither; `own`
+ * sets policies of the app's own. `reads` has [Tracker] ask for personal data twice, and `send` has
+ * it log the clipboard, keep the device's id hashed in a file, and send both to its host.
  */
 class FaultActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {

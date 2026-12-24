@@ -7,8 +7,6 @@ import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.test.AfterTest
-import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -16,7 +14,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import org.junit.After
 import org.junit.Rule
+import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /** The bridge's `privacy`, on answers that apksim and the inspect plugin gave. */
@@ -73,7 +73,7 @@ class AglosePrivacyTest {
     bridge.start(fresh = true)
   }
 
-  @AfterTest
+  @After
   fun end() {
     if (::bridge.isInitialized) bridge.run("".reader().buffered())
   }

@@ -5,8 +5,8 @@ import android.content.Context
 import android.provider.Settings
 
 /**
- * Reads the device's id before anything else, and opens a database as it starts, on the main thread:
- * one place, and many reads of the disk.
+ * Reads the device's id before anything else, and opens a database as it starts, on the main
+ * thread: one place, and many reads of the disk.
  */
 class InspectedApp : Application() {
   override fun attachBaseContext(base: Context) {

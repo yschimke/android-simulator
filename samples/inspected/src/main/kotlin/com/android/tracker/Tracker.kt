@@ -15,7 +15,10 @@ import java.net.URL
 import java.security.MessageDigest
 import kotlin.concurrent.thread
 
-/** A library, by its name one of the platform's: it asks for what a tracker would, and may be refused. */
+/**
+ * A library, by its name one of the platform's: it asks for what a tracker would, and may be
+ * refused.
+ */
 object Tracker {
   fun read(context: Context) {
     ask { context.getSystemService(TelephonyManager::class.java).line1Number }
@@ -28,15 +31,24 @@ object Tracker {
         .getLastKnownLocation(LocationManager.GPS_PROVIDER)
     }
     val phones = ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI
-    ask { context.contentResolver.query(Uri.withAppendedPath(phones, "bob"), null, null, null, null) }
+    ask {
+      context.contentResolver.query(Uri.withAppendedPath(phones, "bob"), null, null, null, null)
+    }
     // Nobody's data.
     ask {
-      context.contentResolver.query(Uri.parse("content://media/external/file"), null, null, null, null)
+      context.contentResolver.query(
+        Uri.parse("content://media/external/file"),
+        null,
+        null,
+        null,
+        null,
+      )
     }
   }
 
   fun send(context: Context) {
-    val id = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+    val id =
+      Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
     val clip =
       context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text ?: ""
     Log.i("Tracker", "copied: $clip")
