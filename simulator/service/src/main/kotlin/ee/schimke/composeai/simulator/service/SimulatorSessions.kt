@@ -197,6 +197,17 @@ class SimulatorSessions(
     val readsLogs: Boolean
       get() = tier == SimulatorControlPolicy.Tier.OPERATOR || resumable
 
+    /**
+     * Whether its viewer may set the watch's own network: anyone on the service's page, not an
+     * embed's visitor. Not of an app its owner keeps without a network (`offline`, `captive`): its
+     * connections are real, and a watch's Wi-Fi or LTE would open them.
+     */
+    val setsWatchNetwork: Boolean
+      get() =
+        kind == Kind.PAGE &&
+          SimulatorDevice.WATCH in devices &&
+          launch.network.split(',').none { it.trim() in setOf("offline", "captive") }
+
     /** Its link for an agent, and who is driving it. */
     internal val sharing = SimulatorSharing()
 

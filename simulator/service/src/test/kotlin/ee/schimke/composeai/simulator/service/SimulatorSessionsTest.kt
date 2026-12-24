@@ -801,6 +801,22 @@ class SimulatorSessionsTest {
     assertTrue(other.stage != SimulatorStage.CLOSED)
   }
 
+  @Test
+  fun `a page's viewer sets a watch's network, unless the app is kept without one`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 8))
+    fun sets(network: String, mode: SimulatorMode, kind: Kind): Boolean {
+      registry.putConfig("demo", SimulatorAppConfig(network = network))
+      val owner = "github:$network-$mode-$kind"
+      val started = pool.start("demo", mode, kind, Tier.VIEWER, owner)
+      return assertIs<SimulatorSessions.Started.Ok>(started).session.setsWatchNetwork
+    }
+    assertTrue(sets("wifi", SimulatorMode.PAIRED, Kind.PAGE))
+    assertTrue(!sets("wifi", SimulatorMode.PHONE, Kind.PAGE), "no watch")
+    assertTrue(!sets("wifi", SimulatorMode.PAIRED, Kind.EMBED), "an embed")
+    assertTrue(!sets("offline", SimulatorMode.PAIRED, Kind.PAGE), "kept offline")
+    assertTrue(!sets("captive", SimulatorMode.PAIRED, Kind.PAGE), "kept behind a portal")
+  }
+
   private fun startGuest(owner: String): SimulatorSessions.Started =
     pool.start("demo", SimulatorMode.PHONE, Kind.PAGE, Tier.VIEWER, owner, guest = true)
 

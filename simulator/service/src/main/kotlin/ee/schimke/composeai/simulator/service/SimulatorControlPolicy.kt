@@ -958,6 +958,36 @@ object SimulatorControlPolicy {
         ),
     )
 
+  private const val NETWORK = "network"
+
+  /**
+   * What a viewer may set of a watch's own network ([SimulatorSessions.Session.setsWatchNetwork]):
+   * its radios and how it picks between them, or no network. Never the phone's.
+   */
+  private val WATCH_NETWORK =
+    Spec(
+      Tier.VIEWER,
+      mapOf(
+        "mode" to Arg.Text(7, setOf("wear", "offline")),
+        "wifi" to Arg.Flag,
+        "bluetooth" to Arg.Flag,
+        "mobile" to Arg.Text(4, setOf("none", "off", "auto", "on")),
+        "wifiWhenCharging" to Arg.Flag,
+        "airplane" to Arg.Flag,
+        "metered" to Arg.Flag,
+      ),
+      devices = setOf(SimulatorDevice.WATCH),
+    )
+
+  /** The fields of `network`'s state a viewer reads: not the hosts and home network names in it. */
+  private val WATCH_NETWORK_STATE = WATCH_NETWORK.args.keys + setOf("default", "internet")
+
+  /** [result], the simulator's answer to [decision], as [tier] may see it. */
+  fun result(decision: Decision.Allowed, tier: Tier, result: JsonElement?): JsonElement? =
+    if (tier == Tier.VIEWER && decision.cmd == NETWORK && result is JsonObject)
+      JsonObject(result.filterKeys { it in WATCH_NETWORK_STATE })
+    else result
+
   /** The largest camera frame a viewer sends: a JPEG of a few hundred kilobytes at most. */
   const val CAMERA_FRAME_BYTES = 1024 * 1024
 
@@ -965,11 +995,15 @@ object SimulatorControlPolicy {
   const val MICROPHONE_SAMPLES_BYTES = 128 * 1024
 
   /**
-   * Command names [tier] may send, for the lane message and the API's discovery; [logs] as [check]
-   * takes it.
+   * Command names [tier] may send, for the lane message and the API's discovery; [logs] and
+   * [watchNetwork] as [check] takes them.
    */
-  fun commands(tier: Tier, logs: Boolean = false): List<String> =
-    SPECS.filter { (cmd, spec) -> allows(tier, spec.tier) || (logs && cmd == LOGCAT) }.keys.sorted()
+  fun commands(tier: Tier, logs: Boolean = false, watchNetwork: Boolean = false): List<String> =
+    SPECS.filter { (cmd, spec) ->
+        allows(tier, spec.tier) || (logs && cmd == LOGCAT) || (watchNetwork && cmd == NETWORK)
+      }
+      .keys
+      .sorted()
 
   private const val LOGCAT = "logcat"
 
@@ -981,17 +1015,22 @@ object SimulatorControlPolicy {
    * a typo is reported rather than silently sent without it.
    *
    * [logs] lets a viewer read the log ([SimulatorSessions.Session.readsLogs]), not clear it.
+   * [watchNetwork] lets one set the watch's network ([WATCH_NETWORK]).
    */
   fun check(
     message: JsonObject,
     devices: List<SimulatorDevice>,
     tier: Tier,
     logs: Boolean = false,
+    watchNetwork: Boolean = false,
   ): Decision {
     val cmd =
       (message["cmd"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         ?: return Decision.Refused("a command needs a \"cmd\"")
-    val spec = SPECS[cmd] ?: return Decision.Refused("\"$cmd\" is not a command this server offers")
+    val spec =
+      WATCH_NETWORK.takeIf { cmd == NETWORK && tier == Tier.VIEWER && watchNetwork }
+        ?: SPECS[cmd]
+        ?: return Decision.Refused("\"$cmd\" is not a command this server offers")
     val readsLog =
       logs &&
         cmd == LOGCAT &&

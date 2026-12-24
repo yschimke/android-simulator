@@ -2770,6 +2770,9 @@
   });
   $('sim-side-close').onclick = () => setSideClosed(true);
   const APP_COMMANDS = ['startActivity', 'launch', 'recreate', 'kill', 'forceStop', 'clearData', 'permissions', 'network', 'qualifiers', 'timezone', 'clipboard', 'notifications'];
+  // Whether [device] takes [cmd]: `commandDevices` names the devices of a command that is not for all.
+  const takes = (m, cmd, device) => (m.commands || []).includes(cmd) && (!(m.commandDevices || {})[cmd] || m.commandDevices[cmd].includes(device));
+  const appDevices = (m) => m.devices.filter((d) => APP_COMMANDS.some((x) => takes(m, x, d.device)));
   function fillDevices(sel, m) {
     const was = sel.value; sel.innerHTML = '';
     m.devices.forEach((d) => { const o = el('option', null, NAMES[d.device] || d.device); o.value = d.device; sel.appendChild(o); });
@@ -2787,9 +2790,9 @@
     $('sim-inspect-heat-mode').hidden = !c.has('data');
     $('sim-inspect-theme-mode').hidden = !c.has('theme');
     if (inspect.mode !== 'views' && !c.has(INSPECT_COMMANDS[inspect.mode])) inspectMode('views');
-    tabButton('app').hidden = !APP_COMMANDS.some((x) => c.has(x));
+    tabButton('app').hidden = !appDevices(m).length;
     tabButton('storage').hidden = !c.has('prefs') && !c.has('db');
-    fillDevices($('sim-inspect-device'), m); fillDevices($('sim-app-device'), m); fillDevices($('sim-storage-device'), m);
+    fillDevices($('sim-inspect-device'), m); fillDevices($('sim-app-device'), { devices: appDevices(m) }); fillDevices($('sim-storage-device'), m);
     inspect.device = $('sim-inspect-device').value;
     renderAppTools(m);
     selectTab(sideTab);
@@ -3411,13 +3414,15 @@
   // The network section shows the picked device's: a watch has its own three radios.
   let appNetwork = null;
   $('sim-app-device').addEventListener('change', () => { if (appNetwork) appNetwork(); });
-  function networkTools(s, { row, out, btn, run }) {
+  function networkTools(m, s, { row, out, btn, run }) {
     const body = el('div'); s.appendChild(body); const o = out(s);
     const press = (b, on) => b.setAttribute('aria-pressed', String(!!on));
     const group = (parent, label) => { const seg = el('span', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', label); parent.appendChild(seg); return seg; };
     return () => {
       const device = appDevice();
       body.innerHTML = ''; o.hidden = true;
+      s.hidden = !takes(m, 'network', device);
+      if (s.hidden) return;
       let state = {}; const shown = [];
       const show = (res) => { if (res && res.ok && res.result) { state = res.result; shown.forEach((f) => f()); } };
       const set = async (args, done) => show(await run(o, 'network', args, done));
@@ -3512,7 +3517,7 @@
       s.addEventListener('toggle', () => {});
       list.appendChild(el('p', 'note', 'Refresh to read what the app has been granted.'));
     }
-    if (c.has('network')) { appNetwork = networkTools(section('Network'), { row, out, btn, run }); appNetwork(); } else appNetwork = null;
+    if (c.has('network')) { appNetwork = networkTools(m, section('Network'), { row, out, btn, run }); appNetwork(); } else appNetwork = null;
     if (c.has('qualifiers') || c.has('timezone')) {
       const s = section('Language and region');
       const chips = (values, onPick, label) => { const r = row(s); r.setAttribute('aria-label', label); values.forEach(([v, text]) => btn(r, text, () => onPick(v))); return r; };

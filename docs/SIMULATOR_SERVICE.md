@@ -93,7 +93,11 @@ Robolectric is not a sandbox: the app's code runs in an ordinary JVM on this hos
    location, Bluetooth devices (peripherals with a GATT server, headphones, RFCOMM), and the app's own
    storage (`prefs`, `datastore` and `db`: its SharedPreferences, DataStore files and SQLite
    databases, by name, never by path; no SQL that attaches another file or loads an extension). Results and events pass through `redact`, which drops path-valued keys and any string
-   naming a host directory; viewers see only listed events and fields.
+   naming a host directory; viewers see only listed events and fields. On the service's own page a
+   viewer may also set the **watch's** network ([`network`](SIMULATOR.md#a-watchs-networks): `mode`
+   `wear` or `offline`, its radios, LTE, metering), and reads back only those and what it is
+   connected by. Not the phone's, not in an embed, and not for an app whose `config.network` is
+   `offline` or `captive`, whose connections would otherwise open.
 3. **A session is a capability.** Its 32-byte secret, returned only to its starter, is required by
    its socket and every per-session route, whatever else the route checks. Its holder can
    make one more, narrower and revocable, for an agent
