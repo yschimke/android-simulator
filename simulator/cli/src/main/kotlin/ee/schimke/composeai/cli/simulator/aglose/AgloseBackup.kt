@@ -53,8 +53,10 @@ internal class AgloseBackup(
   private fun backup(to: File, transport: String): JsonObject {
     val kind =
       requireNotNull(KINDS[transport]) { "a backup's transport is cloud, d2d or reinstall" }
-    require(to.list().isNullOrEmpty()) { "$to is not empty" }
-    if (to.exists()) Files.delete(to.toPath())
+    if (to.exists()) {
+      require(to.isDirectory && to.list()?.isEmpty() == true) { "$to is not an empty directory" }
+      Files.delete(to.toPath())
+    }
     val path = to.path.replace("%", "%25").replace(" ", "%20")
     val answer = runCatching { app().command("data backup $path $kind") }
     val disabled =
@@ -63,7 +65,11 @@ internal class AgloseBackup(
       }
     val saved = answer.getOrNull()?.let { Json.parseToJsonElement(it).jsonObject }.orEmpty()
     val files =
-      to.walkTopDown().filter { it.isFile && it.name != AgloseSnapshots.ABOUT }.toList().sorted()
+      to
+        .walkTopDown()
+        .filter { it.isFile && it != to.resolve(AgloseSnapshots.ABOUT) }
+        .toList()
+        .sorted()
     return buildJsonObject {
       put("hostPath", to.path)
       put("transport", transport)

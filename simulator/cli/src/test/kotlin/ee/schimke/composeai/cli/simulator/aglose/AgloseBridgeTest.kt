@@ -1664,7 +1664,10 @@ class AgloseBridgeTest {
     )
     val none = fields("""{"cmd":"backup","to":"$to/none","transport":"d2d"}""")
     assertEquals("no reason", none.string("disabled"))
-    assertContains(error("""{"cmd":"backup","to":"$to"}"""), "not empty")
+    assertContains(error("""{"cmd":"backup","to":"$to"}"""), "not an empty directory")
+    val taken = tmp.newFile().apply { writeText("mine") }
+    assertContains(error("""{"cmd":"backup","to":"$taken"}"""), "not an empty directory")
+    assertEquals("mine", taken.readText())
     assertContains(error("""{"cmd":"restore","from":"${tmp.root}"}"""), "not one")
     assertEquals("restore", fields("""{"cmd":"restore","from":"$to"}""").string("reason"))
     assertEquals(listOf("--data-from", "$to"), started.last())
