@@ -479,7 +479,21 @@ public final class XrScene {
       captureExecutor = executor;
       onCapture = callback;
     }
-    executor.execute(() -> callback.accept(Node.POINTER_CAPTURE_STATE_ACTIVE));
+    tellCapture(Node.POINTER_CAPTURE_STATE_ACTIVE, executor, callback);
+  }
+
+  /** Whether the pointer is a node's now: not while its scene's activity is behind another. */
+  private static synchronized boolean capturing() {
+    if (captured == null) return false;
+    for (Map.Entry<Activity, Session> e : sessions.entrySet()) {
+      Node scene = e.getValue().scene;
+      if (scene != null && captured.under(scene.state)) return e.getKey() == front;
+    }
+    return true;
+  }
+
+  private static void tellCapture(int state, Executor executor, Consumer<Integer> callback) {
+    executor.execute(() -> callback.accept(state));
   }
 
   public static void stopCapture(SceneNode node) {
@@ -491,7 +505,7 @@ public final class XrScene {
       executor = captureExecutor;
       callback = onCapture;
     }
-    executor.execute(() -> callback.accept(Node.POINTER_CAPTURE_STATE_STOPPED));
+    tellCapture(Node.POINTER_CAPTURE_STATE_STOPPED, executor, callback);
   }
 
   public static List<Node> contentNodes() {
@@ -541,8 +555,14 @@ public final class XrScene {
   private static void front(Activity activity) {
     Activity was = front;
     if (was == activity) return;
+    boolean had = capturing();
     front = activity;
     forget();
+    if (captured != null && capturing() != had)
+      tellCapture(
+          had ? Node.POINTER_CAPTURE_STATE_PAUSED : Node.POINTER_CAPTURE_STATE_ACTIVE,
+          captureExecutor,
+          onCapture);
     changed();
     if (was != null && sessions.containsKey(was)) tellVisibility(was);
     if (activity != null) tellVisibility(activity);
@@ -556,7 +576,9 @@ public final class XrScene {
       if (!e.getKey().isDestroyed()) continue;
       Node scene = e.getValue().scene;
       it.remove();
-      if (scene != null) subscriptions.keySet().removeIf(s -> s.node.under(scene.state));
+      if (scene == null) continue;
+      subscriptions.keySet().removeIf(s -> s.node.under(scene.state));
+      if (captured != null && captured.under(scene.state)) stopCapture(captured);
     }
   }
 
@@ -881,7 +903,8 @@ public final class XrScene {
     if (!spatial()) return;
     synchronized (XrScene.class) {
       SceneNode met = on == null ? null : on.node;
-      SceneNode hears = captured;
+      boolean capturing = capturing();
+      SceneNode hears = capturing ? captured : null;
       for (SceneNode n = met; hears == null && n != null; n = n.parent) {
         if (n.inputListener != null) hears = n;
       }
@@ -908,7 +931,7 @@ public final class XrScene {
               vec(camera.eye),
               vec(direction),
               hit,
-              captured != null
+              capturing
                   ? InputEvent.DISPATCH_FLAG_CAPTURED_POINTER
                   : InputEvent.DISPATCH_FLAG_NONE);
       Consumer<InputEvent> listener = hears.inputListener;
@@ -991,11 +1014,14 @@ public final class XrScene {
     }
     if (!move) {
       Vec3 min = options.getMinimumSize(), max = options.getMaximumSize();
-      to =
-          new float[] {
-            Math.max(min.x, Math.min(max.x, to[0])), Math.max(min.y, Math.min(max.y, to[1])), 0
-          };
-      if (options.getFixedAspectRatio() > 0) to[1] = to[0] / options.getFixedAspectRatio();
+      float ratio = options.getFixedAspectRatio(), least = min.x, most = max.x;
+      if (ratio > 0) {  // the widths whose height is within its limits too
+        least = Math.max(least, min.y * ratio);
+        most = Math.min(most, max.y * ratio);
+      }
+      float width = Math.max(least, Math.min(most, to[0]));
+      float height = ratio > 0 ? width / ratio : Math.max(min.y, Math.min(max.y, to[1]));
+      to = new float[] {width, height, 0};
     }
     Vec3 size = move ? options.getCurrentSize() : vec(to);
     float[][] steps =
