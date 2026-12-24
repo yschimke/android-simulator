@@ -231,7 +231,7 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--findings`, `--findings-ignore`, on a newer build `--strict-mode` and `--detect-leaks`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,
@@ -369,8 +369,9 @@ error here too.
   one entry for each kind and place. `replaced` names a policy that the app has set its own over.
 - `leaks` (`status`, `analyze`, `clear`), the `leaks` event and `--detect-leaks`: activities that the
   app closed and still holds, analysed by the simulator's own analyzer on a heap dump from apksim.
-  Fragments, views and services are not watched there. These, `--strict-mode` and `theme` need a
-  build of our fork with apksim's `leaks` command.
+  Fragments, views and services are not watched there. These, `strictMode` and `theme` are
+  [our plugin](../simulator/apksim-plugins/inspect/README.md) for apksim; `theme` needs a newer build
+  than the one downloaded, where the other two need `--strict-mode` or `--detect-leaks` at launch.
 - [What the app sends](#inspecting-traffic), `http`: `record`, `clear`, `exchange`, `limit`, `har` (a
   path) and `routes`, `addRoute`, `clearRoutes`, with the `http` event. apksim's own inspector reads
   the traffic, so some things differ. Requests to `localhost` and `127.0.0.1` are neither listed nor

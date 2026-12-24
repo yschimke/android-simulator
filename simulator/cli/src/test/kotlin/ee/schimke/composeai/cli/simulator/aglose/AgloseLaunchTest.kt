@@ -24,7 +24,7 @@ class AgloseLaunchTest {
     glasses: Boolean = true,
     stopsClock: Boolean = true,
     cutouts: Boolean = true,
-    strictMode: Boolean = true,
+    plugins: Boolean = true,
     snapshot: File? = null,
     startsFromData: Boolean = true,
     severalApps: Boolean = true,
@@ -43,7 +43,7 @@ class AgloseLaunchTest {
       glasses = { glasses },
       stopsClock = { stopsClock },
       cutouts = { cutouts },
-      strictMode = { strictMode },
+      plugins = { plugins },
       snapshot = { name, _ -> snapshot ?: error("no snapshot by the name $name") },
       startsFromData = { startsFromData },
       severalApps = { severalApps },
@@ -126,11 +126,11 @@ class AgloseLaunchTest {
   }
 
   @Test
-  fun `StrictMode and the leak detector go to a build that has them`() {
+  fun `StrictMode and the leak detector go to a build that takes plugins`() {
     val bridge = bridge("a.apk", "--strict-mode", "--detect-leaks")
     assertTrue(bridge.containsAll(listOf("--strict-mode", "--detect-leaks")), "$bridge")
     for (flag in listOf("--strict-mode", "--detect-leaks")) {
-      val without = of("a.apk", flag, "--backend", "aglose", strictMode = false)
+      val without = of("a.apk", flag, "--backend", "aglose", plugins = false)
       assertContains(assertIs<AgloseLaunch.Refused>(without).message, "no $flag")
     }
   }

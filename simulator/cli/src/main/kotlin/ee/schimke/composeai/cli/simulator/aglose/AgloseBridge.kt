@@ -849,6 +849,7 @@ internal class AgloseBridge(
     const val CAR = "--car"
     const val RELAUNCH = "--relaunch"
     private const val PLUGIN = "--plugin"
+    const val PLUGIN_OPTION = "--plugin-opt"
     private const val PLUGINS = "lib-apksim-plugins"
 
     /** Another app on the same device. */
@@ -902,9 +903,15 @@ internal class AgloseBridge(
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.
           listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
-          listOf("--launcher", GLASSES, STRICT).filter { it in rest } +
+          listOf("--launcher", GLASSES).filter { it in rest } +
           listOf(AgloseGoogle.FLAG).filter { playServices } +
           (if (CAR in rest) listOf(PLUGIN, plugin("car").path) else emptyList()) +
+          // `theme`, `leaks` and `strictMode`. A plugin makes a start cold, as the Play services
+          // do.
+          (if (playServices || STRICT in rest || AgloseLeaks.DETECT in rest)
+            listOf(PLUGIN, plugin("inspect").path)
+          else emptyList()) +
+          (if (STRICT in rest) listOf(PLUGIN_OPTION, "inspect.strict=true") else emptyList()) +
           // As the simulator: a component that names a process runs in it, started on first use.
           // A build from before the option runs them all in one, whatever is asked.
           (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
