@@ -1,6 +1,7 @@
 package com.android.tracker
 
 import android.accounts.AccountManager
+import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
 import android.location.LocationManager
@@ -20,6 +21,7 @@ import kotlin.concurrent.thread
  * refused.
  */
 object Tracker {
+  @SuppressLint("MissingPermission") // Asks without having it: `ask` takes the refusal.
   fun read(context: Context) {
     ask { context.getSystemService(TelephonyManager::class.java).line1Number }
     ask { context.getSystemService(AccountManager::class.java).accounts }
