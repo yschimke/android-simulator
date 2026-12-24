@@ -188,8 +188,9 @@ export ANDROID_SIMULATOR_BACKEND=aglose                      # every launch it c
 
 The launch options it takes are `--control stdio`, `--window`, `--headless`, `--form-factor` (phone,
 wear, tv), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
-`--font-scale`, `--one-process`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`, and
-`--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
+`--font-scale`, `--one-process`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
+`--network-replay` (a HAR file), and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
 Gradle project stays in this simulator and says why, and `--backend robolectric` puts one launch
 back. `check`, `shots`, `scenario`, `privacy` and `compare`'s other side always use this simulator.
@@ -270,6 +271,13 @@ error here too.
   writes Motion-JPEG, which the host's `ffmpeg` makes an MP4 or GIF of when it stops. Without
   `ffmpeg`, or with an `.avi` path, the AVI itself is kept. Turning or resizing the display ends the
   movie there, and the next `stop` keeps what it has.
+- [What the app sends](#inspecting-traffic), `http`: `record`, `clear`, `exchange`, `limit`, `har` (a
+  path) and `routes`, `addRoute`, `clearRoutes`, with the `http` event. apksim's own inspector reads
+  the traffic, so some things differ. Requests to `localhost` and `127.0.0.1` are neither listed nor
+  answered. Credentials always come out redacted. A route can `respond`, late if asked, or `fail` with
+  `connectionReset`, `eof` or `timeout`, not `dnsError` or `tlsError`. There is no `netlog` or
+  `logcat`, and a recording to replay is chosen at launch, where a request it lacks gets a 599.
+  `http` needs a build of our fork later than 2026.12.23.4.
 - What the app asked for: `permissions` (`grant`, `deny`, `answer`, `reset`), `biometric`
   (`enrolled`, `answer`), `pick` (`files`, `path` or `cancel`, for the one picker that waits; no
   spaces in a path), `notifications` (`op: clear`), `notification` (`tap`, `action`, `dismiss`, and

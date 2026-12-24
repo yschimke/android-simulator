@@ -89,6 +89,7 @@ internal sealed interface AgloseLaunch {
       var face: String? = null
       var runtime: String? = null
       var oneProcess = false
+      val network = mutableListOf<String>()
       var i = 0
       while (i < args.size) {
         val arg = args[i++]
@@ -119,6 +120,21 @@ internal sealed interface AgloseLaunch {
           "--watchface" -> face = value()
           "--dwf-runtime" -> runtime = value()
           "--one-process" -> oneProcess = true
+          AgloseBridge.INSPECT,
+          AgloseBridge.NO_INSPECT -> network += flag
+          AgloseBridge.REPLAY -> network += listOf(flag, value())
+          "--network-replay-miss" ->
+            value().let {
+              if (it != "fail") throw Unsupported("apksim takes no $flag $it, only fail")
+            }
+          "--network" ->
+            network +=
+              when (val kind = value()) {
+                "wifi" -> emptyList()
+                "cellular" -> listOf("--wifi", "off", "--cellular", "on")
+                "offline" -> listOf("--wifi", "off")
+                else -> throw Unsupported("apksim starts on no $kind network")
+              }
           // The one level apksim has.
           "--sdk" ->
             value().let { if (it != "$SDK") throw Unsupported("apksim runs API $SDK, not $it") }
@@ -179,6 +195,7 @@ internal sealed interface AgloseLaunch {
         fontScale?.let { addAll(listOf("--font-scale", it)) }
         if (launcher) add("--launcher")
         face?.let { addAll(listOf("--watchface", it)) }
+        addAll(network)
         if (oneProcess) addAll(listOf(AgloseBridge.PROCESSES, "one"))
         // As the simulator: a control channel gets no window unless asked for one.
         if (window ?: !control) add("--window")
