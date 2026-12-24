@@ -23,7 +23,8 @@ import org.json.JSONObject
  * network, in the log and in the app's files. The simulator's own audit is `PrivacyAudit`; the
  * marked values and whose SDK is whose are one code for both.
  *
- * It looks when it is asked, and tells what is new since as `privacy` events.
+ * Requests are looked through as they end, the rest when it is asked; what is new is told as
+ * `privacy` events.
  */
 internal class AglosePrivacy(
   /** `--privacy-canaries`: the launch has [options]. */
@@ -37,22 +38,30 @@ internal class AglosePrivacy(
   private val canaries = PrivacyCanaries.defaults()
   private val attribution by lazy { SdkAttribution.fromApk(apk()) }
 
+  /**
+   * Holds [egress], [trackers] and [calls], which the thread that reads the requests adds to. That
+   * one has [AgloseHttp]'s lock too, so nothing asks for requests while holding this.
+   */
+  private val lock = Any()
+
   /** What was found, each once, by what tells it from another. */
   private val accesses = LinkedHashMap<String, JsonObject>()
   private val egress = LinkedHashMap<String, JsonObject>()
   private val trackers = LinkedHashMap<String, JsonObject>()
   /** The first call to each host before and after the consent, for hosts that are named later. */
   private val calls = LinkedHashMap<String, Call>()
-  private var lastRequest = 0L
   private val log = ArrayDeque<AgloseApp.LogLine>()
-  private var consentMs: Long? = null
+  @Volatile private var consentMs: Long? = null
   private var consentLabel: String? = null
 
   /**
    * The app was started. A build whose plugins hear of no calls says so, rather than find nothing.
    */
   fun started() {
-    if (enabled) app().command("reads")
+    if (!enabled) return
+    app().command("reads")
+    val pkg = app().info().packageName
+    http().onRequest = { sent(it, pkg) }
   }
 
   fun logged(line: AgloseApp.LogLine) {
@@ -81,11 +90,15 @@ internal class AglosePrivacy(
   private fun clear() {
     if (enabled) {
       app().command("reads clear")
-      http().requests(lastRequest).lastOrNull()?.let { lastRequest = it.id }
+      http().catchUp()
     }
     synchronized(log) { log.clear() }
-    listOf(accesses, egress, trackers).forEach { it.clear() }
-    calls.clear()
+    accesses.clear()
+    synchronized(lock) {
+      egress.clear()
+      trackers.clear()
+      calls.clear()
+    }
     consentMs = null
     consentLabel = null
   }
@@ -93,10 +106,7 @@ internal class AglosePrivacy(
   private fun scan() {
     val pkg = app().info().packageName
     reads(pkg)
-    for (request in http().requests(lastRequest)) {
-      lastRequest = request.id
-      sent(request, pkg)
-    }
+    http().catchUp()
     val self = attribution.attributeFrames(emptyList(), pkg)
     val lines = synchronized(log) { log.toList().also { log.clear() } }
     for (line in lines) {
@@ -142,7 +152,7 @@ internal class AglosePrivacy(
   private fun sent(request: AgloseHttp.Request, pkg: String) {
     val host = hostOf(request.url)
     val call = Call(request.at, request.method, request.url)
-    calls.putIfAbsent("$host|${before(request.at)}", call)
+    synchronized(lock) { calls.putIfAbsent("$host|${before(request.at)}", call) }
     val tracker = SdkAttribution.trackerSdkForHost(host)
     // apksim does not say which code sent it, so only a known host names an SDK.
     val sdk =
@@ -151,7 +161,7 @@ internal class AglosePrivacy(
     if (tracker != null) {
       val key = "$host|${before(request.at)}"
       val record = tracked(call, host, sdk.toJson().kotlin())
-      if (trackers.putIfAbsent(key, record) == null) tell("tracker", record)
+      if (synchronized(lock) { trackers.putIfAbsent(key, record) } == null) tell("tracker", record)
     }
     val encoding = request.headers.find { it.first.equals("Content-Encoding", true) }?.second
     val found =
@@ -199,7 +209,7 @@ internal class AglosePrivacy(
     // a log line or file is found says less, and once is enough for those.
     val early = channel == "http" && before(at)
     val key = listOf(channel, destination, canary.id(), encoding, sdk.id(), early).joinToString("|")
-    if (egress.putIfAbsent(key, record) == null) tell("egress", record)
+    if (synchronized(lock) { egress.putIfAbsent(key, record) } == null) tell("egress", record)
   }
 
   private fun tell(kind: String, record: JsonObject) =
@@ -217,9 +227,13 @@ internal class AglosePrivacy(
       records
         .filter { it.boolean("beforeConsent") == true && !within(it.string("destination"), allow) }
         .map { JsonObject(it + ("violationType" to JsonPrimitive(type))) }
-    val sent = egress.values.filter { it.string("channel") == "http" }
+    val (egress, trackers, calls) =
+      synchronized(lock) {
+        Triple(egress.values.toList(), trackers.values.toList(), calls.values.toList())
+      }
+    val sent = egress.filter { it.string("channel") == "http" }
     val more =
-      calls.values
+      calls
         .filter { hostOf(it.url).let { h -> within(h, extra) && !SdkAttribution.isTrackerHost(h) } }
         .map {
           val host = hostOf(it.url)
@@ -229,7 +243,7 @@ internal class AglosePrivacy(
             attribution.attributeByPrefix(host, host, "analytics").toJson().kotlin(),
           )
         }
-    return early(sent, "canary_egress") + early(trackers.values + more, "tracker_call")
+    return early(sent, "canary_egress") + early(trackers + more, "tracker_call")
   }
 
   private fun snapshot(allow: Set<String>, extra: Set<String>) = buildJsonObject {
@@ -240,8 +254,8 @@ internal class AglosePrivacy(
     put("consentGranted", consentMs != null)
     consentLabel?.let { put("consentLabel", it) }
     put("accesses", JsonArray(accesses.values.toList()))
-    put("egress", JsonArray(egress.values.toList()))
-    put("trackerCalls", JsonArray(trackers.values.toList()))
+    put("egress", JsonArray(synchronized(lock) { egress.values.toList() }))
+    put("trackerCalls", JsonArray(synchronized(lock) { trackers.values.toList() }))
     put("preConsentViolations", JsonArray(violations(allow, extra)))
     put("apkLibraries", JsonArray(attribution.apkLibraries().map { it.toJson().kotlin() }))
     put("limitations", JsonArray(LIMITATIONS.map(::JsonPrimitive)))

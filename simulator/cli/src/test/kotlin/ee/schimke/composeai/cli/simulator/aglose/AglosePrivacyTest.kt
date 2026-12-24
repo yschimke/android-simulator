@@ -185,6 +185,21 @@ class AglosePrivacyTest {
   }
 
   @Test
+  fun `a request counts though many later ones have pushed it out before the look`() {
+    start()
+    sent(1, 1000, "https://t.appsflyer.com/track?id=c4a9f0e1b2d37a8e")
+    val later =
+      (2..1200).joinToString(",") {
+        """{"id":$it,"t":1001,"method":"GET","url":"https://cdn.shop.com/$it","status":200,"ms":1}"""
+      }
+    answers["network exchanges 0"] =
+      answers.getValue("network exchanges 0").removeSuffix("]") + ",$later]"
+    val got = result("""{"cmd":"privacy","scan":true}""")
+    assertEquals(listOf("t.appsflyer.com"), got.list("egress").map { it.string("destination") })
+    assertEquals(1, got.list("trackerCalls").size)
+  }
+
+  @Test
   fun `a tracker that could not be reached is a call to it all the same`() {
     start()
     answers["network detail 1"] = """{"id":1,"url":"t.appsflyer.com:443"}"""
