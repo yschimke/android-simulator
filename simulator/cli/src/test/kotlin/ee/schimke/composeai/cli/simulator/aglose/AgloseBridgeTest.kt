@@ -393,6 +393,93 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `a watch face has its slots, sources and style in the simulator's fields`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["watchface"] =
+      "app/.Plain shown; slot 100 [91,295][204,386] SHORT_TEXT: app/.Count SHORT_TEXT shown " +
+        """requests=1 answers=2 text="0; slot 7 off" title="a" description="The \"count\"\nof taps" icon tap; """ +
+        "slot 101 [250,295][363,386] LONG_TEXT,SHORT_TEXT; " +
+        """slot 102 off SHORT_TEXT: battery SHORT_TEXT shown text="60" icon"""
+    app.answers["watchface style"] = "color=red*|green hour=0..24,12"
+    app.answers["watchface list"] = """watch faces: app/.Plain "Plain""""
+    app.answers["complication list"] =
+      """complications: app/.Broken "Broken" SHORT_TEXT; app/.Count "Count" SHORT_TEXT,RANGED_VALUE"""
+    val shown =
+      """{"watchFace":"app/.Plain","kind":"androidx","rendering":false,"error":null,"slots":[""" +
+        """{"id":100,"supportedTypes":[3],"bounds":{"left":91,"top":295,"right":204,"bottom":386,""" +
+        """"centerX":147,"centerY":340}},""" +
+        """{"id":101,"supportedTypes":[4,3],"bounds":{"left":250,"top":295,"right":363,""" +
+        """"bottom":386,"centerX":306,"centerY":340}},{"id":102,"supportedTypes":[3]}],""" +
+        """"configurations":[{"id":"color","value":"red","options":[{"id":"red"},{"id":"green"}]},""" +
+        """{"id":"hour","value":"12","min":"0","max":"24"}],"complications":[""" +
+        """{"slot":100,"source":"app/.Count","type":3,"updates":2,"text":"0; slot 7 off",""" +
+        """"title":"a","hasTapAction":true},""" +
+        """{"slot":102,"source":"battery","type":3,"text":"60","hasTapAction":false}],""" +
+        """"available":{"watchFaces":["app/.Plain"],"complicationSources":["app/.Broken","app/.Count"]}}"""
+    assertEquals(shown, result("""{"cmd":"watchface"}"""))
+    fun sent(request: String): List<String> {
+      app.sent.clear()
+      result(request)
+      return app.sent.filter { it.startsWith("tap ") || it.count { c -> c == ' ' } > 1 }
+    }
+    assertEquals(
+      listOf("watchface show .Plain"),
+      sent("""{"cmd":"watchface","op":"set","component":".Plain"}"""),
+    )
+    assertEquals(
+      listOf("watchface set 101 battery LONG_TEXT"),
+      sent("""{"cmd":"watchface","op":"complication","slot":101,"component":"battery","type":4}"""),
+    )
+    assertEquals(
+      listOf("watchface set 100"),
+      sent("""{"cmd":"watchface","op":"uncomplication","slot":100}"""),
+    )
+    assertEquals(
+      listOf("watchface style color=green", "watchface style hour=3"),
+      sent("""{"cmd":"watchface","op":"config","config":{"color":"green","hour":3}}"""),
+    )
+    assertEquals(listOf("tap 147 340"), sent("""{"cmd":"watchface","op":"tap","slot":100}"""))
+    assertContains(error("""{"cmd":"watchface","op":"tap","slot":102}"""), "no slot 102")
+    assertContains(error("""{"cmd":"watchface","op":"pushed"}"""), "not pushed")
+    assertContains(error("""{"cmd":"watchface","op":"set","slot":1}"""), "does not take slot")
+    assertContains(error("""{"cmd":"watchface","op":"set","component":"no.apk"}"""), "no such APK")
+    app.answers["watchface"] = "app/.Plain error: it threw"
+    assertContains(error("""{"cmd":"watchface","op":"set","component":".Plain"}"""), "it threw")
+  }
+
+  @Test
+  fun `a complication needs no watch face`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["watchface"] = "no watch face"
+    app.answers["watchface list"] = "watch faces: none (no service with the category X)"
+    app.answers["complication list"] = """complications: app/.Count "Count" SHORT_TEXT"""
+    app.answers["complication"] = "app/.Count RANGED_VALUE shown requests=1 answers=1 value=4.0 tap"
+    assertEquals(
+      """{"watchFace":null,"complications":[{"source":"app/.Count","type":5,"updates":1,""" +
+        """"text":null,"value":4.0,"hasTapAction":true}],""" +
+        """"available":{"watchFaces":[],"complicationSources":["app/.Count"]}}""",
+      result(
+        """{"cmd":"watchface","op":"complication","component":".Count","type":"ranged_value"}""",
+      ),
+    )
+    assertTrue("complication show .Count RANGED_VALUE" in app.sent)
+    result("""{"cmd":"watchface","op":"tap"}""")
+    assertTrue("complication tap" in app.sent)
+    app.answers["complication"] = "no complication"
+    assertContains(
+      result("""{"cmd":"watchface","op":"uncomplication"}"""),
+      """"complications":[]""",
+    )
+    assertTrue("complication remove" in app.sent)
+    assertContains(
+      error("""{"cmd":"watchface","op":"complication","component":".Count","slot":1}"""),
+      "no watch face",
+    )
+  }
+
+  @Test
   fun `a battery command says only what changes, and reads the whole back`() {
     bridge.start(fresh = false)
     val app = apps.single().first

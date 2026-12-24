@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -14,13 +15,19 @@ class AgloseLaunchTest {
     unavailable: String? = null,
     form: ApkFormFactor = ApkFormFactor.PHONE,
     watchScreens: Boolean = true,
+    watchFaces: Boolean = true,
+    formatFace: Boolean = false,
+    runtime: File? = null,
   ) =
     AgloseLaunch.of(
       args.toList(),
       env = { if (it == AgloseLaunch.ENV) env else null },
       unavailable = { unavailable },
       formFactorOf = { form },
+      isFormatFace = { formatFace },
+      faceRuntime = { runtime },
       watchScreens = { watchScreens },
+      watchFaces = { watchFaces },
     )
 
   private fun bridge(vararg args: String, form: ApkFormFactor = ApkFormFactor.PHONE) =
@@ -90,6 +97,39 @@ class AgloseLaunchTest {
       }
     assertContains(refused(ApkFormFactor.PHONE, true), "only on a watch")
     assertContains(refused(ApkFormFactor.WEAR, false), "no --launcher")
+  }
+
+  @Test
+  fun `a watch starts on a face, and one without code on Google's runtime`() {
+    val args = arrayOf("a.apk", "--control", "stdio", "--backend", "aglose")
+    assertEquals(
+      AgloseLaunch.Aglose(
+        listOf("a.apk", "--fresh", "--device", "wear", "--watchface", ".Plain", "--keep-alive"),
+      ),
+      of(*args, "--watchface", ".Plain", form = ApkFormFactor.WEAR),
+    )
+    val runtime = File("/r/runtime.apk")
+    val face = File("a.apk").absolutePath
+    val shown =
+      AgloseLaunch.Aglose(
+        listOf(runtime.path, "--fresh", "--device", "wear", "--watchface", face, "--keep-alive"),
+      )
+    assertEquals(shown, of(*args, formatFace = true, runtime = runtime))
+    assertEquals(
+      shown,
+      of(*args.drop(1).toTypedArray(), "--watchface", "a.apk", runtime = runtime),
+    )
+    fun refused(launch: AgloseLaunch) = assertIs<AgloseLaunch.Refused>(launch).message
+    assertContains(refused(of(*args, formatFace = true)), "dwf-runtime pull")
+    assertContains(refused(of(*args, "--watchface", ".Plain")), "only on a watch")
+    assertContains(
+      refused(of(*args, "--watchface", "b.apk", form = ApkFormFactor.WEAR, runtime = runtime)),
+      "one app",
+    )
+    assertContains(
+      refused(of(*args, "--watchface", ".P", form = ApkFormFactor.WEAR, watchFaces = false)),
+      "no watch faces",
+    )
   }
 
   @Test

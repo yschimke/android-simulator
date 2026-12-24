@@ -178,11 +178,13 @@ internal class AgloseBridge(
       "quit" -> buildJsonObject { put("quit", "ok") }
       in AgloseShell.FIELDS -> shell.handle(cmd, request)
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
+      in AgloseFace.FIELDS -> face.handle(request)
       else -> device.handle(cmd, request)
     }
   }
 
   private val watch = AgloseWatch { app }
+  private val face = AgloseFace({ app })
   private val device = AgloseDevice(watch) { app }
   private val shell = AgloseShell(watch) { app }
 
@@ -454,7 +456,7 @@ internal class AgloseBridge(
         "broadcast" to ApksimBridge.INTENT_FIELDS,
         "logcat" to AgloseLog.FIELDS,
         "quit" to emptySet(),
-      ) + AgloseShell.FIELDS + AgloseDevice.FIELDS + AgloseWatch.FIELDS
+      ) + AgloseShell.FIELDS + AgloseDevice.FIELDS + AgloseWatch.FIELDS + AgloseFace.FIELDS
 
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
@@ -482,9 +484,12 @@ internal class AgloseBridge(
           listOf("--status-bar", "off", "--nav-bar", "off") +
           // The simulator's default too: a request is granted, not left waiting.
           listOf("--permissions", value("--permissions") ?: "grant") +
-          listOf("--device", "--locale", "--appearance", "--font-scale").flatMap { flag ->
+          listOf("--device", "--locale", "--appearance", "--font-scale", "--watchface").flatMap {
+            flag ->
             value(flag)?.let { listOf(flag, it) } ?: emptyList()
           } +
+          // The face is what is in front, and an app that is only one has no activity to start.
+          listOf("--no-activity").filter { "--watchface" in rest } +
           listOf("--launcher").filter { it in rest }
       val window = "--window" in rest
       val frames =
@@ -528,6 +533,7 @@ internal class AgloseBridge(
       """usage: android-simulator aglose-bridge <app.apk> [--apksim <launcher>] [--device NAME|WxH@D]
                                        [--locale xx-YY] [--appearance dark|light]
                                        [--font-scale N] [--fresh] [--launcher]
+                                       [--watchface FACE]
                                        [--permissions grant|deny|ask]
                                        [--frames FILE] [--window]
                                        [--keep-alive | --no-control]
@@ -546,6 +552,8 @@ ordinary options.
 --fresh              wipe the app's data first
 --launcher           on a watch, its own screens around the app: a watch face, the list of apps,
                      notifications and tiles (not in the apksim build this version downloads)
+--watchface FACE     start on this watch face instead of an activity: a class of the app's, or an
+                     APK in the Watch Face Format with Google's runtime as the app
 --permissions POLICY how the app's permission requests are answered: grant (default), deny, or
                      ask, which waits for the `permissions` command's `answer`
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
