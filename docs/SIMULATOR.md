@@ -195,7 +195,7 @@ wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width wi
 `--network-replay` (a HAR file), and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
 Gradle project stays in this simulator and says why, and `--backend robolectric` puts one launch
-back. `check`, `shots`, `scenario`, `privacy` and `compare`'s other side always use this simulator.
+back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check`, `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
 
 An app's [other processes](#an-apps-other-processes) run there too, each an apksim of its own (about
@@ -276,6 +276,10 @@ error here too.
 - The app's storage: `files` (every `op`; its data and `/sdcard`, not `/data/local/tmp` or a USB
   drive), read and written in apksim's folders on this machine, and `clearData`, after which the app
   starts again with none.
+- `clock`: `time` (ISO-8601), `timeMillis`, `timeZone`, `frozen`, `reset`, and `advanceMs` up to
+  60000, which waits that long. A restarted app is started with it, and `--state` files are taken
+  when `clock` is all they set. `frozen` needs a build later than the pinned one. `startActivity`
+  takes `forceStop`: the app's process ends and comes back for that activity alone.
 - [Its databases and preferences](#databases-and-datastore): `db`, `datastore`, and `prefs` on
   SharedPreferences. A DataStore is only read there, and proto and MMKV stores are listed or left
   out, not read. After a `db` write, a screen that watches a Room query updates when the app itself
@@ -4603,7 +4607,11 @@ android-simulator shots shots.yaml --repeat 3         # and fail a frame that di
   `goldens/` beside it, or `--goldens`). They are compared as a scenario's are: a shot takes
   `tolerance`, `maxDiffRatio`, `maxDiffPixels` and `mask`, a missing golden is recorded and the
   shot **fails**, and `--update-goldens` writes them all. The backend is in the path because two
-  backends do not draw the same pixels; today there is one, `robolectric`.
+  backends do not draw the same pixels.
+- **`--backend aglose`** draws on [aglose's apksim](#the-apksim-backend-experimental) instead of this
+  simulator (`robolectric`), in every configuration that `--backend aglose` can launch: a size
+  needs both `widthDp` and `heightDp`. It needs a build of apksim that can stop its clock, or
+  `clock: host`. There `settleMs` is waited, not skipped.
 - **Output** (`--out`, default `build/shots`): `<config>.<shot>.png`, `report.json` (each shot's
   `status`, `detail`, `sha256`, golden and diff), `index.json` (the frames in order, the format
   `.github/web-preview/web_preview.py` compares for the `UI previews` comment), a mismatch's

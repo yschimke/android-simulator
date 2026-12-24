@@ -100,13 +100,15 @@ class AgloseBridgeTest {
   }
 
   private val apps = mutableListOf<Pair<FakeApp, Boolean>>()
+  private val started = mutableListOf<List<String>>()
   private val exits = mutableListOf<Int>()
   private var appLog: (AgloseApp.LogLine) -> Unit = {}
   private val output = ByteArrayOutputStream()
   private val bridge =
     AgloseBridge(
-      launch = { fresh, log ->
+      launch = { fresh, options, log ->
         appLog = log
+        started += options
         FakeApp(pid = 42L + apps.size).also { apps += it to fresh }
       },
       out = PrintStream(output),
@@ -161,7 +163,7 @@ class AgloseBridgeTest {
     fun error(request: String) = reply(request)["error"]?.jsonPrimitive?.content.orEmpty()
     assertTrue("unknown key" in error("""{"cmd":"key","key":"NOPE"}"""))
     assertTrue("holdMs" in error("""{"cmd":"swipe","x1":1,"y1":1,"x2":1,"y2":1,"holdMs":5}"""))
-    assertTrue("aglose backend supports" in error("""{"cmd":"clock"}"""))
+    assertTrue("aglose backend supports" in error("""{"cmd":"leaks"}"""))
     apps.single().first.failures["settle 3000 400"] = "settle: error: not settled after 3000 ms"
     val wait = reply("""{"cmd":"wait","until":"still"}""").getValue("result").jsonObject
     assertEquals("false", wait["still"]?.jsonPrimitive?.content)
@@ -1073,7 +1075,7 @@ class AgloseBridgeTest {
   private val google = mutableListOf<FakeApp>()
   private val withGoogle =
     AgloseBridge(
-      launch = { _, _ -> FakeApp(pid = 7).also { google += it } },
+      launch = { _, _, _ -> FakeApp(pid = 7).also { google += it } },
       out = PrintStream(ByteArrayOutputStream()),
       onAppExit = {},
       playServices = true,
@@ -1338,6 +1340,40 @@ class AgloseBridgeTest {
     assertEquals(listOf(".lock"), data.list()?.toList())
     fields("""{"cmd":"clearData"}""")
     assertEquals(2, apps.size)
+  }
+
+  @Test
+  fun `a stopped clock and the animation scale are given to the app's next start`() {
+    bridge.start(fresh = false)
+    assertEquals(emptyList(), started.last())
+    val app = apps.single().first
+    app.answers["clock 2026-06-01T09:30:00Z frozen"] = "2026-06-01T09:30:00Z (frozen)"
+    app.answers["clock 2026-06-01T09:30:00.020Z frozen"] = "2026-06-01T09:30:00.020Z (frozen)"
+    val set =
+      fields(
+        """{"cmd":"clock","time":"2026-06-01T09:30:00Z","timeZone":"UTC","frozen":true,"advanceMs":20}""",
+      )
+    assertEquals("2026-06-01T09:30:00.020Z", set["time"]?.jsonPrimitive?.content)
+    assertContains(app.sent, "timezone UTC")
+    fields(
+      """{"cmd":"settings","op":"put","namespace":"global","key":"animator_duration_scale","value":"0"}""",
+    )
+    fields("""{"cmd":"startActivity","component":"app/.Other","forceStop":true}""")
+    val options = listOf("--timezone", "UTC", "--clock", "2026-06-01T09:30:00.020Z,frozen")
+    assertEquals(options + listOf("--anim-scale", "0", "--no-activity"), started.last())
+    assertEquals(false, apps.last().second)
+    assertEquals("start", apps.last().first.shells.last()[1])
+    fields("""{"cmd":"restart"}""")
+    assertEquals(options + listOf("--anim-scale", "0"), started.last())
+    fields("""{"cmd":"clock","reset":true}""")
+    fields("""{"cmd":"restart"}""")
+    assertEquals(listOf("--timezone", "UTC", "--anim-scale", "0"), started.last())
+    // A build that runs on whatever it is told.
+    assertContains(
+      error("""{"cmd":"clock","time":"2026-06-01T09:30:00Z","frozen":true}"""),
+      "cannot stop",
+    )
+    assertContains(error("""{"cmd":"clock","time":"noon"}"""), "ISO-8601")
   }
 
   @Test

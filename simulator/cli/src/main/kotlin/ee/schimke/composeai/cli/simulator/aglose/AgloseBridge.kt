@@ -32,7 +32,9 @@ import kotlinx.serialization.json.put
  * `--window` shows the app in the simulator's own desktop window.
  */
 internal class AgloseBridge(
-  private val launch: (fresh: Boolean, log: (AgloseApp.LogLine) -> Unit) -> AgloseApp,
+  /** Starts the app, with these options besides its own. */
+  private val launch:
+    (fresh: Boolean, options: List<String>, log: (AgloseApp.LogLine) -> Unit) -> AgloseApp,
   private val out: PrintStream = System.out,
   private val err: PrintStream = System.err,
   /** The app is a car's: its Car App Library service is shown, as a car's host would. */
@@ -45,6 +47,9 @@ internal class AgloseBridge(
   playServices: Boolean = false,
   /** Whether `http` has what the app sends from its start, as `--inspect-network` asks. */
   private val inspectNetwork: Boolean = false,
+  /** apksim's `--clock` and `--timezone` for the first start. */
+  time: String? = null,
+  timeZone: String? = null,
 ) {
   private lateinit var app: AgloseApp
   private val log = AgloseLog()
@@ -91,9 +96,11 @@ internal class AgloseBridge(
   /** The app whose exit is this bridge's doing, not its own. */
   @Volatile private var retired: AgloseApp? = null
 
-  private fun started(fresh: Boolean): AgloseApp {
+  private fun started(fresh: Boolean, activity: Boolean = true): AgloseApp {
     val run = AgloseLog.Run()
-    val started = launch(fresh) { log.add(it, run) }
+    val kept = clock.options() + (animatorScale?.let { listOf("--anim-scale", it) } ?: emptyList())
+    val options = if (activity) kept else kept + NO_ACTIVITY
+    val started = launch(fresh, options) { log.add(it, run) }
     if (car) started.command("car show")
     run.pid = started.pid
     started.exit.thenAccept { exit ->
@@ -184,12 +191,17 @@ internal class AgloseBridge(
       "restart" -> restart(request.boolean("keepData") ?: (request.boolean("clearData") != true))
       "clearData" -> restart(keepData = false)
       "device" -> device.handle(cmd, request).also { size = null }
-      "startActivity" -> am(listOf("start", "-W"), request)
+      "startActivity" -> {
+        // The app's process ends, as with `am start -S`, and comes back for this activity alone.
+        if (request.boolean("forceStop") == true) restart(keepData = true, activity = false)
+        am(listOf("start", "-W"), request)
+      }
       "startService" -> am(listOf("start-service"), request)
       "broadcast" -> am(listOf("broadcast"), request)
       "logcat" -> log.handle(request)
       "quit" -> buildJsonObject { put("quit", "ok") }
-      in AgloseShell.FIELDS -> shell.handle(cmd, request)
+      in AgloseShell.FIELDS -> shell.handle(cmd, request).also { if (cmd == "settings") keep(it) }
+      in AgloseClock.FIELDS -> clock.handle(request)
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
       in AgloseFace.FIELDS -> face.handle(request)
       in AgloseHealth.FIELDS -> health.handle(request)
@@ -203,6 +215,17 @@ internal class AgloseBridge(
     }
   }
 
+  /** apksim does not keep this setting with the app's data: a device does, so it is given again. */
+  private var animatorScale: String? = null
+
+  private fun keep(setting: JsonObject) {
+    if (setting.string("key") == ANIMATOR_SCALE && setting.string("namespace") == "global") {
+      setting.string("value")?.let { animatorScale = it }
+      if (setting.boolean("deleted") == true) animatorScale = null
+    }
+  }
+
+  private val clock = AgloseClock(time, timeZone) { app }
   private val watch = AgloseWatch { app }
   private val face = AgloseFace({ app })
   private val google = AgloseGoogle(playServices) { app }
@@ -403,10 +426,10 @@ internal class AgloseBridge(
   }
 
   /** The app's process again; its data is kept unless `keepData` is false. */
-  private fun restart(keepData: Boolean): JsonObject {
+  private fun restart(keepData: Boolean, activity: Boolean = true): JsonObject {
     val start = System.nanoTime()
     close()
-    app = started(fresh = !keepData)
+    app = started(fresh = !keepData, activity)
     google.started()
     size?.let(app::command)
     http.started(record = false)
@@ -480,13 +503,14 @@ internal class AgloseBridge(
         "wait" to setOf("until", "ms", "settleMs", "quietMs"),
         "restart" to setOf("keepData", "clearData"),
         "clearData" to emptySet(),
-        "startActivity" to ApksimBridge.INTENT_FIELDS,
+        "startActivity" to ApksimBridge.INTENT_FIELDS + "forceStop",
         "startService" to ApksimBridge.INTENT_FIELDS,
         "broadcast" to ApksimBridge.INTENT_FIELDS,
         "logcat" to AgloseLog.FIELDS,
         "quit" to emptySet(),
       ) +
         AgloseShell.FIELDS +
+        AgloseClock.FIELDS +
         AgloseDevice.FIELDS +
         AgloseWatch.FIELDS +
         AgloseFace.FIELDS +
@@ -499,6 +523,10 @@ internal class AgloseBridge(
         AgloseData.FIELDS
 
     private val NO_CAMERA = setOf("wear", "watch", "tv")
+    private const val NO_ACTIVITY = "--no-activity"
+    private const val ANIMATOR_SCALE = "animator_duration_scale"
+    const val CLOCK = "--clock"
+    const val TIME_ZONE = "--timezone"
     const val PROCESSES = "--processes"
     const val BUILD = "--build"
 
@@ -541,7 +569,7 @@ internal class AgloseBridge(
           PASSED.flatMap { flag -> value(flag)?.let { listOf(flag, it) } ?: emptyList() } +
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.
-          listOf("--no-activity").filter { "--watchface" in rest || CAR in rest } +
+          listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
           listOf("--launcher", GLASSES).filter { it in rest } +
           listOf(AgloseGoogle.FLAG).filter { playServices } +
           // As the simulator: a component that names a process runs in it, started on first use.
@@ -565,8 +593,8 @@ internal class AgloseBridge(
       var pump: FramePump? = null
       val bridge =
         AgloseBridge(
-          launch = { fresh, log ->
-            val flags = if (fresh) options + "--fresh" else options
+          launch = { fresh, more, log ->
+            val flags = if (fresh) options + more + "--fresh" else options + more
             apps.start(launcher, apk, flags, System.err::println, log)
           },
           onStarted = { app ->
@@ -577,6 +605,8 @@ internal class AgloseBridge(
           },
           out = protocol,
           inspectNetwork = INSPECT in rest,
+          time = value(CLOCK),
+          timeZone = value(TIME_ZONE),
           car = CAR in rest,
           onAppExit = { if ("--keep-alive" !in rest) exitProcess(it) },
           playServices = playServices,
@@ -611,6 +641,7 @@ internal class AgloseBridge(
                                        [--glasses] [--car]
                                        [--permissions grant|deny|ask]
                                        [--processes declared|one]
+                                       [--clock ISO[,frozen]] [--timezone ZONE]
                                        [--wifi on|off] [--cellular on|off]
                                        [--inspect-network | --no-inspect-network]
                                        [--network-replay FILE.har]
