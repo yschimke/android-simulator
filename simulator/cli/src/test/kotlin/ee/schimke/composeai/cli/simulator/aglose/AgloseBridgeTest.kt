@@ -484,6 +484,113 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `an exercise's totals go in as what they lack`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    val today = " | today steps=130 distance=20.0m calories=1.5kcal floors=0.0"
+    app.answers["whs"] =
+      "exercise active running active=12s steps=30 distance=20.0m calories=1.5kcal laps=1 " +
+        "floors=0.0 climbed=2.5m$today | heart-rate off-body | asleep | lacks golf yoga"
+    assertEquals(
+      """{"exercise":{"state":"ACTIVE","exerciseType":"RUNNING","activeDurationMs":12000,""" +
+        """"lapCount":1,"elevationGainMeters":2.5,"steps":30,"distanceMeters":20.0,""" +
+        """"calories":1.5,"floors":0.0,"otherAppActive":false},"today":{"steps":130,""" +
+        """"distanceMeters":20.0,"calories":1.5,"floors":0.0},""" +
+        """"heartRateAvailability":"UNAVAILABLE_DEVICE_OFF_BODY",""" +
+        """"locationAvailability":"AVAILABLE","asleep":true,"lacks":["golf","yoga"]}""",
+      result("""{"cmd":"whs"}"""),
+    )
+    app.sent.clear()
+    result(
+      """{"cmd":"whs","op":"exerciseUpdate","steps":100,"distanceMeters":20,"calories":2,""" +
+        """"heartRate":140,"paceMillisPerKm":400000}""",
+    )
+    assertEquals(
+      listOf("whs", "sensor steps +70", "whs calories 0.5", "sensor heart-rate 140") +
+        listOf("whs speed 2.5", "whs"),
+      app.sent.toList(),
+    )
+    app.sent.clear()
+    assertTrue(
+      "down from 30 to 10" in error("""{"cmd":"whs","op":"exerciseUpdate","steps":10}"""),
+    )
+    assertEquals(listOf("whs"), app.sent.toList())
+
+    app.answers["whs"] = "exercise none | other-app yoga$today"
+    app.sent.clear()
+    val none = result("""{"cmd":"whs","op":"exerciseUpdate","steps":10,"speedMps":3}""")
+    assertTrue(
+      """{"state":"UNKNOWN","otherAppActive":true,"otherAppExerciseType":"YOGA"}""" in none,
+      none,
+    )
+    assertEquals(listOf("whs", "whs speed 3", "whs"), app.sent.toList())
+  }
+
+  @Test
+  fun `what a watch does and lacks goes by apksim's words`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["whs"] =
+      "exercise none | today steps=0 distance=0.0m calories=0.0kcal floors=0.0 | lacks falls golf"
+    fun sent(request: String): List<String> {
+      app.sent.clear()
+      result("""{"cmd":"whs",$request}""")
+      return app.sent.filter { it != "whs" }
+    }
+    assertEquals(
+      listOf("whs gps no-gnss"),
+      sent(""""op":"availability","dataType":"LOCATION","availability":"NO_GNSS""""),
+    )
+    assertEquals(
+      listOf("whs heart-rate auto"),
+      sent(""""op":"availability","availability":"AVAILABLE""""),
+    )
+    assertEquals(
+      listOf("whs end pause-expired"),
+      sent(""""op":"endExercise","reason":"AUTO_END_PAUSE_EXPIRED""""),
+    )
+    assertEquals(
+      listOf("whs other-app stationary-biking"),
+      sent(""""op":"otherAppExercise","exerciseType":"BIKING_STATIONARY""""),
+    )
+    assertEquals(listOf("whs other-app off"), sent(""""op":"otherAppExercise","active":false"""))
+    assertEquals(listOf("whs fall"), sent(""""op":"healthEvent""""))
+    assertEquals(listOf("whs asleep"), sent(""""op":"userActivity","state":"ASLEEP""""))
+    // The exercises are given anew; what else the watch lacks stays.
+    val lacks =
+      sent(""""op":"capabilities","exerciseTypes":["RUNNING","GOLF"],"autoPause":false""")
+        .single()
+        .split(' ')
+        .drop(2)
+    assertTrue(lacks.containsAll(listOf("falls", "auto-pause", "walking", "hiit")), "$lacks")
+    assertTrue("running" !in lacks && "golf" !in lacks, "$lacks")
+
+    val reset = sent(""""op":"reset"""")
+    assertTrue(reset.all { it.startsWith("whs ") } && "whs lacks nothing" in reset, "$reset")
+
+    app.sent.clear()
+    for (request in
+      listOf(
+        """{"cmd":"whs","op":"lap"}""",
+        """{"cmd":"whs","op":"endExercise"}""",
+        """{"cmd":"whs","op":"metrics","elevationGainMeters":3}""",
+        """{"cmd":"whs","op":"status","steps":3}""",
+        """{"cmd":"whs","op":"metrics","latitude":3}""",
+        """{"cmd":"whs","op":"healthEvent","type":"LOW_HR"}""",
+        """{"cmd":"whs","op":"otherAppExercise","exerciseType":"CHESS"}""",
+      )) assertTrue(error(request).startsWith("whs: "), error(request))
+    assertEquals(emptyList(), app.sent.toList())
+  }
+
+  @Test
+  fun `a launch option is one that the launcher's script reads`() {
+    val launcher = tmp.newFile("apksim").apply { writeText("    --processes)\n") }
+    assertTrue(AgloseBridge.takes(launcher, "--processes"))
+    assertTrue(!AgloseBridge.takes(launcher, "--launcher"))
+    assertTrue(!AgloseBridge.takes(File(tmp.root, "none"), "--processes"))
+  }
+
+  @Test
   fun `an intent goes through the device's shell, its activity in the app's own package`() {
     bridge.start(fresh = false)
     val app = apps.single().first
