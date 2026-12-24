@@ -171,6 +171,9 @@ class AgloseBridgeTest {
     assertTrue("unknown key" in error("""{"cmd":"key","key":"NOPE"}"""))
     assertTrue("holdMs" in error("""{"cmd":"swipe","x1":1,"y1":1,"x2":1,"y2":1,"holdMs":5}"""))
     assertTrue("aglose backend supports" in error("""{"cmd":"privacy"}"""))
+    val slept = reply("""{"cmd":"wait","ms":20}""").getValue("result").jsonObject
+    assertTrue(slept.getValue("waitedMs").jsonPrimitive.content.toInt() >= 20)
+    assertTrue("until: still" in error("""{"cmd":"wait","until":"idle"}"""))
     apps.single().first.failures["settle 3000 400"] = "settle: error: not settled after 3000 ms"
     val wait = reply("""{"cmd":"wait","until":"still"}""").getValue("result").jsonObject
     assertEquals("false", wait["still"]?.jsonPrimitive?.content)

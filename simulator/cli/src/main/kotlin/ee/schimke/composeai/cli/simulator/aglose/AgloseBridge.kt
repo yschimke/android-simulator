@@ -84,6 +84,13 @@ internal class AgloseBridge(
     val ui = AgloseUi(view)
     // Each numbers its own exchanges, so the event says whose this one is.
     val http = AgloseHttp({ emit(JsonObject(it + AgloseOtherApps.device(pkg))) }, view)
+    val inspect = AgloseInspect(view)
+    val leaks =
+      AgloseLeaks(
+        { emit(JsonObject(it + AgloseOtherApps.device(pkg))) },
+        auto = detectLeaks,
+        app = view,
+      )
   }
 
   /** By package; the launch's own app has the empty one when it is alone. */
@@ -98,6 +105,7 @@ internal class AgloseBridge(
     val read = read(pkg)
     read.ui.started(others.app(pkg))
     read.http.started(record = first && inspectNetwork)
+    read.inspect.started()
   }
 
   private val log = AgloseLog()
@@ -151,7 +159,9 @@ internal class AgloseBridge(
     if (findings.watching()) watcher
     if (detectLeaks) {
       thread(isDaemon = true, name = "aglose-detect-leaks") {
-        between(AgloseLeaks.EVERY_MS, "leaks", { true }) { leaks.look() }
+        between(AgloseLeaks.EVERY_MS, "leaks", { true }) {
+          for (read in reads.values) read.leaks.look()
+        }
       }
     }
   }
@@ -245,7 +255,7 @@ internal class AgloseBridge(
     if (started.installed != null) others.started()
     started.installed?.follow { if (retired !== started) others.follow(it) }
     errors.started()
-    inspect.started()
+    read(others.first).inspect.started()
     findings.started(started)
     onStarted(started)
     return started
@@ -357,8 +367,8 @@ internal class AgloseBridge(
       in AgloseErrors.FIELDS -> errors.also { entries.flush() }.handle(request)
       in AgloseFindings.FIELDS -> findings.handle(request).also { if (findings.watching()) watcher }
       in AgloseData.FIELDS -> data.handle(cmd, request)
-      in AgloseInspect.FIELDS -> inspect.handle(cmd, request)
-      in AgloseLeaks.FIELDS -> leaks.handle(request)
+      in AgloseInspect.FIELDS -> read(others.current(request)).inspect.handle(cmd, request)
+      in AgloseLeaks.FIELDS -> read(others.current(request)).leaks.handle(request)
       STRICT_MODE -> strictMode(request)
       in AgloseSnapshots.FIELDS -> snapshots.handle(request)
       in AgloseBackup.FIELDS -> backup.handle(cmd, request)
@@ -412,8 +422,6 @@ internal class AgloseBridge(
   private val media = AgloseMedia(event = ::emit) { app }
   private val files = AgloseFiles { app }
   private val data = AgloseData(files::names) { app }
-  private val inspect = AgloseInspect { app }
-  private val leaks = AgloseLeaks(::emit, auto = detectLeaks) { app }
   private val snapshots = AgloseSnapshots { app }
   private val backup =
     AgloseBackup(restart = { restart(keepData = false, reason = "restore", from = it) }) { app }
@@ -616,8 +624,16 @@ internal class AgloseBridge(
   }
 
   private fun settle(request: JsonObject): JsonObject {
-    require(request.string("until") == "still") { "the aglose backend waits only `until: still`" }
+    val until = request.string("until")
+    require(until == null || until == "still") { "wait takes `until: still`, not $until" }
     val start = System.nanoTime()
+    if (until == null) {
+      // The app runs by itself here, so this only lets it.
+      val ms = request.int("ms") ?: request.int("settleMs") ?: 0
+      require(ms in 0..WAIT_MAX_MS) { "wait takes 0 to $WAIT_MAX_MS ms" }
+      Thread.sleep(ms.toLong())
+      return buildJsonObject { put("waitedMs", (System.nanoTime() - start) / 1_000_000) }
+    }
     val maxMs = request.int("ms") ?: request.int("settleMs") ?: STILL_TIMEOUT_MS
     val why =
       try {
@@ -681,6 +697,7 @@ internal class AgloseBridge(
     private const val LONG_PRESS_MS = 600
     private const val SWIPE_MS = 300
     private const val STILL_TIMEOUT_MS = 3_000
+    private const val WAIT_MAX_MS = 600_000
     private const val STILL_QUIET_MS = 400
 
     /** Android's named density qualifiers, in dpi. */

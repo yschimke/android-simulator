@@ -1,0 +1,50 @@
+package ee.schimke.composeai.cli.simulator.aglose
+
+import java.io.IOException
+import java.io.Reader
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * The bridge as a scenario's runner has a simulator: request lines in, reply and event lines out.
+ * It runs as a process of its own, since its stdout is the protocol's and the runner's is a report.
+ */
+internal object AgloseScenario {
+  /** What only the scenario's runner reads, with a value and without. */
+  val RUNNER_VALUES =
+    setOf(
+      "--report-dir",
+      "--input-mode",
+      "--store-device",
+      "--store-layout",
+      "--store-locale",
+      "--store-out",
+    )
+  val RUNNER_FLAGS = setOf("--store-clean", "--no-store-clean", "--update-goldens")
+
+  /** Runs [command] until [input] ends or it does, and answers its exit status. */
+  fun run(command: List<String>, input: Reader, output: (String) -> Unit): Int {
+    val process = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+    val stop = Thread { process.destroy() }
+    Runtime.getRuntime().addShutdownHook(stop)
+    thread(isDaemon = true, name = "aglose-scenario") {
+      try {
+        process.outputStream.bufferedWriter().use { to ->
+          input.forEachLine {
+            to.write(it)
+            to.newLine()
+            to.flush()
+          }
+        }
+      } catch (_: IOException) {
+        // The bridge has ended, or the runner has no more to ask.
+      }
+      // The end of its input is the bridge's sign to quit.
+      if (!process.waitFor(QUIT_SECONDS, TimeUnit.SECONDS)) process.destroy()
+    }
+    process.inputStream.bufferedReader().forEachLine(output)
+    return process.waitFor().also { runCatching { Runtime.getRuntime().removeShutdownHook(stop) } }
+  }
+
+  private const val QUIT_SECONDS = 10L
+}

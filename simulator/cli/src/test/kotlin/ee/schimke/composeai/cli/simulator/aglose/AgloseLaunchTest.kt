@@ -126,6 +126,26 @@ class AgloseLaunchTest {
   }
 
   @Test
+  fun `a scenario's runner gets the bridge with no window, and its own options stay with it`() {
+    val runner =
+      arrayOf(
+        "--scenario",
+        "flow.yaml",
+        "--report-dir=out",
+        "--input-mode",
+        "touch",
+        "--store-locale",
+        "de-DE",
+        "--update-goldens",
+        "--browser",
+        "none",
+      )
+    assertEquals(bridge("a.apk", "--control", "stdio"), bridge("a.apk", *runner))
+    val host = of("a.apk", "--backend", "aglose", "--scenario", "flow.yaml", "--browser", "host")
+    assertContains(assertIs<AgloseLaunch.Refused>(host).message, "--browser host")
+  }
+
+  @Test
   fun `a launch starts from a snapshot that apksim saved, and from no other`() {
     val dir = Files.createTempDirectory("snapshot").toFile()
     fun launch(startsFromData: Boolean = true, snapshot: File? = dir) =

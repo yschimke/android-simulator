@@ -211,17 +211,20 @@ internal object ScenarioMatrix {
   fun storeRoot(env: Map<String, String> = System.getenv()): File? =
     env[STORE_ROOT_ENV]?.takeIf { it.isNotBlank() }?.let(::File)
 
-  /** This CLI's JVM again, running `android-simulator` with [args]: a cell's launch. */
-  fun relaunch(args: List<String>, cell: Cell, storeRoot: File? = null): Int {
+  /** The command of this CLI's JVM again, running `android-simulator` with [args]. */
+  fun command(args: List<String>): List<String> {
     val java = ProcessHandle.current().info().command().orElse("java")
     val jvmArgs = ManagementFactory.getRuntimeMXBean().inputArguments
-    val command =
-      listOf(java) +
-        jvmArgs +
-        listOf("-cp", System.getProperty("java.class.path"), MAIN_CLASS) +
-        args
+    return listOf(java) +
+      jvmArgs +
+      listOf("-cp", System.getProperty("java.class.path"), MAIN_CLASS) +
+      args
+  }
+
+  /** `android-simulator` with [args]: a cell's launch. */
+  fun relaunch(args: List<String>, cell: Cell, storeRoot: File? = null): Int {
     val process =
-      ProcessBuilder(command)
+      ProcessBuilder(command(args))
         .inheritIO()
         .also {
           it.environment()[CELL_ENV] = cell.toJson().toString()
