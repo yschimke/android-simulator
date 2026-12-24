@@ -566,13 +566,21 @@ internal class AgloseBridge(
     /** Options that apksim has under the same names. */
     private val PASSED =
       listOf("--device", "--fold", "--locale", "--appearance", "--font-scale") +
-        listOf("--activity", "--wifi", "--cellular", "--location", "--anr-timeout", "--debug")
+        listOf("--activity", "--wifi", "--cellular", "--location", "--anr-timeout", "--debug") +
+        // A `display` command's comes after it, and has the last word.
+        listOf("--cutout")
     const val INSPECT = "--inspect-network"
     const val NO_INSPECT = "--no-inspect-network"
     const val REPLAY = "--network-replay"
     const val GLASSES = "--glasses"
     const val CAR = "--car"
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
+
+    /** What of the bridge's own arguments apksim takes as they are. */
+    internal fun passed(args: List<String>): List<String> = PASSED.flatMap { flag ->
+      val value = args.indexOf(flag).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+      if (value == null) emptyList() else listOf(flag, value)
+    }
 
     fun main(args: List<String>) {
       if (args.isEmpty() || "--help" in args || "-h" in args) return println(USAGE)
@@ -599,7 +607,7 @@ internal class AgloseBridge(
           listOf("--status-bar", "off", "--nav-bar", "off") +
           // The simulator's default too: a request is granted, not left waiting.
           listOf("--permissions", value("--permissions") ?: "grant") +
-          PASSED.flatMap { flag -> value(flag)?.let { listOf(flag, it) } ?: emptyList() } +
+          passed(rest) +
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.
           listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
