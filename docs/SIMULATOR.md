@@ -276,6 +276,10 @@ error here too.
 - The app's storage: `files` (every `op`; its data and `/sdcard`, not `/data/local/tmp` or a USB
   drive), read and written in apksim's folders on this machine, and `clearData`, after which the app
   starts again with none.
+- [Its databases and preferences](#databases-and-datastore): `db`, `datastore`, and `prefs` on
+  SharedPreferences. A DataStore is only read there, and proto and MMKV stores are listed or left
+  out, not read. After a `db` write, a screen that watches a Room query updates when the app itself
+  writes next, not at once. They need a build with apksim's `db` and `prefs` commands.
 - [What the app sends](#inspecting-traffic), `http`: `record`, `clear`, `exchange`, `limit`, `har` (a
   path) and `routes`, `addRoute`, `clearRoutes`, with the `http` event. apksim's own inspector reads
   the traffic, so some things differ. Requests to `localhost` and `127.0.0.1` are neither listed nor

@@ -1341,6 +1341,82 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `a query reaches apksim whole, and its answer has the simulator's shape`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    fun base64(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
+    app.answers["db"] =
+      """{"databases":[{"name":"a.db","open":true,"tables":[{"name":"item"},{"name":"room_master_table"}]}]}"""
+    val table = fields("""{"cmd":"db"}""").getValue("databases").jsonArray[0].jsonObject
+    assertEquals(
+      listOf("false", "true"),
+      table.getValue("tables").jsonArray.map {
+        it.jsonObject.getValue("internal").jsonPrimitive.content
+      },
+    )
+    val query = base64("SELECT  'a  b'\nFROM item WHERE id > ?")
+    app.answers["db a.db limit=9 args=${base64("[0]")} sql=$query"] =
+      """{"name":"a.db","live":true,"columns":["id"],"rows":[[1],[2]]}"""
+    val rows =
+      fields("""{"cmd":"db","sql":"SELECT  'a  b'\nFROM item WHERE id > ?","args":[0],"limit":9}""")
+    assertEquals("2", rows["count"]?.jsonPrimitive?.content)
+    app.answers["db my%20app.db write sql=${base64("DELETE FROM item")}"] =
+      """{"name":"my app.db","live":false,"changes":1}"""
+    val done = fields("""{"cmd":"db","name":"my app.db","sql":"DELETE FROM item","write":true}""")
+    assertEquals("1", done["changes"]?.jsonPrimitive?.content)
+  }
+
+  @Test
+  fun `preferences are read and set by type, and a DataStore is only read`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    val data = tmp.root.resolve("slot").apply { resolve("files/datastore").mkdirs() }
+    data.resolve("files/datastore/user.preferences_pb").writeText("")
+    data.resolve("files/datastore/state.pb").writeText("")
+    app.answers["stats"] = "frames=1 pid=2 data=$data clockAheadMs=0 lastDown=none"
+    app.answers["prefs"] =
+      """{"s":{"t":{"type":"set","value":["a"]},"a b":{"type":"int","value":3}}}"""
+    app.answers["datastore user"] = """{"on":{"type":"boolean","value":true}}"""
+    app.answers["datastore"] = """{"user":{"on":{"type":"boolean","value":true}}}"""
+    assertEquals(
+      """{"sharedPreferences":["s"],"dataStores":["user"],"protoDataStores":["state.pb"]}""",
+      fields("""{"cmd":"prefs"}""").toString(),
+    )
+    assertEquals(
+      """{"name":"s","key":"t","exists":true,"type":"stringSet","value":["a"]}""",
+      fields("""{"cmd":"prefs","op":"get","name":"s","key":"t"}""").toString(),
+    )
+    fun set(more: String): String {
+      fields("""{"cmd":"prefs","op":"set","name":"s","key":"a b",$more}""")
+      return app.sent.last { it.startsWith("prefs set") }.removePrefix("prefs set s a%20b ")
+    }
+    assertEquals("int 4", set(""""value":4"""))
+    assertEquals("long 5000000000", set(""""value":5000000000"""))
+    assertEquals("float 0.5", set(""""value":0.5"""))
+    assertEquals("boolean true", set(""""value":true"""))
+    assertEquals("string 100%25%20sure", set(""""value":"100% sure""""))
+    assertEquals("long 4", set(""""value":4,"type":"long""""))
+    assertEquals("""set ["a%20b","c"]""", set(""""value":["a b","c"]"""))
+    fields("""{"cmd":"prefs","op":"set","name":"s","key":"t","value":null}""")
+    assertEquals("prefs remove s t", app.sent.last())
+    fields("""{"cmd":"prefs","op":"clear","name":"s"}""")
+    assertEquals("prefs clear s", app.sent.last())
+    assertEquals(
+      """{"name":"user","store":"datastore","entries":{"on":{"type":"boolean","value":true}}}""",
+      fields("""{"cmd":"prefs","op":"get","name":"user"}""").toString(),
+    )
+    assertEquals(
+      """{"dataStores":{"user":{"on":{"type":"boolean","value":true}}}}""",
+      fields("""{"cmd":"datastore"}""").toString(),
+    )
+    assertContains(
+      error("""{"cmd":"prefs","op":"set","name":"user","key":"on","value":false}"""),
+      "only reads",
+    )
+    assertContains(error("""{"cmd":"prefs","op":"get","name":"state"}"""), "no proto store")
+  }
+
+  @Test
   fun `a recording that ffmpeg cannot convert is kept as it was recorded`() {
     bridge.start(fresh = false)
     val app = apps.single().first

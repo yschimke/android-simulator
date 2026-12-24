@@ -198,6 +198,7 @@ internal class AgloseBridge(
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
       in AgloseHttp.FIELDS -> http.handle(request)
       in AgloseFiles.FIELDS -> files.handle(request)
+      in AgloseData.FIELDS -> data.handle(cmd, request)
       else -> device.handle(cmd, request)
     }
   }
@@ -211,6 +212,7 @@ internal class AgloseBridge(
   private val media = AgloseMedia(event = ::emit) { app }
   private val http = AgloseHttp(event = ::emit) { app }
   private val files = AgloseFiles { app }
+  private val data = AgloseData(files::names) { app }
   private val surfaces = AgloseSurfaces { app }
 
   private fun info(): JsonObject {
@@ -493,7 +495,8 @@ internal class AgloseBridge(
         AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +
         AgloseHttp.FIELDS +
-        AgloseFiles.FIELDS
+        AgloseFiles.FIELDS +
+        AgloseData.FIELDS
 
     private val NO_CAMERA = setOf("wear", "watch", "tv")
     const val PROCESSES = "--processes"
