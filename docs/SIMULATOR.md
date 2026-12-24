@@ -231,21 +231,27 @@ It answers these commands, and refuses any other command or field by name. Repli
 simulator's field names but hold only what apksim says, and a command that apksim says failed is an
 error here too.
 
-- The app: `info`, `ping`, `screenshot`, `hierarchy`, `find`, `wait` (`until: still`), `activities`,
-  `startActivity`, `broadcast`, `recreate`, `restart`, `logcat` (`dump`, `clear`), `quit`.
+- The app: `info`, `ping`, `screenshot`, `hierarchy`, `find`, `nodeAt`, `wait` (`until: still`),
+  `activities`, `startActivity`, `startService`, `broadcast`, `launch`, `home` (the app goes to the
+  background, and there is no home screen to see), `recreate`, `kill` (the app is back at once, from
+  its saved state), `restart`, `package` (no permissions or data folder), `packages`, `logcat`
+  (`dump`, `clear`), `quit`.
 - Input: `tap`, `longPress`, `touch`, `scroll`, `swipe`, `key`, `back`, `text`, `rotary`. apksim
   answers once the input is queued, so `wait` before reading what it did.
 - The display: `rotate`, `resize`, `display` (read only), `device`, `fold`, `fontScale`,
   `qualifiers` (a language, `night`, `notnight`).
 - The device: `location` (`lat` and `lng`, `route` as `run`, `bike`, `drive` or a `.gpx` file, which
   always loops, `op: stop`), `network` (`mode` `wifi`, `cellular` or `offline`, `wifi`, `data`,
-  `latencyMs` and `kbps`), `battery` (`level`, `plugged` or `charging`, `powerSave`), `health`
+  `latencyMs` and `kbps`), `settings` (`get`, `put`, `delete`), `getprop`, `shell` (apksim's own
+  device shell, which has no pipes and fewer commands than ours), `battery` (`level`, `plugged` or `charging`, `powerSave`), `health`
   (`steps`, and on a watch `heartRate` and `stepGoal`), `weather` (on a watch; not `isDay` or the
   texts, and `hours` and `days` join those set before), `accel` (all of `x`, `y`, `z`), `bluetooth`
-  (`status`, `enable`, `disable`), `timezone`, `clipboard`. `weather` and `stepGoal` need a build of
+  (`status`, `enable`, `disable`), `timezone`, `clipboard`, and `ambient` on a watch (not `op`, and
+  only for an app that uses ambient mode through the Wear shared library). `weather` and `stepGoal` need a build of
   our fork later than 2026.12.23.4, and a client from it.
 - What the app asked for: `permissions` (`grant`, `deny`, `answer`, `reset`), `biometric`
-  (`enrolled`, `answer`), `notifications`, `notification` (`tap`, `action`, `dismiss`), `services`,
+  (`enrolled`, `answer`), `pick` (`files`, `path` or `cancel`, for the one picker that waits; no
+  spaces in a path), `notifications`, `notification` (`tap`, `action`, `dismiss`), `services`,
   `jobs`, `alarms`. Permission requests are granted, as by default here; `--permissions ask` leaves
   them for `answer`.
 

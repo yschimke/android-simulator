@@ -709,11 +709,11 @@ internal fun JsonObject.int(key: String): Int? = number(key)?.toInt()
 internal fun JsonObject.whole(key: String): Int =
   int(key) ?: throw IllegalArgumentException("`$key` (a number) is required")
 
-private fun JsonObject.required(key: String): String =
+internal fun JsonObject.required(key: String): String =
   string(key) ?: throw IllegalArgumentException("`$key` is required")
 
 /** One string, or an array of them. */
-private fun JsonObject.strings(key: String): List<String> =
+internal fun JsonObject.strings(key: String): List<String> =
   when (val value = this[key]) {
     null -> emptyList()
     is JsonArray -> value.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
