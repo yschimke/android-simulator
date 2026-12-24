@@ -782,6 +782,32 @@
             }
           },
           "androidBuildIds": []
+        },
+        {
+          "version": "1.6.0-3",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.6.0-3/zstd-jni-1.6.0-3.jar",
+              "sha256": "4b6f51dd777e9261913c5c33a91749817a52c79203eed3d9f2f04fe9237aef9d",
+              "entry": "linux/amd64/libzstd-jni-1.6.0-3.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.6.0-3/zstd-jni-1.6.0-3.jar",
+              "sha256": "4b6f51dd777e9261913c5c33a91749817a52c79203eed3d9f2f04fe9237aef9d",
+              "entry": "linux/aarch64/libzstd-jni-1.6.0-3.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.6.0-3/zstd-jni-1.6.0-3.jar",
+              "sha256": "4b6f51dd777e9261913c5c33a91749817a52c79203eed3d9f2f04fe9237aef9d",
+              "entry": "darwin/aarch64/libzstd-jni-1.6.0-3.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.6.0-3/zstd-jni-1.6.0-3.jar",
+              "sha256": "4b6f51dd777e9261913c5c33a91749817a52c79203eed3d9f2f04fe9237aef9d",
+              "entry": "win/amd64/libzstd-jni-1.6.0-3.dll"
+            }
+          },
+          "androidBuildIds": []
         }
       ]
     },
@@ -3522,6 +3548,31 @@
               "entry": "arc64.dll"
             }
           }
+        },
+        {
+          "version": "160.9",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://jitpack.io/com/github/Anuken/Arc/natives-desktop/160.9/natives-desktop-160.9.jar",
+              "sha256": "0c3d935f3bbfb1fe2792268b3f9f969f97119ba2db5f1f90d5b757dada6d2139",
+              "entry": "libarc64.so"
+            },
+            "linux-arm64": {
+              "url": "https://jitpack.io/com/github/Anuken/Arc/natives-desktop/160.9/natives-desktop-160.9.jar",
+              "sha256": "0c3d935f3bbfb1fe2792268b3f9f969f97119ba2db5f1f90d5b757dada6d2139",
+              "entry": "libarcarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://jitpack.io/com/github/Anuken/Arc/natives-desktop/160.9/natives-desktop-160.9.jar",
+              "sha256": "0c3d935f3bbfb1fe2792268b3f9f969f97119ba2db5f1f90d5b757dada6d2139",
+              "entry": "libarcarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://jitpack.io/com/github/Anuken/Arc/natives-desktop/160.9/natives-desktop-160.9.jar",
+              "sha256": "0c3d935f3bbfb1fe2792268b3f9f969f97119ba2db5f1f90d5b757dada6d2139",
+              "entry": "arc64.dll"
+            }
+          }
         }
       ]
     },
@@ -3990,6 +4041,31 @@
             },
             "windows-x86_64": {
               "url": "https://jitpack.io/com/github/Anuken/Arc/natives-freetype-desktop/160.8/natives-freetype-desktop-160.8.jar",
+              "sha256": "79e7bf5e4d81a05aadfa7272bad4694bbd54590b9d4c27d7464db24d9442db87",
+              "entry": "arc-freetype64.dll"
+            }
+          }
+        },
+        {
+          "version": "160.9",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://jitpack.io/com/github/Anuken/Arc/natives-freetype-desktop/160.9/natives-freetype-desktop-160.9.jar",
+              "sha256": "79e7bf5e4d81a05aadfa7272bad4694bbd54590b9d4c27d7464db24d9442db87",
+              "entry": "libarc-freetype64.so"
+            },
+            "linux-arm64": {
+              "url": "https://jitpack.io/com/github/Anuken/Arc/natives-freetype-desktop/160.9/natives-freetype-desktop-160.9.jar",
+              "sha256": "79e7bf5e4d81a05aadfa7272bad4694bbd54590b9d4c27d7464db24d9442db87",
+              "entry": "libarc-freetypearm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://jitpack.io/com/github/Anuken/Arc/natives-freetype-desktop/160.9/natives-freetype-desktop-160.9.jar",
+              "sha256": "79e7bf5e4d81a05aadfa7272bad4694bbd54590b9d4c27d7464db24d9442db87",
+              "entry": "libarc-freetypearm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://jitpack.io/com/github/Anuken/Arc/natives-freetype-desktop/160.9/natives-freetype-desktop-160.9.jar",
               "sha256": "79e7bf5e4d81a05aadfa7272bad4694bbd54590b9d4c27d7464db24d9442db87",
               "entry": "arc-freetype64.dll"
             }
