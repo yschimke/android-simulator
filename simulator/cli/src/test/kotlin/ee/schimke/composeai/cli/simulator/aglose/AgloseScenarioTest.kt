@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import java.io.File
 import java.io.PipedReader
 import java.io.PipedWriter
 import java.util.concurrent.CompletableFuture
@@ -39,5 +40,17 @@ class AgloseScenarioTest {
       AgloseScenario.run(listOf("sh", "-c", "exit 4"), PipedReader(PipedWriter()), {})
     }
     assertEquals(4, exit.get(20, TimeUnit.SECONDS))
+  }
+
+  @Test
+  fun `a scenario's own state files come before the command line's, which win`() {
+    assertEquals(
+      listOf("--state", "a.yaml", "--state", "b.yaml", "app.apk", "--state", "c.yaml"),
+      AgloseScenario.withState(
+        listOf("app.apk", "--state", "c.yaml"),
+        listOf(File("a.yaml"), File("b.yaml")),
+      ),
+    )
+    assertEquals(listOf("app.apk"), AgloseScenario.withState(listOf("app.apk"), emptyList()))
   }
 }
