@@ -101,8 +101,14 @@ internal class AgloseHttp(
     }
 
   private fun rows(after: Long): List<JsonObject> {
-    val answer = app().command("network exchanges $after")
-    check(answer.startsWith("[")) { "this apksim build does not list what the app sent: $answer" }
+    val answer =
+      try {
+        app().command("network exchanges $after")
+      } catch (e: Exception) {
+        // What a build says that does not know the command.
+        if ("unknown network profile" !in e.message.orEmpty()) throw e
+        throw IllegalStateException("http: this apksim build does not list what the app sent", e)
+      }
     return Json.parseToJsonElement(answer).jsonArray.map { it.jsonObject }
   }
 
