@@ -5164,6 +5164,8 @@ class AndroidSimulatorCommand(
                               android:process they declare. By default each other process
                               (":remote") is a simulator of its own, started when something
                               calls into it, sharing the app's data directory.
+        --relaunch            With --backend aglose: start the app again when it finishes, and open
+                              it again when Back leaves it, as there is no home screen.
         --install <other.apk> Install another app on the same device (repeatable), in a
                               simulator of its own: each app's PackageManager lists the
                               others, and calls between them (App Functions) cross over the

@@ -38,11 +38,11 @@ class AgloseBridgeTest {
     val sent = CopyOnWriteArrayList<String>()
     val pictures = LinkedBlockingQueue<AgloseFrames.Frame>()
     var closed = false
-    var activity = "app.Main"
+    @Volatile var activity: String? = "app.Main"
     val answers: MutableMap<String, String> = ConcurrentHashMap()
     val failures = mutableMapOf("key NOPE" to "key: unknown key: NOPE")
     var onCommand: (String) -> String? = { null }
-    val shells = mutableListOf<List<String>>()
+    val shells = CopyOnWriteArrayList<List<String>>()
     val shellAnswers = mutableMapOf<String, String>()
 
     override fun command(line: String): String {
@@ -106,9 +106,9 @@ class AgloseBridgeTest {
     }
   }
 
-  private val apps = mutableListOf<Pair<FakeApp, Boolean>>()
+  private val apps = CopyOnWriteArrayList<Pair<FakeApp, Boolean>>()
   private val started = mutableListOf<List<String>>()
-  private val exits = mutableListOf<Int>()
+  private val exits = CopyOnWriteArrayList<Int>()
   private var appLog: (AgloseApp.LogLine) -> Unit = {}
   private val output = ByteArrayOutputStream()
   private val bridge =
@@ -128,6 +128,60 @@ class AgloseBridgeTest {
     }
 
   private fun reply(request: String) = bridge.reply(Json.parseToJsonElement(request).jsonObject)
+
+  /** A bridge with `--relaunch`, whose apps may finish as soon as they started. */
+  private fun relaunching(relaunchAfterMs: Long = 0) =
+    AgloseBridge(
+      launch = { fresh, _, _ -> FakeApp(pid = 42L + apps.size).also { apps += it to fresh } },
+      out = PrintStream(output),
+      err = PrintStream(ByteArrayOutputStream()),
+      onAppExit = { exits += it },
+      relaunch = true,
+      relaunchAfterMs = relaunchAfterMs,
+    )
+
+  private fun eventually(what: String, met: () -> Boolean) {
+    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while (!met()) {
+      assertTrue(System.nanoTime() < until, what)
+      Thread.sleep(10)
+    }
+  }
+
+  @Test
+  fun `with relaunch an app that finishes starts again with its data`() {
+    relaunching().start(fresh = true)
+    apps.single().first.exit.complete(AgloseApp.Exit(0, "its last activity finished"))
+    eventually("it starts again") { apps.size == 2 }
+    assertEquals(false, apps.last().second)
+    assertEquals(emptyList(), exits)
+    // A crash is not a finish.
+    apps.last().first.exit.complete(AgloseApp.Exit(10, "the app crashed"))
+    eventually("it ends") { exits == listOf(10) }
+    assertEquals(2, apps.size)
+  }
+
+  @Test
+  fun `with relaunch an app that finishes as it starts ends`() {
+    relaunching(relaunchAfterMs = 60_000).start(fresh = true)
+    apps.single().first.exit.complete(AgloseApp.Exit(0, "its last activity finished"))
+    assertEquals(listOf(0), exits)
+    assertEquals(1, apps.size)
+  }
+
+  @Test
+  fun `with relaunch Back that leaves the app opens it again`() {
+    val bridge = relaunching()
+    bridge.start(fresh = true)
+    val app = apps.single().first
+    app.onCommand = {
+      if (it == "back") app.activity = null
+      null
+    }
+    bridge.reply(Json.parseToJsonElement("""{"cmd":"back"}""").jsonObject)
+    eventually("it opens again") { app.shells.any { it.first() == "monkey" } }
+    assertEquals(1, apps.size)
+  }
 
   @Test
   fun `ready says the display in dp and pixels`() {

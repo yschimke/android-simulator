@@ -137,6 +137,16 @@ class SimulatorServiceConfigTest {
   }
 
   @Test
+  fun `aglose's apksim is an absolute directory`() {
+    assertNull(config("SIM_ADMIN_TOKEN" to token).agloseApksim)
+    assertEquals(
+      File("/opt/apksim"),
+      config("SIM_ADMIN_TOKEN" to token, "SIM_AGLOSE_APKSIM" to "/opt/apksim").agloseApksim,
+    )
+    assertTrue("absolute" in refused("SIM_ADMIN_TOKEN" to token, "SIM_AGLOSE_APKSIM" to "apksim"))
+  }
+
+  @Test
   fun `a proxy network names its hosts, never every host`() {
     assertTrue("SIM_ALLOW_HOSTS" in refused("SIM_ADMIN_TOKEN" to token, "SIM_NETWORK" to "proxy"))
     assertEquals(
