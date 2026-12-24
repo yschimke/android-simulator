@@ -25,6 +25,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO=https://github.com/yschimke/apksim
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/composeai/simulator/aglose-apksim"
 WHAT="${1:-main}"
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 say() { echo "aglose-source-build: $*" >&2; }
 fail() { say "$*"; exit 1; }
 [[ $# -le 1 && "$WHAT" != -* ]] || fail "usage: aglose-source-build.sh [COMMIT | BRANCH | DIR]"
@@ -84,7 +85,8 @@ else
   git -C "$GIT" fetch -q --depth 1 "$REPO" "$WHAT" >&2 || fail "no commit or branch $WHAT in $REPO (a commit by its full SHA)"
   COMMIT="$(git -C "$GIT" rev-parse FETCH_HEAD)"
   NAME="source-${COMMIT:0:12}-on-$VERSION"
-  if [[ -x "$CACHE/$NAME/apksim" ]]; then
+  # One made without the Android SDK may have an older tile host, so it is made again once there is an SDK.
+  if [[ -x "$CACHE/$NAME/apksim" && ( -e "$CACHE/$NAME/work/tile-host-current" || ! -d "$SDK" ) ]]; then
     say "${COMMIT:0:12} is built already"
     echo "$CACHE/$NAME/apksim"
     exit 0
@@ -140,11 +142,13 @@ PY
   (cd "$SRC" && JAVA_HOME="$JDK" NEW="$TMP/new" bash -e "$TMP/native.sh") >&2
 fi
 
+TILE_HOST=current
 if ! diff -rq "$PINNED/wear-tile-host" "$SRC/wear-tile-host" >/dev/null; then
-  if [[ -d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]]; then
+  if [[ -d "$SDK" ]]; then
     say "wear-tile-host/ changed: building it"
     "$SRC/scripts/build-tile-host.sh" >&2
   else
+    TILE_HOST=
     say "warning: wear-tile-host/ changed and there is no Android SDK in ANDROID_HOME: tiles and watch faces may not be drawn"
   fi
 fi
@@ -155,6 +159,7 @@ for f in "$OUT"/scripts/*; do
   if [[ -f "$SRC/scripts/$(basename "$f")" ]]; then cp --remove-destination "$SRC/scripts/$(basename "$f")" "$f"; fi
 done
 rm -rf "$OUT/work/classes" "$OUT/work/stubs" "$OUT/work/sources.txt" "$OUT"/work/exp-classes-*
+if [[ -n "$TILE_HOST" ]]; then touch "$OUT/work/tile-host-current"; fi
 rm "$OUT/work/release"  # it is a hard link too
 echo "fork-${COMMIT:0:12}" > "$OUT/work/release"
 

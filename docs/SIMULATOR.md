@@ -266,10 +266,10 @@ error here too.
   Watch Face Format (as the app, or with `--watchface face.apk` and no app) is drawn by Google's
   runtime, from `--dwf-runtime` or `android-simulator dwf-runtime pull --from-adb`. apksim has no
   renderer of its own for these, and shows one app, so such a face has no app beside it. `watchface`
-  takes `status`, `set`, `unset`, `config` (option ids; no `flavor`), `complication` (`component`, a
+  takes `status`, `set`, `unset`, `config` (`values` with option ids, no spaces in them; no `flavor`), `complication` (`component`, a
   source of the app's or `battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`,
   `notifications`, `steps` or `heart-rate`; not a made-up one), `uncomplication` (by `slot`) and
-  `tap` (by `slot`). With no face, `complication` asks a source for its data and `tap` fires it, but
+  `tap` (by `slot`). With no face, `complication` asks one of the app's sources for its data and `tap` fires it, but
   nothing is drawn. Faces need a build of our fork later than 2026.12.23.4, like the watch's
   screens.
 

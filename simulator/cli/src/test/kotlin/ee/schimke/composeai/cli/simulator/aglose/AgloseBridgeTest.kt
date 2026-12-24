@@ -32,6 +32,7 @@ class AgloseBridgeTest {
     val sent = mutableListOf<String>()
     val pictures = LinkedBlockingQueue<AgloseFrames.Frame>()
     var closed = false
+    var activity = "app.Main"
     val answers = mutableMapOf<String, String>()
     val failures = mutableMapOf("key NOPE" to "key: unknown key: NOPE")
     val shells = mutableListOf<List<String>>()
@@ -63,7 +64,7 @@ class AgloseBridgeTest {
     override fun info() =
       AgloseApp.Info(
         packageName = "app",
-        activity = "app.Main",
+        activity = activity,
         apiLevel = 37,
         width = 822,
         height = 1782,
@@ -439,7 +440,23 @@ class AgloseBridgeTest {
       listOf("watchface style color=green", "watchface style hour=3"),
       sent("""{"cmd":"watchface","op":"config","config":{"color":"green","hour":3}}"""),
     )
-    assertEquals(listOf("tap 147 340"), sent("""{"cmd":"watchface","op":"tap","slot":100}"""))
+    assertContains(error("""{"cmd":"watchface","op":"tap","slot":100}"""), "covers the face")
+    app.activity = "dev.apksim.WearWatchFaces\$FaceActivity"
+    assertEquals(
+      """{"slot":100,"tapped":true}""",
+      result("""{"cmd":"watchface","op":"tap","slot":100}"""),
+    )
+    assertTrue("tap 147 340" in app.sent)
+    assertEquals(
+      listOf("watchface style color=red"),
+      sent("""{"cmd":"watchface","op":"config","values":{"color":"red"}}"""),
+    )
+    app.answers["watchface style"] = "theme=Deep Blue*|Red size=(16 bytes)*"
+    assertContains(
+      result("""{"cmd":"watchface"}"""),
+      """{"id":"theme","value":"Deep Blue","options":[{"id":"Deep Blue"},{"id":"Red"}]},""" +
+        """{"id":"size","value":"(16 bytes)"""",
+    )
     assertContains(error("""{"cmd":"watchface","op":"tap","slot":102}"""), "no slot 102")
     assertContains(error("""{"cmd":"watchface","op":"pushed"}"""), "not pushed")
     assertContains(error("""{"cmd":"watchface","op":"set","slot":1}"""), "does not take slot")
@@ -455,17 +472,20 @@ class AgloseBridgeTest {
     app.answers["watchface"] = "no watch face"
     app.answers["watchface list"] = "watch faces: none (no service with the category X)"
     app.answers["complication list"] = """complications: app/.Count "Count" SHORT_TEXT"""
-    app.answers["complication"] = "app/.Count RANGED_VALUE shown requests=1 answers=1 value=4.0 tap"
+    app.answers["complication"] =
+      "app/.Count RANGED_VALUE shown requests=1 answers=1 value=4.0 title=\"C:\\\\new\" tap"
     assertEquals(
       """{"watchFace":null,"complications":[{"source":"app/.Count","type":5,"updates":1,""" +
-        """"text":null,"value":4.0,"hasTapAction":true}],""" +
+        """"text":null,"title":"C:\\new","value":4.0,"hasTapAction":true}],""" +
         """"available":{"watchFaces":[],"complicationSources":["app/.Count"]}}""",
       result(
         """{"cmd":"watchface","op":"complication","component":".Count","type":"ranged_value"}""",
       ),
     )
     assertTrue("complication show .Count RANGED_VALUE" in app.sent)
-    result("""{"cmd":"watchface","op":"tap"}""")
+    assertEquals("""{"tapped":true}""", result("""{"cmd":"watchface","op":"tap"}"""))
+    result("""{"cmd":"watchface","op":"unset"}""")
+    assertTrue("watchface remove" !in app.sent)
     assertTrue("complication tap" in app.sent)
     app.answers["complication"] = "no complication"
     assertContains(

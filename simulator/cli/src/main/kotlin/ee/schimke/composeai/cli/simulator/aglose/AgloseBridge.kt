@@ -484,8 +484,7 @@ internal class AgloseBridge(
           listOf("--status-bar", "off", "--nav-bar", "off") +
           // The simulator's default too: a request is granted, not left waiting.
           listOf("--permissions", value("--permissions") ?: "grant") +
-          listOf("--device", "--locale", "--appearance", "--font-scale", "--watchface").flatMap {
-            flag ->
+          listOf("--device", "--locale", "--appearance", "--font-scale").flatMap { flag ->
             value(flag)?.let { listOf(flag, it) } ?: emptyList()
           } +
           // The face is what is in front, and an app that is only one has no activity to start.
@@ -507,6 +506,8 @@ internal class AgloseBridge(
             apps.start(launcher, apk, flags, System.err::println, log)
           },
           onStarted = { app ->
+            // Here rather than by apksim's own option, which only logs that it failed.
+            value("--watchface")?.let { AgloseFace({ app }).show(it) }
             pump?.close()
             pump = frames?.let { FramePump(app, it, System.err::println) }
           },

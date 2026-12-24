@@ -138,7 +138,8 @@ internal sealed interface AgloseLaunch {
       // A face in the Watch Face Format has no code: what runs is Google's runtime, showing it.
       val formatFace =
         face?.let(::File)?.takeIf { it.extension.lowercase() == "apk" }
-          ?: apk?.takeIf { face == null && isFormatFace(it) }
+          // With a name too: it can only be this one face's.
+          ?: apk?.takeIf(isFormatFace)
       if (formatFace != null) {
         if (apk != null && apk != formatFace) {
           throw Unsupported("apksim runs one app, and $formatFace needs Google's runtime as that")

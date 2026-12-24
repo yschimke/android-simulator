@@ -30,18 +30,19 @@ internal class AgloseFace(
     require(not.isEmpty()) { "watchface: `op: $op` does not take ${not.sorted().joinToString()}" }
     when (op) {
       "set" -> show(request.needed("component", op))
-      "unset" -> act("watchface remove")
+      "unset" -> if (face() != null) act("watchface remove")
       "config" -> config(request)
       "complication" -> complication(request)
       "uncomplication" ->
         if (face() == null) act("complication remove")
         else act("watchface set ${request.needed("slot", op)}")
-      "tap" -> tap(request)
+      "tap" -> return tap(request)
     }
     return status()
   }
 
-  private fun show(component: String) {
+  /** Shows a face, and fails when apksim or the face itself does. */
+  fun show(component: String) {
     val file = File(component)
     if (component.endsWith(".apk", ignoreCase = true)) {
       require(file.isFile) { "watchface: no such APK: $component" }
@@ -50,6 +51,7 @@ internal class AgloseFace(
       act("watchface show ${file.absolutePath}")
     } else act("watchface show ${component.word("component")}")
     val shown = loaded("watchface")
+    slotsLoaded()
     FAILED.find(shown)?.let { throw AgloseCommandFailed("watchface: ${it.groupValues[1]}") }
   }
 
@@ -64,8 +66,17 @@ internal class AgloseFace(
     return said
   }
 
+  /**
+   * The sources of a face's slots have answered, or one takes so long that the face is shown
+   * without.
+   */
+  private fun slotsLoaded() {
+    var tries = SLOT_MS / POLL_MS
+    while (SLOT_LOADING.containsMatchIn(bare(act("watchface"))) && tries-- > 0) pause()
+  }
+
   private fun config(request: JsonObject) {
-    val map = request["config"] as? JsonObject
+    val map = (request["config"] ?: request["values"]) as? JsonObject
     val chosen =
       map?.mapValues { (it.value as? JsonPrimitive)?.contentOrNull }
         ?: mapOf(request.needed("configId", "config") to request.needed("value", "config"))
@@ -83,16 +94,30 @@ internal class AgloseFace(
       require("slot" !in request) { "watchface: there is no watch face with a slot" }
       act("complication show $source$type")
       loaded("complication")
-    } else act("watchface set ${request.needed("slot", "complication")} $source$type")
+    } else {
+      act("watchface set ${request.needed("slot", "complication")} $source$type")
+      slotsLoaded()
+    }
   }
 
-  private fun tap(request: JsonObject) {
-    val face = face() ?: return act("complication tap").let {}
+  private fun tap(request: JsonObject): JsonObject {
+    val face = face()
+    if (face == null) {
+      act("complication tap")
+      return buildJsonObject { put("tapped", true) }
+    }
+    require(app().info().activity?.endsWith(SCREEN) == true) {
+      "watchface: another screen covers the face"
+    }
     val slot = request.needed("slot", "tap")
     val bounds =
       face.slots.firstOrNull { it.id == slot }?.bounds
         ?: throw IllegalArgumentException("watchface: no slot $slot on the display")
     act("tap ${bounds.centerX.toInt()} ${bounds.centerY.toInt()}")
+    return buildJsonObject {
+      put("slot", slot.toInt())
+      put("tapped", true)
+    }
   }
 
   private class Slot(
@@ -109,8 +134,7 @@ internal class AgloseFace(
     val said = act("watchface")
     if (said == "no watch face") return null
     // A complication's own text may look like the start of a slot.
-    val bare = said.replace(QUOTED) { "_".repeat(it.value.length) }
-    val starts = SLOTS.findAll(bare).map { it.range }.toList()
+    val starts = SLOTS.findAll(bare(said)).map { it.range }.toList()
     val parts =
       (listOf(-1) + starts.map { it.last }).zip(starts.map { it.first } + said.length) { from, to ->
         said.substring(from + 1, to)
@@ -251,7 +275,11 @@ internal class AgloseFace(
     require(it.isNotEmpty() && it.none(Char::isWhitespace)) { "watchface: no spaces in `$field`" }
   }
 
-  private fun String.unquoted() = replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\")
+  private fun String.unquoted() =
+    replace(ESCAPED) { if (it.groupValues[1] == "n") "\n" else it.groupValues[1] }
+
+  /** What apksim [said] with the texts in it blanked, each as long as it was. */
+  private fun bare(said: String) = said.replace(QUOTED) { "_".repeat(it.value.length) }
 
   private fun act(line: String): String = app().command(line)
 
@@ -262,7 +290,7 @@ internal class AgloseFace(
         "status" to emptySet(),
         "set" to setOf("component"),
         "unset" to emptySet(),
-        "config" to setOf("config", "configId", "value"),
+        "config" to setOf("config", "values", "configId", "value"),
         "complication" to setOf("component", "slot", "type"),
         "uncomplication" to setOf("slot"),
         "tap" to setOf("slot"),
@@ -294,11 +322,17 @@ internal class AgloseFace(
       )
     private val QUOTED = Regex(""""(?:[^"\\]|\\.)*"""")
     private val FIELD = Regex("""(\w+)=(?:"((?:[^"\\]|\\.)*)"|(\S+))""")
-    private val STYLE = Regex("""(\S+?)=(\S+)""")
+    private val STYLE = Regex("""(\S+?)=(.*?)(?= \S+?=|$)""")
     private val RANGE = Regex("""(.+)\.\.(.+),(.+)""")
     private val NAMED = Regex("""([\w.]+/[\w.$]+) """")
     private val LOADING = Regex("""^(no watch face|\S+( [A-Z_]+)? loading.*)$""")
     private val FAILED = Regex("""^\S+ error: (.*)$""")
+    private val SLOT_LOADING = Regex(""": \S+ [A-Z_]+ loading""")
+    private val ESCAPED = Regex("""\\(.)""")
+
+    /** apksim's screen that a face is on. */
+    private const val SCREEN = "WearWatchFaces\$FaceActivity"
+    private const val SLOT_MS = 5_000L
     private const val POLL_MS = 100L
     private const val LOAD_MS = 25_000L
   }

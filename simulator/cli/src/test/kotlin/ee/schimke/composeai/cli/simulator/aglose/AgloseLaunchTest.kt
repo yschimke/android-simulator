@@ -115,6 +115,7 @@ class AgloseLaunchTest {
         listOf(runtime.path, "--fresh", "--device", "wear", "--watchface", face, "--keep-alive"),
       )
     assertEquals(shown, of(*args, formatFace = true, runtime = runtime))
+    assertEquals(shown, of(*args, "--watchface", "a.b", formatFace = true, runtime = runtime))
     assertEquals(
       shown,
       of(*args.drop(1).toTypedArray(), "--watchface", "a.apk", runtime = runtime),
