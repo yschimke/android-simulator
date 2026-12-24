@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import java.io.File
 import java.io.IOException
 import java.io.Reader
 import java.util.concurrent.TimeUnit
@@ -21,6 +22,10 @@ internal object AgloseScenario {
       "--store-out",
     )
   val RUNNER_FLAGS = setOf("--store-clean", "--no-store-clean", "--update-goldens")
+
+  /** [args] with a scenario's own [state] files, before any on the command line as those win. */
+  fun withState(args: List<String>, state: List<File>): List<String> =
+    state.flatMap { listOf("--state", it.path) } + args
 
   /** Runs [command] until [input] ends or it does, and answers its exit status. */
   fun run(command: List<String>, input: Reader, output: (String) -> Unit): Int {

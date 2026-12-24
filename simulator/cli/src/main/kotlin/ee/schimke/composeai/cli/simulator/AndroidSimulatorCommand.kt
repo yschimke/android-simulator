@@ -230,7 +230,7 @@ class AndroidSimulatorCommand(
     }
     // What runs a scenario's app when that is apksim; without a scenario it is all of the launch.
     var aglose: List<String>? = null
-    when (val launch = AgloseLaunch.of(args)) {
+    when (val launch = AgloseLaunch.of(AgloseScenario.withState(args, scenario?.state.orEmpty()))) {
       is AgloseLaunch.Aglose -> {
         if (args.flagValue("--scenario") == null) return AgloseBridge.main(launch.bridgeArgs)
         aglose = launch.bridgeArgs
