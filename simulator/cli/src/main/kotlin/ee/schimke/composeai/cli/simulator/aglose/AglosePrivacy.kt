@@ -299,6 +299,7 @@ internal class AglosePrivacy(
     val LIMITATIONS =
       listOf(
         "On the aglose backend the device has a marked Android ID, clipboard text and location. It has no account, phone number, IMEI, contacts, advertising ID or shared file of its own, so none can be seen leaving.",
+        "The marked Android ID and clipboard text are there from before the content providers and `Application.onCreate`. What `attachBaseContext` read was still the device's own value, so it is not seen leaving; the read itself is listed.",
         "Which code sent a request is not known there: it is put down to the app, or to the SDK of a known tracker's host.",
         "A request that got no connection counts by its host alone, as what it would have sent is not known, and one that a proxy refused may not be listed: without a network, answer the hosts with `http` routes.",
         "Values in credential headers are redacted before they are looked at, and bodies are read up to 256 KB. Requests to localhost, intents to other apps, and Google's and Firebase's SDKs that the simulator answers itself are not looked at.",
