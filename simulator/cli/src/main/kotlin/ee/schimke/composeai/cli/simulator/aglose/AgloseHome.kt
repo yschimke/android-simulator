@@ -74,10 +74,18 @@ internal class AgloseHome(private val app: () -> AgloseApp) {
       add("product=" + (request.number("productId")?.toInt() ?: TEST_PRODUCT))
       room?.let { add("room=" + it.replace(' ', '_')) }
     }
-    if (devices(act("matter")).any { it.name == name }) act("matter remove $name")
+    val id = request.string("deviceId")?.takeIf(String::isNotBlank)
+    // An id is one device's: what had it, or this name, makes way.
+    val before = devices(act("matter")).map(Device::name)
+    before
+      .filter { it == name || id != null && (ids[it] ?: it) == id }
+      .forEach {
+        act("matter remove $it")
+        ids -= it
+      }
     act("matter add ${options.joinToString(" ")} $name")
     ids -= name
-    request.string("deviceId")?.takeIf(String::isNotBlank)?.let { ids[name] = it }
+    id?.let { ids[name] = it }
   }
 
   /** As if the app had added them: it may then read them all without asking. */

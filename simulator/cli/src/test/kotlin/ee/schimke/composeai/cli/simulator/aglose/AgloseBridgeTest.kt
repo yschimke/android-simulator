@@ -1569,8 +1569,12 @@ class AgloseBridgeTest {
         """"hasPreferredThreadCredentials":true,"preferredThreadDatasetHex":"0102"""",
       state.toString().substringBefore(",\"status\""),
     )
+    googleResult(
+      """{"cmd":"gmsHome","action":"addDevice","deviceId":"d1","deviceName":"New plug"}""",
+    )
+    assertTrue("matter remove My plug" in app.sent && "matter remove Lamp, 2" !in app.sent)
     googleResult("""{"cmd":"gmsHome","action":"removeDevice","deviceId":"d1"}""")
-    assertTrue("matter remove My plug" in app.sent)
+    assertTrue("matter remove New plug" in app.sent)
     googleResult(
       """{"cmd":"gmsHome","action":"setThreadCredentials","datasetHex":"0A0B","borderAgentId":"0C"}""",
     )
