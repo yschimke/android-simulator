@@ -80,13 +80,14 @@ internal class AgloseBackup(
   /** A file of the set as backup rules name it: `sharedpref:user.xml`. */
   private fun named(file: File): String {
     val path = file.invariantSeparatorsPath
-    if (path.startsWith("device/")) {
+    if (path.startsWith("device/sdcard/")) {
       return "external:" +
         path.substringAfter("/Android/data/").split("/").drop(2).joinToString("/")
     }
-    val inData = path.removePrefix("data/")
-    val domain = DOMAINS[inData.substringBefore('/')] ?: return "root:$inData"
-    return "$domain:" + inData.substringAfter('/')
+    val prefix = if (path.startsWith(PROTECTED)) "device_" else ""
+    val inData = path.removePrefix(PROTECTED).removePrefix("data/")
+    val domain = DOMAINS[inData.substringBefore('/')] ?: return "${prefix}root:$inData"
+    return "$prefix$domain:" + inData.substringAfter('/')
   }
 
   companion object {
@@ -97,6 +98,9 @@ internal class AgloseBackup(
       )
 
     private const val CLOUD = "cloud"
+
+    /** Device protected storage, in a set. */
+    private const val PROTECTED = "device/user_de/"
     private const val NOTHING = "nothing is backed up: "
 
     /** Our transports, and apksim's: what Play restores after an uninstall is the cloud's set. */
