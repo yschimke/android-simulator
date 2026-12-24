@@ -75,6 +75,7 @@ public final class Session {
   private final ScreenReader screenReader;
   /** Keyboard and D-pad focus traversal and auditing ({@code focus} command). */
   private final KeyboardFocus keyboardFocus = new KeyboardFocus();
+  private static final long FOCUS_FRAMES_MS = 50;
   private final AppFiles files;
   private final DeviceDisplay display;
   private final DeviceState state;
@@ -1296,8 +1297,18 @@ public final class Session {
       case "screenReader":
         return screenReader.command(c, navigator.hiddenWindowTokens(), displays.target(c));
       case "focus":
-        return keyboardFocus.command(
-            c, displays.target(c), org.robolectric.shadows.ShadowLooper::idleMainLooper);
+        {
+          int target = displays.target(c);
+          return keyboardFocus.command(
+              c,
+              target,
+              // A few frames, for what focus changes on the screen: a TV's menu opens and shows its
+              // labels, and a list scrolls.
+              () ->
+                  org.robolectric.shadows.ShadowLooper.idleMainLooper(
+                      FOCUS_FRAMES_MS, java.util.concurrent.TimeUnit.MILLISECONDS),
+              () -> snapshot(target));
+        }
       case "pick":
         return pickers.command(c);
       case "browser":

@@ -184,10 +184,13 @@ final class AppFiles {
         : 0;
     // Play services' data for this app is the device's, so a restart keeps it too.
     int playServices = PlayServicesData.writeTo(to, PlayServicesData.Move.DEVICE);
+    // So are its keystore keys, which its encrypted preferences can't be read without.
+    int keys = AndroidKeyStoreProvider.writeTo(to);
     return new Protocol.Json()
         .put("hostPath", to.getPath())
         .put("files", data + externalFiles)
         .put("playServices", playServices)
+        .put("keystoreKeys", keys)
         .object();
   }
 
@@ -203,6 +206,7 @@ final class AppFiles {
     SnapshotStore.checkVersion(app, new File(from));
     try {
       PlayServicesData.restoreFrom(new File(from));
+      AndroidKeyStoreProvider.restoreFrom(new File(from));
       int files =
           DataSnapshots.restoreInto(
               new File(from), app.getDataDir(), Environment.getExternalStorageDirectory());
@@ -235,8 +239,9 @@ final class AppFiles {
     if (agent != null) System.setProperty(Startup.RESTORE_AGENT_PROPERTY, agent);
   }
 
-  /** Deletes everything in the app's data and external storage: {@code pm clear}. */
+  /** Deletes everything in the app's data and external storage, and its keys: {@code pm clear}. */
   int clear() throws IOException {
+    AndroidKeyStoreProvider.forgetAll();
     int deleted = 0;
     File external = app.getExternalFilesDir(null);
     // Android/data/<pkg>/, the app's part of external storage.

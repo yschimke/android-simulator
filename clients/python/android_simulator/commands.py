@@ -3626,9 +3626,9 @@ class Commands:
     ) -> Any:
         """`snapshotData`: copies the app's data directory and external storage to `to/data` and
         `to/external` (what `restart` keeps), Play services' data for the app
-        (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the
-        policy, the per-permission answers and the dialog denials), which a restarted or updated app
-        keeps as `adb install -r` does
+        (`play-services.json`), its `AndroidKeyStore` keys (`keystore.json`), and its runtime
+        permissions (`permissions.json`: the grants, the policy, the per-permission answers and the
+        dialog denials), which a restarted or updated app keeps as `adb install -r` does
         """
         return self._send("snapshotData", {"to": to}, device, timeout, check, args)
 

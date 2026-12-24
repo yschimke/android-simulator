@@ -4,6 +4,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -20,9 +21,13 @@ import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class AndroidKeyStoreProviderTest {
+
+  @Rule public final TemporaryFolder tmp = new TemporaryFolder();
 
   /** The shape of {@code KeyGenParameterSpec} the provider reads, without the framework. */
   public static final class Spec implements AlgorithmParameterSpec {
@@ -120,5 +125,53 @@ public class AndroidKeyStoreProviderTest {
     X509Certificate certificate = (X509Certificate) store.getCertificate("rsa");
     certificate.verify(pair.getPublic());
     assertEquals(2048, ((java.security.interfaces.RSAPublicKey) pair.getPublic()).getModulus().bitLength());
+  }
+
+  @Test
+  public void aRestartKeepsTheKeys() throws Exception {
+    KeyGenerator aes = KeyGenerator.getInstance("AES", "AndroidKeyStore");
+    aes.init(new Spec("master", 256));
+    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+    cipher.init(Cipher.ENCRYPT_MODE, aes.generateKey());
+    byte[] sealed = cipher.doFinal("token".getBytes(StandardCharsets.UTF_8));
+    KeyPairGenerator ec = KeyPairGenerator.getInstance("EC", "AndroidKeyStore");
+    ec.initialize(new Spec("signing", -1));
+    KeyPair pair = ec.generateKeyPair();
+    KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+    store.load(null);
+    store.setCertificateEntry("trusted", store.getCertificate("signing"));
+    java.util.Date created = store.getCreationDate("master");
+
+    assertEquals(3, AndroidKeyStoreProvider.writeTo(tmp.getRoot()));
+    AndroidKeyStoreProvider.forgetAll();
+    assertEquals(0, store.size());
+    AndroidKeyStoreProvider.restoreFrom(tmp.getRoot());
+
+    cipher.init(
+        Cipher.DECRYPT_MODE,
+        store.getKey("master", null),
+        new GCMParameterSpec(128, cipher.getIV()));
+    assertArrayEquals("token".getBytes(StandardCharsets.UTF_8), cipher.doFinal(sealed));
+    assertEquals(created, store.getCreationDate("master"));
+    KeyStore.PrivateKeyEntry signing = (KeyStore.PrivateKeyEntry) store.getEntry("signing", null);
+    assertArrayEquals(pair.getPrivate().getEncoded(), signing.getPrivateKey().getEncoded());
+    assertEquals(pair.getPublic(), signing.getCertificate().getPublicKey());
+    assertTrue(store.isCertificateEntry("trusted"));
+  }
+
+  @Test
+  public void aSnapshotWithoutKeysRestoresNone() throws Exception {
+    assertEquals(0, AndroidKeyStoreProvider.writeTo(tmp.getRoot()));
+    assertEquals(0, tmp.getRoot().list().length);
+    AndroidKeyStoreProvider.restoreFrom(tmp.getRoot());
+  }
+
+  @Test
+  public void anUnreadableKeystoreIsAnError() throws Exception {
+    java.nio.file.Files.write(
+        tmp.newFile(AndroidKeyStoreProvider.SNAPSHOT_FILE).toPath(),
+        "{\"master\":{\"created\":1,\"kind\":\"secret\"".getBytes(StandardCharsets.UTF_8));
+    assertThrows(
+        java.io.IOException.class, () -> AndroidKeyStoreProvider.restoreFrom(tmp.getRoot()));
   }
 }
