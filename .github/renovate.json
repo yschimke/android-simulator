@@ -5,13 +5,6 @@
   ],
   "packageRules": [
     {
-      "description": "Skip -compat and -SNAPSHOT Gradle artifacts.",
-      "matchManagers": [
-        "gradle"
-      ],
-      "allowedVersions": "!/(-compat|-SNAPSHOT)$/"
-    },
-    {
       "description": "Remote Compose artifacts resolve from Google Maven on released alpha coordinates and are bumped deliberately as a set.",
       "matchManagers": [
         "gradle"

@@ -369,6 +369,12 @@ public class AppSimulatorHost(
    * that downloaded under `.android`. Null: no session runs on apksim.
    */
   public var apksimHome: File? = null
+
+  /**
+   * An installed build of aglose's apksim for [AppSimulatorAglose]: the folder with its `apksim`
+   * launcher, which is only read. Null: no session runs on it.
+   */
+  public var agloseApksim: File? = null
 }
 
 /**

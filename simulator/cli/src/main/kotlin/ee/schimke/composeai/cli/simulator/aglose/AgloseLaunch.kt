@@ -73,8 +73,8 @@ internal sealed interface AgloseLaunch {
           ?: false
       },
       cutouts: () -> Boolean = { takes(env, "--cutout") },
-      // The builds that have it also have the `leaks` command.
-      strictMode: () -> Boolean = { takes(env, AgloseBridge.STRICT) },
+      // StrictMode and the leak detector are our plugin's.
+      plugins: () -> Boolean = { takes(env, AgloseBridge.PLUGIN_OPTION) },
       snapshot: (name: String, apk: File) -> File = { name, apk ->
         NamedSnapshots.resolve(name, ApkFormFactor.packageOf(apk))
       },
@@ -97,7 +97,10 @@ internal sealed interface AgloseLaunch {
             (if (named.isEmpty()) ")" else ", or <device>=${LaunchTopology.APKSIM})"),
         )
       }
-      if (backend == LaunchTopology.ROBOLECTRIC) return Simulator()
+      if (backend == LaunchTopology.ROBOLECTRIC) {
+        if (AgloseBridge.RELAUNCH !in args) return Simulator()
+        return Refused("${AgloseBridge.RELAUNCH} is only for $FLAG $BACKEND")
+      }
       return try {
         val bridgeArgs =
           bridgeArgs(
@@ -111,7 +114,7 @@ internal sealed interface AgloseLaunch {
             glasses,
             stopsClock,
             cutouts,
-            strictMode,
+            plugins,
             snapshot,
             startsFromData,
             severalApps,
@@ -147,7 +150,7 @@ internal sealed interface AgloseLaunch {
       glasses: () -> Boolean,
       stopsClock: () -> Boolean,
       cutouts: () -> Boolean,
-      strictMode: () -> Boolean,
+      plugins: () -> Boolean,
       snapshot: (String, File) -> File,
       startsFromData: () -> Boolean,
       severalApps: () -> Boolean,
@@ -173,6 +176,7 @@ internal sealed interface AgloseLaunch {
       var face: String? = null
       var runtime: String? = null
       var oneProcess = false
+      var relaunch = false
       var from: String? = null
       val network = mutableListOf<String>()
       var i = 0
@@ -262,6 +266,7 @@ internal sealed interface AgloseLaunch {
           "--watchface" -> face = value()
           "--dwf-runtime" -> runtime = value()
           "--one-process" -> oneProcess = true
+          AgloseBridge.RELAUNCH -> relaunch = true
           "--from-snapshot" -> from = value()
           AgloseReload.PROJECT,
           in AgloseReload.OPTIONS -> project += listOf(flag, value())
@@ -270,7 +275,7 @@ internal sealed interface AgloseLaunch {
           AgloseFindings.IGNORE -> passed += listOf(flag, value())
           AgloseBridge.STRICT,
           AgloseLeaks.DETECT -> {
-            if (!strictMode()) {
+            if (!plugins()) {
               throw Unsupported(
                 "this apksim build has no $flag; name one with ${AgloseBridge.LAUNCHER_ENV}",
               )
@@ -445,7 +450,7 @@ internal sealed interface AgloseLaunch {
         if (window ?: !control) add("--window")
         // Its last activity finished, or a crash: a client can `restart` it, as in the simulator.
         // An edit's reload does too.
-        if (control || live) add("--keep-alive")
+        if (relaunch) add(AgloseBridge.RELAUNCH) else if (control || live) add("--keep-alive")
         if (!control) add("--no-control")
       }
     }

@@ -72,6 +72,13 @@ internal class AgloseBridge(
   rulesOff: String? = null,
   /** `--detect-leaks`: closed activities that the app keeps are looked for all along. */
   private val detectLeaks: Boolean = false,
+  /**
+   * There is no home screen to open the app from: it is started again, its data kept, when it
+   * finishes by itself, and comes back to the front when Back leaves it.
+   */
+  private val relaunch: Boolean = false,
+  /** An app that ran for less than this ended as it started, and would again. */
+  private val relaunchAfterMs: Long = 2_000,
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
   private lateinit var launched: AgloseApp
@@ -242,22 +249,15 @@ internal class AgloseBridge(
       }
     if (car) started.command("car show")
     run.pid = started.pid
+    val startedAt = System.nanoTime()
     started.exit.thenAccept { exit ->
       if (retired === started) return@thenAccept
-      media.finish(AgloseMedia.EXIT)
-      entries.flush()
-      AgloseFindings.stall(exit.reason)?.let {
-        errors.stalled(it)
-        findings.stalled(it)
+      val ranMs = (System.nanoTime() - startedAt) / 1_000_000
+      if (relaunch && exit.status == 0 && ranMs >= relaunchAfterMs) {
+        thread(isDaemon = true, name = "aglose-relaunch") { startAgain(started, exit) }
+        return@thenAccept
       }
-      emit(
-        buildJsonObject {
-          put("event", "exit")
-          put("code", exit.status)
-          put("reason", exit.reason)
-        },
-      )
-      onAppExit(exit.status)
+      over(exit)
     }
     read(others.first).ui.started(started)
     if (started.installed != null) others.started()
@@ -267,6 +267,52 @@ internal class AgloseBridge(
     findings.started(started)
     onStarted(started)
     return started
+  }
+
+  /** The app's own end, or that it could not start again. */
+  private fun over(exit: AgloseApp.Exit) {
+    media.finish(AgloseMedia.EXIT)
+    entries.flush()
+    AgloseFindings.stall(exit.reason)?.let {
+      errors.stalled(it)
+      findings.stalled(it)
+    }
+    emit(
+      buildJsonObject {
+        put("event", "exit")
+        put("code", exit.status)
+        put("reason", exit.reason)
+      },
+    )
+    onAppExit(exit.status)
+  }
+
+  /** Starts the app again after [finished], unless a `restart` already has. */
+  private fun startAgain(finished: AgloseApp, exit: AgloseApp.Exit) = turn.withLock {
+    if (ended || launched !== finished) return@withLock
+    err.println("aglose-bridge: the app finished; starting it again")
+    runCatching { restart(keepData = true, reason = "finished") }
+      .onFailure {
+        over(AgloseApp.Exit(exit.status, "it finished and could not start again: ${it.message}"))
+      }
+  }
+
+  /**
+   * Back on the app's first screen puts the app in the background, as on a device, and with no home
+   * screen there is nothing to open it from: it comes back to the front.
+   */
+  private fun reopened(behind: AgloseApp) {
+    thread(isDaemon = true, name = "aglose-reopen") {
+      Thread.sleep(REOPEN_AFTER_MS)
+      turn.withLock {
+        if (ended || launched !== behind) return@withLock
+        // The app may be ending instead, which [startAgain] is for.
+        runCatching {
+          if (app.info().activity == null) shell.handle("launch", JsonObject(emptyMap()))
+        }
+          .onFailure { err.println("aglose-bridge: ${it.message}") }
+      }
+    }
   }
 
   internal fun reply(request: JsonObject): JsonObject =
@@ -344,7 +390,7 @@ internal class AgloseBridge(
           (request["meta"] as? JsonArray)?.joinToString("") { " " + it.jsonPrimitive.content }
         act("key ${ApksimBridge.keySpec(key)}" + if (meta.isNullOrEmpty()) "" else " 1$meta")
       }
-      "back" -> act("back")
+      "back" -> act("back").also { if (relaunch && !car) reopened(launched) }
       "text" -> text(request)
       "rotate" -> rotate(request.string("value") ?: "right")
       "resize" -> resize(request)
@@ -707,6 +753,7 @@ internal class AgloseBridge(
     private const val STILL_TIMEOUT_MS = 3_000
     private const val WAIT_MAX_MS = 600_000
     private const val STILL_QUIET_MS = 400
+    private const val REOPEN_AFTER_MS = 500L
 
     /** Android's named density qualifiers, in dpi. */
     private val DENSITIES =
@@ -806,7 +853,9 @@ internal class AgloseBridge(
     const val REPLAY = "--network-replay"
     const val GLASSES = "--glasses"
     const val CAR = "--car"
+    const val RELAUNCH = "--relaunch"
     private const val PLUGIN = "--plugin"
+    const val PLUGIN_OPTION = "--plugin-opt"
     private const val PLUGINS = "lib-apksim-plugins"
 
     /** Another app on the same device. */
@@ -865,10 +914,16 @@ internal class AgloseBridge(
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.
           listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
-          listOf("--launcher", GLASSES, STRICT).filter { it in rest } +
+          listOf("--launcher", GLASSES).filter { it in rest } +
           listOf(AgloseGoogle.FLAG).filter { playServices } +
           (if (CAR in rest) listOf(PLUGIN, plugin("car").path) else emptyList()) +
           (if (value("--device") == XR) listOf(PLUGIN, plugin("xr").path) else emptyList()) +
+          // `theme`, `leaks` and `strictMode`. A plugin makes a start cold, as the Play services
+          // do.
+          (if (playServices || STRICT in rest || AgloseLeaks.DETECT in rest)
+            listOf(PLUGIN, plugin("inspect").path)
+          else emptyList()) +
+          (if (STRICT in rest) listOf(PLUGIN_OPTION, "inspect.strict=true") else emptyList()) +
           // As the simulator: a component that names a process runs in it, started on first use.
           // A build from before the option runs them all in one, whatever is asked.
           (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
@@ -922,6 +977,7 @@ internal class AgloseBridge(
           rules = rules(AgloseFindings.ENABLE),
           rulesOff = rules(AgloseFindings.IGNORE),
           detectLeaks = AgloseLeaks.DETECT in rest,
+          relaunch = RELAUNCH in rest,
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
@@ -993,7 +1049,7 @@ internal class AgloseBridge(
                                        [--findings RULES [--findings-ignore RULES]]
                                        [--strict-mode] [--detect-leaks]
                                        [--frames FILE] [--window]
-                                       [--keep-alive] [--no-control]
+                                       [--keep-alive | --relaunch] [--no-control]
        android-simulator aglose-bridge --install
 
 Experimental: run the APK in aglose's apksim (https://github.com/aglose/apksim, not the Android
@@ -1040,6 +1096,8 @@ ordinary options.
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`
+--relaunch           when the app finishes, start it again with its data, and when Back leaves it,
+                     open it again, as there is no home screen
 --no-control         read no commands: run until the window is closed or the app ends"""
   }
 }

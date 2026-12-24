@@ -1,0 +1,92 @@
+package ee.schimke.composeai.simulator.launch
+
+import ee.schimke.composeai.simulator.launch.sandbox.Bubblewrap
+import java.io.File
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class AppSimulatorAgloseTest {
+  private val root = File.createTempFile("aglose", "").apply { delete() }.also(File::mkdirs)
+
+  @AfterTest
+  fun cleanUp() {
+    root.deleteRecursively()
+  }
+
+  private fun host(apksim: File?, sandboxed: Boolean = true): AppSimulatorHost {
+    val sandbox = if (sandboxed) AppSimulatorSandbox(Bubblewrap(), File(root, "work")) else null
+    return AppSimulatorHost(home = root, sandbox = sandbox).apply { agloseApksim = apksim }
+  }
+
+  private fun reason(host: AppSimulatorHost) = AppSimulatorAglose.unavailableReason(host)
+
+  @Test
+  fun `it needs an installed apksim, a jail and the command`() {
+    val apksim = File(root, "apksim-build").also(File::mkdirs)
+    assertEquals("no apksim is installed for it", reason(host(null)))
+    assertTrue("needs a sandbox" in reason(host(apksim, sandboxed = false))!!)
+    assertTrue("no command" in reason(host(apksim))!!)
+    File(root, "lib").mkdirs()
+    File(root, "lib/cli.jar").writeText("")
+    assertTrue("has no apksim" in reason(host(apksim))!!)
+    File(apksim, "apksim").apply { writeText("") }.setExecutable(true)
+    assertNull(reason(host(apksim)))
+  }
+
+  private fun options(device: AppSimulatorDevice, setup: AppSimulatorDeviceSetup?): List<String> {
+    val command =
+      AppSimulatorAglose.command(
+        java = File("/jdk/bin/java"),
+        cliJars = listOf(File("/home/lib/a.jar"), File("/home/lib/b.jar")),
+        launcher = File("/apksim/apksim"),
+        apk = File("/apks/a.apk"),
+        device = device,
+        setup = setup,
+        home = File("/work/home"),
+        tmp = File("/work/tmp"),
+      )
+    assertEquals("/usr/bin/env", command.first())
+    assertTrue("ANDROID_SIMULATOR_AGLOSE_APKSIM=/apksim/apksim" in command)
+    assertTrue("-Duser.home=/work/home" in command)
+    assertEquals(
+      listOf("/apks/a.apk", "--backend", "aglose", "--control", "stdio"),
+      command.drop(command.indexOf(AppSimulatorAdb.MAIN_CLASS) + 1).take(5),
+    )
+    return command.drop(command.indexOf("--form-factor"))
+  }
+
+  @Test
+  fun `the launch is told the device, and the display of one that can have any`() {
+    assertEquals(listOf("--form-factor", "phone"), options(AppSimulatorDevice.PHONE, null))
+    assertEquals(
+      listOf("--form-factor", "phone", "--device", "tablet"),
+      options(AppSimulatorDevice.PHONE, AppSimulatorDeviceSetup(preset = "tablet")),
+    )
+    val display = AppSimulatorDeviceSetup(qualifiers = "w192dp-h192dp-round-watch-xhdpi")
+    assertEquals(
+      listOf("--form-factor", "wear", "--qualifiers", "w192dp-h192dp-round-watch-xhdpi"),
+      options(AppSimulatorDevice.WATCH, display),
+    )
+    assertEquals(listOf("--form-factor", "car"), options(AppSimulatorDevice.CAR, display))
+  }
+
+  @Test
+  fun `one app on one device it can be`() {
+    val phone = AppSimulatorDevice.PHONE to File(root, "p.apk")
+    val watch = AppSimulatorDevice.WATCH to File(root, "w.apk")
+    val quest = AppSimulatorDevice.QUEST to File(root, "q.apk")
+    assertFailsWith<IllegalArgumentException> {
+      AppSimulatorAglose.start(AppSimulatorLaunch(mapOf(phone, watch)), host(root))
+    }
+    assertFailsWith<IllegalArgumentException> {
+      AppSimulatorAglose.start(AppSimulatorLaunch(mapOf(quest)), host(root))
+    }
+    assertFailsWith<IllegalStateException> {
+      AppSimulatorAglose.start(AppSimulatorLaunch(mapOf(phone)), host(null))
+    }
+  }
+}

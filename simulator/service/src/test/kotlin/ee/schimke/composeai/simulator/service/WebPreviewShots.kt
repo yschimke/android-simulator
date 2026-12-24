@@ -302,6 +302,27 @@ class WebPreviewShots {
     shot("viewer-start-foldable", "Viewer: the phone switched to a foldable before it starts")
     page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "phone-large")
 
+    // A server with another engine beside the simulator offers it; picked, the page says what it
+    // is.
+    runtime.others =
+      listOf(
+        SimulatorBackendV1(
+          "aglose",
+          "apksim (experimental)",
+          "aglose's apksim, on Android 37's framework: no network, sound or home screen",
+          SimulatorDevice.entries.map { it.id } - SimulatorDevice.QUEST.id,
+          sdk = 37,
+        ),
+      )
+    page.navigate("$base/simulator/demo")
+    await("#sim-backend-wrap:not([hidden])")
+    page.selectOption("#sim-backend", "aglose")
+    await(".device.pending.phone button.go")
+    shot("viewer-start-backend", "Viewer: apksim chosen to run the phone, not yet started")
+    runtime.others = emptyList()
+    page.navigate("$base/simulator/demo")
+    await(".device.pending.phone button.go")
+
     runtime.bootEvents = false
     page.click(".device.pending.phone button.go")
     await(".device.pending.phone .status:has-text(\"Starting the simulator\")")

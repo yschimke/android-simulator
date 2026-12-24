@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.mcp
 
+import ee.schimke.composeai.cli.simulator.AdbBridge
 import ee.schimke.composeai.cli.simulator.AttachCommand
 import ee.schimke.composeai.cli.simulator.LaunchTopology
 import ee.schimke.composeai.cli.simulator.LocalShare
@@ -523,10 +524,23 @@ class SimulatorMcp(
         )
       }
     }
+    val adbBackend = backend == AdbBridge.BACKEND
+    if (adbBackend) {
+      if (file == null) return error("simulator_launch: backend adb needs `apk`.")
+      val unsupported = args.keys - ADB_LAUNCH_ARGS
+      if (unsupported.isNotEmpty()) {
+        return error(
+          "simulator_launch: backend adb does not take ${unsupported.sorted().joinToString()}; " +
+            "it takes ${ADB_LAUNCH_ARGS.sorted().joinToString()}.",
+        )
+      }
+    }
     val aglose = backend == AgloseLaunch.BACKEND
-    val exposeAppFunctions = !apksim && !aglose && (args.boolean("appFunctions") ?: appFunctions)
+    val exposeAppFunctions =
+      !apksim && !adbBackend && !aglose && (args.boolean("appFunctions") ?: appFunctions)
     val cliArgs =
       if (apksim) apksimBridgeArgs(file!!, args)
+      else if (adbBackend) adbBridgeArgs(file!!, args)
       else
         buildList {
           file?.let { add(it.path) }
@@ -850,6 +864,15 @@ class SimulatorMcp(
     }
     if (args.boolean("fresh") == true) add("--fresh")
     if (args.boolean("headless") != true) add("--window")
+  }
+
+  /** The `adb-bridge` command line for a `backend: adb` launch. */
+  private fun adbBridgeArgs(apk: File, args: JsonObject): List<String> = buildList {
+    add("adb-bridge")
+    add(apk.path)
+    args.string("serial")?.let { addAll(listOf("--serial", it)) }
+    if (args.boolean("fresh") == true) add("--fresh")
+    if (args.boolean("uninstall") == true) add("--uninstall")
   }
 
   private fun captureInitialScreenshots(simulator: Simulator): Map<String, String> {
@@ -2076,8 +2099,10 @@ class SimulatorMcp(
             "networkReplayMiss":{"type":"string","enum":["fail","pass","error"],"description":"What an unmatched request does under networkReplay: fail (default), pass, or error."},
             "fromSnapshot":{"type":"string","description":"Start from a saved snapshot: a name {\"cmd\":\"snapshot\",\"save\":…} gave for this app, or a snapshotData directory. Its data, external storage, Play services data and permissions are in place before Application.onCreate()."},
             "java":{"type":"string","description":"JDK 21+ home or java binary, when the default JDK is older."},
-            "backend":{"type":"string","enum":["robolectric","apksim","aglose"],"description":"What runs the app. robolectric (default): this simulator, with everything above. apksim (experimental): the Android CLI's `android apksim`, the real AOSP framework (API 37) on a host ART, macOS arm64 and Linux x86_64 only: starts in about a second with no dex conversion, but takes only `apk`, `headless`, `formFactor` (as its device profile) and `fresh`, has no Play services, and simulator_command maps only info, screenshot, hierarchy, find, tap, longPress, swipe, key, back, text, rotate, startActivity, broadcast, forceStop, logcat and apksim (any `android apksim` subcommand, as `args`). aglose (experimental, Linux only): aglose's apksim, an unrelated project, downloaded once (about 420 MB, so the first launch is slow); takes `apk` or `project` (with `module`, `variant`, `gradleArgs` and `live`; a reload starts the app again on the built APK), `headless`, `formFactor` (phone, wear, tv), `qualifiers`, `fontScale`, `findings` and `findingsIgnore`, and has no Play services or WebView pages."},
-            "fresh":{"type":"boolean","description":"With backend apksim: wipe the app's data first."},
+            "backend":{"type":"string","enum":["robolectric","apksim","aglose","adb"],"description":"What runs the app. robolectric (default): this simulator, with everything above. apksim (experimental): the Android CLI's `android apksim`, the real AOSP framework (API 37) on a host ART, macOS arm64 and Linux x86_64 only: starts in about a second with no dex conversion, but takes only `apk`, `headless`, `formFactor` (as its device profile) and `fresh`, has no Play services, and simulator_command maps only info, screenshot, hierarchy, find, tap, longPress, swipe, key, back, text, rotate, startActivity, broadcast, forceStop, logcat and apksim (any `android apksim` subcommand, as `args`). aglose (experimental, Linux only): aglose's apksim, an unrelated project, downloaded once (about 420 MB, so the first launch is slow); takes `apk` or `project` (with `module`, `variant`, `gradleArgs` and `live`; a reload starts the app again on the built APK), `headless`, `formFactor` (phone, wear, tv), `qualifiers`, `fontScale`, `findings` and `findingsIgnore`, and has no Play services or WebView pages. adb (experimental): installs and runs `apk` on a real Android that adb reaches (Waydroid, an emulator, a phone the user named); takes `serial`, `fresh` and `uninstall`; the launch result's `capabilities` list the commands it answers, and simulator_command adb {args} runs any other adb command."},
+            "fresh":{"type":"boolean","description":"With backend apksim or adb: wipe the app's data first."},
+            "serial":{"type":"string","description":"With backend adb: the device, as `adb devices` names it. Needed when there are several."},
+            "uninstall":{"type":"boolean","description":"With backend adb: remove the app when the session ends, unless the device had it before."},
             "dataLayer":{"type":"string","enum":["agent"],"description":"Simulate the Wearable Data Layer with you as the peer: what the app sends arrives as datalayer events of kind send; simulator_command dataLayer {action} connects a peer, puts data items, sends messages and replies."},
             "fingerprint":{"type":"string","description":"Build.FINGERPRINT in place of Robolectric's 'robolectric', which some apps check to skip real work under tests."},
             "pair":{"type":"string","description":"Absolute path to a Wear OS APK to run as this phone app's paired watch."},
@@ -3094,12 +3119,20 @@ class SimulatorMcp(
     }
 
     private val BACKENDS =
-      listOf(LaunchTopology.ROBOLECTRIC, LaunchTopology.APKSIM, AgloseLaunch.BACKEND)
+      listOf(
+        LaunchTopology.ROBOLECTRIC,
+        LaunchTopology.APKSIM,
+        AgloseLaunch.BACKEND,
+        AdbBridge.BACKEND,
+      )
 
     /** The simulator_launch arguments `backend: apksim` takes; it refuses the others. */
     private val APKSIM_LAUNCH_ARGS = setOf("backend", "apk", "headless", "formFactor", "fresh")
 
-    /** apksim's device profile for a form factor. */
+    /** The simulator_launch arguments `backend: adb` takes; it refuses the others. */
+    private val ADB_LAUNCH_ARGS =
+      setOf("backend", "apk", "serial", "fresh", "uninstall", "headless")
+
     /** Names the `android-simulator` launcher the tools start, instead of this distribution's. */
     const val BINARY_ENV: String = "ANDROID_SIMULATOR_BINARY"
 

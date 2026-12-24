@@ -215,6 +215,41 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `backend adb starts the adb bridge on the device named, and refuses other arguments`() {
+    val apk = apk()
+    fun launch(build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+      call(
+        SimulatorMcp.LAUNCH,
+        buildJsonObject {
+          put("apk", apk.path)
+          put("backend", "adb")
+          build()
+        },
+      )
+    val refused = launch { put("formFactor", "car") }
+    assertThat(refused.isError).isTrue()
+    assertThat((refused.content.single() as ContentBlock.Text).text).contains("formFactor")
+    assertThat(started).isEmpty()
+
+    val result = launch {
+      put("serial", "localhost:5555")
+      put("fresh", true)
+      put("uninstall", true)
+    }
+    assertThat(result.isError).isNull()
+    assertThat(started.single())
+      .containsExactly(
+        "adb-bridge",
+        apk.path,
+        "--serial",
+        "localhost:5555",
+        "--fresh",
+        "--uninstall",
+      )
+      .inOrder()
+  }
+
+  @Test
   fun `pairBackend apksim puts the paired watch on apksim, only when experimental`() {
     val apk = apk()
     val watch = tmp.newFile("watch.apk")

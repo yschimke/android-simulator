@@ -280,8 +280,24 @@ is unavailable, if it is. The session's lane names the `commands` that the backe
 cannot be embedded or paired, takes no API level, skips fixture steps that the backend has no command
 for, and ends where another would hibernate.
 
-There is one, the Android CLI's [apksim](SIMULATOR.md#the-apksim-backend-experimental), on Linux
-x86_64 with the sandbox on. `SIM_APKSIM_HOME` names a directory that the runner can read and that
+There are two, both experimental, both on Linux with the sandbox on, and neither related to the
+other but in name.
+
+**`aglose`** is [aglose's apksim](SIMULATOR.md#the-apksim-backend-experimental), the engine of
+`android-simulator --backend aglose`: a phone, a watch, a TV, a car, an XR headset or AI glasses.
+`SIM_AGLOSE_APKSIM` names the folder of an installed build, the one with its `apksim` launcher,
+which the runner only reads. `android-simulator aglose-bridge --install` downloads one and prints
+its launcher's path; a car needs a newer build than that
+([`scripts/aglose-source-build.sh`](../scripts/aglose-source-build.sh) makes one from source). As
+there is no home screen, an app that Back leaves opens again. The app has no network, whatever its
+`allowHosts`, and a square watch does not start.
+
+On four cores, the first frame of a Compose phone app came after 4.3 to 4.9 s, and after 8.3 s in
+the first session; the usual simulator took 6.9 to 7.6 s with a prepared JVM and the app already
+converted. A watch app took 2.9 s against 7.6 s. The phone session held about 500 MB, the bridge's
+own JVM included, against 450 MB, and the watch 345 MB against 375 MB.
+
+**`apksim`** is the Android CLI's, on x86_64. `SIM_APKSIM_HOME` names a directory that the runner can read and that
 holds an Android CLI with its apksim, about 1 GB. Make it with the Android CLI's own launcher, as its
 `$HOME`:
 

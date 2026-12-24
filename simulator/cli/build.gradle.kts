@@ -213,6 +213,7 @@ dependencies {
   add("simulatorLeaks", project(":simulator-leaks"))
   add("apksimPlugins", project(":simulator-apksim-plugin-car"))
   add("apksimPlugins", project(":simulator-apksim-plugin-xr"))
+  add("apksimPlugins", project(":simulator-apksim-plugin-inspect"))
   add(
     "simulatorApksimPeer",
     project(mapOf("path" to ":simulator-apksim-peer", "configuration" to "apksimPeerDex")),

@@ -228,6 +228,8 @@ class AndroidSimulatorCommand(
       println(cliVersion())
       return
     }
+    if (AdbLaunch.asked(args)) return AdbBridge.main(args)
+    AdbLaunch.misplaced(args)?.let { fail(it) }
     // What runs a scenario's app when that is apksim; without a scenario it is all of the launch.
     var aglose: List<String>? = null
     when (val launch = AgloseLaunch.of(AgloseScenario.withState(args, scenario?.state.orEmpty()))) {
@@ -5149,6 +5151,11 @@ class AndroidSimulatorCommand(
                               others, and refuses those it has no answer to.
                               ANDROID_SIMULATOR_BACKEND=aglose makes it the default for the
                               launches it can run; --backend robolectric is then this simulator.
+        --backend adb         Experimental: install and run the app on a device that adb reaches
+                              (Waydroid, an emulator, a phone), driven over adb. It takes
+                              --serial <serial> (needed with several devices), --fresh (clear the
+                              app's data first) and --uninstall (remove the app at the end, unless
+                              it was there before), and refuses the simulator's other options.
         --backend <device>=apksim
                               Experimental: run that device's app in the Android CLI's
                               `android apksim` (the real AOSP framework on a host ART) via
@@ -5164,6 +5171,8 @@ class AndroidSimulatorCommand(
                               android:process they declare. By default each other process
                               (":remote") is a simulator of its own, started when something
                               calls into it, sharing the app's data directory.
+        --relaunch            With --backend aglose: start the app again when it finishes, and open
+                              it again when Back leaves it, as there is no home screen.
         --install <other.apk> Install another app on the same device (repeatable), in a
                               simulator of its own: each app's PackageManager lists the
                               others, and calls between them (App Functions) cross over the

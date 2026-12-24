@@ -114,6 +114,36 @@ one `android apksim` invocation per command, about 0.6 s each; `--transport cli`
 `ANDROID_SIMULATOR_APKSIM_ANDROID` names it; the first launch downloads apksim's pack (about
 320 MB).
 
+### The adb backend (experimental)
+
+`--backend adb` runs the app on a real Android that adb reaches: an emulator, a phone, a watch or
+TV, or [Waydroid](https://waydro.id). It uses only adb and the device's own shell, so nothing else
+is installed there:
+
+```sh
+android-simulator app.apk --backend adb --serial emulator-5554 --control stdio
+```
+
+`simulator_launch` takes the same with `backend: "adb"`, `apk`, `serial`, `fresh` and `uninstall`.
+Without `--serial` it is `ANDROID_SERIAL`, or the only device attached; with several it refuses to
+pick one. It waits for the device to boot (up to 3 minutes), wakes the screen, installs the APK over
+the version there and starts its launcher activity. `--fresh` clears the app's data first. At the
+end it stops the app and puts back the rotation, size and night mode it changed; `--uninstall` also
+removes the app, unless the device had it before. The simulator's other options are refused.
+
+The commands are `info`, `ping`, `screenshot`, `hierarchy`, `find`, `tap`, `longPress`, `touch` (one
+finger, API 30 and later), `swipe`, `key`, `back`, `text`, `rotate`, `resize`, `display`, `uimode`
+(API 29 and later), `permissions` (`grant`, `deny`), `startActivity`, `broadcast`, `forceStop`,
+`logcat` (the app's own lines), `wait`, `restart` and `quit`; `{"cmd":"adb","args":[...]}` runs any
+other adb command. `text` types ASCII only, as Android's `input` does. Each command is one run of
+adb, and the UI tree is `uiautomator dump`'s, which waits for the screen to be idle: an app that
+never stops animating has none.
+
+On Waydroid, connect with `adb connect <its address>:5555`, and set its property
+`persist.waydroid.suspend` to `false`: otherwise it freezes, adb with it, when its screen sleeps. Its
+official images are Android 13 for x86, with no ARM translation, so an app with native libraries
+needs x86 ones.
+
 **Mixing backends.** In a multi-device launch, `--backend <device>=apksim` runs that device on
 apksim while the others stay in this simulator, all on one control channel: commands carry
 `"device"` as for any other launch. The first device stays in this simulator, and an apksim device
@@ -201,7 +231,7 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--findings`, `--findings-ignore`, on a newer build `--strict-mode` and `--detect-leaks`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,
@@ -339,8 +369,9 @@ error here too.
   one entry for each kind and place. `replaced` names a policy that the app has set its own over.
 - `leaks` (`status`, `analyze`, `clear`), the `leaks` event and `--detect-leaks`: activities that the
   app closed and still holds, analysed by the simulator's own analyzer on a heap dump from apksim.
-  Fragments, views and services are not watched there. These, `--strict-mode` and `theme` need a
-  build of our fork with apksim's `leaks` command.
+  Fragments, views and services are not watched there. These, `strictMode` and `theme` are
+  [our plugin](../simulator/apksim-plugins/inspect/README.md) for apksim; `theme` needs a newer build
+  than the one downloaded, where the other two need `--strict-mode` or `--detect-leaks` at launch.
 - [What the app sends](#inspecting-traffic), `http`: `record`, `clear`, `exchange`, `limit`, `har` (a
   path) and `routes`, `addRoute`, `clearRoutes`, with the `http` event. apksim's own inspector reads
   the traffic, so some things differ. Requests to `localhost` and `127.0.0.1` are neither listed nor
@@ -943,7 +974,10 @@ is laid out like a remote and presses its keys as `key` does: the round D-pad wi
 (`DPAD_UP`, `DPAD_LEFT`, `DPAD_CENTER`, `DPAD_RIGHT`, `DPAD_DOWN`), then Back, Home (which goes home
 only with `--launcher`) and Play / pause, with the last key pressed beneath them. An agent presses
 one with `{"cmd":"controls","op":"set","panel":"tv-remote","key":"DPAD_DOWN","value":true}`, or
-with `key` directly.
+with `key` directly. `tap` is a touch, which an app made for the remote (Compose for TV's buttons and
+cards among them) ignores, as on a device. To use a control by its name,
+`{"cmd":"focus","op":"to","label":"Settings"}` moves focus to it with the D-pad and
+`{"cmd":"focus","op":"activate"}` presses OK.
 
 **Glimmer.** Jetpack Compose Glimmer is plain Compose: the app runs as is, on the glasses display, a
 pure-black additive canvas, and its cards and list items answer `tap`. On glasses a person
@@ -1116,7 +1150,10 @@ works. It draws `ListTemplate` (single or sectioned), `GridTemplate`, `PaneTempl
 `SignInTemplate`, `SectionedItemTemplate`, `MapWithContentTemplate`, and `NavigationTemplate` as
 plain views: the header (its back or app-icon action, title and end actions), the action strip,
 tabs, search/sign-in inputs, rows with their texts (`DistanceSpan` and `DurationSpan` expanded),
-secondary actions and toggles, grid items, and actions. A tap sends the item's click (a toggle's
+secondary actions and toggles, grid items in a grid (a section's too), and actions, a list's or
+grid's own floating over it. Images draw where the template has them (`CarIcon`, the app's own or a
+standard one, in its tint), and an action in its `CarColor` background; an action with only an icon
+is described by the icon's resource name, or `(icon)`. A tap sends the item's click (a toggle's
 checked change, a tab selection, search/input submit, or a selectable list's selection of its row)
 to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's `invalidate()`
 and screen-stack changes draw the new template. `CarToast` shows as a toast. `samples/car` is a
@@ -1155,10 +1192,11 @@ its end action leaves; anything else starts as an activity. Each is a `car` even
 "startCarApp"`, with what `handled` it (`newIntent`, `navigation`, `phone`, `activity`), the
 `action` and the `data`.
 
-Not simulated for a car: icons and images (`CarIcon`), colour spans (`ForegroundCarColorSpan`), the
-navigation and map templates' surfaces (`setSurfaceCallback`), alerts, the microphone and location
-from the host, live vehicle telemetry values from `CarHardwareManager` (the manager initializes
-cleanly on both AAOS and projected Android Auto with empty property lists), and media apps
+Not simulated for a car: colour and icon spans in texts (`ForegroundCarColorSpan`, `CarIconSpan`),
+the limit of five templates in a task (a real host closes an app that goes past it), the navigation
+and map templates' surfaces (`setSurfaceCallback`), alerts, the microphone and location from the
+host, live vehicle telemetry values from `CarHardwareManager` (the manager initializes cleanly on
+both AAOS and projected Android Auto with empty property lists), and media apps
 (`MediaBrowserService`, which Android Auto draws itself). Host validation is the simulator's: it
 replaces the app's `HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app that allow-lists
 Android Auto's and AAOS's signed hosts runs unchanged. The app's template is read from its
@@ -1403,7 +1441,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `update` | `apk`, `keepData`? (true), `settle`? (true) | another APK (a rebuild) in a fresh simulator JVM, as `adb install -r` |
 | `reload` | `full`?, `keepData`? (true), `settle`? (true) | with `--project`: compiles the edit and restarts the app on the changed classes; see [Live reload](#live-reload) |
 | `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
-| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
+| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), its `AndroidKeyStore` keys (`keystore.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
 | `snapshot` | `save`, `overwrite`, `list`, `all`, `delete` | named full-state snapshots: `save` keeps what `snapshotData` copies (data, external storage, Play services data, permissions, app settings) under a name, per package, with the app's versionCode and the launch's `--state` document; `overwrite` replaces one of that name. `list` (the default; `all` for every package) and `delete`. `launch --from-snapshot <name>` starts from one, before `Application.onCreate()`, warning when it was saved by another versionCode |
 | `quit` | | exits |
 <!-- control-protocol: end -->
@@ -1617,8 +1655,10 @@ whether the app is signed in and the picker's policy.
 `KeyGenerator` (AES, HMAC) and `KeyPairGenerator` (EC, RSA, each with a self-signed `CN=fake`
 certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKey` and
 `EncryptedSharedPreferences` and Tink's Android keysets start. The keys are software keys in memory:
-the spec's purposes, user-authentication requirement and attestation are not enforced, and a
-`restart` starts with an empty keystore.
+the spec's purposes, user-authentication requirement and attestation are not enforced. They are the
+device's: `restart`, `update` and a named snapshot carry them with the app's data (`keystore.json`,
+the keys in the clear), so what the app encrypted can still be read. `clearData`, `keepData: false`
+and `restore`, which is a new phone, start with an empty keystore.
 
 #### Credential Manager on a watch
 
@@ -6456,7 +6496,7 @@ replaced without ending the session or the client's connection:
 - **`restart`** starts the app again in a fresh simulator JVM from the same converted classes. It is
   a new process, as after `am force-stop` on a device, but statics, singletons and in-memory state
   are really gone. Its data is kept: the old simulator copies its data directory and external
-  storage (`snapshotData`), and the new one restores them before the `Application` and its
+  storage and its keystore keys (`snapshotData`), and the new one restores them before the `Application` and its
   providers are created. `"keepData":false` starts from a clean install.
 - **`update`** `{"apk":…}` does the same with another APK, usually a rebuild of the running one,
   as `adb install -r` does. Its classes come from the conversion cache: a hit when that exact APK
@@ -7649,6 +7689,9 @@ How the pieces fit:
   actions). Passing `switchAccess: true` restricts scanning to actionable controls. Real keyboard
   and D-pad focus traversal (`Tab`, `Shift+Tab`, arrows, `Enter`/`Space`) works on phones, tablets
   and ChromeOS form factors, with the `focus` command reporting focus traps and invisible focus.
+  On a TV, whose remote has no Tab key, `focus`'s `to` and `audit` walk with the D-pad instead,
+  towards the control when it is on the screen, and `activate` presses OK (`DPAD_CENTER`). Left and
+  right also change a focused slider, so a walk over one can move it.
   Scenarios support `a11yNext`, `a11yPrevious`, `a11yTo`, `a11yActivate`, `a11yScroll`, and
   `expect.announced`, and any label-based scenario can be rerun unchanged with
   `--input-mode screen-reader`, `--input-mode keyboard`, or `--input-mode switch`; the report
