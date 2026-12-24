@@ -1,12 +1,9 @@
 package ee.schimke.composeai.simulator.service
 
-import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
-import ee.schimke.composeai.rcplayer.editstream.RcStreamReceiver
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -80,135 +77,5 @@ class SimulatorRemoteDisplayTest {
     assertEquals(listOf(true, false, true, false, true), resets)
     val sha = display.images.image("1")!!.url.removePrefix("/i/").removeSuffix(".png")
     assertEquals(listOf<Byte>(1, 1, 1), display.images.png(sha)!!.toList())
-  }
-
-  /**
-   * A viewer of the screen's stream gets the first document whole and the next as a changeset, and
-   * rebuilds from it the document the service wrote.
-   */
-  @Test
-  fun aStreamSendsTheNextScreenAsAChangeset() {
-    val image = png(1, 2, 3)
-    fun screen(seq: Int, x: Int): JsonObject =
-      Json.parseToJsonElement(
-          """{"format":"displaylist/1","width":10,"height":10,"stream":1,"seq":$seq,
-          "images":{${if (seq == 1) """"1":{"png":"$image","width":2,"height":2}""" else ""}},
-          "ops":[["image",1,null,[$x,0,${x + 2},2],null]]}""",
-        )
-        .jsonObject
-    val display = SimulatorRemoteDisplay("/i/")
-    val sender = display.connect()
-    val player = RcStreamReceiver()
-    var shown: RcStreamReceiver.Update? = null
-    // Delivers what the service sent, and answers as the page does: its Hello, then each Ack.
-    fun deliver(messages: List<RcStreamMessage.Downstream>?): List<RcStreamMessage.Downstream> {
-      val received = ArrayList<RcStreamMessage.Downstream>()
-      var next = messages.orEmpty()
-      while (next.isNotEmpty()) {
-        val replies = ArrayList<RcStreamMessage.Downstream>()
-        for (message in next) {
-          received += message
-          val update = player.receive(message)
-          if (update.version != null) shown = update
-          for (up in update.upstream) replies += display.locked { sender.onUpstream(up) }
-          update.version
-            ?.let { player.ack(update) }
-            ?.let { ack -> replies += display.locked { sender.onUpstream(ack) } }
-        }
-        next = replies
-      }
-      return received
-    }
-
-    val frames = ArrayDeque(listOf(screen(1, 0), screen(2, 4)))
-    val read = { _: Boolean -> frames.removeFirst() }
-    deliver(display.locked { sender.start() })
-    val first = deliver(display.publish(sender, read))
-    assertTrue(first.single() is RcStreamMessage.Document, "the first screen is sent whole")
-    val written = SimulatorRemoteDisplay("/i/").document { screen(1, 0) }!!
-    assertEquals(written.toList(), shown!!.version!!.bytes.toList())
-
-    val second = deliver(display.publish(sender, read))
-    assertTrue(second.single() is RcStreamMessage.Changeset, "the next screen is a changeset")
-    val moved = SimulatorRemoteDisplay("/i/")
-    moved.document { screen(1, 0) }
-    assertEquals(
-      moved.document { screen(2, 4) }!!.toList(),
-      shown!!.version!!.bytes.toList(),
-    )
-    display.locked { sender.close() }
-  }
-
-  /**
-   * A screen written before any viewer's stream asks (the session just came up) is what a stream
-   * that opens after starts with, without asking the device; once written, it is not written again.
-   */
-  @Test
-  fun aPrewarmedScreenIsSentAsAStreamOpens() {
-    val image = png(1, 2, 3)
-    val screen =
-      Json.parseToJsonElement(
-          """{"format":"displaylist/1","width":10,"height":10,"stream":1,"seq":1,
-          "images":{"1":{"png":"$image","width":2,"height":2}},
-          "ops":[["image",1,null,[0,0,2,2],null]]}""",
-        )
-        .jsonObject
-    val display = SimulatorRemoteDisplay("/i/")
-    var reads = 0
-    assertTrue(
-      display.prewarm { _ ->
-        reads++
-        screen
-      },
-    )
-    assertTrue(
-      !display.prewarm { _ ->
-        reads++
-        screen
-      },
-      "a second prewarm writes nothing",
-    )
-    assertEquals(1, reads)
-
-    val sender = display.connect()
-    val player = RcStreamReceiver()
-    var shown: RcStreamReceiver.Update? = null
-    val received = ArrayList<RcStreamMessage.Downstream>()
-    var next = display.locked { sender.start() }
-    while (next.isNotEmpty()) {
-      val replies = ArrayList<RcStreamMessage.Downstream>()
-      for (message in next) {
-        received += message
-        val update = player.receive(message)
-        if (update.version != null) shown = update
-        for (up in update.upstream) replies += display.locked { sender.onUpstream(up) }
-        update.version
-          ?.let { player.ack(update) }
-          ?.let { ack -> replies += display.locked { sender.onUpstream(ack) } }
-      }
-      next = replies
-    }
-    assertEquals(1, reads, "the stream opened on the prewarmed screen, not a new one")
-    assertTrue(received.any { it is RcStreamMessage.Document }, "sent whole as the stream opens")
-    val written = SimulatorRemoteDisplay("/i/").document { screen }!!
-    assertEquals(written.toList(), shown!!.version!!.bytes.toList())
-    display.locked { sender.close() }
-  }
-
-  /** A new frame of the device wakes each stream watching its display, until that one stops. */
-  @Test
-  fun aChangedScreenWakesItsStreams() {
-    val display = SimulatorRemoteDisplay("/i/")
-    var first = 0
-    var second = 0
-    val a = display.watch { first++ }
-    val b = display.watch { second++ }
-    display.changed()
-    a.close()
-    display.changed()
-    b.close()
-    display.changed()
-    assertEquals(1, first)
-    assertEquals(2, second)
   }
 }

@@ -2,7 +2,7 @@
 
 **Status:** first slice. `displayList` records a display's frame as `displaylist/1` operations.
 `DisplayLists.replay` is the reference renderer, in Java, and `simulator-web/displaylist.js`
-redraws a frame with Canvas 2D. The web pages don't use it yet.
+redraws a frame with Canvas 2D. The web pages show each frame as a picture and don't use it.
 
 ## Why
 
@@ -114,6 +114,12 @@ of them were `rasters`.
   Android's own drawing within 3 levels per channel. The one exception is a single pixel on a
   rotated sweep's seam.
 
+- A ripple's fade is a render-thread animation (`RenderNodeAnimator`), and Robolectric's renderer
+  drew only when the main thread asked, so a screenshot kept a ripple part faded. The simulator draws
+  frames while one runs (`SimulatorShadowRenderNodeAnimator`), and the ripple ends as on a device:
+
+  ![the demo button after a tap, before and after the fix](evidence/ripple-frames.png)
+
 ## Cost
 
 `.github/benchmarks/display_list_benchmark.py` launches sample apps headless and, for each scene,
@@ -176,10 +182,7 @@ What it says:
   file by digest (`font`), and the frame sends the file once per stream (`fonts`); the RC writer
   embeds it in the document, so the player draws it as text in the app's face. A Google Font the
   app got from the host's cache (Play services' fonts provider, or `google_fonts` in Flutter) is
-  named instead (`google`): the document names `google:<Family>`, and the CMP player
-  (`?googleFonts=/fonts/google/`) fetches the family the first time it meets it, from
-  `/fonts/google/<family>/fonts.json` and its faces, which the service serves from that cache. The
-  browser keeps the files a week; the player keeps each family for the page's life. A face whose bytes
+  named instead (`google`), and the document names `google:<Family>`. A face whose bytes
   can't be read (before API 31, or a collection) is its pixels. Emoji have no font in the CMP
   player, in any face.
 - **`saveLayer`** records only alpha. A layer whose paint has a color filter or blend mode is one
@@ -200,14 +203,12 @@ What it says:
   the color as a raster.
 - **Perspective.** A draw or clip under a perspective matrix is pixels: a clip is kept in device
   space, and the draws under it are rastered through it until it is restored away.
-- **Frontend.** The next step is a `displayList` stream on the service's websocket, so the web device
-  view redraws frames at its own scale, with screenshots as the fallback.
 
 ## Experimental: Remote Compose
 
 A frame can also be a [Remote Compose](https://developer.android.com/jetpack/androidx/releases/compose-remote)
-document, so any Remote Compose player can draw what the app drew: the web page's TypeScript
-player (rc-players), the Compose Multiplatform one, or Android's own.
+document, so any Remote Compose player can draw what the app drew: rc-players' TypeScript and Compose
+Multiplatform ones, or Android's own.
 `:simulator-displaylist-rc` writes each displaylist/1 frame as a document with androidx's creation
 API (`remote-creation-core`, at the version the wear simulator plays). Each operation becomes the
 Remote Compose operation that draws the same:
@@ -226,59 +227,26 @@ Remote Compose operation that draws the same:
 - **Gradients** are blended premultiplied in steps, as `displaylist.js` does. A sweep's start angle
   turns its stops, since Remote Compose's sweep starts at 0. A radial gradient from a circle inside
   its end circle, both on one center, starts its stops at the inner circle.
-- **Images are URLs**, never bytes: `BitmapData` in its URL encoding, addressed by the image's
+- **Images are URLs** in a recording: `BitmapData` in its URL encoding, addressed by the image's
   SHA-256 (`DisplayListImages`). A document names the images earlier frames sent rather than
-  carrying them, the same pixels always have the same address, and a player's HTTP cache keeps
-  them. There is no `dropped` to follow: a player keeps what its cache keeps.
+  carrying them, and the same pixels always have the same address. In a capture they are bytes.
 
-The service serves it for the web page's experimental `?render=rc`
-(`SimulatorRemoteDisplay`). `GET …/sessions/{id}/displayList.rc?device=` is the device's screen as
-a document, and its images are at `…/sessions/{id}/displayList/{device}/{token}/{sha-256}.png`
-(immutable, by a token that grants only them). The service keeps each image the device sends once,
-and asks for the whole frame again (`reset`) when the frames' numbers (`stream`, `seq`) show a frame
-another reader took, or a frame names an image it never had.
+The service writes these documents for two files to keep:
 
-`displayList.rc?whole=true` is a capture to keep rather than the next frame: `displayList` with
-`whole` records a frame of its own, every image in it, without touching the display's images or
-their stream, and the document carries each image as PNG bytes (`DisplayListImages.embedded`), so
-any Remote Compose player draws it alone. The viewer's capture menu saves one per screen (**Save as
-Remote Compose**). With `?render=rc`, the page draws each device's own screen with the TypeScript
-player whenever a frame says the screen changed, instead of showing the frame's picture. The frames
-still flow, as the signal.
+- **A capture.** `GET …/sessions/{id}/displayList.rc?device=` is the device's screen now: `displayList`
+  with `whole` records a frame of its own, every image in it, without touching the display's images
+  or their stream, and the document carries each image as PNG bytes (`DisplayListImages.embedded`),
+  so any Remote Compose player draws it alone. The viewer's capture menu saves one per screen (**Save
+  as Remote Compose**).
+- **A session recording** (`.rcrec`, `SimulatorSessionRecording`): a version of each device's screen
+  each time it changes, with the images the versions name kept beside them. `SimulatorRemoteDisplay`
+  writes the versions, and asks for the whole frame again (`reset`) when the frames' numbers
+  (`stream`, `seq`) show a frame another reader took, or a frame names an image it never had.
 
-rc-players 4.5.2 reads every bitmap as inline bytes, URL ones included. The page teaches its paint
-context URLs and keeps each image it has seen across documents, as the player should.
-
-#### The screen as an RC stream
-
-With `?render=rc` the page plays each device's own screen as an
-[RC stream](https://github.com/yschimke/rc-players/blob/main/docs/design/RC_STREAM.md): the first
-document whole, each one after it as a changeset from the document the page holds. It replaces this
-repository's earlier `SIMULATOR_RC_STREAMING.md`.
-
-- **The service** keeps one `RcStreamSource` per device screen (`SimulatorRemoteDisplay`), each
-  document it writes a version of it. `…/sessions/{id}/displayList.rcstream?device=&secret=` is a
-  WebSocket with a sender of that stream for one page: binary frames are the stream's messages both
-  ways. The service watches the device's frames itself (the same cached screenshot the session
-  socket uses) and, on each one whose pixels changed, writes the screen and sends what that page
-  lacks, so a player that holds only this socket needs nothing more. A page's text `frame` asks for
-  the same at once. Nothing is polled while no viewer shows the session. A socket on its own
-  counts as a viewer shown while it is open; the viewer page marks its own with `viewer=1`, since
-  its control socket already says whether the page is shown. A session that ends closes its streams. A page that has not acked what it holds is sent nothing more until it does,
-  and then the newest screen: a page that draws slowly skips the screens it missed rather than
-  queueing them.
-- **The page** applies each message with rc-players' stream receiver, a Wasm module
-  (`rc-player-edit-stream-js-dist`, served at `/rc-player/edit-stream/`), which keeps the version
-  it holds as a slot table and gives the next document's bytes to the TypeScript player. It sends
-  the receiver's `Hello`, a `Resync` when a changeset does not fit, and an `Ack` once a version is
-  drawn. The embed page's script policy allows Wasm (`'wasm-unsafe-eval'`) for it. Where the
-  stream cannot open (no Wasm, no socket), each frame fetches a whole `displayList.rc` instead.
-  `window.rcStreamStats` counts the documents, changesets and bytes that came.
-
-On a phone app whose screen changes by a line of text (the Data Layer sample's counter), the first
-document is 1,417 bytes and each tap's changeset 34 to 44 bytes, where each tap fetched four whole
-documents before (one per frame signal; the stream sends nothing for a frame that drew the same
-screen).
+**Not a way to show a live session.** The viewer once had `?render=rc` and `?render=cmp`, which drew
+the screen from a stream of these documents (`displayList.rcstream`) in place of the frames'
+pictures. They were removed: the stream needs a backend that can record display lists, and a backend
+only has to launch an APK. Every session's frames are pictures.
 
 ### Cost and fidelity
 
@@ -312,164 +280,12 @@ What it says:
 
 Open items:
 - **Scale.** The documents are in the display's pixels, and the player scales a document by its
-  density. At density 2 it stretches one unevenly, so the page draws at 1×, as the screenshots are.
+  density. At density 2 it stretches one unevenly, so the benchmark draws at 1×, as the screenshots are.
   Next: write the header's density behavior so a player scales the document to a HiDPI canvas.
-- **Player gaps (rc-players 4.5.2)**: URL bitmaps (taught by the page for now), a path's fill
+- **Player gaps (rc-players 4.5.2)**: URL bitmaps (the benchmark teaches it them), a path's fill
   rule, two-point conical gradients, letter spacing (the converter places a spaced left-to-right
   text's clusters at its `advances`; right-to-left spaced text is still drawn tight), and a
   fill-and-stroke drawn twice. Text
   decorations (underline, strike-through, fake bold) are not written yet.
 - **A `saveLayer`** is a save whose alpha multiplies its draws until the restore. That differs from
   a layer where the draws overlap.
-
-### Viewer frontends in a browser
-
-Which frontend should show a device's screen? [`viewer_frontends.js`](../../.github/benchmarks/viewer_frontends.js)
-plays the same session four ways in Chromium (Playwright, 1280×900, DPR 1, cache cleared per run)
-and reads bytes and main-thread time from the DevTools protocol:
-
-- **picture**: the default; the session socket's frames, drawn to a canvas.
-- **rc-fetch**: `?render=rc` with the stream receiver blocked, so each frame fetches a whole
-  `displayList.rc` for the TypeScript player.
-- **rc-stream**: `?render=rc`; the RC stream above, played by the TypeScript player.
-- **cmp**: `?render=cmp`; rc-players' Compose Multiplatform player (Wasm, Skiko), served by the
-  service at `/rc-player/cmp/` and framed over the screen with `?stream=` pointing at the same
-  `displayList.rcstream`. Input stays on the viewer (the frame takes no pointer events).
-  A `?render=cmp` page fetches the player's scripts, Wasm and fonts (`fonts/fonts.json`) at low
-  priority as soon as it loads, so they download while the app launches and the frame takes
-  them from the browser's cache. Jetchat on a local service, a cold cache throttled to 40 Mbit/s,
-  three runs: Start → first drawn screen 13.2–13.5 s before, 11.1–11.8 s after; frame made →
-  first drawn 7.0 s → 4.4–4.6 s, the rest being the player's own Wasm start and first document.
-  Compiling the Wasm on the page as well saved nothing measurable, so it only fetches.
-
-Two apps, five runs each, medians: the Data Layer sample's phone app (`demo`, a counter and a
-button) and the desktop sample (`desktop`, a status label, a 100-row list and an always-spinning
-square). A local service on one 4-core container, so absolute times are pessimistic; compare rows.
-"KB received" is everything the page received over its sockets. An RC page asks its session socket
-for frames without pictures (`pictures: false`): each frame still says the screen changed, as a
-header alone, and the screen's own data comes as the RC stream or fetched documents, the "of it the
-screen" column. Image fetches (once per image, then cached) are in neither.
-
-**Startup** (Start → first drawn screen; assets are the page's own scripts, Wasm and fonts):
-
-| app | frontend | first screen ms | assets KB | first screen KB |
-|---|---|---:|---:|---:|
-| demo | picture | 341 | 253 | 28.6 |
-| demo | rc-fetch | 798 | 1,414 | 4.4 |
-| demo | rc-stream | 670 | 1,655 | 4.3 |
-| demo | cmp | 1,376 | 23,138 | 19.4 |
-| desktop | picture | 356 | 355 | 47.6 |
-| desktop | rc-fetch | 635 | 1,516 | 4.8 |
-| desktop | rc-stream | 874 | 1,758 | 20.6 |
-| desktop | cmp | 1,594 | 23,240 | 21.1 |
-
-**A tap** on the demo's button (5 taps × 5 runs; first pixels = the first screen change drawn after
-the pointer went down, settled = the last):
-
-| frontend | tap → first pixels ms | tap → settled ms | frames | KB received | of it the screen KB | main thread ms |
-|---|---:|---:|---:|---:|---:|---:|
-| picture | 256 | 1,264 | 3 | 63.9 | – | 64.6 |
-| rc-fetch | 745 | 1,281 | 3 | 4.9 | 4.5 | 84.5 |
-| rc-stream | 490 | 490 | 1 | 0.4 | 0.04 | 53.0 |
-| cmp | 757 | 758 | 1 | 0.4 | 0.04 | 76.7 |
-
-**Animation and scrolling** (desktop; 5 s with the spinner turning, then a 20-step drag of the
-list, which each run starts from the top):
-
-| scene | frontend | frames/s | KB/s received | of it the screen KB/s | main thread ms/s |
-|---|---|---:|---:|---:|---:|
-| animation | picture | 31.6 | 1,286 | – | 72.8 |
-| animation | rc-fetch | 33.8 | 90.9 | 88.4 | 176.9 |
-| animation | rc-stream | 37.6 | 4.4 | 2.4 | 148.8 |
-| animation | cmp | 11.8 | 2.6 | 0.8 | 230.9 |
-| scroll | picture | 3.2 | 131.6 | – | 36.0 |
-| scroll | rc-fetch | 3.2 | 8.6 | 8.3 | 46.5 |
-| scroll | rc-stream | 3.2 | 0.3 | 0.2 | 44.4 |
-| scroll | cmp | 1.4 | 0.2 | 0.1 | 46.9 |
-
-While the list scrolls the device itself draws about 3 frames a second, so every frontend but the
-CMP player shows all of them. (An earlier run let the list reach its end after a few drags, so most
-of its "scroll" was the spinner alone.)
-
-The CMP player's low animation rate above came from its stream, not its drawing: the TypeScript
-player's page nudges its stream with each frame, and the CMP player, in its own frame, cannot, so
-its stream published only when its own poll found a change. The session now wakes every stream of
-a device as it caches a new frame of it. Two runs on one container afterwards: animation 22.7
-frames/s on the CMP player (6.9 before, same container) against 34.3 on the TypeScript one. A
-larger in-flight window (4 unacknowledged versions rather than 2) changed nothing: the player acks
-each version about 20 ms after it arrives.
-
-A quiet screen costs nothing in any mode (0 frames, 0 bytes, ~3 ms/s of main thread).
-
-**Memory and fidelity** (JS heap after the run; pixels differing by more than 24 levels from the
-same run's device screenshot, the screen cropped inside its border):
-
-| app | frontend | JS heap MB | differs from the device |
-|---|---|---:|---:|
-| demo | picture | 3.9 | 0.1% |
-| demo | rc-fetch | 6.3 | 6.0% |
-| demo | rc-stream | 6.1 | 6.2% |
-| demo | cmp | 33.0 | 10.2% |
-| desktop | picture | 2.7 | 0.7% |
-| desktop | rc-fetch | 7.5 | 3.2% |
-| desktop | rc-stream | 8.7 | 3.2% |
-| desktop | cmp | 24.2 | 7.3% |
-
-In the timed runs the demo's device screenshot, taken after the taps, still showed the button's
-ripple, part faded, which no RC drawing carried: most of the RC modes' 6% there. The RC drawings
-were right. A ripple's fade is a render-thread animation (`RenderNodeAnimator`), and Robolectric's
-renderer drew only when the main thread asked, so the fade stopped where it was. The simulator now
-draws frames while one runs (`SimulatorShadowRenderNodeAnimator`), and the ripple ends as on a
-device.
-
-![the demo button after a tap, before and after the fix](evidence/ripple-frames.png)
-
-The screens below come from a separate `--evidence 1` run, after the CMP fixes described here.
-It takes each frontend's screen at `deviceScaleFactor: 2`, the scale this repository takes visual
-evidence at. The timings above are measured at 1, because a HiDPI page draws four times the pixels,
-and that cost falls on the frontends that draw in the page and not on the pictures. At 2, the
-pixels that differ from the device's screenshot are:
-
-| app | picture | rc-fetch | rc-stream | cmp |
-|---|---:|---:|---:|---:|
-| demo | 1.0% | 1.4% | 1.4% | 4.9% |
-| desktop | 4.1% | 4.8% | 4.9% | 6.8% |
-
-![demo: device screenshot, pictures, rc-stream, cmp](evidence/viewer-frontends/demo.png)
-
-![desktop: device screenshot, pictures, rc-stream, cmp](evidence/viewer-frontends/desktop.png)
-
-(Each column is its own capture, so the spinner's angle differs.) The RC drawings draw the title
-a weight lighter than the device. The CMP player letterboxes the screen in white where the frame's
-aspect differs from the display's, part of its extra difference.
-
-In the timed runs (the table above) the CMP player also dropped the demo button's background. That
-background is a URL image written as a path on the service (`/simulator/api/…/displayList/…png`).
-The player's Coil loader read a URL without a scheme as a file path, so it never requested it.
-rc-players#1126 resolves such URLs against the stream's address, and the CMP page's CSP allows
-`worker-src blob:` for the worker that decodes them. With both, the button draws as on the device,
-as above.
-
-What it says:
-- **The CMP Wasm player is not the better screen frontend today.** It loses on every measure but
-  bytes: a 23 MB first download (8.6 MB `skiko.wasm`, 4.4 MB `rcPlayer.wasm`, fonts) and 1.4–2 s to
-  a first screen; 760 ms from tap to pixels where the TypeScript player takes 490; 12 frames/s on
-  the spinner and 1.4 on a scroll where the others hold 32–38 and 3.2, because a Skiko frame costs
-  more of the main thread it shares with the page; 24–33 MB of heap against 3–9; and the lowest
-  fidelity. Its stream bytes are the TypeScript player's (both acknowledge after drawing, so a
-  slower player skips more screens and receives less).
-- **The RC stream with the TypeScript player is the best RC option**, and the case for RC at all.
-  With the pictures gone from its socket, a page receives 4.4 KB/s while the spinner turns against
-  1.3 MB/s of pictures (about 290× less; whole documents take 91), 0.4 KB for a tap against 64, and
-  a first screen of 4–21 KB against 29–48. A tap settles in 490 ms against the pictures' 1.26 s. It
-  draws as many frames as the pictures at about twice their main-thread cost, and a ~1.4 MB first
-  download (the stream receiver's Wasm and the player).
-- **Pictures stay the default.** They show something first (256 ms after a tap, 341–356 ms at
-  start), draw the device's own pixels (0.1–0.7% off), and cost the least CPU and memory. Their
-  price is bandwidth while the screen moves.
-- **RC pages receive no pictures.** Their session socket sends each frame's header alone (the
-  change signal, `codec: "none"`); the CMP page asks for pictures again only while it records a
-  video, which copies them from beneath its frame.
-- **The RC drawing skips in-between states.** A tap is one changeset to the final screen where the
-  pictures show the ripple on the way; this is the ack-gated stream working as designed, and is why
-  "settled" equals "first pixels" for RC.

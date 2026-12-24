@@ -1,6 +1,5 @@
 package ee.schimke.composeai.simulator.service
 
-import ee.schimke.composeai.rcplayer.editstream.RcStreamMessage
 import ee.schimke.composeai.simulator.displaylist.rc.DisplayListImages
 import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
 import io.ktor.http.ContentType
@@ -28,7 +27,6 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
@@ -38,8 +36,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -1671,8 +1667,8 @@ internal fun Route.installSimulatorRoutes(
     call.respondBytes(frame.bytes, ContentType.Image.PNG)
   }
 
-  // Experimental: the device's screen as a Remote Compose document (SimulatorRemoteDisplay), for
-  // the viewer's `?render=rc`, and the images such documents name.
+  // Experimental: the device's screen as a Remote Compose document to keep, its images in it, for
+  // the viewer's "Save as Remote Compose".
   get("$SIMULATOR_API/sessions/{sessionId}/displayList.rc") {
     val session =
       call.session()
@@ -1691,35 +1687,26 @@ internal fun Route.installSimulatorRoutes(
       )
     }
     sessions.touch(session)
-    // whole: a capture to keep, its images in it, drawn without the service; the live display's
-    // images (and its stream) are left as they were.
-    val whole = call.request.queryParameters["whole"] == "true"
-    val display =
-      session.remoteDisplays.computeIfAbsent(device) {
-        SimulatorRemoteDisplay(SimulatorRemoteDisplay.imagePrefix(session, device))
-      }
+    // A screen beside the device's own (the glasses) names its display; else the one shown.
+    val display = call.request.queryParameters["display"]?.toIntOrNull()
+    // whole: a frame of its own, which leaves the images other readers of the display hold alone.
+    val command =
+      JsonObject(
+        buildMap {
+          put("cmd", JsonPrimitive("displayList"))
+          put("whole", JsonPrimitive(true))
+          if (display != null) put("display", JsonPrimitive(display))
+        },
+      )
     val document =
       withContext(Dispatchers.IO) {
         runCatching {
-          if (whole) {
-            // A screen beside the device's own (the glasses) names its display; else the one shown.
-            val display = call.request.queryParameters["display"]?.toIntOrNull()
-            val command =
-              JsonObject(
-                buildMap {
-                  put("cmd", JsonPrimitive("displayList"))
-                  put("whole", JsonPrimitive(true))
-                  if (display != null) put("display", JsonPrimitive(display))
-                },
-              )
-            val frame =
-              sessions.command(
-                session,
-                SimulatorControlPolicy.Decision.Allowed("displayList", device, command),
-              ) as? JsonObject
-            return@runCatching frame?.let(DisplayListImages::embedded)
-          }
-          display.document(liveDisplayList(sessions, session, device))
+          val frame =
+            sessions.command(
+              session,
+              SimulatorControlPolicy.Decision.Allowed("displayList", device, command),
+            ) as? JsonObject
+          frame?.let(DisplayListImages::embedded)
         }
           .getOrNull()
       }
@@ -1729,33 +1716,11 @@ internal fun Route.installSimulatorRoutes(
           "the simulator returned no display list",
         )
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-    if (whole) {
-      call.response.headers.append(
-        HttpHeaders.ContentDisposition,
-        "attachment; filename=\"${device.id}${call.request.queryParameters["display"]?.toIntOrNull()?.let { "-$it" }.orEmpty()}.rc\"",
-      )
-    }
+    call.response.headers.append(
+      HttpHeaders.ContentDisposition,
+      "attachment; filename=\"${device.id}${display?.let { "-$it" }.orEmpty()}.rc\"",
+    )
     call.respondBytes(document, ContentType.Application.OctetStream)
-  }
-  get("$SIMULATOR_API/sessions/{sessionId}/displayList/{device}/{token}/{image}") {
-    val session = sessions.get(call.parameters["sessionId"].orEmpty())
-    val device = SimulatorDevice.of(call.parameters["device"])
-    val sha = call.parameters["image"].orEmpty().removeSuffix(".png")
-    val png =
-      session
-        ?.takeIf {
-          java.security.MessageDigest.isEqual(
-            it.remoteImageToken.toByteArray(),
-            call.parameters["token"].orEmpty().toByteArray(),
-          )
-        }
-        ?.remoteDisplays
-        ?.get(device ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound))
-        ?.images
-        ?.png(sha) ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound)
-    // Its address is its content: the same address is always the same image.
-    call.response.headers.append(HttpHeaders.CacheControl, "private, max-age=31536000, immutable")
-    call.respondBytes(png, ContentType.Image.PNG)
   }
 
   // A recording the session's viewer made (SimulatorSessionRecording): its screens as an RC stream
@@ -1783,134 +1748,6 @@ internal fun Route.installSimulatorRoutes(
       "attachment; filename=\"$name.rcrec\"",
     )
     call.respondFile(file)
-  }
-
-  // Experimental: the device's screen as an RC stream (SimulatorRemoteDisplay), for the viewer's
-  // `?render=rc`: the first document whole, each after it as a changeset from the one the page
-  // holds. Binary frames are the stream's messages, both ways. The service watches the device's
-  // frames itself, as the session socket does (one screenshot serves both), and on each new one
-  // renders the screen and sends what the page lacks; a player that holds the socket alone (the
-  // CMP player, `?render=cmp`) needs nothing more. A text "frame" from the page asks for the same
-  // at once. A page that has not acked what it holds is sent nothing more until it does, and then
-  // the newest screen, skipping those it missed.
-  webSocket("$SIMULATOR_API/sessions/{sessionId}/displayList.rcstream") {
-    val session = call.session()
-    if (session == null) {
-      close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "no such session"))
-      return@webSocket
-    }
-    val device =
-      call.request.queryParameters["device"]?.let(SimulatorDevice::of) ?: session.devices.first()
-    // A viewer page's streams (`viewer=1`) ride on its control socket, which reports whether the
-    // page is shown and wakes the session. A stream on its own (a player holding only this socket)
-    // is a viewer itself, shown while it is open, and wakes the session as the control socket does:
-    // a paused one resumes at once, a hibernated one boots again, and the stream starts once live.
-    val standalone = call.request.queryParameters["viewer"] != "1"
-    if (device !in session.devices || session.stage.ended) {
-      close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "the session is ${session.stage.id}"))
-      return@webSocket
-    }
-    if (standalone) {
-      sessions.attach(session)
-      val live =
-        try {
-          withTimeoutOrNull(STANDALONE_WAKE_MILLIS) {
-            while (session.stage != SimulatorStage.LIVE && !session.stage.ended) delay(250)
-            session.stage == SimulatorStage.LIVE
-          } == true
-        } catch (e: CancellationException) {
-          sessions.detach(session, wasVisible = true)
-          throw e
-        }
-      if (!live) {
-        sessions.detach(session, wasVisible = true)
-        close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "the session is ${session.stage.id}"))
-        return@webSocket
-      }
-    } else if (session.stage != SimulatorStage.LIVE) {
-      close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "the session is ${session.stage.id}"))
-      return@webSocket
-    }
-    val display =
-      session.remoteDisplays.computeIfAbsent(device) {
-        SimulatorRemoteDisplay(SimulatorRemoteDisplay.imagePrefix(session, device))
-      }
-    val sender = display.connect()
-    val sending = Mutex()
-    suspend fun send(messages: List<RcStreamMessage.Downstream>) = sending.withLock {
-      for (message in messages) outgoing.send(Frame.Binary(true, message.encode()))
-    }
-    val frames = Channel<Unit>(Channel.CONFLATED)
-    val greeted = CompletableDeferred<Unit>()
-    // Each frame the session takes of the device wakes the stream at once: a player in its own
-    // frame (the CMP player) cannot nudge it as the viewer page's TypeScript player does.
-    val watch = display.watch { frames.trySend(Unit) }
-    try {
-      send(display.locked { sender.start() })
-      frames.trySend(Unit)
-      val renderer = launch {
-        val displayList = liveDisplayList(sessions, session, device)
-        // The page's greeting first: publishing holds the display while it asks the device, and
-        // the greeting is what has the stream send the version it has (one written as the session
-        // came up), which would otherwise wait out that ask.
-        withTimeoutOrNull(STREAM_GREETING_WAIT_MILLIS) { greeted.await() }
-        for (signal in frames) {
-          val messages =
-            withContext(Dispatchers.IO) {
-              runCatching { display.publish(sender, displayList) }.getOrNull()
-            } ?: continue
-          send(messages)
-        }
-      }
-      // A session that ends closes its streams: a page that never closes its own keeps no sender.
-      val watcher = launch {
-        var seen: Long? = null
-        while (sessions.get(session.id) === session && !session.stage.ended) {
-          // A hidden viewer is sent nothing: publishing counts as activity, and would keep the
-          // session from pausing as hidden. Polling resumes once a viewer shows it again. The
-          // format follows the session socket's (JPEG while the screen moves), so both share one
-          // cached screenshot rather than this asking for a PNG upgrade of each moving frame.
-          val seq =
-            if (session.stage == SimulatorStage.LIVE && session.hiddenSinceMillis == null) {
-              val format = if (sessions.isActive(session, device)) "jpeg" else "png"
-              withContext(Dispatchers.IO) {
-                runCatching { sessions.frame(session, device, format = format)?.seq }.getOrNull()
-              }
-            } else {
-              null
-            }
-          if (seq != null && seq != seen) {
-            seen = seq
-            frames.trySend(Unit)
-          }
-          delay(sessions.frameIntervalFor(session).coerceAtLeast(MIN_STREAM_POLL_MILLIS))
-        }
-        close(CloseReason(CloseReason.Codes.NORMAL, "the session ended"))
-      }
-      for (frame in incoming) {
-        when (frame) {
-          is Frame.Binary -> {
-            val message =
-              runCatching { RcStreamMessage.decodeUpstream(frame.data) }.getOrNull() ?: continue
-            send(display.locked { sender.onUpstream(message) })
-            greeted.complete(Unit)
-          }
-          is Frame.Text ->
-            if (frame.readText() == "frame") {
-              sessions.touch(session)
-              frames.trySend(Unit)
-            }
-          else -> Unit
-        }
-      }
-      watcher.cancel()
-      renderer.cancel()
-    } finally {
-      watch.close()
-      frames.close()
-      display.locked { sender.close() }
-      if (standalone) sessions.detach(session, wasVisible = true)
-    }
   }
 
   webSocket("$SIMULATOR_API/sessions/{sessionId}/ws") {
@@ -1943,95 +1780,6 @@ internal fun Route.installSimulatorRoutes(
       return@get
     }
     respondAsset(call, "bundle.js", rcPlayer, ContentType.Application.JavaScript)
-  }
-
-  // rc-players' RC stream receiver (`?render=rc`), a Wasm module and its loaders: it applies the
-  // screen's changesets to the document the page's player holds.
-  val rcStreamFiles =
-    listOf("rcEdits.mjs", "rcEdits.import-object.mjs", "rcEdits.js-builtins.mjs", "rcEdits.wasm")
-      .mapNotNull { name ->
-        ServeSimulator::class.java.getResourceAsStream("/rc-player/edit-stream/$name")?.use {
-          name to it.readBytes()
-        }
-      }
-      .toMap()
-  get("/rc-player/edit-stream/{file}") {
-    val name = call.parameters["file"].orEmpty()
-    val bytes =
-      rcStreamFiles[name]
-        ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound)
-    val type =
-      if (name.endsWith(".wasm")) ContentType("application", "wasm")
-      else ContentType.Application.JavaScript
-    respondAsset(call, "edit-stream/$name", bytes, type)
-  }
-
-  // rc-players' Compose Multiplatform player built for the browser (`?render=cmp`), when the build
-  // staged one: the viewer frames its page with `?stream=` naming the screen's RC stream, which it
-  // opens itself. Only the files the staging listed; read from the jar on each request rather than
-  // held, as the whole player is about 30 MB, most of it fonts.
-  val rcCmpFiles =
-    ServeSimulator::class
-      .java
-      .getResourceAsStream("/rc-player/cmp/files.txt")
-      ?.use { it.readBytes().decodeToString() }
-      ?.lines()
-      ?.filter { it.isNotBlank() }
-      ?.toSet()
-      .orEmpty()
-  get("/rc-player/cmp/{path...}") {
-    val name = call.parameters.getAll("path").orEmpty().joinToString("/")
-    if (name !in rcCmpFiles) {
-      return@get call.respondText("not found", status = HttpStatusCode.NotFound)
-    }
-    // A revalidation of a file already hashed needs no read from the jar.
-    val known = assetTags["cmp/$name"]
-    if (known != null && ifNoneMatchHits(call.request.headers[HttpHeaders.IfNoneMatch], known)) {
-      call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
-      call.response.headers.append(HttpHeaders.ETag, known)
-      return@get call.respond(HttpStatusCode.NotModified)
-    }
-    val bytes =
-      withContext(Dispatchers.IO) {
-        ServeSimulator::class.java.getResourceAsStream("/rc-player/cmp/$name")?.use {
-          it.readBytes()
-        }
-      } ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound)
-    if (name == "index.html") {
-      call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
-      // A player and nothing else: what it plays comes from the stream its URL names, whose
-      // secret the framing page holds. Framed by the viewer, and by the embed page in turn, so any
-      // ancestor may frame it (this policy's frame-ancestors overrides the edge's X-Frame-Options).
-      call.response.headers.append("Content-Security-Policy", rcCmpPolicy)
-      call.respondBytes(bytes, rcCmpContentType(name))
-    } else {
-      respondAsset(call, "cmp/$name", bytes, rcCmpContentType(name))
-    }
-  }
-
-  // The Google Fonts this host's devices were handed, by family, for a player meeting text that
-  // names one (`google:<Family>`): the device names such text rather than sending the file. Each
-  // family's faces are a `fonts.json` (fresh each time: a face may arrive later) and the files
-  // (kept a week by the browser: a face's file under its name does not change).
-  val googleFonts = sessions.runtime.googleFonts()
-  get("/fonts/google/{family}/{file}") {
-    val family = call.parameters["family"].orEmpty()
-    val name = call.parameters["file"].orEmpty()
-    if (googleFonts == null) {
-      return@get call.respondText("not found", status = HttpStatusCode.NotFound)
-    }
-    if (name == "fonts.json") {
-      val manifest =
-        withContext(Dispatchers.IO) { googleFonts.manifest(family) }
-          ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound)
-      call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
-      return@get call.respondText(manifest, ContentType.Application.Json)
-    }
-    val bytes =
-      withContext(Dispatchers.IO) { googleFonts.file(family, name) }
-        ?: return@get call.respondText("not found", status = HttpStatusCode.NotFound)
-    call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=604800")
-    call.respondBytes(bytes, ContentType("font", "ttf"))
   }
 
   // The apps this visitor could start, linked to their pages; signed out, a way to sign in.
@@ -2147,42 +1895,8 @@ internal fun Route.installSimulatorRoutes(
   }
 }
 
-/** How long a standalone RC stream waits for the session it woke to be live: a boot's worth. */
-private const val STANDALONE_WAKE_MILLIS = 5 * 60_000L
-
-/** The shortest wait between two looks at a device's frame for its RC stream. */
-private const val MIN_STREAM_POLL_MILLIS = 16L
-
-/**
- * How long an RC stream waits for its page's greeting before its first publish: a page that never
- * greets is still sent the screen.
- */
-private const val STREAM_GREETING_WAIT_MILLIS = 2_000L
-
-/**
- * The CMP player page's CSP: its import map is inline, the player is Wasm, its image loader decodes
- * the screen's images in a worker it starts from a `blob:` URL, and it fetches its emoji font from
- * Google Fonts.
- */
-internal val rcCmpPolicy: String =
-  listOf(
-      "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob:",
-      // fonts.gstatic.com: the player's emoji fallback, Noto Color Emoji, which it fetches when
-      // a text has emoji; without it an emoji draws as a missing glyph's box.
-      "connect-src 'self' https://fonts.gstatic.com",
-      "worker-src 'self' blob:",
-      "object-src 'none'",
-      "base-uri 'none'",
-      "form-action 'none'",
-      "frame-ancestors *",
-    )
-    .joinToString("; ")
-
-// Strong validators for the players' files, by name: they come from the service's jar, so they
-// change only with a new service, and hashing each once is enough.
+// Strong validators for the player's file, by name: it comes from the service's jar, so it
+// changes only with a new service, and hashing it once is enough.
 private val assetTags = ConcurrentHashMap<String, String>()
 
 internal fun assetTag(bytes: ByteArray): String =
@@ -2202,8 +1916,7 @@ internal fun ifNoneMatchHits(header: String?, tag: String): Boolean =
 
 /**
  * A player file, cached for an hour and then revalidated: the ETag turns a later visit's request
- * for the 20-odd MB of Wasm and fonts into a 304, so the browser keeps its copy (and, for the Wasm,
- * the code it compiled from it) across the hour's expiry.
+ * into a 304, so the browser keeps its copy across the hour's expiry.
  */
 private suspend fun respondAsset(
   call: ApplicationCall,
@@ -2221,32 +1934,14 @@ private suspend fun respondAsset(
   call.respondBytes(bytes, type)
 }
 
-internal fun rcCmpContentType(name: String): ContentType =
-  when (name.substringAfterLast('.')) {
-    "html" -> ContentType.Text.Html
-    "js",
-    "mjs" -> ContentType.Application.JavaScript
-    "wasm" -> ContentType("application", "wasm")
-    "json" -> ContentType.Application.Json
-    "ttf" -> ContentType("font", "ttf")
-    "otf" -> ContentType("font", "otf")
-    "woff2" -> ContentType("font", "woff2")
-    "txt",
-    "md" -> ContentType.Text.Plain
-    else -> ContentType.Application.OctetStream
-  }
-
 /** The embed page's whole CSP: this origin's script and socket, framed only by [origins]. */
 internal fun embedPolicy(origins: List<String>): String =
   listOf(
       "default-src 'self'",
-      // wasm-unsafe-eval: `?render=rc`'s stream receiver is a Wasm module, from this origin.
-      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+      "script-src 'self' 'unsafe-inline'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "connect-src 'self'",
-      // 'self': `?render=cmp` frames the CMP player from this origin.
-      "frame-src 'self'",
       "object-src 'none'",
       "base-uri 'none'",
       "form-action 'none'",
@@ -2495,13 +2190,6 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   val clientAck = java.util.concurrent.atomic.AtomicBoolean(false)
   /** Whether this viewer shows a device's other displays (its glasses) beside its own. */
   val clientDisplays = java.util.concurrent.atomic.AtomicBoolean(false)
-  /**
-   * Whether this viewer draws the device's screen from its frames' pictures. One that draws it
-   * otherwise (an RC player, `?render=rc`) says `pictures: false`, and its frames carry only their
-   * header (`codec: "none"`): still the signal that the screen changed, without the image. Side
-   * displays always carry theirs.
-   */
-  val clientPictures = java.util.concurrent.atomic.AtomicBoolean(true)
   val clientAudio = java.util.concurrent.atomic.AtomicBoolean(false)
   val audioEnabled = java.util.concurrent.atomic.AtomicBoolean(false)
   val frameWake = Channel<Unit>(Channel.CONFLATED)
@@ -2686,14 +2374,6 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
               send(Frame.Text(laneMessage(session, sessions.now())))
               wantFrame.set(true)
               audioWake.trySend(Unit)
-              // A page that draws the screen from its RC stream (`?render=rc`, `cmp`) opens that
-              // stream only once this first frame reaches it, and its player starts after: the
-              // first document is written meanwhile, for the stream to send as it opens.
-              if (!clientPictures.get()) {
-                for (device in session.devices) {
-                  launch(Dispatchers.IO) { prewarmRemoteDisplay(sessions, session, device) }
-                }
-              }
             }
             lastStage = stage
             sentAt = tickStart
@@ -2719,8 +2399,8 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                 continue
               }
             }
-            // Taken, not read and cleared after the tick: a request (requestFrame, pictures on, a
-            // new view) that comes while this tick sends is for the next one, not lost with it.
+            // Taken, not read and cleared after the tick: a request (requestFrame, a new
+            // view) that comes while this tick sends is for the next one, not lost with it.
             val forced = wantFrame.getAndSet(false)
             for (device in session.devices) {
               val format =
@@ -2736,11 +2416,10 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                     lastFrameSentAt = System.currentTimeMillis()
                   }
                 }
-                val picture = clientPictures.get()
                 if (clientBinary.get()) {
-                  send(Frame.Binary(true, binaryFramePacket(frame, picture)))
+                  send(Frame.Binary(true, binaryFramePacket(frame)))
                 } else {
-                  send(Frame.Text(frameMessage(frame, picture)))
+                  send(Frame.Text(frameMessage(frame)))
                 }
                 sent[device] = frame.seq
                 if (sessionRecording.get() != null) recordWake.trySend(Unit)
@@ -2794,7 +2473,6 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
             if ((message["displays"] as? JsonPrimitive)?.booleanOrNull == true) {
               clientDisplays.set(true)
             }
-            (message["pictures"] as? JsonPrimitive)?.booleanOrNull?.let { clientPictures.set(it) }
             if ((message["audio"] as? JsonPrimitive)?.booleanOrNull == true) {
               clientAudio.set(true)
               audioWake.trySend(Unit)
@@ -2924,15 +2602,6 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
           "requestFrame" -> {
             wantFrame.set(true)
             frameWake.trySend(Unit)
-          }
-          // Pictures on or off for this viewer's main screens (see clientPictures); turned on, the
-          // current one comes at once.
-          "pictures" -> {
-            val enabled = (message["enabled"] as? JsonPrimitive)?.booleanOrNull ?: continue
-            if (clientPictures.getAndSet(enabled) != enabled && enabled) {
-              wantFrame.set(true)
-              frameWake.trySend(Unit)
-            }
           }
           "view" -> {
             val device =
@@ -3127,20 +2796,19 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
 /**
  * Binary WebSocket frame packet: 2-byte big-endian UTF-8 JSON header length, followed by the header
  * JSON (`device`, `seq`, `codec`, `widthPx`, `heightPx`), followed by the raw encoded image bytes.
- * Without its [picture], the codec is `none` and nothing follows the header.
  */
-internal fun binaryFramePacket(frame: SimulatorSessions.Frame, picture: Boolean = true): ByteArray {
+internal fun binaryFramePacket(frame: SimulatorSessions.Frame): ByteArray {
   val header = buildJsonObject {
     put("device", frame.device.id)
     frame.display?.let { put("display", it) }
     put("seq", frame.seq)
-    put("codec", if (picture) frame.codec else "none")
+    put("codec", frame.codec)
     put("widthPx", frame.widthPx)
     put("heightPx", frame.heightPx)
   }
     .toString()
     .toByteArray(Charsets.UTF_8)
-  val payload = if (picture) frame.bytes else ByteArray(0)
+  val payload = frame.bytes
   val out = ByteArray(2 + header.size + payload.size)
   out[0] = ((header.size ushr 8) and 0xFF).toByte()
   out[1] = (header.size and 0xFF).toByte()
@@ -3282,17 +2950,16 @@ private fun laneMessage(session: SimulatorSessions.Session, now: Long): String =
 }
   .toString()
 
-private fun frameMessage(frame: SimulatorSessions.Frame, picture: Boolean = true): String =
-  buildJsonObject {
-    put("type", "frame")
-    put("device", frame.device.id)
-    frame.display?.let { put("display", it) }
-    put("seq", frame.seq)
-    put("codec", if (picture) frame.codec else "none")
-    put("widthPx", frame.widthPx)
-    put("heightPx", frame.heightPx)
-    if (picture) put("dataBase64", frame.pngBase64)
-  }
+private fun frameMessage(frame: SimulatorSessions.Frame): String = buildJsonObject {
+  put("type", "frame")
+  put("device", frame.device.id)
+  frame.display?.let { put("display", it) }
+  put("seq", frame.seq)
+  put("codec", frame.codec)
+  put("widthPx", frame.widthPx)
+  put("heightPx", frame.heightPx)
+  put("dataBase64", frame.pngBase64)
+}
   .toString()
 
 private fun endedMessage(session: SimulatorSessions.Session): String = buildJsonObject {
@@ -3337,23 +3004,6 @@ internal fun readCapped(input: InputStream, max: Long): ByteArray? {
     out.write(buf, 0, n)
   }
   return out.toByteArray()
-}
-
-/**
- * [device]'s screen written as the first version of its RC stream, before a stream asks: a viewer's
- * stream then starts with it rather than waiting on the device. Nothing when a version is there.
- */
-private fun prewarmRemoteDisplay(
-  sessions: SimulatorSessions,
-  session: SimulatorSessions.Session,
-  device: SimulatorDevice,
-) {
-  if (session.stage != SimulatorStage.LIVE) return
-  val display =
-    session.remoteDisplays.computeIfAbsent(device) {
-      SimulatorRemoteDisplay(SimulatorRemoteDisplay.imagePrefix(session, device))
-    }
-  runCatching { display.prewarm(liveDisplayList(sessions, session, device)) }
 }
 
 /**

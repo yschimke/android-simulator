@@ -44,7 +44,7 @@ dependencies {
   // page's player (below).
   implementation(project(":simulator-controls-rc"))
   implementation(project(":simulator-displaylist-rc"))
-  // The screen's RC stream (?render=rc): each document a version, sent as a changeset.
+  // Session recordings (`.rcrec`): each document a version of the device's screen.
   implementation(platform(libs.rc.players.bom))
   implementation(libs.rc.player.edit.stream)
 
@@ -62,48 +62,9 @@ val rcPlayerJs =
     isCanBeConsumed = false
   }
 
-// rc-players' RC stream receiver as a browser Wasm module (`rcEdits.mjs`, `rcEdits.wasm`), which
-// applies the screen's changesets for the page's player: served as `/rc-player/edit-stream/…`.
-val rcStreamJs =
-  configurations.create("rcStreamJs") {
-    isCanBeResolved = true
-    isCanBeConsumed = false
-  }
-
-// rc-players' Compose Multiplatform player built for the browser (`rcPlayer.mjs`, `rcPlayer.wasm`,
-// skiko and its fonts), for the viewer's `?render=cmp`: served as `/rc-player/cmp/…`. It is not on
-// Maven Central but in the release zip on rc-players' GitHub Releases (see settings.gradle.kts),
-// staged at the catalog's `rc-player-wasm` version. `-PrcPlayerWasmVersion=` names another release,
-// or
-// `none` to stage nothing (the viewer then plays `?render=cmp` as `?render=rc` and shows no link to
-// it); `-PrcPlayerWasmDist=` stages a local `wasmPlayerDist` (a directory or a zip) instead.
-val rcPlayerWasm =
-  configurations.create("rcPlayerWasm") {
-    isCanBeResolved = true
-    isCanBeConsumed = false
-    isTransitive = false
-  }
-val rcPlayerWasmVersion =
-  providers.gradleProperty("rcPlayerWasmVersion").orElse(libs.versions.rc.player.wasm).filter {
-    it != "none"
-  }
-val rcPlayerWasmLocal = providers.gradleProperty("rcPlayerWasmDist")
-
 dependencies {
-  if (rcPlayerWasmVersion.isPresent && !rcPlayerWasmLocal.isPresent) {
-    rcPlayerWasm("ee.schimke.composeai:rc-player-wasm:${rcPlayerWasmVersion.get()}@zip")
-  }
   rcPlayerJs(platform(libs.rc.players.bom))
   rcPlayerJs(libs.rc.player.js.dist) {
-    isTransitive = false
-    artifact {
-      classifier = "dist"
-      extension = "zip"
-      type = "zip"
-    }
-  }
-  rcStreamJs(platform(libs.rc.players.bom))
-  rcStreamJs(libs.rc.player.edit.stream.js.dist) {
     isTransitive = false
     artifact {
       classifier = "dist"
@@ -142,89 +103,7 @@ val stageRcPlayer =
     output.set(layout.buildDirectory.dir("generated/rc-player"))
   }
 
-/** Unpacks the stream receiver's module files as `rc-player/edit-stream/…`, page resources. */
-@CacheableTask
-abstract class StageRcStreamReceiver @Inject constructor(private val archives: ArchiveOperations) :
-  DefaultTask() {
-  @get:InputFiles
-  @get:PathSensitive(PathSensitivity.NONE)
-  abstract val dist: ConfigurableFileCollection
-
-  @get:OutputDirectory abstract val output: DirectoryProperty
-
-  @TaskAction
-  fun stage() {
-    val files =
-      dist.files.flatMap {
-        archives.zipTree(it).matching { include("**/*.mjs", "**/*.wasm") }.files
-      }
-    check(files.any { it.name.endsWith(".wasm") }) {
-      "the receiver's dist zip has no .wasm: ${dist.files}"
-    }
-    val out = output.get().asFile.resolve("rc-player/edit-stream")
-    out.deleteRecursively()
-    out.mkdirs()
-    for (file in files) file.copyTo(out.resolve(file.name))
-  }
-}
-
-val stageRcStreamReceiver =
-  tasks.register<StageRcStreamReceiver>("stageRcStreamReceiver") {
-    dist.from(rcStreamJs)
-    output.set(layout.buildDirectory.dir("generated/rc-stream-receiver"))
-  }
-
-/**
- * Unpacks the CMP browser player as `rc-player/cmp/…`, page resources, and lists its files in
- * `rc-player/cmp/files.txt` for the route that serves them. Empty when there is no player to stage.
- */
-@CacheableTask
-abstract class StageRcPlayerWasm
-@Inject
-constructor(private val archives: ArchiveOperations, private val objects: ObjectFactory) :
-  DefaultTask() {
-  @get:InputFiles
-  @get:PathSensitive(PathSensitivity.NAME_ONLY)
-  abstract val dist: ConfigurableFileCollection
-
-  @get:OutputDirectory abstract val output: DirectoryProperty
-
-  @TaskAction
-  fun stage() {
-    val out = output.get().asFile.resolve("rc-player/cmp")
-    out.deleteRecursively()
-    val trees =
-      dist.files.map { if (it.isDirectory) objects.fileTree().from(it) else archives.zipTree(it) }
-    if (trees.isEmpty()) return
-    out.mkdirs()
-    val names = mutableListOf<String>()
-    for (tree in trees) {
-      tree.visit {
-        if (!isDirectory && !name.endsWith(".map")) {
-          copyTo(out.resolve(relativePath.pathString))
-          names += relativePath.pathString
-        }
-      }
-    }
-    check("index.html" in names && "rcPlayer.wasm" in names) {
-      "the CMP player's dist has no index.html and rcPlayer.wasm: ${dist.files}"
-    }
-    out.resolve("files.txt").writeText(names.sorted().joinToString("\n", postfix = "\n"))
-  }
-}
-
-val stageRcPlayerWasm =
-  tasks.register<StageRcPlayerWasm>("stageRcPlayerWasm") {
-    dist.from(rcPlayerWasm)
-    rcPlayerWasmLocal.orNull?.let { dist.from(rootProject.file(it)) }
-    output.set(layout.buildDirectory.dir("generated/rc-player-wasm"))
-  }
-
-sourceSets.main {
-  resources.srcDir(stageRcPlayer)
-  resources.srcDir(stageRcStreamReceiver)
-  resources.srcDir(stageRcPlayerWasm)
-}
+sourceSets.main { resources.srcDir(stageRcPlayer) }
 
 tasks.withType<Test>().configureEach {
   useJUnitPlatform()

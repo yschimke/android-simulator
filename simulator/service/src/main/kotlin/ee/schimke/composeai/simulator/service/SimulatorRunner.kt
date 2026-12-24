@@ -234,20 +234,6 @@ class SimulatorRunner(
               )
             }
           }
-        // The Google Fonts this runner's simulators were handed, for sim-web to serve a player.
-        "googleFontManifest" ->
-          runtime.googleFonts()?.manifest(string("family"))?.let(::JsonPrimitive)
-        // A face's file, in pieces that fit a frame once encoded: [offset, offset + length).
-        "googleFontFile" -> {
-          val bytes = runtime.googleFonts()?.file(string("family"), string("file")) ?: return null
-          val offset = requireNotNull(frame["offset"]?.jsonPrimitive?.longOrNull) { "offset" }
-          require(offset in 0..bytes.size.toLong()) { "offset" }
-          val end = minOf(bytes.size.toLong(), offset + FONT_CHUNK).toInt()
-          buildJsonObject {
-            put("size", bytes.size)
-            put("data", Base64.getEncoder().encodeToString(bytes.copyOfRange(offset.toInt(), end)))
-          }
-        }
         "hasApk" -> JsonPrimitive(storedApk(sha(string("sha"))).isFile)
         // Converted already? False for an APK this runner has never been sent.
         "isPrepared" -> {
@@ -498,11 +484,6 @@ class SimulatorRunner(
   }
 
   companion object {
-    /**
-     * The most of a font file one `googleFontFile` answer carries: 4 MB, about 5.4 once encoded.
-     */
-    const val FONT_CHUNK: Long = 4L * 1024 * 1024
-
     const val MAX_CONNECTIONS: Int = 4
 
     /** `hello`'s `adb` when sessions can be adb devices; anything else is why not. */

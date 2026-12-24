@@ -165,53 +165,6 @@ class RemoteSimulatorRuntime(
     return process
   }
 
-  // The runner keeps the Google Fonts cache; sim-web asks it for what a player fetches. Fonts are
-  // public, and a face is only ever served as a font, so nothing here trusts the runner's bytes.
-  private val googleFonts =
-    object : GoogleFontSource {
-      // A runner that is down or refuses has no fonts to give: the player falls back, as offline.
-      override fun manifest(family: String): String? = runCatching {
-        request(
-            buildJsonObject {
-              put("op", "googleFontManifest")
-              put("family", family)
-            },
-          )
-          ?.jsonPrimitive
-          ?.contentOrNull
-      }
-        .getOrNull()
-
-      override fun file(family: String, name: String): ByteArray? = runCatching {
-        fetch(family, name)
-      }
-        .getOrNull()
-
-      private fun fetch(family: String, name: String): ByteArray? {
-        val out = java.io.ByteArrayOutputStream()
-        while (true) {
-          val piece =
-            request(
-              buildJsonObject {
-                put("op", "googleFontFile")
-                put("family", family)
-                put("file", name)
-                put("offset", out.size())
-              },
-            )
-              as? JsonObject ?: return null
-          val size = piece["size"]?.jsonPrimitive?.longOrNull ?: return null
-          val data =
-            Base64.getDecoder().decode(piece["data"]?.jsonPrimitive?.contentOrNull.orEmpty())
-          if (size > MAX_FONT || data.isEmpty() && out.size() < size) return null
-          out.write(data)
-          if (out.size() >= size) return out.toByteArray()
-        }
-      }
-    }
-
-  override fun googleFonts(): GoogleFontSource = googleFonts
-
   override fun isPrepared(apk: File): Boolean = runCatching {
     val sha = shaOf(apk)
     request(
@@ -522,8 +475,5 @@ class RemoteSimulatorRuntime(
 
     /** Longer than the runner waits for the device. */
     const val ADB_CONNECT_MILLIS: Long = 15_000
-
-    /** The largest face the runner's cache keeps ([GoogleFonts]): 16 MB. */
-    const val MAX_FONT: Long = 16L * 1024 * 1024
   }
 }

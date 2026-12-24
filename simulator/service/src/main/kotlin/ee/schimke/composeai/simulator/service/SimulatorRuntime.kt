@@ -198,12 +198,6 @@ interface SimulatorRuntime : AutoCloseable {
   fun hostRoots(): List<String> = emptyList()
 
   /**
-   * The Google Fonts this runtime's simulators were handed, for a player to fetch a family a device
-   * names ([GoogleFontSource]); null where there is no cache.
-   */
-  fun googleFonts(): GoogleFontSource? = null
-
-  /**
    * Whether [apk] is already converted for this runtime's simulator, so a [start] from it skips
    * straight to booting. False when it cannot tell.
    */
@@ -433,10 +427,6 @@ class LauncherSimulatorRuntime(
       GoogleFonts(dir, GoogleFonts.https(egress), log = { onLog("serve: $it") })
     }
   }
-
-  private val fontFaces: GoogleFontFaces? by lazy { fontsDir?.let(::GoogleFontFaces) }
-
-  override fun googleFonts(): GoogleFontSource? = fontFaces
 
   override fun adbUnavailableReason(): String? {
     val homeDir = home() ?: return "the android-simulator distribution is not installed"

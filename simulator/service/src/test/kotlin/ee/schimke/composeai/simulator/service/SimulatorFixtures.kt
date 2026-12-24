@@ -122,11 +122,6 @@ internal class FakeSimulatorRuntime(
   val answers = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
   @Volatile var onAudio: ((SimulatorDevice, JsonObject) -> JsonObject?)? = null
   var bootEvents: Boolean = true
-  /** The Google Fonts this runtime's simulators were handed; none by default. */
-  @Volatile var fonts: GoogleFontSource? = null
-
-  override fun googleFonts(): GoogleFontSource? = fonts
-
   /** Why this runtime has no adb devices; null when it has. */
   @Volatile var adbReason: String? = null
 

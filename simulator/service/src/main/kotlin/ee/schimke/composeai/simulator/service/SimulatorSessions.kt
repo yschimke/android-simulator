@@ -301,12 +301,8 @@ class SimulatorSessions(
      * its own.
      */
     internal val viewDisplay = ConcurrentHashMap<SimulatorDevice, Int>()
-    /**
-     * Each device's screen as Remote Compose documents (experimental): [SimulatorRemoteDisplay].
-     */
+    /** Each device's screen as Remote Compose documents, for [recordings]. */
     internal val remoteDisplays = ConcurrentHashMap<SimulatorDevice, SimulatorRemoteDisplay>()
-    /** Grants reading [remoteDisplays]' images, which a player fetches without the secret. */
-    internal val remoteImageToken: String = token(16)
     /**
      * The session's recordings (`.rcrec`, [SimulatorSessionRecording]) by id, for its viewers to
      * download; deleted when the session closes.
@@ -2236,7 +2232,6 @@ class SimulatorSessions(
           display = side,
         )
         .let(::store)
-        .also { if (key == null) session.remoteDisplays[device]?.changed() }
     }
   }
 

@@ -7,7 +7,7 @@
 // one in pixels unevenly (an open item).
 //
 // The player reads every bitmap as inline bytes (rc-players 4.5.2); the page teaches its paint
-// context URLs, as the viewer's `?render=rc` does, keeping each image it has seen.
+// context URLs, keeping each image it has seen.
 //
 //   node display_list_rc_draw.js <bundle.js> <displaylist.js> <jobs.json> <runs>  → JSON on stdout
 const fs = require('fs');
