@@ -188,12 +188,18 @@ export ANDROID_SIMULATOR_BACKEND=aglose                      # every launch it c
 
 The launch options it takes are `--control stdio`, `--window`, `--headless`, `--form-factor` (phone,
 wear, tv), `--qualifiers` (a width with a height, density, orientation, `night`, a language),
-`--font-scale`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`, and `--sdk 37`, the one
-API level it has. `--backend aglose` refuses any other by
-name. With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
+`--font-scale`, `--one-process`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`, and
+`--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
+With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several APKs or a
 Gradle project stays in this simulator and says why, and `--backend robolectric` puts one launch
 back. `check`, `shots`, `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
+
+An app's [other processes](#an-apps-other-processes) run there too, each an apksim of its own (about
+190 MB) that starts when something first calls into it. Services, receivers and providers run in
+the process they name; activities and jobs run in the app's default one, and the control channel has
+only that one, `logcat` included. This needs a build of our fork later than 2026.12.23.4, and an earlier one runs all
+of the app in one process.
 
 A `WebView` there shows web addresses, pages the app gives it as text and pages in its own files.
 Pages use the app's network and share its `CookieManager`'s cookies. `shouldInterceptRequest`, the
@@ -250,6 +256,14 @@ error here too.
   (`status`, `enable`, `disable`), `timezone`, `clipboard`, and `ambient` on a watch (not `op`, and
   only for an app that uses ambient mode through the Wear shared library). `weather` and `stepGoal` need a build of
   our fork later than 2026.12.23.4, and a client from it.
+- A watch's Health Services, `whs`: `status`, `exerciseUpdate`, `metrics`, `availability`
+  (`HEART_RATE_BPM` or `LOCATION`), `autoPause`, `autoResume`, `endExercise` (the `AUTO_END_` reasons
+  but `SUPERSEDED`), `otherAppExercise`, `healthEvent` (a fall), `userActivity` (`PASSIVE`, `ASLEEP`),
+  `capabilities` (`exerciseTypes`, `autoPause`) and `reset`, which leaves the app's exercise going.
+  An exercise's `steps`, `distanceMeters`, `calories` and `floors` can only go up, and count for the
+  day as well. The active time runs by itself, and the elevation gained follows
+  `absoluteElevationMeters`. There is no `lap` or `permissionLost`. It needs a build of our fork
+  later than 2026.12.23.4.
 - What the app asked for: `permissions` (`grant`, `deny`, `answer`, `reset`), `biometric`
   (`enrolled`, `answer`), `pick` (`files`, `path` or `cancel`, for the one picker that waits; no
   spaces in a path), `notifications` (`op: clear`), `notification` (`tap`, `action`, `dismiss`, and

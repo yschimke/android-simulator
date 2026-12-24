@@ -40,11 +40,9 @@ internal sealed interface AgloseLaunch {
       isFormatFace: (File) -> Boolean = { it.isFile && ApkFormFactor.inspect(it).isWffWatchFace },
       faceRuntime: () -> File? = { DwfRuntimeCommand.resolveAuto(allowAdbPull = false) },
       // The build that AgloseInstall downloads has neither a watch's screens nor watch faces yet.
-      watchScreens: () -> Boolean = { "--launcher)" in launcherText(env) },
+      watchScreens: () -> Boolean = { takes(env, "--launcher") },
       // `--dwf-runtime` went when the faces came: before, a face was bound and not drawn.
-      watchFaces: () -> Boolean = {
-        launcherText(env).let { "--watchface)" in it && "--dwf-runtime)" !in it }
-      },
+      watchFaces: () -> Boolean = { takes(env, "--watchface") && !takes(env, "--dwf-runtime") },
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }
@@ -69,10 +67,9 @@ internal sealed interface AgloseLaunch {
       }
     }
 
-    private fun launcherText(env: (String) -> String?): String =
-      env(AgloseBridge.LAUNCHER_ENV)
-        ?.ifBlank { null }
-        ?.let { runCatching { File(it).readText() }.getOrNull() } ?: ""
+    private fun takes(env: (String) -> String?, option: String): Boolean =
+      env(AgloseBridge.LAUNCHER_ENV)?.ifBlank { null }?.let { AgloseBridge.takes(File(it), option) }
+        ?: false
 
     private fun bridgeArgs(
       args: List<String>,
@@ -91,6 +88,7 @@ internal sealed interface AgloseLaunch {
       var launcher = false
       var face: String? = null
       var runtime: String? = null
+      var oneProcess = false
       var i = 0
       while (i < args.size) {
         val arg = args[i++]
@@ -120,6 +118,7 @@ internal sealed interface AgloseLaunch {
           "--launcher" -> launcher = true
           "--watchface" -> face = value()
           "--dwf-runtime" -> runtime = value()
+          "--one-process" -> oneProcess = true
           // The one level apksim has.
           "--sdk" ->
             value().let { if (it != "$SDK") throw Unsupported("apksim runs API $SDK, not $it") }
@@ -180,6 +179,7 @@ internal sealed interface AgloseLaunch {
         fontScale?.let { addAll(listOf("--font-scale", it)) }
         if (launcher) add("--launcher")
         face?.let { addAll(listOf("--watchface", it)) }
+        if (oneProcess) addAll(listOf(AgloseBridge.PROCESSES, "one"))
         // As the simulator: a control channel gets no window unless asked for one.
         if (window ?: !control) add("--window")
         // Its last activity finished, or a crash: a client can `restart` it, as in the simulator.

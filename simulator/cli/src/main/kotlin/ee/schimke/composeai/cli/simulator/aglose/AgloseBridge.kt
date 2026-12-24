@@ -179,6 +179,7 @@ internal class AgloseBridge(
       in AgloseShell.FIELDS -> shell.handle(cmd, request)
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
       in AgloseFace.FIELDS -> face.handle(request)
+      in AgloseHealth.FIELDS -> health.handle(request)
       else -> device.handle(cmd, request)
     }
   }
@@ -187,6 +188,7 @@ internal class AgloseBridge(
   private val face = AgloseFace({ app })
   private val device = AgloseDevice(watch) { app }
   private val shell = AgloseShell(watch) { app }
+  private val health = AgloseHealth { app }
 
   private fun info(): JsonObject {
     val info = app.info()
@@ -456,8 +458,14 @@ internal class AgloseBridge(
         "broadcast" to ApksimBridge.INTENT_FIELDS,
         "logcat" to AgloseLog.FIELDS,
         "quit" to emptySet(),
-      ) + AgloseShell.FIELDS + AgloseDevice.FIELDS + AgloseWatch.FIELDS + AgloseFace.FIELDS
+      ) +
+        AgloseShell.FIELDS +
+        AgloseDevice.FIELDS +
+        AgloseWatch.FIELDS +
+        AgloseFace.FIELDS +
+        AgloseHealth.FIELDS
 
+    const val PROCESSES = "--processes"
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
     fun main(args: List<String>) {
@@ -489,7 +497,11 @@ internal class AgloseBridge(
           } +
           // The face is what is in front, and an app that is only one has no activity to start.
           listOf("--no-activity").filter { "--watchface" in rest } +
-          listOf("--launcher").filter { it in rest }
+          listOf("--launcher").filter { it in rest } +
+          // As the simulator: a component that names a process runs in it, started on first use.
+          // A build from before the option runs them all in one, whatever is asked.
+          if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
+          else emptyList()
       val window = "--window" in rest
       val frames =
         value("--frames")?.let(::File)
@@ -525,6 +537,12 @@ internal class AgloseBridge(
       exitProcess(bridge.run(System.`in`.bufferedReader()))
     }
 
+    /** Whether the apksim that [launcher] starts knows a launch [option]: its script reads them. */
+    fun takes(launcher: File, option: String): Boolean = runCatching {
+      "$option)" in launcher.readText()
+    }
+      .getOrDefault(false)
+
     private fun fail(message: String): Nothing {
       System.err.println("aglose-bridge: $message")
       exitProcess(ApksimBridge.EXIT_NOT_STARTED)
@@ -536,6 +554,7 @@ internal class AgloseBridge(
                                        [--font-scale N] [--fresh] [--launcher]
                                        [--watchface FACE]
                                        [--permissions grant|deny|ask]
+                                       [--processes declared|one]
                                        [--frames FILE] [--window]
                                        [--keep-alive | --no-control]
        android-simulator aglose-bridge --install
@@ -557,6 +576,9 @@ ordinary options.
                      APK in the Watch Face Format with Google's runtime as the app
 --permissions POLICY how the app's permission requests are answered: grant (default), deny, or
                      ask, which waits for the `permissions` command's `answer`
+--processes WHICH    declared (default) gives each `android:process` of the app a process of its own
+                     when something first calls into it; one runs them all in the app's (the
+                     apksim build this version downloads does only that)
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`
