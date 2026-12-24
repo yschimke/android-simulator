@@ -975,4 +975,142 @@ class AgloseBridgeTest {
     assertTrue("watch" in error("""{"cmd":"ambient","value":true}"""))
     assertEquals("pick cancel", app.sent.last())
   }
+
+  private val google = mutableListOf<FakeApp>()
+  private val withGoogle =
+    AgloseBridge(
+      launch = { _, _ -> FakeApp(pid = 7).also { google += it } },
+      out = PrintStream(ByteArrayOutputStream()),
+      onAppExit = {},
+      playServices = true,
+    )
+
+  private fun google(request: String): JsonObject =
+    withGoogle.reply(Json.parseToJsonElement(request).jsonObject)
+
+  private fun googleResult(request: String): JsonObject {
+    val reply = google(request)
+    return assertNotNull(reply["result"], "$reply").jsonObject
+  }
+
+  private fun googleError(request: String) =
+    assertNotNull(google(request)["error"]).jsonPrimitive.content
+
+  @Test
+  fun `Play services commands need a build that has them`() {
+    bridge.start(fresh = true)
+    val error = reply("""{"cmd":"billing"}""").getValue("error").jsonPrimitive.content
+    assertContains(error, "no Play services")
+    assertTrue("billing purchase buy" !in apps.single().first.sent)
+  }
+
+  @Test
+  fun `a purchase goes through at once, after a restart too, until told otherwise`() {
+    withGoogle.start(fresh = true)
+    assertTrue("billing purchase buy" in google.single().sent)
+    google("""{"cmd":"restart"}""")
+    val app = google.last()
+    assertTrue("billing purchase buy" in app.sent)
+    app.answers["billing"] =
+      "available=on purchase=cancel products=[pro ${'$'}4.99] " +
+        "purchases=[pro acknowledged, coins pending]"
+    val result =
+      googleResult(
+        """{"cmd":"billing","action":"addProduct","productId":"pro","type":"subs",""" +
+          """"billingPeriod":"P1Y","priceMicros":4990000,"outcome":"user_canceled"}""",
+      )
+    assertEquals(
+      listOf(
+        """billing product {"id":"pro","type":"subs","micros":4990000,"period":"P1Y"}""",
+        "billing purchase cancel",
+        "billing",
+      ),
+      app.sent.takeLast(3),
+    )
+    assertEquals(
+      """[{"productId":"pro","purchaseState":"purchased","acknowledged":true},""" +
+        """{"productId":"coins","purchaseState":"pending","acknowledged":false}]""",
+      result["purchases"].toString(),
+    )
+    assertEquals("user_canceled", result["purchaseOutcome"]?.jsonPrimitive?.content)
+    assertContains(googleError("""{"cmd":"billing","outcome":"item_unavailable"}"""), "outcome")
+    assertContains(googleError("""{"cmd":"billing","action":"cancel"}"""), "not cancel")
+  }
+
+  @Test
+  fun `an update is described in parts`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    app.answers["review"] = "flow=done requested=1 launched=2 submitted=0"
+    assertContains(googleError("""{"cmd":"playCore","updateAvailable":true}"""), "VersionCode")
+    googleResult("""{"cmd":"playCore","updateAvailable":true,"availableVersionCode":7}""")
+    assertTrue("update available 7" in app.sent)
+    val result =
+      googleResult("""{"cmd":"playCore","allowFlexible":false,"priority":5,"stalenessDays":3}""")
+    assertTrue("update available 7 immediate priority=5 staleness=3" in app.sent)
+    assertEquals("2", result["reviewPromptCount"]?.jsonPrimitive?.content)
+    googleResult("""{"cmd":"playCore","bytesDownloaded":3000000000}""")
+    assertTrue("update status downloading 3000000000" in app.sent)
+    googleResult("""{"cmd":"playCore","action":"clear"}""")
+    assertEquals(
+      listOf("update none", "update flow accept", "review flow done", "review", "update"),
+      app.sent.takeLast(5),
+    )
+  }
+
+  @Test
+  fun `a map's camera and markers`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    app.answers["map"] =
+      "camera=51.50000,-0.12000 zoom=11.00 tilt=0 bearing=0 type=1 shapes=2 " +
+        "markers=[Tower, Bridge@300,-20, m2@5,6 hidden] window=Tower, Bridge"
+    val result = googleResult("""{"cmd":"maps","zoom":14}""")
+    assertTrue("map camera 51.50000,-0.12000 14.0" in app.sent)
+    assertEquals(
+      """[{"title":"Tower, Bridge","x":300,"y":-20,"visible":true},""" +
+        """{"title":"m2","x":5,"y":6,"visible":false}]""",
+      result["markers"].toString(),
+    )
+    googleResult("""{"cmd":"maps","action":"tapMarker","title":"Tower, Bridge"}""")
+    assertTrue("map marker Tower, Bridge" in app.sent)
+    assertContains(googleError("""{"cmd":"maps","lat":1}"""), "together")
+  }
+
+  @Test
+  fun `the smaller Play services`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    app.answers["scan"] = "scans=3 open=false next=none"
+    app.answers["referrer"] = "utm_source=x"
+    val scanned =
+      googleResult(
+        """{"cmd":"scanner","action":"scanBarcode","format":"CODE_128","value":"a b"}""",
+      )
+    assertTrue("scan code format=code128 a b" in app.sent)
+    assertEquals("3", scanned["scanCount"]?.jsonPrimitive?.content)
+    googleResult("""{"cmd":"scanner","action":"scanBarcode","value":"x"}""")
+    assertTrue("scan code format=qr x" in app.sent)
+    googleResult("""{"cmd":"auth","action":"sms","message":"Code 123456 {hash}"}""")
+    assertTrue("sms +15550100 Code 123456 {hash}" in app.sent)
+    googleResult("""{"cmd":"blockstore","action":"put","value":"a b"}""")
+    assertTrue("blockstore put default a b" in app.sent)
+    assertEquals(
+      """{"referrer":"utm_source=x"}""",
+      googleResult("""{"cmd":"referrer","referrer":"utm_source=x"}""").toString(),
+    )
+    googleResult(
+      """{"cmd":"firebase","action":"fcmSend","data":{"k":"v"},""" +
+        """"notification":{"title":"T","channelId":"c"}}""",
+    )
+    assertEquals(
+      """push {"data":{"k":"v"},"notification":{"title":"T","channel_id":"c"}}""",
+      app.sent.last(),
+    )
+    assertContains(googleError("""{"cmd":"auth","action":"signIn"}"""), "not signIn")
+    assertContains(
+      googleError("""{"cmd":"blockstore","action":"put","value":"a\nb"}"""),
+      "one line",
+    )
+  }
 }
