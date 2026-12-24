@@ -250,6 +250,8 @@ error here too.
   answers once the input is queued, so `wait` before reading what it did.
 - The display: `rotate`, `resize`, `device`, `fold`, `fontScale`,
   `qualifiers` (a language, `night`, `notnight`, and on a newer build `ldrtl`, `ldltr`), `display` (what the display is and, on a newer build, `cutout`; the cutout is not drawn).
+- Around the app: `keyboard`, `toasts` (`text` and `time`, not those shown while the app starts),
+  `lockScreen` (`status`, `lock`, `unlock`; no PIN), `navigationBar` (`mode`).
 - The device: `location` (`lat` and `lng`, `route` as `run`, `bike`, `drive` or a `.gpx` file, which
   always loops, `op: stop`), `network` (`mode` `wifi`, `cellular` or `offline`, `wifi`, `data`,
   `latencyMs` and `kbps`), `settings` (`get`, `put`, `delete`), `getprop`, `shell` (apksim's own

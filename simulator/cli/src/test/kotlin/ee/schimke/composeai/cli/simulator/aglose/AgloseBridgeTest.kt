@@ -1460,6 +1460,50 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `the keyboard, the lock screen and the navigation bar are apksim's`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["keyboard"] = "software keyboard on, showing (642 px)"
+    assertEquals(
+      """{"shown":true,"heightPx":642,"software":true}""",
+      fields("""{"cmd":"keyboard","op":"show"}""").toString(),
+    )
+    assertContains(app.sent, "keyboard soft on")
+    assertContains(app.sent, "keyboard show")
+    app.answers["keyboard"] = "software keyboard off, hidden"
+    assertEquals(
+      """{"shown":false,"heightPx":0,"software":false}""",
+      fields("""{"cmd":"keyboard"}""").toString(),
+    )
+    app.answers["info"] = "width=1 activity=app.Main behind=lock kind=phone name=phone"
+    val locked = fields("""{"cmd":"lockScreen","op":"lock"}""")
+    assertContains(app.sent, "lock")
+    assertEquals("true", locked["locked"]?.jsonPrimitive?.content)
+    app.answers["bars"] = "status on (shown), nav off"
+    assertEquals(
+      """{"mode":"none","visible":false}""",
+      fields("""{"cmd":"navigationBar","mode":"none"}""").toString(),
+    )
+    assertContains(app.sent, "bars nav off")
+  }
+
+  @Test
+  fun `toasts are kept from the event feed, each once`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    assertContains(app.sent, "events on")
+    app.answers["events 0"] =
+      """{"next":3,"missed":0,"events":[{"seq":1,"timeMs":5,"kind":"activity","detail":"a"},""" +
+        """{"seq":3,"timeMs":7,"kind":"toast","detail":"Saved"}]}"""
+    val one = """{"toasts":[{"text":"Saved","time":7}]}"""
+    assertEquals(one, fields("""{"cmd":"toasts"}""").toString())
+    app.answers["events 3"] = """{"next":3,"missed":0,"events":[]}"""
+    assertEquals(one, fields("""{"cmd":"toasts","clear":true}""").toString())
+    assertContains(app.sent, "events 3")
+    assertEquals("""{"toasts":[]}""", fields("""{"cmd":"toasts"}""").toString())
+  }
+
+  @Test
   fun `a rotation in degrees is reached by quarter turns`() {
     bridge.start(fresh = false)
     val app = apps.single().first

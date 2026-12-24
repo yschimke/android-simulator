@@ -119,6 +119,7 @@ internal class AgloseBridge(
       )
       onAppExit(exit.status)
     }
+    ui.started(started)
     onStarted(started)
     return started
   }
@@ -209,6 +210,7 @@ internal class AgloseBridge(
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
       in AgloseFace.FIELDS -> face.handle(request)
       in AgloseHealth.FIELDS -> health.handle(request)
+      in AgloseUi.FIELDS -> ui.handle(cmd, request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
@@ -244,6 +246,7 @@ internal class AgloseBridge(
   private val device = AgloseDevice(watch) { app }
   private val shell = AgloseShell(watch) { app }
   private val health = AgloseHealth { app }
+  private val ui = AgloseUi { app }
   private val media = AgloseMedia(event = ::emit) { app }
   private val http = AgloseHttp(event = ::emit) { app }
   private val files = AgloseFiles { app }
@@ -544,6 +547,7 @@ internal class AgloseBridge(
         AgloseWatch.FIELDS +
         AgloseFace.FIELDS +
         AgloseHealth.FIELDS +
+        AgloseUi.FIELDS +
         AgloseMedia.FIELDS +
         AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +
