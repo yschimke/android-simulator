@@ -40,6 +40,11 @@ class SimulatorFlagsTest {
       findSimulatorOptionError(listOf("--sdk=35", "--location", "London", "--pcap", "a.pcap")),
     )
     assertNull(findSimulatorOptionError(listOf("--", "--not-a-flag.apk")))
+    assertNull(
+      findSimulatorOptionError(
+        listOf("a.apk", "--backend", "adb", "--serial", "S", "--fresh", "--uninstall"),
+      ),
+    )
 
     assertEquals("unknown option: --bogus", findSimulatorOptionError(listOf("--bogus")))
     assertEquals("unknown option: -X", findSimulatorOptionError(listOf("app.apk", "-X")))

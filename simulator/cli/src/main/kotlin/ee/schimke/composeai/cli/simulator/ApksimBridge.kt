@@ -955,6 +955,7 @@ internal class ApksimBridge(
     val bounds: List<Int>,
     val clickable: Boolean,
     val window: String?,
+    val focused: Boolean = false,
   ) {
     val centerX: Int
       get() = (bounds[0] + bounds[2]) / 2
@@ -1273,7 +1274,7 @@ internal class ApksimBridge(
       java.util.HexFormat.of()
         .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
 
-    private val SELECTOR_KEYS =
+    internal val SELECTOR_KEYS =
       setOf("text", "textContains", "desc", "descContains", "resourceId", "cls", "clickable")
 
     /**
@@ -1281,12 +1282,15 @@ internal class ApksimBridge(
      * condition that apksim cannot test is refused, not dropped, so a tap never acts on a node that
      * matches less than was asked (a flat request's fields are checked by [checkFields]).
      */
-    internal fun selectorOf(request: JsonObject): Map<String, JsonPrimitive> {
+    internal fun selectorOf(
+      request: JsonObject,
+      backend: String = "apksim",
+    ): Map<String, JsonPrimitive> {
       val nested = request["selector"] as? JsonObject
       if (nested != null) {
         val unknown = nested.keys - SELECTOR_KEYS
         require(unknown.isEmpty()) {
-          "the apksim backend cannot select by ${unknown.sorted().joinToString(", ")} " +
+          "the $backend backend cannot select by ${unknown.sorted().joinToString(", ")} " +
             "(it selects by ${SELECTOR_KEYS.joinToString(", ")})"
         }
       }

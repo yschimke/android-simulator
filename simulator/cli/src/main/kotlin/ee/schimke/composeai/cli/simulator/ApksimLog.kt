@@ -40,6 +40,13 @@ internal class ApksimLog(private val capacity: Int = CAPACITY) {
     if (read.isNotEmpty()) tail = read.takeLast(JOIN)
   }
 
+  /** [line], from a log that is followed: always a new one. */
+  @Synchronized
+  fun append(line: String) {
+    if (lines.size >= capacity) first++
+    lines = (lines + line).takeLast(capacity)
+  }
+
   @Synchronized
   fun clear(): JsonObject {
     lines = emptyList()

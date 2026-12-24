@@ -114,6 +114,36 @@ one `android apksim` invocation per command, about 0.6 s each; `--transport cli`
 `ANDROID_SIMULATOR_APKSIM_ANDROID` names it; the first launch downloads apksim's pack (about
 320 MB).
 
+### The adb backend (experimental)
+
+`--backend adb` runs the app on a real Android that adb reaches: an emulator, a phone, a watch or
+TV, or [Waydroid](https://waydro.id). It uses only adb and the device's own shell, so nothing else
+is installed there:
+
+```sh
+android-simulator app.apk --backend adb --serial emulator-5554 --control stdio
+```
+
+`simulator_launch` takes the same with `backend: "adb"`, `apk`, `serial`, `fresh` and `uninstall`.
+Without `--serial` it is `ANDROID_SERIAL`, or the only device attached; with several it refuses to
+pick one. It waits for the device to boot (up to 3 minutes), wakes the screen, installs the APK over
+the version there and starts its launcher activity. `--fresh` clears the app's data first. At the
+end it stops the app and puts back the rotation, size and night mode it changed; `--uninstall` also
+removes the app, unless the device had it before. The simulator's other options are refused.
+
+The commands are `info`, `ping`, `screenshot`, `hierarchy`, `find`, `tap`, `longPress`, `touch` (one
+finger, API 30 and later), `swipe`, `key`, `back`, `text`, `rotate`, `resize`, `display`, `uimode`
+(API 29 and later), `permissions` (`grant`, `deny`), `startActivity`, `broadcast`, `forceStop`,
+`logcat` (the app's own lines), `wait`, `restart` and `quit`; `{"cmd":"adb","args":[...]}` runs any
+other adb command. `text` types ASCII only, as Android's `input` does. Each command is one run of
+adb, and the UI tree is `uiautomator dump`'s, which waits for the screen to be idle: an app that
+never stops animating has none.
+
+On Waydroid, connect with `adb connect <its address>:5555`, and set its property
+`persist.waydroid.suspend` to `false`: otherwise it freezes, adb with it, when its screen sleeps. Its
+official images are Android 13 for x86, with no ARM translation, so an app with native libraries
+needs x86 ones.
+
 **Mixing backends.** In a multi-device launch, `--backend <device>=apksim` runs that device on
 apksim while the others stay in this simulator, all on one control channel: commands carry
 `"device"` as for any other launch. The first device stays in this simulator, and an apksim device
