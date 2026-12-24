@@ -23,7 +23,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
    */
   fun started() {
     updates.clear()
-    if (enabled) DEFAULTS.forEach { app().command(it) }
+    if (enabled) (DEFAULTS + ACCOUNTS).forEach { app().command(it) }
   }
 
   fun handle(cmd: String, request: JsonObject): JsonObject {
@@ -225,19 +225,62 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
     }
   }
 
-  /** The code in a text message; the accounts are those apksim was started with. */
+  /** The device's Google accounts, the first of them the current one, and the code in a text. */
   private fun auth(request: JsonObject): JsonObject {
     val action = request.string("action")
-    if (action != null && action != "sms") unsupported("auth", action, "sms")
-    val message = request.string("message")
-    require((action == "sms") == (message != null)) { "auth: `action: sms` has a `message`" }
-    val delivered = message?.let { act("sms $SMS_SENDER ${line("message", it)}") }
-    val status = act("sms")
-    return buildJsonObject {
-      put("smsRetrieverActive", "retriever=true" in status || "consent=true" in status)
-      delivered?.let { put("delivered", it) }
-      put("status", status)
+    val email = request.string("email")?.let { token("email", it) }
+    val before = accounts(act("google"))
+    var delivered: String? = null
+    when (action) {
+      null,
+      "signIn",
+      "selectAccount" -> {
+        require(email != null || action != "selectAccount") { "auth: `email` is required" }
+        require(action != "selectAccount" || email in before) {
+          "auth: the device has no account $email"
+        }
+        if (email != null) accounts(listOf(email) + before)
+        else if (action == "signIn" && before.isEmpty()) accounts(listOf(ACCOUNT))
+      }
+      "addAccount" -> accounts(before + token("email", request.required("email")))
+      "removeAccount" -> accounts(before - request.required("email"))
+      "signOut" -> accounts(emptyList())
+      "clear" -> ACCOUNTS.forEach(::act)
+      "sms" -> delivered = act("sms $SMS_SENDER ${line("message", request.required("message"))}")
+      else ->
+        unsupported(
+          "auth",
+          action,
+          "signIn, signOut, addAccount, removeAccount, selectAccount, sms or clear",
+        )
     }
+    require(request["message"] == null || action == "sms") { "auth: `message` is `sms`'s" }
+    request.string("picker")?.let { act("google choose ${choice("auth", "picker", it, PICKERS)}") }
+    val status = act("google")
+    val sms = act("sms")
+    val accounts = accounts(status)
+    val signedIn = status.substringAfter(" signed-in=", "none")
+    return buildJsonObject {
+      put("signedIn", accounts.isNotEmpty())
+      accounts.firstOrNull()?.let { put("email", it) }
+      put("accounts", JsonArray(accounts.map { buildJsonObject { put("email", it) } }))
+      put("appSignedIn", signedIn != "none")
+      if (signedIn != "none") put("appAccount", signedIn)
+      val choice = status.substringAfter(" choose=", "").substringBefore(' ')
+      put("picker", PICKERS.entries.firstOrNull { it.value == choice }?.key ?: choice)
+      put("smsRetrieverActive", "retriever=true" in sms || "consent=true" in sms)
+      delivered?.let { put("delivered", it) }
+      put("status", "$status $sms")
+    }
+  }
+
+  private fun accounts(status: String): List<String> =
+    status.substringAfter("accounts=[", "").substringBefore(']').split(", ").filter {
+      it.isNotEmpty()
+    }
+
+  private fun accounts(emails: List<String>) {
+    act("google accounts ${emails.distinct().joinToString(" ").ifEmpty { "none" }}")
   }
 
   private fun blockstore(request: JsonObject): JsonObject {
@@ -317,6 +360,10 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         File(launcher.canonicalFile.parentFile, "work/experimental/gms-utilities.jar").isFile
 
     private val DEFAULTS = listOf("billing purchase buy", "update flow accept", "review flow done")
+    /** The simulator's own account, which its picker takes without asking. */
+    private const val ACCOUNT = "simulator@example.com"
+    private val ACCOUNTS = listOf("google accounts $ACCOUNT", "google choose first")
+    private val PICKERS = mapOf("auto" to "first", "ask" to "ask", "cancel" to "cancel")
 
     /** The commands here, and each one's fields. */
     val FIELDS: Map<String, Set<String>> =
@@ -330,7 +377,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
             setOf("installStatus", "updateFlowOutcome", "reviewOutcome"),
         "maps" to setOf("action", "lat", "lng", "lon", "zoom", "title"),
         "scanner" to setOf("action", "value", "format", "barcodeOutcome"),
-        "auth" to setOf("action", "message"),
+        "auth" to setOf("action", "message", "email", "picker"),
         "blockstore" to setOf("action", "key", "value"),
         "referrer" to setOf("referrer"),
         "firebase" to setOf("action", "data", "notification"),

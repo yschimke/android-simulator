@@ -1147,10 +1147,51 @@ class AgloseBridgeTest {
       """push {"data":{"k":"v"},"notification":{"title":"T","channel_id":"c"}}""",
       app.sent.last(),
     )
-    assertContains(googleError("""{"cmd":"auth","action":"signIn"}"""), "not signIn")
+    assertContains(googleError("""{"cmd":"auth","action":"appSignOut"}"""), "not appSignOut")
     assertContains(
       googleError("""{"cmd":"blockstore","action":"put","value":"a\nb"}"""),
       "one line",
+    )
+  }
+
+  @Test
+  fun `the device's Google accounts`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    assertTrue("google accounts simulator@example.com" in app.sent)
+    assertTrue("google choose first" in app.sent)
+    app.answers["google"] = "accounts=[a@x.com, b@x.com] choose=first signed-in=b@x.com"
+    app.answers["sms"] = "retriever=true consent=false hash=h"
+    val state = googleResult("""{"cmd":"auth"}""")
+    assertEquals(
+      """{"signedIn":true,"email":"a@x.com","accounts":[{"email":"a@x.com"},""" +
+        """{"email":"b@x.com"}],"appSignedIn":true,"appAccount":"b@x.com","picker":"auto",""" +
+        """"smsRetrieverActive":true""",
+      state.toString().substringBefore(""","status""""),
+    )
+    fun sets(request: String, line: String) {
+      app.sent.clear()
+      googleResult(request)
+      assertTrue(line in app.sent, app.sent.toString())
+    }
+    sets(
+      """{"cmd":"auth","action":"signIn","email":"c@x.com"}""",
+      "google accounts c@x.com a@x.com b@x.com",
+    )
+    sets(
+      """{"cmd":"auth","action":"addAccount","email":"c@x.com"}""",
+      "google accounts a@x.com b@x.com c@x.com",
+    )
+    sets("""{"cmd":"auth","action":"removeAccount","email":"a@x.com"}""", "google accounts b@x.com")
+    sets(
+      """{"cmd":"auth","action":"selectAccount","email":"b@x.com"}""",
+      "google accounts b@x.com a@x.com",
+    )
+    sets("""{"cmd":"auth","action":"signOut"}""", "google accounts none")
+    sets("""{"cmd":"auth","picker":"cancel"}""", "google choose cancel")
+    assertContains(
+      googleError("""{"cmd":"auth","action":"selectAccount","email":"z@x.com"}"""),
+      "no account z@x.com",
     )
   }
 }
