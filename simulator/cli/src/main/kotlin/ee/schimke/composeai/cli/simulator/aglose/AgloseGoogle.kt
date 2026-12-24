@@ -1,0 +1,379 @@
+package ee.schimke.composeai.cli.simulator.aglose
+
+import java.io.File
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+
+/**
+ * Google Play services and the Play Store: purchases, updates and reviews, Maps, the code scanner,
+ * SMS codes, Block Store, the install referrer and push messages. apksim answers Google's own
+ * clients in the app when it is started with [FLAG], which a build older than that does not have.
+ *
+ * Every reply has apksim's own words as `status`, beside what of them has a field here.
+ */
+internal class AgloseGoogle(private val enabled: Boolean, private val app: () -> AgloseApp) {
+
+  /**
+   * After each start: what apksim shows a sheet for goes through at once, as the simulator has it.
+   */
+  fun started() {
+    updates.clear()
+    if (enabled) DEFAULTS.forEach { app().command(it) }
+  }
+
+  fun handle(cmd: String, request: JsonObject): JsonObject {
+    // `push` is there without the flag.
+    require(enabled || cmd == "firebase") {
+      "$cmd: this apksim build has no Play services; name one with ${AgloseBridge.LAUNCHER_ENV}"
+    }
+    return when (cmd) {
+      "billing" -> billing(request)
+      "playCore" -> playCore(request)
+      "maps" -> maps(request)
+      "scanner" -> scanner(request)
+      "auth" -> auth(request)
+      "blockstore" -> blockstore(request)
+      "referrer" -> {
+        request.string("referrer")?.let { act("referrer ${token("referrer", it)}") }
+        buildJsonObject { put("referrer", act("referrer")) }
+      }
+      "firebase" -> firebase(request)
+      else -> error("unreachable: $cmd")
+    }
+  }
+
+  private fun billing(request: JsonObject): JsonObject {
+    when (val action = request.string("action")) {
+      null -> {}
+      "addProduct" -> act("billing product ${product(request)}")
+      "grant" -> {
+        val type = request.string("type")?.let { " " + token("type", it) }.orEmpty()
+        act("billing grant ${productId(request)}$type")
+      }
+      "revoke" -> act("billing revoke ${productId(request)}")
+      else -> unsupported("billing", action, "addProduct, grant or revoke")
+    }
+    request.boolean("available")?.let { act("billing available ${if (it) "on" else "off"}") }
+    request.string("outcome")?.let {
+      act("billing purchase ${choice("billing", "outcome", it, PURCHASES)}")
+    }
+    val status = act("billing")
+    val (available, outcome, _, purchases) =
+      BILLING.matchEntire(status)?.destructured ?: return status(status)
+    return buildJsonObject {
+      put("available", available == "on")
+      put("purchaseOutcome", PURCHASES.entries.firstOrNull { it.value == outcome }?.key ?: outcome)
+      put(
+        "purchases",
+        JsonArray(
+          purchases.split(", ").filter(String::isNotEmpty).map {
+            val (ids, state) = it.split(' ', limit = 2)
+            buildJsonObject {
+              put("productId", ids.substringBefore(','))
+              put("purchaseState", if (state == "pending") "pending" else "purchased")
+              put("acknowledged", state == "acknowledged")
+            }
+          },
+        ),
+      )
+      put("status", status)
+    }
+  }
+
+  private fun productId(request: JsonObject) = token("productId", request.required("productId"))
+
+  private fun product(request: JsonObject): JsonObject = buildJsonObject {
+    put("id", productId(request))
+    PRODUCT.forEach { (ours, theirs) -> request[ours]?.let { put(theirs, it) } }
+  }
+
+  /** The last update described: apksim takes all of it at once, and a request may change a part. */
+  private val updates = mutableMapOf<String, JsonPrimitive>()
+
+  private fun playCore(request: JsonObject): JsonObject {
+    when (val action = request.string("action")) {
+      null -> {}
+      "clear" -> {
+        updates.clear()
+        act("update none")
+        DEFAULTS.filterNot { it.startsWith("billing") }.forEach(::act)
+      }
+      else -> unsupported("playCore", action, "clear")
+    }
+    val changed = request.filterKeys { it in UPDATE }
+    if (request.boolean("updateAvailable") == false) {
+      updates.clear()
+      act("update none")
+    } else if (changed.isNotEmpty() || request.boolean("updateAvailable") == true) {
+      changed.forEach { (key, value) -> updates[key] = value.jsonPrimitive }
+      act("update available ${update()}")
+    }
+    request.string("updateFlowOutcome")?.let {
+      act("update flow ${choice("playCore", "updateFlowOutcome", it, UPDATE_FLOWS)}")
+    }
+    val bytes = (request["bytesDownloaded"] as? JsonPrimitive)?.longOrNull
+    val status = request.string("installStatus") ?: bytes?.let { "downloading" }
+    status?.lowercase()?.let {
+      act("update status $it${if (it == "downloading" && bytes != null) " $bytes" else ""}")
+    }
+    request.string("reviewOutcome")?.let {
+      act("review flow ${choice("playCore", "reviewOutcome", it, REVIEWS)}")
+    }
+    val review = act("review")
+    return buildJsonObject {
+      put("status", act("update"))
+      put("review", review)
+      Regex("launched=(\\d+)").find(review)?.let { put("reviewPromptCount", it.int(1)) }
+    }
+  }
+
+  private fun update(): String {
+    val code =
+      requireNotNull(updates["availableVersionCode"]) {
+        "playCore: `availableVersionCode` is required for an update"
+      }
+    val flexible = updates["allowFlexible"]?.content != "false"
+    val immediate = updates["allowImmediate"]?.content != "false"
+    require(flexible || immediate) {
+      "playCore: the aglose backend's update allows a flexible flow, an immediate one, or both"
+    }
+    return listOfNotNull(
+        code.content,
+        if (!immediate) "flexible" else if (!flexible) "immediate" else null,
+        updates["priority"]?.let { "priority=${it.content}" },
+        updates["stalenessDays"]?.let { "staleness=${it.content}" },
+        updates["totalBytesToDownload"]?.let { "size=${it.content}" },
+      )
+      .joinToString(" ")
+  }
+
+  private fun maps(request: JsonObject): JsonObject {
+    val lat = request.number("lat")
+    val lng = request.number("lng") ?: request.number("lon")
+    require((lat == null) == (lng == null)) { "maps: `lat` and `lng` go together" }
+    when (val action = request.string("action")) {
+      null -> {
+        val zoom = request.number("zoom")
+        val at = lat?.let { "$it,$lng" } ?: zoom?.let { camera(act("map"))?.let { c -> c.at } }
+        if (at != null) act("map camera $at${zoom?.let { " $it" }.orEmpty()}")
+      }
+      "tap" -> act("map tap ${lat ?: request.required("lat")},$lng")
+      "tapMarker" -> act("map marker ${line("title", request.required("title"))}")
+      else -> unsupported("maps", action, "tap or tapMarker")
+    }
+    val status = act("map")
+    val camera = camera(status) ?: return status(status)
+    return buildJsonObject {
+      put(
+        "camera",
+        buildJsonObject {
+          val (lat, lng) = camera.at.split(',')
+          put("lat", lat.toDouble())
+          put("lng", lng.toDouble())
+          put("zoom", camera.zoom)
+        },
+      )
+      put(
+        "markers",
+        // apksim says where on the map's view one is drawn, not its place on the ground.
+        JsonArray(
+          MARKER.findAll(status.substringAfter(" markers=[")).toList().map {
+            buildJsonObject {
+              put("title", it.groupValues[1])
+              put("x", it.int(2))
+              put("y", it.int(3))
+              put("visible", it.groupValues[4].isEmpty())
+            }
+          },
+        ),
+      )
+      put("status", status)
+    }
+  }
+
+  private class Camera(val at: String, val zoom: Double)
+
+  private fun camera(status: String): Camera? =
+    CAMERA.find(status)?.let { Camera(it.groupValues[1], it.groupValues[2].toDouble()) }
+
+  private fun scanner(request: JsonObject): JsonObject {
+    when (val action = request.string("action")) {
+      null -> {}
+      "scanBarcode" -> {
+        // QR_CODE is apksim's "qr", CODE_128 its "code128".
+        val name = token("format", request.string("format") ?: "qr")
+        val format = name.lowercase().replace("_", "").removeSuffix("code")
+        act("scan code format=$format ${line("value", request.required("value"))}")
+      }
+      else -> unsupported("scanner", action, "scanBarcode")
+    }
+    request.string("barcodeOutcome")?.let {
+      require(it.startsWith("cancel", ignoreCase = true)) {
+        "scanner: the aglose backend's `barcodeOutcome` is canceled, not $it"
+      }
+      act("scan cancel")
+    }
+    val status = act("scan")
+    return buildJsonObject {
+      Regex("scans=(\\d+)").find(status)?.let { put("scanCount", it.int(1)) }
+      put("status", status)
+    }
+  }
+
+  /** The code in a text message; the accounts are those apksim was started with. */
+  private fun auth(request: JsonObject): JsonObject {
+    val action = request.string("action")
+    if (action != null && action != "sms") unsupported("auth", action, "sms")
+    val message = request.string("message")
+    require((action == "sms") == (message != null)) { "auth: `action: sms` has a `message`" }
+    val delivered = message?.let { act("sms $SMS_SENDER ${line("message", it)}") }
+    val status = act("sms")
+    return buildJsonObject {
+      put("smsRetrieverActive", "retriever=true" in status || "consent=true" in status)
+      delivered?.let { put("delivered", it) }
+      put("status", status)
+    }
+  }
+
+  private fun blockstore(request: JsonObject): JsonObject {
+    when (val action = request.string("action")) {
+      null,
+      "state" -> {}
+      "put" -> {
+        val key = request.string("key") ?: "default"
+        act("blockstore put ${token("key", key)} ${line("value", request.required("value"))}")
+      }
+      "clear" -> act("blockstore clear")
+      else -> unsupported("blockstore", action, "state, put or clear")
+    }
+    return status(act("blockstore"))
+  }
+
+  private fun firebase(request: JsonObject): JsonObject =
+    when (val action = request.string("action")) {
+      "fcmToken" ->
+        buildJsonObject { act("push token").takeIf { it != "none" }?.let { put("token", it) } }
+      "fcmSend" -> {
+        val notification = request["notification"] as? JsonObject
+        val message = buildJsonObject {
+          request["data"]?.let { put("data", it) }
+          notification?.let {
+            put(
+              "notification",
+              JsonObject(it.mapKeys { (key, _) -> NOTIFICATION[key] ?: key }),
+            )
+          }
+        }
+        buildJsonObject {
+          put("delivered", true)
+          put("status", act("push $message"))
+        }
+      }
+      else -> unsupported("firebase", "$action", "fcmSend or fcmToken")
+    }
+
+  private fun status(status: String) = buildJsonObject { put("status", status) }
+
+  private fun unsupported(cmd: String, action: String, supported: String): Nothing =
+    throw IllegalArgumentException("$cmd: the aglose backend's `action` is $supported, not $action")
+
+  private fun choice(cmd: String, field: String, value: String, of: Map<String, String>): String =
+    of[value.lowercase()]
+      ?: throw IllegalArgumentException(
+        "$cmd: the aglose backend's `$field` is ${of.keys.joinToString()}, not $value",
+      )
+
+  /** A word of apksim's command line, which is one line split at its spaces. */
+  private fun token(field: String, value: String): String {
+    require(value.isNotEmpty() && value.none(Char::isWhitespace)) {
+      "the aglose backend takes no spaces in `$field`"
+    }
+    return value
+  }
+
+  private fun line(field: String, value: String): String {
+    require(value.isNotBlank() && value.none { it == '\n' || it == '\r' }) {
+      "the aglose backend takes one line of text in `$field`"
+    }
+    return value
+  }
+
+  private fun act(line: String): String = app().command(line)
+
+  private fun MatchResult.int(group: Int) = groupValues[group].toInt()
+
+  companion object {
+    /** apksim's option for all of Google's services it has. */
+    const val FLAG = "--experimental-play-services"
+
+    /** Whether an apksim build has [FLAG], and what it loads. */
+    fun available(launcher: File): Boolean =
+      AgloseBridge.takes(launcher, FLAG) &&
+        File(launcher.canonicalFile.parentFile, "work/experimental/gms-utilities.jar").isFile
+
+    private val DEFAULTS = listOf("billing purchase buy", "update flow accept", "review flow done")
+
+    /** The commands here, and each one's fields. */
+    val FIELDS: Map<String, Set<String>> =
+      mapOf(
+        "billing" to
+          setOf("action", "productId", "available", "outcome", "type", "title", "description") +
+            setOf("price", "priceMicros", "currency", "billingPeriod"),
+        "playCore" to
+          setOf("action", "updateAvailable", "availableVersionCode", "stalenessDays", "priority") +
+            setOf("allowFlexible", "allowImmediate", "totalBytesToDownload", "bytesDownloaded") +
+            setOf("installStatus", "updateFlowOutcome", "reviewOutcome"),
+        "maps" to setOf("action", "lat", "lng", "lon", "zoom", "title"),
+        "scanner" to setOf("action", "value", "format", "barcodeOutcome"),
+        "auth" to setOf("action", "message"),
+        "blockstore" to setOf("action", "key", "value"),
+        "referrer" to setOf("referrer"),
+        "firebase" to setOf("action", "data", "notification"),
+      )
+
+    /**
+     * The simulator's outcome of the next purchase, and apksim's; the first of two is the reply's.
+     */
+    private val PURCHASES =
+      mapOf(
+        "ok" to "buy",
+        "approved" to "buy",
+        "pending" to "pending",
+        "user_canceled" to "cancel",
+        "canceled" to "cancel",
+        "cancelled" to "cancel",
+        "error" to "decline",
+        "declined" to "decline",
+      )
+    private val UPDATE_FLOWS =
+      mapOf("ok" to "accept", "canceled" to "cancel", "cancelled" to "cancel", "error" to "fail")
+    private val REVIEWS = mapOf("ok" to "done", "error" to "quota")
+    private val PRODUCT =
+      mapOf(
+        "type" to "type",
+        "title" to "title",
+        "description" to "description",
+        "price" to "price",
+        "priceMicros" to "micros",
+        "currency" to "currency",
+        "billingPeriod" to "period",
+      )
+    private val UPDATE =
+      setOf("availableVersionCode", "stalenessDays", "priority") +
+        setOf("allowFlexible", "allowImmediate", "totalBytesToDownload")
+    private val NOTIFICATION =
+      mapOf("channelId" to "channel_id", "clickAction" to "click_action", "imageUrl" to "image")
+    /** As `sms` has it. */
+    private const val SMS_SENDER = "+15550100"
+
+    private val BILLING =
+      Regex("""available=(on|off) purchase=(\w+) products=(.*) purchases=\[(.*)]""")
+    private val CAMERA = Regex("""camera=(-?[\d.]+,-?[\d.]+) zoom=([\d.]+)""")
+    private val MARKER = Regex("""(?:^|, )(.*?)@(-?\d+),(-?\d+)( hidden)?(?=, |])""")
+  }
+}
