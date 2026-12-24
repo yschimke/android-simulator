@@ -195,7 +195,7 @@ wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width wi
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,
 stays in this simulator and says why, and `--backend robolectric` puts one launch
-back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. `scenario`, `privacy` and `compare`'s other side always use this simulator.
+back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the steps `browser`, `screenReader` and `focus`, `waitFor: { screen: … }` and `noTrackingBeforeConsent` have nothing behind them there, and a covered node is tapped at once. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
 
 [Live reload](#live-reload) there is simpler. `reload` and `--live` always have Gradle build the APK

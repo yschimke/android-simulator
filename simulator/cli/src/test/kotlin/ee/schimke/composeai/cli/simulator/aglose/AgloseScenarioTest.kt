@@ -1,0 +1,43 @@
+package ee.schimke.composeai.cli.simulator.aglose
+
+import java.io.PipedReader
+import java.io.PipedWriter
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** The process that a scenario's runner talks to, with a shell in the bridge's place. */
+class AgloseScenarioTest {
+  @Test
+  fun `requests go in as they come, lines come out, and the end of them ends the process`() {
+    val writer = PipedWriter()
+    val reader = PipedReader(writer)
+    val lines = CopyOnWriteArrayList<String>()
+    val shell = "echo ready; while read -r l; do echo \"got $" + "l\"; done; exit 3"
+    val exit = CompletableFuture.supplyAsync {
+      AgloseScenario.run(listOf("sh", "-c", shell), reader, lines::add)
+    }
+    fun await(line: String) {
+      val giveUp = System.nanoTime() + 20_000_000_000
+      while (line !in lines && System.nanoTime() < giveUp) Thread.sleep(5)
+    }
+    await("ready")
+    writer.write("""{"cmd":"info"}""" + "\n")
+    writer.flush()
+    // Answered while the runner's side is still open.
+    await("""got {"cmd":"info"}""")
+    assertEquals(listOf("ready", """got {"cmd":"info"}"""), lines.toList())
+    writer.close()
+    assertEquals(3, exit.get(20, TimeUnit.SECONDS))
+  }
+
+  @Test
+  fun `a process that ends by itself ends the run`() {
+    val exit = CompletableFuture.supplyAsync {
+      AgloseScenario.run(listOf("sh", "-c", "exit 4"), PipedReader(PipedWriter()), {})
+    }
+    assertEquals(4, exit.get(20, TimeUnit.SECONDS))
+  }
+}

@@ -4,6 +4,7 @@ import ee.schimke.composeai.cli.FlutterHostEngine
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.aglose.AgloseBridge
 import ee.schimke.composeai.cli.simulator.aglose.AgloseLaunch
+import ee.schimke.composeai.cli.simulator.aglose.AgloseScenario
 import ee.schimke.composeai.cli.simulator.aglose.AgloseSnapshots
 import ee.schimke.composeai.cli.simulator.browser.BrowserBroker
 import ee.schimke.composeai.cli.simulator.browser.BrowserLaunch
@@ -227,8 +228,13 @@ class AndroidSimulatorCommand(
       println(cliVersion())
       return
     }
+    // What runs a scenario's app when that is apksim; without a scenario it is all of the launch.
+    var aglose: List<String>? = null
     when (val launch = AgloseLaunch.of(args)) {
-      is AgloseLaunch.Aglose -> return AgloseBridge.main(launch.bridgeArgs)
+      is AgloseLaunch.Aglose -> {
+        if (args.flagValue("--scenario") == null) return AgloseBridge.main(launch.bridgeArgs)
+        aglose = launch.bridgeArgs
+      }
       is AgloseLaunch.Refused -> fail(launch.message)
       is AgloseLaunch.Simulator -> launch.note?.let { System.err.println("android-simulator: $it") }
     }
@@ -322,6 +328,32 @@ class AndroidSimulatorCommand(
         "--no-store-clean" in args -> false
         else -> null
       }
+    if (aglose != null) {
+      exitProcess(
+        ScenarioRunner.runWithPairedSession(
+          scenarioFile = scenarioFile!!,
+          reportDir = reportDir!!,
+          verbose = verbose,
+          browserMode = scenarioBrowser,
+          inputMode = scenarioInputMode,
+          prologue = scenarioPrologue,
+          storeLocale = scenarioStoreLocale,
+          storeDevice = scenarioStoreDevice,
+          storeOutBase = scenarioStoreOutBase,
+          storeLayoutOverride = scenarioStoreLayout,
+          storeOutOverride = scenarioStoreOut,
+          storeCleanOverride = scenarioStoreClean,
+          updateGoldens = updateGoldens,
+          goldenCell = matrixCell?.name,
+        ) { input, output ->
+          AgloseScenario.run(
+            ScenarioMatrix.command(listOf("aglose-bridge") + aglose),
+            input,
+            output,
+          )
+        },
+      )
+    }
     // `--project <dir> --android-test`: the module's androidTest suite from what the compiler
     // wrote, over APKs converted once (ProjectTests). Built and compiled here, before anything
     // below needs the APKs.

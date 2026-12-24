@@ -191,6 +191,17 @@ internal sealed interface AgloseLaunch {
               if (it != "stdio") throw Unsupported("apksim takes no --control $it, only stdio")
               control = true
             }
+          // Its runner talks to the bridge as a client does.
+          "--scenario" -> {
+            value()
+            control = true
+          }
+          in AgloseScenario.RUNNER_VALUES -> value()
+          in AgloseScenario.RUNNER_FLAGS -> {}
+          "--browser" ->
+            value().let {
+              if (it != "none") throw Unsupported("apksim takes no $flag $it, only none")
+            }
           "--window" -> window = true
           "--headless" -> window = false
           "--form-factor" ->

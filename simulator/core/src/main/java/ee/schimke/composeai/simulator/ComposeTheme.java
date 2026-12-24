@@ -40,8 +40,12 @@ public final class ComposeTheme {
   private static final int MAX_NODES = 20_000;
   private static final int MAX_SAMPLES = 3;
 
-  /** The theme locals, by system: {class of the colour local, its getter}, typography, shapes. */
+  /**
+   * The theme locals, by system: {class of the colour local, its getter}, typography, shapes; or
+   * the one local that holds all three (Material 3 since 1.5).
+   */
   private static final String[][] SYSTEMS = {
+    {"material3", "androidx.compose.material3.MaterialTheme#getLocalMaterialTheme"},
     {
       "material3",
       "androidx.compose.material3.ColorSchemeKt#getLocalColorScheme",
@@ -307,7 +311,10 @@ public final class ComposeTheme {
       for (String[] system : SYSTEMS) {
         Object colors = local(system[1]);
         if (colors == null) continue;
-        locals.add(new Object[] {system[0], colors, local(system[2]), local(system[3])});
+        locals.add(
+            system.length == 2
+                ? new Object[] {system[0], colors}
+                : new Object[] {system[0], colors, local(system[2]), local(system[3])});
       }
       try {
         Class<?> map = Class.forName("androidx.compose.runtime.CompositionLocalMap", false, loader);
@@ -330,7 +337,7 @@ public final class ComposeTheme {
       }
     }
 
-    /** A {@code CompositionLocal} from its file class's static getter ({@code Class#getter}). */
+    /** A {@code CompositionLocal} from its file class's or object's getter ({@code Class#getter}). */
     Object local(String spec) {
       int hash = spec.indexOf('#');
       try {
@@ -339,10 +346,13 @@ public final class ComposeTheme {
         for (Method m : c.getDeclaredMethods()) {
           // An internal property's getter keeps its name; tolerate a module suffix all the same.
           if (m.getParameterCount() == 0
-              && java.lang.reflect.Modifier.isStatic(m.getModifiers())
               && (m.getName().equals(getter) || m.getName().startsWith(getter + "$"))) {
             m.setAccessible(true);
-            return m.invoke(null);
+            Object of =
+                java.lang.reflect.Modifier.isStatic(m.getModifiers())
+                    ? null
+                    : c.getField("INSTANCE").get(null);
+            return m.invoke(of);
           }
         }
       } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -391,10 +401,13 @@ public final class ComposeTheme {
       Map<?, ?> provided = map instanceof Map ? (Map<?, ?>) map : null;
       for (Object[] system : locals) {
         if (provided != null && !provided.containsKey(system[1])) continue;
-        Object colors = get(map, system[1]);
+        Object first = get(map, system[1]);
+        if (first == null) continue;
+        boolean whole = system.length == 2;
+        Object colors = whole ? call(first, "getColorScheme") : first;
         if (colors == null) continue;
-        Object typography = get(map, system[2]);
-        Object shapes = get(map, system[3]);
+        Object typography = whole ? call(first, "getTypography") : get(map, system[2]);
+        Object shapes = whole ? call(first, "getShapes") : get(map, system[3]);
         List<Object> key =
             Arrays.asList(new Identity(colors), new Identity(typography), new Identity(shapes));
         Theme theme =
