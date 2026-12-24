@@ -212,6 +212,7 @@ dependencies {
   add("filamentSidecar", project(":simulator-device-filament"))
   add("simulatorLeaks", project(":simulator-leaks"))
   add("apksimPlugins", project(":simulator-apksim-plugin-car"))
+  add("apksimPlugins", project(":simulator-apksim-plugin-inspect"))
   add(
     "simulatorApksimPeer",
     project(mapOf("path" to ":simulator-apksim-peer", "configuration" to "apksimPeerDex")),
