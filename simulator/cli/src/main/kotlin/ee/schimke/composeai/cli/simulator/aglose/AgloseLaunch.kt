@@ -40,9 +40,7 @@ internal sealed interface AgloseLaunch {
       watchScreens: () -> Boolean = {
         env(AgloseBridge.LAUNCHER_ENV)
           ?.ifBlank { null }
-          ?.let { script ->
-            runCatching { "--launcher)" in File(script).readText() }.getOrDefault(false)
-          } ?: false
+          ?.let { AgloseBridge.takes(File(it), "--launcher") } ?: false
       },
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
@@ -79,6 +77,7 @@ internal sealed interface AgloseLaunch {
       var display = Display()
       var fontScale: String? = null
       var launcher = false
+      var oneProcess = false
       var i = 0
       while (i < args.size) {
         val arg = args[i++]
@@ -106,6 +105,7 @@ internal sealed interface AgloseLaunch {
           "--qualifiers" -> display = display(value())
           "--font-scale" -> fontScale = value()
           "--launcher" -> launcher = true
+          "--one-process" -> oneProcess = true
           // The one level apksim has.
           "--sdk" ->
             value().let { if (it != "$SDK") throw Unsupported("apksim runs API $SDK, not $it") }
@@ -142,6 +142,7 @@ internal sealed interface AgloseLaunch {
         display.appearance?.let { addAll(listOf("--appearance", it)) }
         fontScale?.let { addAll(listOf("--font-scale", it)) }
         if (launcher) add("--launcher")
+        if (oneProcess) addAll(listOf(AgloseBridge.PROCESSES, "one"))
         // As the simulator: a control channel gets no window unless asked for one.
         if (window ?: !control) add("--window")
         // Its last activity finished, or a crash: a client can `restart` it, as in the simulator.

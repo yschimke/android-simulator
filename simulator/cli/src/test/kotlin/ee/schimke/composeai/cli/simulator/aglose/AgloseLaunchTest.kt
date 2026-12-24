@@ -64,6 +64,10 @@ class AgloseLaunchTest {
       ),
     )
     assertEquals(
+      listOf("a.apk", "--fresh", "--processes", "one", "--keep-alive"),
+      bridge(*control, "--one-process"),
+    )
+    assertEquals(
       listOf("a.apk", "--fresh", "--device", "800x600@1.3125", "--keep-alive"),
       bridge(*control, "--qualifiers", "w800dp-h600dp-land-210dpi", "--sdk", "37"),
     )
