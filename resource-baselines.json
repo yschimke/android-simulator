@@ -1,0 +1,11 @@
+{
+  "samples/xr-panels::drawable/ic_xr::renders/resources/drawable/ic_xr_xhdpi.png": {
+    "module": "samples/xr-panels",
+    "qualifiers": "xhdpi",
+    "renderBasename": "resources/drawable/ic_xr_xhdpi.png",
+    "resourceId": "drawable/ic_xr",
+    "resourceType": "VECTOR",
+    "sha256": "ed5d0b65100cf4b8f6a1f236c595dc81d50369a2cd65919e82a2aad788465bb7",
+    "shape": null
+  }
+}
