@@ -149,7 +149,12 @@ internal class AgloseMedia(
           StandardCopyOption.REPLACE_EXISTING,
         )
       } else {
-        convert(made)
+        try {
+          convert(made)
+        } catch (e: Exception) {
+          // What was recorded is not lost with it.
+          throw IllegalStateException("${e.message}; the recording is ${kept(made.movie)}", e)
+        }
       }
     } finally {
       made.movie.delete()
@@ -170,6 +175,12 @@ internal class AgloseMedia(
         made.describe("failed", "reason" to reason, "error" to (e.message ?: "$e"))
       }
     event(JsonObject(mapOf("event" to JsonPrimitive("screenrecord")) + told))
+  }
+
+  private fun kept(movie: File): File {
+    val kept = File.createTempFile("screenrecord-", ".$MOVIE")
+    Files.move(movie.toPath(), kept.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    return kept
   }
 
   private fun convert(made: Recording) {

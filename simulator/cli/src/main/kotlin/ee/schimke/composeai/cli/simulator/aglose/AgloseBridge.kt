@@ -40,6 +40,8 @@ internal class AgloseBridge(
   private val onStarted: (AgloseApp) -> Unit = {},
   /** Whether the app is started with [AgloseGoogle.FLAG]. */
   playServices: Boolean = false,
+  /** Whether `http` has what the app sends from its start, as `--inspect-network` asks. */
+  private val inspectNetwork: Boolean = false,
 ) {
   private lateinit var app: AgloseApp
   private val log = AgloseLog()
@@ -48,6 +50,7 @@ internal class AgloseBridge(
   fun start(fresh: Boolean) {
     app = started(fresh)
     google.started()
+    http.started(record = inspectNetwork)
     emit(
       JsonObject(
         info() +
@@ -174,7 +177,8 @@ internal class AgloseBridge(
       "rotate" -> act("rotate ${request.string("value") ?: "right"}")
       "resize" -> resize(request)
       "wait" -> settle(request)
-      "restart" -> restart(request)
+      "restart" -> restart(request.boolean("keepData") ?: (request.boolean("clearData") != true))
+      "clearData" -> restart(keepData = false)
       "device" -> device.handle(cmd, request).also { size = null }
       "startActivity" -> am(listOf("start", "-W"), request)
       "startService" -> am(listOf("start-service"), request)
@@ -187,6 +191,8 @@ internal class AgloseBridge(
       in AgloseHealth.FIELDS -> health.handle(request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
+      in AgloseHttp.FIELDS -> http.handle(request)
+      in AgloseFiles.FIELDS -> files.handle(request)
       else -> device.handle(cmd, request)
     }
   }
@@ -198,6 +204,8 @@ internal class AgloseBridge(
   private val shell = AgloseShell(watch) { app }
   private val health = AgloseHealth { app }
   private val media = AgloseMedia(event = ::emit) { app }
+  private val http = AgloseHttp(event = ::emit) { app }
+  private val files = AgloseFiles { app }
 
   private fun info(): JsonObject {
     val info = app.info()
@@ -387,13 +395,13 @@ internal class AgloseBridge(
   }
 
   /** The app's process again; its data is kept unless `keepData` is false. */
-  private fun restart(request: JsonObject): JsonObject {
-    val keepData = request.boolean("keepData") ?: (request.boolean("clearData") != true)
+  private fun restart(keepData: Boolean): JsonObject {
     val start = System.nanoTime()
     close()
     app = started(fresh = !keepData)
     google.started()
     size?.let(app::command)
+    http.started(record = false)
     return buildJsonObject {
       put("reason", "restart")
       put("keptData", keepData)
@@ -463,6 +471,7 @@ internal class AgloseBridge(
         "resize" to setOf("widthDp", "heightDp", "density"),
         "wait" to setOf("until", "ms", "settleMs", "quietMs"),
         "restart" to setOf("keepData", "clearData"),
+        "clearData" to emptySet(),
         "startActivity" to ApksimBridge.INTENT_FIELDS,
         "startService" to ApksimBridge.INTENT_FIELDS,
         "broadcast" to ApksimBridge.INTENT_FIELDS,
@@ -475,10 +484,15 @@ internal class AgloseBridge(
         AgloseFace.FIELDS +
         AgloseHealth.FIELDS +
         AgloseMedia.FIELDS +
-        AgloseGoogle.FIELDS
+        AgloseGoogle.FIELDS +
+        AgloseHttp.FIELDS +
+        AgloseFiles.FIELDS
 
     private val NO_CAMERA = setOf("wear", "watch", "tv")
     const val PROCESSES = "--processes"
+    const val INSPECT = "--inspect-network"
+    const val NO_INSPECT = "--no-inspect-network"
+    const val REPLAY = "--network-replay"
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
     fun main(args: List<String>) {
@@ -506,9 +520,8 @@ internal class AgloseBridge(
           listOf("--status-bar", "off", "--nav-bar", "off") +
           // The simulator's default too: a request is granted, not left waiting.
           listOf("--permissions", value("--permissions") ?: "grant") +
-          listOf("--device", "--locale", "--appearance", "--font-scale").flatMap { flag ->
-            value(flag)?.let { listOf(flag, it) } ?: emptyList()
-          } +
+          listOf("--device", "--locale", "--appearance", "--font-scale", "--wifi", "--cellular")
+            .flatMap { flag -> value(flag)?.let { listOf(flag, it) } ?: emptyList() } +
           // The face is what is in front, and an app that is only one has no activity to start.
           listOf("--no-activity").filter { "--watchface" in rest } +
           listOf("--launcher").filter { it in rest } +
@@ -517,6 +530,9 @@ internal class AgloseBridge(
           // A build from before the option runs them all in one, whatever is asked.
           (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
           else emptyList()) +
+          (if (NO_INSPECT in rest) emptyList() else AgloseHttp.OPTIONS) +
+          (value(REPLAY)?.let { listOf("--network", "replay", File(it).absolutePath) }
+            ?: emptyList()) +
           // A phone has cameras in the simulator too. A watch and a television have none.
           (if (value("--device") in NO_CAMERA) emptyList() else listOf("--camera", "fake"))
       val window = "--window" in rest
@@ -541,6 +557,7 @@ internal class AgloseBridge(
             pump = frames?.let { FramePump(app, it, System.err::println) }
           },
           out = protocol,
+          inspectNetwork = INSPECT in rest,
           onAppExit = { if ("--keep-alive" !in rest) exitProcess(it) },
           playServices = playServices,
         )
@@ -573,6 +590,9 @@ internal class AgloseBridge(
                                        [--watchface FACE]
                                        [--permissions grant|deny|ask]
                                        [--processes declared|one]
+                                       [--wifi on|off] [--cellular on|off]
+                                       [--inspect-network | --no-inspect-network]
+                                       [--network-replay FILE.har]
                                        [--frames FILE] [--window]
                                        [--keep-alive | --no-control]
        android-simulator aglose-bridge --install
@@ -597,6 +617,10 @@ ordinary options.
 --processes WHICH    declared (default) gives each `android:process` of the app a process of its own
                      when something first calls into it; one runs them all in the app's (the
                      apksim build this version downloads does only that)
+--wifi, --cellular   whether each is on at the start: Wi-Fi is, mobile data is not
+--inspect-network    record what the app sends and receives from its start (the `http` command)
+--no-inspect-network start apksim without its network inspector
+--network-replay HAR answer the app's requests from a recording; one it lacks gets a 599
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`

@@ -89,6 +89,29 @@ class AgloseLaunchTest {
   }
 
   @Test
+  fun `the network's options become apksim's, but those it has no way to do`() {
+    val control = arrayOf("a.apk", "--control", "stdio")
+    assertEquals(
+      listOf("a.apk", "--fresh", "--inspect-network", "--network-replay", "x.har") +
+        listOf("--wifi", "off", "--cellular", "on", "--keep-alive"),
+      bridge(
+        *control,
+        "--inspect-network",
+        "--network-replay=x.har",
+        "--network-replay-miss",
+        "fail",
+        "--network",
+        "cellular",
+      ),
+    )
+    listOf("--network-replay-miss" to "passthrough", "--network" to "vpn").forEach { (flag, value)
+      ->
+      val launch = of(*control, "--backend", "aglose", flag, value)
+      assertContains(assertIs<AgloseLaunch.Refused>(launch).message, value)
+    }
+  }
+
+  @Test
   fun `a watch has its own screens around the app, where the build has them`() {
     val args = arrayOf("a.apk", "--control", "stdio", "--launcher")
     assertEquals(
