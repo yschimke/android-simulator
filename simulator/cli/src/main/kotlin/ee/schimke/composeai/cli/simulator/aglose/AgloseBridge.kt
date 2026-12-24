@@ -180,6 +180,7 @@ internal class AgloseBridge(
       "quit" -> buildJsonObject { put("quit", "ok") }
       in AgloseShell.FIELDS -> shell.handle(cmd, request)
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
+      in AgloseFace.FIELDS -> face.handle(request)
       in AgloseHealth.FIELDS -> health.handle(request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
       else -> device.handle(cmd, request)
@@ -187,6 +188,7 @@ internal class AgloseBridge(
   }
 
   private val watch = AgloseWatch { app }
+  private val face = AgloseFace({ app })
   private val device = AgloseDevice(watch) { app }
   private val shell = AgloseShell(watch) { app }
   private val health = AgloseHealth { app }
@@ -464,6 +466,7 @@ internal class AgloseBridge(
         AgloseShell.FIELDS +
         AgloseDevice.FIELDS +
         AgloseWatch.FIELDS +
+        AgloseFace.FIELDS +
         AgloseHealth.FIELDS +
         AgloseMedia.FIELDS
 
@@ -498,6 +501,8 @@ internal class AgloseBridge(
           listOf("--device", "--locale", "--appearance", "--font-scale").flatMap { flag ->
             value(flag)?.let { listOf(flag, it) } ?: emptyList()
           } +
+          // The face is what is in front, and an app that is only one has no activity to start.
+          listOf("--no-activity").filter { "--watchface" in rest } +
           listOf("--launcher").filter { it in rest } +
           // As the simulator: a component that names a process runs in it, started on first use.
           // A build from before the option runs them all in one, whatever is asked.
@@ -521,6 +526,8 @@ internal class AgloseBridge(
             apps.start(launcher, apk, flags, System.err::println, log)
           },
           onStarted = { app ->
+            // Here rather than by apksim's own option, which only logs that it failed.
+            value("--watchface")?.let { AgloseFace({ app }).show(it) }
             pump?.close()
             pump = frames?.let { FramePump(app, it, System.err::println) }
           },
@@ -553,6 +560,7 @@ internal class AgloseBridge(
       """usage: android-simulator aglose-bridge <app.apk> [--apksim <launcher>] [--device NAME|WxH@D]
                                        [--locale xx-YY] [--appearance dark|light]
                                        [--font-scale N] [--fresh] [--launcher]
+                                       [--watchface FACE]
                                        [--permissions grant|deny|ask]
                                        [--processes declared|one]
                                        [--frames FILE] [--window]
@@ -572,6 +580,8 @@ ordinary options.
 --fresh              wipe the app's data first
 --launcher           on a watch, its own screens around the app: a watch face, the list of apps,
                      notifications and tiles (not in the apksim build this version downloads)
+--watchface FACE     start on this watch face instead of an activity: a class of the app's, or an
+                     APK in the Watch Face Format with Google's runtime as the app
 --permissions POLICY how the app's permission requests are answered: grant (default), deny, or
                      ask, which waits for the `permissions` command's `answer`
 --processes WHICH    declared (default) gives each `android:process` of the app a process of its own

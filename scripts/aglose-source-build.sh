@@ -10,19 +10,22 @@
 #   DIR             a checkout of apksim, as it is there with uncommitted changes. Built each time.
 #
 # It starts from the pinned Linux build, downloaded if it is not here yet, and replaces what the source makes: the
-# runtime, the launcher and its scripts, the plugins and, where native/ changed, the native libraries. Kept from the
-# pinned build: the third-party libraries, the Java runtime, FFmpeg's and the media encoders' libraries and the Wear
-# tile host. It says so when the source wants another version of the libraries.
+# runtime, the launcher and its scripts, the plugins and, where they changed, the native libraries and the Wear tile
+# host, which draws tiles and watch faces. Kept from the pinned build: the third-party libraries, the Java runtime and
+# FFmpeg's and the media encoders' libraries. It says so when the source wants another version of the libraries.
 #
 # It needs about 250 MB for the framework once and 150 MB for each build. Remove a build by deleting its folder.
 #
-# Needs git, curl, unzip, python3, gcc and a JDK 22 or later in APKSIM_JDK or JAVA_HOME; for native changes also Expat's headers.
+# Needs git, curl, unzip, python3, gcc and a JDK 22 or later in APKSIM_JDK or JAVA_HOME; for native changes also Expat's headers,
+# and for a changed tile host the Android SDK in ANDROID_HOME and a JDK for Gradle (17 to 25) in JAVA_HOME. Without the SDK the
+# pinned build's is kept.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO=https://github.com/yschimke/apksim
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/composeai/simulator/aglose-apksim"
 WHAT="${1:-main}"
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 say() { echo "aglose-source-build: $*" >&2; }
 fail() { say "$*"; exit 1; }
 [[ $# -le 1 && "$WHAT" != -* ]] || fail "usage: aglose-source-build.sh [COMMIT | BRANCH | DIR]"
@@ -82,7 +85,8 @@ else
   git -C "$GIT" fetch -q --depth 1 "$REPO" "$WHAT" >&2 || fail "no commit or branch $WHAT in $REPO (a commit by its full SHA)"
   COMMIT="$(git -C "$GIT" rev-parse FETCH_HEAD)"
   NAME="source-${COMMIT:0:12}-on-$VERSION"
-  if [[ -x "$CACHE/$NAME/apksim" ]]; then
+  # One made without the Android SDK may have an older tile host, so it is made again once there is an SDK.
+  if [[ -x "$CACHE/$NAME/apksim" && ( -e "$CACHE/$NAME/work/tile-host-current" || ! -d "$SDK" ) ]]; then
     say "${COMMIT:0:12} is built already"
     echo "$CACHE/$NAME/apksim"
     exit 0
@@ -95,7 +99,7 @@ say "building ${COMMIT:0:12} from $WHAT"
 git -C "$GIT" fetch -q --depth 1 "$REPO" "refs/tags/linux-$VERSION" >&2
 PINNED="$TMP/pinned"
 mkdir "$PINNED"
-git -C "$GIT" archive FETCH_HEAD native docker/Dockerfile build.gradle.kts | tar -xf - -C "$PINNED"
+git -C "$GIT" archive FETCH_HEAD native docker/Dockerfile build.gradle.kts wear-tile-host | tar -xf - -C "$PINNED"
 
 # The pinned build once more, as links: every step below replaces a file rather than writing into it.
 OUT="$TMP/out"
@@ -138,12 +142,24 @@ PY
   (cd "$SRC" && JAVA_HOME="$JDK" NEW="$TMP/new" bash -e "$TMP/native.sh") >&2
 fi
 
+TILE_HOST=current
+if ! diff -rq "$PINNED/wear-tile-host" "$SRC/wear-tile-host" >/dev/null; then
+  if [[ -d "$SDK" ]]; then
+    say "wear-tile-host/ changed: building it"
+    "$SRC/scripts/build-tile-host.sh" >&2
+  else
+    TILE_HOST=
+    say "warning: wear-tile-host/ changed and there is no Android SDK in ANDROID_HOME: tiles and watch faces may not be drawn"
+  fi
+fi
+
 # The launcher and the scripts an install has.
 cp --remove-destination "$SRC/apksim" "$OUT/apksim"
 for f in "$OUT"/scripts/*; do
   if [[ -f "$SRC/scripts/$(basename "$f")" ]]; then cp --remove-destination "$SRC/scripts/$(basename "$f")" "$f"; fi
 done
 rm -rf "$OUT/work/classes" "$OUT/work/stubs" "$OUT/work/sources.txt" "$OUT"/work/exp-classes-*
+if [[ -n "$TILE_HOST" ]]; then touch "$OUT/work/tile-host-current"; fi
 rm "$OUT/work/release"  # it is a hard link too
 echo "fork-${COMMIT:0:12}" > "$OUT/work/release"
 
