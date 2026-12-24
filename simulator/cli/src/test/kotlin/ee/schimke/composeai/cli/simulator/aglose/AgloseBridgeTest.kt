@@ -1513,7 +1513,7 @@ class AgloseBridgeTest {
     )
     assertEquals(listOf("nearby", "nearby add id=E1 An Ann", "nearby"), app.sent.takeLast(3))
     app.answers["nearby"] =
-      "advertising=app.svc as=\"My phone\" discovering=none phones=[E1 \"An Ann\" found, E2 \"Bo, B\" to accept, " +
+      "advertising=app.svc as=\"My phone\" discovering=none phones=[E1 \"An Ann\" found, E2 \"Bo] answer=B\" to accept, " +
         "E3 \"Cy\" connected] answer=ask sent=[Cy bytes \"E4 \"x\" near] answer=\"]"
     val state =
       googleResult(
@@ -1527,7 +1527,7 @@ class AgloseBridgeTest {
       """{"advertising":true,"advertisingServiceId":"app.svc","advertisingEndpointName":"My phone",""" +
         """"discovering":false,"discoveryServiceId":"","discoveredEndpoints":[""" +
         """{"endpointId":"E1","endpointName":"An Ann"}],"pendingConnections":[""" +
-        """{"endpointId":"E2","endpointName":"Bo, B","localAccepted":true}],"connectedEndpoints":[""" +
+        """{"endpointId":"E2","endpointName":"Bo] answer=B","localAccepted":true}],"connectedEndpoints":[""" +
         """{"endpointId":"E3","endpointName":"Cy"}]""",
       state.toString().substringBefore(",\"status\""),
     )
@@ -1539,6 +1539,52 @@ class AgloseBridgeTest {
       listOf("nearby remove E3", "nearby transfer ok", "nearby fail ok", "nearby answer ask"),
       app.sent.takeLast(5).dropLast(1),
     )
+  }
+
+  @Test
+  fun `the devices in Google's home and its Thread networks`() {
+    withGoogle.start(fresh = true)
+    val app = google.single()
+    assertTrue("matter screen ok" in app.sent && "thread screen ok" in app.sent)
+    app.answers["matter"] = "screen=ok next=none devices=[] shared=[] services=[]"
+    app.answers["thread"] = "screen=ok preferred=none credentials=[]"
+    googleResult(
+      """{"cmd":"gmsHome","action":"addDevice","deviceId":"d1","deviceName":"My plug","vendorId":65522,""" +
+        """"roomName":"Living room"}""",
+    )
+    assertTrue("matter add vendor=65522 product=32768 room=Living_room My plug" in app.sent)
+    app.answers["matter"] =
+      "screen=cancel next=none devices=[\"My plug\" vendor=0xFFF2 product=0x8000 type=0x0100 room=\"Living room\", " +
+        "\"Lamp, 2\" vendor=0xFFF1 product=0x8001 type=0x0100 token=\"t\"] shared=[Lamp, Plug] services=[]"
+    app.answers["thread"] =
+      "screen=cancel preferred=01 credentials=[01 \"Net, 1\" own 0102, 02 \"B\" 0304]"
+    val state = googleResult("""{"cmd":"gmsHome","commissionOutcome":"canceled"}""")
+    assertTrue("matter screen cancel" in app.sent && "thread screen cancel" in app.sent)
+    assertEquals(
+      """{"commissionOutcome":"canceled","devices":[{"deviceId":"d1","deviceName":"My plug","vendorId":65522,""" +
+        """"productId":32768,"roomName":"Living room","token":""},{"deviceId":"Lamp, 2","deviceName":"Lamp, 2",""" +
+        """"vendorId":65521,"productId":32769,"roomName":"","token":"t"}],"deviceCount":2,"shareCount":2,""" +
+        """"threadCredentials":[{"borderAgentId":"01","datasetHex":"0102","networkName":"Net, 1","preferred":true},""" +
+        """{"borderAgentId":"02","datasetHex":"0304","networkName":"B","preferred":false}],""" +
+        """"hasPreferredThreadCredentials":true,"preferredThreadDatasetHex":"0102"""",
+      state.toString().substringBefore(",\"status\""),
+    )
+    googleResult("""{"cmd":"gmsHome","action":"removeDevice","deviceId":"d1"}""")
+    assertTrue("matter remove My plug" in app.sent)
+    googleResult(
+      """{"cmd":"gmsHome","action":"setThreadCredentials","datasetHex":"0A0B","borderAgentId":"0C"}""",
+    )
+    assertTrue("thread add id=0c own 0A0B" in app.sent && "thread prefer 0c" in app.sent)
+    googleResult("""{"cmd":"gmsHome","action":"clearThreadCredentials"}""")
+    assertEquals(
+      listOf("thread", "thread clear", "thread screen cancel"),
+      app.sent.takeLast(5).dropLast(2),
+    )
+    assertContains(
+      googleError("""{"cmd":"gmsHome","action":"setThreadCredentials"}"""),
+      "`datasetHex` is required",
+    )
+    assertContains(googleError("""{"cmd":"gmsHome","commissionOutcome":"no"}"""), "is ok, canceled")
   }
 
   @Test
