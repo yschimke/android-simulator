@@ -330,7 +330,8 @@ class AgloseBridgeTest {
         """{"cmd":"weather","condition":"RAIN","temperature":50,"temperatureHigh":59,""" +
           """"temperatureLow":41,"temperatureUnit":"F","chanceOfPrecipitation":80,"uvIndex":1,""" +
           """"hours":[{"hour":2,"condition":7,"temperature":32}],""" +
-          """"days":[{"conditionDay":"SUNNY","conditionNight":"clear","temperatureHigh":68}]}""",
+          """"days":[{"conditionDay":"SUNNY","conditionNight":"clear","temperatureHigh":68},""" +
+          """{"condition":"FOG"}]}""",
       ),
     )
     assertEquals(
@@ -340,9 +341,10 @@ class AgloseBridgeTest {
         "watch weather day 0 high 15.00 low 5.00",
         "watch weather hour 2 snow temp 0.00",
         "watch weather day 1 sunny night clear high 20.00",
+        "watch weather day 2 fog",
         "watch weather",
       ),
-      app.sent.takeLast(6),
+      app.sent.takeLast(7),
     )
     // With no unit given, degrees are in the watch's.
     result("""{"cmd":"weather","temperature":212,"available":false}""")

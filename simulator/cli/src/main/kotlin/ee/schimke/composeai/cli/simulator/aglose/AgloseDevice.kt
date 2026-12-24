@@ -231,7 +231,7 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
       val night = day.condition("conditionNight")
       lines +=
         listOf("day", "${day.int("day") ?: (index + 1)}") +
-          day.condition("conditionDay") +
+          day.condition(if ("conditionDay" in day) "conditionDay" else "condition") +
           (if (night.isEmpty()) night else listOf("night") + night) +
           day.highLow() +
           day.rest()
@@ -666,6 +666,7 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
     private val DAY_FIELDS =
       setOf(
         "day",
+        "condition",
         "conditionDay",
         "conditionNight",
         "temperatureHigh",
