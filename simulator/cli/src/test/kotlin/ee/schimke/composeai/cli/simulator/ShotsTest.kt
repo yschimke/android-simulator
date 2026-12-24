@@ -395,5 +395,11 @@ class ShotsTest {
     val own = ShotConfig("p", widthDp = 1, night = true, qualifiers = "w227dp-h227dp-round-watch")
     assertEquals("w227dp-h227dp-round-watch", launch(own))
     assertEquals(listOf("+night"), over(own))
+
+    // apksim starts in all of them.
+    fun aglose(config: ShotConfig) = AgloseShotsBackend.launchDisplay(config)
+    assertNull(aglose(default))
+    assertEquals(launch(sized), aglose(sized))
+    assertEquals("de-rDE-night", aglose(german))
   }
 }

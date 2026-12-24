@@ -17,8 +17,8 @@ import kotlinx.serialization.json.contentOrNull
 /**
  * `android-simulator shots <manifest> [--apk <apk>] [--out <dir>] [--goldens <dir>]
  * [--update-goldens] [--repeat <n>] [--only <shot,...>] [--config <name,...>] [--backend
- * robolectric] [--simulator <launcher>] [-- <simulator flags>]`: golden screenshots of an app's
- * screens, each in every configuration of a [ShotsManifest].
+ * robolectric|aglose] [--simulator <launcher>] [-- <simulator flags>]`: golden screenshots of an
+ * app's screens, each in every configuration of a [ShotsManifest].
  *
  * Writes `<config>.<shot>.png` per frame, `index.json` (the frames in order, as the repository's
  * `UI previews` comment reads them) and `report.json` into `--out`, and exits 0 when every frame
@@ -68,9 +68,11 @@ internal class ShotsCommand(private val args: List<String>) {
       when (val name = own.flagValue("--backend") ?: RobolectricShotsBackend.NAME) {
         RobolectricShotsBackend.NAME ->
           RobolectricShotsBackend(launcher(own), passthrough, File(out, "logs"))
+        AgloseShotsBackend.NAME -> AgloseShotsBackend(launcher(own), passthrough, File(out, "logs"))
         else ->
           throw IllegalArgumentException(
-            "unknown backend '$name' (this build has ${RobolectricShotsBackend.NAME})",
+            "unknown backend '$name' (this build has ${RobolectricShotsBackend.NAME} and " +
+              "${AgloseShotsBackend.NAME})",
           )
       }
     val repeat =
@@ -145,7 +147,8 @@ internal class ShotsCommand(private val args: List<String>) {
                               whose bytes differ between runs
         --only <shot,...>     Only these shots
         --config <name,...>   Only these configurations
-        --backend <name>      What runs the app (default and only: robolectric)
+        --backend <name>      What runs the app: robolectric (default), or aglose for aglose's
+                              apksim. Each has goldens of its own
         --simulator <path>    The android-simulator launcher (default: this one)
         -- <flags>            Passed to each simulator launch, e.g. -- --java <JDK 21>
       """
@@ -163,12 +166,16 @@ internal class ShotsCommand(private val args: List<String>) {
  * rest. The clock is a `--state` file's `clock:` section, which applies before
  * `Application.onCreate()`.
  */
-internal class RobolectricShotsBackend(
+internal open class RobolectricShotsBackend(
   private val launcher: File,
   private val extraFlags: List<String>,
   private val logDir: File,
 ) : ShotsBackend {
   override val name: String = NAME
+
+  /** The display the app starts on, and what is changed of it once it runs. */
+  protected open fun display(config: ShotConfig): Pair<String?, List<String>> =
+    launchQualifiers(config) to overrides(config)
 
   override fun launch(
     apk: File,
@@ -177,12 +184,13 @@ internal class RobolectricShotsBackend(
     timeZone: String,
   ): ShotsDevice {
     logDir.mkdirs()
+    val (qualifiers, changes) = display(config)
     val command = buildList {
       add(launcher.path)
       add(apk.path)
       addAll(listOf("--control", "stdio", "--headless"))
-      addAll(listOf("--backend", RobolectricShotsBackend.NAME))
-      launchQualifiers(config)?.let { addAll(listOf("--qualifiers", it)) }
+      addAll(listOf("--backend", name))
+      qualifiers?.let { addAll(listOf("--qualifiers", it)) }
       config.fontScale?.let { addAll(listOf("--font-scale", it.toString())) }
       if (clock != null) addAll(listOf("--state", stateFile(clock, timeZone).path))
       addAll(extraFlags)
@@ -195,7 +203,7 @@ internal class RobolectricShotsBackend(
     val device = ProcessShotsDevice(process)
     try {
       device.command("info", timeoutMs = LAUNCH_TIMEOUT_MS)
-      overrides(config).forEach { value ->
+      changes.forEach { value ->
         device.command("qualifiers", JsonObject(mapOf("value" to JsonPrimitive(value))))
       }
     } catch (e: Exception) {
@@ -264,6 +272,28 @@ internal class RobolectricShotsBackend(
         else -> "b+" + parts.joinToString("+")
       }
     }
+  }
+}
+
+/**
+ * Runs the app in aglose's apksim, as `android-simulator --backend aglose` does. It starts in any
+ * locale or night mode on the display it has, so nothing is changed after the launch.
+ */
+internal class AgloseShotsBackend(launcher: File, extraFlags: List<String>, logDir: File) :
+  RobolectricShotsBackend(launcher, extraFlags, logDir) {
+  override val name: String = NAME
+
+  override fun display(config: ShotConfig): Pair<String?, List<String>> =
+    launchDisplay(config) to emptyList()
+
+  companion object {
+    const val NAME = "aglose"
+
+    fun launchDisplay(config: ShotConfig): String? =
+      (listOfNotNull(RobolectricShotsBackend.launchQualifiers(config)) +
+          RobolectricShotsBackend.overrides(config).map { it.removePrefix("+") })
+        .joinToString("-")
+        .ifEmpty { null }
   }
 }
 
