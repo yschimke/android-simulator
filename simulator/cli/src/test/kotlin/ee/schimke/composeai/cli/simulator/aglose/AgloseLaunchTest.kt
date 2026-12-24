@@ -26,6 +26,7 @@ class AgloseLaunchTest {
     snapshot: File? = null,
     startsFromData: Boolean = true,
     severalApps: Boolean = true,
+    built: () -> File = { error("a build") },
   ) =
     AgloseLaunch.of(
       args.toList(),
@@ -43,7 +44,44 @@ class AgloseLaunchTest {
       snapshot = { name, _ -> snapshot ?: error("no snapshot by the name $name") },
       startsFromData = { startsFromData },
       severalApps = { severalApps },
+      build = {
+        builds += it
+        built()
+      },
     )
+
+  private val builds = mutableListOf<List<String>>()
+
+  @Test
+  fun `a project's APK is built when none is given, and the bridge gets the project`() {
+    val apk = File("built.apk")
+    val project = arrayOf("--project", "dir", "--module=wear", "--gradle-arg", "--offline")
+    val named = listOf("--project", "dir", "--module", "wear", "--gradle-arg", "--offline")
+    fun launch(vararg args: String) =
+      assertIs<AgloseLaunch.Aglose>(of(*args, "--backend", "aglose", built = { apk })).bridgeArgs
+    val live = launch(*project, "--live", "--no-standby")
+    assertEquals(listOf(named), builds)
+    assertEquals("built.apk", live.first())
+    assertEquals(
+      named + listOf("--live", "--window", "--keep-alive", "--no-control"),
+      live.takeLast(10),
+    )
+    builds.clear()
+    assertEquals("app.apk", launch("app.apk", *project, "--control", "stdio").first())
+    assertEquals(emptyList(), builds)
+  }
+
+  @Test
+  fun `a project that does not build is refused, and none is built where apksim does not run`() {
+    val broken = { throw AgloseLaunch.NotBuilt("e: Main.kt:1") }
+    val refused = of("--project", "dir", env = "aglose", built = broken)
+    assertContains(assertIs<AgloseLaunch.Refused>(refused).message, "e: Main.kt:1")
+    builds.clear()
+    assertIs<AgloseLaunch.Simulator>(of("--project", "dir", env = "aglose", unavailable = "a Mac"))
+    assertEquals(emptyList(), builds)
+    val alone = assertIs<AgloseLaunch.Refused>(of("app.apk", "--live", "--backend", "aglose"))
+    assertContains(alone.message, "--live needs --project")
+  }
 
   @Test
   fun `other apps go on the same device, on a build that puts several on one`() {
@@ -261,6 +299,28 @@ class AgloseLaunchTest {
   }
 
   @Test
+  fun `a watch and a television of another size stay what they are`() {
+    val control = arrayOf("a.apk", "--control", "stdio")
+    fun screen(form: ApkFormFactor, vararg args: String) =
+      bridge(*control, *args, form = form).drop(2).dropLast(1)
+    val small = "w192dp-h192dp-round-watch-xhdpi"
+    assertEquals(
+      listOf("--device", "192x192@2.0", "--device-kind", "watch"),
+      screen(ApkFormFactor.WEAR, "--qualifiers", small),
+    )
+    assertEquals(
+      listOf("--device", "480x480px@320dpi", "--device-kind", "watch"),
+      screen(ApkFormFactor.WEAR, "--screen-size", "480x480"),
+    )
+    assertEquals(
+      listOf("--device", "1280x720px@320dpi", "--device-kind", "tv"),
+      screen(ApkFormFactor.TV, "--screen-size", "1280x720"),
+    )
+    val phone = of("a.apk", "--qualifiers", small, "--backend", "aglose")
+    assertContains(assertIs<AgloseLaunch.Refused>(phone).message, "only for a watch's app")
+  }
+
+  @Test
   fun `a watch has its own screens around the app, where the build has them`() {
     val args = arrayOf("a.apk", "--control", "stdio", "--launcher")
     assertEquals(
@@ -348,7 +408,6 @@ class AgloseLaunchTest {
     assertContains(refused("a.apk", "--pair", "w.apk"), "--pair")
     assertContains(refused("a.apk", "--sdk", "36"), "API 37, not 36")
     assertContains(refused("a.apk", "b.apk"), "one APK")
-    assertContains(refused("--project", "."), "--project")
     assertContains(refused("a.simapp"), "a.simapp")
     assertContains(refused("a.apk", form = ApkFormFactor.QUEST), "quest")
     assertContains(refused("a.apk", "--qualifiers", "w360dp"), "width and height")

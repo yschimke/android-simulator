@@ -153,7 +153,7 @@ internal class AgloseOtherApps(
     event(
       buildJsonObject {
         put("event", "foreground")
-        put("device", "phone/$pkg")
+        device(pkg).forEach { (key, value) -> put(key, value) }
         put("package", pkg)
         put("onScreen", shown)
       },
@@ -161,11 +161,16 @@ internal class AgloseOtherApps(
 
   companion object {
     val FIELDS = mapOf("foreground" to setOf("package"))
+
+    /** What an event of [pkg]'s says of where it comes from: nothing when it is the only app. */
+    fun device(pkg: String): Map<String, JsonElement> =
+      if (pkg.isEmpty()) emptyMap() else mapOf("device" to JsonPrimitive("phone/$pkg"))
+
     private const val STOPPED = "stopped"
     private const val STARTING = "starting"
 
     /** They end the device and start it again, for all of its apps. */
-    private val WHOLE_DEVICE = setOf("restart", "clearData")
+    private val WHOLE_DEVICE = setOf("restart", "clearData", "reload", "update")
 
     /** They start the device on one app's data, which every app would be given. */
     private val ONE_APP = setOf("snapshot", "restore")

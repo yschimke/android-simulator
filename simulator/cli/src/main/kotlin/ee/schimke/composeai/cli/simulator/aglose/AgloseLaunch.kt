@@ -9,6 +9,7 @@ import ee.schimke.composeai.cli.simulator.StateFiles
 import ee.schimke.composeai.cli.simulator.device.Jdwp
 import ee.schimke.composeai.cli.simulator.flagValuesAll
 import java.io.File
+import java.nio.file.Files
 import java.util.zip.ZipFile
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.Json
@@ -41,6 +42,9 @@ internal sealed interface AgloseLaunch {
   )
 
   private class Unsupported(message: String) : Exception(message)
+
+  /** `--project` made no APK. */
+  class NotBuilt(message: String) : Exception(message)
 
   companion object {
     /** The backend of launches that name none: [BACKEND], or `robolectric`. */
@@ -78,6 +82,7 @@ internal sealed interface AgloseLaunch {
           ?.ifBlank { null }
           ?.let { AgloseBridge.takesSeveral(File(it)) } ?: false
       },
+      build: (List<String>) -> File = ::built,
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }
@@ -107,9 +112,17 @@ internal sealed interface AgloseLaunch {
             snapshot,
             startsFromData,
             severalApps,
+            // Not a build first, to say afterwards that apksim does not run here.
+            build = {
+              unavailable()?.let { why -> throw Unsupported(why) }
+              build(it)
+            },
           )
         unavailable()?.let { throw Unsupported(it) }
         Aglose(bridgeArgs)
+      } catch (e: NotBuilt) {
+        // Nor would the simulator have an APK to run.
+        Refused(e.message!!)
       } catch (e: Unsupported) {
         if (named.isNotEmpty()) Refused("$FLAG $BACKEND: ${e.message}")
         else Simulator("$ENV=$BACKEND, but this launch stays in the simulator: ${e.message}")
@@ -134,7 +147,10 @@ internal sealed interface AgloseLaunch {
       snapshot: (String, File) -> File,
       startsFromData: () -> Boolean,
       severalApps: () -> Boolean,
+      build: (List<String>) -> File,
     ): List<String> {
+      val project = mutableListOf<String>()
+      var live = false
       val beside = mutableListOf<File>()
       var directory: File? = null
       var apk: File? = null
@@ -232,6 +248,9 @@ internal sealed interface AgloseLaunch {
           "--dwf-runtime" -> runtime = value()
           "--one-process" -> oneProcess = true
           "--from-snapshot" -> from = value()
+          AgloseReload.PROJECT,
+          in AgloseReload.OPTIONS -> project += listOf(flag, value())
+          AgloseReload.LIVE -> live = true
           "--install" -> beside += File(value())
           "--apps" -> directory = File(value())
           AgloseBridge.INSPECT,
@@ -252,9 +271,12 @@ internal sealed interface AgloseLaunch {
           // The one level apksim has.
           "--sdk" ->
             value().let { if (it != "$SDK") throw Unsupported("apksim runs API $SDK, not $it") }
-          // What it does anyway: no bubblewrap, and nothing drawn for the agent's input.
+          // What it does anyway: no bubblewrap, nothing drawn for the agent's input, no second
+          // app kept ready for a restart, and every reload compiled by Gradle.
           "--no-sandbox",
           "--hide-agent",
+          "--no-standby",
+          "--no-warm-compile",
           "--verbose",
           "-v" -> {}
           else -> {
@@ -279,7 +301,11 @@ internal sealed interface AgloseLaunch {
       } else if (runtime != null) {
         throw Unsupported("--dwf-runtime is for a face in the Watch Face Format")
       }
-      val file = apk ?: throw Unsupported("it needs an APK")
+      if (AgloseReload.PROJECT !in project && (live || project.isNotEmpty())) {
+        throw Unsupported("${project.firstOrNull() ?: AgloseReload.LIVE} needs --project <dir>")
+      }
+      val file =
+        apk ?: if (project.isEmpty()) throw Unsupported("it needs an APK") else build(project)
       if (file.extension.lowercase() !in PACKAGES) throw Unsupported("$file is not an APK")
       directory?.let { dir ->
         val here = file.absoluteFile
@@ -323,7 +349,12 @@ internal sealed interface AgloseLaunch {
       val traits =
         if (shape == null || shape == ApkFormFactor.PHONE || shape in SURFACES) traitsOf(file)
         else Traits()
-      val size = if (pixels == null) display.size else "${pixels}px@${display.dpi ?: 240}dpi"
+      if (display.watch && shape != ApkFormFactor.WEAR) {
+        throw Unsupported("apksim takes `round` and `watch` in --qualifiers only for a watch's app")
+      }
+      // The form factor's own density, as in the simulator.
+      val dpi = display.dpi ?: if (shape in KINDS) 320 else 240
+      val size = if (pixels == null) display.size else "${pixels}px@${dpi}dpi"
       if (size == null && display.dpi != null) throw Unsupported(TOGETHER)
       if (preset != null) {
         if (size != null) throw Unsupported("--device sets the display; drop the other size")
@@ -331,7 +362,11 @@ internal sealed interface AgloseLaunch {
           throw Unsupported("--device is for a phone's app, not a ${shape.id}'s")
         }
       }
-      val screen = preset ?: device(shape, size)?.let { listOf("--device", it) }.orEmpty()
+      val screen =
+        preset
+          ?: (device(shape, size)?.let { listOf("--device", it) }.orEmpty() +
+            // A size alone is a phone's or a tablet's.
+            KINDS[shape]?.takeIf { size != null }?.let { listOf(AgloseBridge.KIND, it) }.orEmpty())
       if (launcher && shape != ApkFormFactor.WEAR) {
         throw Unsupported("apksim has --launcher only on a watch")
       }
@@ -378,10 +413,29 @@ internal sealed interface AgloseLaunch {
         }
         if (shape == ApkFormFactor.CAR && traits.carApp) add(AgloseBridge.CAR)
         if (oneProcess) addAll(listOf(AgloseBridge.PROCESSES, "one"))
+        addAll(project)
+        if (live) add(AgloseReload.LIVE)
         // As the simulator: a control channel gets no window unless asked for one.
         if (window ?: !control) add("--window")
         // Its last activity finished, or a crash: a client can `restart` it, as in the simulator.
-        add(if (control) "--keep-alive" else "--no-control")
+        // An edit's reload does too.
+        if (control || live) add("--keep-alive")
+        if (!control) add("--no-control")
+      }
+    }
+
+    /** The APK of the Gradle build that [project]'s options name. */
+    private fun built(project: List<String>): File {
+      val work = Files.createTempDirectory("aglose-build-").toFile()
+      try {
+        val (build, apk) =
+          AgloseReload.build(project, work, System.err::println).use { it.assemble() }
+        if (!build.ok) throw NotBuilt("the build failed\n" + build.errors.joinToString("\n"))
+        return apk ?: throw NotBuilt("${build.tasks.joinToString()} built no APK")
+      } catch (e: IllegalArgumentException) {
+        throw NotBuilt(e.message ?: "$e")
+      } finally {
+        work.deleteRecursively()
       }
     }
 
@@ -464,8 +518,7 @@ internal sealed interface AgloseLaunch {
       when (form) {
         null,
         ApkFormFactor.PHONE -> size
-        ApkFormFactor.WEAR ->
-          if (size == null) "wear" else throw Unsupported("a watch takes no display size on apksim")
+        ApkFormFactor.WEAR -> size ?: "wear"
         ApkFormFactor.TV -> size ?: "tv"
         ApkFormFactor.XR,
         ApkFormFactor.GLIMMER,
@@ -518,11 +571,16 @@ internal sealed interface AgloseLaunch {
         ApkFormFactor.CAR to "auto",
       )
 
+    /** apksim's `--device-kind` of those it can give any size. */
+    private val KINDS = mapOf(ApkFormFactor.WEAR to "watch", ApkFormFactor.TV to "tv")
+
     private class Display(
       val size: String? = null,
       val dpi: Int? = null,
       val locale: String? = null,
       val appearance: String? = null,
+      /** `round` or `watch`, which a watch is on apksim whatever its size. */
+      val watch: Boolean = false,
     )
 
     private val WIDTH = Regex("w(\\d+)dp")
@@ -540,6 +598,7 @@ internal sealed interface AgloseLaunch {
       var locale: String? = null
       var appearance: String? = null
       var portrait: Boolean? = null
+      var watch = false
       // A language's region is a token of its own: `en-rGB`.
       for (token in qualifiers.trimStart('+').split(Regex("-(?!r[A-Z]{2}\\b)"))) {
         when {
@@ -551,6 +610,7 @@ internal sealed interface AgloseLaunch {
             density = DENSITY.matchEntire(token)!!.groupValues[1].toInt() / 160.0
           token == "night" -> appearance = "dark"
           token == "notnight" -> appearance = "light"
+          token == "round" || token == "watch" -> watch = true
           token == "port" -> portrait = true
           token == "land" -> portrait = false
           LOCALE.matches(token) -> locale = token.replace("-r", "-")
@@ -567,7 +627,7 @@ internal sealed interface AgloseLaunch {
         throw Unsupported("--qualifiers $qualifiers: ${w}x$h is the other orientation")
       }
       val size = if (sized) "${w}x$h@${density ?: 1.0}" else null
-      return Display(size, dpi, locale, appearance)
+      return Display(size, dpi, locale, appearance, watch)
     }
 
     /** One APK, or a set of splits. */
