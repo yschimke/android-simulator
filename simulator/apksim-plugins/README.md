@@ -4,9 +4,10 @@ What we add to [aglose/apksim](https://github.com/aglose/apksim), the engine beh
 layout and what is still to move are in
 [#778](https://github.com/yschimke/android-simulator/issues/778).
 
-**What goes here.** If a device with only the app and Android on it does something, it is apksim's. Another
-company's app or service (Play services), another device that hosts the app (a car, a headset, glasses) and
-our own tools that look into the app are plugins.
+**What goes here.** How Android behaves on any kind of device is apksim's: a phone, a watch, a car, a headset,
+glasses. A vendor's services (Play services), what one product needs and our own tools that look into the app are
+plugins. The headset is still here until it is back in apksim
+([#781](https://github.com/yschimke/android-simulator/issues/781)).
 
 **How one is built.** `<id>/` is a Gradle module `:simulator-apksim-plugin-<id>` whose jar is `<id>.jar`, with
 a class that implements `ApksimPlugin` and names itself in `META-INF/apksim-plugin.properties`. It compiles
@@ -18,12 +19,11 @@ add `-Pandroid-simulator.apksimSource=<dir>`.
 the ones it needs (`--plugin <jar>`). A launch without one loads nothing of it. Its commands are apksim
 control commands, so `AgloseBridge` sends them as any other.
 
-**A new hook** goes into the fork's `dev.apksim.plugin`, once a plugin here needs it. Then bump
-`apksimPluginApi`.
+**A new hook**: none for now, as apksim is getting a plugin architecture of its own. When the fork's
+`dev.apksim.plugin` does change, bump `apksimPluginApi`.
 
 | Plugin | What it is |
 | --- | --- |
-| [`car`](car/README.md) | A car's host for Car App Library apps |
 | [`xr`](xr/README.md) | An Android XR headset for Jetpack XR apps |
 | [`inspect`](inspect/README.md) | What looks into a running app: StrictMode, leaked activities, the Material theme |
 

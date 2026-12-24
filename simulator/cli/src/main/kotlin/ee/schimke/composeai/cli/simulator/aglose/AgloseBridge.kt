@@ -916,7 +916,6 @@ internal class AgloseBridge(
           listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
           listOf("--launcher", GLASSES).filter { it in rest } +
           listOf(AgloseGoogle.FLAG).filter { playServices } +
-          (if (CAR in rest) listOf(PLUGIN, plugin("car").path) else emptyList()) +
           (if (value("--device") == XR) listOf(PLUGIN, plugin("xr").path) else emptyList()) +
           // `theme`, `leaks` and `strictMode`. A plugin makes a start cold, as the Play services
           // do.
