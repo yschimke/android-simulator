@@ -13,12 +13,14 @@ class AgloseLaunchTest {
     env: String? = null,
     unavailable: String? = null,
     form: ApkFormFactor = ApkFormFactor.PHONE,
+    watchScreens: Boolean = true,
   ) =
     AgloseLaunch.of(
       args.toList(),
       env = { if (it == AgloseLaunch.ENV) env else null },
       unavailable = { unavailable },
       formFactorOf = { form },
+      watchScreens = { watchScreens },
     )
 
   private fun bridge(vararg args: String, form: ApkFormFactor = ApkFormFactor.PHONE) =
@@ -73,6 +75,21 @@ class AgloseLaunchTest {
       listOf("a.apk", "--fresh", "--device", "tv", "--keep-alive"),
       bridge(*control, "--form-factor", "tv"),
     )
+  }
+
+  @Test
+  fun `a watch has its own screens around the app, where the build has them`() {
+    val args = arrayOf("a.apk", "--control", "stdio", "--launcher")
+    assertEquals(
+      listOf("a.apk", "--fresh", "--device", "wear", "--launcher", "--keep-alive"),
+      bridge(*args, form = ApkFormFactor.WEAR),
+    )
+    fun refused(form: ApkFormFactor, watchScreens: Boolean) =
+      of(*args, "--backend", "aglose", form = form, watchScreens = watchScreens).let {
+        assertIs<AgloseLaunch.Refused>(it).message
+      }
+    assertContains(refused(ApkFormFactor.PHONE, true), "only on a watch")
+    assertContains(refused(ApkFormFactor.WEAR, false), "no --launcher")
   }
 
   @Test

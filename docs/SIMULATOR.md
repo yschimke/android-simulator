@@ -233,7 +233,7 @@ error here too.
 
 - The app: `info`, `ping`, `screenshot`, `hierarchy`, `find`, `nodeAt`, `wait` (`until: still`),
   `activities`, `startActivity`, `startService`, `broadcast`, `launch`, `home` (the app goes to the
-  background, and there is no home screen to see), `recreate`, `kill` (the app is back at once, from
+  background, and a phone has no home screen to see), `recreate`, `kill` (the app is back at once, from
   its saved state), `restart`, `package` (no permissions or data folder), `packages`, `logcat`
   (`dump`, `clear`), `quit`.
 - Input: `tap`, `longPress`, `touch`, `scroll`, `swipe`, `key`, `back`, `text`, `rotary`. apksim
@@ -251,9 +251,16 @@ error here too.
   our fork later than 2026.12.23.4, and a client from it.
 - What the app asked for: `permissions` (`grant`, `deny`, `answer`, `reset`), `biometric`
   (`enrolled`, `answer`), `pick` (`files`, `path` or `cancel`, for the one picker that waits; no
-  spaces in a path), `notifications`, `notification` (`tap`, `action`, `dismiss`), `services`,
-  `jobs`, `alarms`. Permission requests are granted, as by default here; `--permissions ask` leaves
+  spaces in a path), `notifications` (`op: clear`), `notification` (`tap`, `action`, `dismiss`, and
+  `reply` with one line of `text`), `services`, `jobs`, `alarms`. Permission requests are granted, as by default here; `--permissions ask` leaves
   them for `answer`.
+- The [watch's own screens](#wear-system-ui), on a Wear app launched with `--launcher`: `home` goes
+  to the watch face, `launcher` (`index`, `component` or `label` starts an app of its list),
+  `notifications` (`op: open`, `close`), `tiles` (`list`, `show`, `add`, `refresh`, `remove`, by
+  `component` or `index`; every tile of the app is there from the start, and `status` says when one
+  is drawn), `ongoing` (`list`, `tap`), and the `surface` in `info` and `activities`. They, and a
+  notification's `reply`, need a build of our fork later than 2026.12.23.4: with the one that is
+  downloaded, `--launcher` is refused.
 
 apksim has nothing behind a named `place`. `--frames FILE` writes the live screen in the desktop
 window's shared frame format, from the raw pixels that apksim shares, so no frame is encoded or

@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -299,6 +300,96 @@ class AgloseBridgeTest {
     )
     result("""{"cmd":"notification","key":"k","op":"action","index":0}""")
     assertEquals("notifications action k 1", app.sent.last())
+  }
+
+  @Test
+  fun `a reply goes to the first button that takes one`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["notifications actions k"] =
+      "1: Mark read ; 2: Reply (takes a text: Yes, On my way) ; 3: Mute"
+    assertEquals(
+      """{"key":"k","reply":"See you soon"}""",
+      result("""{"cmd":"notification","key":"k","op":"reply","text":"See you soon"}"""),
+    )
+    assertEquals("notifications reply k See you soon", app.sent.last())
+    result("""{"cmd":"notification","key":"k","op":"reply","index":1,"text":"Yes"}""")
+    assertEquals("notifications reply k Yes", app.sent.last())
+    val other = error("""{"cmd":"notification","key":"k","op":"reply","index":0,"text":"Yes"}""")
+    assertContains(other, "action 1, not 0")
+    val lines = error("""{"cmd":"notification","key":"k","op":"reply","text":"a\nb"}""")
+    assertContains(lines, "one line")
+    // A tag with a space in it.
+    val key = "0|app|1|a tag|10001"
+    val encoded = Base64.getEncoder().encodeToString(key.toByteArray())
+    result("""{"cmd":"notification","key":"$key","op":"dismiss"}""")
+    assertEquals("notifications dismiss b64:$encoded", app.sent.last())
+  }
+
+  @Test
+  fun `the watch's own screens go by the simulator's names`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.failures["launcher status"] = "no launcher (start a watch with --launcher)"
+    assertEquals("{}", result("""{"cmd":"home"}"""))
+    assertTrue("surface" !in reply("""{"cmd":"info"}""").getValue("result").jsonObject)
+    app.failures.clear()
+    app.answers["launcher status"] = "face"
+    assertEquals("""{"surface":"watchface"}""", result("""{"cmd":"home"}"""))
+    app.answers["launcher status"] = "notifications"
+    assertEquals(
+      """{"surface":"notifications"}""",
+      result("""{"cmd":"notifications","op":"open"}"""),
+    )
+    assertTrue("launcher notifications" in app.sent)
+    app.answers["launcher status"] = "apps"
+    app.answers["launcher list"] = """1: app/.Main "Run; now" ; 2: app/other.Second "Laps""""
+    app.answers["notifications ongoing"] = "1: Morning run — Lap 1 05:12 ; 2: Kettle — 01:30"
+    assertEquals(
+      """{"surface":"launcher","apps":[""" +
+        """{"label":"Run; now","component":"app.Main"},""" +
+        """{"label":"Laps","component":"other.Second"}],"ongoing":[""" +
+        """{"title":"Morning run","status":"Lap 1 05:12"},""" +
+        """{"title":"Kettle","status":"01:30"}]}""",
+      result("""{"cmd":"launcher"}"""),
+    )
+    assertEquals(
+      """{"component":"other.Second"}""",
+      result("""{"cmd":"launcher","label":"laps"}"""),
+    )
+    assertEquals("launcher open 2", app.sent.last())
+    result("""{"cmd":"launcher","index":0}""")
+    assertEquals("launcher open 1", app.sent.last())
+    assertContains(error("""{"cmd":"launcher","index":2}"""), "2 apps, no 2")
+    result("""{"cmd":"ongoing","op":"tap","index":1}""")
+    assertTrue("notifications ongoing 2" in app.sent)
+    app.answers["notifications ongoing"] = "none"
+    assertEquals("""{"ongoing":[]}""", result("""{"cmd":"ongoing"}"""))
+  }
+
+  @Test
+  fun `a tile is taken away once it is the one shown`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["tile list"] = """tiles: app/.Steps "Steps"; app/other.Goal "Goal""""
+    app.answers["tile"] = "app/.Steps shown requests=1 renders=1"
+    app.answers["launcher status"] = "tiles"
+    assertEquals(
+      """{"available":[{"component":"app.Steps","label":"Steps"},""" +
+        """{"component":"other.Goal","label":"Goal"}],"page":"app.Steps",""" +
+        """"status":"shown requests=1 renders=1","surface":"tiles"}""",
+      result("""{"cmd":"tiles","op":"show","component":".Steps"}"""),
+    )
+    assertTrue("tile show app.Steps" in app.sent)
+    app.sent.clear()
+    result("""{"cmd":"tiles","op":"remove","index":1}""")
+    assertEquals(
+      listOf("tile show other.Goal", "tile remove"),
+      app.sent.filter { " " in it && "list" !in it && "status" !in it },
+    )
+    app.answers["tile"] = "no tile"
+    assertContains(result("""{"cmd":"tiles"}"""), """"page":null,"surface"""")
+    assertContains(error("""{"cmd":"tiles","op":"next"}"""), "not next")
   }
 
   @Test
@@ -593,7 +684,7 @@ class AgloseBridgeTest {
     bridge.start(fresh = false)
     val app = apps.single().first
     fields("""{"cmd":"home"}""")
-    assertEquals("home", app.sent.last())
+    assertEquals(listOf("home", "launcher status"), app.sent.takeLast(2))
     assertEquals("app.Main", fields("""{"cmd":"launch"}""")["activity"]?.jsonPrimitive?.content)
     assertEquals(listOf("monkey", "-p", "app"), app.shells.last().take(3))
     fields("""{"cmd":"kill"}""")

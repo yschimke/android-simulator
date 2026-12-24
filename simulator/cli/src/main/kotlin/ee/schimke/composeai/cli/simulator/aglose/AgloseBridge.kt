@@ -177,12 +177,14 @@ internal class AgloseBridge(
       "logcat" -> log.handle(request)
       "quit" -> buildJsonObject { put("quit", "ok") }
       in AgloseShell.FIELDS -> shell.handle(cmd, request)
+      in AgloseWatch.FIELDS -> watch.handle(cmd, request)
       else -> device.handle(cmd, request)
     }
   }
 
-  private val device = AgloseDevice { app }
-  private val shell = AgloseShell { app }
+  private val watch = AgloseWatch { app }
+  private val device = AgloseDevice(watch) { app }
+  private val shell = AgloseShell(watch) { app }
 
   private fun info(): JsonObject {
     val info = app.info()
@@ -190,6 +192,7 @@ internal class AgloseBridge(
       put("backend", "aglose")
       put("package", info.packageName)
       info.activity?.let { put("activity", it) }
+      watch.surface()?.let { put("surface", it) }
       put("sdk", info.apiLevel)
       put("width", info.width)
       put("height", info.height)
@@ -451,7 +454,7 @@ internal class AgloseBridge(
         "broadcast" to ApksimBridge.INTENT_FIELDS,
         "logcat" to AgloseLog.FIELDS,
         "quit" to emptySet(),
-      ) + AgloseShell.FIELDS + AgloseDevice.FIELDS
+      ) + AgloseShell.FIELDS + AgloseDevice.FIELDS + AgloseWatch.FIELDS
 
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
@@ -481,7 +484,8 @@ internal class AgloseBridge(
           listOf("--permissions", value("--permissions") ?: "grant") +
           listOf("--device", "--locale", "--appearance", "--font-scale").flatMap { flag ->
             value(flag)?.let { listOf(flag, it) } ?: emptyList()
-          }
+          } +
+          listOf("--launcher").filter { it in rest }
       val window = "--window" in rest
       val frames =
         value("--frames")?.let(::File)
@@ -523,7 +527,7 @@ internal class AgloseBridge(
     private const val USAGE =
       """usage: android-simulator aglose-bridge <app.apk> [--apksim <launcher>] [--device NAME|WxH@D]
                                        [--locale xx-YY] [--appearance dark|light]
-                                       [--font-scale N] [--fresh]
+                                       [--font-scale N] [--fresh] [--launcher]
                                        [--permissions grant|deny|ask]
                                        [--frames FILE] [--window]
                                        [--keep-alive | --no-control]
@@ -540,6 +544,8 @@ ordinary options.
 --device NAME        apksim's device: phone (default), tablet, foldable, wear, 411x891@2, ...
 --locale, --appearance, --font-scale   as apksim's own
 --fresh              wipe the app's data first
+--launcher           on a watch, its own screens around the app: a watch face, the list of apps,
+                     notifications and tiles (not in the apksim build this version downloads)
 --permissions POLICY how the app's permission requests are answered: grant (default), deny, or
                      ask, which waits for the `permissions` command's `answer`
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format

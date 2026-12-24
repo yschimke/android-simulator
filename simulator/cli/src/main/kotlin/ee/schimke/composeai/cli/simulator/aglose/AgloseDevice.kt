@@ -26,7 +26,7 @@ import kotlinx.serialization.json.put
  * Replies keep the simulator's field names, but hold only what apksim says, so most have fewer
  * fields. What apksim cannot do is refused rather than half done.
  */
-internal class AgloseDevice(private val app: () -> AgloseApp) {
+internal class AgloseDevice(private val watch: AgloseWatch, private val app: () -> AgloseApp) {
 
   fun handle(cmd: String, request: JsonObject): JsonObject =
     when (cmd) {
@@ -53,7 +53,7 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
       "clipboard" -> clipboard(request)
       "permissions" -> permissions(request)
       "biometric" -> biometric(request)
-      "notifications" -> notifications()
+      "notifications" -> notifications(request)
       "notification" -> notification(request)
       "activities" -> activities()
       "recreate" -> {
@@ -490,7 +490,14 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
     return buildJsonObject { put("answer", act("biometrics")) }
   }
 
-  private fun notifications(): JsonObject {
+  private fun notifications(request: JsonObject): JsonObject {
+    when (val op = request.string("op")) {
+      null -> {}
+      "open" -> return watch.show("notifications")
+      "close" -> return watch.show("face")
+      "clear" -> act("notifications clear")
+      else -> throw IllegalArgumentException("notifications: `op` is open, close or clear, not $op")
+    }
     val json = String(Base64.getDecoder().decode(act("notifications shell")))
     val posted = Json.parseToJsonElement(json).jsonArray.map { it.jsonObject }
     return buildJsonObject {
@@ -500,22 +507,44 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
   }
 
   private fun notification(request: JsonObject): JsonObject {
-    val key = request.required("key")
+    val asked = request.required("key")
+    // A key holds the notification's tag, and a command's words end at a space.
+    val key =
+      if (asked.none(Char::isWhitespace)) asked
+      else "b64:" + Base64.getEncoder().encodeToString(asked.toByteArray())
     when (val op = request.string("op") ?: "tap") {
       "tap" -> act("notifications open $key")
       // apksim counts a notification's buttons from 1.
       "action" -> act("notifications action $key ${(request.int("index") ?: 0) + 1}")
+      "reply" -> reply(key, request)
       "dismiss" -> act("notifications dismiss $key")
       else ->
         throw IllegalArgumentException(
-          "notification: the aglose backend's `op` is tap, action or dismiss, not $op",
+          "notification: the aglose backend's `op` is tap, action, reply or dismiss, not $op",
         )
     }
-    return buildJsonObject { put("key", key) }
+    return buildJsonObject {
+      put("key", asked)
+      request.string("text")?.let { put("reply", it) }
+    }
+  }
+
+  /** apksim answers with the first button that takes a text; an `index` must be that one's. */
+  private fun reply(key: String, request: JsonObject) {
+    val text = request.required("text")
+    require(text.isNotBlank() && '\n' !in text) { "notification: apksim takes one line of text" }
+    request.int("index")?.let { index ->
+      // "1: Reply (takes a text: Yes, No) ; 2: Mark read"
+      val first =
+        act("notifications actions $key").split(BUTTON).indexOfFirst { " (takes a " in it }
+      require(index == first) { "notification: apksim replies by action $first, not $index" }
+    }
+    act("notifications reply $key $text")
   }
 
   /** "app.Detail=resumed; app.Main=stopped", the one on top first. */
   private fun activities(): JsonObject = buildJsonObject {
+    watch.surface()?.let { put("surface", it) }
     put(
       "activities",
       JsonArray(
@@ -620,8 +649,8 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
         "clipboard" to setOf("text"),
         "permissions" to setOf("grant", "deny", "answer", "reset"),
         "biometric" to setOf("answer", "enrolled"),
-        "notifications" to emptySet(),
-        "notification" to setOf("key", "op", "index"),
+        "notifications" to setOf("op"),
+        "notification" to setOf("key", "op", "index", "text"),
         "activities" to emptySet(),
         "recreate" to emptySet(),
         "services" to emptySet(),
@@ -674,6 +703,7 @@ internal class AgloseDevice(private val app: () -> AgloseApp) {
         "chanceOfPrecipitation",
         "uvIndex",
       )
+    private val BUTTON = Regex(""" ; (?=\d+: )""")
     private val PLUGS = listOf("ac", "usb", "wireless")
     private val BATTERY = Regex("""battery: (\d+)%, (\w+).*, saver (on|off)""")
     private val ROUTES = listOf("run", "bike", "drive")
