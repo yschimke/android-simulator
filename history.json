@@ -1,7 +1,52 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "3e08ed5dcf9155244b0aaf93cdbbc021bcd000f0",
+    "generatedFrom": "dcf7c99f57d10e5b9903d57593d6ae7019fe0735",
     "previews": {
+        "samples:inspected/activity__FaultActivity": {
+            "path": "renders/samples:inspected/activity__FaultActivity.png",
+            "versions": [
+                {
+                    "blob": "8eba41c6449562bb37bb6ea1ccf2ebb35216151e",
+                    "commit": "dcf7c99f57d10e5b9903d57593d6ae7019fe0735",
+                    "date": "2026-12-24T17:21:26Z",
+                    "sourceSha": "155e8a9d",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "samples:inspected/activity__MainActivity": {
+            "path": "renders/samples:inspected/activity__MainActivity.png",
+            "versions": [
+                {
+                    "blob": "c0097c5fb1cf43617b8629b23a98835dfdb6b08b",
+                    "commit": "dcf7c99f57d10e5b9903d57593d6ae7019fe0735",
+                    "date": "2026-12-24T17:21:26Z",
+                    "sourceSha": "155e8a9d",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "samples:inspected/ee.schimke.composeai.samples.inspected.MainActivityKt.InspectedScreenPreview": {
+            "path": "renders/samples:inspected/InspectedScreenPreview-a497c61b.png",
+            "versions": [
+                {
+                    "blob": "e692f8a4699dbd058d4f18d0694569f9ebcbc625",
+                    "commit": "dcf7c99f57d10e5b9903d57593d6ae7019fe0735",
+                    "date": "2026-12-24T17:21:26Z",
+                    "sourceSha": "155e8a9d",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
         "samples:redraw/activity__MainActivity": {
             "path": "renders/samples:redraw/activity__MainActivity.png",
             "versions": [
