@@ -71,9 +71,11 @@ val fetchPluginApi =
       listOf(
         "ActivityResultHandler",
         "ApksimPlugin",
+        "AppNatives",
         "BoundServiceHandler",
         "CommandHandler",
         "PluginContext",
+        "WindowScene",
       ),
     )
     checkout.set(providers.gradleProperty("android-simulator.apksimSource"))

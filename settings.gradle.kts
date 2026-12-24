@@ -92,6 +92,10 @@ include(":simulator-apksim-plugin-car")
 
 project(":simulator-apksim-plugin-car").projectDir = file("simulator/apksim-plugins/car")
 
+include(":simulator-apksim-plugin-xr")
+
+project(":simulator-apksim-plugin-xr").projectDir = file("simulator/apksim-plugins/xr")
+
 include(":simulator-mobile")
 
 project(":simulator-mobile").projectDir = file("simulator/mobile")
@@ -295,6 +299,10 @@ include(":samples:car")
 // A Car App Library app with a screen for each kind of template, and a map of its own: what
 // simulator/apksim-plugins/car/check.sh drives, not part of the published simulator.
 include(":samples:car-templates")
+
+// An app for a headset, of Jetpack XR's SceneCore, ARCore and Compose: what
+// simulator/apksim-plugins/xr/check.sh drives, not part of the published simulator.
+include(":samples:xr-panels")
 
 // Jetpack Compose Glimmer's demo app, ported from AndroidX to the published artifacts: a phone app
 // that projects the demos onto the AI glasses (sim.coo.ee's `glimmer-demos`), not part of the

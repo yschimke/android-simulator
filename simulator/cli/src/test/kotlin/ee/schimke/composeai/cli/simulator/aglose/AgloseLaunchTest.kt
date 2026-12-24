@@ -116,6 +116,12 @@ class AgloseLaunchTest {
   }
 
   @Test
+  fun `a headset is a screen of its panel's size, as apksim has no such device`() {
+    val bridge = bridge("a.apk", "--form-factor", "xr")
+    assertEquals(listOf("--device", "1024x640@2"), AgloseBridge.passed(bridge))
+  }
+
+  @Test
   fun `StrictMode and the leak detector go to a build that has them`() {
     val bridge = bridge("a.apk", "--strict-mode", "--detect-leaks")
     assertTrue(bridge.containsAll(listOf("--strict-mode", "--detect-leaks")), "$bridge")
