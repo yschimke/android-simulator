@@ -652,12 +652,11 @@ public final class XrScene {
     if (!spatial()) return List.of();
     Session s = frontSession();
     synchronized (XrScene.class) {
-      List<Node> shown = new ArrayList<>();
-      collect(s.scene.state, n -> n == s.window.state || n.content != null, shown);
+      List<Node> shown = withContent(s);
       List<int[]> sizes = new ArrayList<>();
       List<View> views = new ArrayList<>();
       for (Node n : shown) {
-        View v = n == s.window ? decor(front) : n.state.view();
+        View v = viewOf(s, n);
         views.add(v);
         sizes.add(v == null ? null : new int[] {v.getWidth(), v.getHeight(), v.getVisibility()});
       }
@@ -669,8 +668,7 @@ public final class XrScene {
       for (int i = 0; i < shown.size(); i++) {
         SceneNode n = shown.get(i).state;
         View v = views.get(i);
-        if (v == null || v.getWidth() == 0 || v.getHeight() == 0 || !n.shownIn(s.scene.state))
-          continue;
+        if (!isPanel(s, n, v)) continue;
         if (focused != null && n != focused) continue;
         Placement p = place(n, v, camera, focused != null);
         if (p != null) out.add(p);
@@ -690,6 +688,21 @@ public final class XrScene {
       laidOutSizes = sizes;
       return panels = out;
     }
+  }
+
+  private static List<Node> withContent(Session s) {
+    List<Node> out = new ArrayList<>();
+    collect(s.scene.state, n -> n == s.window.state || n.content != null, out);
+    return out;
+  }
+
+  private static View viewOf(Session s, Node n) {
+    return n == s.window ? decor(front) : n.state.view();
+  }
+
+  /** Whether the node is a panel in the scene, wherever the camera looks. */
+  private static boolean isPanel(Session s, SceneNode n, View v) {
+    return v != null && v.getWidth() > 0 && v.getHeight() > 0 && n.shownIn(s.scene.state);
   }
 
   private static SceneNode focused(List<Node> shown) {
@@ -962,16 +975,19 @@ public final class XrScene {
     return new Vec3(v[0], v[1], v[2]);
   }
 
-  /** What the ray meets first: a panel of the activity's scene. */
+  /** What the ray meets first: a panel of the activity's scene, also one the camera does not show. */
   public static HitTestResult hitTest(Activity activity, Vec3 origin, Vec3 direction, int filter) {
     float[] from = {origin.x, origin.y, origin.z},
         to = XrMath.unit(new float[] {direction.x, direction.y, direction.z});
     float best = Float.POSITIVE_INFINITY;
     float[] normal = null;
-    if (activity == front && (filter & XrExtensions.HIT_TEST_FILTER_INCLUDE_INSIDE_ACTIVITY) != 0) {
+    if (activity == front && spatial() && (filter & XrExtensions.HIT_TEST_FILTER_INCLUDE_INSIDE_ACTIVITY) != 0) {
       synchronized (XrScene.class) {
-        for (Placement p : panels()) {
-          float[] world = p.node.world(), metres = sizeInMetres(p.node, p.root);
+        Session s = frontSession();
+        for (Node n : withContent(s)) {
+          View v = viewOf(s, n);
+          if (!isPanel(s, n.state, v)) continue;
+          float[] world = n.state.world(), metres = sizeInMetres(n.state, v);
           float t = XrMath.meets(from, to, world, 2);
           if (Float.isNaN(t) || t >= best) continue;
           float[] at = XrMath.inside(world, XrMath.along(from, to, t));

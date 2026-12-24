@@ -70,10 +70,13 @@ val fetchPluginApi =
     types.set(
       listOf(
         "ActivityResultHandler",
+        "AddedDisplay",
         "ApksimPlugin",
+        "AppDisplay",
         "AppNatives",
         "BoundServiceHandler",
         "CommandHandler",
+        "DisplaySpec",
         "PluginContext",
         "WindowScene",
       ),

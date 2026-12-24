@@ -831,7 +831,11 @@ internal class AgloseBridge(
      * A headset's Home Space panel for an app that asks for no size, as the Android XR emulator's.
      */
     private const val XR_PANEL = "1024x640@2"
-    private val SURFACES = setOf("auto", XR, "glasses")
+    private const val GLASSES_SCREEN = "glasses"
+
+    /** The AI glasses' own screen, as their emulator's. */
+    private const val GLASSES_PANEL = "450x394@1"
+    private val SURFACES = setOf("auto", XR, GLASSES_SCREEN)
     private val NO_CAMERA = setOf("wear", "watch", "tv")
     private const val NO_ACTIVITY = "--no-activity"
     private const val ANIMATOR_SCALE = "animator_duration_scale"
@@ -862,13 +866,20 @@ internal class AgloseBridge(
     const val BESIDE = "--beside"
     const val LAUNCHER_ENV = "ANDROID_SIMULATOR_AGLOSE_APKSIM"
 
+    /** No touchscreen, and dark unless [args] say otherwise: glasses only add light. */
+    private fun additive(args: List<String>): List<String> =
+      listOf("--feature", "android.hardware.touchscreen=false") +
+        (if ("--appearance" in args) emptyList() else listOf("--appearance", "dark"))
+
     /** What of the bridge's own arguments apksim takes as they are. */
     internal fun passed(args: List<String>): List<String> = PASSED.flatMap { flag ->
       val value = args.indexOf(flag).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
       when {
         value == null -> emptyList()
-        // apksim has no such device: a screen of that size, and our plugin.
+        // apksim has no such devices: a screen of that size, and our plugin.
         flag == "--device" && value == XR -> listOf(flag, XR_PANEL)
+        flag == "--device" && value == GLASSES_SCREEN ->
+          listOf(flag, GLASSES_PANEL) + additive(args)
         else -> listOf(flag, value)
       }
     }
@@ -914,10 +925,16 @@ internal class AgloseBridge(
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.
           listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
-          listOf("--launcher", GLASSES).filter { it in rest } +
+          listOf("--launcher").filter { it in rest } +
           listOf(AgloseGoogle.FLAG).filter { playServices } +
           (if (CAR in rest) listOf(PLUGIN, plugin("car").path) else emptyList()) +
           (if (value("--device") == XR) listOf(PLUGIN, plugin("xr").path) else emptyList()) +
+          (if (GLASSES in rest || value("--device") == GLASSES_SCREEN) {
+            listOf(PLUGIN, plugin("glasses").path)
+          } else emptyList()) +
+          (if (value("--device") == GLASSES_SCREEN) {
+            listOf(PLUGIN_OPTION, "glasses.screen=device")
+          } else emptyList()) +
           // `theme`, `leaks` and `strictMode`. A plugin makes a start cold, as the Play services
           // do.
           (if (playServices || STRICT in rest || AgloseLeaks.DETECT in rest)
@@ -1016,6 +1033,15 @@ internal class AgloseBridge(
     private fun plugin(id: String): File =
       SimulatorRuntimeSupport.locateSidecarJars(PLUGINS).firstOrNull { it.name == "$id.jar" }
         ?: fail("no apksim plugin $id: this install has no $PLUGINS/$id.jar")
+
+    /**
+     * Whether [launcher]'s apksim has the hooks that the car, XR and glasses plugins need: it reads
+     * the last of them.
+     */
+    fun takesSurfaces(launcher: File): Boolean = runCatching {
+      "nativePackages" in launcher.readText()
+    }
+      .getOrDefault(false)
 
     /** Whether [launcher]'s apksim puts several apps on a device with no window. */
     fun takesSeveral(launcher: File): Boolean = runCatching {

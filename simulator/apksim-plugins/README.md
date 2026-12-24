@@ -24,6 +24,7 @@ control commands, so `AgloseBridge` sends them as any other.
 | Plugin | What it is |
 | --- | --- |
 | [`car`](car/README.md) | A car's host for Car App Library apps |
+| [`glasses`](glasses/README.md) | AI glasses for Jetpack Projected and Compose Glimmer apps |
 | [`xr`](xr/README.md) | An Android XR headset for Jetpack XR apps |
 | [`inspect`](inspect/README.md) | What looks into a running app: StrictMode, leaked activities, the Material theme |
 

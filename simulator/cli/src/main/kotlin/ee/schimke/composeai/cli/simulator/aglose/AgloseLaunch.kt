@@ -66,8 +66,12 @@ internal sealed interface AgloseLaunch {
       // `--dwf-runtime` went when the faces came: before, a face was bound and not drawn.
       watchFaces: () -> Boolean = { takes(env, "--watchface") && !takes(env, "--dwf-runtime") },
       traitsOf: (File) -> Traits = ::traits,
-      // The builds that have it also have the headset, the glasses' own screen and a car's host.
-      glasses: () -> Boolean = { takes(env, AgloseBridge.GLASSES) },
+      // Whether the plugins that are a car, a headset or glasses have the hooks they need.
+      surfaces: () -> Boolean = {
+        env(AgloseBridge.LAUNCHER_ENV)
+          ?.ifBlank { null }
+          ?.let { AgloseBridge.takesSurfaces(File(it)) } ?: false
+      },
       stopsClock: () -> Boolean = {
         env(AgloseBridge.LAUNCHER_ENV)?.ifBlank { null }?.let { AgloseClock.stops(File(it)) }
           ?: false
@@ -111,7 +115,7 @@ internal sealed interface AgloseLaunch {
             watchScreens,
             watchFaces,
             traitsOf,
-            glasses,
+            surfaces,
             stopsClock,
             cutouts,
             plugins,
@@ -147,7 +151,7 @@ internal sealed interface AgloseLaunch {
       watchScreens: () -> Boolean,
       watchFaces: () -> Boolean,
       traitsOf: (File) -> Traits,
-      glasses: () -> Boolean,
+      surfaces: () -> Boolean,
       stopsClock: () -> Boolean,
       cutouts: () -> Boolean,
       plugins: () -> Boolean,
@@ -369,7 +373,7 @@ internal sealed interface AgloseLaunch {
           ?.let { throw Unsupported("apksim takes no ${it.key} with several apps on the device") }
       }
       val shape = form ?: runCatching { formFactorOf(file) }.getOrNull()
-      if (shape in SURFACES && !glasses()) {
+      if (shape in SURFACES && !surfaces()) {
         throw Unsupported(
           "this apksim build has no ${shape!!.id} device; name one with ${AgloseBridge.LAUNCHER_ENV}",
         )
@@ -439,7 +443,7 @@ internal sealed interface AgloseLaunch {
           if (shape == ApkFormFactor.GLIMMER) {
             addAll(listOf("--activity", traits.projectedActivity))
           } else if (shape != ApkFormFactor.XR && shape != ApkFormFactor.CAR) {
-            if (glasses()) add(AgloseBridge.GLASSES)
+            if (surfaces()) add(AgloseBridge.GLASSES)
           }
         }
         if (shape == ApkFormFactor.CAR && traits.carApp) add(AgloseBridge.CAR)

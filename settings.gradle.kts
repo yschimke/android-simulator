@@ -100,6 +100,10 @@ include(":simulator-apksim-plugin-inspect")
 
 project(":simulator-apksim-plugin-inspect").projectDir = file("simulator/apksim-plugins/inspect")
 
+include(":simulator-apksim-plugin-glasses")
+
+project(":simulator-apksim-plugin-glasses").projectDir = file("simulator/apksim-plugins/glasses")
+
 include(":simulator-mobile")
 
 project(":simulator-mobile").projectDir = file("simulator/mobile")
@@ -311,6 +315,10 @@ include(":samples:xr-panels")
 // A Material 3 app with what simulator/apksim-plugins/inspect/check.sh looks for: slow calls, things
 // left open, an activity it holds on to. Not part of the published simulator.
 include(":samples:inspected")
+
+// A phone app with a screen on AI glasses: what simulator/apksim-plugins/glasses/check.sh drives,
+// not part of the published simulator.
+include(":samples:ai-glasses")
 
 // Jetpack Compose Glimmer's demo app, ported from AndroidX to the published artifacts: a phone app
 // that projects the demos onto the AI glasses (sim.coo.ee's `glimmer-demos`), not part of the

@@ -21,7 +21,7 @@ class AgloseLaunchTest {
     formatFace: Boolean = false,
     runtime: File? = null,
     traits: AgloseLaunch.Traits = AgloseLaunch.Traits(),
-    glasses: Boolean = true,
+    surfaces: Boolean = true,
     stopsClock: Boolean = true,
     cutouts: Boolean = true,
     plugins: Boolean = true,
@@ -40,7 +40,7 @@ class AgloseLaunchTest {
       watchScreens = { watchScreens },
       watchFaces = { watchFaces },
       traitsOf = { traits },
-      glasses = { glasses },
+      surfaces = { surfaces },
       stopsClock = { stopsClock },
       cutouts = { cutouts },
       plugins = { plugins },
@@ -129,6 +129,17 @@ class AgloseLaunchTest {
   fun `a headset is a screen of its panel's size, as apksim has no such device`() {
     val bridge = bridge("a.apk", "--form-factor", "xr")
     assertEquals(listOf("--device", "1024x640@2"), AgloseBridge.passed(bridge))
+  }
+
+  @Test
+  fun `the glasses' own screen is dark and has no touchscreen`() {
+    val screen = listOf("--device", "450x394@1", "--feature", "android.hardware.touchscreen=false")
+    assertEquals(
+      screen + listOf("--appearance", "dark"),
+      AgloseBridge.passed(bridge("a.apk", "--form-factor", "glimmer")),
+    )
+    val light = bridge("a.apk", "--form-factor", "glimmer", "--qualifiers", "notnight")
+    assertEquals(screen + listOf("--appearance", "light"), AgloseBridge.passed(light))
   }
 
   @Test
@@ -449,10 +460,10 @@ class AgloseLaunchTest {
     assertEquals(started("--device", "auto"), bridge(*args, form = ApkFormFactor.CAR))
 
     for (form in listOf(ApkFormFactor.XR, ApkFormFactor.GLIMMER, ApkFormFactor.CAR)) {
-      val old = of(*args, "--backend", "aglose", form = form, glasses = false)
+      val old = of(*args, "--backend", "aglose", form = form, surfaces = false)
       assertContains(assertIs<AgloseLaunch.Refused>(old).message, "has no ${form.id} device")
     }
-    val phone = of(*args, "--backend", "aglose", traits = projected, glasses = false)
+    val phone = of(*args, "--backend", "aglose", traits = projected, surfaces = false)
     assertEquals(started(), assertIs<AgloseLaunch.Aglose>(phone).bridgeArgs)
   }
 
