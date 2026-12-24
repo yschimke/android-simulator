@@ -174,7 +174,8 @@ internal class AgloseBridge(
       "rotate" -> act("rotate ${request.string("value") ?: "right"}")
       "resize" -> resize(request)
       "wait" -> settle(request)
-      "restart" -> restart(request)
+      "restart" -> restart(request.boolean("keepData") ?: (request.boolean("clearData") != true))
+      "clearData" -> restart(keepData = false)
       "device" -> device.handle(cmd, request).also { size = null }
       "startActivity" -> am(listOf("start", "-W"), request)
       "startService" -> am(listOf("start-service"), request)
@@ -187,6 +188,7 @@ internal class AgloseBridge(
       in AgloseHealth.FIELDS -> health.handle(request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
       in AgloseHttp.FIELDS -> http.handle(request)
+      in AgloseFiles.FIELDS -> files.handle(request)
       else -> device.handle(cmd, request)
     }
   }
@@ -198,6 +200,7 @@ internal class AgloseBridge(
   private val health = AgloseHealth { app }
   private val media = AgloseMedia(event = ::emit) { app }
   private val http = AgloseHttp(event = ::emit) { app }
+  private val files = AgloseFiles { app }
 
   private fun info(): JsonObject {
     val info = app.info()
@@ -387,8 +390,7 @@ internal class AgloseBridge(
   }
 
   /** The app's process again; its data is kept unless `keepData` is false. */
-  private fun restart(request: JsonObject): JsonObject {
-    val keepData = request.boolean("keepData") ?: (request.boolean("clearData") != true)
+  private fun restart(keepData: Boolean): JsonObject {
     val start = System.nanoTime()
     close()
     app = started(fresh = !keepData)
@@ -463,6 +465,7 @@ internal class AgloseBridge(
         "resize" to setOf("widthDp", "heightDp", "density"),
         "wait" to setOf("until", "ms", "settleMs", "quietMs"),
         "restart" to setOf("keepData", "clearData"),
+        "clearData" to emptySet(),
         "startActivity" to ApksimBridge.INTENT_FIELDS,
         "startService" to ApksimBridge.INTENT_FIELDS,
         "broadcast" to ApksimBridge.INTENT_FIELDS,
@@ -475,7 +478,8 @@ internal class AgloseBridge(
         AgloseFace.FIELDS +
         AgloseHealth.FIELDS +
         AgloseMedia.FIELDS +
-        AgloseHttp.FIELDS
+        AgloseHttp.FIELDS +
+        AgloseFiles.FIELDS
 
     private val NO_CAMERA = setOf("wear", "watch", "tv")
     const val PROCESSES = "--processes"

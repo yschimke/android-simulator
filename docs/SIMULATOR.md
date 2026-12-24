@@ -271,6 +271,9 @@ error here too.
   writes Motion-JPEG, which the host's `ffmpeg` makes an MP4 or GIF of when it stops. Without
   `ffmpeg`, or with an `.avi` path, the AVI itself is kept. Turning or resizing the display ends the
   movie there, and the next `stop` keeps what it has.
+- The app's storage: `files` (every `op`; its data and `/sdcard`, not `/data/local/tmp` or a USB
+  drive), read and written in apksim's folders on this machine, and `clearData`, after which the app
+  starts again with none.
 - [What the app sends](#inspecting-traffic), `http`: `record`, `clear`, `exchange`, `limit`, `har` (a
   path) and `routes`, `addRoute`, `clearRoutes`, with the `http` event. apksim's own inspector reads
   the traffic, so some things differ. Requests to `localhost` and `127.0.0.1` are neither listed nor

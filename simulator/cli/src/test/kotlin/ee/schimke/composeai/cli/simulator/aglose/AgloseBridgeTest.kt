@@ -1067,4 +1067,43 @@ class AgloseBridgeTest {
       rules(apps.last().first),
     )
   }
+
+  @Test
+  fun `the app's files are those of apksim's folders on this machine`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    val data = tmp.root.resolve("a slot").apply { mkdirs() }
+    data.resolve(".lock").writeText("")
+    app.answers["stats"] = "frames=1 pid=2 data=$data clockAheadMs=0 lastDown=none"
+    val pkg = app.info().packageName
+    fields("""{"cmd":"files","op":"write","path":"files/a.txt","text":"hi"}""")
+    fields("""{"cmd":"files","op":"write","path":"/sdcard/Download/b","base64":"/w=="}""")
+    assertEquals("hi", data.resolve("files/a.txt").readText())
+    assertEquals(1, tmp.root.resolve("a slot.device/sdcard/Download/b").length())
+    val read = fields("""{"cmd":"files","op":"read","path":"/data/data/$pkg/files/a.txt"}""")
+    assertEquals("hi", read["text"]?.jsonPrimitive?.content)
+    assertEquals(
+      "/w==",
+      fields("""{"cmd":"files","op":"read","path":"/storage/emulated/0/Download/b"}""")["base64"]
+        ?.jsonPrimitive
+        ?.content,
+    )
+    val names =
+      fields("""{"cmd":"files","op":"list","recursive":true}""").getValue("entries").jsonArray.map {
+        it.jsonObject.getValue("name").jsonPrimitive.content
+      }
+    assertEquals(listOf("files", "files/a.txt"), names)
+    val out = tmp.root.resolve("out").apply { mkdirs() }
+    fields("""{"cmd":"files","op":"pull","path":"files","to":"$out"}""")
+    assertEquals("hi", out.resolve("files/a.txt").readText())
+    fields("""{"cmd":"files","op":"push","path":"files","from":"$out/files/a.txt"}""")
+    assertTrue("climbs out" in error("""{"cmd":"files","op":"read","path":"../out/files/a.txt"}"""))
+    assertTrue("outside" in error("""{"cmd":"files","op":"list","path":"/etc"}"""))
+    assertTrue("recursively" in error("""{"cmd":"files","op":"delete","path":"files"}"""))
+    assertTrue("whole" in error("""{"cmd":"files","op":"delete","path":".","recursive":true}"""))
+    fields("""{"cmd":"files","op":"delete","path":"files","recursive":true}""")
+    assertEquals(listOf(".lock"), data.list()?.toList())
+    fields("""{"cmd":"clearData"}""")
+    assertEquals(2, apps.size)
+  }
 }
