@@ -214,6 +214,7 @@ dependencies {
   add("apksimPlugins", project(":simulator-apksim-plugin-car"))
   add("apksimPlugins", project(":simulator-apksim-plugin-xr"))
   add("apksimPlugins", project(":simulator-apksim-plugin-inspect"))
+  add("apksimPlugins", project(":simulator-apksim-plugin-play-services"))
   add(
     "simulatorApksimPeer",
     project(mapOf("path" to ":simulator-apksim-peer", "configuration" to "apksimPeerDex")),
