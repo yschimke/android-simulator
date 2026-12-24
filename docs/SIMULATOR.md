@@ -942,7 +942,10 @@ is laid out like a remote and presses its keys as `key` does: the round D-pad wi
 (`DPAD_UP`, `DPAD_LEFT`, `DPAD_CENTER`, `DPAD_RIGHT`, `DPAD_DOWN`), then Back, Home (which goes home
 only with `--launcher`) and Play / pause, with the last key pressed beneath them. An agent presses
 one with `{"cmd":"controls","op":"set","panel":"tv-remote","key":"DPAD_DOWN","value":true}`, or
-with `key` directly.
+with `key` directly. `tap` is a touch, which an app made for the remote (Compose for TV's buttons and
+cards among them) ignores, as on a device. To use a control by its name,
+`{"cmd":"focus","op":"to","label":"Settings"}` moves focus to it with the D-pad and
+`{"cmd":"focus","op":"activate"}` presses OK.
 
 **Glimmer.** Jetpack Compose Glimmer is plain Compose: the app runs as is, on the glasses display, a
 pure-black additive canvas, and its cards and list items answer `tap`. On glasses a person
@@ -1402,7 +1405,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `update` | `apk`, `keepData`? (true), `settle`? (true) | another APK (a rebuild) in a fresh simulator JVM, as `adb install -r` |
 | `reload` | `full`?, `keepData`? (true), `settle`? (true) | with `--project`: compiles the edit and restarts the app on the changed classes; see [Live reload](#live-reload) |
 | `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
-| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
+| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), its `AndroidKeyStore` keys (`keystore.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
 | `snapshot` | `save`, `overwrite`, `list`, `all`, `delete` | named full-state snapshots: `save` keeps what `snapshotData` copies (data, external storage, Play services data, permissions, app settings) under a name, per package, with the app's versionCode and the launch's `--state` document; `overwrite` replaces one of that name. `list` (the default; `all` for every package) and `delete`. `launch --from-snapshot <name>` starts from one, before `Application.onCreate()`, warning when it was saved by another versionCode |
 | `quit` | | exits |
 <!-- control-protocol: end -->
@@ -1616,8 +1619,10 @@ whether the app is signed in and the picker's policy.
 `KeyGenerator` (AES, HMAC) and `KeyPairGenerator` (EC, RSA, each with a self-signed `CN=fake`
 certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKey` and
 `EncryptedSharedPreferences` and Tink's Android keysets start. The keys are software keys in memory:
-the spec's purposes, user-authentication requirement and attestation are not enforced, and a
-`restart` starts with an empty keystore.
+the spec's purposes, user-authentication requirement and attestation are not enforced. They are the
+device's: `restart`, `update` and a named snapshot carry them with the app's data (`keystore.json`,
+the keys in the clear), so what the app encrypted can still be read. `clearData`, `keepData: false`
+and `restore`, which is a new phone, start with an empty keystore.
 
 #### Credential Manager on a watch
 
@@ -6455,7 +6460,7 @@ replaced without ending the session or the client's connection:
 - **`restart`** starts the app again in a fresh simulator JVM from the same converted classes. It is
   a new process, as after `am force-stop` on a device, but statics, singletons and in-memory state
   are really gone. Its data is kept: the old simulator copies its data directory and external
-  storage (`snapshotData`), and the new one restores them before the `Application` and its
+  storage and its keystore keys (`snapshotData`), and the new one restores them before the `Application` and its
   providers are created. `"keepData":false` starts from a clean install.
 - **`update`** `{"apk":…}` does the same with another APK, usually a rebuild of the running one,
   as `adb install -r` does. Its classes come from the conversion cache: a hit when that exact APK
@@ -7648,6 +7653,9 @@ How the pieces fit:
   actions). Passing `switchAccess: true` restricts scanning to actionable controls. Real keyboard
   and D-pad focus traversal (`Tab`, `Shift+Tab`, arrows, `Enter`/`Space`) works on phones, tablets
   and ChromeOS form factors, with the `focus` command reporting focus traps and invisible focus.
+  On a TV, whose remote has no Tab key, `focus`'s `to` and `audit` walk with the D-pad instead,
+  towards the control when it is on the screen, and `activate` presses OK (`DPAD_CENTER`). Left and
+  right also change a focused slider, so a walk over one can move it.
   Scenarios support `a11yNext`, `a11yPrevious`, `a11yTo`, `a11yActivate`, `a11yScroll`, and
   `expect.announced`, and any label-based scenario can be rerun unchanged with
   `--input-mode screen-reader`, `--input-mode keyboard`, or `--input-mode switch`; the report

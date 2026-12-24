@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
@@ -8,13 +9,16 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -25,10 +29,16 @@ import org.json.JSONObject;
  * <p>Drives real Android input focus via {@link KeyEvent}s ({@code KEYCODE_TAB}, {@code
  * Shift+TAB}, {@code DPAD_*}, {@code KEYCODE_ENTER}) through {@link Displays#inject}, inspects the
  * focused view or Compose virtual node, and detects focus traps and invisible focus.
+ *
+ * <p>A TV's remote has no Tab key, and Tab doesn't go where the D-pad does, so on a TV {@code to}
+ * and {@code audit} walk with the D-pad ({@link DpadWalk}) and {@code activate} presses OK.
  */
 final class KeyboardFocus {
 
   private static final int DEFAULT_MAX_STEPS = 64;
+
+  /** Each control is left four ways, so a D-pad walk of a screen takes more presses than Tab's. */
+  private static final int DEFAULT_DPAD_STEPS = 256;
 
   /** Snapshot of the currently keyboard-focused control (real View or Compose virtual node). */
   static final class FocusedNode {
@@ -112,7 +122,10 @@ final class KeyboardFocus {
    * <p>Operations ({@code op}): {@code current}, {@code next}, {@code previous}, {@code direction},
    * {@code to}, {@code activate}, {@code audit}, {@code report}, {@code clear}.
    */
-  JSONObject command(JSONObject c, int displayId, Runnable pump) throws JSONException {
+  JSONObject command(
+      JSONObject c, int displayId, Runnable pump, Supplier<List<Hierarchy.Node>> screen)
+      throws JSONException {
+    boolean remote = FormFactor.current() == FormFactor.TV;
     String op = c.optString("op", "current").toLowerCase(Locale.ROOT);
     switch (op) {
       case "current":
@@ -131,12 +144,16 @@ final class KeyboardFocus {
       case "direction":
         return stepKey(dpadKeyFor(c.getString("direction")), 0, c.optInt("count", 1), displayId, pump);
       case "to":
-        return moveTo(c, displayId, pump);
+        return remote
+            ? moveToByDpad(c, displayId, pump, screen)
+            : moveTo(c, displayId, pump);
       case "activate":
       case "click":
-        return activate(c, displayId, pump);
+        return activate(c, displayId, pump, remote ? "DPAD_CENTER" : "ENTER");
       case "audit":
-        return audit(c.optInt("maxSteps", DEFAULT_MAX_STEPS), displayId, pump);
+        return remote
+            ? auditByDpad(c.optInt("maxSteps", DEFAULT_DPAD_STEPS), displayId, pump)
+            : audit(c.optInt("maxSteps", DEFAULT_MAX_STEPS), displayId, pump);
       case "report":
         return report();
       case "clear":
@@ -233,27 +250,218 @@ final class KeyboardFocus {
       }
       visited.put(cur.key, cur);
     }
-    String targetDesc = label != null ? "\"" + label + "\"" : c.toString();
+    return unreachable(
+        label != null ? "\"" + label + "\"" : c.toString(),
+        "keyboard Tab",
+        new ArrayList<>(visited.values()));
+  }
+
+  /** Records that [target] wasn't found by [traversal], which did reach [nodes], and fails. */
+  private JSONObject unreachable(String target, String traversal, List<FocusedNode> nodes) {
     List<String> reached = new ArrayList<>();
-    for (FocusedNode n : visited.values()) reached.add(n.label());
+    for (FocusedNode n : nodes) reached.add(n.label());
     JSONObject record =
         new Protocol.Json()
-            .put("target", targetDesc)
+            .put("target", target)
             .put("mode", "keyboard")
             .put("reachedCount", reached.size())
             .object();
     unreachable.add(record);
+    String message = target + " is unreachable by " + traversal + " traversal";
     Findings.report(
         "a11y.unreachable",
-        "keyboard:" + targetDesc,
-        targetDesc + " is unreachable by keyboard Tab traversal (reached: " + reached + ")",
+        "keyboard:" + target,
+        message + " (reached: " + reached + ")",
         "high",
         record);
-    throw new IllegalStateException(
-        targetDesc + " is unreachable by keyboard Tab traversal; reached: " + reached);
+    throw new IllegalStateException(message + "; reached: " + reached);
   }
 
-  private JSONObject activate(JSONObject c, int displayId, Runnable pump) {
+  /** {@link #moveTo} with a TV's remote. */
+  private JSONObject moveToByDpad(
+      JSONObject c, int displayId, Runnable pump, Supplier<List<Hierarchy.Node>> screen)
+      throws JSONException {
+    String label = c.has("label") ? c.getString("label") : null;
+    int maxSteps = c.optInt("maxSteps", DEFAULT_DPAD_STEPS);
+    DpadWalk walk = new DpadWalk(displayId, pump);
+    for (int step = 0; ; step++) {
+      FocusedNode cur = walk.current();
+      if (cur != null && matches(cur, label, c)) {
+        return new Protocol.Json().put("steps", step).put("focused", cur.toJson()).object();
+      }
+      if (step == maxSteps || !walk.press(centerOf(screen.get(), label, c))) break;
+    }
+    return unreachable(label != null ? "\"" + label + "\"" : c.toString(), "D-pad", walk.reached());
+  }
+
+  /** Where the control [c] asks for is drawn, or null when it isn't on the screen (yet). */
+  private static Point centerOf(List<Hierarchy.Node> nodes, String label, JSONObject c)
+      throws JSONException {
+    for (Hierarchy.Node node : nodes) {
+      FocusedNode seen =
+          new FocusedNode(
+              "", node.cls, node.text, node.desc, node.hint, node.id, node.bounds, true, false,
+              false, false, false);
+      if (!node.bounds.isEmpty() && matches(seen, label, c)) {
+        return new Point(node.bounds.centerX(), node.bounds.centerY());
+      }
+      Point inside = centerOf(node.children, label, c);
+      if (inside != null) return inside;
+    }
+    return null;
+  }
+
+  /** {@link #audit} with a TV's remote: every control the D-pad reaches from the focused one. */
+  private JSONObject auditByDpad(int maxSteps, int displayId, Runnable pump) {
+    DpadWalk walk = new DpadWalk(displayId, pump);
+    int steps = 0;
+    while (steps < maxSteps && walk.press(null)) steps++;
+    JSONArray nodes = new JSONArray();
+    JSONArray invisible = new JSONArray();
+    for (FocusedNode node : walk.reached()) {
+      nodes.put(node.toJson());
+      if (!node.visible) invisible.put(node.toJson());
+    }
+    JSONArray traps = new JSONArray();
+    for (FocusedNode node : walk.traps()) {
+      traps.put(recordFocusTrap(node, "D-pad focus trapped on " + node.label()));
+    }
+    return new Protocol.Json()
+        .put("count", walk.reached().size())
+        .put("nodes", nodes)
+        .put("focusTraps", traps)
+        .put("invisibleFocus", invisible)
+        .object();
+  }
+
+  /**
+   * Explores a screen with the D-pad, a press at a time. It remembers where each direction led from
+   * each control, tries the directions not yet tried from the focused one, and once there are none
+   * goes back, along the presses it knows, to the nearest control that has some left. What a press
+   * did is always read back rather than assumed: a list scrolls, and a focus group can send focus
+   * to the item it last had.
+   */
+  private final class DpadWalk {
+    private final int[] keyCodes = {
+      KeyEvent.KEYCODE_DPAD_DOWN,
+      KeyEvent.KEYCODE_DPAD_RIGHT,
+      KeyEvent.KEYCODE_DPAD_LEFT,
+      KeyEvent.KEYCODE_DPAD_UP
+    };
+
+    private final int displayId;
+    private final Runnable pump;
+    private final Map<String, FocusedNode> reached = new LinkedHashMap<>();
+
+    /** By control, where each direction tried led: its own key when focus stayed. */
+    private final Map<String, Map<Integer, String>> led = new HashMap<>();
+
+    private FocusedNode current;
+
+    DpadWalk(int displayId, Runnable pump) {
+      this.displayId = displayId;
+      this.pump = pump;
+      arrive();
+    }
+
+    FocusedNode current() {
+      return current;
+    }
+
+    List<FocusedNode> reached() {
+      return new ArrayList<>(reached.values());
+    }
+
+    /** Controls that the D-pad got to and can't leave. */
+    List<FocusedNode> traps() {
+      List<FocusedNode> traps = new ArrayList<>();
+      if (reached.size() < 2) return traps;
+      for (FocusedNode node : reached.values()) {
+        Map<Integer, String> from = led.get(node.key);
+        if (from.size() == keyCodes.length
+            && from.values().stream().allMatch(node.key::equals)) {
+          traps.add(node);
+        }
+      }
+      return traps;
+    }
+
+    /** Presses the next key, preferring those towards [target]; false when nothing is left. */
+    boolean press(Point target) {
+      if (current == null) {
+        // Nothing has focus, and the first press only gives it to the default control.
+        sendKey(KeyEvent.KEYCODE_DPAD_DOWN, 0, displayId, pump);
+        arrive();
+        return current != null;
+      }
+      Integer keyCode = nextKey(target);
+      if (keyCode == null) return false;
+      String from = current.key;
+      sendKey(keyCode, 0, displayId, pump);
+      arrive();
+      led.get(from).put(keyCode, current == null ? from : current.key);
+      return true;
+    }
+
+    private void arrive() {
+      current = inspectFocused(displayId);
+      if (current == null) return;
+      if (!current.visible) recordInvisible(current);
+      reached.putIfAbsent(current.key, current);
+      led.computeIfAbsent(current.key, key -> new HashMap<>());
+    }
+
+    private Integer nextKey(Point target) {
+      Integer untried = untried(current, target);
+      if (untried != null) return untried;
+      // Breadth first over the known presses, keeping the first press of each path.
+      Map<String, Integer> firstPress = new HashMap<>();
+      ArrayDeque<String> queue = new ArrayDeque<>();
+      queue.add(current.key);
+      while (!queue.isEmpty()) {
+        String key = queue.remove();
+        for (Map.Entry<Integer, String> press : led.get(key).entrySet()) {
+          String to = press.getValue();
+          if (to.equals(current.key) || firstPress.containsKey(to)) continue;
+          int first = key.equals(current.key) ? press.getKey() : firstPress.get(key);
+          if (untried(reached.get(to), target) != null) return first;
+          firstPress.put(to, first);
+          queue.add(to);
+        }
+      }
+      return null;
+    }
+
+    private Integer untried(FocusedNode node, Point target) {
+      Integer best = null;
+      int bestTowards = 0;
+      for (int keyCode : keyCodes) {
+        if (led.get(node.key).containsKey(keyCode)) continue;
+        int towards = target == null ? 0 : towards(node.bounds, target, keyCode);
+        if (best == null || towards > bestTowards) {
+          best = keyCode;
+          bestTowards = towards;
+        }
+      }
+      return best;
+    }
+
+    /** How far [keyCode]'s direction has to go from [from] to [target]; negative when away. */
+    private int towards(Rect from, Point target, int keyCode) {
+      switch (keyCode) {
+        case KeyEvent.KEYCODE_DPAD_UP:
+          return from.centerY() - target.y;
+        case KeyEvent.KEYCODE_DPAD_DOWN:
+          return target.y - from.centerY();
+        case KeyEvent.KEYCODE_DPAD_LEFT:
+          return from.centerX() - target.x;
+        default:
+          return target.x - from.centerX();
+      }
+    }
+  }
+
+  private JSONObject activate(JSONObject c, int displayId, Runnable pump, String defaultKey) {
     FocusedNode cur = inspectFocused(displayId);
     if (cur == null) {
       throw new IllegalStateException("no control has keyboard focus to activate");
@@ -267,7 +475,7 @@ final class KeyboardFocus {
           .put("via", "focus")
           .object();
     }
-    String keyName = c.optString("key", "ENTER").toUpperCase(Locale.ROOT);
+    String keyName = c.optString("key", defaultKey).toUpperCase(Locale.ROOT);
     int code =
         keyName.equals("SPACE")
             ? KeyEvent.KEYCODE_SPACE
