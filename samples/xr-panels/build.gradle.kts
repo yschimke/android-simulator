@@ -40,6 +40,8 @@ dependencies {
   implementation(platform(libs.compose.bom.stable))
   implementation(libs.activity.compose)
   implementation(libs.compose.material3)
+  implementation(libs.compose.ui.tooling.preview)
+  debugImplementation(libs.compose.ui.tooling)
   implementation(libs.xr.scenecore)
   implementation(libs.xr.arcore)
   implementation(libs.xr.compose)

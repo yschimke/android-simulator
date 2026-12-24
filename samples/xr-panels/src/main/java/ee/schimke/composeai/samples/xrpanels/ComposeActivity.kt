@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.xr.compose.platform.LocalSession
 import androidx.xr.compose.platform.LocalSpatialCapabilities
@@ -44,18 +46,24 @@ class ComposeActivity : ComponentActivity() {
         }
       } else {
         val session = LocalSession.current
-        Surface {
-          Column {
-            Text("Compose in Home Space")
-            Button({ session?.scene?.requestFullSpaceMode() }) { Text("Expand") }
-          }
-        }
+        HomeSpace(onExpand = { session?.scene?.requestFullSpaceMode() })
       }
     }
   }
 }
 
-@androidx.compose.runtime.Composable
+@Composable
+private fun HomeSpace(onExpand: () -> Unit) {
+  Surface {
+    Column {
+      Text("Compose in Home Space")
+      Button(onExpand) { Text("Expand") }
+    }
+  }
+}
+
+/** What each panel shows in Full Space. */
+@Composable
 private fun Counter(name: String) {
   var count by remember { mutableIntStateOf(0) }
   Surface {
@@ -64,4 +72,16 @@ private fun Counter(name: String) {
       Button({ count++ }) { Text("Add to $name") }
     }
   }
+}
+
+@Preview
+@Composable
+private fun HomeSpacePreview() {
+  HomeSpace(onExpand = {})
+}
+
+@Preview(widthDp = 420, heightDp = 360)
+@Composable
+private fun PanelPreview() {
+  Counter("First")
 }
