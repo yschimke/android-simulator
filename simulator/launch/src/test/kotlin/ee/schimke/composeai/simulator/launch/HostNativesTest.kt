@@ -3,11 +3,11 @@ package ee.schimke.composeai.simulator.launch
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import org.junit.Rule
+import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /** [HostNatives.fromDirectory]: the launcher's read of a provisioned directory. */
