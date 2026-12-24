@@ -203,7 +203,7 @@
     sel.onchange = () => {
       if (sel.value) params.set('backend', sel.value); else params.delete('backend');
       history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
-      describeBackend(); renderPlan();
+      describeBackend(); initPlan(planModes, available.find((d) => plan.get(d).shown));
     };
     $('sim-backend-wrap').hidden = false;
     describeBackend();
@@ -214,7 +214,7 @@
   const NAMES = { phone: 'Phone', watch: 'Watch', tv: 'TV', glimmer: 'Glasses', xr: 'XR', quest: 'Quest', car: 'Car' };
   const ADD_NAMES = { phone: 'phone', watch: 'watch', tv: 'TV', glimmer: 'glasses', xr: 'XR', quest: 'Quest', car: 'car' };
   const ANDROID = { 33: '13', 34: '14', 35: '15', 36: '16', 37: '17' };
-  let available = [], pairable = false, stageInfo = null, sessionDevices = null;
+  let planModes = [], available = [], pairable = false, stageInfo = null, sessionDevices = null;
   // device -> { shown, profile, sdk, state: idle | queued | starting | running, initial, since, error }
   const plan = new Map();
   const cards = new Map();
@@ -228,8 +228,16 @@
   let startupShots = null;
 
   function initPlan(modes, wanted) {
-    available = DEVICES.filter((d) => modes.includes(d) || (PAIRED_DEVICES.includes(d) && modes.includes('paired')));
-    pairable = modes.includes('paired');
+    planModes = modes;
+    const all = DEVICES.filter((d) => modes.includes(d) || (PAIRED_DEVICES.includes(d) && modes.includes('paired')));
+    // A backend is offered an app it has a device for, and then only on those devices, one at a time.
+    const sel = $('sim-backend');
+    for (const o of sel.options) { const b = BACKENDS.find((x) => x.id === o.value); if (b) o.disabled = all.length > 0 && !all.some((d) => b.devices.includes(d)); }
+    if (sel.selectedOptions[0] && sel.selectedOptions[0].disabled) { sel.value = ''; describeBackend(); }
+    const backend = chosenBackend();
+    available = all.filter((d) => !backend || backend.devices.includes(d));
+    pairable = !backend && modes.includes('paired');
+    for (const [d, card] of cards) if (!available.includes(d)) { card.wrap.remove(); cards.delete(d); }
     const shown =
       wanted === 'paired' && pairable ? PAIRED_DEVICES.slice()
         : wanted && available.includes(wanted) ? [wanted]
