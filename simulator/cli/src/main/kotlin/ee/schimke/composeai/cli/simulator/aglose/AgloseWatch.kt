@@ -133,7 +133,8 @@ internal class AgloseWatch(private val app: () -> AgloseApp) {
 
   private fun tile(request: JsonObject): String? =
     request.string("component")?.let { named ->
-      available().firstOrNull { it.component.endsWith(named.replace("/.", ".")) }?.component
+      val cls = if ('/' in named) className(named) else named
+      available().firstOrNull { it.component.endsWith(cls) }?.component
         ?: throw IllegalArgumentException("tiles: the app has no tile $named")
     } ?: request.int("index")?.let(::tile)
 

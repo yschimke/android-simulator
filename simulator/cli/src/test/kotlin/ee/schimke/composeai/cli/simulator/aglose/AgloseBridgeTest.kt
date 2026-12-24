@@ -387,6 +387,10 @@ class AgloseBridgeTest {
       listOf("tile show other.Goal", "tile remove"),
       app.sent.filter { " " in it && "list" !in it && "status" !in it },
     )
+    app.sent.clear()
+    result("""{"cmd":"tiles","op":"show","component":"app/app.Steps"}""")
+    result("""{"cmd":"tiles","op":"show","component":"app/.Steps"}""")
+    assertEquals(2, app.sent.count { it == "tile show app.Steps" })
     app.answers["tile"] = "no tile"
     assertContains(result("""{"cmd":"tiles"}"""), """"page":null,"surface"""")
     assertContains(error("""{"cmd":"tiles","op":"next"}"""), "not next")
