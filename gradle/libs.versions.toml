@@ -45,6 +45,8 @@ elfloaderMacosArm64Sha256 = "9ac67bbf8977b17557393cd45d0640fe9ab58c4eeee82924f1d
 # its apksim-launcher.jar. Bump both together.
 agloseClient = "client-fa21ab7a825f"
 agloseClientSha256 = "d9c60f3ff5bd0fd9345545c983c7c86c3178121b36e50658546a78eb6c12277a"
+# The commit of our fork that `simulator/apksim-plugins` takes apksim's plugin API from.
+apksimPluginApi = "b920b111416db72fbfbfeadc5aa0291a5c26a8c5"
 maven-publish = "0.37.0"
 okhttp = "5.5.1"
 shark = "2.14"

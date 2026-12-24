@@ -82,6 +82,16 @@ include(":simulator-apksim-peer")
 
 project(":simulator-apksim-peer").projectDir = file("simulator/apksim-peer")
 
+// Plugins for aglose's apksim (`--backend aglose`), the distribution's `lib-apksim-plugins/`, and the
+// API of apksim's that they compile against (simulator/apksim-plugins/README.md).
+include(":simulator-apksim-plugin-api")
+
+project(":simulator-apksim-plugin-api").projectDir = file("simulator/apksim-plugins/api")
+
+include(":simulator-apksim-plugin-car")
+
+project(":simulator-apksim-plugin-car").projectDir = file("simulator/apksim-plugins/car")
+
 include(":simulator-mobile")
 
 project(":simulator-mobile").projectDir = file("simulator/mobile")
@@ -281,6 +291,10 @@ include(":samples:mocked-backend:poll-server")
 // A Car App Library app for the car form factor (`--form-factor car`), not part of the published
 // simulator.
 include(":samples:car")
+
+// A Car App Library app with a screen for each kind of template, and a map of its own: what
+// simulator/apksim-plugins/car/check.sh drives, not part of the published simulator.
+include(":samples:car-templates")
 
 // Jetpack Compose Glimmer's demo app, ported from AndroidX to the published artifacts: a phone app
 // that projects the demos onto the AI glasses (sim.coo.ee's `glimmer-demos`), not part of the

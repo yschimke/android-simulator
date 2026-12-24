@@ -399,7 +399,8 @@ error here too.
   phone half and an activity for the glasses runs that activity on their own screen, and with
   `--form-factor phone` its phone half with glasses connected: `screenshot` takes their `display`, which
   `glasses` names, while `hierarchy` and `tap` are the phone's.
-- A car app (`--form-factor car`) opens on its Car App Library screens.
+- A car app (`--form-factor car`) opens on its Car App Library screens, drawn by our plugin for apksim
+  ([`simulator/apksim-plugins`](../simulator/apksim-plugins/README.md)), which the distribution carries.
 
 Widgets, the headset, the glasses and the car need a build of our fork later than 2026.12.23.4: with the
 one that is downloaded, those form factors are refused.

@@ -2,6 +2,7 @@ package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.ApksimBridge
+import ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport
 import ee.schimke.composeai.cli.simulator.flagValuesAll
 import ee.schimke.composeai.simulator.Findings
 import java.awt.Rectangle
@@ -799,6 +800,8 @@ internal class AgloseBridge(
     const val REPLAY = "--network-replay"
     const val GLASSES = "--glasses"
     const val CAR = "--car"
+    private const val PLUGIN = "--plugin"
+    private const val PLUGINS = "lib-apksim-plugins"
 
     /** Another app on the same device. */
     const val BESIDE = "--beside"
@@ -853,6 +856,7 @@ internal class AgloseBridge(
           listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
           listOf("--launcher", GLASSES, STRICT).filter { it in rest } +
           listOf(AgloseGoogle.FLAG).filter { playServices } +
+          (if (CAR in rest) listOf(PLUGIN, plugin("car").path) else emptyList()) +
           // As the simulator: a component that names a process runs in it, started on first use.
           // A build from before the option runs them all in one, whatever is asked.
           (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
@@ -939,6 +943,11 @@ internal class AgloseBridge(
       "$option)" in launcher.readText()
     }
       .getOrDefault(false)
+
+    /** Our plugin [id] for apksim: `simulator/apksim-plugins/<id>`, in the distribution. */
+    private fun plugin(id: String): File =
+      SimulatorRuntimeSupport.locateSidecarJars(PLUGINS).firstOrNull { it.name == "$id.jar" }
+        ?: fail("no apksim plugin $id: this install has no $PLUGINS/$id.jar")
 
     /** Whether [launcher]'s apksim puts several apps on a device with no window. */
     fun takesSeveral(launcher: File): Boolean = runCatching {

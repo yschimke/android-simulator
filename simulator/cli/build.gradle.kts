@@ -92,6 +92,15 @@ val simulatorApksimPeer =
     isCanBeConsumed = false
   }
 
+// Plugins for aglose's apksim (`simulator/apksim-plugins/`), as `lib-apksim-plugins/<id>.jar`: the
+// bridge hands apksim the ones a launch needs, and nothing here is on the CLI's own classpath.
+val apksimPlugins =
+  configurations.create("apksimPlugins") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+  }
+
 // The desktop's 3D device view renderer and Filament's Java classes, as `lib-filament/`: loaded in
 // a class loader of their own (FilamentDeviceView), never on the CLI's classpath. Kotlin's
 // standard library and the bodies come from the CLI's own `lib/`.
@@ -202,6 +211,7 @@ dependencies {
     }
   add("filamentSidecar", project(":simulator-device-filament"))
   add("simulatorLeaks", project(":simulator-leaks"))
+  add("apksimPlugins", project(":simulator-apksim-plugin-car"))
   add(
     "simulatorApksimPeer",
     project(mapOf("path" to ":simulator-apksim-peer", "configuration" to "apksimPeerDex")),
@@ -575,6 +585,7 @@ distributions {
       into("lib-extractors") { from(simulatorExtractors) }
       into("lib-leaks") { from(simulatorLeaks) }
       into("lib-apksim") { from(simulatorApksimPeer) }
+      into("lib-apksim-plugins") { from(apksimPlugins) }
       into("lib-filament") { from(filamentSidecar) }
       if (includeSystemApps) into("lib-apps") { from(stageSystemApps) }
       if (includeBionic) into("lib-bionic") { from(stageBionic) }
@@ -726,6 +737,7 @@ abstract class PackageInstallerTask : DefaultTask() {
               "lib-dex2jar",
               "lib-extractors",
               "lib-leaks",
+              "lib-apksim-plugins",
               "lib-filament",
               "lib-apps",
               "lib-bionic",

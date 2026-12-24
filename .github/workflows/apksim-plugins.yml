@@ -1,0 +1,68 @@
+name: apksim plugins
+
+# Runs each of our plugins for apksim (simulator/apksim-plugins) with a real app, on the runtime of our fork at the
+# commit the plugins compile against (`apksimPluginApi` in gradle/libs.versions.toml), built here from source.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'simulator/apksim-plugins/**'
+      - 'samples/car-templates/**'
+      - 'scripts/aglose-source-build.sh'
+      - 'gradle/libs.versions.toml'
+      - '.github/workflows/apksim-plugins.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check the plugins on apksim
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # apksim is built with Java 22 or later; Gradle runs on 17, which gradle-setup makes the default.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        id: jdk
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: ./.github/actions/gradle-setup
+        with:
+          coo-maven-url: ${{ vars.COO_MAVEN_URL }}
+          coo-maven-user: ${{ vars.COO_MAVEN_USER }}
+          coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
+
+      - name: Build the plugins and their samples
+        run: ./gradlew :simulator-apksim-plugin-car:jar :samples:car-templates:assembleMinified
+
+      - name: Install Expat's headers, for apksim's native libraries
+        run: .github/scripts/apt-install.sh libexpat1-dev
+
+      - name: Build apksim
+        env:
+          APKSIM_JDK: ${{ steps.jdk.outputs.path }}
+        run: |
+          commit="$(sed -n 's/^apksimPluginApi = "\(.*\)"$/\1/p' gradle/libs.versions.toml)"
+          launcher="$(scripts/aglose-source-build.sh "$commit")"
+          echo "ANDROID_SIMULATOR_AGLOSE_APKSIM=$launcher" >> "$GITHUB_ENV"
+
+      - name: The car plugin
+        run: simulator/apksim-plugins/car/check.sh build/apksim-plugins/car
+
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apksim-plugins
+          path: build/apksim-plugins
