@@ -25,6 +25,16 @@ Auto-generated from `main`. Browse inline or compare against PR branches.
 |---------|-------|
 | `MainActivity` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:usb/activity__MainActivity.png" width="150" /> |
 
+## samples:xr-panels
+
+| Preview | Image |
+|---------|-------|
+| `ComposeActivity` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:xr-panels/activity__ComposeActivity.png" width="150" /> |
+| `InstallActivity` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:xr-panels/activity__InstallActivity.png" width="150" /> |
+| `SceneActivity` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:xr-panels/activity__SceneActivity.png" width="150" /> |
+| `HomeSpacePreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:xr-panels/HomeSpacePreview-e543479d.png" width="150" /> |
+| `PanelPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/samples:xr-panels/PanelPreview-ecd8ff51.png" width="150" /> |
+
 ## simulator-controls-previews
 
 | Preview | Image |

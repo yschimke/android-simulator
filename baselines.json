@@ -63,6 +63,46 @@
     "sha256": "45414cf7f2c6b5a6bfb814969cbb845ca407824f997e448434df63472ebb8205",
     "sourceFile": null
   },
+  "samples:xr-panels/activity__ComposeActivity": {
+    "captureLabel": "",
+    "functionName": "ComposeActivity",
+    "module": "samples:xr-panels",
+    "renderBasename": "activity__ComposeActivity.png",
+    "sha256": "96fce615afc214c2385ba863cf09e2d3b3fb0678c2d33bc7d3cfec207849784b",
+    "sourceFile": null
+  },
+  "samples:xr-panels/activity__InstallActivity": {
+    "captureLabel": "",
+    "functionName": "InstallActivity",
+    "module": "samples:xr-panels",
+    "renderBasename": "activity__InstallActivity.png",
+    "sha256": "18935f1296ab56f9976ffa0952c5797f74e3d01260e3e605068c29666b326f11",
+    "sourceFile": null
+  },
+  "samples:xr-panels/activity__SceneActivity": {
+    "captureLabel": "",
+    "functionName": "SceneActivity",
+    "module": "samples:xr-panels",
+    "renderBasename": "activity__SceneActivity.png",
+    "sha256": "150ba8c08614160eed363c308e5b57542956be2d73cab0117f355dc0c0964915",
+    "sourceFile": null
+  },
+  "samples:xr-panels/ee.schimke.composeai.samples.xrpanels.ComposeActivityKt.HomeSpacePreview": {
+    "captureLabel": "",
+    "functionName": "HomeSpacePreview",
+    "module": "samples:xr-panels",
+    "renderBasename": "HomeSpacePreview-e543479d.png",
+    "sha256": "d3bdd3719cb5533e6ee38215894fdf9168dbb0237eac1b53c613a59b4f8ab8e7",
+    "sourceFile": "src/main/java/ee/schimke/composeai/samples/xrpanels/ComposeActivity.kt"
+  },
+  "samples:xr-panels/ee.schimke.composeai.samples.xrpanels.ComposeActivityKt.PanelPreview": {
+    "captureLabel": "",
+    "functionName": "PanelPreview",
+    "module": "samples:xr-panels",
+    "renderBasename": "PanelPreview-ecd8ff51.png",
+    "sha256": "685652a16483337be57e22bbc83ad678687915404be67e9d82d805e93c4deb51",
+    "sourceFile": "src/main/java/ee/schimke/composeai/samples/xrpanels/ComposeActivity.kt"
+  },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.ExamplePluginPanelPreview_Example plugin": {
     "captureLabel": "",
     "functionName": "ExamplePluginPanelPreview",
