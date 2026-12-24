@@ -8,6 +8,8 @@ import java.io.IOException
 import java.io.PrintStream
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
@@ -30,11 +32,11 @@ class AgloseBridgeTest {
   @get:Rule val tmp = TemporaryFolder()
 
   private class FakeApp(override val pid: Long) : AgloseApp {
-    val sent = mutableListOf<String>()
+    val sent = CopyOnWriteArrayList<String>()
     val pictures = LinkedBlockingQueue<AgloseFrames.Frame>()
     var closed = false
     var activity = "app.Main"
-    val answers = mutableMapOf<String, String>()
+    val answers: MutableMap<String, String> = ConcurrentHashMap()
     val failures = mutableMapOf("key NOPE" to "key: unknown key: NOPE")
     val shells = mutableListOf<List<String>>()
     val shellAnswers = mutableMapOf<String, String>()
@@ -1062,13 +1064,14 @@ class AgloseBridgeTest {
   private fun exchange(app: FakeApp, id: Int, status: Int, path: String = "/a?q=x%20y") {
     fun base64(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
     val url = "https://api.example.com$path"
-    app.answers["network exchanges ${id - 1}"] =
-      """[{"id":$id,"t":1000,"method":"GET","url":"$url","status":$status,"ms":7,"reqBytes":0,"respBytes":2,"http":"HTTP/2"}]"""
     app.answers["network exchanges $id"] = "[]"
     app.answers["network detail $id"] =
       """{"id":$id,"method":"GET","url":"$url","status":$status,"reqHeaders":[["Cookie","REDACTED"]],
         "respHeaders":[["Content-Type","application/json"]],"reqBody":"","reqCut":false,
         "respBody":"${base64(if (status == 0) "refused" else "{}")}","respCut":false}"""
+    // Last: the bridge looks by itself while it records, and then asks for the rest.
+    app.answers["network exchanges ${id - 1}"] =
+      """[{"id":$id,"t":1000,"method":"GET","url":"$url","status":$status,"ms":7,"reqBytes":0,"respBytes":2,"http":"HTTP/2"}]"""
   }
 
   @Test
