@@ -935,7 +935,7 @@ public final class XrScene {
                 (0.5f - at[1] / on.root.getHeight()) * metres[1],
                 0);
         direction = XrMath.unit(XrMath.minus(place, camera.eye));
-        hit = new InputEvent.HitInfo(0, met.node, new Mat4f(inverse(world)), vec(place));
+        hit = new InputEvent.HitInfo(0, met.node, new Mat4f(XrMath.inverse(world)), vec(place));
       }
       InputEvent e =
           new InputEvent(
@@ -950,25 +950,6 @@ public final class XrScene {
       Consumer<InputEvent> listener = hears.inputListener;
       hears.inputExecutor.execute(() -> listener.accept(e));
     }
-  }
-
-  private static float[] inverse(float[] m) {
-    float[] q = XrMath.rotationOf(m);
-    float[] x = XrMath.column(m, 0), y = XrMath.column(m, 1), z = XrMath.column(m, 2);
-    float[] turn =
-        XrMath.compose(
-            new float[3], new float[] {-q[0], -q[1], -q[2], q[3]}, new float[] {1, 1, 1});
-    float[] shrink =
-        XrMath.compose(
-            new float[3],
-            new float[] {0, 0, 0, 1},
-            new float[] {1 / XrMath.length(x), 1 / XrMath.length(y), 1 / XrMath.length(z)});
-    float[] back = XrMath.multiply(shrink, turn);
-    float[] at = XrMath.point(back, -m[12], -m[13], -m[14]);
-    back[12] = at[0];
-    back[13] = at[1];
-    back[14] = at[2];
-    return back;
   }
 
   static Vec3 vec(float[] v) {

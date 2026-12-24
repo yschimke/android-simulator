@@ -116,26 +116,37 @@ final class XrMath {
   }
 
   /**
-   * How far along the ray the plane through [m]'s origin is met, {@code normal} being the column of
-   * its normal; NaN when the ray runs beside it or away from it.
+   * How far along the ray the plane through [m]'s origin is met, {@code normal} being the axis
+   * across it; NaN when the ray runs beside it or away from it.
    */
   static float meets(float[] origin, float[] direction, float[] m, int normal) {
-    float[] n = unit(column(m, normal));
+    float[] n = unit(cross(column(m, (normal + 1) % 3), column(m, (normal + 2) % 3)));
     float across = dot(direction, n);
     if (Math.abs(across) < 1e-6f) return Float.NaN;
     float t = dot(minus(origin(m), origin), n) / across;
     return t > 0 ? t : Float.NaN;
   }
 
+  /**
+   * The inverse of an affine transform. Its columns need not be at right angles: a panel turned
+   * under a parent of uneven scale is a sheared one.
+   */
+  static float[] inverse(float[] m) {
+    float[] x = column(m, 0), y = column(m, 1), z = column(m, 2);
+    float[][] rows = {cross(y, z), cross(z, x), cross(x, y)};
+    float size = dot(x, rows[0]);
+    float by = Math.abs(size) < 1e-18f ? 0 : 1 / size;
+    float[] out = new float[16];
+    for (int r = 0; r < 3; r++) {
+      for (int c = 0; c < 3; c++) out[c * 4 + r] = rows[r][c] * by;
+      out[12 + r] = -dot(rows[r], origin(m)) * by;
+    }
+    out[15] = 1;
+    return out;
+  }
+
   /** A world point in [m]'s own coordinates. */
   static float[] inside(float[] m, float[] world) {
-    float[] d = minus(world, origin(m));
-    float[] out = new float[3];
-    for (int c = 0; c < 3; c++) {
-      float[] axis = column(m, c);
-      float l = dot(axis, axis);
-      out[c] = l < 1e-12f ? 0 : dot(d, axis) / l;
-    }
-    return out;
+    return point(inverse(m), world[0], world[1], world[2]);
   }
 }
