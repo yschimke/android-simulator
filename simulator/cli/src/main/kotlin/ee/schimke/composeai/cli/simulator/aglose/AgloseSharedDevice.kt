@@ -88,7 +88,7 @@ internal class AgloseSharedDevice(private val beside: List<File>) : AgloseInstal
 
   override fun app(name: String): AgloseApp =
     object : AgloseApp by device {
-      override fun command(line: String): String = asked(name, line)
+      override fun command(line: String): String = device.command("app $name $line")
 
       override fun shell(command: List<String>): String {
         val line = command.joinToString(" ") { "'${it.replace("'", "'\\''")}'" }
@@ -115,18 +115,6 @@ internal class AgloseSharedDevice(private val beside: List<File>) : AgloseInstal
 
       override val installed = this@AgloseSharedDevice
     }
-
-  /** `app NAME checked LINE`: the app's own word on whether it failed. */
-  private fun asked(name: String, line: String): String {
-    val answer = device.command("app $name checked $line")
-    return when {
-      answer.startsWith("ok ") -> answer.removePrefix("ok ")
-      else ->
-        throw AgloseCommandFailed(
-          "apksim: ${answer.removePrefix("failed ").removePrefix("error: ")}",
-        )
-    }
-  }
 
   companion object {
     /** `--control auto --control-token-file FILE APK`. */
