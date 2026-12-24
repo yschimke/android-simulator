@@ -66,6 +66,8 @@ internal class AgloseBridge(
   /** The rules of `--findings` and `--findings-ignore`. */
   rules: String? = null,
   rulesOff: String? = null,
+  /** `--detect-leaks`: closed activities that the app keeps are looked for all along. */
+  private val detectLeaks: Boolean = false,
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
   private lateinit var launched: AgloseApp
@@ -110,18 +112,23 @@ internal class AgloseBridge(
   /** Judges each screen the app comes to, between requests, once a rule asks for it. */
   private val watcher by lazy {
     thread(isDaemon = true, name = "aglose-findings") {
-      while (!ended) {
-        Thread.sleep(AgloseFindings.EVERY_MS)
-        if (!findings.watching() || !turn.tryLock()) continue
-        try {
-          if (!ended) findings.look()
-        } catch (_: IOException) {
-          // The app is ending, or none is in front.
-        } catch (e: RuntimeException) {
-          err.println("aglose-bridge: findings: $e")
-        } finally {
-          turn.unlock()
-        }
+      between(AgloseFindings.EVERY_MS, "findings", findings::watching) { findings.look() }
+    }
+  }
+
+  /** [look]s at the app every so often, when no request is being answered. */
+  private fun between(everyMs: Long, what: String, watching: () -> Boolean, look: () -> Unit) {
+    while (!ended) {
+      Thread.sleep(everyMs)
+      if (!watching() || !turn.tryLock()) continue
+      try {
+        if (!ended) look()
+      } catch (_: IOException) {
+        // The app is ending, or none is in front.
+      } catch (e: RuntimeException) {
+        err.println("aglose-bridge: $what: $e")
+      } finally {
+        turn.unlock()
       }
     }
   }
@@ -142,6 +149,11 @@ internal class AgloseBridge(
       ),
     )
     if (findings.watching()) watcher
+    if (detectLeaks) {
+      thread(isDaemon = true, name = "aglose-detect-leaks") {
+        between(AgloseLeaks.EVERY_MS, "leaks", { true }) { leaks.look() }
+      }
+    }
   }
 
   /** Answers requests until `quit` or [input] ends, then ends the app. */
@@ -233,6 +245,7 @@ internal class AgloseBridge(
     if (started.installed != null) others.started()
     started.installed?.follow { if (retired !== started) others.follow(it) }
     errors.started()
+    inspect.started()
     findings.started(started)
     onStarted(started)
     return started
@@ -344,12 +357,29 @@ internal class AgloseBridge(
       in AgloseErrors.FIELDS -> errors.also { entries.flush() }.handle(request)
       in AgloseFindings.FIELDS -> findings.handle(request).also { if (findings.watching()) watcher }
       in AgloseData.FIELDS -> data.handle(cmd, request)
+      in AgloseInspect.FIELDS -> inspect.handle(cmd, request)
+      in AgloseLeaks.FIELDS -> leaks.handle(request)
+      STRICT_MODE -> strictMode(request)
       in AgloseSnapshots.FIELDS -> snapshots.handle(request)
       in AgloseBackup.FIELDS -> backup.handle(cmd, request)
       "reload" -> replacing().reload(request) { keep, why -> restart(keep, reason = why) }
       "update" -> replacing().update(request) { keep, why -> restart(keep, reason = why) }
       else -> device.handle(cmd, request).also { if (cmd == "permissions") keepPolicy(request) }
     }
+  }
+
+  /** apksim lists what the framework's StrictMode finds in the app's own code. */
+  private fun strictMode(request: JsonObject): JsonObject {
+    val command =
+      when (val op = request.string("op") ?: "list") {
+        "list" -> "strictmode"
+        "enable" -> "strictmode on"
+        "clear" -> "strictmode clear"
+        else -> throw IllegalArgumentException("strictMode op is list, clear or enable, not $op")
+      }
+    val answer = Json.parseToJsonElement(app.command(command)).jsonObject
+    if (request.string("op") == "clear") return buildJsonObject { put("cleared", true) }
+    return JsonObject(mapOf("enabled" to answer.getValue("on")) + (answer - "on"))
   }
 
   private fun replacing() = checkNotNull(reload) { "this launch's APK cannot be replaced" }
@@ -382,6 +412,8 @@ internal class AgloseBridge(
   private val media = AgloseMedia(event = ::emit) { app }
   private val files = AgloseFiles { app }
   private val data = AgloseData(files::names) { app }
+  private val inspect = AgloseInspect { app }
+  private val leaks = AgloseLeaks(::emit, auto = detectLeaks) { app }
   private val snapshots = AgloseSnapshots { app }
   private val backup =
     AgloseBackup(restart = { restart(keepData = false, reason = "restore", from = it) }) { app }
@@ -711,6 +743,9 @@ internal class AgloseBridge(
         AgloseData.FIELDS +
         AgloseErrors.FIELDS +
         AgloseFindings.FIELDS +
+        AgloseInspect.FIELDS +
+        AgloseLeaks.FIELDS +
+        mapOf(STRICT_MODE to setOf("op")) +
         AgloseSnapshots.FIELDS +
         AgloseBackup.FIELDS +
         AgloseReload.FIELDS +
@@ -724,6 +759,8 @@ internal class AgloseBridge(
     private const val ANIMATOR_SCALE = "animator_duration_scale"
     const val CLOCK = "--clock"
     const val TIME_ZONE = "--timezone"
+    private const val STRICT_MODE = "strictMode"
+    const val STRICT = "--strict-mode"
     const val PROCESSES = "--processes"
     const val BUILD = "--build"
 
@@ -790,7 +827,7 @@ internal class AgloseBridge(
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.
           listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
-          listOf("--launcher", GLASSES).filter { it in rest } +
+          listOf("--launcher", GLASSES, STRICT).filter { it in rest } +
           listOf(AgloseGoogle.FLAG).filter { playServices } +
           // As the simulator: a component that names a process runs in it, started on first use.
           // A build from before the option runs them all in one, whatever is asked.
@@ -844,6 +881,7 @@ internal class AgloseBridge(
           kept = watchOrTv,
           rules = rules(AgloseFindings.ENABLE),
           rulesOff = rules(AgloseFindings.IGNORE),
+          detectLeaks = AgloseLeaks.DETECT in rest,
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
@@ -908,6 +946,7 @@ internal class AgloseBridge(
                                        [--project DIR [--module M] [--variant V]
                                         [--gradle-arg ARG]... [--live]]
                                        [--findings RULES [--findings-ignore RULES]]
+                                       [--strict-mode] [--detect-leaks]
                                        [--frames FILE] [--window]
                                        [--keep-alive] [--no-control]
        android-simulator aglose-bridge --install
@@ -951,6 +990,8 @@ ordinary options.
 --findings RULES     report what is wrong with each screen, and a crash, as `finding` events: all, a
                      group (a11y) or a rule (a11y.contrast), comma-separated; --findings-ignore
                      leaves some off
+--strict-mode        Android's StrictMode on the app from its start (the `strictMode` command)
+--detect-leaks       analyse the activities that the app closed and still holds, as `leaks` events
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`

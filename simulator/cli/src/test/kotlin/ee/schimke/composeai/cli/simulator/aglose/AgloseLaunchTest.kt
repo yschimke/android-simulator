@@ -8,6 +8,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class AgloseLaunchTest {
   private fun of(
@@ -23,6 +24,7 @@ class AgloseLaunchTest {
     glasses: Boolean = true,
     stopsClock: Boolean = true,
     cutouts: Boolean = true,
+    strictMode: Boolean = true,
     snapshot: File? = null,
     startsFromData: Boolean = true,
     severalApps: Boolean = true,
@@ -41,6 +43,7 @@ class AgloseLaunchTest {
       glasses = { glasses },
       stopsClock = { stopsClock },
       cutouts = { cutouts },
+      strictMode = { strictMode },
       snapshot = { name, _ -> snapshot ?: error("no snapshot by the name $name") },
       startsFromData = { startsFromData },
       severalApps = { severalApps },
@@ -110,6 +113,16 @@ class AgloseLaunchTest {
     assertEquals(listOf("--cutout", "hole"), AgloseBridge.passed(bridge))
     val without = of("a.apk", "--cutout", "tall", "--backend", "aglose", cutouts = false)
     assertContains(assertIs<AgloseLaunch.Refused>(without).message, "no --cutout")
+  }
+
+  @Test
+  fun `StrictMode and the leak detector go to a build that has them`() {
+    val bridge = bridge("a.apk", "--strict-mode", "--detect-leaks")
+    assertTrue(bridge.containsAll(listOf("--strict-mode", "--detect-leaks")), "$bridge")
+    for (flag in listOf("--strict-mode", "--detect-leaks")) {
+      val without = of("a.apk", flag, "--backend", "aglose", strictMode = false)
+      assertContains(assertIs<AgloseLaunch.Refused>(without).message, "no $flag")
+    }
   }
 
   @Test

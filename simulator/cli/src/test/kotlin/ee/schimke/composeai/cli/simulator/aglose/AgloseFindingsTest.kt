@@ -146,6 +146,31 @@ class AgloseFindingsTest {
   }
 
   @Test
+  fun `strictMode is asked of apksim, in the simulator's words`() {
+    app.answers["strictmode"] =
+      """{"on":true,"total":2,"violations":[{"type":"DiskReadViolation"}]}"""
+    app.answers["strictmode clear"] = """{"on":true,"total":0,"violations":[]}"""
+    start()
+    val answer = result("""{"cmd":"strictMode"}""")
+    assertEquals(setOf("enabled", "total", "violations"), answer.keys)
+    assertEquals(true, answer.boolean("enabled"))
+    assertEquals(true, result("""{"cmd":"strictMode","op":"clear"}""").boolean("cleared"))
+    assertEquals(false, ask("""{"cmd":"strictMode","op":"off"}""").boolean("ok"))
+  }
+
+  @Test
+  fun `a rule turned on later judges the screen that is already there`() {
+    tree("0|android.widget.Button|app:id/go|cv|100,100,140,140|Go||")
+    start("text")
+    // The screen has come to rest and been judged by the rules of the launch.
+    val giveUp = System.nanoTime() + 20_000_000_000
+    while ("nodes tree all" !in app.sent && System.nanoTime() < giveUp) Thread.sleep(20)
+    result("""{"cmd":"findings","enable":"a11y"}""")
+    while (events("finding").isEmpty() && System.nanoTime() < giveUp) Thread.sleep(20)
+    assertEquals("a11y.touch-target", events("finding").first().string("id"))
+  }
+
+  @Test
   fun `a screen is judged by itself once it is still, and once`() {
     tree(
       "0|android.widget.FrameLayout||v|0,0,800,1000|||",
