@@ -11,6 +11,8 @@ import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.Json
@@ -54,6 +56,8 @@ internal class AgloseBridge(
   timeZone: String? = null,
   /** The packages on the device in the order they were given, when there are several. */
   packages: List<String> = emptyList(),
+  /** The APK that [launch] starts, for `update` and `reload` to replace. */
+  private val reload: AgloseReload? = null,
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
   private lateinit var launched: AgloseApp
@@ -66,16 +70,17 @@ internal class AgloseBridge(
   private val others = AgloseOtherApps(packages, event = ::emit, up = ::up) { launched }
 
   /** What is read from an app by its own numbering of it, so each app's apart. */
-  private inner class Read(view: () -> AgloseApp) {
+  private inner class Read(pkg: String, view: () -> AgloseApp) {
     val ui = AgloseUi(view)
-    val http = AgloseHttp(event = ::emit, view)
+    // Each numbers its own exchanges, so the event says whose this one is.
+    val http = AgloseHttp({ emit(JsonObject(it + AgloseOtherApps.device(pkg))) }, view)
   }
 
   /** By package; the launch's own app has the empty one when it is alone. */
   private val reads = ConcurrentHashMap<String, Read>()
 
   private fun read(pkg: String): Read =
-    reads.computeIfAbsent(pkg) { Read { if (pkg.isEmpty()) launched else others.app(pkg) } }
+    reads.computeIfAbsent(pkg) { Read(pkg) { if (pkg.isEmpty()) launched else others.app(pkg) } }
 
   /** Another app of the device runs, for the first time or again. */
   private fun up(pkg: String) {
@@ -113,11 +118,32 @@ internal class AgloseBridge(
         err.println("aglose-bridge: not a JSON object: $line")
         continue
       }
-      emit(reply(request))
+      turn.withLock { emit(reply(request)) }
       if (request.string("cmd") == "quit") break
     }
-    close()
+    turn.withLock {
+      ended = true
+      close()
+    }
     return 0
+  }
+
+  /** Held for a request, and by an edit's own reload while it starts the app again. */
+  private val turn = ReentrantLock()
+  private var ended = false
+
+  /** `--live`: the sources changed. The app answers requests until the build is done. */
+  fun edited() {
+    val done = runCatching {
+      val replacing = replacing()
+      val built = replacing.build()
+      turn.withLock {
+        check(!ended) { "the launch has ended" }
+        replacing.reload(JsonObject(emptyMap()), built) { keep, why -> restart(keep, reason = why) }
+      }
+    }
+    done.exceptionOrNull()?.let { err.println("aglose-bridge: reload failed: ${it.message}") }
+    emit(AgloseReload.event(done))
   }
 
   fun close() {
@@ -266,9 +292,13 @@ internal class AgloseBridge(
       in AgloseData.FIELDS -> data.handle(cmd, request)
       in AgloseSnapshots.FIELDS -> snapshots.handle(request)
       in AgloseBackup.FIELDS -> backup.handle(cmd, request)
+      "reload" -> replacing().reload(request) { keep, why -> restart(keep, reason = why) }
+      "update" -> replacing().update(request) { keep, why -> restart(keep, reason = why) }
       else -> device.handle(cmd, request).also { if (cmd == "permissions") keepPolicy(request) }
     }
   }
+
+  private fun replacing() = checkNotNull(reload) { "this launch's APK cannot be replaced" }
 
   /** apksim does not keep this setting with the app's data: a device does, so it is given again. */
   private var animatorScale: String? = null
@@ -618,6 +648,7 @@ internal class AgloseBridge(
         AgloseData.FIELDS +
         AgloseSnapshots.FIELDS +
         AgloseBackup.FIELDS +
+        AgloseReload.FIELDS +
         AgloseOtherApps.FIELDS
 
     private val NO_CAMERA = setOf("wear", "watch", "tv")
@@ -703,11 +734,20 @@ internal class AgloseBridge(
       val protocol = System.out
       System.setOut(System.err)
       var pump: FramePump? = null
+      val work =
+        if (AgloseReload.PROJECT in rest) Files.createTempDirectory("aglose-reload-").toFile()
+        else null
+      work?.let { Runtime.getRuntime().addShutdownHook(Thread { it.deleteRecursively() }) }
+      val project = runCatching {
+        work?.let { AgloseReload.build(rest, it, System.err::println) }
+      }
+        .getOrElse { fail(it.message ?: "$it") }
+      val reload = AgloseReload(apk, project?.let { it::assemble }, work)
       val bridge =
         AgloseBridge(
           launch = { fresh, more, log ->
             val flags = if (fresh) options + more + "--fresh" else options + more
-            apps.start(launcher, apk, flags, System.err::println, log, beside)
+            apps.start(launcher, reload.apk, flags, System.err::println, log, beside)
           },
           onStarted = { app ->
             // Here rather than by apksim's own option, which only logs that it failed.
@@ -723,6 +763,7 @@ internal class AgloseBridge(
           onAppExit = { if ("--keep-alive" !in rest) exitProcess(it) },
           playServices = playServices,
           packages = packages,
+          reload = reload,
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
@@ -730,6 +771,15 @@ internal class AgloseBridge(
         fail("the app did not start: ${e.message}")
       }
       if (window) AgloseWindow(bridge, frames!!, apk.nameWithoutExtension).show()
+      if (AgloseReload.LIVE in rest) {
+        checkNotNull(project) { "--live needs --project <dir>" }
+          .watch { changed ->
+            System.err.println(
+              "aglose-bridge: ${changed.size} source change(s) (${changed.first().fileName}…); reloading",
+            )
+            bridge.edited()
+          }
+      }
       // With no control channel the app runs until its window is closed or it ends.
       if ("--no-control" in rest) CountDownLatch(1).await()
       exitProcess(bridge.run(System.`in`.bufferedReader()))
@@ -767,8 +817,10 @@ internal class AgloseBridge(
                                        [--wifi on|off] [--cellular on|off]
                                        [--inspect-network | --no-inspect-network]
                                        [--network-replay FILE.har]
+                                       [--project DIR [--module M] [--variant V]
+                                        [--gradle-arg ARG]... [--live]]
                                        [--frames FILE] [--window]
-                                       [--keep-alive | --no-control]
+                                       [--keep-alive] [--no-control]
        android-simulator aglose-bridge --install
 
 Experimental: run the APK in aglose's apksim (https://github.com/aglose/apksim, not the Android
@@ -803,6 +855,9 @@ ordinary options.
 --inspect-network    record what the app sends and receives from its start (the `http` command)
 --no-inspect-network start apksim without its network inspector
 --network-replay HAR answer the app's requests from a recording; one it lacks gets a 599
+--project DIR        the app's Gradle build: the `reload` command builds the APK again and starts the
+                     app on it, its data kept. --module (app) and --variant (debug) say which APK
+--live               with --project: reload after every edit to the sources
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`

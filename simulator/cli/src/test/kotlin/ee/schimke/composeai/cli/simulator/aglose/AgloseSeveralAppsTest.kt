@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -20,7 +21,9 @@ class AgloseSeveralAppsTest {
       sent += (name ?: "device") to line
       return when {
         line.startsWith("info") -> "behind=none"
+        line == "network exchanges 0" -> exchanges
         line.startsWith("network exchanges") -> "[]"
+        line.startsWith("network detail") -> "{}"
         else -> "ok"
       }
     }
@@ -65,7 +68,9 @@ class AgloseSeveralAppsTest {
       }
   }
 
-  private val sent = mutableListOf<Pair<String, String>>()
+  /** The network's own thread asks too. */
+  private val sent = CopyOnWriteArrayList<Pair<String, String>>()
+  private var exchanges = "[]"
   private var changed: (List<AgloseInstalled.State>) -> Unit = {}
   private var state = state("app front=shop", "shop:running:7:0,wallet:stopped:0:0")
   private val output = ByteArrayOutputStream()
@@ -163,6 +168,20 @@ class AgloseSeveralAppsTest {
       listOf("wallet", "shop"),
       sent.filter { it.second.startsWith("network exchanges") }.map { it.first }.distinct(),
     )
+  }
+
+  @Test
+  fun `an http event says whose it is, as each app's are numbered from one`() {
+    val up = "shop:background:7:0,wallet:running:8:0"
+    state = state("app front=wallet", up)
+    changed(state)
+    reply("""{"cmd":"http","record":true}""")
+    exchanges = """[{"id":3,"method":"GET","url":"u","status":200}]"""
+    output.reset()
+    reply("""{"cmd":"http","device":"phone/com.wallet"}""")
+    val event = output.toString().lines().first { "\"http\"" in it }
+    assertContains(event, """"id":1""")
+    assertContains(event, """"device":"phone/com.wallet"""")
   }
 
   @Test

@@ -192,11 +192,17 @@ wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width wi
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
 `--anr-timeout`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
-`--network-replay` (a HAR file), and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
-With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, several devices or a
-Gradle project stays in this simulator and says why, and `--backend robolectric` puts one launch
+`--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
+With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,
+stays in this simulator and says why, and `--backend robolectric` puts one launch
 back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). `check --backend aglose` runs the common checks there; `findings`, which it has no command for, is skipped with the reason. `scenario`, `privacy` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
+
+[Live reload](#live-reload) there is simpler. `reload` and `--live` always have Gradle build the APK
+(`assemble<Variant>`), and start the app again on it with its data kept, so `mode` is `apk` or `unchanged`. There is no hot swap, no
+warm compile and no `--standby`, and with several apps the whole device starts again. After an edit to one file of apksim's test app that took about
+7 seconds on Linux: 4 for Gradle, less than 3 for the app, whose unchanged classes apksim does not translate again. A reload's
+`hotswap` and `compile` are accepted and change nothing. `update` works as here.
 
 [Named snapshots](#named-snapshots) work there too, on a newer build. apksim keeps them in a layout of its own, so a
 launch starts only from a snapshot that its own backend saved; `list` says which with `backend`. The app's keystore
@@ -215,7 +221,7 @@ of the app in one process.
 build, each in an apksim of its own that starts when it is opened or another app needs it. They start each other's
 activities, also for a result, bind services, use providers and send broadcasts. `foreground`, `"device":"phone/<package>"`, `info`'s
 `onScreen` and `otherApps`, and the `foreground` and `appStarting` events are as here. What differs: every app gets the
-launch's options, `restart` and `clearData` are the whole device's, `logcat` has all the apps' lines under one process ID, there is no home screen
+launch's options, `restart`, `clearData`, `reload` and `update` are the whole device's (its first app is the one that the last two replace), `logcat` has all the apps' lines under one process ID, there is no home screen
 (when the last app in front is left, commands fail until `foreground`), and `split`, `--home`, snapshots and `--debug` are not
 there. The session ends with its first app.
 
@@ -259,7 +265,7 @@ error here too.
 - The app: `info`, `ping`, `screenshot`, `hierarchy`, `find`, `nodeAt`, `wait` (`until: still`),
   `activities`, `startActivity`, `startService`, `broadcast`, `launch`, `home` (the app goes to the
   background, and a phone has no home screen to see), `recreate`, `kill` (the app is back at once, from
-  its saved state), `restart`, `package` (no permissions or data folder), `packages`, `logcat`
+  its saved state), `restart`, `reload`, `update`, `package` (no permissions or data folder), `packages`, `logcat`
   (`dump`, `clear`), `quit`.
 - Input: `tap`, `longPress`, `touch`, `scroll`, `swipe`, `key`, `back`, `text`, `rotary`. apksim
   answers once the input is queued, so `wait` before reading what it did.

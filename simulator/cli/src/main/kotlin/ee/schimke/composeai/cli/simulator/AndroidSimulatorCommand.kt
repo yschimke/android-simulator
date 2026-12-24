@@ -5113,7 +5113,8 @@ class AndroidSimulatorCommand(
                               icons. Needs the world.
         --backend aglose      Experimental: run the app on aglose's apksim, not Robolectric (Linux;
                               its build, about 420 MB, is downloaded once). It takes the display,
-                              --form-factor, --window and --control options, and refuses others.
+                              --form-factor, --window, --control and --project options among
+                              others, and refuses those it has no answer to.
                               ANDROID_SIMULATOR_BACKEND=aglose makes it the default for the
                               launches it can run; --backend robolectric is then this simulator.
         --backend <device>=apksim
