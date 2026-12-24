@@ -67,6 +67,7 @@ internal sealed interface AgloseLaunch {
         env(AgloseBridge.LAUNCHER_ENV)?.ifBlank { null }?.let { AgloseClock.stops(File(it)) }
           ?: false
       },
+      cutouts: () -> Boolean = { takes(env, "--cutout") },
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }
@@ -92,6 +93,7 @@ internal sealed interface AgloseLaunch {
             traitsOf,
             glasses,
             stopsClock,
+            cutouts,
           )
         unavailable()?.let { throw Unsupported(it) }
         Aglose(bridgeArgs)
@@ -115,6 +117,7 @@ internal sealed interface AgloseLaunch {
       traitsOf: (File) -> Traits,
       glasses: () -> Boolean,
       stopsClock: () -> Boolean,
+      cutouts: () -> Boolean,
     ): List<String> {
       var apk: File? = null
       var control = false
@@ -184,6 +187,20 @@ internal sealed interface AgloseLaunch {
           "--fingerprint" -> passed += listOf(AgloseBridge.BUILD, "FINGERPRINT=${value()}")
           "--model" -> passed += listOf(AgloseBridge.BUILD, "MODEL=${value()}")
           "--debug" -> debug = true
+          "--cutout" -> {
+            if (!cutouts()) {
+              throw Unsupported(
+                "this apksim build has no --cutout; name one with ${AgloseBridge.LAUNCHER_ENV}",
+              )
+            }
+            passed +=
+              value().let {
+                listOf(
+                  "--cutout",
+                  AgloseDevice.CUTOUTS[it] ?: throw Unsupported("--cutout has no $it"),
+                )
+              }
+          }
           "--debug-port" ->
             value().let {
               if (it.toIntOrNull() !in 1..65535) throw Unsupported("--debug-port takes a port")

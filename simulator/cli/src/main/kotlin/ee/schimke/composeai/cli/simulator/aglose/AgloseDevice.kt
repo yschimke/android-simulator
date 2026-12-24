@@ -38,7 +38,10 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
       "battery" -> battery(request)
       "rotary" -> rotary(request)
       "bluetooth" -> bluetooth(request)
-      "display" -> display()
+      "display" -> {
+        request.string("cutout")?.let(::setCutout)
+        display()
+      }
       "device" -> device(request)
       "fold" -> fold(request)
       "fontScale" -> {
@@ -362,6 +365,35 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
     }
   }
 
+  /**
+   * The cutout a `display` command set, by apksim's name, for the app's next start to have it too.
+   */
+  var cutout: String? = null
+    private set
+
+  private fun setCutout(name: String) {
+    require(name in CUTOUTS) { "display: `cutout` is ${CUTOUTS.keys.joinToString()}, not $name" }
+    val theirs = CUTOUTS.getValue(name)
+    act("cutout $theirs")
+    cutout = theirs
+  }
+
+  /** `tall [Rect(315, 0 - 507, 96)] safe=Rect(0, 96 - 0, 0)`, or `none`. */
+  private fun cutoutNow(): JsonObject {
+    val answer = act("cutout")
+    val name = answer.substringBefore(' ')
+    val rects = RECT.findAll(answer).map { it.groupValues.drop(1).map(String::toInt) }.toList()
+    return buildJsonObject {
+      put("name", CUTOUTS.entries.firstOrNull { it.value == name }?.key ?: name)
+      if (rects.isEmpty()) return@buildJsonObject
+      fun sides(of: List<Int>) = buildJsonObject {
+        listOf("left", "top", "right", "bottom").zip(of).forEach { (side, px) -> put(side, px) }
+      }
+      put("boundingRects", JsonArray(rects.dropLast(1).map(::sides)))
+      put("safeInsets", sides(rects.last()))
+    }
+  }
+
   private fun display(): JsonObject {
     val info = app().info()
     return buildJsonObject {
@@ -371,6 +403,12 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
       put("height", info.height)
       put("density", info.density)
       put("orientation", if (info.width > info.height) "landscape" else "portrait")
+      put("rotation", info.rotation)
+      try {
+        put("cutout", cutoutNow())
+      } catch (_: AgloseCommandFailed) {
+        // An older build has no cutouts.
+      }
       put("fontScale", info.fontScale)
       put("night", info.night)
       put("locale", info.locale)
@@ -642,7 +680,7 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
         "battery" to setOf("level", "plugged", "charging", "powerSave"),
         "rotary" to setOf("delta", "count", "intervalMs"),
         "bluetooth" to setOf("op"),
-        "display" to emptySet(),
+        "display" to setOf("cutout"),
         "device" to setOf("value"),
         "fold" to setOf("value", "angle"),
         "fontScale" to setOf("value"),
@@ -659,6 +697,19 @@ internal class AgloseDevice(private val watch: AgloseWatch, private val app: () 
         "jobs" to setOf("run"),
         "alarms" to emptySet(),
       )
+
+    /** The names of the simulator's cutouts, and of apksim's. */
+    val CUTOUTS: Map<String, String> =
+      mapOf(
+        "none" to "none",
+        "punch-hole" to "hole",
+        "tall" to "tall",
+        "double" to "double",
+        "corner" to "corner",
+        "waterfall" to "waterfall",
+      )
+
+    private val RECT = Regex("Rect\\((-?\\d+), (-?\\d+) - (-?\\d+), (-?\\d+)\\)")
 
     private val POLICIES = listOf("grant", "deny", "ask")
 

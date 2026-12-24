@@ -1443,6 +1443,37 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `a cutout is set by our name, read back, and kept over a restart`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.answers["cutout"] = "hole [Rect(30, 30 - 98, 97)] safe=Rect(0, 97 - 0, 0)"
+    val cutout = fields("""{"cmd":"display","cutout":"punch-hole"}""").getValue("cutout").jsonObject
+    assertContains(app.sent, "cutout hole")
+    assertEquals(
+      """{"name":"punch-hole","boundingRects":[{"left":30,"top":30,"right":98,"bottom":97}],""" +
+        """"safeInsets":{"left":0,"top":97,"right":0,"bottom":0}}""",
+      cutout.toString(),
+    )
+    fields("""{"cmd":"restart"}""")
+    assertEquals(listOf("--cutout", "hole"), started.last())
+    assertContains(error("""{"cmd":"display","cutout":"big"}"""), "not big")
+  }
+
+  @Test
+  fun `a rotation in degrees is reached by quarter turns`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.sent.clear()
+    fields("""{"cmd":"rotate","value":270}""")
+    assertEquals(List(3) { "rotate right" }, app.sent.filter { it.startsWith("rotate") })
+    app.sent.clear()
+    fields("""{"cmd":"rotate","value":0}""")
+    assertEquals(emptyList(), app.sent.filter { it.startsWith("rotate") })
+    fields("""{"cmd":"rotate","value":"landscape"}""")
+    assertContains(app.sent, "rotate landscape")
+  }
+
+  @Test
   fun `an app behind the home screen has no activity in front`() {
     bridge.start(fresh = false)
     val app = apps.single().first

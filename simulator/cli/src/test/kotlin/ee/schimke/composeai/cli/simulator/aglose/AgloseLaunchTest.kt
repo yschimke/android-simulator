@@ -21,6 +21,7 @@ class AgloseLaunchTest {
     traits: AgloseLaunch.Traits = AgloseLaunch.Traits(),
     glasses: Boolean = true,
     stopsClock: Boolean = true,
+    cutouts: Boolean = true,
   ) =
     AgloseLaunch.of(
       args.toList(),
@@ -34,7 +35,15 @@ class AgloseLaunchTest {
       traitsOf = { traits },
       glasses = { glasses },
       stopsClock = { stopsClock },
+      cutouts = { cutouts },
     )
+
+  @Test
+  fun `a cutout goes by apksim's name, to a build that has them`() {
+    assertContains(bridge("a.apk", "--cutout", "punch-hole").joinToString(" "), "--cutout hole")
+    val without = of("a.apk", "--cutout", "tall", "--backend", "aglose", cutouts = false)
+    assertContains(assertIs<AgloseLaunch.Refused>(without).message, "no --cutout")
+  }
 
   private fun bridge(
     vararg args: String,

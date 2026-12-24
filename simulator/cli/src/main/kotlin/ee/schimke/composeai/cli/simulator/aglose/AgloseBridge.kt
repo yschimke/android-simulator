@@ -101,7 +101,8 @@ internal class AgloseBridge(
     val kept =
       clock.options() +
         (animatorScale?.let { listOf("--anim-scale", it) } ?: emptyList()) +
-        (permissionPolicy?.let { listOf("--permissions", it) } ?: emptyList())
+        (permissionPolicy?.let { listOf("--permissions", it) } ?: emptyList()) +
+        (device.cutout?.let { listOf("--cutout", it) } ?: emptyList())
     val options = if (activity) kept else kept + NO_ACTIVITY
     val started = launch(fresh, options) { log.add(it, run) }
     if (car) started.command("car show")
@@ -188,7 +189,7 @@ internal class AgloseBridge(
       }
       "back" -> act("back")
       "text" -> text(request)
-      "rotate" -> act("rotate ${request.string("value") ?: "right"}")
+      "rotate" -> rotate(request.string("value") ?: "right")
       "resize" -> resize(request)
       "wait" -> settle(request)
       "restart" -> restart(request.boolean("keepData") ?: (request.boolean("clearData") != true))
@@ -410,6 +411,18 @@ internal class AgloseBridge(
 
   /** The last `resize`, which a restarted app starts without: the window's size, with one. */
   private var size: String? = null
+
+  /**
+   * Left, right, portrait and landscape are apksim's own; a rotation in degrees is reached by
+   * quarter turns.
+   */
+  private fun rotate(value: String): JsonObject {
+    val degrees = value.toIntOrNull() ?: return act("rotate $value")
+    require(degrees in 0..270 && degrees % 90 == 0) { "rotate: 0, 90, 180 or 270, not $value" }
+    val turns = (degrees / 90 - app.info().rotation / 90).mod(4)
+    if (turns == 0) return buildJsonObject { put("answer", "unchanged") }
+    return (1..turns).map { act("rotate right") }.last()
+  }
 
   private fun resize(request: JsonObject): JsonObject {
     val density =
