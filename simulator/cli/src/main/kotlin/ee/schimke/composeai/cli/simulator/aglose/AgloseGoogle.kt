@@ -11,19 +11,21 @@ import kotlinx.serialization.json.put
 
 /**
  * Google Play services and the Play Store: purchases, updates and reviews, Maps, the code scanner,
- * accounts, passkeys, ads, SMS codes, Block Store, the install referrer and push messages. apksim
- * answers Google's own clients in the app when it is started with [FLAG], which a build older than
- * that does not have.
+ * accounts, passkeys, ads, SMS codes, location, Block Store, the install referrer and push
+ * messages. apksim answers Google's own clients in the app when it is started with [FLAG], which a
+ * build older than that does not have.
  *
  * Every reply has apksim's own words as `status`, beside what of them has a field here.
  */
 internal class AgloseGoogle(private val enabled: Boolean, private val app: () -> AgloseApp) {
+  private val location = AgloseGmsLocation(app)
 
   /**
    * After each start: what apksim shows a sheet for goes through at once, as the simulator has it.
    */
   fun started() {
     updates.clear()
+    location.started()
     if (enabled) (DEFAULTS + ACCOUNTS).forEach { app().command(it) }
   }
 
@@ -42,6 +44,8 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
       "restoreCredential" -> restoreCredential(request)
       "ads" -> ads(request)
       "blockstore" -> blockstore(request)
+      "sms" -> sms(request)
+      "gmsLocation" -> location.handle(request)
       "referrer" -> {
         request.string("referrer")?.let { act("referrer ${token("referrer", it)}") }
         buildJsonObject { put("referrer", act("referrer")) }
@@ -394,6 +398,29 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
     return status(act("blockstore"))
   }
 
+  /**
+   * A text message, for Play services' SMS Retriever and User Consent alone: apksim's telephony
+   * brings the app none, so one nobody there waits for is refused.
+   */
+  private fun sms(request: JsonObject): JsonObject {
+    val from = token("from", request.string("from") ?: SMS_SENDER)
+    val told =
+      request.string("body")?.let {
+        try {
+          act("sms $from ${line("body", it)}")
+        } catch (e: AgloseCommandFailed) {
+          throw AgloseCommandFailed(
+            "sms: only Play services hears a message on the aglose backend, and it passed this " +
+              "one to nobody (${e.message})",
+          )
+        }
+      }
+    return buildJsonObject {
+      told?.let { put("playServices", it) }
+      put("status", act("sms"))
+    }
+  }
+
   private fun firebase(request: JsonObject): JsonObject =
     when (val action = request.string("action")) {
       "fcmToken" ->
@@ -480,6 +507,8 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         "ads" to setOf("action", "adOutcome", "errorCode"),
         "blockstore" to setOf("action", "key", "value"),
         "referrer" to setOf("referrer"),
+        "sms" to setOf("from", "body"),
+        "gmsLocation" to AgloseGmsLocation.FIELDS,
         "firebase" to setOf("action", "data", "notification"),
       )
 
