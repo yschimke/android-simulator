@@ -328,7 +328,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: 17.0.21+100000002
+          java-version: '17'
 
       - name: Ensure Android SDK platform 36 and the NDK are installed
         run: .github/scripts/android-sdk-install.sh --ndk "platforms;android-36"
@@ -415,7 +415,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: 17.0.21+100000002
+          java-version: '17'
 
       - name: Ensure Android SDK platforms 36 and 37 and the NDK are installed
         run: .github/scripts/android-sdk-install.sh --ndk "platforms;android-36" "platforms;android-37.1"
@@ -500,7 +500,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: 17.0.21+100000002
+          java-version: '17'
 
       - name: Ensure Android SDK platform 36 and the NDK are installed
         run: .github/scripts/android-sdk-install.sh --ndk "platforms;android-36"
@@ -573,7 +573,7 @@ jobs:
       version: 0.0.0-head
       simulator-ref: ${{ github.sha }}
       cli-path: simulator/cli/build/install/android-simulator/bin/android-simulator
-      java-version: 17.0.21+100000002
+      java-version: '17'
       sdk-packages: platform-tools platforms;android-36 platforms;android-37.1
       build: ./gradlew :simulator-cli:installDist :samples:adaptive:assembleDebug
       test: python3 -m unittest discover -s .github/simulator-selftest -p 'test_*.py' -v
