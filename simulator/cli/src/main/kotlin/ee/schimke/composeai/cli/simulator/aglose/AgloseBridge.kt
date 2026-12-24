@@ -40,6 +40,8 @@ internal class AgloseBridge(
   private val onAppExit: (Int) -> Unit = { exitProcess(it) },
   /** Called with each app started, the one a `restart` starts too: the live frames' source. */
   private val onStarted: (AgloseApp) -> Unit = {},
+  /** Whether the app is started with [AgloseGoogle.FLAG]. */
+  playServices: Boolean = false,
 ) {
   private lateinit var app: AgloseApp
   private val log = AgloseLog()
@@ -47,6 +49,7 @@ internal class AgloseBridge(
   /** Starts the app and says `ready`. */
   fun start(fresh: Boolean) {
     app = started(fresh)
+    google.started()
     emit(
       JsonObject(
         info() +
@@ -184,12 +187,14 @@ internal class AgloseBridge(
       in AgloseFace.FIELDS -> face.handle(request)
       in AgloseHealth.FIELDS -> health.handle(request)
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
+      in AgloseGoogle.FIELDS -> google.handle(cmd, request)
       else -> device.handle(cmd, request)
     }
   }
 
   private val watch = AgloseWatch { app }
   private val face = AgloseFace({ app })
+  private val google = AgloseGoogle(playServices) { app }
   private val device = AgloseDevice(watch) { app }
   private val shell = AgloseShell(watch) { app }
   private val health = AgloseHealth { app }
@@ -388,6 +393,7 @@ internal class AgloseBridge(
     val start = System.nanoTime()
     close()
     app = started(fresh = !keepData)
+    google.started()
     size?.let(app::command)
     return buildJsonObject {
       put("reason", "restart")
@@ -469,7 +475,8 @@ internal class AgloseBridge(
         AgloseWatch.FIELDS +
         AgloseFace.FIELDS +
         AgloseHealth.FIELDS +
-        AgloseSurfaces.FIELDS
+        AgloseSurfaces.FIELDS +
+        AgloseGoogle.FIELDS
 
     const val PROCESSES = "--processes"
     const val GLASSES = "--glasses"
@@ -493,6 +500,7 @@ internal class AgloseBridge(
         (value("--apksim") ?: System.getenv(LAUNCHER_ENV))?.ifBlank { null }?.let(::File)
           ?: runCatching { AgloseInstall().launcher() }.getOrElse { fail(it.message ?: "$it") }
       if (!launcher.canExecute()) fail("not an executable: $launcher")
+      val playServices = AgloseGoogle.available(launcher)
       // Data slots of its own, so `--fresh` never clears what the person's own apksim runs keep.
       val options =
         listOf("--headless", "--no-autofill", "--data-slots", "androidsimulator") +
@@ -507,6 +515,7 @@ internal class AgloseBridge(
           // A face is what is in front, and a face's or a car's app may have no activity to start.
           listOf("--no-activity").filter { "--watchface" in rest || CAR in rest } +
           listOf("--launcher", GLASSES).filter { it in rest } +
+          listOf(AgloseGoogle.FLAG).filter { playServices } +
           // As the simulator: a component that names a process runs in it, started on first use.
           // A build from before the option runs them all in one, whatever is asked.
           if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
@@ -535,6 +544,7 @@ internal class AgloseBridge(
           out = protocol,
           car = CAR in rest,
           onAppExit = { if ("--keep-alive" !in rest) exitProcess(it) },
+          playServices = playServices,
         )
       try {
         bridge.start(fresh = "--fresh" in rest)
