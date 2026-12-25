@@ -4,8 +4,9 @@
 // The fork (yschimke/apksim) publishes no jar of it, so its sources come from the commit below,
 // which
 // is their checksum too. That apksim, or a newer one, is what the plugins need to run.
-import java.net.URI
 import java.util.Properties
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
 
 plugins {
@@ -31,37 +32,50 @@ abstract class FetchPluginApiTask : DefaultTask() {
     outputs.upToDateWhen { !checkout.isPresent }
   }
 
+  @get:Inject abstract val exec: ExecOperations
+
   @TaskAction
   fun fetch() {
+    val path = "runtime/src/main/java/dev/apksim/plugin"
     val into = output.dir("dev/apksim/plugin").get().asFile
     into.deleteRecursively()
     into.mkdirs()
-    val path = "runtime/src/main/java/dev/apksim/plugin"
+    val from = checkout.orNull?.let(::File) ?: clone(path)
     for (type in types.get()) {
-      val source =
-        checkout.orNull?.let { File(it, "$path/$type.java").readBytes() }
-          ?: read(
-            "https://raw.githubusercontent.com/yschimke/apksim/${commit.get()}/$path/$type.java",
-          )
-      File(into, "$type.java").writeBytes(source)
+      File(from, "$path/$type.java").copyTo(File(into, "$type.java"))
     }
   }
 
-  private fun read(url: String): ByteArray {
-    var last: java.io.IOException? = null
-    repeat(4) { attempt ->
-      try {
-        val connection = URI(url).toURL().openConnection()
-        connection.connectTimeout = 30_000
-        connection.readTimeout = 60_000
-        return connection.getInputStream().use { it.readBytes() }
-      } catch (e: java.io.IOException) {
-        last = e
-        Thread.sleep(1_000L shl attempt)
+  /**
+   * Only [path] at [commit], by git: raw.githubusercontent.com answers CI's shared addresses with
+   * 503 when it has had enough of them.
+   */
+  private fun clone(path: String): File {
+    val repo = File(temporaryDir, "apksim")
+    repo.deleteRecursively()
+    repo.mkdirs()
+    check(git(repo, "init", "--quiet")) { "git init failed" }
+    val url = "https://github.com/yschimke/apksim.git"
+    var attempt = 0
+    while (
+      !git(repo, "fetch", "--quiet", "--depth=1", "--filter=blob:none", url, commit.get()) ||
+        !git(repo, "checkout", "--quiet", "FETCH_HEAD", "--", path)
+    ) {
+      check(++attempt < 4) {
+        "Could not fetch ${commit.get()} from $url (git's messages are above)"
       }
+      Thread.sleep(1_000L shl attempt)
     }
-    throw last!!
+    return repo
   }
+
+  private fun git(repo: File, vararg args: String): Boolean =
+    exec
+      .exec {
+        commandLine("git", "-C", repo.path, *args)
+        isIgnoreExitValue = true
+      }
+      .exitValue == 0
 }
 
 val fetchPluginApi =
