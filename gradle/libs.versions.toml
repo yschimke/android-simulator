@@ -28,7 +28,7 @@ activity-compose = "1.13.1"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 ktfmt = "0.28.0"
-ktor = "3.6.1"
+ktor = "3.6.3"
 # :simulator-core's host OpenGL ES (HostGl): EGL and OpenGL ES bindings over the host's Mesa.
 lwjgl = "3.4.3"
 # The release of host-natives/angle that the distribution carries for macOS (`lib-angle/`), and its
