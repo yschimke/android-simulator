@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.29.0](https://github.com/yschimke/android-simulator/compare/v1.28.0...v1.29.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **service:** remove the RC streaming transport ([#786](https://github.com/yschimke/android-simulator/issues/786))
+
+### Features
+
+* **aglose:** strictMode, leaks and theme come from our own plugin for apksim ([#796](https://github.com/yschimke/android-simulator/issues/796)) ([155e8a9](https://github.com/yschimke/android-simulator/commit/155e8a9d087bf5dec44572840b999527cada8560))
+* **aglose:** the privacy audit and personal data reads on the apksim backend ([#806](https://github.com/yschimke/android-simulator/issues/806)) ([1c37d25](https://github.com/yschimke/android-simulator/commit/1c37d25ce4ad9dc723113b604fff3816cbde6e58))
+* **service:** remove the RC streaming transport ([#786](https://github.com/yschimke/android-simulator/issues/786)) ([9e617b0](https://github.com/yschimke/android-simulator/commit/9e617b09b19e8e5dacf0d7cb883e789a27fbfcd9))
+* **service:** run a session on aglose's apksim ([#789](https://github.com/yschimke/android-simulator/issues/789)) ([1ba964d](https://github.com/yschimke/android-simulator/commit/1ba964dbf391c855820dcff1a70323afde98cfd7))
+* **service:** run a session on the Android CLI's apksim, and let a backend say what it can do ([#787](https://github.com/yschimke/android-simulator/issues/787)) ([8bbb52d](https://github.com/yschimke/android-simulator/commit/8bbb52de1d04565f8909a7bb52b6938109094d26))
+* **simulator:** --backend adb runs an app on a real Android device ([#795](https://github.com/yschimke/android-simulator/issues/795)) ([5c3525e](https://github.com/yschimke/android-simulator/commit/5c3525ebfce6892925dafc2b10bbdee1aa59f7bf))
+* **simulator:** car apps on the aglose backend use apksim's own car host ([#813](https://github.com/yschimke/android-simulator/issues/813)) ([a37154a](https://github.com/yschimke/android-simulator/commit/a37154a0280b438ba40a77172e4ce43c89f4067c))
+* **simulator:** run on Robolectric 4.19-beta-1, with its tests on JUnit 6 ([#818](https://github.com/yschimke/android-simulator/issues/818)) ([184dfc8](https://github.com/yschimke/android-simulator/commit/184dfc86bc76d5fc0d91526952082103eb8534ba))
+* **simulator:** the aglose backend's car host is a plugin of ours ([#788](https://github.com/yschimke/android-simulator/issues/788)) ([473e6cb](https://github.com/yschimke/android-simulator/commit/473e6cbfb9f3a2c26485cc6604b3dcfc1d3d6117))
+* **simulator:** the aglose backend's headset is apksim's own again ([#815](https://github.com/yschimke/android-simulator/issues/815)) ([ae9de85](https://github.com/yschimke/android-simulator/commit/ae9de85f2a8295bccc7f3b4c7e87b52a8a59cfc7))
+* **simulator:** the aglose backend's Play services are a plugin of ours ([#814](https://github.com/yschimke/android-simulator/issues/814)) ([b80b036](https://github.com/yschimke/android-simulator/commit/b80b0366cfd32652d50620930e6ca6656212709e))
+* **simulator:** the aglose backend's XR headset is a plugin of ours ([#801](https://github.com/yschimke/android-simulator/issues/801)) ([ba47d65](https://github.com/yschimke/android-simulator/commit/ba47d65a60c1e6147161d6e60b4717512c5fae54))
+
+
+### Bug Fixes
+
+* **aglose:** the privacy audit does not call a place of the person's own marked ([#819](https://github.com/yschimke/android-simulator/issues/819)) ([c7ceeb6](https://github.com/yschimke/android-simulator/commit/c7ceeb6cddf498338e9e9c3b637c4d2adbac26db))
+* **car:** draw section items, icons and colours, and keep Back in the car app ([#791](https://github.com/yschimke/android-simulator/issues/791)) ([9334ef3](https://github.com/yschimke/android-simulator/commit/9334ef304894b307693ebac44a59b5a6dc394f98))
+* **deps:** update dependency androidx.activity:activity-compose to v1.13.1 ([#804](https://github.com/yschimke/android-simulator/issues/804)) ([19eed7b](https://github.com/yschimke/android-simulator/commit/19eed7b91eb4a98ebe46673929e2abc2fb8b3fe3))
+* **deps:** update dependency androidx.sqlite:sqlite-android to v2.7.1 ([#805](https://github.com/yschimke/android-simulator/issues/805)) ([a0b25e9](https://github.com/yschimke/android-simulator/commit/a0b25e90493d918b91650fa7d3f40151ddcdd9f6))
+* **deps:** update dependency app.rive:rive-android to v11.17.2 ([#807](https://github.com/yschimke/android-simulator/issues/807)) ([feae73e](https://github.com/yschimke/android-simulator/commit/feae73e0fbf73d1dfeba3c647a68833618c146df))
+* keep keystore keys across a restart and move focus with the D-pad on a TV ([#800](https://github.com/yschimke/android-simulator/issues/800)) ([7d38088](https://github.com/yschimke/android-simulator/commit/7d380889b903170b4e268830e46ba76bfa53bc30))
+* **simulator:** a scenario's own state files reach the aglose backend ([#777](https://github.com/yschimke/android-simulator/issues/777)) ([8b6a2db](https://github.com/yschimke/android-simulator/commit/8b6a2dbaf10b774172f4202c1ca2dad7bbe703f7))
+* **simulator:** the adb backend fills the screen of a device with windows ([#816](https://github.com/yschimke/android-simulator/issues/816)) ([0abb5d6](https://github.com/yschimke/android-simulator/commit/0abb5d6e5f42bbc0e3b83565e44d88cde14c0be2))
+
 ## [1.28.0](https://github.com/yschimke/android-simulator/compare/v1.27.0...v1.28.0) (2026-12-24)
 
 
