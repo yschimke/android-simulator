@@ -2057,4 +2057,200 @@ class AgloseBridgeTest {
     assertEquals("movie", kept.readText())
     kept.delete()
   }
+
+  /** A screen of three stops, whose focus and log go on as apksim's do. */
+  private fun reads(app: FakeApp) {
+    var focus = -1
+    val log = StringBuilder()
+    app.onCommand = { line ->
+      when {
+        line == "screenreader traversal json" ->
+          """{"focus":$focus,"stops":[
+            {"id":"c2","bounds":[168,828,264,876],"label":"Item 1","says":"Item 1, heading","heading":true},
+            {"id":"c1","bounds":[32,552,790,664],"label":"hello","says":"hello, edit box","actions":["Clear"]},
+            {"id":"c9","bounds":[0,0,48,48],"label":"Unlabeled","says":"Unlabeled, button","unlabeled":true}]}"""
+        line.startsWith("screenreader focus ") -> {
+          focus = line.substringAfterLast(' ').toInt()
+          "#$focus"
+        }
+        line == "screenreader action Clear" -> {
+          log.append("#4 action \"Clear on hello\"\n#5 live \"Cleared \\\"q\\\"\"\n")
+          "ok"
+        }
+        line == "screenreader log" -> log.toString()
+        else -> null
+      }
+    }
+  }
+
+  @Test
+  fun `the screen reader goes from stop to stop, says what is there and keeps a transcript`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    reads(app)
+    assertEquals("false", fields("""{"cmd":"screenReader"}""")["enabled"].toString())
+    val first = fields("""{"cmd":"screenReader","op":"next"}""")
+    assertContains(app.sent, "screenreader on")
+    assertEquals("Item 1, heading", first.string("announcement"))
+    assertEquals("Item 1", first.getValue("focused").jsonObject.string("text"))
+    val to = fields("""{"cmd":"screenReader","op":"to","label":"HELLO"}""")
+    assertEquals("1", to["steps"].toString())
+    val done = fields("""{"cmd":"screenReader","op":"customAction","label":"Clear"}""")
+    assertEquals("""["Cleared \"q\""]""", done["liveAnnouncements"].toString())
+    // Over the end to the start.
+    val wrapped = fields("""{"cmd":"screenReader","op":"next","count":2}""")
+    assertEquals("true", wrapped["wrapped"].toString())
+    assertEquals("0", wrapped["index"].toString())
+    // A switch stops only at what can be acted on.
+    val switch = fields("""{"cmd":"screenReader","op":"nodes","switchAccess":true}""")
+    assertEquals("1", switch["count"].toString())
+    assertContains(
+      error("""{"cmd":"screenReader","op":"to","label":"Pay"}"""),
+      "\"Pay\" is unreachable by screen-reader traversal",
+    )
+    val report = fields("""{"cmd":"screenReader","op":"report"}""")
+    assertEquals(
+      listOf("Item 1, heading", "hello, edit box", "Cleared \"q\"", "Unlabeled, button") +
+        "Item 1, heading",
+      report.getValue("transcript").jsonArray.map { it.jsonObject.string("text") },
+    )
+    assertEquals(1, report.getValue("unlabelled").jsonArray.size)
+    assertEquals(1, report.getValue("unreachable").jsonArray.size)
+    assertContains(lines().map { it.string("event") }, "screenReader")
+    // It is the device's setting, so the next start has it too.
+    fields("""{"cmd":"restart"}""")
+    assertContains(apps.last().first.sent, "screenreader on")
+  }
+
+  @Test
+  fun `a build whose screen reader is not for programs says so`() {
+    bridge.start(fresh = false)
+    apps.single().first.answers["screenreader traversal json"] = "[]"
+    assertContains(error("""{"cmd":"screenReader","op":"next"}"""), "cannot be read")
+  }
+
+  @Test
+  fun `the keyboard goes by Tab, and a control that keeps it is a trap`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    var at = 0
+    var last = 2
+    app.onCommand = { line ->
+      when (line) {
+        "key TAB" -> "ok".also { at = if (at == last) (if (last == 2) 1 else at) else at + 1 }
+        "ui tree" ->
+          (1..2).joinToString(
+            ",",
+            """{"display":{"width":822,"height":1782},"windows":[
+              {"type":"window","id":"w","bounds":[0,0,822,1782],"focused":true,"children":[""",
+            "]}]}",
+          ) {
+            """{"id":"c$it","bounds":[32,552,790,664],"semantics":{"focused":${it == at}},
+              "children":[{"id":"t$it","bounds":[0,0,1,1],"text":"Label $it"}]}"""
+          }
+        else -> null
+      }
+    }
+    assertEquals(JsonNull, fields("""{"cmd":"focus"}""")["focused"])
+    val audit = fields("""{"cmd":"focus","op":"audit"}""")
+    assertEquals("2", audit["count"].toString())
+    assertEquals("[]", audit["focusTraps"].toString())
+    val to = fields("""{"cmd":"focus","op":"to","label":"label 2"}""")
+    assertEquals("c2", to.getValue("focused").jsonObject.string("key"))
+    assertContains(error("""{"cmd":"focus","op":"to","label":"Pay"}"""), "unreachable by keyboard")
+    fields("""{"cmd":"focus","op":"activate","key":"SPACE"}""")
+    assertContains(app.sent, "key SPACE")
+    last = 1
+    at = 1
+    val trap = fields("""{"cmd":"focus","op":"audit"}""").getValue("focusTraps").jsonArray.single()
+    assertEquals("Tab focus trapped on Label 1", trap.jsonObject.string("reason"))
+  }
+
+  @Test
+  fun `a node under another that takes touches is found with what covers it`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    fun covered() =
+      fields("""{"cmd":"find","text":"Item 1"}""").getValue("nodes").jsonArray.single().jsonObject
+    app.onCommand = { line ->
+      when {
+        line.startsWith("ui find enabled=true") ->
+          """{"count":2,"nodes":[
+            {"id":"v1","bounds":[168,828,264,876],"text":"Item 1","role":"Button","clickable":true},
+            {"id":"v2","bounds":[0,0,822,1782],"desc":"Loading","role":"View","clickable":true}]}"""
+        line == "ui at 216 852" ->
+          """{"id":"v2","path":["w","v2"],"others":[{"path":["w","v1"]}]}"""
+        else -> null
+      }
+    }
+    assertEquals("Loading", covered().getValue("coveredBy").jsonObject.string("desc"))
+    app.onCommand = { line ->
+      if (line == "ui at 216 852") """{"id":"c2","path":["w","c2"]}""" else null
+    }
+    assertNull(covered()["coveredBy"])
+  }
+
+  @Test
+  fun `a screen's fingerprint is its shape, not its words`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    fun of(text: String, tree: String): String? {
+      app.answers["ui tree"] = """{"windows":[$tree]}"""
+      app.onCommand = { line ->
+        if (line.startsWith("ui find enabled=true")) {
+          """{"count":2,"nodes":[
+            {"id":"v1","bounds":[0,0,9,9],"text":"$text","role":"Button","clickable":true},
+            {"id":"v2","bounds":[0,0,9,9],"role":"View","clickable":false}]}"""
+        } else null
+      }
+      return fields("""{"cmd":"info"}""").string("screenFingerprint")
+    }
+    val nested = """{"id":"v2","children":[{"id":"v1"}]}"""
+    val one = assertNotNull(of("1 item", nested))
+    assertEquals(one, of("2 items", nested))
+    assertTrue(one != of("1 item", """{"id":"v1","children":[{"id":"v2"}]}"""))
+  }
+
+  @Test
+  fun `the state is there before the first screen, on each start`() {
+    val state = AgloseState.Entry("battery", Json.parseToJsonElement("""{"level":9}""").jsonObject)
+    val order = CopyOnWriteArrayList<String>()
+    val bridge =
+      AgloseBridge(
+        launch = { fresh, options, _ ->
+          order += options
+          FakeApp(pid = 42L + apps.size).also {
+            it.answers["battery 9"] = "battery: 9%, unplugged, saver off"
+            apps += it to fresh
+          }
+        },
+        out = PrintStream(output),
+        onAppExit = { exits += it },
+        state = listOf(state),
+        activity = "app/.Other",
+      )
+    bridge.start(fresh = true)
+    val first = apps.single().first
+    assertEquals(listOf("--no-activity"), order)
+    assertTrue(first.sent.any { it.startsWith("battery 9") }, "${first.sent}")
+    assertEquals(listOf("am", "start", "-W", "-n", "app/.Other"), first.shells.single())
+    bridge.reply(Json.parseToJsonElement("""{"cmd":"restart"}""").jsonObject)
+    assertTrue(apps.last().first.sent.any { it.startsWith("battery 9") })
+  }
+
+  @Test
+  fun `configure applies the sections it has and names the others`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    app.onCommand = { if (it.startsWith("battery")) "battery: 9%, unplugged, saver off" else null }
+    val done =
+      fields("""{"cmd":"configure","state":{"name":"low","battery":{"level":9},"sharp":[{}]}}""")
+    assertEquals("""["battery"]""", done["applied"].toString())
+    assertEquals("""["sharp"]""", done["skipped"].toString())
+    assertContains(
+      error("""{"cmd":"configure","state":{"battery":{"volts":4}}}"""),
+      "state section `battery`: battery: the aglose backend does not take volts",
+    )
+    assertContains(error("""{"cmd":"configure","state":{"devices":{}}}"""), "takes no `devices`")
+  }
 }

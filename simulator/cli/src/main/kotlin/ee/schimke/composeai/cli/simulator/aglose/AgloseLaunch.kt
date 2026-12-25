@@ -5,17 +5,13 @@ import ee.schimke.composeai.cli.simulator.DwfRuntimeCommand
 import ee.schimke.composeai.cli.simulator.LaunchTopology
 import ee.schimke.composeai.cli.simulator.ManifestSignals
 import ee.schimke.composeai.cli.simulator.NamedSnapshots
-import ee.schimke.composeai.cli.simulator.StateFiles
 import ee.schimke.composeai.cli.simulator.device.Jdwp
 import ee.schimke.composeai.cli.simulator.flagValuesAll
 import java.io.File
 import java.nio.file.Files
 import java.util.zip.ZipFile
 import kotlin.math.roundToInt
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 
 /**
  * An ordinary `android-simulator <apk>` launch run on aglose's apksim instead: `--backend aglose`
@@ -171,6 +167,7 @@ internal sealed interface AgloseLaunch {
       var debugPort: String? = null
       val passed = mutableListOf<String>()
       val states = mutableListOf<File>()
+      var reader = false
       var fontScale: String? = null
       var launcher = false
       var face: String? = null
@@ -262,6 +259,7 @@ internal sealed interface AgloseLaunch {
             }
           "--font-scale" -> fontScale = value()
           "--state" -> states += File(value())
+          AgloseBridge.SCREEN_READER -> reader = true
           "--launcher" -> launcher = true
           "--watchface" -> face = value()
           "--dwf-runtime" -> runtime = value()
@@ -430,7 +428,11 @@ internal sealed interface AgloseLaunch {
         face?.let { addAll(listOf("--watchface", it)) }
         addAll(network)
         addAll(passed)
-        addAll(state(states, stopsClock))
+        val shaped = shape ?: ApkFormFactor.PHONE
+        addAll(
+          state(states, if (shaped == ApkFormFactor.WEAR) "watch" else shaped.id, stopsClock),
+        )
+        if (reader) add(AgloseBridge.SCREEN_READER)
         if (debug || debugPort != null) {
           addAll(listOf("--debug", debugPort ?: "${Jdwp.freePort()}"))
         }
@@ -493,22 +495,37 @@ internal sealed interface AgloseLaunch {
       return dir
     }
 
-    /** What of the `--state` files apksim starts with: a clock, and nothing else yet. */
-    private fun state(files: List<File>, stopsClock: () -> Boolean): List<String> {
-      val resolved = StateFiles.resolve(files)
-      if (resolved.services.isNotEmpty()) {
-        throw Unsupported("apksim takes only `clock` of a --state file, not `services`")
+    /**
+     * What the `--state` files come to: the clock that apksim starts with, and the files themselves
+     * for the bridge, which gives the app the other sections before its first screen.
+     */
+    private fun state(
+      files: List<File>,
+      device: String,
+      stopsClock: () -> Boolean,
+    ): List<String> {
+      val entries =
+        try {
+          AgloseState.read(files, device)
+        } catch (e: IllegalArgumentException) {
+          throw Unsupported(e.message ?: "$e")
+        }
+      val (clock, rest) = AgloseState.clock(entries)
+      for (entry in rest) {
+        AgloseBridge.refusal(entry.command, entry.arguments.keys)?.let {
+          throw Unsupported("a --state file's `${entry.command}`: $it")
+        }
       }
-      val state = resolved.state?.let { Json.parseToJsonElement(it).jsonObject }
-      val sections = state.orEmpty() - setOf("schema", "name")
-      (sections.keys - "clock").firstOrNull()?.let {
-        throw Unsupported("apksim takes only `clock` of a --state file, not `$it`")
-      }
-      // The last file has the last word, as in the simulator.
-      val clock =
-        sections["clock"]?.jsonArray?.fold(JsonObject(emptyMap())) { all, entry ->
-          JsonObject(all + entry.jsonObject)
-        } ?: return emptyList()
+      val passed =
+        if (rest.isEmpty()) emptyList()
+        else {
+          files.flatMap { listOf(AgloseState.FLAG, it.absolutePath) } +
+            listOf(AgloseState.DEVICE, device)
+        }
+      return passed + (clock?.let { clock(it, stopsClock) } ?: emptyList())
+    }
+
+    private fun clock(clock: JsonObject, stopsClock: () -> Boolean): List<String> {
       (clock.keys - setOf("time", "timeZone", "frozen")).firstOrNull()?.let {
         throw Unsupported("apksim takes no `$it` in a --state file's `clock`")
       }

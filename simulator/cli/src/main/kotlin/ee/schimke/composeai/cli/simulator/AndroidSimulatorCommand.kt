@@ -148,6 +148,21 @@ class AndroidSimulatorCommand(
     )
   }
 
+  /** The `--state` files' `services`: up before the app starts, stopped when this process exits. */
+  private fun startServices(reportDir: File?, verbose: Boolean) {
+    if (fixtures.services.isEmpty()) return
+    runCatching {
+      FixtureServices.start(
+        fixtures.services,
+        logDir =
+          reportDir?.resolve("services")
+            ?: File(System.getProperty("java.io.tmpdir"), "android-simulator-services"),
+        verbose = verbose,
+      )
+    }
+      .getOrElse { fail(it.message ?: "a --state service failed to start") }
+  }
+
   /** `--host-status-bar`: the host draws each phone's status bar ([HostStatusBar]). */
   private val hostStatusBar = "--host-status-bar" in args
 
@@ -234,7 +249,13 @@ class AndroidSimulatorCommand(
     var aglose: List<String>? = null
     when (val launch = AgloseLaunch.of(AgloseScenario.withState(args, scenario?.state.orEmpty()))) {
       is AgloseLaunch.Aglose -> {
-        if (args.flagValue("--scenario") == null) return AgloseBridge.main(launch.bridgeArgs)
+        if (args.flagValue("--scenario") == null) {
+          startServices(
+            args.flagValue("--report-dir")?.let { File(it).absoluteFile },
+            "--verbose" in args || "-v" in args,
+          )
+          return AgloseBridge.main(launch.bridgeArgs)
+        }
         aglose = launch.bridgeArgs
       }
       is AgloseLaunch.Refused -> fail(launch.message)
@@ -331,6 +352,7 @@ class AndroidSimulatorCommand(
         else -> null
       }
     if (aglose != null) {
+      startServices(reportDir, verbose)
       exitProcess(
         ScenarioRunner.runWithPairedSession(
           scenarioFile = scenarioFile!!,
@@ -1353,19 +1375,7 @@ class AndroidSimulatorCommand(
         }
       }
     val state = fixtures.state
-    if (fixtures.services.isNotEmpty()) {
-      // Up (and set up) before the simulator starts; stopped when this process exits.
-      runCatching {
-        FixtureServices.start(
-          fixtures.services,
-          logDir =
-            reportDir?.resolve("services")
-              ?: File(System.getProperty("java.io.tmpdir"), "android-simulator-services"),
-          verbose = verbose,
-        )
-      }
-        .getOrElse { fail(it.message ?: "a --state service failed to start") }
-    }
+    startServices(reportDir, verbose)
     val firebaseProject = args.flagValue("--firebase-project")
     val inferredFirebaseProject =
       if (firebaseProject.isNullOrBlank()) {
