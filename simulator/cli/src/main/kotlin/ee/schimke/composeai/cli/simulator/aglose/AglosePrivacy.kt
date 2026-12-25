@@ -55,9 +55,14 @@ internal class AglosePrivacy(
   private var consentLabel: String? = null
 
   /**
-   * The app was started. A build whose plugins hear of no calls says so, rather than find nothing.
+   * The app was started, [fresh] without the data that has its user's consent. A build whose
+   * plugins hear of no calls says so, rather than find nothing.
    */
-  fun started() {
+  fun started(fresh: Boolean) {
+    if (fresh) {
+      consentMs = null
+      consentLabel = null
+    }
     if (!enabled) return
     app().command("reads")
     val pkg = app().info().packageName

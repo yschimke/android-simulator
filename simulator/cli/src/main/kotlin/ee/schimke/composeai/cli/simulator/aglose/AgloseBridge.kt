@@ -160,7 +160,7 @@ internal class AgloseBridge(
     // This start's alone: a `restart` keeps the app's own data since, or clears it.
     launched = started(fresh, more = from?.let { listOf(AgloseSnapshots.FROM, it) }.orEmpty())
     google.started()
-    privacy.started()
+    privacy.started(fresh)
     read(others.first).http.started(record = inspectNetwork)
     emit(
       JsonObject(
@@ -728,7 +728,7 @@ internal class AgloseBridge(
         from?.let { listOf(AgloseSnapshots.FROM, it.path) }.orEmpty(),
       )
     google.started()
-    privacy.started()
+    privacy.started(fresh = !keepData)
     size?.let(app::command)
     read(others.first).http.started(record = false)
     return buildJsonObject {

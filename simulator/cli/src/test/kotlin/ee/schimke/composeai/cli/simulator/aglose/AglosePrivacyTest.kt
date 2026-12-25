@@ -185,6 +185,19 @@ class AglosePrivacyTest {
   }
 
   @Test
+  fun `the consent goes with the app's data, and stays without that`() {
+    start()
+    result("""{"cmd":"privacy","consentGranted":true}""")
+    result("""{"cmd":"restart"}""")
+    assertEquals(true, result("""{"cmd":"privacy"}""").boolean("consentGranted"))
+    result("""{"cmd":"restart","clearData":true}""")
+    assertEquals(false, result("""{"cmd":"privacy"}""").boolean("consentGranted"))
+    sent(1, System.currentTimeMillis(), "https://t.appsflyer.com/track")
+    val got = result("""{"cmd":"privacy","scan":true}""")
+    assertEquals(1, got.list("preConsentViolations").size)
+  }
+
+  @Test
   fun `a request counts though many later ones have pushed it out before the look`() {
     start()
     sent(1, 1000, "https://t.appsflyer.com/track?id=c4a9f0e1b2d37a8e")
