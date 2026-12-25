@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.30.0](https://github.com/yschimke/android-simulator/compare/v1.29.0...v1.30.0) (2026-12-25)
+
+
+### Features
+
+* **service:** put our apksim build in the self-hosting and guest images ([#852](https://github.com/yschimke/android-simulator/issues/852)) ([7888e55](https://github.com/yschimke/android-simulator/commit/7888e55840699b0d480d79813a51f3152d7e47a2))
+* **simulator:** move the aglose backend to our Linux build 2026.12.25 ([#851](https://github.com/yschimke/android-simulator/issues/851)) ([479d156](https://github.com/yschimke/android-simulator/commit/479d156f5aa1bd95f30b302f3f9e4dcf64a73ca8))
+* **simulator:** screen reader, keyboard focus and --state on the aglose backend ([#820](https://github.com/yschimke/android-simulator/issues/820)) ([7c5d5e0](https://github.com/yschimke/android-simulator/commit/7c5d5e0748ccf8a669bd14ffbc0e951ebfa251d2))
+
+
+### Bug Fixes
+
+* **deps:** update agp to v9.5.3 ([#798](https://github.com/yschimke/android-simulator/issues/798)) ([77b595c](https://github.com/yschimke/android-simulator/commit/77b595c9004abb6d558d5561ea2aa6cde8712d33))
+* **deps:** update androidx ([#829](https://github.com/yschimke/android-simulator/issues/829)) ([2d6ab47](https://github.com/yschimke/android-simulator/commit/2d6ab470961a24b781cc03fd96c41c53b923be09))
+* **deps:** update compose-multiplatform to v1.13.0 ([#831](https://github.com/yschimke/android-simulator/issues/831)) ([e6e5da4](https://github.com/yschimke/android-simulator/commit/e6e5da4f7f31016fd70f477884e7628a82a4882c))
+* **deps:** update dependency androidx.wear.watchface:watchface-complications-data-source-ktx to v1.3.0 ([#832](https://github.com/yschimke/android-simulator/issues/832)) ([32a3301](https://github.com/yschimke/android-simulator/commit/32a330161ae298e331a897ef9e1724d2589a0236))
+* **deps:** update dependency com.android.tools.emulator:proto to v32.5.3 ([#808](https://github.com/yschimke/android-simulator/issues/808)) ([64bc1eb](https://github.com/yschimke/android-simulator/commit/64bc1eb8de7173a204e9e337f350aa4badba7562))
+* **deps:** update dependency com.google.android.gms:play-services-base to v18.11.1 ([#833](https://github.com/yschimke/android-simulator/issues/833)) ([7e4dbbd](https://github.com/yschimke/android-simulator/commit/7e4dbbddb6ab49aafae0248e236b13fb9a400cb7))
+* **deps:** update dependency com.google.android.gms:play-services-maps to v20 ([#849](https://github.com/yschimke/android-simulator/issues/849)) ([c1e24d0](https://github.com/yschimke/android-simulator/commit/c1e24d0f4c9b4d6a8972f1ede7d608087496af33))
+* **deps:** update dependency com.google.android.gms:play-services-wearable to v20 ([#850](https://github.com/yschimke/android-simulator/issues/850)) ([d4c9b65](https://github.com/yschimke/android-simulator/commit/d4c9b65925deb03792c76d9a6c6c44baf5d35fbd))
+* **deps:** update dependency com.google.guava:guava to v33.7.2 ([#835](https://github.com/yschimke/android-simulator/issues/835)) ([c5097be](https://github.com/yschimke/android-simulator/commit/c5097be4e239f7635b0973184ccdb9e1734bf880))
+* **deps:** update dependency com.microsoft.playwright:playwright to v1.66.1 ([#836](https://github.com/yschimke/android-simulator/issues/836)) ([7d07754](https://github.com/yschimke/android-simulator/commit/7d07754518a4ffb0b7a9f1e5a1df0def2734f017))
+* **deps:** update dependency ee.schimke.composeai:compose-preview-contracts-bom to v3.52.0 ([#838](https://github.com/yschimke/android-simulator/issues/838)) ([5f5cece](https://github.com/yschimke/android-simulator/commit/5f5cece5bdbab435fee744df9c9c5de4cebc4d55))
+* **deps:** update dependency ee.schimke.composeai:rc-players-bom to v4.21.2 ([#839](https://github.com/yschimke/android-simulator/issues/839)) ([32d7927](https://github.com/yschimke/android-simulator/commit/32d7927bbd7cde1b38fb6373644a3ef060ab3fc2))
+* **deps:** update dependency net.java.dev.jna:jna to v5.19.1 ([#841](https://github.com/yschimke/android-simulator/issues/841)) ([192bfb5](https://github.com/yschimke/android-simulator/commit/192bfb54c7f94b07b44d94016291b140f91d0f98))
+* **deps:** update dependency org.bouncycastle:bcprov-jdk18on to v1.87 ([#842](https://github.com/yschimke/android-simulator/issues/842)) ([e041707](https://github.com/yschimke/android-simulator/commit/e041707c0d00d41f4b77f777461cd12039e3905a))
+* **deps:** update dependency org.gradle:gradle-tooling-api to v9.9.4 ([#809](https://github.com/yschimke/android-simulator/issues/809)) ([404eb26](https://github.com/yschimke/android-simulator/commit/404eb2638932d5dee535d2e08ca143960956a3b1))
+* **deps:** update dependency org.slf4j:slf4j-nop to v2.0.20 ([#811](https://github.com/yschimke/android-simulator/issues/811)) ([d2bf0d0](https://github.com/yschimke/android-simulator/commit/d2bf0d0dc4c91b22151fab943bdf7f568e4a3e5c))
+* **deps:** update grpc ([#843](https://github.com/yschimke/android-simulator/issues/843)) ([14b1d5f](https://github.com/yschimke/android-simulator/commit/14b1d5f626b829223b11a5a04b06030a5c4dc455))
+* **deps:** update kotlin to v2.5.0, the MCP SDK to v0.17.0 and ktfmt to v0.29.0 ([#848](https://github.com/yschimke/android-simulator/issues/848)) ([c5219da](https://github.com/yschimke/android-simulator/commit/c5219da8079b10e7d5558c65492be57ad8d850bc))
+* **deps:** update ktor to v3.6.3 ([#827](https://github.com/yschimke/android-simulator/issues/827)) ([4898de8](https://github.com/yschimke/android-simulator/commit/4898de8ecda0b0b9f08556f29274acae5bd4b8c6))
+
 ## [1.29.0](https://github.com/yschimke/android-simulator/compare/v1.28.0...v1.29.0) (2026-12-25)
 
 
