@@ -38,14 +38,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
-import org.junit.After;
-import org.junit.AfterClass;
-import org.junit.Before;
-import org.junit.BeforeClass;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.robolectric.Robolectric;
-import org.robolectric.RobolectricTestRunner;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
@@ -55,7 +55,7 @@ import org.robolectric.annotation.GraphicsMode;
  * Java bridge, and shares cookies with {@link CookieManager}. Skipped where no Chromium is
  * installed.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(
     sdk = 35,
     shadows = {
@@ -85,7 +85,7 @@ public class SimulatorShadowWebViewTest {
   private WebView webView;
   private final List<String> events = new CopyOnWriteArrayList<>();
 
-  @BeforeClass
+  @BeforeAll
   public static void startServer() throws Exception {
     assumeTrue("no Chromium installed", chromium() != null);
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -129,12 +129,12 @@ public class SimulatorShadowWebViewTest {
     return null;
   }
 
-  @AfterClass
+  @AfterAll
   public static void stopServer() {
     if (server != null) server.stop(0);
   }
 
-  @Before
+  @BeforeEach
   public void setUp() {
     activity = Robolectric.setupActivity(Activity.class);
     FrameLayout content = new FrameLayout(activity);
@@ -192,7 +192,7 @@ public class SimulatorShadowWebViewTest {
     idle();
   }
 
-  @After
+  @AfterEach
   public void tearDown() {
     if (webView != null) webView.destroy();
   }

@@ -10,14 +10,14 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.file.Files;
 import java.util.List;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
 
 /** {@link SimulatorShadowLinux}: {@code strerror} answers Linux's messages. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, shadows = SimulatorShadowLinux.class)
 public class SimulatorShadowLinuxTest {
 

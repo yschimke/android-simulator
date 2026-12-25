@@ -14,15 +14,15 @@ import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 /** End-to-end sandbox tests for foldable folding, virtual sensors, battery/location, and rotation. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class EmulatorControlsRobolectricTest {
 
@@ -32,7 +32,7 @@ public class EmulatorControlsRobolectricTest {
   private DeviceState state;
   private Device device;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     app = RuntimeEnvironment.getApplication();
     navigator = new Navigator(app, Protocol.create());

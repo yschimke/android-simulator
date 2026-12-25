@@ -11,14 +11,14 @@ import android.app.Notification;
 import android.graphics.Bitmap;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 /** Another app's notification, as this app's shade holds it: a stand-in built from its post. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34)
 public class ForeignNotificationsTest {
 

@@ -5,10 +5,10 @@ import static org.junit.Assert.assertNull;
 
 import android.app.Activity;
 import android.webkit.WebView;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.robolectric.Robolectric;
-import org.robolectric.RobolectricTestRunner;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 
 /**
@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config;
  * Robolectric's, which records its loads, and nothing starts a Chromium. (A launch's own SDK, so
  * this sandbox's statics are its own.)
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34)
 public class InertWebViewTest {
 

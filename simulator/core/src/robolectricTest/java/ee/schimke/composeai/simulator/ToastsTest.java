@@ -6,14 +6,14 @@ import android.widget.Toast;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowToast;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 /** A toast the app shows reaches the agent: kept for the {@code toasts} command. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, shadows = SimulatorShadowToast.class)
 public class ToastsTest {
 

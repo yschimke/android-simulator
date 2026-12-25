@@ -20,11 +20,11 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import java.util.List;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.robolectric.Robolectric;
-import org.robolectric.RobolectricTestRunner;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
@@ -33,7 +33,7 @@ import org.robolectric.shadows.ShadowInstrumentation;
 import org.robolectric.shadows.ShadowLooper;
 
 /** The windows {@link SimulatorShadowUiAutomation} lists, and the nodes read from them. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(
     sdk = 35,
@@ -49,7 +49,7 @@ public class SimulatorShadowUiAutomationTest {
   private UiAutomation automation;
   private Activity activity;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     AccessibilityManager manager =
         RuntimeEnvironment.getApplication().getSystemService(AccessibilityManager.class);

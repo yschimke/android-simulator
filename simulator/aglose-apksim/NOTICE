@@ -16,7 +16,8 @@ Specifically:
   LazySystemServices, Typeface/FastNativeLoader, and Reflector pregeneration hooks omitted.
 - `src/main/java/org/robolectric/internal/bytecode/InvokeDynamicSupport.java` is copied
   from `runtime/src/main/java/org/robolectric/internal/bytecode/InvokeDynamicSupport.java`
-  (matching Robolectric 4.18.1) with apksim-only Gaps/ServiceReport hooks removed.
+  (matching Robolectric 4.18.1) with apksim-only Gaps/ServiceReport hooks removed, and its
+  Robolectric binding changed to register with Robolectric 4.19's `ShadowInvalidator`.
 - `src/main/java/dev/apksim/{ElfLoader,HostOs,JniNames,NativeAssets,NativeBitmaps,NativeLoopers,
   NativeTrace}.java`, and `host-natives/elfloader/upstream/*` (from `native/`), are unmodified
   copies: the ELF loader. `host-natives/elfloader/sources.sha256` records the commit and each file,

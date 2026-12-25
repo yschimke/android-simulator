@@ -17,9 +17,9 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntSupplier;
 import kotlin.Unit;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
@@ -31,7 +31,7 @@ import org.robolectric.annotation.Config;
  * table; run with {@code ./gradlew :simulator-core:worldBenchmark} (the {@code robolectricTest}
  * suite leaves it out).
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = {SimulatorShadowPowerManager.class})
 public class WorldBenchmark {
 

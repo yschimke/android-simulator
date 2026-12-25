@@ -12,9 +12,9 @@ import android.view.View;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config;
  * app's own Remote Compose classes never collide with it, and that the shaded player still loads
  * and instantiates inside Robolectric.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public final class ShadedRemoteComposeRobolectricTest {
 

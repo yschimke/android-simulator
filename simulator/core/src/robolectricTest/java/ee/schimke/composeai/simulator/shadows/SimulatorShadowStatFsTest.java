@@ -5,9 +5,9 @@ import static org.junit.Assert.assertTrue;
 
 import android.os.StatFs;
 import java.io.File;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowStatFs;
@@ -16,7 +16,7 @@ import org.robolectric.shadows.ShadowStatFs;
  * {@code StatFs} of a path no one registered reports the host filesystem's figures, as a device
  * reports its own; a registered path keeps what it was given.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = {SimulatorShadowStatFs.class})
 public class SimulatorShadowStatFsTest {
   /** 4 MB of 4 KB blocks. */

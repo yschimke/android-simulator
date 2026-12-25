@@ -22,10 +22,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import org.json.JSONObject;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
@@ -34,7 +34,7 @@ import org.robolectric.annotation.Config;
  * {@link GlassesCore}'s Projected services over the wire Jetpack XR's {@code
  * androidx.xr.projected.platform} AIDL proxies speak, and found as Jetpack XR finds them.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class GlassesCoreWireTest {
 
@@ -43,7 +43,7 @@ public class GlassesCoreWireTest {
   private Application app;
   private GlassesCore core;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     app = RuntimeEnvironment.getApplication();
     core = GlassesCore.install(app);

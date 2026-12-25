@@ -282,8 +282,12 @@ abstract class UnpackWearTestAars : DefaultTask() {
 testing {
   suites {
     register<JvmTestSuite>("robolectricTest") {
-      useJUnit(libs.versions.junit)
+      useJUnitJupiter(libs.versions.jupiter)
       dependencies {
+        implementation(platform(libs.junit.bom))
+        implementation(libs.junit)
+        implementation(libs.robolectricJunitPlatform)
+        runtimeOnly(libs.junit.vintage.engine)
         implementation(files(sourceSets.main.map { it.output.classesDirs }))
         implementation(project(":simulator-core"))
         implementation(libs.robolectric)

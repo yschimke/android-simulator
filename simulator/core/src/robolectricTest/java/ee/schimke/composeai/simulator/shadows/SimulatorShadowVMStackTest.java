@@ -6,16 +6,16 @@ import static org.junit.Assert.assertSame;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 
 /**
  * {@code VMStack} answers who called as ART does: {@code getStackClass1} the class of the method
  * that called the one asking, {@code getStackClass2} the class of that method's caller.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = {SimulatorShadowVMStack.class})
 public class SimulatorShadowVMStackTest {
 

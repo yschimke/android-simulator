@@ -173,8 +173,12 @@ abstract class UnpackCoreAarClasses : DefaultTask() {
 testing {
   suites {
     register<JvmTestSuite>("robolectricTest") {
-      useJUnit(libs.versions.junit)
+      useJUnitJupiter(libs.versions.jupiter)
       dependencies {
+        implementation(platform(libs.junit.bom))
+        implementation(libs.junit)
+        implementation(libs.robolectricJunitPlatform)
+        runtimeOnly(libs.junit.vintage.engine)
         implementation(files(sourceSets.main.map { it.output.classesDirs }))
         implementation(project(":simulator-plugin-api"))
         // The WebView's engine (SimulatorShadowWebViewTest); org.json is the sandbox's.
@@ -218,7 +222,7 @@ val robolectricApi37Test =
     val suite = sourceSets["robolectricTest"]
     testClassesDirs = suite.output.classesDirs
     classpath = suite.runtimeClasspath
-    useJUnit()
+    useJUnitPlatform()
     filter { includeTestsMatching("*AppFunctionSearchTest") }
     systemProperty("robolectric.logging", "stderr")
     javaLauncher.set(
@@ -233,7 +237,7 @@ tasks.register<Test>("worldBenchmark") {
   val suite = sourceSets["robolectricTest"]
   testClassesDirs = suite.output.classesDirs
   classpath = suite.runtimeClasspath
-  useJUnit()
+  useJUnitPlatform()
   filter { includeTestsMatching("*WorldBenchmark") }
   systemProperty("robolectric.logging", "stderr")
   for (name in listOf("benchmark.warmup", "benchmark.calls", "benchmark.callbacks")) {

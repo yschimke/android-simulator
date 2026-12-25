@@ -12,9 +12,9 @@ import android.os.Process;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowPackageManager;
 import java.security.MessageDigest;
 import java.util.Base64;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
@@ -24,7 +24,7 @@ import org.robolectric.shadows.ShadowPackageManager;
  * {@code hasSigningCertificate} and {@code checkSignatures(int, int)} through {@link
  * SimulatorShadowPackageManager}, from the certificates {@link PackageSignatures} installs.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = SimulatorShadowPackageManager.class)
 public class PackageSigningShadowTest {
 

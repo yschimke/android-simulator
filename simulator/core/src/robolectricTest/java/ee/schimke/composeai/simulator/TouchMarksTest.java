@@ -10,24 +10,24 @@ import android.graphics.Color;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.MotionEvent;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
 /** "Show taps" and "Pointer location" drawn into a screenshot, after a swipe. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class TouchMarksTest {
 
   private Application app;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     app = RuntimeEnvironment.getApplication();
     TouchMarks.reset();
@@ -37,7 +37,7 @@ public class TouchMarksTest {
     TouchMarks.record(MotionEvent.obtain(t, t + 100, MotionEvent.ACTION_UP, 200, 300, 0));
   }
 
-  @After
+  @AfterEach
   public void tearDown() {
     TouchMarks.reset();
   }

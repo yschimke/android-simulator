@@ -18,11 +18,11 @@ import android.os.OutcomeReceiver;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowCredentialManager;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
@@ -31,13 +31,13 @@ import org.robolectric.shadows.ShadowLooper;
  * {@code prepareGetCredential} and Sign in with Google's refusals, as Play services 26.48.32 gives
  * them on an emulator.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, shadows = SimulatorShadowCredentialManager.class)
 public class CredentialsPrepareAndGoogleTest {
 
   private CredentialManager cm;
 
-  @Before
+  @BeforeEach
   public void setUp() throws Exception {
     Credentials.protocol = Protocol.create();
     Credentials.passkeys = null;
@@ -46,7 +46,7 @@ public class CredentialsPrepareAndGoogleTest {
     cm = app.getSystemService(CredentialManager.class);
   }
 
-  @After
+  @AfterEach
   public void tearDown() throws Exception {
     Credentials.command(new JSONObject().put("policy", "auto").put("forget", true));
     Credentials.googleAccounts = null;

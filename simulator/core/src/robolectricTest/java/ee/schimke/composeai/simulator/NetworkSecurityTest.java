@@ -16,16 +16,16 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.After;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.xmlpull.v1.XmlPullParser;
 
 /** The app's network security config, read as Android reads it, and answered by the policy. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, shadows = SimulatorShadowNetworkSecurityPolicy.class)
 public class NetworkSecurityTest {
 
@@ -76,7 +76,7 @@ public class NetworkSecurityTest {
       "7woXr3FxEICXzFrAhcgNganbQKrky7mykK85Aqu5nShidCkL3XsnxDz0QauL0sA=\n" +
       "-----END CERTIFICATE-----\n";
 
-  @After
+  @AfterEach
   public void reset() {
     CleartextGate.install(null);
   }

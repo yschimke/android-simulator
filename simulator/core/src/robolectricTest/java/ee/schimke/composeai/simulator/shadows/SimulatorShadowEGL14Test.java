@@ -21,10 +21,10 @@ import android.view.TextureView;
 import android.view.View;
 import android.widget.FrameLayout;
 import java.nio.ByteBuffer;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.robolectric.Robolectric;
-import org.robolectric.RobolectricTestRunner;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
@@ -32,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode;
  * {@link SimulatorShadowEGL14}: tagged tokens for everything an app sets up, and {@link
  * SimulatorShadowEGL14#present} drawing a host build's frame into a window surface's TextureView.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(
     sdk = 34,
     shadows = {

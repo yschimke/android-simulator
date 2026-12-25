@@ -13,31 +13,31 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.robolectric.Robolectric;
-import org.robolectric.RobolectricTestRunner;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadows.ShadowLooper;
 
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, qualifiers = "w360dp-h640dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class DialogWindowCaptureTest {
 
   private String previousUseRequestedSize;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     previousUseRequestedSize = System.getProperty("robolectric.windowManager.useRequestedSize");
     System.setProperty("robolectric.windowManager.useRequestedSize", "true");
   }
 
-  @After
+  @AfterEach
   public void tearDown() {
     if (previousUseRequestedSize == null) {
       System.clearProperty("robolectric.windowManager.useRequestedSize");

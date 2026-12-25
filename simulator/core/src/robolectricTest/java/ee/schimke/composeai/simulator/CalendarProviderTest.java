@@ -16,20 +16,20 @@ import android.provider.CalendarContract.Instances;
 import android.provider.CalendarContract.Reminders;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class CalendarProviderTest {
 
   private ContentResolver resolver;
 
-  @Before
+  @BeforeEach
   public void install() {
     Application app = RuntimeEnvironment.getApplication();
     CalendarProvider.install(app);

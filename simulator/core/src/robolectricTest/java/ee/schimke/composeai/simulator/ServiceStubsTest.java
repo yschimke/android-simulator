@@ -11,10 +11,10 @@ import android.os.IInterface;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowServiceManager;
 import java.util.List;
 import org.json.JSONObject;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
@@ -24,11 +24,11 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  * {@link ServiceStubs}: a call to a system service that Robolectric answers from an empty proxy is
  * counted and still answered as before; one a delegate or a stand-in answers is not counted.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = {SimulatorShadowServiceManager.class})
 public class ServiceStubsTest {
 
-  @Before
+  @BeforeEach
   public void setUp() {
     ServiceStubs.clear();
   }

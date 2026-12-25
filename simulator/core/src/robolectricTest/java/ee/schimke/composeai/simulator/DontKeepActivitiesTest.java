@@ -16,11 +16,11 @@ import android.provider.Settings;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config;
  * Developer options' "Don't keep activities": an activity the user leaves is destroyed, keeping
  * its saved state, and created again from it when it comes back, its result first.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class DontKeepActivitiesTest {
 
@@ -112,7 +112,7 @@ public class DontKeepActivitiesTest {
     Shadows.shadowOf(app.getPackageManager()).addOrUpdateActivity(info);
   }
 
-  @Before
+  @BeforeEach
   public void setUp() {
     app = RuntimeEnvironment.getApplication();
     register(Counter.class);
@@ -123,7 +123,7 @@ public class DontKeepActivitiesTest {
     calls.clear();
   }
 
-  @After
+  @AfterEach
   public void tearDown() {
     Navigator.setDontKeepActivities(false);
     Counter.finishWhenRestored = false;

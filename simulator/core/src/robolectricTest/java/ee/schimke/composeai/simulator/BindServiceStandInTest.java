@@ -18,9 +18,9 @@ import android.os.IBinder;
 import android.os.Looper;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowContextImpl;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
@@ -31,7 +31,7 @@ import org.robolectric.util.ReflectionHelpers;
  * binder, which in-process clients cast to their class. androidx.wear's complication update
  * requester binds its data source this way and failed with a {@code ClassCastException}.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = {SimulatorShadowContextImpl.class})
 public class BindServiceStandInTest {
 

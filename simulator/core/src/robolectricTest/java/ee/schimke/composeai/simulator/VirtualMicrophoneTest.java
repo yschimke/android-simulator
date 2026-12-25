@@ -19,15 +19,15 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import org.json.JSONObject;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 
 /** What the phone's microphone hears, as an app's AudioRecord and MediaRecorder record it. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(
     sdk = 35,
     shadows = {SimulatorShadowAudioRecord.class, SimulatorShadowMediaRecorder.class})
@@ -35,12 +35,12 @@ public class VirtualMicrophoneTest {
 
   private static final int RATE = 16_000;
 
-  @Before
+  @BeforeEach
   public void silence() throws Exception {
     VirtualMicrophone.command(new JSONObject().put("live", false).put("audio", ""));
   }
 
-  @After
+  @AfterEach
   public void quiet() throws Exception {
     silence();
     // A recorder stopped here is a closed event a second later: heard before the next test.

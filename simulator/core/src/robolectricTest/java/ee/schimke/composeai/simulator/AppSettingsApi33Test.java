@@ -7,9 +7,9 @@ import android.app.Application;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowNotificationManager;
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config;
  * android:use_full_screen_intent} is API 34, so on API 33 an app starts and its settings change
  * without it.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 33, shadows = SimulatorShadowNotificationManager.class)
 public class AppSettingsApi33Test {
 
