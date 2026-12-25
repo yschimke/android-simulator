@@ -91,6 +91,11 @@ Keep `SIM_ADMIN_TOKEN` to whoever registers apps: it runs any APK it is given.
 **Size.** The service takes about 1 GB idle, for the simulators it keeps ready, and each session
 about 1 GB more. `SIM_MAX_SESSIONS` caps them.
 
+**Kept app data.** Someone signed in can keep an app's data, such as a sign-in in it, for their next
+session ([how](SIMULATOR_SERVICE.md#app-data-kept-between-sessions)). It is on the state volume, not
+encrypted, for `SIM_KEEP_DATA_DAYS` (14) after its last use, and at most `SIM_KEEP_DATA_MB` (1024) in
+all. `SIM_KEEP_DATA_DAYS=0` keeps none.
+
 ### Apps that need the network
 
 Apps are offline unless you name their hosts twice: in `.env`, what any app may reach, and in the

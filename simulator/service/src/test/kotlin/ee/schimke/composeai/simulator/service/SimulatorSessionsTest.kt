@@ -40,8 +40,192 @@ class SimulatorSessionsTest {
         sweepMillis = 3_600_000,
         meter = { ProcessMeter.Sample(rssMb, 1.0) },
         onLog = {},
+        kept = kept,
       )
     return pool
+  }
+
+  private val kept by lazy {
+    SimulatorKeptData(
+      File(dir.toFile(), "kept"),
+      clock = now::get,
+      signersOf = { null },
+      onLog = {},
+    )
+  }
+
+  private fun exports(data: String) {
+    val zip = java.util.Base64.getEncoder().encodeToString(data.toByteArray())
+    runtime.answers["exportData"] =
+      kotlinx.serialization.json.JsonObject(mapOf("zip" to JsonPrimitive(zip)))
+  }
+
+  private fun keeping(account: String = "github:1", mode: SimulatorMode = SimulatorMode.PHONE) =
+    assertIs<SimulatorSessions.Started.Ok>(
+        pool.start("demo", mode, Kind.PAGE, Tier.VIEWER, account, keepAs = account),
+      )
+      .session
+
+  private fun restored(s: SimulatorSessions.Session): Map<SimulatorDevice, String> =
+    processOf(s).launch.restoreData.mapValues { it.value.decodeToString() }
+
+  private fun ended(s: SimulatorSessions.Session): String? =
+    pool.close(s.id)!!.get(5, java.util.concurrent.TimeUnit.SECONDS)
+
+  @Test
+  fun `an account's next session starts from what its last one left`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 8))
+    exports("one")
+    val first = keeping()
+    assertEquals(emptyMap(), restored(first))
+    boot(first)
+    assertEquals("new", first.kept?.state)
+    val process = processOf(first)
+    assertNull(ended(first))
+    assertTrue(process.closed)
+
+    val other = keeping("github:2")
+    assertEquals(emptyMap(), restored(other), "another account's is not given it")
+    val plain = start("github:1")
+    assertEquals(emptyMap(), restored(plain), "nor a session that did not ask")
+
+    val second = keeping()
+    assertEquals(mapOf(SimulatorDevice.PHONE to "one"), restored(second))
+    boot(second)
+    assertEquals("restored", second.kept?.state)
+    // Paused is up too: its process is thawed to be read.
+    pool.pause(second)
+    exports("two")
+    assertNull(ended(second))
+    assertEquals(mapOf(SimulatorDevice.PHONE to "two"), restored(keeping()))
+  }
+
+  @Test
+  fun `a new session waits for the one it replaces to leave its data`() {
+    pool(
+      SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 8, maxPerOwner = 8),
+    )
+    exports("one")
+    val first = keeping()
+    boot(first)
+    val second = keeping()
+    assertEquals(SimulatorStage.CLOSED, first.stage)
+    assertEquals(mapOf(SimulatorDevice.PHONE to "one"), restored(second))
+  }
+
+  @Test
+  fun `a hibernated session wakes with its app data`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 8))
+    exports("asleep")
+    val s = keeping()
+    boot(s)
+    pool.pause(s)
+    assertTrue(pool.hibernate(s))
+    assertEquals(SimulatorStage.HIBERNATED, s.stage)
+    exports("woken")
+    val waker = Thread { pool.wake(s) }.apply { start() }
+    assertEquals(mapOf(SimulatorDevice.PHONE to "asleep"), restored(s))
+    boot(s)
+    waker.join(5_000)
+    assertNull(ended(s))
+    assertEquals(mapOf(SimulatorDevice.PHONE to "woken"), restored(keeping()))
+  }
+
+  @Test
+  fun `what is kept survives a session that ends badly`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 8))
+    exports("good")
+    keeping().also(::boot).let(::ended)
+
+    // Ended as it boots: its data is not all there yet.
+    exports("half")
+    val booting = keeping().also(::processOf)
+    assertTrue("unchanged" in ended(booting)!!)
+    // The simulator would not give it.
+    val failing = keeping().also(::boot)
+    runtime.failing["exportData"] = "broken at /srv/simulator/state"
+    val why = ended(failing)!!
+    assertTrue("not kept" in why && "/srv" !in why, why)
+    runtime.failing.clear()
+    // It could not be put back, so the app ran without it.
+    val without = keeping()
+    val error =
+      kotlinx.serialization.json.Json.parseToJsonElement(
+        """{"event":"ready","startup":{"restoreError":"broken zip"}}""",
+      )
+    processOf(without).emit(SimulatorDevice.PHONE, error as kotlinx.serialization.json.JsonObject)
+    awaitStage(without, SimulatorStage.LIVE)
+    assertEquals("failed", without.kept?.state)
+    assertNull(pool.close(without.id), "nothing to wait for")
+
+    assertEquals(mapOf(SimulatorDevice.PHONE to "good"), restored(keeping()))
+  }
+
+  @Test
+  fun `another signer's build is refused what is kept, and does not replace it`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 8))
+    exports("theirs")
+    keeping().also(::boot).let(::ended)
+    val original = SimulatorFixtures.phoneApk()
+    registry.installApk(
+      "demo",
+      SimulatorDevice.PHONE,
+      SimulatorFixtures.phoneApk("com.example.two"),
+    )
+    val s = keeping()
+    assertEquals(emptyMap(), restored(s))
+    boot(s)
+    assertEquals("refused", s.kept?.state)
+    pool.close(s.id)
+    registry.installApk("demo", SimulatorDevice.PHONE, original)
+    assertEquals(mapOf(SimulatorDevice.PHONE to "theirs"), restored(keeping()))
+  }
+
+  @Test
+  fun `forgetting deletes it, and the session still running keeps none`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 8))
+    exports("one")
+    keeping().also(::boot).let(::ended)
+    val s = keeping().also(::boot)
+    assertFalse(pool.forgetData("github:2", "demo"))
+    assertTrue(s.keeping)
+    assertTrue(pool.forgetData("github:1", "demo"))
+    assertEquals("forgotten", s.kept?.state)
+    pool.close(s.id)
+    assertEquals(emptyList(), pool.keptData("github:1"))
+    assertEquals(emptyMap(), restored(keeping()))
+  }
+
+  @Test
+  fun `a stopping server keeps what its sessions hold`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 8))
+    exports("one")
+    keeping().also(::boot)
+    pool.close()
+    assertEquals(listOf("demo"), kept.list("github:1").map { it.appId })
+  }
+
+  @Test
+  fun `only a member's own session on the simulator keeps data`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    runtime.others = listOf(runtime.apksim)
+    fun refused(kind: Kind = Kind.PAGE, guest: Boolean = false, backend: String? = null) =
+      assertIs<SimulatorSessions.Started.Invalid>(
+          pool.start(
+            "demo",
+            SimulatorMode.PHONE,
+            kind,
+            Tier.VIEWER,
+            "github:1",
+            guest = guest,
+            backend = backend,
+            keepAs = "github:1",
+          ),
+        )
+        .code
+    assertEquals("simulator_keep_refused", refused(kind = Kind.EMBED))
+    assertEquals("simulator_keep_refused", refused(guest = true))
+    assertEquals("simulator_keep_refused", refused(backend = "apksim"))
   }
 
   private fun start(owner: String? = null, mode: SimulatorMode = SimulatorMode.PHONE) =

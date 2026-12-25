@@ -35,7 +35,16 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /** Who is signed in: a member (admitted by the lists or the repository), or a guest. */
-data class SimSignedIn(val login: String, val guest: Boolean = false)
+data class SimSignedIn(
+  val login: String,
+  val guest: Boolean = false,
+  /**
+   * What names this account alone, for what outlives its sessions ([SimulatorKeptData]): GitHub's
+   * number for it, since a login can be given up and taken by someone else. Null when that is not
+   * known: a sign-in from before it was recorded, or a shared token's.
+   */
+  val id: String? = null,
+)
 
 /** What sim.coo.ee's own GitHub sign-in needs: its OAuth App, and who it admits. */
 data class SimGithubAuthConfig(
@@ -166,7 +175,7 @@ class SimGithubAuth(
     val login = claims["login"]?.jsonPrimitive?.contentOrNull ?: return null
     val guest = claims["guest"]?.jsonPrimitive?.contentOrNull == "true"
     if (guest && !guests()) return null
-    return SimSignedIn(login, guest)
+    return SimSignedIn(login, guest, id = claims["uid"]?.jsonPrimitive?.contentOrNull)
   }
 
   /** The claims of a value this service signed, while it has not expired; else null. */
@@ -208,6 +217,7 @@ class SimGithubAuth(
         buildJsonObject {
           put("typ", CLI_CODE)
           put("login", signedIn.login)
+          signedIn.id?.let { put("uid", it) }
           if (signedIn.guest) put("guest", true)
           put("ch", challenge)
           put("exp", clock() / 1000 + CLI_CODE_SECONDS)
@@ -274,6 +284,7 @@ class SimGithubAuth(
         buildJsonObject {
           put("typ", CLI_TOKEN)
           put("login", login)
+          claims["uid"]?.let { put("uid", it) }
           if (guest) put("guest", true)
           put("exp", expires)
         }
@@ -337,6 +348,7 @@ class SimGithubAuth(
         )
     val payload = buildJsonObject {
       put("login", signedIn.login)
+      signedIn.id?.let { put("uid", it) }
       put("exp", clock() / 1000 + SESSION_SECONDS)
       if (signedIn.guest) put("guest", true)
     }
@@ -397,7 +409,8 @@ class SimGithubAuth(
   private fun admitted(token: String): SimSignedIn? {
     val user = Json.parseToJsonElement(api(token, "/user").second) as JsonObject
     val login = (user["login"] as? JsonPrimitive)?.contentOrNull ?: return null
-    if (member(token, login)) return SimSignedIn(login)
+    val id = (user["id"] as? JsonPrimitive)?.longOrNull?.let { "github:$it" }
+    if (member(token, login)) return SimSignedIn(login, id = id)
     if (!guests()) return null
     // A throwaway account made to get around a guest's limits is a few minutes old.
     val created =
@@ -408,7 +421,7 @@ class SimGithubAuth(
       val minMillis = guestMinAccountAgeDays * 24L * 60 * 60 * 1000
       if (created == null || clock() - created < minMillis) return null
     }
-    return SimSignedIn(login, guest = true)
+    return SimSignedIn(login, guest = true, id = id)
   }
 
   private fun member(token: String, login: String): Boolean {

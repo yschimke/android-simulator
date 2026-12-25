@@ -8,6 +8,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -35,6 +36,7 @@ class SimTokenAuthTest {
       get(SimTokenAuth.START_PATH) { with(auth) { handleStart() } }
       post(SimTokenAuth.START_PATH) { with(auth) { handleSignIn() } }
       get(SimGithubAuth.WHOAMI_PATH) { with(auth) { handleWhoami() } }
+      get("/id") { call.respondText(auth.currentSignedIn(call)?.id ?: "none") }
       post(SimGithubAuth.LOGOUT_PATH) { with(auth) { handleLogout() } }
     }
     test()
@@ -60,6 +62,18 @@ class SimTokenAuthTest {
     val two = whoami(present(token).cookie()).bodyAsText()
     assertTrue(""""login":"token_""" in one, one)
     assertNotEquals(one, two)
+  }
+
+  @Test
+  fun `a browser is an account of its own for what outlives it, a shared token is not`() = signIn {
+    suspend fun id(name: String, value: String) =
+      client.get("/id") { header(name, value) }.bodyAsText()
+    val cookie = present(token).cookie()
+    val one = id(HttpHeaders.Cookie, cookie)
+    assertTrue(one.startsWith("token:token_"), one)
+    assertEquals(one, id(HttpHeaders.Cookie, cookie))
+    assertNotEquals(one, id(HttpHeaders.Cookie, present(token).cookie()))
+    assertEquals("none", id(HttpHeaders.Authorization, "Bearer $token"))
   }
 
   @Test

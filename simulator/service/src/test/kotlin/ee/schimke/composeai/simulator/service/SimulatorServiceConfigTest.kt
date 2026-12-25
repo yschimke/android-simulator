@@ -34,6 +34,18 @@ class SimulatorServiceConfigTest {
   }
 
   @Test
+  fun `app data is kept two weeks unless told otherwise, and not at all for 0 days`() {
+    fun kept(vararg env: Pair<String, String>) = config("SIM_ADMIN_TOKEN" to token, *env).keptData
+    assertEquals(14, kept()?.days)
+    val told = kept("SIM_KEEP_DATA_DAYS" to "3", "SIM_KEEP_DATA_MB" to "5")
+    assertEquals(3 to 5L * 1024 * 1024, told?.let { it.days to it.maxBytes })
+    assertNull(kept("SIM_KEEP_DATA_DAYS" to "0"))
+    assertTrue(
+      "SIM_KEEP_DATA_DAYS" in refused("SIM_ADMIN_TOKEN" to token, "SIM_KEEP_DATA_DAYS" to "-1"),
+    )
+  }
+
+  @Test
   fun `no admin token, or a short one, is refused`() {
     assertTrue("SIM_ADMIN_TOKEN" in refused())
     assertTrue("at least" in refused("SIM_ADMIN_TOKEN" to "short"))

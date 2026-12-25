@@ -30,11 +30,13 @@ It runs as **two processes**, so that what runs app code holds no secret:
 
 - **`sim-web`** (`simulator-service`, with `SIM_RUNNER_SOCKET` set): the pages, the REST API and
   sockets, the session pool, sign-in and the admin token. It never starts a simulator, a converter
-  or a jail, and never reads an APK beyond sending its bytes.
+  or a jail, and never reads an APK beyond sending its bytes and checking its signature. It holds the
+  app data people [keep between sessions](#app-data-kept-between-sessions).
 - **`sim-run`** (`simulator-service runner`): the launcher and its jail, the converted-APK cache,
   and a store of the APKs `sim-web` sent it, each kept only once its SHA-256 matches the hash it
   was sent as. It refuses to start if given `SIM_ADMIN_TOKEN` or a GitHub secret. It runs as
-  another user, and answers on one Unix socket readable only by its user and group
+  another user, never sees the app data `sim-web` keeps beyond what one session starts from, and
+  answers on one Unix socket readable only by its user and group
   (`RemoteSimulatorRuntime` ↔ `SimulatorRunner`, length-prefixed JSON frames capped at 16 MB).
   Every session belongs to the connection that started it and ends with it.
 
@@ -453,6 +455,46 @@ tabletop); the lane names each device's `profile` for it. Any other size stays t
 Adding displays (`displays`) is not offered; a phone's connected AI glasses are the one display
 besides its own a session shows (`view`, above).
 
+### App data kept between sessions
+
+A signed-in member who ticks **Keep app data** on an app's page does a slow sign-in in the app once:
+each session starts from what their last one stored. In a start request it is `"keep":true`; without
+it a session starts empty and leaves nothing, as before.
+
+What is kept is what a [handoff](#from-the-command-line) carries: the app's files, databases,
+preferences and keystore keys, its external storage, permissions and Play services data, zipped, at
+most 10 MB a device. Not the screen it was on. It is read from the running simulator (`exportData`)
+as the session ends or hibernates, so a hibernated session that keeps its data also wakes with it.
+
+It can hold the person's sign-ins, so:
+
+- **It is one account's.** It is filed under GitHub's number for the account, not the login, which
+  can change hands; on a server with a shared sign-in token, under the browser. Nobody else's session
+  is given it, the operator's included. Guests, embeds, adb sessions, PR builds and
+  [other backends](#other-backends) keep none, and a sign-in from before the number was recorded has
+  to be made again (`403 simulator_keep_refused`).
+- **It is one signer's.** `sim-web` gives it to the same APK, or to one of the same package whose
+  signature it has verified and whose certificates are the same, for every device of the session. Any
+  other build starts empty, says so, and does not replace what is kept. A rotated key counts as
+  another. Versions are not compared: an older build can be started on a newer one's data, and
+  **Forget** is the way out if it cannot read it.
+- **`sim-web` holds it**, in `kept-data` in its state directory, readable by its user only and not
+  encrypted. `sim-run`, where app code runs, is sent one session's as it starts.
+- **It goes.** `SIM_KEEP_DATA_DAYS` (14) after a session last used it; past 10 apps an account or
+  `SIM_KEEP_DATA_MB` (1024) in all, the least recently used first; and at once when the person
+  presses **Forget**, which also stops a session still running from keeping any.
+  `SIM_KEEP_DATA_DAYS=0` turns the feature off and deletes what was kept.
+
+There is one copy per account and app: a new session that keeps data ends the account's other one,
+and waits for it to leave its data. Data that could not be read, put back or stored leaves what was
+kept before as it was, and so does a session that ends while it boots or whose simulator died. The
+session's status and `stage` carry `kept`: its `state` (`new`, `restored` with `savedAtEpochMillis`,
+`refused`, `forgotten`, `failed`) and the `reason`. Ending such a session (`DELETE …/sessions/{id}`)
+answers `200 {"kept":true}`, or `false` with the `reason`, once that is known, rather than `204`.
+
+`GET /api/simulator/v1/kept` lists the caller's own, and whether this server keeps data for them
+(`available`); `DELETE /api/simulator/v1/kept/{app}` deletes one.
+
 ### Sharing a session with an agent
 
 **Share with an agent** on a session's page lets an agent drive the session the person is looking
@@ -599,7 +641,8 @@ resource that bounds a host.
      device's top activity state (`savedState`) is saved and the process ends: no CPU, no memory. The
      next touch re-queues it, boots it (~6–9 s) and recreates the activity from that state: what
      `rememberSaveable`, `onSaveInstanceState` and `SavedStateHandle` hold comes back; `ViewModel`s
-     and in-memory state do not, as after process death on a device.
+     and in-memory state do not, as after process death on a device. What the app had stored comes
+     back only in a session that [keeps its data](#app-data-kept-between-sessions).
   4. *Ended*: no input for 10 minutes, past the app's `maxSessionMinutes`, or no viewer and no request
      for 60 s. A signed-in page's session (a *launch*) is hibernated instead of ended for idleness or
      a closed tab, and kept asleep for 24 hours; its time asleep does not count against
@@ -885,5 +928,6 @@ share a package name. A fixture's `devices` section sets each one up on its own.
 ## Not done
 
 - Jailed runs end to end (above).
+- Keeping app data for PR builds and on the apksim backend, and encrypting it on disk.
 - Hibernation keeps state in memory: a server restart ends every session, launches included.
 - Audio, camera and sensors are whatever the simulator offers; the viewer shows the screen only.

@@ -129,6 +129,12 @@ data class SimulatorServiceConfig(
    * outside [memoryBudgetMb].
    */
   val pool: Map<String, Int> = DEFAULT_POOL,
+  /**
+   * `SIM_KEEP_DATA_DAYS` and `SIM_KEEP_DATA_MB`: how long app data that a signed-in person asked to
+   * keep between their sessions lasts unused, and how much is kept in all ([SimulatorKeptData]).
+   * Null (0 days) keeps none, and deletes what was kept.
+   */
+  val keptData: SimulatorKeptData.Policy? = SimulatorKeptData.Policy(),
 ) {
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
@@ -407,6 +413,13 @@ data class SimulatorServiceConfig(
             ?: DEFAULT_STARTUP_SHOT_FILL_MINUTES,
         defaultLocation = value("SIM_LOCATION"),
         pool = pool(value("SIM_POOL")),
+        keptData =
+          (int("SIM_KEEP_DATA_DAYS", 0..365) ?: SimulatorKeptData.DEFAULT_DAYS)
+            .takeIf { it > 0 }
+            ?.let { days ->
+              val mb = int("SIM_KEEP_DATA_MB", 1..1_048_576) ?: SimulatorKeptData.DEFAULT_MAX_MB
+              SimulatorKeptData.Policy(days = days, maxBytes = mb * 1024L * 1024)
+            },
       )
     }
 

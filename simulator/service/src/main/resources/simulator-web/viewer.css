@@ -209,6 +209,8 @@ body:has(.sim.embed) .sim-footer,body.fs .sim-footer{display:none}
 .sim.page:has(#sim-workspace){max-width:1440px}
 .topbar{position:sticky;top:0;z-index:5;background:var(--bg);padding:6px 0;margin-bottom:8px;border-bottom:1px solid var(--edge);flex-wrap:nowrap}
 .topbar .ident{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto;flex-wrap:wrap}
+.keep{display:inline-flex;gap:8px;align-items:center;white-space:nowrap}.keep[hidden]{display:none}
+.keep .link{border:0;background:none;padding:2px 4px;font-size:12px;color:var(--muted);text-decoration:underline;cursor:pointer}.keep .link[hidden]{display:none}
 .topbar .ident strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40vw}
 .crumb{font-size:13px;text-decoration:none}.crumb:hover{text-decoration:underline}.crumb-sep{margin:0 -2px}
 .topbar .actions{display:flex;align-items:center;gap:6px;flex:none}

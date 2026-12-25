@@ -34,6 +34,8 @@ class SimGithubAuthTest {
   private val now = AtomicLong(1_000_000_000_000)
   /** The account's `created_at`. */
   private var created = "1995-01-01T00:00:00Z"
+  /** The account's `id`, as JSON. */
+  private var number = """"id":583231,"""
   private var guestsOn = false
 
   private val github: HttpServer =
@@ -51,7 +53,7 @@ class SimGithubAuthTest {
         val (status, body) =
           when {
             !authorized -> 401 to "{}"
-            path == "/user" -> 200 to """{"login":"$login","created_at":"$created"}"""
+            path == "/user" -> 200 to """{"login":"$login",$number"created_at":"$created"}"""
             path.startsWith("/user/memberships/orgs/") ->
               memberships[path.substringAfterLast('/')]?.let { 200 to """{"state":"$it"}""" }
                 ?: (404 to "{}")
@@ -106,6 +108,7 @@ class SimGithubAuthTest {
         post(SimGithubAuth.LOGOUT_PATH) { with(auth) { handleLogout() } }
         get(SimGithubAuth.CLI_START_PATH) { with(auth) { handleCliStart() } }
         post(SimGithubAuth.CLI_TOKEN_PATH) { with(auth) { handleCliToken() } }
+        get("/id") { call.respondText(auth.currentSignedIn(call)?.id ?: "none") }
         get("/recent") { call.respondText(auth.recentlySignedIn(call)?.login ?: "nobody") }
       }
     }
@@ -162,6 +165,25 @@ class SimGithubAuthTest {
       val me = whoami(session)
       assertEquals(HttpStatusCode.OK, me.status)
       assertTrue("\"octocat\"" in me.bodyAsText())
+    }
+
+  @Test
+  fun `an account is known by its number, on the command line too, since a login can change hands`() =
+    testApplication {
+      install(auth())
+      suspend fun id(name: String, value: String) =
+        client.get("/id") { header(name, value) }.bodyAsText()
+      val session = signIn().second!!
+      assertEquals("github:583231", id(HttpHeaders.Cookie, "__Host-sim_session=$session"))
+      val token = tokenOf(redeem(cliCode(session), verifier))
+      assertEquals("github:583231", id(HttpHeaders.Authorization, "Bearer $token"))
+      // The login taken by someone else is another account.
+      number = """"id":7,"""
+      val other = signIn().second!!
+      assertEquals("github:7", id(HttpHeaders.Cookie, "__Host-sim_session=$other"))
+      number = ""
+      val unknown = signIn().second!!
+      assertEquals("none", id(HttpHeaders.Cookie, "__Host-sim_session=$unknown"))
     }
 
   @Test

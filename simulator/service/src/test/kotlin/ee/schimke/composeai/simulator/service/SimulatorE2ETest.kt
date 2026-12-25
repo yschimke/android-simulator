@@ -10,6 +10,7 @@ import java.io.File
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -88,6 +89,7 @@ class SimulatorE2ETest {
             maxPerOwner = 8,
           ),
         pauseHiddenMillis = 2_000,
+        kept = SimulatorKeptData(File(root, "kept-${System.nanoTime()}")),
       )
     val results = mutableMapOf<String, Any?>()
     try {
@@ -292,6 +294,7 @@ class SimulatorE2ETest {
         pool.detach(s, wasVisible = true)
         if (System.getenv("SIMULATOR_E2E_HOLD") == null) pool.close(s.id)
       }
+      results["kept"] = keptData(pool)
       File(dir, "e2e-results.json")
         .writeText(
           Json { prettyPrint = true }
@@ -301,6 +304,53 @@ class SimulatorE2ETest {
     } finally {
       pool.close()
     }
+  }
+
+  /** What an app stored is there in the same account's next session, and in nobody else's. */
+  private fun keptData(pool: SimulatorSessions): Map<String, Any?> {
+    fun start(account: String): SimulatorSessions.Session {
+      val s =
+        (pool.start(
+            "demo",
+            SimulatorMode.PHONE,
+            SimulatorSessions.Kind.PAGE,
+            SimulatorControlPolicy.Tier.OPERATOR,
+            account,
+            keepAs = account,
+          ) as SimulatorSessions.Started.Ok)
+          .session
+      await(180_000, { "kept: ${s.stage} ${s.failureReason} ${s.diagnostics.takeLast(5)}" }) {
+        s.stage == SimulatorStage.LIVE || s.stage == SimulatorStage.PAUSED
+      }
+      return s
+    }
+    fun stored(s: SimulatorSessions.Session) =
+      run(pool, s, """{"cmd":"prefs","op":"get","name":"account"}""").toString()
+    val first = start("e2e-kept")
+    run(
+      pool,
+      first,
+      """{"cmd":"prefs","op":"set","name":"account","key":"user","value":"signed-in-user","type":"string"}""",
+    )
+    assertTrue("signed-in-user" in stored(first), stored(first))
+    val t0 = System.currentTimeMillis()
+    assertEquals(null, pool.close(first.id)!!.get(60, java.util.concurrent.TimeUnit.SECONDS))
+    val savedMs = System.currentTimeMillis() - t0
+    val second = start("e2e-kept")
+    assertEquals("restored", second.kept?.state)
+    assertTrue("signed-in-user" in stored(second), stored(second))
+    // Asleep and awake again, it still is.
+    pool.pause(second)
+    pool.hibernate(second)
+    assertEquals(SimulatorStage.HIBERNATED, second.stage)
+    pool.wake(second)
+    assertTrue("signed-in-user" in stored(second), stored(second))
+    pool.close(second.id)
+    val other = start("e2e-other")
+    assertEquals("new", other.kept?.state)
+    assertFalse("signed-in-user" in runCatching { stored(other) }.getOrDefault(""))
+    pool.close(other.id)
+    return mapOf("saveMs" to savedMs, "bytes" to pool.keptData("e2e-kept").single().bytes)
   }
 
   private fun hold(registry: SimulatorAppRegistry, pool: SimulatorSessions) {

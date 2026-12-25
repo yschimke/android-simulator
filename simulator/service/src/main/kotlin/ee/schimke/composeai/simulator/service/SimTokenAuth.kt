@@ -48,13 +48,15 @@ class SimTokenAuth(
   /** The signed-in browser or command line, or null. */
   fun currentSignedIn(call: ApplicationCall): SimSignedIn? {
     call.request.cookies.rawCookies[cookieName]?.let {
-      return login(it)?.let(::SimSignedIn)
+      // A browser's name is its own, made up when it signed in.
+      return login(it)?.let { name -> SimSignedIn(name, id = "token:$name") }
     }
     val bearer =
       call.request.headers[HttpHeaders.Authorization]
         ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }
         ?.substring("Bearer ".length)
         ?.trim()
+    // One name for everyone who holds the token: no [SimSignedIn.id].
     return if (tokensMatch(token, bearer)) SimSignedIn("token_cli") else null
   }
 

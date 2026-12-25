@@ -89,6 +89,13 @@ class WebPreviewShots {
             // The page's own fixed time: a booting card's progress and time to go are worked out
             // from the server's clock, so a real one drew them a little further on each run.
             clock = { FIXED_TIME },
+            kept =
+              SimulatorKeptData(
+                File(dir.toFile(), "kept"),
+                clock = { FIXED_TIME },
+                signersOf = { null },
+                onLog = {},
+              ),
           ),
         embedTokens = SimulatorEmbedTokens("k".repeat(32).toByteArray()),
         startupShots = startupShots,
@@ -142,6 +149,11 @@ class WebPreviewShots {
             sim,
             isOperator = { it.request.headers[SIMULATOR_ADMIN_HEADER] == TOKEN },
             signedInActor = { it.request.headers[MEMBER_HEADER] },
+            signedInAccount = {
+              it.request.headers[MEMBER_HEADER]?.let { member ->
+                SimSignedIn(member.substringAfter(':'), id = member)
+              }
+            },
             enabled = true,
             adbSignIn =
               SimulatorAdbSignIn({ SimSignedIn("octocat", guest = false) }, "/auth/github"),
@@ -1124,6 +1136,8 @@ class WebPreviewShots {
     await("#watch-signin")
     shot("watch-page-sign-in", "View-only page: a visitor is asked to sign in")
     visitor.close()
+    page = sharer
+    keptData(page, base, ::shot, ::await, ::ready)
     member.close()
     runtime.answers.remove("network")
     registry.putConfig("demo", SimulatorAppConfig(label = "Demo"))
@@ -1167,6 +1181,47 @@ class WebPreviewShots {
     assertEquals(404, page.navigate("$base/p/example/app/main")?.status())
     await("p.message")
     shot("branch-link-no-build", "Branch link: no build of the branch to run")
+  }
+
+  /** A member keeps an app's data from one session to the next, then deletes it. */
+  private fun keptData(
+    page: Page,
+    base: String,
+    shot: (String, String) -> Unit,
+    await: (String) -> Unit,
+    ready: (SimulatorDevice) -> Unit,
+  ) {
+    runtime.answers["exportData"] = Json.parseToJsonElement("""{"zip":"c2lnbmVkIGlu"}""")
+    fun run() {
+      page.click(".device.pending.phone button.go")
+      await(".device.live.phone")
+      ready(SimulatorDevice.PHONE)
+      await("#sim-live")
+      page.waitForTimeout(500.0)
+    }
+    page.navigate("$base/simulator/demo")
+    await("#sim-keep")
+    shot("viewer-keep-offered", "Viewer: a signed-in member may keep the app's data")
+    page.check("#sim-keep")
+    run()
+    page.click("#sim-stop")
+    await("#sim-message:has-text(\"is kept for your next one\")")
+    shot("viewer-keep-kept", "Viewer: the session ended, its app data kept, with Forget beside it")
+    // The choice is this browser's from then on.
+    page.navigate("$base/simulator/demo")
+    await("#sim-forget")
+    run()
+    await("#sim-toast:has-text(\"Started from the app data kept\")")
+    shot("viewer-keep-restored", "Viewer: the next session started from the app data kept")
+    runtime.failing["exportData"] = "the app data is over 10 MB"
+    page.click("#sim-stop")
+    await("#sim-message:has-text(\"over 10 MB\")")
+    shot("viewer-keep-failed", "Viewer: the session ended and its app data could not be kept")
+    runtime.failing.remove("exportData")
+    page.click("#sim-forget")
+    await("#sim-message:has-text(\"Deleted the app data\")")
+    shot("viewer-keep-forgotten", "Viewer: the kept app data deleted")
+    runtime.answers.remove("exportData")
   }
 
   private fun frame(device: SimulatorDevice, png: ByteArray): SimulatorSessions.Frame {

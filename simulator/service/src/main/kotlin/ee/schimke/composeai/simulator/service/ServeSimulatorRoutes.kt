@@ -34,6 +34,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -198,6 +199,20 @@ internal data class SimulatorStartRequestV1(
   val adbApproval: SimulatorAdbApprovalV1? = null,
   /** What runs the app, one of `/status.json`'s `backends` by id; absent for the simulator. */
   val backend: String? = null,
+  /**
+   * Start from the app data the signed-in caller kept of this app, and keep what this session
+   * leaves for their next ([SimulatorKeptData]).
+   */
+  val keep: Boolean = false,
+)
+
+/** `GET …/kept`: the app data the caller has kept between sessions. */
+@Serializable
+internal data class SimulatorKeptV1(
+  val schema: String = "compose-preview/simulator-kept/v1",
+  /** Whether a session of the caller's can keep its app data here. */
+  val available: Boolean,
+  val apps: List<SimulatorKeptAppV1>,
 )
 
 /** One session's approval ([SimulatorAdbApprovals]): the browser's code, and what answers it. */
@@ -427,6 +442,7 @@ private const val MAX_COMMAND_BYTES = 6 * 1024 * 1024
  * |`GET`, `POST /auth/adb`                                                                  |an account the app's `adbUsers` names, just signed in in this browser: approves one adb session                                        |
  * |`POST …/apps/{appId}/sessions`                                                           |the operator; a signed-in account for an app whose `access` is `signed-in`; an embed with a valid token, or of an `anonymous` embed app|
  * |`…/sessions/{id}` status, commands, scenario, screenshot, socket, `DELETE`               |the session's secret, which only its starter holds                                                                                     |
+ * |`GET …/kept`, `DELETE …/kept/{appId}`                                                    |a signed-in account, its own kept app data                                                                                             |
  * |the same but `DELETE`, `POST …/handoff` and `…/agent`                                    |an agent, by the token of the link the starter made (`POST …/agent`), until they stop sharing (`DELETE …/agent`)                       |
  * |`GET …/watch/ws`                                                                         |a signed-in account, by the token of the link the starter made (`POST …/watch`), until they stop it (`DELETE …/watch`)                 |
  *
@@ -956,6 +972,44 @@ internal fun Route.installSimulatorRoutes(
     call.respondFile(file)
   }
 
+  // --- App data kept between sessions ----------------------------------------------------------
+
+  /** The account the caller's kept data is filed under; null for none, a guest or a shared one. */
+  suspend fun keptAccount(call: ApplicationCall): String? =
+    signedInAccount(call)?.takeUnless { it.guest }?.id
+
+  get("$SIMULATOR_API/kept") {
+    val account = keptAccount(call)
+    call.json(
+      HttpStatusCode.OK,
+      SIM_JSON.encodeToString(
+        SimulatorKeptV1.serializer(),
+        SimulatorKeptV1(
+          available = enabled && account != null && sessions.keepsData,
+          apps =
+            if (account == null) emptyList()
+            else withContext(Dispatchers.IO) { sessions.keptData(account) },
+        ),
+      ),
+    )
+  }
+  // The caller's own only, and whether or not they may still run the app.
+  delete("$SIMULATOR_API/kept/{appId}") {
+    val account = keptAccount(call)
+    val forgotten =
+      account != null &&
+        withContext(Dispatchers.IO) {
+          sessions.forgetData(account, call.parameters["appId"].orEmpty())
+        }
+    if (forgotten) call.respondText("", status = HttpStatusCode.NoContent)
+    else
+      call.problem(
+        HttpStatusCode.NotFound,
+        "simulator_kept_unknown",
+        "you have kept no data of that app",
+      )
+  }
+
   // --- Starting a session ----------------------------------------------------------------------
 
   post("$SIMULATOR_API/apps/{appId}/sessions") {
@@ -994,6 +1048,16 @@ internal fun Route.installSimulatorRoutes(
     }
     if (app == null) return@post unknown()
     val embedded = request.embed || request.embedToken != null
+    val keepAs =
+      if (!request.keep) null
+      else
+        keptAccount(call)
+          ?: return@post call.problem(
+            HttpStatusCode.Forbidden,
+            "simulator_keep_refused",
+            "app data is kept for an account signed in here, and not a guest's: sign in, or sign " +
+              "out and in again if you already are",
+          )
     var guestAccount: SimSignedIn? = null
     val (kind, tier, owner) =
       when {
@@ -1133,6 +1197,7 @@ internal fun Route.installSimulatorRoutes(
               resume = resumed?.devices.orEmpty(),
               adb = request.adb,
               backend = request.backend,
+              keepAs = keepAs,
             )
           }
           .also { simulator.settleGuestStart(guestAccount, it) }
@@ -1628,8 +1693,18 @@ internal fun Route.installSimulatorRoutes(
   }
   delete("$SIMULATOR_API/sessions/{sessionId}") {
     val session = call.session() ?: return@delete call.notTheirs()
-    withContext(Dispatchers.IO) { sessions.close(session.id, "ended by its viewer") }
-    call.respondText("", status = HttpStatusCode.NoContent)
+    val keeping = withContext(Dispatchers.IO) { sessions.close(session.id, "ended by its viewer") }
+    if (keeping == null) return@delete call.respondText("", status = HttpStatusCode.NoContent)
+    // Told whether its app data was kept, while there is still someone to tell.
+    val problem = keeping.await()
+    call.json(
+      HttpStatusCode.OK,
+      buildJsonObject {
+        put("kept", problem == null)
+        problem?.let { put("reason", it) }
+      }
+        .toString(),
+    )
   }
   post("$SIMULATOR_API/sessions/{sessionId}/commands") {
     val (session, actor) =
