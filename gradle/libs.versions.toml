@@ -13,7 +13,7 @@ jetbrains-compose = "1.13.0"
 # compose-preview: the Gradle plugin `compose-preview apply` injects for the PR preview diff
 # (`.github/workflows/compose-preview.yml`, `catalog-key: compose-preview-plugin`).
 compose-preview-plugin = "2.109.0"
-composeai-contracts = "3.47.0"
+composeai-contracts = "3.52.0"
 grpc = "1.85.1"
 json-org = "20250517"
 junit = "4.13.2"
