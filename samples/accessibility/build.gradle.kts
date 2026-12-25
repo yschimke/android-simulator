@@ -53,6 +53,6 @@ dependencies {
     "com.google.android.apps.common.testing.accessibility.framework:accessibility-test-framework:4.1.1",
   )
   // ATF exposes Guava types (ImmutableSet) in its API.
-  androidTestImplementation("com.google.guava:guava:33.5.0-android")
+  androidTestImplementation("com.google.guava:guava:33.7.2-android")
   debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
