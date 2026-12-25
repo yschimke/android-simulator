@@ -29,6 +29,16 @@
       "groupName": "github-actions"
     },
     {
+      "description": "Google Play services publishes early access builds (17.5.0-eap01), which Renovate takes for releases.",
+      "matchManagers": [
+        "gradle"
+      ],
+      "matchPackageNames": [
+        "/^com\\.google\\.android\\.gms:/"
+      ],
+      "allowedVersions": "!/-(eap|SNAPSHOT)/"
+    },
+    {
       "description": "samples/unity's editor version goes with the APK built from it by hand and the version in unity-sample.yml, and no pull request check builds it.",
       "matchManagers": [
         "unity3d"
