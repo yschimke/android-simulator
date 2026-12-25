@@ -29,6 +29,16 @@
       "groupName": "github-actions"
     },
     {
+      "description": "Workflows name a Java major version, which is the runner's own copy. The shared rangeStrategy of pin would turn it into an exact build, which is downloaded through Adoptium's API on every job and fails when that is offline.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDatasources": [
+        "java-version"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Update compose-preview-contracts BOM independently as soon as a release ships.",
       "matchPackageNames": [
         "ee.schimke.composeai:compose-preview-contracts-bom"
