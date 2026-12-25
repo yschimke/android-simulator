@@ -88,17 +88,14 @@ include(":simulator-apksim-plugin-api")
 
 project(":simulator-apksim-plugin-api").projectDir = file("simulator/apksim-plugins/api")
 
-include(":simulator-apksim-plugin-car")
-
-project(":simulator-apksim-plugin-car").projectDir = file("simulator/apksim-plugins/car")
-
-include(":simulator-apksim-plugin-xr")
-
-project(":simulator-apksim-plugin-xr").projectDir = file("simulator/apksim-plugins/xr")
-
 include(":simulator-apksim-plugin-inspect")
 
 project(":simulator-apksim-plugin-inspect").projectDir = file("simulator/apksim-plugins/inspect")
+
+include(":simulator-apksim-plugin-play-services")
+
+project(":simulator-apksim-plugin-play-services").projectDir =
+  file("simulator/apksim-plugins/play-services")
 
 include(":simulator-mobile")
 
@@ -299,14 +296,6 @@ include(":samples:mocked-backend:poll-server")
 // A Car App Library app for the car form factor (`--form-factor car`), not part of the published
 // simulator.
 include(":samples:car")
-
-// A Car App Library app with a screen for each kind of template, and a map of its own: what
-// simulator/apksim-plugins/car/check.sh drives, not part of the published simulator.
-include(":samples:car-templates")
-
-// An app for a headset, of Jetpack XR's SceneCore, ARCore and Compose: what
-// simulator/apksim-plugins/xr/check.sh drives, not part of the published simulator.
-include(":samples:xr-panels")
 
 // A Material 3 app with what simulator/apksim-plugins/inspect/check.sh looks for: slow calls, things
 // left open, an activity it holds on to. Not part of the published simulator.

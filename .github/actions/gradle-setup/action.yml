@@ -40,11 +40,12 @@ runs:
         distribution: temurin
         java-version: '21'
 
-    # Last, so it is JAVA_HOME.
+    # Last, so it is JAVA_HOME. A plain major version is the runner's own copy: a pinned one asks
+    # Adoptium's API, which has been offline since 2026-12-24 (a security incident).
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
-        java-version: 17.0.21+100000002
+        java-version: '17'
 
     - name: Ensure the Android SDK packages and the NDK are installed
       shell: bash
