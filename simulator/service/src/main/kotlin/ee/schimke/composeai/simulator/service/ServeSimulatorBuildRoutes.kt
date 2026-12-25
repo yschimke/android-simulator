@@ -797,6 +797,13 @@ internal fun Route.installSimulatorBuildRoutes(
           "invalid body",
         )
       }
+    if (request.keep) {
+      return@post call.problem(
+        HttpStatusCode.UnprocessableEntity,
+        "simulator_keep_refused",
+        "app data is kept for a registered app's sessions, not a build's",
+      )
+    }
     // `?start=` on the build's link opens that screen instead of the one the PR named.
     val startLink =
       SimulatorStartLink.parse(request.start).getOrElse {

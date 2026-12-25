@@ -90,6 +90,8 @@ class ServeSimulatorRoutesTest {
     signIn: SimulatorSignIn? = null,
     adbSignIn: SimulatorAdbSignIn? = SimulatorAdbSignIn({ adbAccount }, "/auth/github/start"),
     maxApkBytes: Long = SimulatorAppRegistry.MAX_APK_BYTES,
+    kept: SimulatorKeptData? = null,
+    account: (() -> SimSignedIn?)? = null,
   ) {
     val registry = SimulatorAppRegistry(File(dir.toFile(), "apps"), onLog = {})
     val sim =
@@ -109,6 +111,7 @@ class ServeSimulatorRoutesTest {
               ),
             frameIntervalMillis = 20,
             onLog = {},
+            kept = kept,
           ),
         embedTokens = SimulatorEmbedTokens("k".repeat(32).toByteArray()),
         releases = SimulatorReleaseSync(registry, releaseHost, onLog = {}),
@@ -128,6 +131,9 @@ class ServeSimulatorRoutesTest {
             enabled = enabled,
             signIn = signIn,
             adbSignIn = adbSignIn,
+            signedInAccount = {
+              account?.invoke() ?: signedIn?.let { SimSignedIn(it.substringAfter(':')) }
+            },
           )
         }
       }
@@ -234,6 +240,78 @@ class ServeSimulatorRoutesTest {
         headers = mapOf(SIMULATOR_SECRET_HEADER to started["secret"]!!.jsonPrimitive.content),
       )
     return code to json(text)
+  }
+
+  @Test
+  fun `a signed-in account keeps its app data, is told so, and can delete it`() {
+    val store = SimulatorKeptData(File(dir.toFile(), "kept"), signersOf = { null }, onLog = {})
+    var account: SimSignedIn? = SimSignedIn("octocat", id = "github:1")
+    start(kept = store, account = { account })
+    registerPair("""{"access":"signed-in"}""")
+    signedIn = "github:octocat"
+    runtime.answers["exportData"] = Json.parseToJsonElement("""{"zip":"c2lnbmVkIGlu"}""")
+    val keep = ""","keep":true"""
+    fun kept() = json(call("$SIMULATOR_API/kept").second)
+    fun end(session: JsonObject) =
+      call(
+        session["statusPath"]!!.jsonPrimitive.content,
+        "DELETE",
+        headers = mapOf(SIMULATOR_SECRET_HEADER to session["secret"]!!.jsonPrimitive.content),
+      )
+    assertEquals("true", kept()["available"]!!.jsonPrimitive.content)
+
+    // Not asked for: nothing is kept, and ending it answers as it always did.
+    val plain = startSession("phone", admin = false).second
+    assertFalse("kept" in awaitLive(plain))
+    assertEquals(204, end(plain).first)
+    assertEquals(0, kept()["apps"]!!.jsonArray.size)
+
+    val first = startSession("phone", admin = false, extra = keep).second
+    assertEquals("new", awaitLive(first)["kept"]!!.jsonObject["state"]!!.jsonPrimitive.content)
+    assertEquals(200 to """{"kept":true}""", end(first))
+    val app = kept()["apps"]!!.jsonArray.single().jsonObject
+    assertEquals("demo", app["appId"]!!.jsonPrimitive.content)
+
+    val second = startSession("phone", admin = false, extra = keep).second
+    val state = awaitLive(second)["kept"]!!.jsonObject
+    assertEquals("restored", state["state"]!!.jsonPrimitive.content)
+    assertEquals(app["savedAtEpochMillis"], state["savedAtEpochMillis"])
+    val sent = runtime.launches.last().restoreData.getValue(SimulatorDevice.PHONE)
+    assertEquals("signed in", sent.decodeToString())
+    runtime.failing["exportData"] = "the app data is over 10 MB"
+    val (code, why) = end(second)
+    assertEquals(200, code)
+    assertTrue("false" in why && "over 10 MB" in why, why)
+
+    // Someone else's is neither seen nor deleted, whatever their login.
+    account = SimSignedIn("octocat", id = "github:2")
+    assertEquals(0, kept()["apps"]!!.jsonArray.size)
+    assertEquals(404, call("$SIMULATOR_API/kept/demo", "DELETE").first)
+    // Nobody to keep it for: a guest, a sign-in with no number, and no sign-in.
+    for (nobody in
+      listOf(SimSignedIn("g", guest = true, id = "github:3"), SimSignedIn("old"), null)) {
+      account = nobody
+      assertEquals("false", kept()["available"]!!.jsonPrimitive.content)
+      val (status, refused) = startSession("phone", extra = keep)
+      assertEquals(403, status)
+      assertEquals("simulator_keep_refused", refused["code"]!!.jsonPrimitive.content)
+    }
+    account = SimSignedIn("renamed", id = "github:1")
+    assertEquals(204, call("$SIMULATOR_API/kept/demo", "DELETE").first)
+    assertEquals(0, kept()["apps"]!!.jsonArray.size)
+  }
+
+  @Test
+  fun `a server that keeps no app data says so`() {
+    start(account = { SimSignedIn("octocat", id = "github:1") })
+    registerPair()
+    assertEquals(
+      "false",
+      json(call("$SIMULATOR_API/kept").second)["available"]!!.jsonPrimitive.content,
+    )
+    val (code, refused) = startSession("phone", extra = ""","keep":true""")
+    assertEquals(422, code)
+    assertEquals("simulator_keep_refused", refused["code"]!!.jsonPrimitive.content)
   }
 
   @Test

@@ -287,10 +287,14 @@ private constructor(
         config.runnerSocket?.let { RemoteSimulatorRuntime(it, onLog) } ?: localRuntime(config)
       val registry = SimulatorAppRegistry(apps)
       val guests = SimulatorGuests(config.guests, config.stateDir.resolve("guests-off"))
+      // Beside the registry, in sim-web's own state: sim-run, which runs app code, never sees it.
+      val keptDir = config.stateDir.resolve("kept-data")
+      if (config.keptData == null) keptDir.deleteRecursively()
       val sessions =
         SimulatorSessions(
           registry,
           runtime,
+          kept = config.keptData?.let { SimulatorKeptData(keptDir, it, onLog = onLog) },
           capacity =
             SimulatorSessions.Capacity(
               maxSessions = config.maxSessions ?: SimulatorSessions.DEFAULT_MAX_SESSIONS,

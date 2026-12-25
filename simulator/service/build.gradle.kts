@@ -35,6 +35,8 @@ dependencies {
   implementation(project(":simulator-launch"))
   implementation(project(":simulator-scenario"))
   implementation(libs.composeai.common.io)
+  // An APK's signature, verified: whose kept app data a build may start on.
+  implementation(libs.apksig)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.ktor.server.core)

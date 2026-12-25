@@ -208,7 +208,47 @@
     $('sim-backend-wrap').hidden = false;
     describeBackend();
   }
-  const describeBackend = () => { const b = chosenBackend(); say(b ? b.summary + '.' : ''); };
+  const describeBackend = () => { const b = chosenBackend(); say(b ? b.summary + '.' : ''); keepShown(); };
+
+  // App data kept between the signed-in visitor's sessions of this app, when they ask for it: the
+  // choice is remembered in this browser, and starts ticked where something is kept already.
+  const KEEP_KEY = 'sim-keep:' + cfg.appId;
+  let keepOffered = false, keptApp = null, keptState = null;
+  async function loadKept() {
+    if (cfg.embed || cfg.startPath) return;
+    try {
+      const r = await fetch(cfg.api + '/kept', { headers: headers(), credentials: 'same-origin' });
+      if (!r.ok) return;
+      const res = await r.json();
+      keepOffered = !!res.available;
+      keptApp = (res.apps || []).find((a) => a.appId === cfg.appId) || null;
+    } catch (_) { return; }
+    let chosen = null;
+    try { chosen = localStorage.getItem(KEEP_KEY); } catch (_) {}
+    $('sim-keep').checked = chosen == null ? !!keptApp : chosen === '1';
+    keepShown();
+  }
+  function keepShown() {
+    $('sim-keep-wrap').hidden = !!session || !keepOffered || !!chosenBackend();
+    $('sim-forget').hidden = !keptApp;
+    if (keptApp) $('sim-forget').title = 'Delete the app data kept on ' + new Date(keptApp.savedAtEpochMillis).toLocaleString();
+  }
+  const keepAsked = () => keepOffered && !chosenBackend() && $('sim-keep').checked;
+  $('sim-keep').onchange = () => { try { localStorage.setItem(KEEP_KEY, $('sim-keep').checked ? '1' : '0'); } catch (_) {} };
+  $('sim-forget').onclick = async () => {
+    const r = await fetch(cfg.api + '/kept/' + encodeURIComponent(cfg.appId), { method: 'DELETE', headers: headers(), credentials: 'same-origin' }).catch(() => null);
+    if (!r || (!r.ok && r.status !== 404)) { say('The app data could not be deleted.'); return; }
+    keptApp = null; keepShown(); say('Deleted the app data kept for you. The next session starts empty.');
+  };
+  // What the session says became of the data: told once, as it changes.
+  function onKept(kept) {
+    const state = kept ? kept.state : null;
+    if (state === keptState) return;
+    keptState = state;
+    if (state === 'restored') toast('Started from the app data kept on ' + new Date(kept.savedAtEpochMillis).toLocaleString());
+    else if (kept && kept.reason) { const why = sentence(kept.reason); log(why); toast(why); }
+  }
+  const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1) + (text.endsWith('.') ? '' : '.');
   const DEVICES = ['phone', 'watch', 'tv', 'glimmer', 'xr', 'quest', 'car'];
   const PAIRED_DEVICES = ['phone', 'watch'];
   const NAMES = { phone: 'Phone', watch: 'Watch', tv: 'TV', glimmer: 'Glasses', xr: 'XR', quest: 'Quest', car: 'Car' };
@@ -587,7 +627,7 @@
     try {
       r = await fetch(cfg.startPath || (cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions'), {
         method: 'POST', headers: headers(), credentials: 'same-origin',
-        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed, devices, start: params.get('start') || undefined, resume: resumeCode || undefined, backend: resumeCode ? undefined : backend }),
+        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed, devices, start: params.get('start') || undefined, resume: resumeCode || undefined, backend: resumeCode ? undefined : backend, keep: keepAsked() || undefined }),
       });
     } catch (e) { $('sim-start').disabled = false; resetPlan(); say('Could not reach the server.'); return; }
     const body = await r.json().catch(() => ({}));
@@ -652,7 +692,7 @@
   }
 
   function attachSession(body) {
-    session = body;
+    session = body; keptState = null; keepShown();
     audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
     $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true; $('sim-backend-wrap').hidden = true; $('sim-live').hidden = false; $('sim-desktop').hidden = !!cfg.embed; $('sim-agent').hidden = !!cfg.embed; $('sim-watch').hidden = !!cfg.embed; liveStage(null);
     sessionDevices = (body.devices || []).concat(body.pending || []);
@@ -785,7 +825,7 @@
       }
       case 'stage': {
         // Each device's card shows where it is; the old progress strip stays hidden.
-        onDeviceStates(m);
+        onDeviceStates(m); onKept(m.kept);
         $('sim-devices').classList.toggle('asleep', m.stage === 'paused' || m.stage === 'hibernated');
         $('sim-devices').dataset.label = m.label;
         asleep = m.stage === 'paused' || m.stage === 'hibernated';
@@ -2044,7 +2084,7 @@ if (s.canvas) {
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
     setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);
-    $('sim-backend-wrap').hidden = !BACKENDS.length;
+    $('sim-backend-wrap').hidden = !BACKENDS.length; keepShown();
     say(reason || 'The session ended.');
     pending.forEach((resolve) => resolve({ ok: false, error: 'the session ended' })); pending.clear();
     toParent('ended', { stage: m.stage, code: m.code, reason });
@@ -2052,10 +2092,16 @@ if (s.canvas) {
 
   async function stop() {
     if (!session) return;
-    const s = session;
+    const s = session, keeping = keptState === 'new' || keptState === 'restored';
     forgetLaunch(s.sessionId);
-    await fetch(cfg.api + '/sessions/' + s.sessionId, { method: 'DELETE', headers: { 'X-Simulator-Session-Secret': s.secret } }).catch(() => {});
-    ended({ stage: 'closed', reason: 'You ended the session.' });
+    const done = fetch(cfg.api + '/sessions/' + s.sessionId, { method: 'DELETE', headers: { 'X-Simulator-Session-Secret': s.secret } }).catch(() => null);
+    if (keeping) ended({ stage: 'closed', reason: 'You ended the session. Keeping its app data…' });
+    const r = await done;
+    if (!keeping) { ended({ stage: 'closed', reason: 'You ended the session.' }); return; }
+    const res = r && r.status === 200 ? await r.json().catch(() => null) : null;
+    await loadKept();
+    if (session) return;
+    say('You ended the session. ' + (!res ? 'Whether its app data was kept is not known.' : res.kept ? 'Its app data is kept for your next one.' : sentence(res.reason || 'its app data was not kept')));
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -3632,7 +3678,7 @@ if (s.canvas) {
   // start another.
   initBackends();
   (async () => {
-    await discover();
+    await Promise.all([discover(), loadKept()]);
     const resumed = (await fromDesktop()) || (await resumeLaunch());
     if (params.get('run') !== '1' || cfg.embed) return;
     params.delete('run');

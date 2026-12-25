@@ -122,6 +122,7 @@ internal fun simulatorViewerBody(
       <span id="sim-mode-wrap" hidden><select id="sim-mode" aria-label="Device"></select></span>
       <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
       <span id="sim-backend-wrap" hidden><select id="sim-backend" aria-label="Runs on"></select></span>
+      <span id="sim-keep-wrap" class="keep" hidden><label class="check" title="Start from what this app stored in your last session, such as a sign-in, and keep what this one leaves. Only sessions of your account get it."><input id="sim-keep" type="checkbox"> Keep app data</label><button id="sim-forget" class="link" type="button" hidden>Forget</button></span>
       <span id="sim-live" class="live-pill" hidden><i aria-hidden="true"></i><span id="sim-live-label">Live</span> <span id="sim-remaining" class="muted"></span></span>
     </div>
     <div class="actions">

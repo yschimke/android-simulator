@@ -5,6 +5,7 @@ import java.nio.channels.SocketChannel
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -120,6 +121,8 @@ class SimulatorSessions(
   private val egressGrants: SimulatorEgressGrants? = null,
   /** The on-device model every session's apps share (`SIM_GENAI_URL`); null for none. */
   private val sharedModel: SimulatorSharedModel? = null,
+  /** App data people keep between their sessions ([Session.keepAs]); null keeps none. */
+  private val kept: SimulatorKeptData? = null,
 ) : AutoCloseable {
 
   /** What this host lends the simulator. */
@@ -173,7 +176,27 @@ class SimulatorSessions(
      * A PR build's deep link ([SimulatorStartLink]), opened once on its first boot; null for none.
      */
     internal val startLink: String? = null,
+    /**
+     * The account ([SimSignedIn.id]) whose kept app data it starts from, and leaves its own for
+     * ([SimulatorKeptData]); null for a session that keeps none.
+     */
+    internal val keepAs: String? = null,
   ) {
+    /** Whether its app data is still to be kept: not once told to forget, or refused what was. */
+    @Volatile internal var keeping: Boolean = keepAs != null
+
+    /** What became of the kept data it asked for; null when it asked for none. */
+    @Volatile
+    var kept: SimulatorKeptStateV1? = null
+      internal set
+
+    /** Set once by the [SimulatorSessions.close] that ends it, under [closeLock]. */
+    internal var closing = false
+    internal val closeLock = Any()
+
+    /** Sessions in the order they were asked for. */
+    internal val order = STARTED.incrementAndGet()
+
     /**
      * When it ends, however busy. A [resumable] session's time asleep does not count: each wake
      * from [SimulatorStage.HIBERNATED] moves this on by as long as it slept.
@@ -454,6 +477,11 @@ class SimulatorSessions(
     Executors.newSingleThreadScheduledExecutor { r ->
       Thread(r, "simulator-respond").apply { isDaemon = true }
     }
+  /**
+   * Closed sessions whose app data is being kept: each holds its simulator until it is, and then
+   * completes with why it was not, or null.
+   */
+  private val savings = ConcurrentHashMap<Session, CompletableFuture<String?>>()
   private val seq = AtomicLong(0)
   /** Running average RSS per `appId/mode`, MB: what the next such session is charged up front. */
   private val estimates = ConcurrentHashMap<String, Double>()
@@ -461,7 +489,9 @@ class SimulatorSessions(
   init {
     // An APK a queued, live, paused or hibernated session will boot again is kept on re-upload.
     registry.apksInUse = {
-      sessions.values.filter { !it.stage.ended }.flatMap { it.launch.apks.values }.toSet()
+      (sessions.values.filter { !it.stage.ended } + savings.keys)
+        .flatMap { it.launch.apks.values }
+        .toSet()
     }
     sweeper.scheduleWithFixedDelay(
       { runCatching { sweep() }.onFailure { onLog("serve: simulator sweep: $it") } },
@@ -608,6 +638,11 @@ class SimulatorSessions(
     adb: Boolean = false,
     /** What runs it, one of [SimulatorRuntime.backends]; null for the simulator. */
     backend: String? = null,
+    /**
+     * Start from the app data this account ([SimSignedIn.id]) kept of the app, and keep what this
+     * session leaves. It ends the account's other session doing so: there is one copy.
+     */
+    keepAs: String? = null,
   ): Started {
     sweep()
     val app =
@@ -629,6 +664,15 @@ class SimulatorSessions(
       }
       if (mode.devices.size != 1 || deferred.isNotEmpty() || resume.isNotEmpty()) {
         return refused(422, "an adb session is one device, started afresh")
+      }
+    }
+    if (keepAs != null) {
+      fun refused(why: String) = Started.Invalid(422, "simulator_keep_refused", why)
+      when {
+        kept == null -> return refused("this server keeps no app data")
+        kind != Kind.PAGE || guest || adb ->
+          return refused("app data is kept for a member's own session on the page")
+        backend != null -> return refused("app data is kept on the simulator, not on $backend")
       }
     }
     invalidDevices(mode, setups, deferred)?.let {
@@ -717,6 +761,9 @@ class SimulatorSessions(
           val theirs = open.filter { it.ownerKey == ownerKey }.sortedBy { it.createdAtMillis }
           replaced += theirs.take((theirs.size - perOwner(guest) + 1).coerceAtLeast(0))
         }
+        if (keepAs != null) {
+          replaced += open.filter { it.keeps(keepAs, appId) && it !in replaced }
+        }
         if (queue.size >= capacity.maxQueued) {
           return Started.Busy("${queue.size} simulator sessions are already waiting on this server")
         }
@@ -758,6 +805,7 @@ class SimulatorSessions(
             responders = responders,
             version = release?.version ?: installed.firstNotNullOfOrNull { it.version },
             guest = guest,
+            keepAs = keepAs,
           )
           .also {
             for ((device, h) in resume) {
@@ -1003,7 +1051,8 @@ class SimulatorSessions(
         val next = queue.firstOrNull { !it.guest && !it.stage.ended && isOpen(it) } ?: queue.first()
         // A session admitted earlier in this pass is already STARTING, so it is counted here and
         // only here: `admitted` is not added again.
-        val running = sessions.values.filter { it.stage.holdsMemory && it !in reclaim }
+        val running =
+          sessions.values.filter { it.stage.holdsMemory && it !in reclaim } + savings.keys
         if (bootsInUse(running) >= capacity.maxConcurrentBoots) break
         val need =
           maxOf(estimateMb(next.appId, next.mode, next.adb, next.backend), next.launch.reservedMb)
@@ -1068,11 +1117,12 @@ class SimulatorSessions(
       try {
         // A wake from hibernation starts the devices that were running; one still waiting waits.
         runtime.start(
-          session.launch.copy(
-            sessionId = session.id,
-            deferred = session.waiting.toSet(),
-            setups = session.launch.setups + session.setupOverrides,
-          ),
+          keptLaunch(session)
+            .copy(
+              sessionId = session.id,
+              deferred = session.waiting.toSet(),
+              setups = session.launch.setups + session.setupOverrides,
+            ),
         ) { device, event ->
           onEvent(session, device, event)
         }
@@ -1151,6 +1201,130 @@ class SimulatorSessions(
       if (session.stage.ended) runCatching { process.close() }
       pump()
     }
+  }
+
+  /**
+   * [session]'s launch with the app data its account kept, once any earlier session of theirs has
+   * finished leaving it; the launch as it is for one that keeps none. A session woken from
+   * hibernation starts on what it kept as it went to sleep.
+   */
+  private fun keptLaunch(session: Session): SimulatorLaunch {
+    val account = session.keepAs
+    if (kept == null || account == null || !session.keeping) return session.launch
+    // start() closes these too, but this session may be admitted before it gets there.
+    sessions.values
+      .filter { it.order < session.order && it.keeps(account, session.appId) }
+      .forEach { close(it.id, "replaced by its owner's new session") }
+    for ((other, saved) in savings) {
+      if (other !== session && other.keeps(account, session.appId)) {
+        runCatching { saved.get(KEEP_WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+      }
+    }
+    val first = !session.resuming
+    // Handed over from the desktop with data of its own: that is what is kept from here on.
+    if (first && session.launch.restoreData.isNotEmpty()) {
+      session.kept = SimulatorKeptStateV1(SimulatorKeptStateV1.NEW)
+      return session.launch
+    }
+    val builds = session.launch.apks.keys.mapNotNull { d -> session.build(d)?.let { d to it } }
+    val opened =
+      try {
+        kept.open(account, session.appId, builds.toMap())
+      } catch (e: Exception) {
+        onLog("serve: simulator ${session.id}: kept data: $e")
+        stopKeeping(session, SimulatorKeptStateV1.FAILED, "the app data kept could not be read")
+        return session.launch
+      }
+    return when (opened) {
+      SimulatorKeptData.Opened.Empty -> {
+        if (first) session.kept = SimulatorKeptStateV1(SimulatorKeptStateV1.NEW)
+        session.launch
+      }
+      SimulatorKeptData.Opened.Refused -> {
+        stopKeeping(
+          session,
+          SimulatorKeptStateV1.REFUSED,
+          "the app data kept is from a build signed with another key, so this session started " +
+            "without it and will not replace it",
+        )
+        session.launch
+      }
+      is SimulatorKeptData.Opened.Data -> {
+        if (first) {
+          session.kept = SimulatorKeptStateV1(SimulatorKeptStateV1.RESTORED, opened.savedAtMillis)
+        }
+        session.launch.copy(restoreData = opened.zips)
+      }
+    }
+  }
+
+  private fun stopKeeping(session: Session, state: String, reason: String? = null) {
+    session.keeping = false
+    session.kept = SimulatorKeptStateV1(state, reason = reason)
+  }
+
+  /**
+   * Keeps [session]'s app data ([SimulatorKeptData]), read from its running [process]. Returns why
+   * it was not kept, for whoever is looking, or null; what was kept before then stays.
+   */
+  private fun keepData(session: Session, process: SimulatorProcess): String? {
+    val account = session.keepAs ?: return null
+    if (kept == null || !session.keeping) return session.kept?.reason ?: FORGOTTEN
+    return try {
+      val data =
+        session.devices.associateWith { device ->
+          val answer =
+            process.command(device, command("exportData"), KEEP_TIMEOUT_MILLIS) as? JsonObject
+          val zip =
+            (answer?.get("zip") as? JsonPrimitive)?.contentOrNull
+              ?: throw SimulatorCommandException("${device.id} gave no app data")
+          checkNotNull(session.build(device)) to Base64.getDecoder().decode(zip)
+        }
+      if (!kept.save(account, session.appId, data) { session.keeping }) return FORGOTTEN
+      if (session.kept?.state == SimulatorKeptStateV1.FAILED) {
+        session.kept = SimulatorKeptStateV1(SimulatorKeptStateV1.NEW)
+      }
+      null
+    } catch (e: Exception) {
+      onLog("serve: simulator ${session.id}: could not keep its app data: $e")
+      val why =
+        if (e is SimulatorCommandException)
+          (SimulatorControlPolicy.redact(JsonPrimitive(e.message ?: "$e"), runtime.hostRoots())
+              as JsonPrimitive)
+            .content
+        else if (e is SimulatorKeptData.TooLargeException) e.message else "it could not be stored"
+      "the app data was not kept: $why"
+        .also {
+          session.kept = SimulatorKeptStateV1(SimulatorKeptStateV1.FAILED, reason = it)
+        }
+    }
+  }
+
+  private fun Session.keeps(account: String, app: String) =
+    keeping && keepAs == account && appId == app
+
+  private fun Session.build(device: SimulatorDevice): SimulatorKeptData.Build? {
+    val apk = launch.apks[device] ?: return null
+    val pkg = launch.packages[device] ?: return null
+    return SimulatorKeptData.Build(pkg, apk)
+  }
+
+  /** Whether this server keeps app data between sessions. */
+  val keepsData: Boolean
+    get() = kept != null
+
+  /** What [account] has kept. */
+  fun keptData(account: String): List<SimulatorKeptAppV1> = kept?.list(account).orEmpty()
+
+  /**
+   * Deletes what [account] kept of [appId], and has a session of theirs that is running or still
+   * leaving its data keep none. False when there was nothing.
+   */
+  fun forgetData(account: String, appId: String): Boolean {
+    (sessions.values + savings.keys)
+      .filter { it.keeps(account, appId) }
+      .forEach { stopKeeping(it, SimulatorKeptStateV1.FORGOTTEN) }
+    return kept?.forget(account, appId) == true
   }
 
   /**
@@ -1321,7 +1495,16 @@ class SimulatorSessions(
         SimulatorCapabilities.of(event)?.let { session.capabilities[device] = it }
         applyDisplayInfo(session, device, event)
         session.ready += device
-        (event["startup"] as? JsonObject)?.let { session.timeline.childStartup(device, it) }
+        (event["startup"] as? JsonObject)?.let { startup ->
+          session.timeline.childStartup(device, startup)
+          // It started without the data, or with part of it: what is kept must not become that.
+          if (session.keeping && (startup["restoreError"] as? JsonPrimitive)?.contentOrNull != null)
+            stopKeeping(
+              session,
+              SimulatorKeptStateV1.FAILED,
+              "the app data kept could not be put back; it is left as it was",
+            )
+        }
         session.timeline.reach(device, SimulatorBootPhase.SETUP, session.devices, clock())
         session.readyLock.lock()
         try {
@@ -1894,6 +2077,7 @@ class SimulatorSessions(
           if (activity != null && state != null) session.restore[device] = activity to state
         }
       }
+      keepData(session, process)
       runCatching { process.close() }
       session.process = null
       session.frames.clear()
@@ -2430,25 +2614,72 @@ class SimulatorSessions(
     }
   }
 
-  fun close(id: String, why: String = "closed") {
-    val session = sessions.remove(id) ?: return
+  /**
+   * Ends session [id]. One that keeps its app data ([Session.keepAs]) does so first, on a thread of
+   * the pool's: the answer then completes with why it was not kept, or null once it is.
+   */
+  fun close(id: String, why: String = "closed"): CompletableFuture<String?>? {
+    val session = sessions[id] ?: return null
+    // Its save is on record before anyone finds it closed: its owner's next session waits for it.
+    val saving =
+      synchronized(session.closeLock) {
+        if (session.closing) return null
+        session.closing = true
+        if (session.keeping) CompletableFuture<String?>().also { savings[session] = it } else null
+      }
+    sessions.remove(id)
     val was = session.stage
     synchronized(this) { queue.remove(session) }
     session.stage = SimulatorStage.CLOSED
     session.stageAtMillis = clock()
     finishLaunch(session, "closed")
-    runCatching { session.process?.close() }
+    if (saving == null) runCatching { session.process?.close() }
+    else starter.execute { finishKeeping(session, was, saving) }
     egressGrants?.let { runCatching { it.end(session.id) } }
     session.recordings.values.forEach { runCatching { it.delete() } }
     session.recordings.clear()
     session.listeners.clear()
     onLog("serve: simulator session $id ended (was ${was.id}): $why")
     pump()
+    // A copy: a caller that stops waiting cancels its own, not what the next session waits for.
+    return saving?.copy()
+  }
+
+  /** Keeps a closed [session]'s app data if its app was up, then ends its process. */
+  private fun finishKeeping(
+    session: Session,
+    was: SimulatorStage,
+    saving: CompletableFuture<String?>,
+  ) {
+    var problem: String? = null
+    try {
+      // A hibernation in progress holds this lock; it keeps the data itself, and ends the process.
+      synchronized(session) {
+        val process = session.process
+        problem =
+          when {
+            was == SimulatorStage.HIBERNATED || (was == SimulatorStage.PAUSED && process == null) ->
+              session.kept?.takeIf { it.state == SimulatorKeptStateV1.FAILED }?.reason
+            process == null || (was != SimulatorStage.LIVE && was != SimulatorStage.PAUSED) ->
+              "the app was not running, so what was kept before is unchanged"
+            else -> {
+              if (was == SimulatorStage.PAUSED) runCatching { process.resume() }
+              keepData(session, process)
+            }
+          }
+      }
+    } finally {
+      runCatching { session.process?.close() }
+      savings.remove(session)
+      saving.complete(problem)
+      pump()
+    }
   }
 
   /** Apply the idle tiers, measure what runs, and admit whatever now fits. */
   fun sweep() {
     val now = clock()
+    runCatching { kept?.sweep() }.onFailure { onLog("serve: kept data: $it") }
     for (session in sessions.values) {
       val asleep = session.stage == SimulatorStage.HIBERNATED
       // Set when the reason is idleness or abandonment, which a resumable session sleeps through.
@@ -2568,7 +2799,12 @@ class SimulatorSessions(
   override fun close() {
     sweeper.shutdownNow()
     responder.shutdownNow()
-    sessions.keys.toList().forEach { close(it, "server stopping") }
+    val saving = sessions.keys.toList().mapNotNull { close(it, "server stopping") }
+    // Within what a service manager gives a stopping process before it kills it.
+    runCatching {
+      CompletableFuture.allOf(*(saving + savings.values).toTypedArray())
+        .get(STOPPING_KEEP_MILLIS, TimeUnit.MILLISECONDS)
+    }
     starter.shutdownNow()
   }
 
@@ -2655,6 +2891,13 @@ class SimulatorSessions(
     private const val COMMAND_TIMEOUT_MILLIS = 60_000L
     /** Packing an app's data can copy many files: longer than a command. */
     private const val HAND_OVER_TIMEOUT_MILLIS = 120_000L
+    /** The same as a session ends, where its owner's next one may be waiting for it. */
+    private const val KEEP_TIMEOUT_MILLIS = 30_000L
+    /** How long that next one waits: a pair's two devices, and storing them. */
+    private const val KEEP_WAIT_MILLIS = 2 * KEEP_TIMEOUT_MILLIS + 10_000L
+    private const val STOPPING_KEEP_MILLIS = 8_000L
+    private const val FORGOTTEN = "the app data was deleted while the session ran"
+    private val STARTED = AtomicLong(0)
     /** A responder's send: an answer that takes longer is not one a device would give. */
     private const val RESPONSE_TIMEOUT_MILLIS = 10_000L
     private const val TOUCH_TIMEOUT_MILLIS = 10_000L
@@ -2772,7 +3015,33 @@ data class SimulatorSessionStatusV1(
   val etaMillis: Long? = null,
   /** Its launch's phases so far: when each began, from the request (or wake), and for how long. */
   val launchPhases: List<SimulatorLaunchPhaseV1> = emptyList(),
+  /** What became of the kept app data it asked for; absent for one that asked for none. */
+  val kept: SimulatorKeptStateV1? = null,
 )
+
+/** A session's app data kept between sessions ([SimulatorKeptData]), as its viewer is told. */
+@kotlinx.serialization.Serializable
+data class SimulatorKeptStateV1(
+  /** [NEW], [RESTORED], [REFUSED], [FORGOTTEN] or [FAILED]. */
+  val state: String,
+  /** For [RESTORED], when what it started from was kept. */
+  val savedAtEpochMillis: Long? = null,
+  /** For [REFUSED] and [FAILED], why. */
+  val reason: String? = null,
+) {
+  companion object {
+    /** Nothing was kept before; this session's is, as it ends. */
+    const val NEW = "new"
+    /** It started from what was kept, and its own is kept as it ends. */
+    const val RESTORED = "restored"
+    /** What was kept is another signer's: it started empty and keeps nothing. */
+    const val REFUSED = "refused"
+    /** Its owner deleted what was kept while it ran: it keeps nothing. */
+    const val FORGOTTEN = "forgotten"
+    /** The data could not be read, put back or kept; what was kept before is as it was. */
+    const val FAILED = "failed"
+  }
+}
 
 @kotlinx.serialization.Serializable
 data class SimulatorDisplayV1(val widthPx: Int, val heightPx: Int, val round: Boolean)
@@ -2842,6 +3111,7 @@ internal fun SimulatorSessions.Session.status(
     progress = progress?.fraction?.let { Math.round(it * 1000) / 1000.0 },
     etaMillis = progress?.remainingMillis,
     launchPhases = launch.phases(now),
+    kept = kept,
   )
 }
 
