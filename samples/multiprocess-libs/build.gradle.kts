@@ -27,7 +27,7 @@ android {
 
 dependencies {
   implementation("androidx.startup:startup-runtime:1.2.0")
-  implementation("androidx.work:work-runtime:2.11.2")
-  implementation("androidx.lifecycle:lifecycle-process:2.10.0")
-  implementation("androidx.datastore:datastore-core-android:1.2.1")
+  implementation("androidx.work:work-runtime:2.12.0")
+  implementation("androidx.lifecycle:lifecycle-process:2.11.1")
+  implementation("androidx.datastore:datastore-core-android:1.3.0")
 }

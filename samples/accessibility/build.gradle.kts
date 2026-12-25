@@ -46,7 +46,7 @@ dependencies {
   androidTestImplementation(libs.androidx.test.rules)
   androidTestImplementation(libs.androidx.test.espresso.core)
   androidTestImplementation("androidx.test.espresso:espresso-accessibility:3.7.0")
-  androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+  androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
   androidTestImplementation("androidx.compose.ui:ui-test-junit4")
   androidTestImplementation("androidx.compose.ui:ui-test-junit4-accessibility")
   androidTestImplementation(
