@@ -29,6 +29,8 @@ import org.json.JSONObject
 internal class AglosePrivacy(
   /** `--privacy-canaries`: the launch has [options]. */
   private val enabled: Boolean,
+  /** The device is where the person's own `--location` puts it, so its place is not followed. */
+  private val ownPlace: Boolean,
   private val event: (JsonObject) -> Unit,
   private val http: () -> AgloseHttp,
   private val files: AgloseFiles,
@@ -263,14 +265,17 @@ internal class AglosePrivacy(
     put("trackerCalls", JsonArray(synchronized(lock) { trackers.values.toList() }))
     put("preConsentViolations", JsonArray(violations(allow, extra)))
     put("apkLibraries", JsonArray(attribution.apkLibraries().map { it.toJson().kotlin() }))
-    put("limitations", JsonArray(LIMITATIONS.map(::JsonPrimitive)))
+    val limits = if (ownPlace) listOf(OWN_PLACE) + LIMITATIONS else LIMITATIONS
+    put("limitations", JsonArray(limits.map(::JsonPrimitive)))
   }
 
   /** The values that this device has. */
   private fun seeded(): JsonObject {
+    val ids = if (ownPlace) SEEDED - PLACE_IDS else SEEDED
+    val keys = if (ownPlace) SEEDED_KEYS - PLACE_KEYS else SEEDED_KEYS
     val all = canaries.toJson().kotlin().jsonObject
-    val items = all.getValue("items").jsonArray.filter { it.jsonObject.string("id") in SEEDED }
-    return JsonObject(all.filterKeys { it in SEEDED_KEYS } + ("items" to JsonArray(items)))
+    val items = all.getValue("items").jsonArray.filter { it.jsonObject.string("id") in ids }
+    return JsonObject(all.filterKeys { it in keys } + ("items" to JsonArray(items)))
   }
 
   companion object {
@@ -296,8 +301,10 @@ internal class AglosePrivacy(
 
     private const val LOG_LINES = 20_000
     private const val MAX_FILE = 512L * 1024
-    private val SEEDED = setOf("android_id", "clipboard", "location_lat", "location_lng")
-    private val SEEDED_KEYS = setOf("androidId", "clipboard", "latitude", "longitude")
+    private val PLACE_IDS = setOf("location_lat", "location_lng")
+    private val PLACE_KEYS = setOf("latitude", "longitude")
+    private val SEEDED = setOf("android_id", "clipboard") + PLACE_IDS
+    private val SEEDED_KEYS = setOf("androidId", "clipboard") + PLACE_KEYS
 
     /** Our plugin's kinds of data, as the simulator's audit and the Data Safety form name them. */
     private val CATEGORIES =
@@ -314,6 +321,9 @@ internal class AglosePrivacy(
         "call log" to ("call_log" to "Personal info"),
         "messages" to ("messages" to "Messages"),
       )
+
+    private const val OWN_PLACE =
+      "This launch has a `--location` of its own, which is not a marked value: a location that leaves the device is not found."
 
     val LIMITATIONS =
       listOf(
