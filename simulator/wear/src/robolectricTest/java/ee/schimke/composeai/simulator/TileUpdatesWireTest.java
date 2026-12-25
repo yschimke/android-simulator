@@ -14,15 +14,15 @@ import android.os.Looper;
 import android.os.Parcel;
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 /** {@link TileUpdates}' services as androidx looks them up, and their AIDL's wire. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34)
 public class TileUpdatesWireTest {
 

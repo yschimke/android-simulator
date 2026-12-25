@@ -16,16 +16,16 @@ import java.io.File;
 import java.nio.file.Files;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.SQLiteMode;
 
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, shadows = SimulatorShadowLinux.class)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 public class DatabaseInspectorTest {
@@ -42,7 +42,7 @@ public class DatabaseInspectorTest {
     }
   }
 
-  @Before
+  @BeforeEach
   public void open() {
     app = RuntimeEnvironment.getApplication();
     helper =
@@ -60,7 +60,7 @@ public class DatabaseInspectorTest {
     helper.getWritableDatabase().enableWriteAheadLogging();
   }
 
-  @After
+  @AfterEach
   public void close() {
     helper.close();
   }

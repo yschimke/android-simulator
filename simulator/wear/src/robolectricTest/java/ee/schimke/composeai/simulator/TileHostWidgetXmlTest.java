@@ -4,13 +4,13 @@ import static org.junit.Assert.assertEquals;
 
 import android.content.pm.ServiceInfo;
 import android.os.Bundle;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 
 /** Which of a widget service's metadata is its provider XML. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34)
 public class TileHostWidgetXmlTest {
 

@@ -21,11 +21,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.BeforeClass;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.robolectric.Robolectric;
-import org.robolectric.RobolectricTestRunner;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
@@ -34,7 +34,7 @@ import org.robolectric.annotation.GraphicsMode;
  * {@code destroy()}, and closed too when the app lets go of the view without it (as Home Assistant
  * Companion's onboarding does), so it costs no Chromium renderer after. Skipped without Chromium.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(
     sdk = 35,
     shadows = {
@@ -45,7 +45,7 @@ import org.robolectric.annotation.GraphicsMode;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class WebViewLifecycleTest {
 
-  @BeforeClass
+  @BeforeAll
   public static void needsChromium() {
     boolean found = false;
     for (String path :

@@ -12,11 +12,11 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config;
  * An app collecting {@code requestLocationUpdates} hears a route's fixes in order, each at its own
  * time, as {@code clock advance} steps through them.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class LocationRouteRobolectricTest {
 
@@ -32,14 +32,14 @@ public class LocationRouteRobolectricTest {
   private DeviceState state;
   private DeviceClock clock;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     app = RuntimeEnvironment.getApplication();
     clock = new DeviceClock(app);
     state = new DeviceState(app, new Navigator(app, Protocol.create()));
   }
 
-  @After
+  @AfterEach
   public void tearDown() {
     DeviceClock.resetCurrent();
   }

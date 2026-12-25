@@ -275,16 +275,15 @@ public class InvokeDynamicSupport {
     return MethodHandles.foldArguments(MethodHandles.exactInvoker(site.type()), binder.bindTo(site));
   }
 
-  /** Robolectric's own binding: guarded by the class's SwitchPoint, re-bound through the fallback when invalidated. */
+  /** Robolectric's own binding: registered with its ShadowInvalidator, which re-binds through the fallback. */
   private static MethodHandle bindWithFallback(RoboCallSite site, MethodHandle mh, MethodHandle binder) {
-    java.lang.invoke.SwitchPoint switchPoint = RobolectricInternals.getShadowInvalidator().getSwitchPoint(site.getTheClass());
-    MethodType type = site.type();
     try {
-      mh = switchPoint.guardWithTest(mh.asType(type), fallback(site, binder));
+      mh = mh.asType(site.type());
     } catch (java.lang.invoke.WrongMethodTypeException e) {
       throw failed(site, e);
     }
-    site.setTarget(mh);
+    RobolectricInternals.getShadowInvalidator()
+        .bind(site.getTheClass().getName(), site, mh, fallback(site, binder));
     return mh;
   }
 

@@ -15,15 +15,15 @@ import android.net.Uri;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 /** {@link Handoffs} with a drawn share sheet: what it lists, and how each answer ends it. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class ShareSheetHandoffsTest {
 
@@ -55,7 +55,7 @@ public class ShareSheetHandoffsTest {
     }
   }
 
-  @Before
+  @BeforeEach
   public void setUp() {
     app = RuntimeEnvironment.getApplication();
     SystemApps.install(app);

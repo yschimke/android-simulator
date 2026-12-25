@@ -20,11 +20,11 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 
 /**
@@ -32,17 +32,17 @@ import org.robolectric.annotation.Config;
  * resolver seam, filters by record type, honors {@link CancellationSignal}, and dispatches on the
  * caller's executor.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = {SimulatorShadowDnsResolver.class})
 public class SimulatorShadowDnsResolverTest {
 
-  @Before
+  @BeforeEach
   public void setUp() {
     NetworkGate.configure(true, 0, 0, Collections.emptyList());
     NetworkGate.configureLan(true, Collections.emptyMap());
   }
 
-  @After
+  @AfterEach
   public void tearDown() {
     NetworkGate.configure(true, 0, 0, Collections.emptyList());
     NetworkGate.configureLan(true, Collections.emptyMap());

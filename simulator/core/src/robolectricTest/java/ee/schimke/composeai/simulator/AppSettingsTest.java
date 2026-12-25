@@ -20,11 +20,11 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config;
  * The app's settings ({@link AppSettings}): each one read back through the call an app makes, the
  * broadcasts a device sends when one changes, and a restart's snapshot.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, shadows = SimulatorShadowNotificationManager.class)
 public class AppSettingsTest {
 
@@ -41,7 +41,7 @@ public class AppSettingsTest {
   private final List<JSONObject> events = new ArrayList<>();
   private AppSettings settings;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     app = RuntimeEnvironment.getApplication();
     Protocol protocol = Protocol.create();
@@ -49,7 +49,7 @@ public class AppSettingsTest {
     settings = new AppSettings(app, protocol, broadcasts::add);
   }
 
-  @After
+  @AfterEach
   public void tearDown() {
     System.clearProperty(AppFiles.RESTORE_PROPERTY);
     AppSettings.forgetChannels();

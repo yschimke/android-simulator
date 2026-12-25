@@ -14,9 +14,9 @@ import android.os.strictmode.Violation;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config;
  * Regression tests for {@link SimulatorShadowContextImpl#getSharedPreferences(String, int)} under
  * {@link StrictMode} (#217).
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = {SimulatorShadowContextImpl.class})
 public class SimulatorShadowContextImplTest {
 

@@ -2,7 +2,7 @@
 
 Found while running F-Droid launchers (KISS, Fossify Launcher, Olauncher, Discreet Launcher,
 TinyBit Launcher, Kvaesitso) as the simulator's home app (`--home`). Each is worked around in
-android-simulator; each would ideally be fixed in Robolectric (4.18.1, SDK 36), where every
+android-simulator; each would ideally be fixed in Robolectric (found on 4.18.1, SDK 36), where every
 Robolectric user gets the fix. Ordered by how likely an upstream fix is to be accepted.
 
 ## Bugs: Robolectric differs from every device
@@ -30,6 +30,8 @@ Robolectric user gets the fix. Ordered by how likely an upstream fix is to be ac
   calls `addExternalDir`. The two views of the same storage disagree.
 - **Suggested fix:** when `externalDirs` is empty, have `getExternalDirs()` return
   `getExternalStorageDirectory()`; or add the primary volume when the environment resets.
+- **Fixed in 4.19:** `ShadowEnvironment.isExternalStorageManager()` checks the external storage
+  directory. `getExternalDirs()` itself is still empty.
 - **Workaround here:** `SimulatorTestEnvironment.primaryVolume` adds the external storage
   directory to `externalDirs` by reflection.
 

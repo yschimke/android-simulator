@@ -49,7 +49,6 @@ import java.util.List;
 import java.util.Properties;
 import org.robolectric.android.AndroidSdkShadowMatcher;
 import org.robolectric.annotation.ResourcesMode;
-import org.robolectric.annotation.SQLiteMode;
 import org.robolectric.interceptors.AndroidInterceptors;
 import org.robolectric.internal.AndroidSandbox;
 import org.robolectric.internal.SandboxManager;
@@ -68,7 +67,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
 import org.robolectric.util.inject.Injector;
 
 /**
- * The simulator's sandbox: Robolectric 4.17's {@code org.robolectric.simulator.SandboxBuilder}
+ * The simulator's sandbox: Robolectric 4.19's {@code org.robolectric.simulator.SandboxBuilder}
  * (Apache-2.0), with one binding added — {@link SimulatorTestEnvironment} as the test
  * environment, so the manifest's content providers are created before {@code
  * Application.onCreate()} as on a device. Upstream's builder offers no way to bind it; keep the
@@ -126,8 +125,7 @@ public final class SimulatorSandbox {
             instrumentationConfiguration(interceptors, imageProfile, apiLevel, pluginContributions),
             chosenSdk,
             chosenSdk,
-            ResourcesMode.Mode.BINARY,
-            SQLiteMode.Mode.NATIVE);
+            ResourcesMode.Mode.BINARY);
 
     ShadowProviders shadowProviders = injector.getInstance(ShadowProviders.class);
     ClassHandlerBuilder classHandlerBuilder = injector.getInstance(ClassHandlerBuilder.class);

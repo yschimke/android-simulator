@@ -11,11 +11,11 @@ import android.app.role.RoleManager;
 import android.content.Intent;
 import android.provider.Telephony;
 import org.json.JSONObject;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
@@ -24,21 +24,21 @@ import org.robolectric.annotation.Config;
  * the {@code roles} command makes the app the default, and a role request is answered by its
  * policy.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class DeviceRolesTest {
 
   private Application app;
   private RoleManager roles;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     app = RuntimeEnvironment.getApplication();
     DeviceHome.install(app);
     roles = app.getSystemService(RoleManager.class);
   }
 
-  @After
+  @AfterEach
   public void tearDown() throws Exception {
     DeviceHome.command(app, new JSONObject().put("policy", "cancel"));
   }

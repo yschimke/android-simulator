@@ -9,16 +9,16 @@ import android.webkit.WebView;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowWebView;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 
 /**
  * The WebView's support library glue ({@link WebViewSupportGlue}), reached as androidx.webkit
  * reaches it: from the WebView's class loader, through proxies of its boundary interfaces.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, shadows = SimulatorShadowWebView.class)
 public class WebViewSupportGlueTest {
 

@@ -13,12 +13,12 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowViewRootImpl;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.robolectric.Robolectric;
-import org.robolectric.RobolectricTestRunner;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.util.ReflectionHelpers;
@@ -30,14 +30,14 @@ import org.robolectric.util.ReflectionHelpers;
  * car's window, on a touchscreen, stays in touch mode with nothing focused; the car panel's
  * Touchscreen toggle turns a car's touchscreen off, as in a car with a rotary controller alone.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, shadows = SimulatorShadowViewRootImpl.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE) // as the simulator runs: windows start in touch mode
 public class UntouchedDisplayFocusTest {
 
   private String previousFormFactor;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     previousFormFactor = System.getProperty(FormFactor.PROPERTY);
     // An app targeting P or later, as the apps the simulator runs do: a window in touch mode
@@ -49,7 +49,7 @@ public class UntouchedDisplayFocusTest {
         false);
   }
 
-  @After
+  @AfterEach
   public void tearDown() throws Exception {
     Displays.setCarTouchscreen(true);
     if (previousFormFactor == null) System.clearProperty(FormFactor.PROPERTY);

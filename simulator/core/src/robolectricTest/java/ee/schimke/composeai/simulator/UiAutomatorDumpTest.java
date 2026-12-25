@@ -5,15 +5,15 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.StringReader;
 import javax.xml.parsers.DocumentBuilderFactory;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 import org.w3c.dom.Element;
 import org.xml.sax.InputSource;
 
 /** {@link UiAutomatorDump}: the XML {@code uiautomator dump} writes. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class UiAutomatorDumpTest {
 

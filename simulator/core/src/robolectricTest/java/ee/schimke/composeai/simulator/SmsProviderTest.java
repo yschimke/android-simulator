@@ -18,14 +18,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 // The provider's SQLite makes the sandbox's libcore Linux, whose shadow then stays: the simulator's.
 @Config(sdk = 35, shadows = SimulatorShadowLinux.class)
 public class SmsProviderTest {
@@ -33,7 +33,7 @@ public class SmsProviderTest {
   private Application app;
   private ContentResolver resolver;
 
-  @Before
+  @BeforeEach
   public void install() {
     app = RuntimeEnvironment.getApplication();
     SmsProvider.install(app);

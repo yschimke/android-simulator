@@ -10,16 +10,16 @@ import android.os.Looper;
 import android.os.Messenger;
 import android.os.Parcel;
 import org.json.JSONObject;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 
 /**
  * {@link BinderParcels}: a parcel with binders in it marshalls, which Robolectric's alone refuses,
  * and its binders come back as the objects they were in the app that sent them.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34)
 public class BinderParcelsTest {
 

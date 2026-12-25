@@ -6,14 +6,14 @@ import static org.junit.Assert.assertTrue;
 import android.app.Application;
 import android.app.Notification;
 import android.media.session.MediaSession;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 /** A media session's notification is the one Android 13 shows without POST_NOTIFICATIONS. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class MediaNotificationTest {
 

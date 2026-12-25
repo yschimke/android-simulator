@@ -24,11 +24,11 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
@@ -40,7 +40,7 @@ import org.robolectric.shadows.ShadowLooper;
  * services 26.48.32: the sheet, asset links, the screen lock, then the key, with the errors that
  * phone gives. The provider here is a fake; {@code GpmPasskeysTest} checks the keys themselves.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, shadows = SimulatorShadowCredentialManager.class)
 public class CredentialsPasskeyTest {
 
@@ -135,7 +135,7 @@ public class CredentialsPasskeyTest {
     }
   }
 
-  @Before
+  @BeforeEach
   public void setUp() throws Exception {
     Protocol protocol = Protocol.create();
     protocol.addListener(events::add);
@@ -148,7 +148,7 @@ public class CredentialsPasskeyTest {
     secure(true);
   }
 
-  @After
+  @AfterEach
   public void tearDown() throws Exception {
     // Nothing left waiting for the next test's answers.
     while (Credentials.command(new JSONObject()).getJSONArray("waiting").length() > 0) {

@@ -7,18 +7,18 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowPackageManager;
 
 /** Launcher resolution per {@link FormFactor} in {@link ApkAppLoader#firstActivity}. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class FormFactorLaunchTest {
 
@@ -26,14 +26,14 @@ public class FormFactorLaunchTest {
   private ShadowPackageManager shadowPm;
   private String previousFormFactor;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     app = RuntimeEnvironment.getApplication();
     shadowPm = Shadow.extract(app.getPackageManager());
     previousFormFactor = System.getProperty(FormFactor.PROPERTY);
   }
 
-  @After
+  @AfterEach
   public void tearDown() {
     if (previousFormFactor == null) System.clearProperty(FormFactor.PROPERTY);
     else System.setProperty(FormFactor.PROPERTY, previousFormFactor);

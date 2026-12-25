@@ -25,9 +25,9 @@ import android.service.credentials.CredentialEntry;
 import android.service.credentials.CredentialProviderService;
 import java.util.Collections;
 import java.util.List;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
@@ -35,7 +35,7 @@ import org.robolectric.annotation.Config;
  * Third-party credential providers, the parts that need no second app: how the system reads a
  * provider's begin answer and what it hands the provider's activity.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35)
 public class CredentialProvidersTest {
 

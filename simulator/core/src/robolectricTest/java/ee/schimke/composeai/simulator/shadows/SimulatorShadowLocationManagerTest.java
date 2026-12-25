@@ -5,13 +5,13 @@ import static org.junit.Assert.assertNull;
 
 import android.location.Location;
 import android.location.LocationManager;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, shadows = {SimulatorShadowLocationManager.class})
 public class SimulatorShadowLocationManagerTest {
 

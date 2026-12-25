@@ -20,11 +20,11 @@ import android.view.View;
 import android.widget.FrameLayout;
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.robolectric.Robolectric;
-import org.robolectric.RobolectricTestRunner;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
@@ -34,7 +34,7 @@ import org.robolectric.annotation.GraphicsMode;
  * frames, and the view draws (and {@code getBitmap} reads) the last one. This is how Rive's Canvas
  * renderer draws a {@code RiveAnimationView}.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(
     sdk = 34,
     shadows = {
@@ -49,7 +49,7 @@ public class SimulatorShadowTextureViewTest {
   private FrameLayout content;
   private final List<String> events = new ArrayList<>();
 
-  @Before
+  @BeforeEach
   public void setUp() {
     activity = Robolectric.setupActivity(Activity.class);
     content = new FrameLayout(activity);

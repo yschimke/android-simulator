@@ -68,29 +68,66 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
     }
   }
 
-  @Implementation
+  // Robolectric 4.19 shadows the one method every bind goes through, in its three shapes.
+  @Implementation(maxSdk = Build.VERSION_CODES.P)
   @Override
-  protected boolean bindService(Intent service, ServiceConnection connection, int flags) {
-    // Another of the device's apps' service is bound in that app (DeviceServices).
-    if (DeviceServices.ownerOf(service) != null) {
-      return DeviceServices.bind(service, connection, flags, null);
-    }
-    service = SimulatorHooks.canonicalBindIntent(service);
-    boolean standIn = Navigator.prepareBind(service);
-    Navigator.recordBind(service);
-    boolean bound = false;
-    try {
-      bound = super.bindService(service, deferred(connection, standIn), flags);
-      return bound;
-    } finally {
-      if (!bound) Navigator.consumeBound(service);
-    }
+  protected boolean bindServiceCommon(
+      Intent service,
+      ServiceConnection connection,
+      int flags,
+      android.os.Handler handler,
+      UserHandle user) {
+    return bindNoted(
+        service,
+        connection,
+        flags,
+        null,
+        (s, c) -> super.bindServiceCommon(s, c, flags, handler, user));
   }
 
-  @Implementation(minSdk = Build.VERSION_CODES.Q)
+  @Implementation(minSdk = Build.VERSION_CODES.Q, maxSdk = Build.VERSION_CODES.TIRAMISU)
   @Override
-  protected boolean bindService(
-      Intent service, int flags, Executor executor, ServiceConnection connection) {
+  protected boolean bindServiceCommon(
+      Intent service,
+      ServiceConnection connection,
+      int flags,
+      String instanceName,
+      android.os.Handler handler,
+      Executor executor,
+      UserHandle user) {
+    return bindNoted(
+        service,
+        connection,
+        flags,
+        executor,
+        (s, c) -> super.bindServiceCommon(s, c, flags, instanceName, handler, executor, user));
+  }
+
+  @Implementation(minSdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+  @Override
+  protected boolean bindServiceCommon(
+      Intent service,
+      ServiceConnection connection,
+      long flags,
+      String instanceName,
+      android.os.Handler handler,
+      Executor executor,
+      UserHandle user) {
+    return bindNoted(
+        service,
+        connection,
+        (int) flags,
+        executor,
+        (s, c) -> super.bindServiceCommon(s, c, flags, instanceName, handler, executor, user));
+  }
+
+  private interface Bind {
+    boolean bind(Intent service, ServiceConnection connection);
+  }
+
+  private boolean bindNoted(
+      Intent service, ServiceConnection connection, int flags, Executor executor, Bind bind) {
+    // Another of the device's apps' service is bound in that app (DeviceServices).
     if (DeviceServices.ownerOf(service) != null) {
       return DeviceServices.bind(service, connection, flags, executor);
     }
@@ -99,7 +136,7 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
     Navigator.recordBind(service);
     boolean bound = false;
     try {
-      bound = super.bindService(service, flags, executor, deferred(connection, standIn));
+      bound = bind.bind(service, deferred(connection, standIn));
       return bound;
     } finally {
       if (!bound) Navigator.consumeBound(service);
@@ -376,25 +413,6 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
     if (DeviceServices.ownerOf(service) != null) return DeviceServices.start(service, true);
     Navigator.expectForeground(service);
     return super.startForegroundService(service);
-  }
-
-  @Implementation
-  @Override
-  protected boolean bindServiceAsUser(
-      Intent service, ServiceConnection connection, int flags, UserHandle user) {
-    if (DeviceServices.ownerOf(service) != null) {
-      return DeviceServices.bind(service, connection, flags, null);
-    }
-    service = SimulatorHooks.canonicalBindIntent(service);
-    boolean standIn = Navigator.prepareBind(service);
-    Navigator.recordBind(service);
-    boolean bound = false;
-    try {
-      bound = super.bindServiceAsUser(service, deferred(connection, standIn), flags, user);
-      return bound;
-    } finally {
-      if (!bound) Navigator.consumeBound(service);
-    }
   }
 
   /** The wrappers of deferred binds' connections, by the app's own, for {@code unbindService}. */

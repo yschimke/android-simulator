@@ -13,9 +13,9 @@ import ee.schimke.composeai.simulator.shadows.SimulatorShadowContextImpl;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config;
  * must not leak through Robolectric's {@code startedServices} log as spurious {@code startService}
  * error events.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = {SimulatorShadowContextImpl.class})
 public class BindServiceNoiseTest {
 

@@ -17,9 +17,9 @@ import android.graphics.Shader;
 import java.util.HashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode;
  * canvas, where {@code Canvas.drawRenderNode} itself throws, at its position and under the
  * canvas's transform.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class SoftwareRenderNodesTest {

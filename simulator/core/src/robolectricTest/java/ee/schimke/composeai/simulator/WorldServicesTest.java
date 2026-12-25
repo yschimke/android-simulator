@@ -23,11 +23,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import kotlin.Unit;
 import org.json.JSONObject;
-import org.junit.AfterClass;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
@@ -39,7 +39,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  * sandbox. {@code PowerManager}'s own code calls the world through {@code IThermalService}'s proxy,
  * and the world calls the app's {@code IThermalStatusListener} back over the same bus.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = {SimulatorShadowPowerManager.class})
 public class WorldServicesTest {
 
@@ -58,7 +58,7 @@ public class WorldServicesTest {
 
   private Application app;
 
-  @Before
+  @BeforeEach
   public void setUp() throws Exception {
     app = RuntimeEnvironment.getApplication();
     if (hub == null) {
@@ -98,7 +98,7 @@ public class WorldServicesTest {
   }
 
   /** The bus's properties are the JVM's: later test classes run with no bus, as they expect. */
-  @AfterClass
+  @AfterAll
   public static void leaveTheBus() {
     System.clearProperty(DeviceBus.BUS_PROPERTY);
     System.clearProperty(WorldServices.PROPERTY);

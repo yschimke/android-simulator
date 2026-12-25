@@ -19,11 +19,11 @@ import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowInsetsState;
 import java.util.List;
-import org.junit.After;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.robolectric.Robolectric;
-import org.robolectric.RobolectricTestRunner;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadows.ShadowLooper;
@@ -32,7 +32,7 @@ import org.robolectric.shadows.ShadowLooper;
  * The emulator's cutout overlays as {@link DisplayCutouts} builds them, and an app's window
  * getting one in its insets ({@link SimulatorShadowInsetsState}) with a status bar as tall as it.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 35, qualifiers = "w411dp-h914dp-420dpi", shadows = SimulatorShadowInsetsState.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class DisplayCutoutsTest {
@@ -44,7 +44,7 @@ public class DisplayCutoutsTest {
 
   private static final float DENSITY = 2.625f;
 
-  @After
+  @AfterEach
   public void noCutout() {
     DisplayCutouts.set(DisplayCutouts.Shape.NONE);
   }

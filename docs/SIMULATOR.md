@@ -7997,8 +7997,8 @@ at runtime with zero Kotlin stdlib or Robolectric runtime coupling):
 dependencies {
   compileOnly("ee.schimke.composeai:simulator-plugin-api:<version>")
   // Only needed if your plugin defines @Implements Robolectric shadows:
-  compileOnly("org.robolectric:annotations:4.18.1")
-  compileOnly("org.robolectric:shadowapi:4.18.1")
+  compileOnly("org.robolectric:annotations:4.19-beta-1")
+  compileOnly("org.robolectric:shadowapi:4.19-beta-1")
 }
 ```
 

@@ -7,9 +7,9 @@ import static org.junit.Assert.assertTrue;
 import android.content.Context;
 import android.content.RestrictionsManager;
 import android.os.Bundle;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.annotation.Config;
@@ -19,7 +19,7 @@ import org.robolectric.shadows.ShadowRestrictionsManager;
  * With no managed configuration, an app's restrictions are an empty bundle, as on a device; set
  * ones are reported as they were set.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34, shadows = {SimulatorShadowRestrictionsManager.class})
 public class SimulatorShadowRestrictionsManagerTest {
 

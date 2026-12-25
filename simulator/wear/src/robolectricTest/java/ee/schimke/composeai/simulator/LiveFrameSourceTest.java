@@ -15,9 +15,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.annotation.Config;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.GraphicsMode;
@@ -26,7 +26,7 @@ import org.robolectric.annotation.GraphicsMode;
  * {@link LiveFrameSource} in a real sandbox: a wallpaper engine, which has no window and so no
  * surface, draws a frame through {@code onSurfaceRedrawNeeded} into the surface it was given.
  */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class LiveFrameSourceTest {

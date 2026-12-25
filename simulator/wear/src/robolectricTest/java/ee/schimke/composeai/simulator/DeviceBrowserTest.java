@@ -16,22 +16,22 @@ import android.net.Uri;
 import android.os.IBinder;
 import android.os.Parcel;
 import java.util.List;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
 /** {@code --browser device}'s package: what a Custom Tabs client and a browser picker find. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34)
 public class DeviceBrowserTest {
 
   private Application app;
 
-  @Before
+  @BeforeEach
   public void install() {
     app = RuntimeEnvironment.getApplication();
     SystemApps.install(app);

@@ -9,16 +9,16 @@ import android.net.NetworkRequest;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.robolectric.junit.jupiter.RobolectricExtension;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 /** A watch's own choice of network (`wear`), as its apps' callbacks hear it. */
-@RunWith(RobolectricTestRunner.class)
+@ExtendWith(RobolectricExtension.class)
 @Config(sdk = 34)
 public class WatchNetworksTest {
 
@@ -27,14 +27,14 @@ public class WatchNetworksTest {
   private final List<String> heard = new ArrayList<>();
   private NetworkSim sim;
 
-  @Before
+  @BeforeEach
   public void setUp() {
     System.setProperty("composeai.simulator.network", "wear,lte");
     NetworkSim.connect(RuntimeEnvironment.getApplication());
     sim = NetworkSim.get();
   }
 
-  @After
+  @AfterEach
   public void tearDown() {
     NetworkSim.peerNetwork(PHONE, null);
     System.clearProperty("composeai.simulator.network");
