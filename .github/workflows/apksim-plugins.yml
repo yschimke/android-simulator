@@ -8,7 +8,6 @@ on:
     branches: [main]
     paths:
       - 'simulator/apksim-plugins/**'
-      - 'samples/car-templates/**'
       - 'samples/xr-panels/**'
       - 'samples/inspected/**'
       - 'scripts/aglose-source-build.sh'
@@ -49,7 +48,6 @@ jobs:
       - name: Build the plugins and their samples
         run: >-
           ./gradlew
-          :simulator-apksim-plugin-car:jar :samples:car-templates:assembleMinified
           :simulator-apksim-plugin-xr:jar :samples:xr-panels:assembleMinified
           :simulator-apksim-plugin-inspect:jar :samples:inspected:assembleDebug
           :simulator-apksim-plugin-play-services:jar
@@ -69,9 +67,6 @@ jobs:
           commit="$(sed -n 's/^apksimPluginApi = "\(.*\)"$/\1/p' gradle/libs.versions.toml)"
           launcher="$(scripts/aglose-source-build.sh "$commit")"
           echo "ANDROID_SIMULATOR_AGLOSE_APKSIM=$launcher" >> "$GITHUB_ENV"
-
-      - name: The car plugin
-        run: simulator/apksim-plugins/car/check.sh build/apksim-plugins/car
 
       - name: The XR plugin
         run: simulator/apksim-plugins/xr/check.sh build/apksim-plugins/xr
