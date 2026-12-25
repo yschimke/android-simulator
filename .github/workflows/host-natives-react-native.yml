@@ -36,7 +36,7 @@ permissions:
 jobs:
   build:
     name: Build ${{ inputs.repository }}@${{ inputs.ref }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
       contents: read
