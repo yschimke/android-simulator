@@ -3,7 +3,7 @@
 | You want | Use | Needs |
 |---|---|---|
 | Your own app, on your own machine | [`android-simulator`](#just-for-you), with no server | Java 21, an Android SDK platform |
-| The pages of sim.coo.ee, for you or a team | [Docker Compose](#the-web-service) | Docker on x64 Linux, 8 GB of memory, 5 GB of disk |
+| The pages of sim.coo.ee, for you or a team | [Docker Compose](#the-web-service) | Docker on x64 Linux, 8 GB of memory, 6 GB of disk |
 | The same without Docker | [the release archives](#without-docker) | Linux, bubblewrap, Java 21, an Android SDK platform |
 
 Nothing here talks to sim.coo.ee, and no APK leaves your machine.
@@ -28,7 +28,7 @@ printf 'SIM_ADMIN_TOKEN=%s\nSIM_SIGN_IN_TOKEN=%s\n' "$(openssl rand -hex 32)" "$
 docker compose up -d --build
 ```
 
-The first build downloads about 1.5 GB and takes a few minutes. The image is built on your machine
+The first build downloads about 2 GB and takes a few minutes. The image is built on your machine
 because the Android SDK's licence does not allow publishing one with its `android.jar` inside.
 
 **Add an app** with the admin token. `watch`, `tv`, `car`, `glimmer`, `xr` and `quest` take an APK
@@ -47,6 +47,9 @@ curl -X PUT -H "X-Simulator-Admin-Token: $SIM_ADMIN_TOKEN" --data-binary @app-de
 ```sh
 echo "http://localhost:8080/auth/token#$SIM_SIGN_IN_TOKEN"
 ```
+
+The app's page also offers [apksim](SIMULATOR_SERVICE.md#other-backends), another engine to run the app
+on, which the image includes.
 
 An app's config can also [follow a GitHub repository's releases](SIMULATOR_SERVICE.md#apps-from-github-releases)
 instead of taking uploads. From the command line, the sign-in token works as it is:

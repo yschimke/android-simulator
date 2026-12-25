@@ -292,6 +292,10 @@ its launcher's path; a car needs a newer build than that
 there is no home screen, an app that Back leaves opens again. The app has no network, whatever its
 `allowHosts`, and a square watch does not start.
 
+The [self-hosting image](SELF_HOSTING.md#the-web-service) has one and offers it. The guest image of
+each release (`sim-guest-<version>.qcow2`) has one at `/opt/apksim`, which its deployment offers by
+setting `SIM_AGLOSE_APKSIM` to that.
+
 On four cores, the first frame of a Compose phone app came after 4.3 to 4.9 s, and after 8.3 s in
 the first session; the usual simulator took 6.9 to 7.6 s with a prepared JVM and the app already
 converted. A watch app took 2.9 s against 7.6 s. The phone session held about 500 MB, the bridge's

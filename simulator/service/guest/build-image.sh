@@ -21,6 +21,8 @@
 #     Ink, …) for linux-x86_64 at /opt/host-natives, from the host-natives index as of this
 #     release's tag, and, when FLUTTER_ENGINE_REVISION is pinned, Flutter's Linux embedder engine
 #     for that revision at /opt/host-natives/flutter/<revision>;
+#   - our build of aglose's apksim at /opt/apksim, the one this release's `--backend aglose` uses,
+#     for a deployment that sets SIM_AGLOSE_APKSIM to it;
 #   - /etc/sim-guest-release, naming the release.
 # What a deployment adds (sim-run's users, units and settings, the state disk's mount, sysctls, a
 # DWF runtime) it adds to a copy, offline: yschimke/preview-coo-ee's deploy/sim/guest/build-image.sh.
@@ -148,6 +150,15 @@ if (( ${#flutter_args[@]} )); then
   echo "build-image: Flutter engine $FLUTTER_ENGINE_REVISION at /opt/host-natives/flutter"
 fi
 
+# The apksim that this release's `--backend aglose` was checked with. The command line tool pins it
+# and refuses another SHA-256 (AgloseInstall.kt), so versions.env does not repeat it.
+apksim=$(XDG_CACHE_HOME="$work/apksim-cache" \
+  "$work/opt/android-simulator/bin/android-simulator" aglose-bridge --install)
+[[ $apksim == "$work"/*/apksim && -x $apksim ]] ||
+  { echo "build-image: no apksim was installed: $apksim" >&2; exit 1; }
+mv "$(dirname "$apksim")" "$work/opt/apksim"
+echo "build-image: apksim $(du -sh "$work/opt/apksim" | cut -f1) at /opt/apksim"
+
 # Every package from the pinned snapshot, signed by Debian's archive keys as on the mirrors. A
 # snapshot's Release files are past their Valid-Until by design; the pinned time is the point.
 snapshot=https://snapshot.debian.org/archive
@@ -173,7 +184,7 @@ printf 'android-simulator %s\n' "$version" > "$work/sim-guest-release"
 # Grow the root partition and filesystem offline with the disk: the android-all jars plus the JDK
 # and simulator do not fit the base image's root, and nothing in the guest (no cloud-init) grows it
 # on first boot. Debian's genericcloud root is partition 1.
-qemu-img create -q -f qcow2 "$work/root.qcow2" 8G
+qemu-img create -q -f qcow2 "$work/root.qcow2" 9G
 virt-resize --quiet --expand /dev/sda1 "$work/base.qcow2" "$work/root.qcow2"
 
 # Debian's packages, downloaded here by the host's apt-get against the guest's own package database
@@ -231,9 +242,10 @@ virt-customize -a "$work/root.qcow2" --no-network \
   --copy-in "$work/opt/android-all:/opt" \
   --copy-in "$work/opt/android-sdk:/opt" \
   --copy-in "$work/opt/host-natives:/opt" \
+  --copy-in "$work/opt/apksim:/opt" \
   --run-command 'ANDROID_HOME=/opt/android-sdk COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR=/opt/android-all /opt/android-simulator/bin/android-simulator --flatten-framework --java /opt/java/bin/java --sdk 37 --flat-out /opt/android-simulator/android-all-flat-37.jar' \
   --run-command 'ANDROID_HOME=/opt/android-sdk COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR=/opt/android-all /opt/android-simulator/bin/android-simulator --train-aot --java /opt/java/bin/java --sdk 37 --max-heap 1536m --aot-out /opt/android-simulator/simulator-jdk24.aot && rm -f /opt/android-simulator/simulator-jdk24.aot.lock' \
-  --run-command 'chown -R root:root /opt/java /opt/simulator-service /opt/android-simulator /opt/android-all /opt/android-sdk /opt/host-natives && chmod -R a+rX,go-w /opt' \
+  --run-command 'chown -R root:root /opt/java /opt/simulator-service /opt/android-simulator /opt/android-all /opt/android-sdk /opt/host-natives /opt/apksim && chmod -R a+rX,go-w /opt' \
   --upload "$work/sim-guest-release:/etc/sim-guest-release" \
   --run-command 'passwd --lock root'
 # Free space the build left behind reads back as zeros and compresses to nothing.

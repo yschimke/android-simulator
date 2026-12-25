@@ -528,7 +528,8 @@ boundary. **Decided** (2026-11-29):
   runs arrive over the runner protocol. Each release attaches that image's base,
   `sim-guest-<version>.qcow2` (`simulator/service/guest/build-image.sh`): Debian and the JDK from
   a pinned snapshot, this release's `simulator-service` and distribution, android-all, the host
-  natives. The deployment adds only its own users, units and settings, offline.
+  natives, and our build of aglose's apksim. The deployment adds only its own users, units and
+  settings, offline.
 - **`sim-web`, on the host.** It is a container in a `sim` Compose project of its own, behind
   Caddy. It serves the pages and the API, and holds the GitHub App's secrets, the cookie secret and
   the admin token. It runs no app code and parses no APK beyond its manifest. It shares no network,
