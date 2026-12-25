@@ -49,6 +49,19 @@
       "enabled": false
     },
     {
+      "description": "This build is on Ubuntu 24.04 for its Boost, which is the 1.83 that React Native uses.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchFileNames": [
+        ".github/workflows/host-natives-react-native.yml"
+      ],
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "enabled": false
+    },
+    {
       "description": "samples/unity's editor version goes with the APK built from it by hand and the version in unity-sample.yml, and no pull request check builds it.",
       "matchManagers": [
         "unity3d"
