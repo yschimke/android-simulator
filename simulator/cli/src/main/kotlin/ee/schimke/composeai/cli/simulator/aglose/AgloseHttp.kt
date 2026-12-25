@@ -163,7 +163,7 @@ internal class AgloseHttp(
   }
 
   /** What has ended since the last look, each told as an `http` event. */
-  private fun pull() =
+  private fun pull() {
     synchronized(lock) {
       if (!recording) return
       for (row in rows(last)) {
@@ -185,6 +185,7 @@ internal class AgloseHttp(
         event(JsonObject(mapOf("event" to JsonPrimitive("http")) + summary(exchange)))
       }
     }
+  }
 
   private fun summary(e: Exchange): JsonObject {
     val code = e.row.long("status") ?: 0

@@ -39,6 +39,16 @@
       "allowedVersions": "!/-(eap|SNAPSHOT)/"
     },
     {
+      "description": "Skia's native libraries have to match the skiko-awt that Compose Multiplatform brings, not the newest release.",
+      "matchManagers": [
+        "gradle"
+      ],
+      "matchPackageNames": [
+        "/^org\\.jetbrains\\.skiko:/"
+      ],
+      "enabled": false
+    },
+    {
       "description": "samples/unity's editor version goes with the APK built from it by hand and the version in unity-sample.yml, and no pull request check builds it.",
       "matchManagers": [
         "unity3d"
