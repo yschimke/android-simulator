@@ -582,7 +582,7 @@ internal class AgloseBridge(
     if (path == null) {
       // Another app than the device's own is not on the device's live frames.
       val live = launched.takeIf { display == 0 && app === it }
-      return screen.answer(request, display, live) { png(display) }
+      return screen.answer(request, others.packageOf(request), display, live) { png(display) }
     }
     val png = png(display)
     val (width, height) = ApksimBridge.pngSize(png)

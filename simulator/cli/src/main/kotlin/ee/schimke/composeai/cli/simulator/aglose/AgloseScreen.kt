@@ -48,15 +48,21 @@ internal class AgloseScreen(
 
   private var live: Live? = null
   private var idle: ScheduledFuture<*>? = null
-  private val videos = HashMap<Int, ScreenVideo>()
 
   /**
+   * By the app that is asked for, null for the device, and the display: each a video of its own.
+   */
+  private val videos = HashMap<Pair<String?, Int>, ScreenVideo>()
+
+  /**
+   * @param named the package that the request names, if it does
    * @param app whose live frames are [display]'s, or null when it has none
    * @param png takes a picture of [display]
    */
   @Synchronized
   fun answer(
     request: JsonObject,
+    named: String?,
     display: Int,
     app: AgloseApp?,
     png: () -> ByteArray,
@@ -83,7 +89,7 @@ internal class AgloseScreen(
         if (format != H264) null
         else
           videos
-            .getOrPut(display) { ScreenVideo(ffmpeg) }
+            .getOrPut(named to display) { ScreenVideo(ffmpeg) }
             .encode(
               picture.pixels,
               picture.width,

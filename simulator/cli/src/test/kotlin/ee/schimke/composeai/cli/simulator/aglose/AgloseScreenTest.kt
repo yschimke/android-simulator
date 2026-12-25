@@ -72,9 +72,10 @@ class AgloseScreenTest {
 
   @After fun close() = screen.close()
 
-  private fun ask(fields: String = "", on: AgloseApp? = app): JsonObject =
+  private fun ask(fields: String = "", on: AgloseApp? = app, named: String? = null): JsonObject =
     screen.answer(
       Json.parseToJsonElement("""{"cmd":"screenshot"$fields}""").jsonObject,
+      named,
       0,
       on,
       app::screenshot,
@@ -136,6 +137,10 @@ class AgloseScreenTest {
     val next = ask(""","format":"h264","ifNoneMatch":"${first.string("digest")}"""")
     assertEquals("h264", next.string("codec"))
     assertEquals(false, next.boolean("key"))
+    // Another app's video is no part of this one: it starts by itself, and this one goes on.
+    assertEquals(true, ask(""","format":"h264"""", named = "other").boolean("key"))
+    color = RED
+    assertEquals(false, ask(""","format":"h264"""").boolean("key"))
   }
 
   @Test

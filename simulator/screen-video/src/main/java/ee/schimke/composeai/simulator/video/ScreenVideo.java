@@ -37,27 +37,39 @@ public final class ScreenVideo implements AutoCloseable {
   /** After this many pictures in a row that could not be encoded, no more are tried. */
   private static final int MAX_FAILURES = 3;
 
-  private static final ScheduledExecutorService TIMER =
-      Executors.newSingleThreadScheduledExecutor(
-          r -> {
-            Thread t = new Thread(r, "screen-video-timer");
-            t.setDaemon(true);
-            return t;
-          });
+  /**
+   * Ends encoders that hang. It takes no lock, and must not wait behind {@link #IDLE}: a picture
+   * holds its display's lock for as long as its encoder hangs.
+   */
+  private static final ScheduledExecutorService WATCHDOG = timer("screen-video-watchdog");
+
+  /** Ends encoders with nothing to do, each under its display's lock. */
+  private static final ScheduledExecutorService IDLE = timer("screen-video-idle");
+
+  private static ScheduledExecutorService timer(String name) {
+    return Executors.newSingleThreadScheduledExecutor(
+        r -> {
+          Thread t = new Thread(r, name);
+          t.setDaemon(true);
+          return t;
+        });
+  }
 
   private final Ffmpeg ffmpeg;
   private final long idleMillis;
+  private final long stuckMillis;
   private H264Encoder encoder;
   private ScheduledFuture<?> idle;
   private int failures;
 
   public ScreenVideo(Ffmpeg ffmpeg) {
-    this(ffmpeg, IDLE_MILLIS);
+    this(ffmpeg, IDLE_MILLIS, STUCK_MILLIS);
   }
 
-  ScreenVideo(Ffmpeg ffmpeg, long idleMillis) {
+  ScreenVideo(Ffmpeg ffmpeg, long idleMillis, long stuckMillis) {
     this.ffmpeg = ffmpeg;
     this.idleMillis = idleMillis;
+    this.stuckMillis = stuckMillis;
   }
 
   /**
@@ -73,7 +85,7 @@ public final class ScreenVideo implements AutoCloseable {
       if (encoder == null) encoder = new H264Encoder(ffmpeg, width, height);
       H264Encoder current = encoder;
       ScheduledFuture<?> stuck =
-          TIMER.schedule(current::kill, STUCK_MILLIS, TimeUnit.MILLISECONDS);
+          WATCHDOG.schedule(current::kill, stuckMillis, TimeUnit.MILLISECONDS);
       Unit unit;
       try {
         unit = current.encode(pixels);
@@ -81,7 +93,7 @@ public final class ScreenVideo implements AutoCloseable {
         stuck.cancel(false);
       }
       failures = 0;
-      idle = TIMER.schedule(() -> endIfStill(current), idleMillis, TimeUnit.MILLISECONDS);
+      idle = IDLE.schedule(() -> endIfStill(current), idleMillis, TimeUnit.MILLISECONDS);
       return unit;
     } catch (IOException e) {
       failures++;
