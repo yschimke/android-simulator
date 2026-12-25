@@ -67,6 +67,20 @@ internal class AgloseState(private val request: (JsonObject) -> JsonObject) {
       return (if (clocks.isEmpty()) null else JsonObject(clock)) to rest
     }
 
+    /** The launch options that a [clock] comes to. */
+    fun options(clock: JsonObject): List<String> {
+      (clock.keys - setOf("time", "timeZone", "frozen")).firstOrNull()?.let {
+        throw IllegalArgumentException("apksim takes no `$it` in a --state file's `clock`")
+      }
+      val zone = clock.string("timeZone")
+      val time = clock.string("time")?.let { AgloseClock.parse(it, zone).toString() }
+      val frozen = clock.boolean("frozen") == true
+      require(time != null || !frozen) { "a stopped `clock` needs a `time` on apksim" }
+      val stopped = if (frozen) AgloseClock.FROZEN else ""
+      return listOfNotNull(time).flatMap { listOf(AgloseBridge.CLOCK, it + stopped) } +
+        listOfNotNull(zone).flatMap { listOf(AgloseBridge.TIME_ZONE, it) }
+    }
+
     private fun of(state: JsonObject): List<Entry> {
       for (key in listOf("include", "devices", "launch", "services")) {
         require(key !in state) { "configure takes no `$key`: the launcher resolves it" }

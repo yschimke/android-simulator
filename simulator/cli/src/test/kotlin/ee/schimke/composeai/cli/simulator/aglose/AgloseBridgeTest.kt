@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
 import ee.schimke.composeai.cli.simulator.desktop.FrameReader
+import ee.schimke.composeai.simulator.scenario.ScenarioPhoneSteps
 import java.awt.Color
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -2191,24 +2192,37 @@ class AgloseBridgeTest {
   }
 
   @Test
-  fun `a screen's fingerprint is its shape, not its words`() {
+  fun `a screen's fingerprint is its shape, not its words, and its hierarchy's`() {
     bridge.start(fresh = false)
     val app = apps.single().first
-    fun of(text: String, tree: String): String? {
-      app.answers["ui tree"] = """{"windows":[$tree]}"""
+    fun of(text: String, role: String): String? {
       app.onCommand = { line ->
         if (line.startsWith("ui find enabled=true")) {
-          """{"count":2,"nodes":[
-            {"id":"v1","bounds":[0,0,9,9],"text":"$text","role":"Button","clickable":true},
-            {"id":"v2","bounds":[0,0,9,9],"role":"View","clickable":false}]}"""
+          """{"count":1,"nodes":[
+            {"id":"v1","bounds":[0,0,9,9],"text":"$text","role":"$role","clickable":true}]}"""
         } else null
       }
-      return fields("""{"cmd":"info"}""").string("screenFingerprint")
+      val shown = fields("""{"cmd":"info"}""").string("screenFingerprint")
+      // A recording hashes the hierarchy, and its replay asks for `info`.
+      assertEquals(ScenarioPhoneSteps.screenFingerprint(fields("""{"cmd":"hierarchy"}""")), shown)
+      return shown
     }
-    val nested = """{"id":"v2","children":[{"id":"v1"}]}"""
-    val one = assertNotNull(of("1 item", nested))
-    assertEquals(one, of("2 items", nested))
-    assertTrue(one != of("1 item", """{"id":"v1","children":[{"id":"v2"}]}"""))
+    val one = assertNotNull(of("1 item", "Button"))
+    assertEquals(one, of("2 items", "Button"))
+    assertTrue(one != of("1 item", "TextView"))
+  }
+
+  @Test
+  fun `a state file's clock counts for the bridge alone too, unless one is named`() {
+    val file = tmp.newFile("state.yaml")
+    file.writeText("clock:\n  time: \"2026-06-01T09:30:00Z\"\n  frozen: true\n")
+    val args = listOf("--state", file.path)
+    assertEquals(
+      args + listOf("--clock", "2026-06-01T09:30:00Z,frozen"),
+      AgloseBridge.withStateClock(args),
+    )
+    val named = args + listOf("--timezone", "UTC")
+    assertEquals(named, AgloseBridge.withStateClock(named))
   }
 
   @Test
