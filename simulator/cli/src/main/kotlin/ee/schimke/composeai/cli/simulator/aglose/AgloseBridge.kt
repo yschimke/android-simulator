@@ -54,7 +54,7 @@ internal class AgloseBridge(
   private val onAppExit: (Int) -> Unit = { exitProcess(it) },
   /** Called with each app started, the one a `restart` starts too: the live frames' source. */
   private val onStarted: (AgloseApp) -> Unit = {},
-  /** Whether the app is started with [AgloseGoogle.FLAG]. */
+  /** Whether the app is started with [AgloseGoogle.PLUGIN]. */
   playServices: Boolean = false,
   /** Whether `http` has what the app sends from its start, as `--inspect-network` asks. */
   private val inspectNetwork: Boolean = false,
@@ -915,7 +915,8 @@ internal class AgloseBridge(
           // A face is what is in front, and a face's or a car's app may have no activity to start.
           listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
           listOf("--launcher", GLASSES).filter { it in rest } +
-          listOf(AgloseGoogle.FLAG).filter { playServices } +
+          listOf(AgloseGoogle.WEARABLE).filter { playServices && takes(launcher, it) } +
+          (if (playServices) listOf(PLUGIN, plugin(AgloseGoogle.PLUGIN).path) else emptyList()) +
           (if (value("--device") == XR) listOf(PLUGIN, plugin("xr").path) else emptyList()) +
           // `theme`, `leaks` and `strictMode`. A plugin makes a start cold, as the Play services
           // do.

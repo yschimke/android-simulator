@@ -24,6 +24,7 @@ control commands, so `AgloseBridge` sends them as any other.
 
 | Plugin | What it is |
 | --- | --- |
+| [`play-services`](play-services/README.md) | Google Play services and the Play Store for Google's own clients |
 | [`xr`](xr/README.md) | An Android XR headset for Jetpack XR apps |
 | [`inspect`](inspect/README.md) | What looks into a running app: StrictMode, leaked activities, the Material theme |
 

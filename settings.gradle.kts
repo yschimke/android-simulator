@@ -96,6 +96,11 @@ include(":simulator-apksim-plugin-inspect")
 
 project(":simulator-apksim-plugin-inspect").projectDir = file("simulator/apksim-plugins/inspect")
 
+include(":simulator-apksim-plugin-play-services")
+
+project(":simulator-apksim-plugin-play-services").projectDir =
+  file("simulator/apksim-plugins/play-services")
+
 include(":simulator-mobile")
 
 project(":simulator-mobile").projectDir = file("simulator/mobile")

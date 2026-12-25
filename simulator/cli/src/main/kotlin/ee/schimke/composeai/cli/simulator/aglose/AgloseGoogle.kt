@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
 import java.io.File
+import java.util.zip.ZipFile
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -12,8 +13,8 @@ import kotlinx.serialization.json.put
 /**
  * Google Play services and the Play Store: purchases, updates and reviews, Maps, the code scanner,
  * accounts, passkeys, Google Pay, Cast, Nearby Connections, Home, ads, SMS codes, location, Block
- * Store, the install referrer and push messages. apksim answers Google's own clients in the app
- * when it is started with [FLAG], which a build older than that does not have.
+ * Store, the install referrer and push messages. Our plugin [PLUGIN] answers Google's own clients
+ * in the app, on an apksim build that has what the plugin asks of it.
  *
  * Every reply has apksim's own words as `status`, beside what of them has a field here.
  */
@@ -49,7 +50,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
   }
 
   fun handle(cmd: String, request: JsonObject): JsonObject {
-    // `push` is there without the flag.
+    // `push` is there without the plugin.
     require(enabled || cmd == "firebase") {
       "$cmd: this apksim build has no Play services; name one with ${AgloseBridge.LAUNCHER_ENV}"
     }
@@ -539,13 +540,19 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
   private fun MatchResult.int(group: Int) = groupValues[group].toInt()
 
   companion object {
-    /** apksim's option for all of Google's services it has. */
-    const val FLAG = "--experimental-play-services"
+    /** Our plugin for all of Google's services but the Wearable Data Layer. */
+    const val PLUGIN = "play-services"
+    /** apksim's option for the Wearable Data Layer, which is its own. */
+    const val WEARABLE = "--experimental-gms-wearable"
 
-    /** Whether an apksim build has [FLAG], and what it loads. */
-    fun available(launcher: File): Boolean =
-      AgloseBridge.takes(launcher, FLAG) &&
-        File(launcher.canonicalFile.parentFile, "work/experimental/gms-utilities.jar").isFile
+    /** Whether an apksim build can run [PLUGIN]: `callAs` came with the last of what it needs. */
+    fun available(launcher: File): Boolean = runCatching {
+      ZipFile(File(launcher.canonicalFile.parentFile, "work/apksim.jar")).use { jar ->
+        val hooks = jar.getEntry("dev/apksim/plugin/PluginContext.class")
+        "callAs" in jar.getInputStream(hooks).readBytes().decodeToString()
+      }
+    }
+      .getOrDefault(false)
 
     private val DEFAULTS = listOf("billing purchase buy", "update flow accept", "review flow done")
     /** The simulator's own account, which its picker takes without asking. */
