@@ -400,7 +400,7 @@ internal class AgloseBridge(
       "ping" -> buildJsonObject { put("pong", app.command("ping") == "pong") }
       "info" -> info()
       "screenshot" -> screenshot(request)
-      "hierarchy" -> buildJsonObject { put("nodes", JsonArray(nodes())) }
+      "hierarchy" -> hierarchy()
       "find" ->
         found()
           .map { it to node(it) }
@@ -648,17 +648,10 @@ internal class AgloseBridge(
    * What the screen is made of and not what it says, as the simulator's `info` has it. The two are
    * not equal for one screen: apksim lists its nodes in its own way.
    */
-  private fun fingerprint(): String {
-    val listed = byId()
-    fun shaped(node: JsonObject): List<JsonObject> {
-      val children = (node["children"] as? JsonArray).orEmpty().flatMap { shaped(it.jsonObject) }
-      val own = listed[node.string("id")]
-      return if (own == null) children
-      else listOf(JsonObject(own + ("children" to JsonArray(children))))
-    }
-    val windows = tree().getValue("windows").jsonArray.flatMap { shaped(it.jsonObject) }
-    return ScenarioPhoneSteps.screenFingerprint(JsonObject(mapOf("nodes" to JsonArray(windows))))
-  }
+  private fun fingerprint(): String = ScenarioPhoneSteps.screenFingerprint(hierarchy())
+
+  /** The flat list, which a recording takes its fingerprints from. */
+  private fun hierarchy(): JsonObject = buildJsonObject { put("nodes", JsonArray(nodes())) }
 
   private fun bounds(node: JsonObject): Rectangle {
     val (left, top, right, bottom) =
@@ -993,6 +986,22 @@ internal class AgloseBridge(
       if (value == null) emptyList() else listOf(flag, value)
     }
 
+    /** [args] with the clock of their `--state` files, unless they name one: `--backend` does. */
+    internal fun withStateClock(args: List<String>): List<String> {
+      if (CLOCK in args || TIME_ZONE in args) return args
+      return try {
+        val device = args.flagValuesAll(AgloseState.DEVICE).lastOrNull() ?: "phone"
+        val files = args.flagValuesAll(AgloseState.FLAG).map(::File)
+        args +
+          AgloseState.clock(AgloseState.read(files, device))
+            .first
+            ?.let(AgloseState::options)
+            .orEmpty()
+      } catch (e: IllegalArgumentException) {
+        fail(e.message ?: "$e")
+      }
+    }
+
     fun main(args: List<String>) {
       if (args.isEmpty() || "--help" in args || "-h" in args) return println(USAGE)
       // Ahead of the first launch, for an image or a machine that has no network later.
@@ -1003,7 +1012,7 @@ internal class AgloseBridge(
       val apk = File(args.first()).absoluteFile
       if (!apk.isFile) fail("no such APK: $apk")
       val apps = AgloseClientApps()
-      val rest = args.drop(1)
+      val rest = withStateClock(args.drop(1))
       fun value(flag: String) =
         rest.indexOf(flag).takeIf { it >= 0 }?.let { rest.getOrNull(it + 1) }
       val beside = rest.flagValuesAll(BESIDE).map { File(it).absoluteFile }

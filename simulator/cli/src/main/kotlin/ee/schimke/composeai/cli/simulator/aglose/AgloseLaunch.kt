@@ -526,22 +526,18 @@ internal sealed interface AgloseLaunch {
     }
 
     private fun clock(clock: JsonObject, stopsClock: () -> Boolean): List<String> {
-      (clock.keys - setOf("time", "timeZone", "frozen")).firstOrNull()?.let {
-        throw Unsupported("apksim takes no `$it` in a --state file's `clock`")
-      }
-      val zone = clock.string("timeZone")
-      val time = clock.string("time")?.let { AgloseClock.parse(it, zone).toString() }
-      if (time == null && clock.boolean("frozen") == true) {
-        throw Unsupported("a stopped `clock` needs a `time` on apksim")
-      }
-      val stopped = if (clock.boolean("frozen") == true) AgloseClock.FROZEN else ""
-      if (stopped.isNotEmpty() && !stopsClock()) {
+      val options =
+        try {
+          AgloseState.options(clock)
+        } catch (e: IllegalArgumentException) {
+          throw Unsupported(e.message ?: "$e")
+        }
+      if (clock.boolean("frozen") == true && !stopsClock()) {
         throw Unsupported(
           "this apksim build cannot stop its clock; name one with ${AgloseBridge.LAUNCHER_ENV}",
         )
       }
-      return (time?.let { listOf(AgloseBridge.CLOCK, it + stopped) } ?: emptyList()) +
-        (zone?.let { listOf(AgloseBridge.TIME_ZONE, it) } ?: emptyList())
+      return options
     }
 
     private fun runtime(asked: String?, found: () -> File?): File =
