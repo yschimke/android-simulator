@@ -51,6 +51,9 @@ internal class AdbBridge(
   private lateinit var component: String
   private var installedHere = false
 
+  /** Whether the device showed the app in a window of its own at its last start. */
+  private var windowed = false
+
   /** What puts back each setting changed, by its name; the first change of one records it. */
   private val restores = linkedMapOf<String, () -> Unit>()
   private var finished = false
@@ -183,7 +186,37 @@ internal class AdbBridge(
   /** Starts the app from nothing; how long until its first frame, as `am` measures it. */
   private fun startApp(): Long? {
     val answer = am(listOf("start", "-W", "-S", "-n", component), LAUNCH_TIMEOUT_MS)
+    windowed = fillScreen()
     return TOTAL_TIME.find(answer)?.groupValues?.get(1)?.toLong()
+  }
+
+  /**
+   * Gives the app the whole screen where the device opens apps in windows, as Waydroid does: such a
+   * window keeps its place when the screen turns or changes size, and may end up outside it.
+   * Whether the app is in one. The window stays a window, so this never fails a command.
+   */
+  private fun fillScreen(): Boolean {
+    val run = device.script("$APP_AREA; echo $NEXT; am stack list")
+    val (area, stacks) = (run.text().split(NEXT) + "").take(2)
+    val tasks = AdbWindows.freeform(stacks, packageName)
+    val (width, height) = SIZE.find(area)?.destructured ?: return tasks.isNotEmpty()
+    for (task in tasks) {
+      runCatching {
+        sent("am", "task", "resize", "${task.id}", "0", "0", width, height)
+        // Android moves a window that would cover the status bar down, and its end off the screen.
+        val moved =
+          AdbWindows.freeform(device.shell("am", "stack", "list").text(), packageName).firstOrNull {
+            it.id == task.id
+          }
+        if (moved != null && (moved.left != 0 || moved.top != 0)) {
+          sent("am", "task", "resize", "${task.id}", "${moved.left}", "${moved.top}", width, height)
+        }
+      }
+        .onFailure {
+          err.println("adb-bridge: the app's window does not fill the screen: ${it.message}")
+        }
+    }
+    return tasks.isNotEmpty()
   }
 
   /**
@@ -222,6 +255,7 @@ internal class AdbBridge(
       add("native libraries for ${property("ro.product.cpu.abilist").replace(",", ", ")} only")
       add("typed text is ASCII only")
       add("one finger, and no sound in the browser")
+      if (windowed) add("this device shows apps in windows: the app's is sized to the screen")
     }
   }
 
@@ -271,7 +305,7 @@ internal class AdbBridge(
       "display" -> display()
       "uimode" -> uimode(request)
       "permissions" -> permissions(request)
-      "startActivity" -> amResult(listOf("start", "-W") + intentOf(request))
+      "startActivity" -> amResult(listOf("start", "-W") + intentOf(request)).also { fillScreen() }
       "broadcast" -> amResult(listOf("broadcast") + intentOf(request))
       "forceStop" -> amResult(listOf("force-stop", packageName))
       "logcat" -> logcat(request)
@@ -475,14 +509,37 @@ internal class AdbBridge(
 
   private fun rotate(request: JsonObject): JsonObject {
     request.string("value")?.let { value ->
-      val degrees = ApksimBridge.rotationSpec(value).toIntOrNull()
+      val degrees =
+        when (value.lowercase()) {
+          "portrait" -> if (naturallyWide()) 90 else 0
+          "landscape" -> if (naturallyWide()) 0 else 90
+          else -> value.toIntOrNull()
+        }
       require(degrees != null && degrees in setOf(0, 90, 180, 270)) {
         "rotate: `value` is 0, 90, 180, 270, portrait or landscape, not $value"
       }
       setting("accelerometer_rotation", "0")
       setting("user_rotation", "${degrees / 90}")
+      awaitRotation(degrees)
+      fillScreen()
     }
     return display()
+  }
+
+  /**
+   * Whether the screen is wider than it is high when it is not turned, as a tablet's or TV's is.
+   */
+  private fun naturallyWide(): Boolean =
+    SIZE.findAll(sent("wm", "size")).lastOrNull()?.destructured?.let { (width, height) ->
+      width.toInt() > height.toInt()
+    } ?: false
+
+  /** The screen turns a moment after the setting; an app that fixes its orientation may stop it. */
+  private fun awaitRotation(degrees: Int) {
+    val deadline = System.nanoTime() + TURN_TIMEOUT_MS * 1_000_000
+    while (lastNumber(device.script(TURN).text()) != degrees / 90 && System.nanoTime() < deadline) {
+      Thread.sleep(TURN_POLL_MS)
+    }
   }
 
   /** Changes a `system` setting, to be put back at the end. */
@@ -511,6 +568,7 @@ internal class AdbBridge(
     val before = OVERRIDE_SIZE.find(sent("wm", "size"))?.groupValues?.get(1) ?: "reset"
     restoring("size") { sent("wm", "size", before) }
     sent("wm", "size", "${width}x$height")
+    fillScreen()
     return display()
   }
 
@@ -683,6 +741,12 @@ internal class AdbBridge(
 
     /** The display's rotation, in quarter turns. */
     private const val TURN = "dumpsys window displays | grep -m1 -oE 'mCurrentRotation=[A-Z_0-9]+'"
+
+    private const val TURN_TIMEOUT_MS = 2_000L
+    private const val TURN_POLL_MS = 50L
+
+    /** The part of the display that apps get: without a navigation bar. */
+    private const val APP_AREA = "dumpsys window displays | grep -m1 -oE 'app=[0-9]+x[0-9]+'"
 
     private val TOUCH_ACTIONS = setOf("down", "move", "up", "cancel")
     private val TOTAL_TIME = Regex("""TotalTime: (\d+)""")
