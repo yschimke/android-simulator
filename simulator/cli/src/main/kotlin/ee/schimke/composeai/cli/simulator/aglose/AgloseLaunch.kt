@@ -57,17 +57,17 @@ internal sealed interface AgloseLaunch {
       formFactorOf: (File) -> ApkFormFactor = { ApkFormFactor.detect(it) },
       isFormatFace: (File) -> Boolean = { it.isFile && ApkFormFactor.inspect(it).isWffWatchFace },
       faceRuntime: () -> File? = { DwfRuntimeCommand.resolveAuto(allowAdbPull = false) },
-      // The build that AgloseInstall downloads has neither a watch's screens nor watch faces yet.
       watchScreens: () -> Boolean = { takes(env, "--launcher") },
       // `--dwf-runtime` went when the faces came: before, a face was bound and not drawn.
-      watchFaces: () -> Boolean = { takes(env, "--watchface") && !takes(env, "--dwf-runtime") },
+      watchFaces: () -> Boolean = {
+        able(env) {
+          AgloseBridge.takes(it, "--watchface") && !AgloseBridge.takes(it, "--dwf-runtime")
+        }
+      },
       traitsOf: (File) -> Traits = ::traits,
       // The builds that have it also have the headset, the glasses' own screen and a car's host.
       glasses: () -> Boolean = { takes(env, AgloseBridge.GLASSES) },
-      stopsClock: () -> Boolean = {
-        env(AgloseBridge.LAUNCHER_ENV)?.ifBlank { null }?.let { AgloseClock.stops(File(it)) }
-          ?: false
-      },
+      stopsClock: () -> Boolean = { able(env, AgloseClock::stops) },
       cutouts: () -> Boolean = { takes(env, "--cutout") },
       // StrictMode and the leak detector are our plugin's.
       plugins: () -> Boolean = { takes(env, AgloseBridge.PLUGIN_OPTION) },
@@ -75,11 +75,7 @@ internal sealed interface AgloseLaunch {
         NamedSnapshots.resolve(name, ApkFormFactor.packageOf(apk))
       },
       startsFromData: () -> Boolean = { takes(env, AgloseSnapshots.FROM) },
-      severalApps: () -> Boolean = {
-        env(AgloseBridge.LAUNCHER_ENV)
-          ?.ifBlank { null }
-          ?.let { AgloseBridge.takesSeveral(File(it)) } ?: false
-      },
+      severalApps: () -> Boolean = { able(env, AgloseBridge::takesSeveral) },
       build: (List<String>) -> File = ::built,
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
@@ -131,9 +127,15 @@ internal sealed interface AgloseLaunch {
       }
     }
 
+    /**
+     * Whether the build that a person names can do something. The one that [AgloseInstall]
+     * downloads, perhaps only after this, can do all that is asked here.
+     */
+    private fun able(env: (String) -> String?, asked: (File) -> Boolean): Boolean =
+      env(AgloseBridge.LAUNCHER_ENV)?.ifBlank { null }?.let { asked(File(it)) } ?: true
+
     private fun takes(env: (String) -> String?, option: String): Boolean =
-      env(AgloseBridge.LAUNCHER_ENV)?.ifBlank { null }?.let { AgloseBridge.takes(File(it), option) }
-        ?: false
+      able(env) { AgloseBridge.takes(it, option) }
 
     private fun bridgeArgs(
       args: List<String>,
@@ -608,7 +610,7 @@ internal sealed interface AgloseLaunch {
     }
       .getOrDefault(Traits())
 
-    /** The form factors only newer builds have, and apksim's `--device` for each. */
+    /** The form factors that need a device of apksim's own, and its `--device` for each. */
     private val SURFACES =
       mapOf(
         ApkFormFactor.XR to "xr",
