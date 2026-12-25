@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
+import ee.schimke.composeai.simulator.video.ScreenImage;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.util.Base64;
@@ -31,10 +32,10 @@ public class SessionScreenshotEncodingTest {
   public void pixelDigestDetectsSinglePixelChange() {
     int[] a = syntheticFrame(100, 100);
     int[] b = a.clone();
-    String da = ScreenshotEncoder.pixelDigest(100, 100, a);
-    assertEquals(da, ScreenshotEncoder.pixelDigest(100, 100, b));
+    String da = ScreenImage.digest(100, 100, a);
+    assertEquals(da, ScreenImage.digest(100, 100, b));
     b[5050] ^= 1;
-    assertNotEquals(da, ScreenshotEncoder.pixelDigest(100, 100, b));
+    assertNotEquals(da, ScreenImage.digest(100, 100, b));
   }
 
   @Test

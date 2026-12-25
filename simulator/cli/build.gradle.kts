@@ -159,6 +159,8 @@ dependencies {
   implementation(project(":simulator-chromium"))
   // The same rules judge an app on the aglose backend, from what apksim says of its screen.
   implementation(project(":simulator-findings"))
+  // The screen of an app on the aglose backend as video, for the service's viewers.
+  implementation(project(":simulator-screen-video"))
   implementation(libs.json.org)
 
   implementation(libs.kotlinx.serialization.json)

@@ -647,6 +647,15 @@ class AgloseBridgeTest {
   }
 
   @Test
+  fun `the session page's wheel scrolls, and only up and down`() {
+    bridge.start(fresh = false)
+    val app = apps.single().first
+    result("""{"cmd":"scroll","x":5,"y":6,"vscroll":-1.5,"hscroll":0.1,"settleMs":0}""")
+    assertTrue("wheel 5 6 -1.5" in app.sent)
+    assertContains(error("""{"cmd":"scroll","x":5,"y":6,"vscroll":0,"hscroll":2}"""), "use swipe")
+  }
+
+  @Test
   fun `AI glasses have the simulator's names, and a screen of their own`() {
     bridge.start(fresh = false)
     val app = apps.single().first
