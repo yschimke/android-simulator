@@ -64,7 +64,19 @@ class AdbBridgeTest {
           *"wm size; echo"*)
             printf 'Physical size: 1080x2400\n-- next --\nPhysical density: 420\n-- next --\nNight mode: no\n-- next --\nmCurrentRotation=ROTATION_90\n' ;;
           *"'wm' 'density'") echo "Physical density: 320" ;;
-          *"'wm' 'size'") echo "Physical size: 1080x2400" ;;
+          *"'wm' 'size'") cat "${'$'}state/size" 2>/dev/null || echo "Physical size: 1080x2400" ;;
+          *"window displays"*mCurrentRotation*) echo mCurrentRotation=ROTATION_90 ;;
+          *"am stack list"|*"'am' 'stack' 'list'")
+            case "$*" in *"echo --"*) printf 'app=1080x2300\n-- next --\n' ;; esac
+            if [ -f "${'$'}state/windowed" ]; then
+              echo "RootTask id=1 bounds=[0,0][1080,2400] displayId=0 userId=0"
+              echo " configuration={mWindowingMode=fullscreen mDisplayWindowingMode=freeform}"
+              echo "  taskId=1: com.launcher/com.launcher.Home bounds=[0,0][1080,2400] userId=0"
+              echo "RootTask id=7 bounds=[0,63][1080,2363] displayId=0 userId=0"
+              echo " configuration={mWindowingMode=freeform mDisplayWindowingMode=freeform}"
+              echo "  taskId=7: com.example/com.example.Main bounds=[0,63][1080,2363] userId=0"
+              echo "  taskId=8: com.other/com.other.Main bounds=[5,5][100,100] userId=0"
+            fi ;;
           *"'uimode' 'night'") echo "Night mode: auto" ;;
           *"'get' 'system' 'user_rotation'") echo null ;;
           *"'get' 'system' 'accelerometer_rotation'") echo 1 ;;
@@ -233,6 +245,42 @@ class AdbBridgeTest {
         "shell 'settings' 'delete' 'system' 'user_rotation'",
         "shell 'wm' 'size' 'reset'",
         "shell 'cmd' 'uimode' 'night' 'auto'",
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun `an app in a window is given the screen, below what the device keeps free`() {
+    val state = tmp.newFolder().apply { File(this, "windowed").createNewFile() }
+    val session = session("""{"id":1,"cmd":"resize","widthDp":400,"heightDp":800}""", state = state)
+    val resizes = session.calls.filter { "'task' 'resize'" in it }
+    // At the start, and again when the screen changes under it.
+    val fitted =
+      listOf(
+        "shell 'am' 'task' 'resize' '7' '0' '0' '1080' '2300'",
+        "shell 'am' 'task' 'resize' '7' '0' '63' '1080' '2300'",
+      )
+    assertThat(resizes).containsExactlyElementsIn(fitted + fitted).inOrder()
+    assertThat("${session.lines.first()["capabilities"]}").contains("shows apps in windows")
+
+    val fullscreen = session()
+    assertThat(fullscreen.calls.none { "'task' 'resize'" in it }).isTrue()
+    assertThat("${fullscreen.lines.first()["capabilities"]}").doesNotContain("windows")
+  }
+
+  @Test
+  fun `landscape is wide on a screen that is wide to begin with`() {
+    val state = tmp.newFolder().apply { File(this, "size").writeText("Physical size: 2560x1411") }
+    val session =
+      session(
+        """{"id":1,"cmd":"rotate","value":"portrait"}""",
+        """{"id":2,"cmd":"rotate","value":"landscape"}""",
+        state = state,
+      )
+    assertThat(session.calls.filter { "'put' 'system' 'user_rotation'" in it })
+      .containsExactly(
+        "shell 'settings' 'put' 'system' 'user_rotation' '1'",
+        "shell 'settings' 'put' 'system' 'user_rotation' '0'",
       )
       .inOrder()
   }

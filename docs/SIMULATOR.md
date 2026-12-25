@@ -139,6 +139,11 @@ other adb command. `text` types ASCII only, as Android's `input` does. Each comm
 adb, and the UI tree is `uiautomator dump`'s, which waits for the screen to be idle: an app that
 never stops animating has none.
 
+Where the device opens apps in windows, as Waydroid can, the bridge sizes the app's window to the
+screen, again after each `rotate`, `resize`, `restart` and `startActivity`, and the `limits` say so.
+`rotate` to `landscape` or `portrait` is relative to how the screen is made: a screen that is wide
+to begin with is `landscape` at 0.
+
 On Waydroid, connect with `adb connect <its address>:5555`, and set its property
 `persist.waydroid.suspend` to `false`: otherwise it freezes, adb with it, when its screen sleeps. Its
 official images are Android 13 for x86, with no ARM translation, so an app with native libraries
