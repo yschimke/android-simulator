@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "bbf0336f0837634b1ef0f809b31a0a9a34ea56e4",
+    "generatedFrom": "9489f16f0c93faed073e6f4469a54c4d07cf3d33",
     "previews": {
         "samples:inspected/activity__FaultActivity": {
             "path": "renders/samples:inspected/activity__FaultActivity.png",
@@ -122,81 +122,6 @@
                     "commit": "3ff74f8639214c0fc1c6cf0c53819c9dc06a7697",
                     "date": "2026-12-02T22:52:50Z",
                     "sourceSha": "fa2b63c2",
-                    "commits": 1
-                }
-            ],
-            "observations": 1,
-            "unstable": false,
-            "flapCount": 0
-        },
-        "samples:xr-panels/activity__ComposeActivity": {
-            "path": "renders/samples:xr-panels/activity__ComposeActivity.png",
-            "versions": [
-                {
-                    "blob": "1584f695c0986bf92189990ba34ac41fc9dba299",
-                    "commit": "bbf0336f0837634b1ef0f809b31a0a9a34ea56e4",
-                    "date": "2026-12-24T18:47:29Z",
-                    "sourceSha": "d7d63582",
-                    "commits": 1
-                }
-            ],
-            "observations": 1,
-            "unstable": false,
-            "flapCount": 0
-        },
-        "samples:xr-panels/activity__InstallActivity": {
-            "path": "renders/samples:xr-panels/activity__InstallActivity.png",
-            "versions": [
-                {
-                    "blob": "60c1849d06d470ce5e97a967fca6e60576af9d5e",
-                    "commit": "bbf0336f0837634b1ef0f809b31a0a9a34ea56e4",
-                    "date": "2026-12-24T18:47:29Z",
-                    "sourceSha": "d7d63582",
-                    "commits": 1
-                }
-            ],
-            "observations": 1,
-            "unstable": false,
-            "flapCount": 0
-        },
-        "samples:xr-panels/activity__SceneActivity": {
-            "path": "renders/samples:xr-panels/activity__SceneActivity.png",
-            "versions": [
-                {
-                    "blob": "cde606334e882f52051317152bd2d2c042e4b6b9",
-                    "commit": "bbf0336f0837634b1ef0f809b31a0a9a34ea56e4",
-                    "date": "2026-12-24T18:47:29Z",
-                    "sourceSha": "d7d63582",
-                    "commits": 1
-                }
-            ],
-            "observations": 1,
-            "unstable": false,
-            "flapCount": 0
-        },
-        "samples:xr-panels/ee.schimke.composeai.samples.xrpanels.ComposeActivityKt.HomeSpacePreview": {
-            "path": "renders/samples:xr-panels/HomeSpacePreview-e543479d.png",
-            "versions": [
-                {
-                    "blob": "e48f9056e8f6f6a2ada8facb182f2caf4072fb6f",
-                    "commit": "bbf0336f0837634b1ef0f809b31a0a9a34ea56e4",
-                    "date": "2026-12-24T18:47:29Z",
-                    "sourceSha": "d7d63582",
-                    "commits": 1
-                }
-            ],
-            "observations": 1,
-            "unstable": false,
-            "flapCount": 0
-        },
-        "samples:xr-panels/ee.schimke.composeai.samples.xrpanels.ComposeActivityKt.PanelPreview": {
-            "path": "renders/samples:xr-panels/PanelPreview-ecd8ff51.png",
-            "versions": [
-                {
-                    "blob": "2ae78779233e3abae62e5d3700a246cd6c2da93f",
-                    "commit": "bbf0336f0837634b1ef0f809b31a0a9a34ea56e4",
-                    "date": "2026-12-24T18:47:29Z",
-                    "sourceSha": "d7d63582",
                     "commits": 1
                 }
             ],
