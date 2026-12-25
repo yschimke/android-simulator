@@ -81,6 +81,8 @@ internal class AgloseBridge(
   private val relaunchAfterMs: Long = 2_000,
   /** `--privacy-canaries`, and the APK that `privacy` names SDKs from. */
   private val canaries: Boolean = false,
+  /** With them, a `--location` of the person's own instead of the marked one. */
+  private val ownPlace: Boolean = false,
   private val apk: File? = null,
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
@@ -482,7 +484,9 @@ internal class AgloseBridge(
   private val media = AgloseMedia(event = ::emit) { app }
   private val files = AgloseFiles { app }
   private val privacy =
-    AglosePrivacy(canaries, ::emit, { read(others.first).http }, files, { apk }) { launched }
+    AglosePrivacy(canaries, ownPlace, ::emit, { read(others.first).http }, files, { apk }) {
+      launched
+    }
   private val data = AgloseData(files::names) { app }
   private val snapshots = AgloseSnapshots { app }
   private val backup =
@@ -980,6 +984,7 @@ internal class AgloseBridge(
           detectLeaks = AgloseLeaks.DETECT in rest,
           relaunch = RELAUNCH in rest,
           canaries = marked,
+          ownPlace = marked && "--location" in rest,
           apk = apk,
         )
       try {

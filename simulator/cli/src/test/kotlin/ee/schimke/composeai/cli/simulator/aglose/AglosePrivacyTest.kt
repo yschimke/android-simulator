@@ -58,7 +58,7 @@ class AglosePrivacyTest {
 
   private fun data() = File(tmp.root, "data").apply { mkdirs() }
 
-  private fun start(canaries: Boolean = true) {
+  private fun start(canaries: Boolean = true, ownPlace: Boolean = false) {
     bridge =
       AgloseBridge(
         launch = { _, _, log ->
@@ -69,6 +69,7 @@ class AglosePrivacyTest {
         onAppExit = {},
         inspectNetwork = canaries,
         canaries = canaries,
+        ownPlace = ownPlace,
       )
     bridge.start(fresh = true)
   }
@@ -236,6 +237,16 @@ class AglosePrivacyTest {
       ask("""{"cmd":"privacy","canaries":true}""").string("error")!!,
       AglosePrivacy.FLAG,
     )
+  }
+
+  @Test
+  fun `a place of the person's own is not said to be marked`() {
+    start(ownPlace = true)
+    val got = result("""{"cmd":"privacy"}""")
+    val marked = got.getValue("canaries").jsonObject
+    assertEquals(setOf("androidId", "clipboard", "items"), marked.keys)
+    assertEquals(listOf("android_id", "clipboard"), marked.list("items").map { it.string("id") })
+    assertContains(got.getValue("limitations").jsonArray.first().toString(), "--location")
   }
 
   @Test
