@@ -39,6 +39,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.ResourceContents
 import io.modelcontextprotocol.kotlin.sdk.types.ResourceLink
 import io.modelcontextprotocol.kotlin.sdk.types.ResourceUpdatedNotification
 import io.modelcontextprotocol.kotlin.sdk.types.ResourceUpdatedNotificationParams
+import io.modelcontextprotocol.kotlin.sdk.types.ResultMeta
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.SubscribeRequest
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
@@ -515,7 +516,7 @@ internal fun CallToolResult.toSdkCallToolResult():
   io.modelcontextprotocol.kotlin.sdk.types.CallToolResult(
     content = content.map { it.toSdkContent() },
     isError = isError ?: false,
-    meta = meta,
+    meta = meta?.let(::ResultMeta),
     structuredContent = structuredContent,
   )
 

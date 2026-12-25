@@ -7,8 +7,9 @@ androidx-window = "1.5.1"
 compose-remote = "1.0.0-alpha26"
 # rc-players: the CMP Remote Compose creation API (control panel documents) and player (desktop).
 rc-players = "4.21.2"
-# Skia for the desktop Controls window's CMP player: rc-players 4.5.2's Compose UI 1.12.2 is built on it.
-skiko = "0.150.2"
+# Skia's native libraries for the desktop Controls window's CMP player: the version of skiko-awt that
+# `jetbrains-compose` brings, so change the two together (Renovate leaves this one alone).
+skiko = "0.156.1"
 jetbrains-compose = "1.13.0"
 # compose-preview: the Gradle plugin `compose-preview apply` injects for the PR preview diff
 # (`.github/workflows/compose-preview.yml`, `catalog-key: compose-preview-plugin`).
@@ -18,16 +19,16 @@ grpc = "1.86.0"
 json-org = "20250517"
 junit = "4.13.2"
 jupiter = "6.1.3"
-mcp-kotlin-sdk = "0.16.0"
+mcp-kotlin-sdk = "0.17.0"
 truth = "1.4.5"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 # samples/rive only: an Android app for the Rive simulator check.
 agp = "9.5.3"
 compose-bom-stable = "2026.09.00"
 activity-compose = "1.13.1"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
-ktfmt = "0.28.0"
+ktfmt = "0.29.0"
 ktor = "3.6.3"
 # :simulator-core's host OpenGL ES (HostGl): EGL and OpenGL ES bindings over the host's Mesa.
 lwjgl = "3.4.3"

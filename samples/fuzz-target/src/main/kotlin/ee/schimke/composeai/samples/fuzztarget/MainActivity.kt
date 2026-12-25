@@ -68,12 +68,10 @@ class MainActivity : Activity() {
     when (special) {
       "crash" -> throw IllegalStateException("the CRASH button, after $taps taps")
       "bg" ->
-        Thread(
-            {
-              Thread.sleep(100)
-              throw IllegalArgumentException("the BG button's thread, after $taps taps")
-            },
-          )
+        Thread({
+            Thread.sleep(100)
+            throw IllegalArgumentException("the BG button's thread, after $taps taps")
+          })
           .start()
       "anr" -> {
         Log.w("FuzzTarget", "blocking the main thread")
