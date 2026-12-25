@@ -225,6 +225,7 @@ internal fun simulatorViewerBody(
 <script type="application/json" id="sim-config">$config</script>
 <script src="${SimulatorWebAssets.url("gestures.js")}"></script>
 <script src="${SimulatorWebAssets.url("marks.js")}"></script>
+<script src="${SimulatorWebAssets.url("video.js")}"></script>
 <script src="${SimulatorWebAssets.url("viewer.js")}"></script>"""
 }
 
@@ -252,6 +253,7 @@ internal fun simulatorWatchBody(signIn: SimulatorSignIn?): String {
   <section id="watch-devices" class="devices" aria-label="Devices"></section>
 </main>
 <script src="${SimulatorWebAssets.url("marks.js")}"></script>
+<script src="${SimulatorWebAssets.url("video.js")}"></script>
 <script src="${SimulatorWebAssets.url("watch.js")}"></script>"""
 }
 

@@ -365,9 +365,17 @@ An app's config may name where its APKs come from, instead of an upload:
   their display size and `round`, `launcher`, the commands this tier may send), `frame` per device
   (`composeai-stream/1`'s frame plus `device`, only when the picture changed — or binary packets
   when the client opts in with `hello`), `event`, `result`, `ended`. Client → server: `hello`
-  (`{"type":"hello","binary":true,"codecs":["jpeg","png"],"ack":true}`), `frameAck` (`{"type":"frameAck","seq":…}`),
+  (`{"type":"hello","binary":true,"codecs":["h264","jpeg","png"],"ack":true}`), `frameAck` (`{"type":"frameAck","seq":…}`),
   `command` (`{"type":"command","cmd":"touch","action":"down","x":…,"y":…,"device":"watch"}`; with
   an `id` it is answered), `visibility`, `wake`, `requestFrame`, `view`.
+- **Video**: a client whose `hello` lists `h264` (with `binary`) gets the screen as H.264 while it
+  moves, and as a PNG once it rests. Such a packet has `"codec":"h264"` and one access unit in
+  Annex B, for a decoder of that device's display (`device`, `display`); `"key":true` marks one a
+  decoder can start from, with its parameter sets in front. Every unit is sent, in order: each needs
+  those before it back to a key one. `{"type":"requestFrame","video":"phone"}` (`"phone@1"` for the
+  phone's display 1) asks for a key unit, for a decoder that lost its place, and a new `hello`
+  without `h264` goes back to images. The video of an odd width or height is a pixel larger than
+  `widthPx` × `heightPx`; the rest of the picture is not the screen's.
 - While a launch boots, its `stage` (and `GET …/sessions/{id}`) also carries `phase`: `queued`,
   `starting`, `converting`, `jvm` (the simulator's JVM starting), `sandbox` (Robolectric loading
   Android), `application` (providers and `Application.onCreate()`), `firstActivity` (to its first
@@ -434,6 +442,15 @@ each finger's place in `pointers`). What a mouse or trackpad does becomes one of
 - **Alt and drag** (or Ctrl, Cmd on a Mac) is two fingers with a mouse, the second mirroring the
   pointer across the middle of the screen, for a pinch or a turn; with Shift as well, they move
   together. Both are drawn on the screen while the key is held.
+
+**The moving screen is video** where the browser has WebCodecs with H.264, which it gives only to
+an `https` page (or `localhost`), and the session's simulator an `ffmpeg` with `libx264`, as the
+service's images have. Otherwise it is JPEG images; `?video=off` in the page's address asks for
+those. The [view-only](#letting-others-watch) page has it too. The simulator encodes its own screen (`simulator/screen-video`), one encoder for all viewers
+of a display, which holds about 100 MB while the screen moves and ends 10 s after. Scrolling the
+list of `samples/adaptive` on the large phone for 6.5 s sent 0.5 MB, where JPEG sent 7.6 MB, at the
+same frame rate (2026-12-25, four cores): 1.5 KB for a moving frame against 69 KB. A screen that
+stops is sent once more as a PNG, so it is as sharp as before.
 
 The viewer renders binary frames onto `<canvas>`
 off the main thread with `createImageBitmap`, typing into `text` and editing keys into `key`, and
@@ -629,8 +646,8 @@ resource that bounds a host.
   ceiling on top. An app larger than the whole budget is refused up front.
 - **Idle is tiered**:
   1. *Live*: frames are pulled only while a page is visible, at an adaptive rate — every 33 ms (~30
-     fps) while input or pixels are actively changing (using JPEG while moving and upgrading to
-     lossless PNG once still), backing off to 100 ms, 300 ms, then 1 s when idle — waking
+     fps) while input or pixels are actively changing (using [video](#the-session-protocol) while moving, or JPEG
+     where there is none, and upgrading to lossless PNG once still), backing off to 100 ms, 300 ms, then 1 s when idle — waking
      immediately on input, skipping unchanged frames before compression (`ifNoneMatch`), and sharing
      one screenshot per device across all viewers.
   2. *Paused* (`SIGSTOP` of the tree): when no page has shown it for 10 s, or nobody has touched it

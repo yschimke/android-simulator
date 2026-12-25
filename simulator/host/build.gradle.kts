@@ -49,6 +49,8 @@ dependencies {
   elfLoader(project(path = ":simulator-aglose-apksim", configuration = "elfLoader"))
   api(project(":simulator-plugin-api"))
   api(project(":simulator-core"))
+  // The screen as H.264, for a viewer that streams it.
+  implementation(project(":simulator-screen-video"))
   api(project(":simulator-aglose-apksim"))
   api(project(":simulator-wearable"))
   api(project(":simulator-mobile"))

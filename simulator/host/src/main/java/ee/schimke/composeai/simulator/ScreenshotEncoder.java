@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.simulator.video.ScreenVideo;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferByte;
 import java.io.ByteArrayOutputStream;
@@ -40,6 +41,16 @@ final class ScreenshotEncoder {
       String ifNoneMatch) {}
 
   static JSONObject encode(CapturedFrame frame) throws IOException {
+    return encode(frame, null, false);
+  }
+
+  /**
+   * The frame's reply. One of format {@code h264} is {@code video}'s next access unit, with {@code
+   * key} true when a decoder can start from it, as it must when {@code keyFrame}; without a {@code
+   * video} that can encode it, it is a JPEG, and its {@code codec} says so.
+   */
+  static JSONObject encode(CapturedFrame frame, ScreenVideo video, boolean keyFrame)
+      throws IOException {
     String digest = pixelDigest(frame.width(), frame.height(), frame.pixels());
     Protocol.Json json =
         new Protocol.Json()
@@ -50,12 +61,25 @@ final class ScreenshotEncoder {
     if (frame.ifNoneMatch() != null && frame.ifNoneMatch().equals(digest)) {
       return json.put("unchanged", true).object();
     }
+    String format = frame.format();
+    if ("h264".equals(format)) {
+      ScreenVideo.Unit unit =
+          video == null
+              ? null
+              : video.encode(frame.pixels(), frame.width(), frame.height(), keyFrame);
+      if (unit != null) {
+        return json.put("codec", format)
+            .put("key", unit.key())
+            .put("data", Base64.getEncoder().encodeToString(unit.data()))
+            .object();
+      }
+      format = "jpeg";
+    }
     byte[] encoded =
-        encodePixels(
-            frame.pixels(), frame.width(), frame.height(), frame.format(), frame.quality());
+        encodePixels(frame.pixels(), frame.width(), frame.height(), format, frame.quality());
     String b64 = Base64.getEncoder().encodeToString(encoded);
-    json.put("codec", frame.format()).put("data", b64);
-    if ("jpeg".equals(frame.format())) {
+    json.put("codec", format).put("data", b64);
+    if ("jpeg".equals(format)) {
       json.put("jpeg", b64);
     } else {
       json.put("png", b64);

@@ -708,7 +708,7 @@
     ws = new WebSocket(scheme + '//' + location.host + session.socketPath + '?secret=' + encodeURIComponent(session.secret));
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
-      send({ type: 'hello', binary: canBitmap && !!utf8, codecs: ['jpeg', 'png'], ack: true, audio: true, displays: true });
+      SimVideo.ready.then(sayHello);
       if (audioEnabled) send({ type: 'audio', enabled: true });
     };
     ws.onmessage = (e) => {
@@ -716,6 +716,10 @@
       let m; try { m = JSON.parse(e.data); } catch (_) { return; } onMessage(m);
     };
     ws.onclose = () => { if (session) ended({ stage: 'closed' }); };
+  }
+
+  function sayHello() {
+    send({ type: 'hello', binary: canBitmap && !!utf8, codecs: SimVideo.codecs(), ack: true, audio: true, displays: true });
   }
 
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -726,6 +730,7 @@
     if (seq != null && seq < (s.drawnSeq || 0)) return;
     if (seq != null) s.drawnSeq = seq;
     if (s.canvas) {
+      // A video picture's own size may be a pixel over the screen's; an image's is the screen's.
       const cw = source.width || w, ch = source.height || h;
       if (cw && ch && (s.canvas.width !== cw || s.canvas.height !== ch)) {
         s.canvas.width = cw; s.canvas.height = ch;
@@ -750,6 +755,7 @@
     }
     const s = screens.get(screenKey(m.device, m.display));
     if (!s) { ackFrame(m.seq); return; }
+    if (m.codec === 'h264') { videoOf(s).unit(m, new Uint8Array(buf, 2 + metaLen)); return; }
     const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
     createImageBitmap(blob).then((bmp) => {
       if (s.canvas && s.canvas.isConnected) paintFrame(s, bmp, m.widthPx, m.heightPx, m.seq);
@@ -757,6 +763,17 @@
       ackFrame(m.seq);
     }, () => { ackFrame(m.seq); });
   }
+
+  /** The screen's H.264, drawn as an image is, and never over a newer picture (video.js). */
+  function videoOf(s) {
+    return s.video || (s.video = SimVideo.screen({
+      draw: (picture, m) => { if (s.canvas && s.canvas.isConnected) paintFrame(s, picture, m.widthPx, m.heightPx, m.seq); },
+      ack: ackFrame,
+      askForKey: () => send({ type: 'requestFrame', video: screenKey(s.device, s.display) }),
+      failed: (e) => { log('Video: ' + e.message + '; the screen comes as images instead.'); sayHello(); },
+    }));
+  }
+  function closeVideo(s) { if (s.video) s.video.close(); }
 
   function command(cmd, args, device) {
     const id = nextId++;
@@ -1577,7 +1594,7 @@
 
   const foldState = new Map();
   function buildDevices(m) {
-    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
+    const root = $('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); screens.forEach(closeVideo); screens.clear();
     const allowed = new Set(m.commands);
     for (const d of m.devices) {
       const device = d.device;
@@ -2080,7 +2097,7 @@ if (s.canvas) {
     if (fsOn) exitFull();
     stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; $('sim-desktop').hidden = true; sharingReset(); sideReset(); closeMenus();
     $('sim-audio').hidden = true; $('sim-stop').hidden = true; $('sim-start').hidden = false; $('sim-start').disabled = false;
-    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
+    lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.forEach(closeVideo); screens.clear();
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
     setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);

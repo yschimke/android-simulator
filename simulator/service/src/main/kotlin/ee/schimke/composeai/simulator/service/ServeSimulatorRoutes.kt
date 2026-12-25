@@ -2342,6 +2342,8 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   val wantFrame = java.util.concurrent.atomic.AtomicBoolean(true)
   val clientBinary = java.util.concurrent.atomic.AtomicBoolean(false)
   val clientJpeg = java.util.concurrent.atomic.AtomicBoolean(false)
+  /** The H.264 of the moving screen, for a viewer that decodes it. */
+  val video = ClientVideo(sessions, session)
   val clientAck = java.util.concurrent.atomic.AtomicBoolean(false)
   /** Whether this viewer shows a device's other displays (its glasses) beside its own. */
   val clientDisplays = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -2350,9 +2352,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   val frameWake = Channel<Unit>(Channel.CONFLATED)
   val audioWake = Channel<Unit>(Channel.CONFLATED)
   val commands = SocketCommandQueue()
-  val ackLock = Any()
-  val unacked = ArrayDeque<Long>()
-  var lastFrameSentAt = 0L
+  val window = FrameWindow(maxImages = session.devices.size.coerceAtLeast(1) + 1)
   try {
     coroutineScope {
       launch { for (e in events) send(Frame.Text(e)) }
@@ -2504,7 +2504,14 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
         var sentAt = 0L
         val sent = HashMap<SimulatorDevice, Long>()
         val sentSide = HashMap<Pair<SimulatorDevice, Int>, Long>()
-        val maxInFlight = session.devices.size.coerceAtLeast(1) + 1
+        suspend fun sendFrame(frame: SimulatorSessions.Frame) {
+          if (clientAck.get()) window.sent(frame, System.currentTimeMillis())
+          if (clientBinary.get()) send(Frame.Binary(true, binaryFramePacket(frame)))
+          else send(Frame.Text(frameMessage(frame)))
+        }
+        // The moving screen as video: how many units went, or null where it is an image.
+        suspend fun sendVideo(device: SimulatorDevice, side: Int?): Int? =
+          video.units(device, side)?.onEach { sendFrame(it) }?.size
         while (isActive) {
           val tickStart = System.currentTimeMillis()
           val stage = session.stage
@@ -2542,69 +2549,43 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
           }
           if (stage.ended) break
           if (stage == SimulatorStage.LIVE && visible.get()) {
-            if (clientAck.get()) {
-              val stalled =
-                synchronized(ackLock) {
-                  if (unacked.size >= maxInFlight) {
-                    if (tickStart - lastFrameSentAt < FRAME_ACK_TIMEOUT_MILLIS) {
-                      true
-                    } else {
-                      unacked.clear()
-                      false
-                    }
-                  } else {
-                    false
-                  }
-                }
-              if (stalled) {
-                withTimeoutOrNull(50) { frameWake.receive() }
-                continue
-              }
+            if (clientAck.get() && window.full(tickStart)) {
+              withTimeoutOrNull(50) { frameWake.receive() }
+              continue
             }
             // Taken, not read and cleared after the tick: a request (requestFrame, a new
             // view) that comes while this tick sends is for the next one, not lost with it.
             val forced = wantFrame.getAndSet(false)
             for (device in session.devices) {
-              val format =
-                if (clientJpeg.get() && sessions.isActive(session, device)) "jpeg" else "png"
-              val frame =
-                withContext(Dispatchers.IO) {
-                  runCatching { sessions.frame(session, device, format = format) }.getOrNull()
-                } ?: continue
-              if (forced || sent[device] != frame.seq) {
-                if (clientAck.get()) {
-                  synchronized(ackLock) {
-                    unacked.addLast(frame.seq)
-                    lastFrameSentAt = System.currentTimeMillis()
+              // One asked for though nothing changed is an image: a lossless one, after video.
+              val units = sendVideo(device, null)
+              if (units == null || units == 0 && forced) {
+                val format = imageFormat(sessions, session, device, clientJpeg.get(), units != null)
+                val frame =
+                  withContext(Dispatchers.IO) {
+                    runCatching { sessions.frame(session, device, format = format) }.getOrNull()
                   }
+                if (frame != null && (forced || sent[device] != frame.seq)) {
+                  sendFrame(frame)
+                  sent[device] = frame.seq
+                  if (sessionRecording.get() != null) recordWake.trySend(Unit)
                 }
-                if (clientBinary.get()) {
-                  send(Frame.Binary(true, binaryFramePacket(frame)))
-                } else {
-                  send(Frame.Text(frameMessage(frame)))
-                }
-                sent[device] = frame.seq
-                if (sessionRecording.get() != null) recordWake.trySend(Unit)
+              } else if (units > 0 && sessionRecording.get() != null) {
+                recordWake.trySend(Unit)
               }
               if (!clientDisplays.get()) continue
               for (side in sessions.sideDisplays(session, device)) {
+                val sideVideo = sendVideo(device, side.id)
+                if (sideVideo != null && (sideVideo > 0 || !forced)) continue
+                val format =
+                  imageFormat(sessions, session, device, clientJpeg.get(), sideVideo != null)
                 val sideFrame =
                   withContext(Dispatchers.IO) {
                     runCatching { sessions.sideFrame(session, device, side.id, format = format) }
                       .getOrNull()
                   } ?: continue
                 if (!forced && sentSide[device to side.id] == sideFrame.seq) continue
-                if (clientAck.get()) {
-                  synchronized(ackLock) {
-                    unacked.addLast(sideFrame.seq)
-                    lastFrameSentAt = System.currentTimeMillis()
-                  }
-                }
-                if (clientBinary.get()) {
-                  send(Frame.Binary(true, binaryFramePacket(sideFrame)))
-                } else {
-                  send(Frame.Text(frameMessage(sideFrame)))
-                }
+                sendFrame(sideFrame)
                 sentSide[device to side.id] = sideFrame.seq
               }
             }
@@ -2646,6 +2627,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
               ?.mapNotNull { it.contentOrNull }
               .orEmpty()
             if ("jpeg" in codecs) clientJpeg.set(true)
+            video.hello(message, clientBinary.get())
             frameWake.trySend(Unit)
           }
           "audio" -> {
@@ -2728,10 +2710,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
           }
           "frameAck" -> {
             val ackSeq = (message["seq"] as? JsonPrimitive)?.longOrNull ?: continue
-            synchronized(ackLock) {
-              unacked.remove(ackSeq)
-              while (unacked.isNotEmpty() && unacked.first() <= ackSeq) unacked.removeFirst()
-            }
+            window.acked(ackSeq)
             frameWake.trySend(Unit)
           }
           "command" -> {
@@ -2762,7 +2741,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
             audioWake.trySend(Unit)
           }
           "requestFrame" -> {
-            wantFrame.set(true)
+            if (!video.restarts(message)) wantFrame.set(true)
             frameWake.trySend(Unit)
           }
           "view" -> {
@@ -2799,7 +2778,15 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   }
 }
 
-private const val FRAME_ACK_TIMEOUT_MILLIS = 800L
+/** What a still image goes as: a JPEG only while the screen moves, and there is no video of it. */
+private fun imageFormat(
+  sessions: SimulatorSessions,
+  session: SimulatorSessions.Session,
+  device: SimulatorDevice,
+  jpeg: Boolean,
+  video: Boolean,
+): String = if (jpeg && !video && sessions.isActive(session, device)) "jpeg" else "png"
+
 /** How soon a page hears that an agent came or went. */
 private const val AGENTS_POLL_MILLIS = 500L
 private const val AUDIO_STREAM_INTERVAL_MILLIS = 60L
@@ -2957,7 +2944,8 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
 
 /**
  * Binary WebSocket frame packet: 2-byte big-endian UTF-8 JSON header length, followed by the header
- * JSON (`device`, `seq`, `codec`, `widthPx`, `heightPx`), followed by the raw encoded image bytes.
+ * JSON (`device`, `seq`, `codec`, `widthPx`, `heightPx`, and `key` on an H.264 unit a decoder can
+ * start from), followed by the raw encoded image bytes or that unit.
  */
 internal fun binaryFramePacket(frame: SimulatorSessions.Frame): ByteArray {
   val header = buildJsonObject {
@@ -2967,6 +2955,7 @@ internal fun binaryFramePacket(frame: SimulatorSessions.Frame): ByteArray {
     put("codec", frame.codec)
     put("widthPx", frame.widthPx)
     put("heightPx", frame.heightPx)
+    if (frame.key) put("key", true)
   }
     .toString()
     .toByteArray(Charsets.UTF_8)

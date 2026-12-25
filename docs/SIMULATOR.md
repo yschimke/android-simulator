@@ -504,6 +504,8 @@ surfaces can evolve independently while `:simulator-host` stages them together i
   modules into the `firebase` control-channel command.
 - `:simulator-host` — thin composition root (`Session`, `SimulatorControl`, `SimulatorSandbox`,
   `LaunchMain`, `-javaagent` hot swap, and `META-INF/services`) that exports all modules.
+- `:simulator-screen-video` — the screen as H.264 for a live viewer, through the host's `ffmpeg`:
+  each picture in, its access unit out (the `screenshot` command's `format` `h264`).
 - `:simulator-findings` — what a run noticed: the runtime findings' rules (`Findings`, `FindingScan`),
   the error report (`ErrorReport`), and the privacy audit's marked values (`PrivacyCanaries`) and
   table of SDKs (`SdkAttribution`). Plain Java on the JDK and `org.json`, for the simulator JVM

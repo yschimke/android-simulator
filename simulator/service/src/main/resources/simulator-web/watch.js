@@ -21,9 +21,11 @@
 
   function say(text) { $('watch-message').hidden = !text; $('watch-message').textContent = text || ''; }
   function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+  function sayHello() { send({ type: 'hello', codecs: SimVideo.codecs() }); }
+  function dropScreens() { screens.forEach((s) => s.video.close()); screens.clear(); }
   function finish(text) {
     over = true; $('watch-live').hidden = true; say(text);
-    $('watch-devices').textContent = ''; screens.clear();
+    $('watch-devices').textContent = ''; dropScreens();
   }
 
   function connect() {
@@ -31,7 +33,10 @@
     ws = new WebSocket(scheme + '//' + location.host + '/api/simulator/v1/sessions/' + encodeURIComponent(key.slice(0, dot))
       + '/watch/ws?token=' + encodeURIComponent(key.slice(dot + 1)));
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => { if (document.hidden) send({ type: 'visibility', visible: false }); };
+    ws.onopen = () => {
+      SimVideo.ready.then(sayHello);
+      if (document.hidden) send({ type: 'visibility', visible: false });
+    };
     ws.onmessage = (e) => {
       if (e.data instanceof ArrayBuffer) { onFrame(e.data); return; }
       let m; try { m = JSON.parse(e.data); } catch (_) { return; }
@@ -72,7 +77,7 @@
 
   function lane(m) {
     $('watch-title').textContent = m.title; document.title = m.title + ' (view only)';
-    const root = $('watch-devices'); root.textContent = ''; screens.clear();
+    const root = $('watch-devices'); root.textContent = ''; dropScreens();
     for (const d of m.devices) {
       add(d.device, null, d, NAMES[d.device] || d.device);
       for (const o of d.displays || []) add(d.device, o.id, o, o.name);
@@ -89,6 +94,11 @@
     const label = document.createElement('div'); label.className = 'name'; label.textContent = name;
     screen.append(canvas, wait); wrap.append(screen, label); $('watch-devices').appendChild(wrap);
     const s = { device, side: display != null, screen, canvas, ctx: canvas.getContext('2d'), wait, w: d.widthPx, h: d.heightPx, drawn: -1 };
+    s.video = SimVideo.screen({
+      draw: (picture, m) => draw(s, picture, m), ack,
+      askForKey: () => send({ type: 'requestFrame', video: screenKey(device, display) }),
+      failed: sayHello,
+    });
     screens.set(screenKey(device, display), s); size(s);
   }
   function size(s) {
@@ -101,6 +111,18 @@
   }
   window.addEventListener('resize', () => screens.forEach(size));
 
+  function ack(seq) { send({ type: 'frameAck', seq }); }
+  function draw(s, picture, m) {
+    if (m.seq < s.drawn) return;
+    s.drawn = m.seq;
+    // A video picture's own size may be a pixel over the screen's; an image's is the screen's.
+    const w = picture.width || m.widthPx, h = picture.height || m.heightPx;
+    if (s.canvas.width !== w || s.canvas.height !== h) { s.canvas.width = w; s.canvas.height = h; }
+    s.ctx.globalCompositeOperation = 'copy'; s.ctx.drawImage(picture, 0, 0);
+    if (s.w !== (m.widthPx || w) || s.h !== (m.heightPx || h)) { s.w = m.widthPx || w; s.h = m.heightPx || h; size(s); }
+    s.wait.hidden = true;
+  }
+
   // As the viewer's binary frames: a length, a JSON header of that length, then the picture.
   function onFrame(buf) {
     let m, length;
@@ -108,20 +130,12 @@
       length = new DataView(buf).getUint16(0);
       m = JSON.parse(utf8.decode(new Uint8Array(buf, 2, length)));
     } catch (_) { return; }
-    const ack = () => send({ type: 'frameAck', seq: m.seq });
     const s = screens.get(screenKey(m.device, m.display));
-    if (!s) { ack(); return; }
+    if (!s) { ack(m.seq); return; }
+    if (m.codec === 'h264') { s.video.unit(m, new Uint8Array(buf, 2 + length)); return; }
     createImageBitmap(new Blob([new Uint8Array(buf, 2 + length)], { type: 'image/' + m.codec })).then((bmp) => {
-      if (m.seq >= s.drawn) {
-        s.drawn = m.seq;
-        if (s.canvas.width !== bmp.width || s.canvas.height !== bmp.height) { s.canvas.width = bmp.width; s.canvas.height = bmp.height; }
-        s.ctx.globalCompositeOperation = 'copy'; s.ctx.drawImage(bmp, 0, 0);
-        const w = m.widthPx || bmp.width, h = m.heightPx || bmp.height;
-        if (s.w !== w || s.h !== h) { s.w = w; s.h = h; size(s); }
-        s.wait.hidden = true;
-      }
-      bmp.close(); ack();
-    }, ack);
+      draw(s, bmp, m); bmp.close(); ack(m.seq);
+    }, () => ack(m.seq));
   }
 
   document.addEventListener('visibilitychange', () => send({ type: 'visibility', visible: !document.hidden }));

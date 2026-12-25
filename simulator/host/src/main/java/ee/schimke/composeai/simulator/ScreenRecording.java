@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.IIOImage;
@@ -414,6 +416,18 @@ final class ScreenRecording {
       ffmpegLooked = true;
       return ffmpeg;
     }
+  }
+
+  /** Starts {@link #ffmpeg} with {@code arguments}, for what streams the screen as video. */
+  static Process startFfmpeg(List<String> arguments) throws IOException {
+    String exe = ffmpeg();
+    if (exe == null) throw new IOException("no ffmpeg with libx264");
+    List<String> command = new ArrayList<>(arguments);
+    command.add(0, exe);
+    ProcessBuilder builder =
+        new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD);
+    if (ffmpegWithoutLibraryPath) builder.environment().remove("LD_LIBRARY_PATH");
+    return builder.start();
   }
 
   private static boolean hasLibx264(File ffmpeg, boolean withoutLibraryPath) {
