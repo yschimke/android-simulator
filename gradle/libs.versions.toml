@@ -159,7 +159,7 @@ shark-android = { module = "com.squareup.leakcanary:shark-android", version.ref 
 bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version = "1.86" }
 playwright = { module = "com.microsoft.playwright:playwright", version.ref = "playwright" }
 # What play-services-wearable 19.0.0 depends on: the apksim peer compiles against it.
-play-services-base = { module = "com.google.android.gms:play-services-base", version = "18.5.0" }
+play-services-base = { module = "com.google.android.gms:play-services-base", version = "18.11.1" }
 mlkit-genai-common = { module = "com.google.mlkit:genai-common", version.ref = "mlkit-genai" }
 mlkit-genai-prompt = { module = "com.google.mlkit:genai-prompt", version.ref = "mlkit-genai" }
 mlkit-genai-schema = { module = "com.google.mlkit:genai-schema", version.ref = "mlkit-genai" }
