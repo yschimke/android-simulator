@@ -30,7 +30,8 @@ COPY --from=dist /simulator-service.tar.gz /android-simulator.tar.gz /tmp/dist/
 COPY guest/versions.env /tmp/versions.env
 # Everything a simulator would otherwise download, since the runner has no network: the SDK
 # platform and Robolectric's android-all, both checked against versions.env, and the host builds
-# of apps' native libraries, which android-simulator checks against its index.
+# of apps' native libraries, which android-simulator checks against its index. Also the apksim that
+# a session can choose instead of the simulator, which android-simulator checks as well.
 RUN bash -euo pipefail -c '\
   for name in simulator-service android-simulator; do \
     mkdir "/opt/$name"; \
@@ -52,6 +53,9 @@ RUN bash -euo pipefail -c '\
   sha256=ANDROID_ALL_SHA256_$api; \
   echo "${!sha256}  /opt/android-all/$jar" | sha256sum -c -; \
   /opt/android-simulator/bin/android-simulator host-natives --dir /opt/host-natives; \
+  apksim=$(XDG_CACHE_HOME=/tmp/cache \
+    /opt/android-simulator/bin/android-simulator aglose-bridge --install); \
+  mv "$(dirname "$apksim")" /opt/apksim; \
   rm -rf /tmp/*'
 # `web` holds the tokens and `runner` runs the apps, so they are different users, in one group for
 # the socket between them. New volumes take these directories' owners.
@@ -65,6 +69,7 @@ RUN groupadd --gid 10001 sim && \
 ENV ANDROID_HOME=/opt/android-sdk \
   ANDROID_SIMULATOR_HOME=/opt/android-simulator \
   SIM_ROBOLECTRIC_DEPS_DIR=/opt/android-all \
-  SIM_HOST_NATIVES_DIR=/opt/host-natives
+  SIM_HOST_NATIVES_DIR=/opt/host-natives \
+  SIM_AGLOSE_APKSIM=/opt/apksim
 USER sim-web
 ENTRYPOINT ["/opt/simulator-service/bin/simulator-service"]
