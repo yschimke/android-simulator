@@ -8,7 +8,7 @@ compose-remote = "1.0.0-alpha26"
 # rc-players: the CMP Remote Compose creation API (control panel documents) and player (desktop).
 rc-players = "4.21.2"
 # Skia for the desktop Controls window's CMP player: rc-players 4.5.2's Compose UI 1.12.2 is built on it.
-skiko = "0.150.2"
+skiko = "0.158.0"
 jetbrains-compose = "1.13.0"
 # compose-preview: the Gradle plugin `compose-preview apply` injects for the PR preview diff
 # (`.github/workflows/compose-preview.yml`, `catalog-key: compose-preview-plugin`).
