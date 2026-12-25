@@ -206,7 +206,7 @@ class AgloseLaunchTest {
   }
 
   @Test
-  fun `a state file's clock is the one the app starts with, and any other section is refused`() {
+  fun `a state file's clock is the one the app starts with, and the bridge gets the other sections`() {
     val file = File.createTempFile("state", ".yaml").apply { deleteOnExit() }
     fun options(yaml: String): List<String> {
       file.writeText(yaml)
@@ -227,11 +227,22 @@ class AgloseLaunchTest {
       val launch = of("a.apk", "--state", file.path, "--backend", "aglose", stopsClock = stopsClock)
       return assertIs<AgloseLaunch.Refused>(launch).message
     }
-    assertContains(refusal("settings:\n  key: a\n"), "not `settings`")
-    assertContains(refusal("services:\n  - name: api\n    command: [run]\n"), "not `services`")
+    assertEquals(
+      listOf("--state", file.path, "--state-device", "phone", "--clock", "2026-06-01T09:30:00Z"),
+      options("clock:\n  time: \"2026-06-01T09:30:00Z\"\nbattery:\n  level: 9\n"),
+    )
+    // A service is the launcher's to start.
+    assertEquals(emptyList(), options("services:\n  - name: api\n    command: [run]\n"))
+    assertContains(refusal("batery:\n  level: 9\n"), "unknown command: batery")
+    assertContains(refusal("battery:\n  - level: 9\n    volts: 4\n"), "does not take volts")
     assertContains(refusal("clock:\n  rate: 2\n"), "no `rate`")
     val stopped = "clock:\n  time: \"2026-06-01T09:30:00Z\"\n  frozen: true\n"
     assertContains(refusal(stopped, stopsClock = false), "cannot stop its clock")
+  }
+
+  @Test
+  fun `the screen reader is on from the start when asked for`() {
+    assertContains(bridge("a.apk", "--control", "stdio", "--screen-reader"), "--screen-reader")
   }
 
   @Test

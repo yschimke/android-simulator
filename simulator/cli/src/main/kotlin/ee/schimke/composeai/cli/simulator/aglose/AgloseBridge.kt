@@ -5,6 +5,7 @@ import ee.schimke.composeai.cli.simulator.ApksimBridge
 import ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport
 import ee.schimke.composeai.cli.simulator.flagValuesAll
 import ee.schimke.composeai.simulator.Findings
+import ee.schimke.composeai.simulator.scenario.ScenarioPhoneSteps
 import java.awt.Rectangle
 import java.io.BufferedReader
 import java.io.File
@@ -84,6 +85,15 @@ internal class AgloseBridge(
   /** With them, a `--location` of the person's own instead of the marked one. */
   private val ownPlace: Boolean = false,
   private val apk: File? = null,
+  /** What the device is like before the app's first screen, on each start: `--state`. */
+  private val state: List<AgloseState.Entry> = emptyList(),
+  /** The activity that `--activity` names, when not the launcher one. */
+  private val activity: String? = null,
+  /**
+   * Whether an app with a [state] can be started without a screen first. A car's, a watch face's
+   * and one in the watch's launcher cannot: they get it once they show.
+   */
+  private val holds: Boolean = true,
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
   private lateinit var launched: AgloseApp
@@ -101,6 +111,9 @@ internal class AgloseBridge(
     // Each numbers its own exchanges, so the event says whose this one is.
     val http = AgloseHttp({ emit(JsonObject(it + AgloseOtherApps.device(pkg))) }, view)
     val inspect = AgloseInspect(view)
+    val reader =
+      AgloseScreenReader({ emit(JsonObject(it + AgloseOtherApps.device(pkg))) }, ::byId, view)
+    val focus = AgloseFocus(::tree, ::byId, view)
     val leaks =
       AgloseLeaks(
         { emit(JsonObject(it + AgloseOtherApps.device(pkg))) },
@@ -120,6 +133,7 @@ internal class AgloseBridge(
     val first = !reads.containsKey(pkg)
     val read = read(pkg)
     read.ui.started(others.app(pkg))
+    read.reader.started(others.app(pkg))
     read.http.started(record = first && inspectNetwork)
     read.inspect.started()
   }
@@ -160,10 +174,11 @@ internal class AgloseBridge(
   /** Starts the app, on the data saved in [from] when there is one, and says `ready`. */
   fun start(fresh: Boolean, from: String? = null) {
     // This start's alone: a `restart` keeps the app's own data since, or clears it.
-    launched = started(fresh, more = from?.let { listOf(AgloseSnapshots.FROM, it) }.orEmpty())
-    google.started()
-    privacy.started(fresh)
-    read(others.first).http.started(record = inspectNetwork)
+    opened(
+      fresh,
+      more = from?.let { listOf(AgloseSnapshots.FROM, it) }.orEmpty(),
+      record = inspectNetwork,
+    )
     emit(
       JsonObject(
         info() +
@@ -236,6 +251,29 @@ internal class AgloseBridge(
   /** The app whose exit is this bridge's doing, not its own. */
   @Volatile private var retired: AgloseApp? = null
 
+  /**
+   * Starts the app and gives it its [state]: its process first, with no activity, so that the first
+   * screen finds the device as the state says. `Application.onCreate` has run by then.
+   */
+  private fun opened(
+    fresh: Boolean,
+    activity: Boolean = true,
+    more: List<String> = emptyList(),
+    record: Boolean = false,
+  ) {
+    val waits = activity && holds && state.isNotEmpty()
+    launched = started(fresh, activity && !waits, more)
+    google.started()
+    privacy.started(fresh)
+    size?.let(app::command)
+    read(others.first).http.started(record)
+    configured.apply(state)
+    if (!waits) return
+    val named = this.activity
+    if (named == null) shell.handle("launch", JsonObject(emptyMap()))
+    else app.shell(listOf("am", "start", "-W", "-n", named))
+  }
+
   private fun started(
     fresh: Boolean,
     activity: Boolean = true,
@@ -271,6 +309,7 @@ internal class AgloseBridge(
     started.installed?.follow { if (retired !== started) others.follow(it) }
     errors.started()
     read(others.first).inspect.started()
+    read(others.first).reader.started(started)
     findings.started(started)
     onStarted(started)
     return started
@@ -354,15 +393,7 @@ internal class AgloseBridge(
 
   private fun handle(request: JsonObject): JsonObject {
     val cmd = request.string("cmd") ?: throw IllegalArgumentException("`cmd` is required")
-    val allowed =
-      FIELDS[cmd]
-        ?: throw IllegalArgumentException(
-          "unknown command: $cmd (the aglose backend supports ${FIELDS.keys.joinToString()})",
-        )
-    val unsupported = request.keys - setOf("cmd", "id", "device") - allowed
-    require(unsupported.isEmpty()) {
-      "$cmd: the aglose backend does not take ${unsupported.sorted().joinToString()}"
-    }
+    refusal(cmd, request.keys)?.let { throw IllegalArgumentException(it) }
     others.check(cmd, request)
     return when (cmd) {
       in AgloseOtherApps.FIELDS -> others.foreground(request)
@@ -371,12 +402,13 @@ internal class AgloseBridge(
       "screenshot" -> screenshot(request)
       "hierarchy" -> buildJsonObject { put("nodes", JsonArray(nodes())) }
       "find" ->
-        nodes()
-          .filter { matches(it, ApksimBridge.selectorOf(request)) }
-          .let {
+        found()
+          .map { it to node(it) }
+          .filter { (_, node) -> matches(node, ApksimBridge.selectorOf(request)) }
+          .let { all ->
             buildJsonObject {
-              put("count", it.size)
-              put("nodes", JsonArray(it))
+              put("count", all.size)
+              put("nodes", JsonArray(withCovers(all)))
             }
           }
       "nodeAt" -> nodeAt(request)
@@ -430,6 +462,9 @@ internal class AgloseBridge(
       in AgloseFindings.FIELDS -> findings.handle(request).also { if (findings.watching()) watcher }
       in AgloseData.FIELDS -> data.handle(cmd, request)
       in AgloseInspect.FIELDS -> read(others.current(request)).inspect.handle(cmd, request)
+      in AgloseState.FIELDS -> configured.handle(request)
+      in AgloseScreenReader.FIELDS -> read(others.current(request)).reader.handle(request)
+      in AgloseFocus.FIELDS -> read(others.current(request)).focus.handle(request)
       in AgloseLeaks.FIELDS -> read(others.current(request)).leaks.handle(request)
       STRICT_MODE -> strictMode(request)
       in AgloseSnapshots.FIELDS -> snapshots.handle(request)
@@ -492,6 +527,7 @@ internal class AgloseBridge(
   private val backup =
     AgloseBackup(restart = { restart(keepData = false, reason = "restore", from = it) }) { app }
   private val surfaces = AgloseSurfaces { app }
+  private val configured = AgloseState(::handle)
 
   private fun info(): JsonObject {
     val info = app.info()
@@ -517,6 +553,11 @@ internal class AgloseBridge(
           put("round", info.round)
         },
       )
+      // None while the app starts, or for another process's screen.
+      runCatching { fingerprint() }
+        .getOrNull()
+        ?.ifEmpty { null }
+        ?.let { put("screenFingerprint", it) }
       others.describe(info.packageName).forEach { (key, value) -> put(key, value) }
     }
   }
@@ -567,6 +608,58 @@ internal class AgloseBridge(
     return buildJsonObject { put("node", node?.let(::node) ?: JsonNull) }
   }
 
+  private fun byId(): Map<String, JsonObject> =
+    found().associate { it.string("id").orEmpty() to node(it) }
+
+  private fun tree(): JsonObject = Json.parseToJsonElement(app.command("ui tree")).jsonObject
+
+  /**
+   * [all], each of them that something else would be tapped in place of with `coveredBy`: what a
+   * touch at its centre reaches first, when that takes touches and is neither it, in it nor around
+   * it. Two nodes of one Compose screen are its own business, as in the simulator.
+   */
+  private fun withCovers(all: List<Pair<JsonObject, JsonObject>>): List<JsonObject> {
+    if (all.isEmpty() || all.size > COVERS) return all.map { it.second }
+    val listed = found().associateBy { it.string("id") }
+    return all.map { (raw, node) ->
+      val id = raw.string("id") ?: return@map node
+      val at = bounds(raw)
+      val hit =
+        Json.parseToJsonElement(app.command("ui at ${at.centerX.toInt()} ${at.centerY.toInt()}"))
+      val front = hit as? JsonObject ?: return@map node
+      val paths =
+        (listOf(front) + (front["others"] as? JsonArray).orEmpty().map { it.jsonObject }).map {
+          (it["path"] as? JsonArray).orEmpty().map { part -> part.jsonPrimitive.content }
+        }
+      val cover = paths.firstNotNullOfOrNull { path ->
+        path.lastOrNull { listed[it]?.boolean("clickable") == true }?.let { it to path }
+      }
+      when {
+        cover == null || id in cover.second -> node
+        // Around it: a path to it goes through what takes the touch.
+        paths.any { id in it && cover.first in it } -> node
+        id.startsWith("c") && cover.first.startsWith("c") -> node
+        else -> JsonObject(node + ("coveredBy" to node(listed.getValue(cover.first)!!)))
+      }
+    }
+  }
+
+  /**
+   * What the screen is made of and not what it says, as the simulator's `info` has it. The two are
+   * not equal for one screen: apksim lists its nodes in its own way.
+   */
+  private fun fingerprint(): String {
+    val listed = byId()
+    fun shaped(node: JsonObject): List<JsonObject> {
+      val children = (node["children"] as? JsonArray).orEmpty().flatMap { shaped(it.jsonObject) }
+      val own = listed[node.string("id")]
+      return if (own == null) children
+      else listOf(JsonObject(own + ("children" to JsonArray(children))))
+    }
+    val windows = tree().getValue("windows").jsonArray.flatMap { shaped(it.jsonObject) }
+    return ScenarioPhoneSteps.screenFingerprint(JsonObject(mapOf("nodes" to JsonArray(windows))))
+  }
+
   private fun bounds(node: JsonObject): Rectangle {
     val (left, top, right, bottom) =
       node.getValue("bounds").jsonArray.map { it.jsonPrimitive.int() }
@@ -579,7 +672,15 @@ internal class AgloseBridge(
     from["desc"]?.let { put("desc", it) }
     (from["resId"] ?: from["testTag"])?.let { put("resourceId", it) }
     put("bounds", from.getValue("bounds"))
-    if (from.boolean("clickable") == true) put("flags", JsonArray(listOf(CLICKABLE)))
+    val actions = (from["actions"] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
+    val flags =
+      listOfNotNull(
+        CLICKABLE.takeIf { from.boolean("clickable") == true },
+        JsonPrimitive("longClickable").takeIf { "long-click" in actions },
+        JsonPrimitive("scrollable").takeIf { "scroll" in actions },
+        JsonPrimitive("editable").takeIf { from.boolean("field") == true },
+      )
+    if (flags.isNotEmpty()) put("flags", JsonArray(flags))
   }
 
   private fun matches(node: JsonObject, selector: Map<String, JsonPrimitive>): Boolean =
@@ -595,7 +696,8 @@ internal class AgloseBridge(
               it == value.content || it?.endsWith("/${value.content}") == true
             }
           "cls" -> node.string("cls") == value.content.substringAfterLast('.')
-          "clickable" -> ("flags" in node) == value.booleanOrNull
+          "clickable" ->
+            (CLICKABLE in (node["flags"] as? JsonArray).orEmpty()) == value.booleanOrNull
           else -> false
         }
       }
@@ -725,16 +827,11 @@ internal class AgloseBridge(
     val start = System.nanoTime()
     close()
     named.remove() // it was an app of the device that has ended
-    launched =
-      started(
-        fresh = !keepData,
-        activity,
-        from?.let { listOf(AgloseSnapshots.FROM, it.path) }.orEmpty(),
-      )
-    google.started()
-    privacy.started(fresh = !keepData)
-    size?.let(app::command)
-    read(others.first).http.started(record = false)
+    opened(
+      fresh = !keepData,
+      activity,
+      from?.let { listOf(AgloseSnapshots.FROM, it.path) }.orEmpty(),
+    )
     return buildJsonObject {
       put("reason", reason)
       put("keptData", keepData)
@@ -761,6 +858,9 @@ internal class AgloseBridge(
     private val CLICKABLE = JsonPrimitive("clickable")
     private const val DP_DPI = 160
     private const val MAX_NODES = 10_000
+
+    /** More than this many matches are a list, not something to tap. */
+    private const val COVERS = 20
     private const val LONG_PRESS_MS = 600
     private const val SWIPE_MS = 300
     private const val STILL_TIMEOUT_MS = 3_000
@@ -831,11 +931,27 @@ internal class AgloseBridge(
         AgloseFindings.FIELDS +
         AgloseInspect.FIELDS +
         AgloseLeaks.FIELDS +
+        AgloseState.FIELDS +
+        AgloseScreenReader.FIELDS +
+        AgloseFocus.FIELDS +
         mapOf(STRICT_MODE to setOf("op")) +
         AgloseSnapshots.FIELDS +
         AgloseBackup.FIELDS +
         AgloseReload.FIELDS +
         AgloseOtherApps.FIELDS
+
+    fun takes(command: String): Boolean = command in FIELDS
+
+    /** Why [command] with these [fields] is not answered, or null when it is. */
+    fun refusal(command: String, fields: Set<String>): String? {
+      val allowed =
+        FIELDS[command]
+          ?: return "unknown command: $command (the aglose backend supports " +
+            "${FIELDS.keys.joinToString()})"
+      val unsupported = fields - setOf("cmd", "id", "device") - allowed
+      if (unsupported.isEmpty()) return null
+      return "$command: the aglose backend does not take ${unsupported.sorted().joinToString()}"
+    }
 
     /** `watch` or `tv`: what a `--device` that is only a size is. */
     const val KIND = "--device-kind"
@@ -862,6 +978,7 @@ internal class AgloseBridge(
     const val GLASSES = "--glasses"
     const val CAR = "--car"
     const val RELAUNCH = "--relaunch"
+    const val SCREEN_READER = "--screen-reader"
     private const val PLUGIN = "--plugin"
     const val PLUGIN_OPTION = "--plugin-opt"
     private const val PLUGINS = "lib-apksim-plugins"
@@ -907,6 +1024,16 @@ internal class AgloseBridge(
           ?.also {
             runCatching { Findings.select(it) }.onFailure { e -> fail("$flag: ${e.message}") }
           }
+      val state =
+        listOf(
+            AgloseState.Entry("screenReader", JsonObject(mapOf("enabled" to JsonPrimitive(true)))),
+          )
+          .filter { SCREEN_READER in rest } +
+          runCatching {
+            val files = rest.flagValuesAll(AgloseState.FLAG).map(::File)
+            AgloseState.clock(AgloseState.read(files, value(AgloseState.DEVICE) ?: "phone")).second
+          }
+            .getOrElse { fail(it.message ?: "$it") }
       val watchOrTv = KIND in rest || value("--device") in NO_CAMERA
       // Data slots of its own, so `--fresh` never clears what the person's own apksim runs keep.
       val options =
@@ -986,6 +1113,9 @@ internal class AgloseBridge(
           canaries = marked,
           ownPlace = marked && "--location" in rest,
           apk = apk,
+          state = state,
+          activity = value("--activity"),
+          holds = CAR !in rest && "--watchface" !in rest && "--launcher" !in rest,
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
@@ -1055,7 +1185,8 @@ internal class AgloseBridge(
                                        [--project DIR [--module M] [--variant V]
                                         [--gradle-arg ARG]... [--live]]
                                        [--findings RULES [--findings-ignore RULES]]
-                                       [--strict-mode] [--detect-leaks]
+                                       [--strict-mode] [--detect-leaks] [--screen-reader]
+                                       [--state FILE]... [--state-device NAME]
                                        [--frames FILE] [--window]
                                        [--keep-alive | --relaunch] [--no-control]
        android-simulator aglose-bridge --install
@@ -1103,6 +1234,10 @@ ordinary options.
 --detect-leaks       analyse the activities that the app closed and still holds, as `leaks` events
 --privacy-canaries   mark the device's id, clipboard and place, and follow them (the `privacy`
                      command), in app data of its own; reads of personal data are listed as well
+--screen-reader      start with the screen reader on (the `screenReader` command)
+--state FILE         a device's state (JSON or YAML, repeatable): each section is a command and its
+                     arguments, applied before the first screen; --state-device (phone) is the name
+                     that its `devices` may have more for. Its `clock` is --clock and --timezone here
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`

@@ -236,12 +236,12 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--state`, `--screen-reader`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,
 stays in this simulator and says why, and `--backend robolectric` puts one launch
-back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the steps `browser`, `screenReader` and `focus`, and `waitFor: { screen: … }` have nothing behind them there, and a covered node is tapped at once. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) audits an app there with `--backend aglose`. `scenario` and `compare`'s other side always use this simulator.
+back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the step `browser` has nothing behind it there, and a `waitFor: { screen: … }` needs a fingerprint that this backend recorded. [`--state`](#device-state) sets the device up before the app's first screen (after its `Application.onCreate`; a car app, a watch face and an app under `--launcher` get it once they show), with every section whose command works there; a section or field that does not is refused by name at launch, and `configure` lists it as `skipped`. `screenReader` and `--screen-reader` are apksim's own reader, whose words and order can differ from this one's, on a build later than the pinned one; `focus` goes by Tab on a TV too. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) audits an app there with `--backend aglose`. `scenario` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
 
 [Live reload](#live-reload) there is simpler. `reload` and `--live` always have Gradle build the APK
@@ -346,8 +346,7 @@ error here too.
   drive), read and written in apksim's folders on this machine, and `clearData`, after which the app
   starts again with none.
 - `clock`: `time` (ISO-8601), `timeMillis`, `timeZone`, `frozen`, `reset`, and `advanceMs` up to
-  60000, which waits that long. A restarted app is started with it, and `--state` files are taken
-  when `clock` is all they set. `frozen` needs a build later than the pinned one. `startActivity`
+  60000, which waits that long. A restarted app is started with it. `frozen` needs a build later than the pinned one. `startActivity`
   takes `forceStop`: the app's process ends and comes back for that activity alone.
 - [Its databases and preferences](#databases-and-datastore): `db`, `datastore`, and `prefs` on
   SharedPreferences. A DataStore is only read there, and proto and MMKV stores are listed or left
