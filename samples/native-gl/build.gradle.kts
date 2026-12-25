@@ -28,8 +28,9 @@ android {
     externalNativeBuild { cmake { arguments += "-DANDROID_STL=none" } }
   }
   externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
-  // Uncompressed and page-aligned, as Unity's player ships its libraries.
-  packaging { jniLibs { useLegacyPackaging = false } }
+  // Extracted at install, with the manifest's extractNativeLibs: the loader opens the engine by its
+  // path in nativeLibraryDir, where a device has no file for a library left in the APK.
+  packaging { jniLibs { useLegacyPackaging = true } }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
