@@ -180,7 +180,7 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.asm.commons)
   implementation(libs.kotlin.metadata.jvm)
-  implementation("org.gradle:gradle-tooling-api:9.9.2")
+  implementation("org.gradle:gradle-tooling-api:9.9.4")
 
   // `launch --adb`: the emulator gRPC service Android Studio streams the display and input over.
   // The artifact's own transport is unshaded Netty; the shaded one keeps Netty off the classpath.
