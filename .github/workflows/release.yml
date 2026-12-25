@@ -36,7 +36,7 @@ jobs:
     steps:
       # Only the release PR's own merge commit cuts its release. Another push's run that starts
       # after that merge would otherwise race it for the same release, tagging its own older sha.
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
         if: >-
           ${{ !inputs.publish_tag
@@ -136,7 +136,7 @@ jobs:
           coo-maven-user: ${{ vars.COO_MAVEN_USER }}
           coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
           cache-read-only: true
@@ -343,7 +343,7 @@ jobs:
           coo-maven-user: ${{ vars.COO_MAVEN_USER }}
           coo-maven-token: ${{ secrets.COO_MAVEN_TOKEN }}
 
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
           cache-read-only: true
@@ -449,7 +449,7 @@ jobs:
       # it from the release before, on top of the merge: a second PR for the version just released
       # (#567 opened as a second 0.49.0), and a "cannot be reopened" error. That is a race this run
       # lost, not a failure: the merge's own run rebuilds the PR once its release is tagged.
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release-pr
         continue-on-error: true
         with:
