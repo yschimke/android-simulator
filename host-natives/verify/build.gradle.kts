@@ -66,7 +66,7 @@ val matrixSdkFfiAar =
 // Kotlin and coroutines (sqlcipher-android needs Kotlin too).
 val matrixSdkFfiRuntime =
   configurations.create("matrixSdkFfiRuntime") {
-    dependencies.add(project.dependencies.create("net.java.dev.jna:jna:5.18.1"))
+    dependencies.add(project.dependencies.create("net.java.dev.jna:jna:5.19.1"))
     dependencies.add(project.dependencies.create(libs.kotlinx.coroutines.core.get()))
   }
 // The sqlcipher-android release host-natives/sqlcipher builds libsqlcipher from: its JNI_OnLoad
