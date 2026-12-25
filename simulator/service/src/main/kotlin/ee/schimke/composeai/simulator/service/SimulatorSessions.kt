@@ -305,6 +305,9 @@ class SimulatorSessions(
      */
     internal val sideFrames = ConcurrentHashMap<Pair<SimulatorDevice, Int>, Frame>()
     internal val sideCapturedDirtyVersion = ConcurrentHashMap<Pair<SimulatorDevice, Int>, Long>()
+    /** The video of each device, and of its other displays by id ([video]). */
+    internal val videos = ConcurrentHashMap<Pair<SimulatorDevice, Int?>, SimulatorVideo>()
+    @Volatile internal var supportsVideo: Boolean = true
     @Volatile internal var supportsJpeg: Boolean = true
     @Volatile internal var supportsAudio: Boolean = true
     internal val frameLocks = SimulatorDevice.entries.associateWith { Any() }
@@ -412,6 +415,8 @@ class SimulatorSessions(
     val rawDigest: Boolean = false,
     /** For a [sideFrame], the display it shows; null for the device's view. */
     val display: Int? = null,
+    /** Of a [video] unit: whether a decoder can start from it. */
+    val key: Boolean = false,
   ) {
     /** Decoded image bytes, cached once across binary WebSocket viewers and REST callers. */
     val bytes: ByteArray by
@@ -1902,6 +1907,8 @@ class SimulatorSessions(
       session.dirtyVersion.clear()
       session.capturedDirtyVersion.clear()
       session.lastChangeAt.clear()
+      session.videos.clear()
+      session.supportsVideo = true
       session.supportsJpeg = true
       session.supportsAudio = true
       // Closed while its state was being saved: it stays closed (close() does not wait on this
@@ -2033,6 +2040,7 @@ class SimulatorSessions(
           shown.id == listed.first().id && session.displays[device]?.round == true,
         )
       session.frames.remove(device)
+      session.videos.remove(device to null)
       session.dirtyVersion.computeIfAbsent(device) { AtomicLong() }.incrementAndGet()
     }
     session.lastInputMillis = clock()
@@ -2299,7 +2307,7 @@ class SimulatorSessions(
         captured(dirtyVer)
         return store(cached.copy(takenAtMillis = startedAt))
       }
-      if (cached == null || cached.digest != digest) {
+      if (cached == null || cached.digest != digest && cached.digest != MOVED_ON) {
         session.lastChangeAt[device] = clock()
       }
       captured(dirtyVer)
@@ -2318,6 +2326,99 @@ class SimulatorSessions(
         .let(::store)
     }
   }
+
+  /**
+   * [device]'s screen as H.264 while it moves: the access units a viewer that has those up to
+   * [after] (null for none) still needs, oldest first, and none when nothing changed. As with
+   * [frame], one screenshot at a time per device serves every viewer: each unit is kept for those
+   * who have not had it. With [side], one of the [sideDisplays].
+   *
+   * Null when the session has no video: its simulator's host has no encoder, or it is paused. The
+   * viewer then takes [frame]s.
+   */
+  fun video(
+    session: Session,
+    device: SimulatorDevice,
+    after: Long?,
+    side: Int? = null,
+  ): List<Frame>? {
+    if (!session.supportsVideo || session.stage != SimulatorStage.LIVE) return null
+    val process = enter(session) ?: return null
+    try {
+      if (!process.alive) return null
+      synchronized(session.frameLocks.getValue(device)) {
+        val video = session.videos.computeIfAbsent(device to side) { SimulatorVideo() }
+        val startedAt = clock()
+        val dirty = session.dirtyVersion[device]?.get() ?: 0L
+        val needsKey = video.after(after) == null
+        if (
+          needsKey ||
+            dirty != video.dirtyVersion ||
+            startedAt - video.takenAtMillis >= frameIntervalFor(session) / 2
+        ) {
+          // A screen that viewers have as a lossless image needs no video until it moves again.
+          val image =
+            if (side != null) session.sideFrames[device to side] else session.frames[device]
+          val still = image?.takeIf {
+            it.codec == "png" && it.rawDigest && it.seq > (video.newest?.seq ?: 0)
+          }
+          val known = still ?: video.newest.takeUnless { needsKey }
+          val req = buildJsonObject {
+            put("cmd", "screenshot")
+            (side ?: session.viewDisplay[device])?.let { put("display", it) }
+            put("format", VIDEO_CODEC)
+            put("quality", STREAM_JPEG_QUALITY)
+            if (needsKey) put("key", true)
+            if (known != null) put("ifNoneMatch", known.digest)
+          }
+          val shot =
+            process.command(device, req, SCREENSHOT_TIMEOUT_MILLIS) as? JsonObject ?: return null
+          video.takenAtMillis = startedAt
+          video.dirtyVersion = dirty
+          if ((shot["unchanged"] as? JsonPrimitive)?.booleanOrNull != true) {
+            val data = (shot["data"] as? JsonPrimitive)?.contentOrNull
+            val digest = (shot["digest"] as? JsonPrimitive)?.contentOrNull
+            if (
+              (shot["codec"] as? JsonPrimitive)?.contentOrNull != VIDEO_CODEC ||
+                data == null ||
+                digest == null
+            ) {
+              // A simulator that has no encoder, or is older than this.
+              session.supportsVideo = false
+              session.videos.clear()
+              return null
+            }
+            if (digest != video.newest?.digest) session.lastChangeAt[device] = clock()
+            video.add(
+              Frame(
+                device = device,
+                seq = seq.incrementAndGet(),
+                pngBase64 = data,
+                widthPx = (shot["width"] as? JsonPrimitive)?.intOrNull ?: 0,
+                heightPx = (shot["height"] as? JsonPrimitive)?.intOrNull ?: 0,
+                digest = digest,
+                takenAtMillis = startedAt,
+                codec = VIDEO_CODEC,
+                rawDigest = true,
+                display = side,
+                key = (shot["key"] as? JsonPrimitive)?.booleanOrNull ?: false,
+              ),
+            )
+            // The image taken before it is behind the video now: the one a viewer gets once the
+            // screen rests is a new one, though the screen may be back where it was.
+            if (side != null)
+              session.sideFrames.computeIfPresent(device to side) { _, f -> f.movedOn() }
+            else session.frames.computeIfPresent(device) { _, f -> f.movedOn() }
+          }
+        }
+        return video.after(after).orEmpty()
+      }
+    } finally {
+      session.inFlight.decrementAndGet()
+    }
+  }
+
+  private fun Frame.movedOn(): Frame = copy(digest = MOVED_ON, takenAtMillis = 0, rawDigest = false)
 
   /**
    * Called with each device's startup screen: its first frame at least [STARTUP_SETTLE_MILLIS]
@@ -2662,6 +2763,10 @@ class SimulatorSessions(
     /** How long after motion stops before upgrading a JPEG streaming frame to lossless PNG. */
     internal const val SETTLE_UPGRADE_MILLIS = 250L
     internal const val STREAM_JPEG_QUALITY = 82
+    /** The `codec` of a [video] unit, and what a viewer's `hello` lists to be sent them. */
+    internal const val VIDEO_CODEC = "h264"
+    /** The digest of an image that video has gone past: it matches no screen. */
+    private const val MOVED_ON = ""
     private val RANDOM = SecureRandom()
 
     internal fun command(name: String) = JsonObject(mapOf("cmd" to JsonPrimitive(name)))

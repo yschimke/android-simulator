@@ -54,7 +54,11 @@ project(":simulator-chromium").projectDir = file("simulator/chromium")
 
 include(":simulator-findings")
 
+include(":simulator-screen-video")
+
 project(":simulator-findings").projectDir = file("simulator/findings")
+
+project(":simulator-screen-video").projectDir = file("simulator/screen-video")
 
 include(":simulator-plugin-api")
 

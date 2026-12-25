@@ -90,4 +90,24 @@ public class SessionScreenshotEncodingTest {
     assertEquals(4, jpgImg.getWidth());
     assertEquals(4, jpgImg.getHeight());
   }
+
+  @Test
+  public void h264WithoutAnEncoderIsAJpeg() throws Exception {
+    ScreenshotEncoder.CapturedFrame frame =
+        new ScreenshotEncoder.CapturedFrame(syntheticFrame(64, 64), 64, 64, 0, "h264", 82, null);
+    ee.schimke.composeai.simulator.video.ScreenVideo broken =
+        new ee.schimke.composeai.simulator.video.ScreenVideo(
+            arguments -> {
+              throw new java.io.IOException("no ffmpeg");
+            });
+    for (JSONObject reply :
+        new JSONObject[] {
+          ScreenshotEncoder.encode(frame, null, false), ScreenshotEncoder.encode(frame, broken, true)
+        }) {
+      assertEquals("jpeg", reply.getString("codec"));
+      assertFalse(reply.has("key"));
+      byte[] jpeg = Base64.getDecoder().decode(reply.getString("data"));
+      assertEquals(64, ImageIO.read(new ByteArrayInputStream(jpeg)).getWidth());
+    }
+  }
 }

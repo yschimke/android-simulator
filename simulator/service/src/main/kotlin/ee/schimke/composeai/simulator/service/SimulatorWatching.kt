@@ -8,7 +8,6 @@ import io.ktor.websocket.readText
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -152,7 +151,9 @@ data class SimulatorWatchLinkV1(
  * A watcher's socket. Server → client: `stage` (its name and label), `lane` (the app's [title],
  * each device's size and shape), binary frames as [binaryFramePacket] has them, `event` (pointer
  * input alone) and `ended`. Client → server: `{"type":"frameAck","seq":…}`, which paces the frames,
- * and `{"type":"visibility","visible":false}`, which stops them. Anything else is ignored.
+ * `{"type":"visibility","visible":false}`, which stops them, and what asks for them as video: a
+ * `hello` with its `codecs`, and `{"type":"requestFrame","video":"phone"}`. Anything else is
+ * ignored.
  *
  * It only looks: it does not attach to the session, so it neither wakes one that sleeps nor keeps
  * one going that its person has left.
@@ -169,7 +170,9 @@ internal suspend fun DefaultWebSocketServerSession.serveSimulatorWatcher(
   val stopped = Channel<Unit>(Channel.CONFLATED)
   val wake = Channel<Unit>(Channel.CONFLATED)
   val visible = AtomicBoolean(true)
-  val acked = AtomicLong(-1)
+  // A client that stops answering is tried again after a while, not left for good.
+  val window = FrameWindow(session.devices.size + 1, WATCH_ACK_TIMEOUT_MILLIS)
+  val video = ClientVideo(sessions, session)
   val watcher =
     SimulatorWatching.Watcher(
       name,
@@ -199,16 +202,13 @@ internal suspend fun DefaultWebSocketServerSession.serveSimulatorWatcher(
         var lastLane: Int? = null
         var said: String? = null
         val sent = HashMap<Pair<SimulatorDevice, Int?>, Long>()
-        val unacked = ArrayDeque<Long>()
-        var sentAt = 0L
         suspend fun show(frame: SimulatorSessions.Frame) {
           val key = frame.device to frame.display
           // Taken before sharing stopped, perhaps, and then not theirs to see.
           if (sent[key] == frame.seq || !watching.isHere(watcher)) return
           send(Frame.Binary(true, binaryFramePacket(frame)))
           sent[key] = frame.seq
-          unacked.addLast(frame.seq)
-          sentAt = System.currentTimeMillis()
+          window.sent(frame, System.currentTimeMillis())
         }
         while (isActive) {
           val tickStart = System.currentTimeMillis()
@@ -226,21 +226,20 @@ internal suspend fun DefaultWebSocketServerSession.serveSimulatorWatcher(
             sent.clear()
           }
           lastStage = stage
-          while (unacked.isNotEmpty() && unacked.first() <= acked.get()) unacked.removeFirst()
-          // A client that stops answering is tried again after a while, not left for good.
-          val stalled =
-            unacked.size > session.devices.size && tickStart - sentAt < WATCH_ACK_TIMEOUT_MILLIS
-          if (shown && visible.get() && !stalled) {
-            if (unacked.size > session.devices.size) unacked.clear()
+          if (shown && visible.get() && !window.full(tickStart)) {
             for (device in session.devices) {
-              val format = if (sessions.isActive(session, device)) "jpeg" else "png"
-              withContext(Dispatchers.IO) {
-                  runCatching { sessions.frame(session, device, format = format) }.getOrNull()
-                }
-                ?.let { show(it) }
-              for (side in sessions.sideDisplays(session, device)) {
+              for (side in listOf(null) + sessions.sideDisplays(session, device).map { it.id }) {
+                val units = video.units(device, side)
+                units?.forEach { show(it) }
+                // A page that has no picture yet needs one, though the screen it opened on rests.
+                if (units != null && (units.isNotEmpty() || device to side in sent)) continue
+                val format =
+                  if (units == null && sessions.isActive(session, device)) "jpeg" else "png"
                 withContext(Dispatchers.IO) {
-                    runCatching { sessions.sideFrame(session, device, side.id, format = format) }
+                    runCatching {
+                      if (side == null) sessions.frame(session, device, format = format)
+                      else sessions.sideFrame(session, device, side, format = format)
+                    }
                       .getOrNull()
                   }
                   ?.let { show(it) }
@@ -263,9 +262,11 @@ internal suspend fun DefaultWebSocketServerSession.serveSimulatorWatcher(
         when ((message["type"] as? JsonPrimitive)?.contentOrNull) {
           "frameAck" -> {
             val seq = (message["seq"] as? JsonPrimitive)?.longOrNull ?: continue
-            acked.accumulateAndGet(seq, ::maxOf)
+            window.acked(seq)
             wake.trySend(Unit)
           }
+          "hello" -> video.hello(message, binary = true)
+          "requestFrame" -> video.restarts(message)
           "visibility" -> {
             visible.set((message["visible"] as? JsonPrimitive)?.booleanOrNull ?: true)
             wake.trySend(Unit)

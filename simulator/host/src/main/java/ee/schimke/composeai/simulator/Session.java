@@ -19,6 +19,7 @@ import android.view.ViewConfiguration;
 import ee.schimke.composeai.simulator.inspect.HttpExchange;
 import ee.schimke.composeai.simulator.inspect.HttpInspector;
 import ee.schimke.composeai.simulator.inspect.NavigationInspector;
+import ee.schimke.composeai.simulator.video.ScreenVideo;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -30,8 +31,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -150,6 +153,9 @@ public final class Session {
             t.setDaemon(true);
             return t;
           });
+
+  /** Each display's video, for a viewer that streams it ({@code screenshot}, format h264). */
+  private final Map<Integer, ScreenVideo> videos = new HashMap<>();
 
   private Replies channel;
 
@@ -745,10 +751,18 @@ public final class Session {
         // point in the command stream, then hash and compress off the main thread.
         ScreenshotEncoder.CapturedFrame captured = captureInlineScreenshot(command);
         Object replyId = id;
+        // A viewer's video of this display: used on the encoder's thread alone.
+        int shown = displays.target(command);
+        boolean keyFrame = command.optBoolean("key");
         screenshotEncoder.execute(
             () -> {
               try {
-                replies.ok(replyId, ScreenshotEncoder.encode(captured));
+                ScreenVideo video =
+                    "h264".equals(captured.format()) && ScreenRecording.ffmpeg() != null
+                        ? videos.computeIfAbsent(
+                            shown, d -> new ScreenVideo(ScreenRecording::startFfmpeg))
+                        : null;
+                replies.ok(replyId, ScreenshotEncoder.encode(captured, video, keyFrame));
               } catch (Throwable t) {
                 replies.error(replyId, describe(t));
               }
@@ -2004,7 +2018,12 @@ public final class Session {
             Integer rotation =
                 displayId == android.view.Display.DEFAULT_DISPLAY ? display.rotation() * 90 : null;
             String rawFormat = c.optString("format", "png").toLowerCase(Locale.ROOT);
-            String format = "jpeg".equals(rawFormat) || "jpg".equals(rawFormat) ? "jpeg" : "png";
+            String format =
+                switch (rawFormat) {
+                  case "jpeg", "jpg" -> "jpeg";
+                  case "h264" -> "h264";
+                  default -> "png";
+                };
             int quality = Math.max(1, Math.min(100, c.optInt("quality", 82)));
             String ifNoneMatch = Protocol.string(c, "ifNoneMatch");
             return new ScreenshotEncoder.CapturedFrame(

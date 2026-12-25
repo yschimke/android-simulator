@@ -1286,6 +1286,91 @@ class SimulatorSessionsTest {
   }
 
   @Test
+  fun `a moving screen streams as video that every viewer can follow, and rests as a new png`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    val real = processOf(s)
+    var screen = "a"
+    val requests = mutableListOf<kotlinx.serialization.json.JsonObject>()
+    s.process =
+      object : SimulatorProcess by real {
+        override fun command(
+          device: SimulatorDevice,
+          command: kotlinx.serialization.json.JsonObject,
+          timeoutMillis: Long,
+        ): kotlinx.serialization.json.JsonElement? {
+          if ((command["cmd"] as? JsonPrimitive)?.content != "screenshot") {
+            return real.command(device, command, timeoutMillis)
+          }
+          requests += command
+          val format = (command["format"] as? JsonPrimitive)?.content ?: "png"
+          val key = command["key"] != null
+          return kotlinx.serialization.json.Json.parseToJsonElement(
+            if ((command["ifNoneMatch"] as? JsonPrimitive)?.content == screen) {
+              """{"unchanged":true,"digest":"$screen","width":540,"height":960}"""
+            } else {
+              """{"codec":"$format","data":"AAAA","digest":"$screen","width":540,"height":960,"key":$key}"""
+            },
+          )
+        }
+      }
+    fun video(after: Long?) = pool.video(s, SimulatorDevice.PHONE, after)!!
+
+    // The first unit is a key one.
+    now.addAndGet(50)
+    val first = video(null).single()
+    assertTrue(first.key)
+    assertEquals("h264", first.codec)
+
+    // Nothing moved: nothing to send.
+    now.addAndGet(50)
+    assertEquals(emptyList(), video(first.seq))
+
+    // One capture serves both viewers, the second of them a unit behind.
+    screen = "b"
+    now.addAndGet(50)
+    val second = video(first.seq).single()
+    assertTrue(!second.key)
+    val asked = requests.size
+    assertEquals(listOf(first, second), video(null))
+    assertEquals(asked, requests.size)
+    assertTrue(pool.isActive(s, SimulatorDevice.PHONE))
+
+    // At rest it is an image: a new one, though this screen was an image before.
+    now.addAndGet(SimulatorSessions.SETTLE_UPGRADE_MILLIS + 50)
+    assertTrue(!pool.isActive(s, SimulatorDevice.PHONE))
+    val rest = pool.frame(s, SimulatorDevice.PHONE)!!
+    assertEquals("png", rest.codec)
+    assertTrue(rest.seq > second.seq)
+    assertTrue(!pool.isActive(s, SimulatorDevice.PHONE), "the image is no movement")
+
+    // A touch that changes nothing makes no video of the screen the viewers have as an image.
+    now.addAndGet(2_000)
+    assertEquals(emptyList(), video(second.seq))
+    screen = "c"
+    now.addAndGet(2_000)
+    assertEquals(1, video(second.seq).size)
+    now.addAndGet(2_000)
+    assertTrue(pool.frame(s, SimulatorDevice.PHONE)!!.seq > rest.seq)
+  }
+
+  @Test
+  fun `a simulator that cannot encode video is asked once`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    now.addAndGet(50)
+    // The fake answers every screenshot with a PNG, as a simulator older than video does.
+    assertNull(pool.video(s, SimulatorDevice.PHONE, null))
+    assertTrue(!s.supportsVideo)
+    val asked = runtime.commands.size
+    now.addAndGet(50)
+    assertNull(pool.video(s, SimulatorDevice.PHONE, null))
+    assertEquals(asked, runtime.commands.size)
+  }
+
+  @Test
   fun `a command that finishes during a screenshot invalidates the frame cache immediately`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
     val s = start()
