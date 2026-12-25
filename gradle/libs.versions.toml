@@ -22,7 +22,7 @@ mcp-kotlin-sdk = "0.16.0"
 truth = "1.4.5"
 kotlin = "2.4.21"
 # samples/rive only: an Android app for the Rive simulator check.
-agp = "9.5.2"
+agp = "9.5.3"
 compose-bom-stable = "2026.09.00"
 activity-compose = "1.13.1"
 kotlinx-coroutines = "1.11.0"
