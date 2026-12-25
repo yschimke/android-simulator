@@ -654,7 +654,7 @@
   function attachSession(body) {
     session = body;
     audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
-    $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true; $('sim-backend-wrap').hidden = true; $('sim-live').hidden = false; $('sim-desktop').hidden = !!cfg.embed; $('sim-agent').hidden = !!cfg.embed; liveStage(null);
+    $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true; $('sim-backend-wrap').hidden = true; $('sim-live').hidden = false; $('sim-desktop').hidden = !!cfg.embed; $('sim-agent').hidden = !!cfg.embed; $('sim-watch').hidden = !!cfg.embed; liveStage(null);
     sessionDevices = (body.devices || []).concat(body.pending || []);
     renderPlan();
     connect();
@@ -846,6 +846,7 @@
         break;
       }
       case 'agents': agentsHere(m); break;
+      case 'watchers': watchersHere(m); break;
       case 'error': log('error: ' + (m.message || '')); break;
       case 'ended': if (session) forgetLaunch(session.sessionId); ended(m); break;
     }
@@ -3281,6 +3282,7 @@ if (s.canvas) {
       !$('sim-full').hidden && { group: 'View', label: 'Full screen', run: enterFull },
       on && { group: 'Session', label: audioEnabled ? 'Mute sound' : 'Unmute sound', keys: 'Alt+KeyM', run: toggleAudio },
       on && !cfg.embed && { group: 'Session', label: 'Share with an agent…', run: openShare },
+      on && !cfg.embed && { group: 'Session', label: 'Share a view-only link…', run: openWatching },
       on && !cfg.embed && { group: 'Session', label: 'Continue on desktop…', keys: 'Alt+KeyD', run: openHandoff },
       on && { group: 'Session', label: 'End session', run: stop },
       !on && !$('sim-start').disabled && { group: 'Session', label: 'Start', run: () => startDevices(available.filter((d) => plan.get(d).shown && plan.get(d).state === 'idle')) },
@@ -3451,34 +3453,75 @@ if (s.canvas) {
   function sharingReset() {
     sharing.shared = false; sharing.agents = []; agentsShown(); $('sim-agent').hidden = true;
     if ($('sim-share').open) $('sim-share').close();
+    watchers = []; watchersShown(); $('sim-watch').hidden = true;
+    if ($('sim-watching').open) $('sim-watching').close();
   }
   // An agent's input, where it landed: a ring for a tap, a line for a swipe, else a caption.
   function agentInput(device, e) {
     if (e.by !== 'agent') return;
     const s = screens.get(screenKey(device, e.display)) || screens.get(screenKey(device));
     if (!s || !s.screen || !s.w || !s.h) return;
-    const pct = (x, y) => [100 * Number(x) / s.w, 100 * Number(y) / s.h];
-    const name = e.name || 'Agent';
-    let mark, at = null;
-    if (e.cmd === 'swipe' && e.x1 != null && e.x2 != null) {
-      const [x1, y1] = pct(e.x1, e.y1), [x2, y2] = pct(e.x2, e.y2);
-      const NS = 'http://www.w3.org/2000/svg';
-      mark = document.createElementNS(NS, 'svg'); mark.setAttribute('class', 'agent-mark swipe');
-      const line = document.createElementNS(NS, 'line');
-      line.setAttribute('x1', x1 + '%'); line.setAttribute('y1', y1 + '%'); line.setAttribute('x2', x2 + '%'); line.setAttribute('y2', y2 + '%');
-      mark.appendChild(line); at = [x2, y2];
-    } else if ((e.cmd === 'tap' || e.cmd === 'longPress') && e.x != null && e.y != null) {
-      at = pct(e.x, e.y); mark = el('div', 'agent-mark tap'); mark.style.left = at[0] + '%'; mark.style.top = at[1] + '%';
-    }
-    const what = e.cmd === 'text' ? 'typed' : e.cmd === 'key' ? 'pressed ' + [].concat(e.key).join(' ') : at ? '' : e.cmd;
-    const label = el('div', 'agent-mark label' + (at ? '' : ' low'), name + (what ? ': ' + what : ''));
-    if (at) { label.style.left = Math.min(80, Math.max(20, at[0])) + '%'; label.style.top = Math.min(92, at[1]) + '%'; }
-    s.screen.querySelectorAll('.agent-mark').forEach((o) => o.remove());
-    const marks = mark ? [mark, label] : [label];
-    marks.forEach((o) => { o.setAttribute('aria-hidden', 'true'); s.screen.appendChild(o); });
-    setTimeout(() => marks.forEach((o) => o.remove()), 1600);
+    SimMarks.show(s.screen, s.w, s.h, e, e.name || 'Agent');
   }
   $('sim-agent').onclick = openShare;
+
+  // ---- Letting others watch it -------------------------------------------------------------------
+  // The person makes a link (POST …/watch) to a page that shows this session's screens and takes
+  // no input. The server says who is watching (`watchers`).
+  let watchers = [];
+  function watchRequest(method) {
+    return fetch(cfg.api + '/sessions/' + encodeURIComponent(session.sessionId) + '/watch', {
+      method, credentials: 'same-origin', headers: { 'X-Simulator-Session-Secret': session.secret },
+    });
+  }
+  async function openWatching() {
+    closeMenus();
+    if (!session || cfg.embed) return;
+    const body = $('sim-watching-body'); body.innerHTML = '';
+    body.appendChild(el('p', null, 'Making the link…'));
+    if (!$('sim-watching').open) $('sim-watching').showModal();
+    let r = null, res = {};
+    try { r = await watchRequest('POST'); res = await r.json().catch(() => ({})); } catch (_) { res = { reason: 'Could not reach the server.' }; }
+    body.innerHTML = '';
+    if (!r || !r.ok) { body.appendChild(el('p', 'error', res.reason || 'Could not share the session.')); return; }
+    const link = location.origin + res.path;
+    body.appendChild(el('p', 'muted', 'People who open this link see the screen live, and where you tap. They cannot control the app.'));
+    const code = el('code', 'cmd', link); code.id = 'sim-watching-link'; body.appendChild(code);
+    const row = el('div', 'row2');
+    const copy = el('button', 'primary', 'Copy link'); copy.type = 'button';
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch (_) { toast('The browser did not let the page copy; select the link instead.'); }
+    };
+    const stopIt = el('button', null, 'Stop sharing'); stopIt.type = 'button';
+    stopIt.onclick = async () => {
+      let done = false;
+      try { done = (await watchRequest('DELETE')).ok; } catch (_) {}
+      if (!done) { toast('Could not stop sharing: the server did not answer.'); return; }
+      $('sim-watching').close(); toast('Stopped sharing; the link no longer works');
+    };
+    row.append(copy, stopIt); body.appendChild(row);
+    const who = el('p', 'share-who'); who.id = 'sim-watching-who'; who.setAttribute('role', 'status'); body.appendChild(who);
+    body.appendChild(el('p', 'muted small', 'They sign in to this server first. The link works until you stop sharing or the session ends.'));
+    watchersShown();
+    copy.focus();
+  }
+  function watchersHere(m) {
+    const was = watchers;
+    watchers = Array.isArray(m.watchers) ? m.watchers.map(String) : [];
+    const came = watchers.filter((w) => !was.includes(w));
+    if (came.length) toast(came.join(', ') + (came.length === 1 ? ' is' : ' are') + ' watching');
+    watchersShown();
+  }
+  function watchersShown() {
+    const n = watchers.length, b = $('sim-watch'), who = $('sim-watch-who');
+    b.classList.toggle('on', n > 0);
+    who.hidden = !n; who.textContent = n;
+    b.title = n ? 'Watching: ' + watchers.join(', ') : 'Let other people watch this session, without controlling it';
+    b.setAttribute('aria-label', n ? b.title : 'Share a view-only link');
+    const line = $('sim-watching-who');
+    if (line) line.textContent = n ? 'Watching now: ' + watchers.join(', ') : 'Nobody is watching yet';
+  }
+  $('sim-watch').onclick = openWatching;
 
   // ---- Moving to and from the desktop app -------------------------------------------------------
   // "Continue on desktop" makes a one-time code (POST …/handoff) and opens the desktop app with

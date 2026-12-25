@@ -140,6 +140,7 @@ internal fun simulatorViewerBody(
       </span>
       <button id="sim-audio" class="audio-btn icon-btn" type="button" hidden aria-pressed="false" aria-label="Unmute sound" title="Sound muted — click to unmute"><svg class="ico ico-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="m11 6 3 4m0-4-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><svg class="ico ico-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2m2-7.2a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
       <button id="sim-agent" class="icon-btn agent-btn" type="button" hidden title="Share this session with an agent, which drives it with you" aria-label="Share with an agent">$ICON_AGENT<span id="sim-agent-who" hidden></span></button>
+      <button id="sim-watch" class="icon-btn agent-btn" type="button" hidden title="Let other people watch this session, without controlling it" aria-label="Share a view-only link">$ICON_WATCH<span id="sim-watch-who" hidden></span></button>
       <button id="sim-desktop" class="icon-btn" type="button" hidden title="Continue in the desktop app: stream this session, or run it on your computer" aria-label="Continue on desktop">$ICON_DESKTOP</button>
       <button id="sim-full" class="icon-btn" type="button" hidden title="Run the phone full screen, at this screen's own size" aria-label="Full screen">$ICON_FULL</button>
       <button id="sim-more" class="icon-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="Commands, shortcuts and layout">$ICON_MORE</button>
@@ -218,10 +219,39 @@ internal fun simulatorViewerBody(
   <dialog id="sim-keys" class="keys-help" aria-labelledby="sim-keys-title"><h2 id="sim-keys-title">Keyboard and mouse</h2><div id="sim-keys-body"></div><form method="dialog"><button class="primary">Close</button></form></dialog>
   <dialog id="sim-handoff" class="handoff" aria-labelledby="sim-handoff-title"><h2 id="sim-handoff-title">Continue on desktop</h2><div id="sim-handoff-body"></div><form method="dialog"><button id="sim-handoff-close">Close</button></form></dialog>
   <dialog id="sim-share" class="handoff" aria-labelledby="sim-share-title"><h2 id="sim-share-title">Share with an agent</h2><div id="sim-share-body"></div><form method="dialog"><button id="sim-share-close">Close</button></form></dialog>
+  <dialog id="sim-watching" class="handoff" aria-labelledby="sim-watching-title"><h2 id="sim-watching-title">Share a view-only link</h2><div id="sim-watching-body"></div><form method="dialog"><button id="sim-watching-close">Close</button></form></dialog>
 </main>
 <script type="application/json" id="sim-config">$config</script>
 <script src="${SimulatorWebAssets.url("gestures.js")}"></script>
+<script src="${SimulatorWebAssets.url("marks.js")}"></script>
 <script src="${SimulatorWebAssets.url("viewer.js")}"></script>"""
+}
+
+/**
+ * The page a view-only link opens (`watch.js`): a session's screens and nothing to control them
+ * with. [signIn] is set for a visitor who has to sign in first; the script keeps the link's token
+ * across it, as a fragment is not sent along.
+ */
+internal fun simulatorWatchBody(signIn: SimulatorSignIn?): String {
+  val gate =
+    signIn?.let {
+      """<p id="watch-signin" class="message">Sign in to watch this session. """ +
+        """<a class="button primary" href="${html(it.startPath)}?return=%2Fwatch">${html(it.label)}</a></p>"""
+    } ?: ""
+  return """
+<main class="sim page watching">
+  <header class="bar topbar">
+    <div class="ident"><strong id="watch-title">Shared session</strong>
+      <span id="watch-live" class="live-pill" hidden><i aria-hidden="true"></i><span>Live</span></span>
+      <span class="view-only">View only</span>
+    </div>
+  </header>
+  $gate
+  <p id="watch-message" class="message" role="status" hidden></p>
+  <section id="watch-devices" class="devices" aria-label="Devices"></section>
+</main>
+<script src="${SimulatorWebAssets.url("marks.js")}"></script>
+<script src="${SimulatorWebAssets.url("watch.js")}"></script>"""
 }
 
 private const val ICON_CAMERA =
@@ -236,6 +266,9 @@ private const val ICON_CARET =
 // Two pointers on one screen: a person's and an agent's.
 private const val ICON_AGENT =
   """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5 6 11l1.3-3.7L11 6Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="m9 9 1.7 4.6.8-2.1 2.1-.8Z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>"""
+// An eye: people who only watch.
+private const val ICON_WATCH =
+  """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8S4 3.8 8 3.8 14.4 8 14.4 8 12 12.2 8 12.2 1.6 8 1.6 8Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>"""
 private const val ICON_DESKTOP =
   """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="2.5" width="12.4" height="8.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 13.8h4M8 11v2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>"""
 private const val ICON_FULL =

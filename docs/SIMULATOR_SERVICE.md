@@ -101,7 +101,7 @@ Robolectric is not a sandbox: the app's code runs in an ordinary JVM on this hos
 3. **A session is a capability.** Its 32-byte secret, returned only to its starter, is required by
    its socket and every per-session route, whatever else the route checks. Its holder can
    make one more, narrower and revocable, for an agent
-   ([below](#sharing-a-session-with-an-agent)).
+   ([below](#sharing-a-session-with-an-agent)), and one that only [watches](#letting-others-watch).
 4. **Optional jail.** `simulator.sandbox` takes the playground's profiles (`unshare`, `bwrap`,
    `systemd`, `strict`, `custom:`) and wraps the CLI process tree in it, with the state directory the
    one writable path (the CLI's home and conversion cache, so conversions persist). The argv and
@@ -477,6 +477,29 @@ stops it. The token is in the link's fragment, so opening or previewing the link
   signed-in member started from the service's own page, besides the operator tier. `clear` is not,
   and guests and embeds have no logs.
 - **An embed cannot share**: `403`.
+
+### Letting others watch
+
+**Share a view-only link** (the eye) lets other people see a session live without controlling it.
+`POST …/sessions/{id}/watch` (the session's secret) answers `{"path":"/watch#<session>.<token>"}`:
+the same link until `DELETE …/sessions/{id}/watch` stops it, then a new one. `GET /watch` is the
+page it opens; the token stays in the fragment, which that page's script keeps in the tab while the
+visitor signs in.
+
+- **A watcher signs in** to the service, as a member or a guest, or is the operator. The link then
+  shows them this one session, whatever the app's own `access`: whoever started it chose to.
+- **They only look.** The token opens one socket, `…/sessions/{id}/watch/ws?token=…`, and no other
+  route. That socket sends `stage`, `lane` (sizes and names), binary frames, the taps and swipes of
+  the person and their agents, and `ended`. It takes `frameAck` and `visibility`, which pace that
+  watcher's own frames, and ignores everything else. Typed text, keys, logs and the app's events are
+  not sent; what is on screen is. Sound is not sent.
+- **Watching does not count as use.** A session pauses, sleeps and ends as it would with nobody
+  watching; the page then shows its last picture until its owner is back.
+- **The person sees who is watching**, by account name (`{"type":"watchers","shared":…,"watchers":[…]}`
+  on their socket). At most 20 pages watch a session.
+- **Stopping is immediate**, as for an agent, and leaves an agent's link as it is. An agent can
+  neither make nor stop this link, an embed has none (`403`), and a server without a sign-in makes
+  none (`409`).
 
 ## From the command line
 

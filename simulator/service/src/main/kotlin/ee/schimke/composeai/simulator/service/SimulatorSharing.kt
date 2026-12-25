@@ -61,6 +61,9 @@ internal class SimulatorSharing(private val clock: () -> Long = System::currentT
   private val callers = ConcurrentHashMap<String, Long>()
   private val inputs = SessionInputs(clock)
 
+  /** Its other link, for people who only watch. */
+  val watching = SimulatorWatching()
+
   val shared: Boolean
     get() = token != null
 
@@ -129,7 +132,8 @@ internal class SimulatorSharing(private val clock: () -> Long = System::currentT
 
   /**
    * [actor] did [message] on [device], with [result]: tells the others, as an `input` event. An
-   * agent's input goes to everyone else; a person's to the agents, who cannot see their hand.
+   * agent's input goes to everyone else; a person's to the agents, who cannot see their hand. Those
+   * [watching] are shown where either pointed.
    */
   fun input(
     actor: SimulatorActor,
@@ -140,7 +144,7 @@ internal class SimulatorSharing(private val clock: () -> Long = System::currentT
     val others = members.filterKeys {
       it !== actor && if (it.agent) admits(it.token) else actor.agent
     }
-    if (others.isEmpty()) return
+    if (others.isEmpty() && watching.isEmpty) return
     val done =
       inputs.describe(
         // By who, not by actor: a REST client's touches come in requests of their own.
@@ -149,20 +153,17 @@ internal class SimulatorSharing(private val clock: () -> Long = System::currentT
         message,
         result as? JsonObject,
       ) ?: return
+    val input = buildMap {
+      put("event", JsonPrimitive("input"))
+      put("by", JsonPrimitive(if (actor.agent) "agent" else "person"))
+      if (actor.agent) put("name", JsonPrimitive(actor.name ?: AGENT))
+      putAll(done)
+    }
+    watching.input(device, input)
     val event = buildJsonObject {
       put("type", "event")
       put("device", device.id)
-      put(
-        "event",
-        JsonObject(
-          buildMap {
-            put("event", JsonPrimitive("input"))
-            put("by", JsonPrimitive(if (actor.agent) "agent" else "person"))
-            if (actor.agent) put("name", JsonPrimitive(actor.name ?: AGENT))
-            putAll(done)
-          },
-        ),
-      )
+      put("event", JsonObject(input))
     }
       .toString()
     others.values.forEach { runCatching { it.deliver(event) } }

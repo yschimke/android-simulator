@@ -1462,6 +1462,8 @@ class ServeSimulatorRoutesTest {
 
   private companion object {
     const val TOKEN = "operator-token"
+    /** What the service itself asks the simulator to show a session. */
+    val READS = setOf("screenshot", "audio", "info", "display")
     const val ADB_CONFIG = """{"adb":true,"adbUsers":["octocat"]}"""
   }
 
@@ -2232,6 +2234,174 @@ class ServeSimulatorRoutesTest {
       page.cancel()
       agent.cancel()
     }
+  }
+
+  /** The person's view-only link: its token. */
+  private fun watchLink(started: JsonObject): String {
+    val (code, text) =
+      call(
+        started.text("statusPath") + "/watch",
+        "POST",
+        headers = mapOf(SIMULATOR_SECRET_HEADER to started.text("secret")!!),
+      )
+    assertEquals(200, code, text)
+    val (id, token) = json(text).text("path")!!.removePrefix("/watch#").split('.')
+    assertEquals(started.text("sessionId"), id)
+    return token
+  }
+
+  /** A watcher's socket and what it is sent, a frame as its header. */
+  private fun watcher(
+    started: JsonObject,
+    token: String,
+  ): Pair<WebSocket, LinkedBlockingQueue<JsonObject>> {
+    val messages = LinkedBlockingQueue<JsonObject>()
+    val path = started.text("statusPath")
+    val socket =
+      client.newWebSocket(
+        Request.Builder().url("ws://127.0.0.1:$port$path/watch/ws?token=$token").build(),
+        object : WebSocketListener() {
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            messages += json(text)
+          }
+
+          override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+            val length = bytes.asByteBuffer().short.toInt()
+            messages +=
+              JsonObject(
+                json(bytes.substring(2, 2 + length).utf8()) + ("type" to JsonPrimitive("frame")),
+              )
+          }
+        },
+      )
+    return socket to messages
+  }
+
+  @Test
+  fun `a view-only link shows the session and nothing it is sent reaches the app`() {
+    start()
+    registerPair()
+    signedIn = "github:octocat"
+    val started = startSession("phone").second
+    awaitLive(started)
+    val path = started.text("statusPath")!!
+    val token = watchLink(started)
+    assertEquals(token, watchLink(started), "the same link until it is stopped")
+    val (page, toPage) = socket(started, started.text("secret")!!)
+    val (watch, toWatcher) = watcher(started, token)
+    try {
+      val lane = toWatcher.await("the lane") { it.text("type") == "lane" }
+      assertFalse(started.text("secret")!! in lane.toString())
+      toWatcher.await("a frame") { it.text("type") == "frame" && it.text("device") == "phone" }
+      toPage.await("who is watching") {
+        it.text("type") == "watchers" && "octocat" in it["watchers"].toString()
+      }
+
+      // Everything the session's own socket would act on.
+      val before = runtime.commands.count { it.command.text("cmd") !in READS }
+      for (message in
+        listOf(
+          """{"type":"command","id":1,"cmd":"tap","x":1,"y":2}""",
+          """{"type":"command","cmd":"text","text":"hi"}""",
+          """{"type":"record","action":"start"}""",
+          """{"type":"view","device":"phone","display":1}""",
+          """{"type":"wake"}""",
+          """{"type":"audio","enabled":true}""",
+        )) {
+        watch.send(message)
+      }
+      // The person's own tap comes after them, and is shown where it landed; what they type is not.
+      page.send("""{"type":"command","cmd":"text","text":"hunter2"}""")
+      page.send("""{"type":"command","cmd":"key","key":"ENTER"}""")
+      page.send("""{"type":"command","id":2,"cmd":"tap","x":30,"y":40}""")
+      val seen = toWatcher.await("the first input") { it.input() != null }.input()!!
+      assertEquals("tap", seen.text("cmd"))
+      assertEquals("30", seen.text("x"))
+      assertEquals("person", seen.text("by"))
+      val after = runtime.commands.filter { it.command.text("cmd") !in READS }.drop(before)
+      assertEquals(listOf("text", "key", "tap"), after.map { it.command.text("cmd") })
+      assertEquals("30.0", after.last().command.text("x"))
+
+      // The token opens nothing else: not the session's socket, nor any of its routes.
+      val holder = mapOf(SIMULATOR_SECRET_HEADER to token)
+      val tap = """{"cmd":"tap","x":10,"y":20}""".toByteArray()
+      assertEquals(404, call(path, headers = holder).first)
+      assertEquals(404, call("$path/commands", "POST", tap, headers = holder).first)
+      assertEquals(404, call("$path/screenshot", headers = holder).first)
+      assertEquals(404, call("$path/agent", "POST", headers = holder).first)
+      assertEquals(404, call("$path/watch", "POST", headers = holder).first)
+      assertEquals(404, call(path, "DELETE", headers = holder).first)
+      val (other, toOther) = socket(started, token)
+      Thread.sleep(200)
+      assertTrue(toOther.isEmpty(), "$toOther")
+      other.cancel()
+
+      // An agent may not make or stop the link; the person may, and it ends at once.
+      val agent = mapOf(SIMULATOR_SECRET_HEADER to share(started).second)
+      assertEquals(403, call("$path/watch", "POST", headers = agent).first)
+      assertEquals(403, call("$path/watch", "DELETE", headers = agent).first)
+      val owner = mapOf(SIMULATOR_SECRET_HEADER to started.text("secret")!!)
+      assertEquals(204, call("$path/watch", "DELETE", headers = owner).first)
+      val ended = toWatcher.await("the end") { it.text("type") == "ended" }
+      assertEquals("simulator_share_stopped", ended.text("code"))
+      assertTrue(token != watchLink(started), "another link once shared again")
+      val (late, toLate) = watcher(started, token)
+      assertEquals("simulator_session_unknown", toLate.await("no") { true }.text("code"))
+      late.cancel()
+      // Nor does the agent's token, or the session's own secret, open the watchers' socket.
+      for (wrong in listOf(agent.values.single(), started.text("secret")!!)) {
+        val (socket, told) = watcher(started, wrong)
+        assertEquals("simulator_session_unknown", told.await("no") { true }.text("code"))
+        socket.cancel()
+      }
+    } finally {
+      page.cancel()
+      watch.cancel()
+    }
+  }
+
+  @Test
+  fun `watching takes a sign-in, and does not keep the session going`() {
+    start()
+    registerPair()
+    signedIn = "github:octocat"
+    val started = startSession("phone").second
+    awaitLive(started)
+    val token = watchLink(started)
+    val session = assertNotNull(simulator!!.sessions.get(started.text("sessionId")!!))
+    val (watch, toWatcher) = watcher(started, token)
+    toWatcher.await("a frame") { it.text("type") == "frame" }
+    assertEquals(0, session.sockets.get())
+    assertNotNull(session.detachedSinceMillis)
+    simulator!!.sessions.close(session.id)
+    assertEquals(
+      "simulator_session_ended",
+      toWatcher.await("the end") { it.text("type") == "ended" }.text("code"),
+    )
+    watch.cancel()
+
+    signedIn = null
+    // Nobody could open a link here, so none is made.
+    val other = startSession("phone").second
+    val owner = mapOf(SIMULATOR_SECRET_HEADER to other.text("secret")!!)
+    assertEquals(409, call(other.text("statusPath") + "/watch", "POST", headers = owner).first)
+    // And one made before is no use to somebody signed out.
+    signedIn = "github:octocat"
+    val made = watchLink(other)
+    signedIn = null
+    val (out, toOut) = watcher(other, made)
+    assertEquals("simulator_sign_in_required", toOut.await("no") { true }.text("code"))
+    out.cancel()
+  }
+
+  @Test
+  fun `the watch page asks a signed-out visitor to sign in and come back`() {
+    start(signIn = SimulatorSignIn("/auth/github/start", "/auth/github/logout"))
+    val (code, out) = call("/watch")
+    assertEquals(200, code)
+    assertContains(out, "/auth/github/start?return=%2Fwatch")
+    signedIn = "github:octocat"
+    assertFalse("/auth/github/start" in call("/watch").second)
   }
 
   @Test
