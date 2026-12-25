@@ -158,7 +158,7 @@ okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 shark-android = { module = "com.squareup.leakcanary:shark-android", version.ref = "shark" }
 # Bouncy Castle's provider, which lib-robolectric/ carries through Robolectric: for :simulator-core's tests
 # of AndroidPbeProvider. Kept at the version Robolectric resolves.
-bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version = "1.86" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version = "1.87" }
 playwright = { module = "com.microsoft.playwright:playwright", version.ref = "playwright" }
 # What play-services-wearable 19.0.0 depends on: the apksim peer compiles against it.
 play-services-base = { module = "com.google.android.gms:play-services-base", version = "18.11.1" }
