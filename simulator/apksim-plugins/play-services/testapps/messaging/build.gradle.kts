@@ -15,5 +15,5 @@ dependencies {
   val client = providers.gradleProperty("messagingClient").getOrElse("26.0.3")
   "implementation"("com.google.firebase:firebase-messaging:$client")
   // What the client asks Play services through; here because a test asks it as the newer Firebase releases do
-  "implementation"("com.google.android.gms:play-services-cloud-messaging:17.4.0")
+  "implementation"("com.google.android.gms:play-services-cloud-messaging:17.5.0-eap01")
 }
