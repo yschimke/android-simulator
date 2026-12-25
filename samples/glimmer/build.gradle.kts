@@ -30,9 +30,9 @@ android {
 }
 
 dependencies {
-  implementation("androidx.xr.glimmer:glimmer:1.0.0-alpha23")
-  implementation("androidx.xr.glimmer:glimmer-google-fonts:1.0.0-alpha23")
-  implementation("androidx.xr.projected:projected:1.0.0-alpha15")
+  implementation("androidx.xr.glimmer:glimmer:1.0.0-alpha24")
+  implementation("androidx.xr.glimmer:glimmer-google-fonts:1.0.0-alpha24")
+  implementation("androidx.xr.projected:projected:1.0.0-alpha16")
   implementation("androidx.navigation3:navigation3-runtime:1.2.2")
   implementation("androidx.navigation3:navigation3-ui:1.2.2")
   implementation(platform(libs.compose.bom.stable))
@@ -40,5 +40,5 @@ dependencies {
   implementation(libs.compose.foundation)
   implementation("androidx.compose.ui:ui-tooling")
   implementation(libs.activity.compose)
-  implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
+  implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
 }

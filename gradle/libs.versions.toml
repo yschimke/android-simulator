@@ -68,7 +68,7 @@ wear-watchface = "1.2.1"
 # Jetpack XR's groups release apart, so a shared version can name one that a group does not have.
 androidx-xr-arcore = "1.0.0"
 androidx-xr-runtime = "1.0.0"
-androidx-xr-scenecore = "1.0.0"
+androidx-xr-scenecore = "1.0.1"
 
 [libraries]
 androidx-collection = { module = "androidx.collection:collection", version.ref = "androidx-collection" }
@@ -81,7 +81,7 @@ androidx-test-rules = { module = "androidx.test:rules", version = "1.7.0" }
 androidx-test-runner = { module = "androidx.test:runner", version = "1.7.0" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 androidx-activity = { module = "androidx.activity:activity", version.ref = "activity-compose" }
-car-app = { module = "androidx.car.app:app", version = "1.7.0" }
+car-app = { module = "androidx.car.app:app", version = "1.8.0" }
 play-services-wearable = { module = "com.google.android.gms:play-services-wearable", version = "19.0.0" }
 play-services-maps = { module = "com.google.android.gms:play-services-maps", version = "19.2.0" }
 compose-bom-stable = { module = "androidx.compose:compose-bom", version.ref = "compose-bom-stable" }

@@ -31,5 +31,5 @@ dependencies {
   implementation(libs.compose.foundation)
   implementation(libs.compose.material3)
   implementation(libs.activity.compose)
-  implementation("androidx.work:work-runtime-ktx:2.10.1")
+  implementation("androidx.work:work-runtime-ktx:2.12.0")
 }
