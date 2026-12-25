@@ -145,8 +145,6 @@ class SimulatorKeptData(
     wanted: () -> Boolean = { true },
   ): Boolean {
     if (data.isEmpty()) return false
-    val total = data.values.sumOf { it.second.size.toLong() }
-    if (total > policy.maxBytes) throw IOException("the app's data is over this server's limit")
     val described = data.mapValues { (device, kept) ->
       val (build, zip) = kept
       val sha = shaOf(build.apk)
@@ -161,6 +159,12 @@ class SimulatorKeptData(
     val dir = dir(account, appId)
     synchronized(lock) {
       if (!wanted()) return false
+      // A session of one device leaves what another's kept, and all of it is one entry.
+      val devices =
+        read(dir)?.takeUnless(::expired)?.devices.orEmpty() + described.mapKeys { it.key.id }
+      if (devices.values.sumOf { it.bytes } > policy.maxBytes) {
+        throw IOException("the app's data is over this server's limit")
+      }
       privateDirectory(dir)
       try {
         for ((device, kept) in data) {
@@ -173,8 +177,7 @@ class SimulatorKeptData(
             appId = appId,
             savedAtMillis = now,
             usedAtMillis = now,
-            devices =
-              read(dir)?.takeUnless(::expired)?.devices.orEmpty() + described.mapKeys { it.key.id },
+            devices = devices,
           ),
         )
       } finally {

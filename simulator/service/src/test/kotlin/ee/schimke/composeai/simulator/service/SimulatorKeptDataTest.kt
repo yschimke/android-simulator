@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -164,6 +165,16 @@ class SimulatorKeptDataTest {
     store.keep("github:2", data = "x".repeat(24))
     assertEquals(listOf("c"), store.list("github:1").map { it.appId })
     assertNotNull(store.phone("github:2"))
+  }
+
+  @Test
+  fun `a save that takes the app over the limit, other devices counted, leaves what was kept`() {
+    val store = store(SimulatorKeptData.Policy(maxBytes = 10))
+    store.keep("github:1", data = "x".repeat(6))
+    val watch = mapOf(SimulatorDevice.WATCH to (build("w1 by acme") to ByteArray(6)))
+    assertFailsWith<java.io.IOException> { store.save("github:1", "demo", watch) }
+    assertEquals(6, store.list("github:1").single().bytes)
+    assertEquals("x".repeat(6), store.phone("github:1"))
   }
 
   @Test

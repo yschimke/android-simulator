@@ -114,6 +114,24 @@ class SimulatorSessionsTest {
   }
 
   @Test
+  fun `whoever ended a session may stop waiting, and the next one still waits`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 8))
+    exports("one")
+    val first = keeping()
+    boot(first)
+    val saved =
+      synchronized(first) {
+        // The save needs this lock, so it is still to come.
+        pool.close(first.id)!!.cancel(true)
+        val next = keeping()
+        Thread.sleep(200)
+        assertTrue(runtime.launches.none { it.sessionId == next.id }, "it did not wait")
+        next
+      }
+    assertEquals(mapOf(SimulatorDevice.PHONE to "one"), restored(saved))
+  }
+
+  @Test
   fun `a hibernated session wakes with its app data`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 8))
     exports("asleep")

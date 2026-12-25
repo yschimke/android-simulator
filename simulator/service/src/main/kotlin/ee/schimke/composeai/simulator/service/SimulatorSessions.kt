@@ -2641,7 +2641,8 @@ class SimulatorSessions(
     session.listeners.clear()
     onLog("serve: simulator session $id ended (was ${was.id}): $why")
     pump()
-    return saving
+    // A copy: a caller that stops waiting cancels its own, not what the next session waits for.
+    return saving?.copy()
   }
 
   /** Keeps a closed [session]'s app data if its app was up, then ends its process. */
