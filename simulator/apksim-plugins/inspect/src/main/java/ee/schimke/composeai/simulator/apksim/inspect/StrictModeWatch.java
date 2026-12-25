@@ -1,12 +1,8 @@
 package ee.schimke.composeai.simulator.apksim.inspect;
 
-import android.app.Application;
 import android.os.StrictMode;
 import android.os.strictmode.Violation;
-import dev.apksim.plugin.ApksimPlugin;
 import java.lang.reflect.Field;
-import java.security.CodeSource;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,13 +29,7 @@ final class StrictModeWatch {
   private static StrictMode.ThreadPolicy threadBefore;
   private static StrictMode.VmPolicy vmBefore;
 
-  private static Application app;
-
   private StrictModeWatch() {}
-
-  static void install(Application application) {
-    app = application;
-  }
 
   private static final class Kept {
     final String type, message, thread;
@@ -139,22 +129,12 @@ final class StrictModeWatch {
   }
 
   private static boolean kept(Violation v, StackTraceElement[] trace, boolean opened) {
-    List<String> stack = new ArrayList<>();
-    int app = -1;
-    for (StackTraceElement f : trace) {
-      String c = f.getClassName();
-      // An instrumented framework method runs as a copy ($$robo$$...) under a frame of its own name.
-      if (f.getMethodName().contains("$$robo$$") || stack.isEmpty() && reports(c) || shadow(c)) continue;
-      if (!platform(c)) {
-        if (ours(c)) break;
-        if (app < 0) app = stack.size();
-      }
-      stack.add(f.toString());
-    }
-    if (app < 0) return false;
+    AppStack at = AppStack.of(trace, StrictModeWatch::reports);
+    if (at == null) return false;
     // One entry a place in the app: opening a database reads the disk ten times over. What was left open is told apart whole.
-    String type = v.getClass().getSimpleName(), key = type + "\n" + String.join("\n", stack.subList(opened ? 0 : app, stack.size()));
-    if (stack.size() > MAX_FRAMES) stack = List.copyOf(stack.subList(0, MAX_FRAMES));
+    String type = v.getClass().getSimpleName();
+    String key = type + "\n" + (opened ? String.join("\n", at.stack) : at.place());
+    List<String> stack = at.first(MAX_FRAMES);
     synchronized (KEPT) {
       Kept k = KEPT.get(key);
       if (k == null) {
@@ -172,34 +152,5 @@ final class StrictModeWatch {
     return c.startsWith("android.os.StrictMode") || c.startsWith("android.os.strictmode.") || c.startsWith("dalvik.system.BlockGuard")
         || c.startsWith("dalvik.system.CloseGuard") || c.equals("libcore.io.BlockGuardOs") || c.equals("java.lang.Throwable")
         || c.equals(StrictModeWatch.class.getName());
-  }
-
-  private static final java.util.regex.Pattern SHADOW = java.util.regex.Pattern.compile("[.$]Shadow[A-Z]");
-
-  private static boolean shadow(String c) {
-    return c.startsWith("org.robolectric.shadows.") || c.startsWith("org.robolectric.util.reflector.") || c.startsWith("dev.apksim.") && SHADOW.matcher(c).find();
-  }
-
-  private static boolean platform(String c) {
-    for (String p : new String[] {"android.", "com.android.", "java.", "javax.", "jdk.", "sun.", "libcore.", "dalvik.", "kotlin.", "kotlinx.coroutines."}) {
-      if (c.startsWith(p)) return true;
-    }
-    return false;
-  }
-
-  /**
-   * Robolectric's, apksim's or this plugin's. apksim's by where the class is from, not the package alone, as an app may
-   * be called dev.apksim.something.
-   */
-  private static boolean ours(String c) {
-    if (c.startsWith("org.robolectric.") || c.startsWith(StrictModeWatch.class.getPackageName() + ".")) return true;
-    if (!c.startsWith("dev.apksim.")) return false;
-    try {
-      CodeSource from = Class.forName(c, false, app.getClassLoader()).getProtectionDomain().getCodeSource();
-      CodeSource runtime = ApksimPlugin.class.getProtectionDomain().getCodeSource();
-      return from == null || runtime != null && from.getLocation().equals(runtime.getLocation());
-    } catch (ClassNotFoundException | LinkageError e) {
-      return true; // a class made at run time
-    }
   }
 }

@@ -274,6 +274,7 @@ internal sealed interface AgloseLaunch {
           AgloseFindings.ENABLE,
           AgloseFindings.IGNORE -> passed += listOf(flag, value())
           AgloseBridge.STRICT,
+          AglosePrivacy.FLAG,
           AgloseLeaks.DETECT -> {
             if (!plugins()) {
               throw Unsupported(

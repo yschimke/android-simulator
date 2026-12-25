@@ -90,6 +90,35 @@ internal class AgloseHttp(
     }
   }
 
+  /**
+   * One request the app made, whatever became of it; or a connection (`CONNECT`, its [url] a host
+   * and port) or lookup (`DNS`, a host) that failed or was not read, so that there is no request.
+   */
+  class Request(
+    val at: Long,
+    val method: String,
+    val url: String,
+    val headers: List<Pair<String, String>>,
+    val body: ByteArray,
+  )
+
+  /**
+   * Told each request as it is read, which no later one can push out; quick, as it holds [lock].
+   */
+  @Volatile var onRequest: ((Request) -> Unit)? = null
+
+  /** Reads what has ended by now. */
+  fun catchUp() = pull()
+
+  private fun request(row: JsonObject, detail: JsonObject) =
+    Request(
+      row.long("t") ?: 0,
+      row.string("method").orEmpty(),
+      detail.string("url") ?: row.string("url").orEmpty(),
+      pairs(detail, "reqHeaders"),
+      detail.bytes("reqBody"),
+    )
+
   private fun record(on: Boolean) =
     synchronized(lock) {
       if (on && !recording) {
@@ -144,6 +173,7 @@ internal class AgloseHttp(
         }
           .getOrNull()
         val exchange = Exchange(++ids, row, detail)
+        onRequest?.invoke(request(row, detail ?: JsonObject(emptyMap())))
         kept += exchange
         while (kept.size > KEEP) kept.removeFirst()
         var weight = kept.sumOf { it.weight.toLong() }

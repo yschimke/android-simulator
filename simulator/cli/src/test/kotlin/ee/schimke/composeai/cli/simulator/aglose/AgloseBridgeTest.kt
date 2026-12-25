@@ -224,7 +224,7 @@ class AgloseBridgeTest {
     fun error(request: String) = reply(request)["error"]?.jsonPrimitive?.content.orEmpty()
     assertTrue("unknown key" in error("""{"cmd":"key","key":"NOPE"}"""))
     assertTrue("holdMs" in error("""{"cmd":"swipe","x1":1,"y1":1,"x2":1,"y2":1,"holdMs":5}"""))
-    assertTrue("aglose backend supports" in error("""{"cmd":"privacy"}"""))
+    assertTrue("aglose backend supports" in error("""{"cmd":"pcap"}"""))
     val slept = reply("""{"cmd":"wait","ms":20}""").getValue("result").jsonObject
     assertTrue(slept.getValue("waitedMs").jsonPrimitive.content.toInt() >= 20)
     assertTrue("until: still" in error("""{"cmd":"wait","until":"idle"}"""))

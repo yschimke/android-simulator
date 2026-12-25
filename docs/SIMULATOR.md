@@ -236,12 +236,12 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,
 stays in this simulator and says why, and `--backend robolectric` puts one launch
-back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the steps `browser`, `screenReader` and `focus`, `waitFor: { screen: … }` and `noTrackingBeforeConsent` have nothing behind them there, and a covered node is tapped at once. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. `scenario`, `privacy` and `compare`'s other side always use this simulator.
+back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the steps `browser`, `screenReader` and `focus`, and `waitFor: { screen: … }` have nothing behind them there, and a covered node is tapped at once. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) audits an app there with `--backend aglose`. `scenario` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
 
 [Live reload](#live-reload) there is simpler. `reload` and `--live` always have Gradle build the APK
@@ -377,6 +377,16 @@ error here too.
   Fragments, views and services are not watched there. These, `strictMode` and `theme` are
   [our plugin](../simulator/apksim-plugins/inspect/README.md) for apksim; `theme` needs a newer build
   than the one downloaded, where the other two need `--strict-mode` or `--detect-leaks` at launch.
+- [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries), with the
+  `privacy` event and `--privacy-canaries` at launch, on a newer build than the one downloaded. The
+  device's Android ID, clipboard text and location are marked, not its accounts, phone number, IMEI,
+  contacts, advertising ID or shared files. It looks for them when asked (`scan`), in the requests,
+  the log and the app's files, and lists the calls that read personal data, each with its stack.
+  apksim does not say which code sent a request, so that is put down to the app, or to the SDK of a
+  known tracker's host. A connection that failed counts as a call of its host's tracker, but what it
+  would have sent is not known: without a network, answer the hosts with `http` routes or
+  `--network-replay`.
+  `limitations` in the answer says the rest.
 - [What the app sends](#inspecting-traffic), `http`: `record`, `clear`, `exchange`, `limit`, `har` (a
   path) and `routes`, `addRoute`, `clearRoutes`, with the `http` event. apksim's own inspector reads
   the traffic, so some things differ. Requests to `localhost` and `127.0.0.1` are neither listed nor
@@ -509,8 +519,9 @@ surfaces can evolve independently while `:simulator-host` stages them together i
   modules into the `firebase` control-channel command.
 - `:simulator-host` — thin composition root (`Session`, `SimulatorControl`, `SimulatorSandbox`,
   `LaunchMain`, `-javaagent` hot swap, and `META-INF/services`) that exports all modules.
-- `:simulator-findings` — what a run noticed: the runtime findings' rules (`Findings`, `FindingScan`)
-  and the error report (`ErrorReport`). Plain Java on the JDK and `org.json`, for the simulator JVM
+- `:simulator-findings` — what a run noticed: the runtime findings' rules (`Findings`, `FindingScan`),
+  the error report (`ErrorReport`), and the privacy audit's marked values (`PrivacyCanaries`) and
+  table of SDKs (`SdkAttribution`). Plain Java on the JDK and `org.json`, for the simulator JVM
   and for the CLI, which judges an app on the aglose backend with it.
 - `:simulator-chromium` — the host Chromium of the browser modes: finding one (`ChromiumFinder`),
   launching it (`Chromium`), its DevTools client (`Cdp`), and the guard that keeps a page's

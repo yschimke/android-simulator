@@ -106,6 +106,15 @@ internal class AgloseFiles(private val app: () -> AgloseApp) {
   fun names(folder: String): List<String> =
     dataDir().resolve(folder).listFiles().orEmpty().filter { it.isFile }.map { it.name }.sorted()
 
+  /** The files in the app's own folders, on the shared storage too, of up to [most] bytes. */
+  fun kept(most: Long): List<File> {
+    val data = dataDir()
+    val shared = external(data).resolve("Android/data/${app().info().packageName}")
+    return listOf(data, shared)
+      .flatMap { entries(it, true) }
+      .filter { it.isFile && it.length() in 1..most && it.name != LOCK }
+  }
+
   private fun dataDir(): File {
     // The folder's name can have spaces, so it is read up to the word after it.
     val stats = app().command("stats")
