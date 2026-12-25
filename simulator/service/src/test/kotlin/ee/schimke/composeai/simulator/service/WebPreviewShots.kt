@@ -10,6 +10,7 @@ import com.microsoft.playwright.options.WaitForSelectorState
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -145,6 +146,18 @@ class WebPreviewShots {
             adbSignIn =
               SimulatorAdbSignIn({ SimSignedIn("octocat", guest = false) }, "/auth/github"),
           )
+          // A view-only link's page on a service with a sign-in, for a visitor who has not.
+          get("/preview/watch") {
+            call.respondText(
+              simulatorPlainPage(
+                "Watching a simulator",
+                simulatorWatchBody(
+                  SimulatorSignIn(startPath = "/auth/github", logoutPath = "/auth/logout"),
+                ),
+              ),
+              io.ktor.http.ContentType.Text.Html,
+            )
+          }
           // A self-hosted service's sign-in, by its shared token.
           val tokenAuth = SimTokenAuth("t".repeat(32), secure = false)
           get(SimTokenAuth.START_PATH) { with(tokenAuth) { handleStart() } }
@@ -1061,6 +1074,56 @@ class WebPreviewShots {
       runtime.commands.last { (it.command["cmd"] as? JsonPrimitive)?.content == "network" }
     assertEquals(SimulatorDevice.WATCH, switched.device)
     assertEquals(JsonPrimitive(false), switched.command["bluetooth"])
+    // The member lets somebody watch: the link, the page it opens, and who the member then sees.
+    page.click(".device.pending.phone button.go")
+    ready(SimulatorDevice.PHONE)
+    await(".device.live.phone")
+    page.keyboard().press("Alt+KeyB")
+    page.click("#sim-watch")
+    await("#sim-watching-link")
+    val link = page.innerText("#sim-watching-link").substringAfter("/watch")
+    val sharer = page
+    val visitor =
+      browser.newContext(
+        contextOptions().setExtraHTTPHeaders(mapOf(MEMBER_HEADER to "github:hubot")),
+      )
+    page = visitor.newPage()
+    watch(page)
+    page.navigate("$base/watch$link")
+    page.addStyleTag(
+      Page.AddStyleTagOptions().setContent(".agent-mark{animation:none!important}"),
+    )
+    page.waitForFunction(
+      "() => document.querySelectorAll('.wait[hidden]').length === 2",
+    )
+    val watched = page
+    page = sharer
+    await("#sim-watching-who:has-text(\"Watching now: hubot\")")
+    page.evaluate(
+      "() => { document.getElementById('sim-watching-link').textContent = " +
+        "'https://sim.coo.ee/watch#4fZ0m1xQ.pN7wRr2vKc9TqYbL8sJd3hUe'; }",
+    )
+    page.waitForSelector(
+      "#sim-toast",
+      Page.WaitForSelectorOptions().setState(WaitForSelectorState.HIDDEN),
+    )
+    shot("viewer-watch-link", "Viewer: a view-only link, and who is watching")
+    page.keyboard().press("Escape")
+    page.click(".device.live.phone .screen", Page.ClickOptions().setPosition(120.0, 260.0))
+    page = watched
+    await(".agent-mark.tap")
+    shot("watch-page", "View-only page: a shared phone and watch, and where its owner tapped")
+    page = sharer
+    page.click("#sim-watch")
+    await("#sim-watching button:has-text(\"Stop sharing\")")
+    page.click("#sim-watching button:has-text(\"Stop sharing\")")
+    page = watched
+    await("#watch-message:has-text(\"stopped sharing\")")
+    shot("watch-page-stopped", "View-only page: its owner stopped sharing")
+    page.navigate("$base/preview/watch#a.b")
+    await("#watch-signin")
+    shot("watch-page-sign-in", "View-only page: a visitor is asked to sign in")
+    visitor.close()
     member.close()
     runtime.answers.remove("network")
     registry.putConfig("demo", SimulatorAppConfig(label = "Demo"))

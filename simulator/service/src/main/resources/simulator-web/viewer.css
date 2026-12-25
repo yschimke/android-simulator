@@ -388,7 +388,7 @@ body.fs .device.phone .rail,body.fs .device.phone .foot,body.fs .device.phone .o
 /* An agent in the session: who is here, and where it touched. */
 .agent-btn.icon-btn:not([hidden]){display:inline-flex;align-items:center;gap:6px}
 .agent-btn.on{color:var(--accent);border-color:var(--accent)}
-#sim-agent-who{font-size:12px;max-width:14ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sim-agent-who,#sim-watch-who{font-size:12px;max-width:14ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .share-who{font-size:13px}
 .agent-mark{position:absolute;pointer-events:none;z-index:3}
 .agent-mark.tap{width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:3px solid #3567e8;background:rgba(53,103,232,.25);box-shadow:0 0 0 1.5px #fff;animation:agent-fade 1.6s ease-out forwards}
@@ -397,3 +397,7 @@ body.fs .device.phone .rail,body.fs .device.phone .foot,body.fs .device.phone .o
 .agent-mark.label{transform:translate(-50%,22px);background:#3567e8;color:#fff;font-size:11px;line-height:1.3;padding:2px 8px;border-radius:999px;white-space:nowrap;max-width:80%;overflow:hidden;text-overflow:ellipsis;animation:agent-fade 1.6s ease-out forwards}
 .agent-mark.label.low{left:50%;bottom:16px;transform:translate(-50%,0)}
 @keyframes agent-fade{0%,60%{opacity:1}100%{opacity:0}}
+/* The page of who only watches. */
+.watching .screen{cursor:default;touch-action:auto}
+.view-only{font-size:12px;color:var(--muted);border:1px solid var(--edge);border-radius:999px;padding:2px 9px}
+.watching .message .button{margin-left:8px}

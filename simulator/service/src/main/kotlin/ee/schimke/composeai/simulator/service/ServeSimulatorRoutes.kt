@@ -428,6 +428,7 @@ private const val MAX_COMMAND_BYTES = 6 * 1024 * 1024
  * |`POST …/apps/{appId}/sessions`                                                           |the operator; a signed-in account for an app whose `access` is `signed-in`; an embed with a valid token, or of an `anonymous` embed app|
  * |`…/sessions/{id}` status, commands, scenario, screenshot, socket, `DELETE`               |the session's secret, which only its starter holds                                                                                     |
  * |the same but `DELETE`, `POST …/handoff` and `…/agent`                                    |an agent, by the token of the link the starter made (`POST …/agent`), until they stop sharing (`DELETE …/agent`)                       |
+ * |`GET …/watch/ws`                                                                         |a signed-in account, by the token of the link the starter made (`POST …/watch`), until they stop it (`DELETE …/watch`)                 |
  *
  * [isOperator] checks the admin token; [signedInActor] names the signed-in account, or null;
  * [clientAddress] keys embed rate limits; [enabled] is `features.simulator`. `GET /` lists the apps
@@ -1226,6 +1227,76 @@ internal fun Route.installSimulatorRoutes(
   }
   // What the link is, for an agent that opens it.
   get("/agent") { call.respondText(SIMULATOR_AGENT_GUIDE, ContentType.Text.Plain) }
+
+  // --- Letting others watch it -----------------------------------------------------------------
+
+  // The link others watch this session with (SimulatorWatching); the same one until stopped.
+  post("$SIMULATOR_API/sessions/{sessionId}/watch") {
+    val session = call.session() ?: return@post call.notTheirs()
+    if (session.kind == SimulatorSessions.Kind.EMBED) {
+      return@post call.problem(
+        HttpStatusCode.Forbidden,
+        "simulator_share_refused",
+        "an embedded session stays on its page",
+      )
+    }
+    if (signIn == null && signedInAccount(call) == null) {
+      return@post call.problem(
+        HttpStatusCode.Conflict,
+        "simulator_watch_unavailable",
+        "those who watch sign in, and this server has no sign-in",
+      )
+    }
+    call.json(
+      HttpStatusCode.OK,
+      SIM_JSON.encodeToString(
+        SimulatorWatchLinkV1.serializer(),
+        SimulatorWatchLinkV1(path = "/watch#${session.id}.${session.sharing.watching.invite()}"),
+      ),
+    )
+  }
+  delete("$SIMULATOR_API/sessions/{sessionId}/watch") {
+    val session = call.session() ?: return@delete call.notTheirs()
+    session.sharing.watching.stop()
+    call.respondText("", status = HttpStatusCode.NoContent)
+  }
+  // Its token opens this socket and nothing else. The visitor signs in as well: a link that
+  // leaks shows the session to nobody the service does not admit.
+  webSocket("$SIMULATOR_API/sessions/{sessionId}/watch/ws") {
+    val name =
+      if (isOperator(call)) "Operator"
+      else
+        signedInAccount(call)?.login
+          ?: return@webSocket refuseWatcher(
+            "simulator_sign_in_required",
+            "sign in to watch this session",
+          )
+    val session =
+      sessions.get(call.parameters["sessionId"].orEmpty())
+        ?: return@webSocket refuseWatcher(WATCH_UNKNOWN, WATCH_UNKNOWN_REASON)
+    val title =
+      if (session.appId.startsWith("build:")) {
+        simulator.builds?.getBuild(session.appId.removePrefix("build:"))?.label()
+      } else registry.get(session.appId)?.config?.label
+    serveSimulatorWatcher(
+      sessions,
+      session,
+      token = call.request.queryParameters["token"],
+      name = name,
+      title = title ?: session.appId,
+    )
+  }
+  // The page a link opens: the same for everyone, as only its script can read the link's token.
+  get("/watch") {
+    val signedIn = isOperator(call) || signedInAccount(call) != null
+    call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+    call.response.headers.append("Referrer-Policy", "no-referrer")
+    call.response.headers.append("X-Frame-Options", "DENY")
+    call.respondText(
+      page("Watching a simulator", simulatorWatchBody(signIn.takeUnless { signedIn })),
+      ContentType.Text.Html,
+    )
+  }
 
   // --- Moving between the web viewer and the desktop window ------------------------------------
 
@@ -2227,14 +2298,21 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
         // At once, not when the client answers the close: nothing more of the session is sent.
         this@coroutineScope.cancel()
       }
-      // The person's page: whether the session is shared, and which agents are in it.
+      // The person's page: whether the session is shared, and who is in it or watching.
       if (!actor.agent && session.kind != SimulatorSessions.Kind.EMBED)
         launch {
           var last: String? = null
+          var lastWatching: String? = null
           while (isActive) {
             val now = session.sharing.message()
             if (now != last && (last != null || session.sharing.shared)) send(Frame.Text(now))
             last = now
+            val watching = session.sharing.watching
+            val nowWatching = watching.message()
+            if (nowWatching != lastWatching && (lastWatching != null || watching.shared)) {
+              send(Frame.Text(nowWatching))
+            }
+            lastWatching = nowWatching
             delay(AGENTS_POLL_MILLIS)
           }
         }
