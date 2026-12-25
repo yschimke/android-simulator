@@ -5,6 +5,13 @@
   ],
   "packageRules": [
     {
+      "description": "The Python client is a library: a pinned Python version makes pip refuse to install it on any other.",
+      "matchFileNames": [
+        "clients/python/pyproject.toml"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Remote Compose artifacts resolve from Google Maven on released alpha coordinates and are bumped deliberately as a set.",
       "matchManagers": [
         "gradle"
