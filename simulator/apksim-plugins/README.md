@@ -6,8 +6,7 @@ layout and what is still to move are in
 
 **What goes here.** How Android behaves on any kind of device is apksim's: a phone, a watch, a car, a headset,
 glasses. A vendor's services (Play services), what one product needs and our own tools that look into the app are
-plugins. The headset is still here until it is back in apksim
-([#781](https://github.com/yschimke/android-simulator/issues/781)).
+plugins.
 
 **How one is built.** `<id>/` is a Gradle module `:simulator-apksim-plugin-<id>` whose jar is `<id>.jar`, with
 a class that implements `ApksimPlugin` and names itself in `META-INF/apksim-plugin.properties`. It compiles
@@ -25,7 +24,6 @@ control commands, so `AgloseBridge` sends them as any other.
 | Plugin | What it is |
 | --- | --- |
 | [`play-services`](play-services/README.md) | Google Play services and the Play Store for Google's own clients |
-| [`xr`](xr/README.md) | An Android XR headset for Jetpack XR apps |
 | [`inspect`](inspect/README.md) | What looks into a running app: StrictMode, leaked activities, the Material theme |
 
 Each has a `check.sh`, which drives a real app on apksim. `apksim-plugins.yml` runs them in CI.
