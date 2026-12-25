@@ -178,6 +178,21 @@ class SimulatorKeptDataTest {
   }
 
   @Test
+  fun `a pair keeps no more than its next session can be sent`() {
+    val store = store()
+    fun pair(mb: Int) =
+      mapOf(
+        SimulatorDevice.PHONE to (build("v1 by acme") to ByteArray(mb * 1024 * 1024)),
+        SimulatorDevice.WATCH to (build("w1 by acme") to ByteArray(mb * 1024 * 1024)),
+      )
+    store.save("github:1", "demo", pair(5))
+    assertFailsWith<SimulatorKeptData.TooLargeException> { store.save("github:1", "demo", pair(7)) }
+    assertEquals(10L * 1024 * 1024, store.list("github:1").single().bytes)
+    val inBase64 = SimulatorKeptData.MAX_ENTRY_BYTES * 4 / 3
+    assertTrue(inBase64 + 1024 * 1024 < RunnerWire.MAX_FRAME)
+  }
+
+  @Test
   fun `only the service's user reads it, and a save replaces the last`() {
     val store = store()
     store.keep("github:1", data = "first")

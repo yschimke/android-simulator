@@ -463,7 +463,7 @@ it a session starts empty and leaves nothing, as before.
 
 What is kept is what a [handoff](#from-the-command-line) carries: the app's files, databases,
 preferences and keystore keys, its external storage, permissions and Play services data, zipped, at
-most 10 MB a device. Not the screen it was on. It is read from the running simulator (`exportData`)
+most 10 MB a device and 11 MB for a pair. Not the screen it was on. It is read from the running simulator (`exportData`)
 as the session ends or hibernates, so a hibernated session that keeps its data also wakes with it.
 
 It can hold the person's sign-ins, so:

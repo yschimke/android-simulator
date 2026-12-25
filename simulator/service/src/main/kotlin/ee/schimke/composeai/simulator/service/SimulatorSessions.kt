@@ -1292,7 +1292,7 @@ class SimulatorSessions(
           (SimulatorControlPolicy.redact(JsonPrimitive(e.message ?: "$e"), runtime.hostRoots())
               as JsonPrimitive)
             .content
-        else "it could not be stored"
+        else if (e is SimulatorKeptData.TooLargeException) e.message else "it could not be stored"
       "the app data was not kept: $why"
         .also {
           session.kept = SimulatorKeptStateV1(SimulatorKeptStateV1.FAILED, reason = it)

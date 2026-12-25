@@ -65,6 +65,9 @@ class SimulatorKeptData(
   /** The APK a device runs. */
   class Build(val packageName: String, val apk: File)
 
+  /** What a save would keep is more than a session can be started from, or the store may hold. */
+  class TooLargeException(message: String) : IOException(message)
+
   sealed interface Opened {
     /** Nothing kept: the app starts empty. */
     data object Empty : Opened
@@ -162,8 +165,9 @@ class SimulatorKeptData(
       // A session of one device leaves what another's kept, and all of it is one entry.
       val devices =
         read(dir)?.takeUnless(::expired)?.devices.orEmpty() + described.mapKeys { it.key.id }
-      if (devices.values.sumOf { it.bytes } > policy.maxBytes) {
-        throw IOException("the app's data is over this server's limit")
+      val most = minOf(policy.maxBytes, MAX_ENTRY_BYTES)
+      if (devices.values.sumOf { it.bytes } > most) {
+        throw TooLargeException("the app's data is over ${most / 1024 / 1024} MB for its devices")
       }
       privateDirectory(dir)
       try {
@@ -336,6 +340,12 @@ class SimulatorKeptData(
   companion object {
     const val DEFAULT_DAYS = 14
     const val DEFAULT_MAX_MB = 1024
+
+    /**
+     * The most one app's devices keep together: a session starts from all of it in one request to
+     * the runner, in base64, with room left for the rest of the launch ([RunnerWire.MAX_FRAME]).
+     */
+    const val MAX_ENTRY_BYTES = 11L * 1024 * 1024
     private const val INDEX = "kept.json"
     private val SWEEP_MILLIS = TimeUnit.HOURS.toMillis(1)
     private val JSON = Json { ignoreUnknownKeys = true }
