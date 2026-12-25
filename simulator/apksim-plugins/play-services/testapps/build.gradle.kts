@@ -1,6 +1,6 @@
 import com.android.build.api.dsl.ApplicationExtension
 
-plugins { id("com.android.application") version "9.5.2" apply false }
+plugins { id("com.android.application") version "9.5.3" apply false }
 
 // What the apps have in common. An app's own file holds its clients, whose versions are properties:
 // `-PmapsClient=18.0.0` builds it on another release.
