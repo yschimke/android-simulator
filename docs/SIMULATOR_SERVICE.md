@@ -287,8 +287,7 @@ other but in name.
 `android-simulator --backend aglose`: a phone, a watch, a TV, a car, an XR headset or AI glasses.
 `SIM_AGLOSE_APKSIM` names the folder of an installed build, the one with its `apksim` launcher,
 which the runner only reads. `android-simulator aglose-bridge --install` downloads one and prints
-its launcher's path; a car needs a newer build than that
-([`scripts/aglose-source-build.sh`](../scripts/aglose-source-build.sh) makes one from source). As
+its launcher's path. As
 there is no home screen, an app that Back leaves opens again. The app has no network, whatever its
 `allowHosts`, and a square watch does not start.
 

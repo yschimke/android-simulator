@@ -118,6 +118,33 @@ class AgloseLaunchTest {
   }
 
   @Test
+  fun `the downloaded build takes what a named one must have, before it is there`() {
+    val old = File.createTempFile("apksim", null).apply { writeText("--headless)") }
+    fun launch(form: ApkFormFactor, launcher: File?, vararg args: String) =
+      AgloseLaunch.of(
+        listOf("a.apk", "--backend", "aglose", *args),
+        env = { if (it == AgloseBridge.LAUNCHER_ENV) launcher?.path else null },
+        unavailable = { null },
+        formFactorOf = { form },
+        isFormatFace = { false },
+        traitsOf = { AgloseLaunch.Traits() },
+      )
+    val launches =
+      listOf(
+        ApkFormFactor.WEAR to arrayOf("--launcher"),
+        ApkFormFactor.WEAR to arrayOf("--watchface", "app.Face"),
+        ApkFormFactor.PHONE to arrayOf("--cutout", "tall"),
+        ApkFormFactor.PHONE to arrayOf("--strict-mode"),
+        ApkFormFactor.XR to emptyArray(),
+      )
+    for ((form, args) in launches) {
+      assertIs<AgloseLaunch.Aglose>(launch(form, null, *args))
+      assertIs<AgloseLaunch.Refused>(launch(form, old, *args))
+    }
+    old.delete()
+  }
+
+  @Test
   fun `a cutout goes by apksim's name, to a build that has them`() {
     val bridge = bridge("a.apk", "--cutout", "punch-hole")
     assertEquals(listOf("--cutout", "hole"), AgloseBridge.passed(bridge))

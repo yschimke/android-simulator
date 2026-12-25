@@ -233,15 +233,15 @@ export ANDROID_SIMULATOR_BACKEND=aglose                      # every launch it c
 ```
 
 The launch options it takes are `--control stdio`, `--window`, `--headless`, `--form-factor` (phone,
-wear, tv and, on a newer build, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
+wear, tv, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--state`, `--screen-reader`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), on a newer build `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--state`, `--screen-reader`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,
 stays in this simulator and says why, and `--backend robolectric` puts one launch
-back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the step `browser` has nothing behind it there, and a `waitFor: { screen: … }` needs a fingerprint that this backend recorded. [`--state`](#device-state) sets the device up before the app's first screen (after its `Application.onCreate`; a car app, a watch face and an app under `--launcher` get it once they show), with every section whose command works there; a section or field that does not is refused by name at launch, and `configure` lists it as `skipped`. `screenReader` and `--screen-reader` are apksim's own reader, whose words and order can differ from this one's, on a build later than the pinned one; `focus` goes by Tab on a TV too. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) audits an app there with `--backend aglose`. `scenario` and `compare`'s other side always use this simulator.
+back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the step `browser` has nothing behind it there, and a `waitFor: { screen: … }` needs a fingerprint that this backend recorded. [`--state`](#device-state) sets the device up before the app's first screen (after its `Application.onCreate`; a car app, a watch face and an app under `--launcher` get it once they show), with every section whose command works there; a section or field that does not is refused by name at launch, and `configure` lists it as `skipped`. `screenReader` and `--screen-reader` are apksim's own reader, whose words and order can differ from this one's; `focus` goes by Tab on a TV too. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) audits an app there with `--backend aglose`. `scenario` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
 
 [Live reload](#live-reload) there is simpler. `reload` and `--live` always have Gradle build the APK
@@ -250,22 +250,20 @@ warm compile and no `--standby`, and with several apps the whole device starts a
 7 seconds on Linux: 4 for Gradle, less than 3 for the app, whose unchanged classes apksim does not translate again. A reload's
 `hotswap` and `compile` are accepted and change nothing. `update` works as here.
 
-[Named snapshots](#named-snapshots) work there too, on a newer build. apksim keeps them in a layout of its own, so a
+[Named snapshots](#named-snapshots) work there too. apksim keeps them in a layout of its own, so a
 launch starts only from a snapshot that its own backend saved; `list` says which with `backend`. The app's keystore
 keys are in them, and a `--state` document is not.
-`backup` and `restore` work there on a newer build still. Android's own backup code picks the files, in the app's agent
+`backup` and `restore` work there as well. Android's own backup code picks the files, in the app's agent
 where it has one. A set is in apksim's layout too, `excludedFiles` only counts what was left out, and Play services' data is
 not in it.
 
 An app's [other processes](#an-apps-other-processes) run there too, each an apksim of its own (about
 190 MB) that starts when something first calls into it. Services, receivers and providers run in
 the process they name; activities and jobs run in the app's default one, and the control channel has
-only that one, `logcat` included. This needs a build of our fork later than 2026.12.23.4, and an earlier one runs all
-of the app in one process.
+only that one, `logcat` included.
 
-[Several apps on one device](#a-directory-of-apps-started-when-needed) (`--install`, `--apps` beside an APK) run there on a newer
-build, each in an apksim of its own that starts when it is opened or another app needs it. They start each other's
-activities, also for a result, bind services, use providers and send broadcasts. `foreground`, `"device":"phone/<package>"`, `info`'s
+[Several apps on one device](#a-directory-of-apps-started-when-needed) (`--install`, `--apps` beside an APK) run there too, each
+in an apksim of its own that starts when it is opened or another app needs it. They start each other's activities, also for a result, bind services, use providers and send broadcasts. `foreground`, `"device":"phone/<package>"`, `info`'s
 `onScreen` and `otherApps`, and the `foreground` and `appStarting` events are as here. What differs: every app gets the
 launch's options, `restart`, `clearData`, `reload` and `update` are the whole device's (its first app is the one that the last two replace), `logcat` has all the apps' lines under one process ID, there is no home screen
 (when the last app in front is left, commands fail until `foreground`), and `split`, `--home`, snapshots and `--debug` are not
@@ -316,7 +314,7 @@ error here too.
 - Input: `tap`, `longPress`, `touch`, `scroll`, `swipe`, `key`, `back`, `text`, `rotary`. apksim
   answers once the input is queued, so `wait` before reading what it did.
 - The display: `rotate`, `resize` (a watch and a television keep their density), `device`, `fold`, `fontScale`,
-  `qualifiers` (a language, `night`, `notnight`, and on a newer build `ldrtl`, `ldltr`), `display` (what the display is and, on a newer build, `cutout`; the cutout is not drawn).
+  `qualifiers` (a language, `night`, `notnight`, `ldrtl`, `ldltr`), `display` (what the display is, and `cutout`; the cutout is not drawn).
 - Around the app: `keyboard`, `toasts` (`text` and `time`, not those shown while the app starts),
   `lockScreen` (`status`, `lock`, `unlock`; no PIN), `navigationBar` (`mode`).
 - The device: `location` (`lat` and `lng`, `route` as `run`, `bike`, `drive` or a `.gpx` file, which
@@ -326,16 +324,14 @@ error here too.
   (`steps`, and on a watch `heartRate` and `stepGoal`), `weather` (on a watch; not `isDay` or the
   texts, and `hours` and `days` join those set before), `accel` (all of `x`, `y`, `z`), `bluetooth`
   (`status`, `enable`, `disable`), `timezone`, `clipboard`, and `ambient` on a watch (not `op`, and
-  only for an app that uses ambient mode through the Wear shared library). `weather` and `stepGoal` need a build of
-  our fork later than 2026.12.23.4, and a client from it.
+  only for an app that uses ambient mode through the Wear shared library).
 - A watch's Health Services, `whs`: `status`, `exerciseUpdate`, `metrics`, `availability`
   (`HEART_RATE_BPM` or `LOCATION`), `autoPause`, `autoResume`, `endExercise` (the `AUTO_END_` reasons
   but `SUPERSEDED`), `otherAppExercise`, `healthEvent` (a fall), `userActivity` (`PASSIVE`, `ASLEEP`),
   `capabilities` (`exerciseTypes`, `autoPause`) and `reset`, which leaves the app's exercise going.
   An exercise's `steps`, `distanceMeters`, `calories` and `floors` can only go up, and count for the
   day as well. The active time runs by itself, and the elevation gained follows
-  `absoluteElevationMeters`. There is no `lap` or `permissionLost`. It needs a build of our fork
-  later than 2026.12.23.4.
+  `absoluteElevationMeters`. There is no `lap` or `permissionLost`.
 - `camera` (`image`, or none for the test card; not `video`, `frame`, `live` or `size`): a phone or
   tablet there has a back and a front camera, a watch and a television have none.
 - `screenrecord` (`start`, `stop`, `status`, `path`, `format`, `fps` up to 30, `maxSeconds`): apksim
@@ -374,10 +370,9 @@ error here too.
 - `leaks` (`status`, `analyze`, `clear`), the `leaks` event and `--detect-leaks`: activities that the
   app closed and still holds, analysed by the simulator's own analyzer on a heap dump from apksim.
   Fragments, views and services are not watched there. These, `strictMode` and `theme` are
-  [our plugin](../simulator/apksim-plugins/inspect/README.md) for apksim; `theme` needs a newer build
-  than the one downloaded, where the other two need `--strict-mode` or `--detect-leaks` at launch.
+  [our plugin](../simulator/apksim-plugins/inspect/README.md) for apksim.
 - [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries), with the
-  `privacy` event and `--privacy-canaries` at launch, on a newer build than the one downloaded. The
+  `privacy` event and `--privacy-canaries` at launch. The
   device's Android ID, clipboard text and location are marked, not its accounts, phone number, IMEI,
   contacts, advertising ID or shared files. It looks for them when asked (`scan`), in the requests,
   the log and the app's files, and lists the calls that read personal data, each with its stack.
@@ -392,8 +387,7 @@ error here too.
   answered. Credentials always come out redacted. A route can `respond`, late if asked, or `fail` with
   `connectionReset`, `eof` or `timeout`, not `dnsError` or `tlsError`. There is no `netlog` or
   `logcat`, and a recording to replay is chosen at launch, where a request it lacks gets a 599.
-  `http` needs a build of our fork later than 2026.12.23.4.
-- What the app asked for: `permissions` (`grant`, `deny`, `answer`, and on a newer build `policy`, `reset`), `biometric`
+- What the app asked for: `permissions` (`grant`, `deny`, `answer`, `policy`, `reset`), `biometric`
   (`enrolled`, `answer`), `pick` (`files`, `path` or `cancel`, for the one picker that waits; no
   spaces in a path), `notifications` (`op: clear`), `notification` (`tap`, `action`, `dismiss`, and
   `reply` with one line of `text`), `services`, `jobs`, `alarms`. Permission requests are granted, as by default here; `--permissions ask` leaves
@@ -402,9 +396,7 @@ error here too.
   to the watch face, `launcher` (`index`, `component` or `label` starts an app of its list),
   `notifications` (`op: open`, `close`), `tiles` (`list`, `show`, `add`, `refresh`, `remove`, by
   `component` or `index`; every tile of the app is there from the start, and `status` says when one
-  is drawn), `ongoing` (`list`, `tap`), and the `surface` in `info` and `activities`. They, and a
-  notification's `reply`, need a build of our fork later than 2026.12.23.4: with the one that is
-  downloaded, `--launcher` is refused.
+  is drawn), `ongoing` (`list`, `tap`), and the `surface` in `info` and `activities`.
 - Watch faces, on a Wear app: `--watchface <class>` starts on one of the app's, and an APK in the
   Watch Face Format (as the app, or with `--watchface face.apk` and no app) is drawn by Google's
   runtime, from `--dwf-runtime` or `android-simulator dwf-runtime pull --from-adb`. apksim has no
@@ -413,8 +405,7 @@ error here too.
   source of the app's or `battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`,
   `notifications`, `steps` or `heart-rate`; not a made-up one), `uncomplication` (by `slot`) and
   `tap` (by `slot`). With no face, `complication` asks one of the app's sources for its data and `tap` fires it, but
-  nothing is drawn. Faces need a build of our fork later than 2026.12.23.4, like the watch's
-  screens.
+  nothing is drawn.
 - Google Play services and the Play Store, answered to Google's own clients in the app, so an app
   that R8 shrank works too: `billing` (`addProduct`, `grant`, `revoke`, `available`, and `outcome`
   as `ok`, `pending`, `user_canceled` or `error`), `playCore`, `maps` (the camera's `lat`, `lng` and
@@ -428,12 +419,10 @@ error here too.
   `data` and `notification`, `fcmToken`), `sms` (`from` and `body`, to Play services' SMS Retriever and
   User Consent only: with no app waiting there it is an error, as apksim delivers no text messages) and `gmsLocation` (`lat`
   and `lng`, `available`, `settingsEnabled`, `activity` with `confidence`, which stays until `clear`,
-  and `geofence` with `transition`; it needs a build of our fork with `gms-location`), and `pay` (as the simulator's,
-  with `error` and `developer_error` as Google's 8 and 10; `clear` leaves the saved passes; it needs a build of our fork
-  with `--experimental-gms-wallet`). Google sign-in and the Wearable
+  and `geofence` with `transition`), and `pay` (as the simulator's,
+  with `error` and `developer_error` as Google's 8 and 10; `clear` leaves the saved passes). Google sign-in and the Wearable
   Data Layer are answered too, and a sign-in or a passkey takes the current account without asking, as here by
-  default. Each reply has apksim's own words as `status`. All but `firebase` need a build of our
-  fork later than 2026.12.23.4, which the bridge looks for by itself.
+  default. Each reply has apksim's own words as `status`.
 
 - [App widgets](#home-screen-and-widgets): `widgets`, and `widget` (`add`, `remove`, `resize`, `update`,
   `reconfigure`, and `pin` with `answer`), on a home screen that opens with the first one; it needs no
@@ -446,9 +435,6 @@ error here too.
   `glasses` names, while `hierarchy` and `tap` are the phone's.
 - A car app (`--form-factor car`) opens on its Car App Library screens, on apksim's own car host. A
   headset's room (`--form-factor xr`) is apksim's own too.
-
-Widgets, the headset, the glasses and the car need a build of our fork later than 2026.12.23.4: with the
-one that is downloaded, those form factors are refused.
 
 apksim has nothing behind a named `place`. `--frames FILE` writes the live screen in the desktop
 window's shared frame format, from the raw pixels that apksim shares, so no frame is encoded or
