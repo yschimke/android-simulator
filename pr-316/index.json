@@ -1,0 +1,110 @@
+[
+  {
+    "id": "index",
+    "title": "Index: the apps an operator can start"
+  },
+  {
+    "id": "viewer-start",
+    "title": "Viewer: the phone, not yet started"
+  },
+  {
+    "id": "viewer-start-foldable",
+    "title": "Viewer: the phone switched to a foldable before it starts"
+  },
+  {
+    "id": "viewer-booting",
+    "title": "Viewer: the phone starting"
+  },
+  {
+    "id": "viewer-live",
+    "title": "Viewer: the phone running"
+  },
+  {
+    "id": "viewer-watch-starting",
+    "title": "Viewer: a small watch added to the running phone, booting"
+  },
+  {
+    "id": "viewer-paired-live",
+    "title": "Viewer: phone and watch running, paired"
+  },
+  {
+    "id": "viewer-paired-start",
+    "title": "Viewer: a paired app's phone and watch, not yet started"
+  },
+  {
+    "id": "viewer-paired-dismissed",
+    "title": "Viewer: the watch dismissed, to add later"
+  },
+  {
+    "id": "viewer-controls",
+    "title": "Viewer: the control panel the app uses, the others in a menu"
+  },
+  {
+    "id": "viewer-controls-added",
+    "title": "Viewer: a control panel added from the menu"
+  },
+  {
+    "id": "desktop-device",
+    "title": "Desktop: the device window, an app running"
+  },
+  {
+    "id": "desktop-logcat",
+    "title": "Desktop: the logcat window, every level"
+  },
+  {
+    "id": "desktop-desk-clock",
+    "title": "Desktop: the desk clock, a watch face"
+  },
+  {
+    "id": "sysui-app",
+    "title": "System UI: an app, its notifications in the status bar"
+  },
+  {
+    "id": "sysui-shade",
+    "title": "System UI: the notification shade"
+  },
+  {
+    "id": "sysui-shade-expanded",
+    "title": "System UI: the shade, a notification expanded"
+  },
+  {
+    "id": "sysui-quick-settings",
+    "title": "System UI: quick settings"
+  },
+  {
+    "id": "sysui-keyboard",
+    "title": "System UI: the on-screen keyboard"
+  },
+  {
+    "id": "sysui-home",
+    "title": "System UI: the home screen"
+  },
+  {
+    "id": "sysui-home-widgets",
+    "title": "System UI: the home screen with the app's widgets"
+  },
+  {
+    "id": "sysui-widget-picker",
+    "title": "System UI: the widget picker"
+  },
+  {
+    "id": "sysui-shortcuts",
+    "title": "System UI: an app icon's shortcuts"
+  },
+  {
+    "id": "sysui-drawer",
+    "title": "System UI: the app drawer"
+  },
+  {
+    "id": "sysui-home-shade",
+    "title": "System UI: the shade over the home screen"
+  },
+  {
+    "id": "sysui-lock-screen",
+    "title": "System UI: the lock screen"
+  },
+  {
+    "id": "sysui-heads-up",
+    "title": "System UI: a heads-up notification"
+  }
+]

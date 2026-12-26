@@ -1,0 +1,366 @@
+[
+  {
+    "id": "index",
+    "title": "Index: the apps an operator can start, other devices badged in the corner"
+  },
+  {
+    "id": "index-filtered",
+    "title": "Index: the Flutter chip chosen, only that framework's apps left"
+  },
+  {
+    "id": "index-filter-none",
+    "title": "Index: filters that match no app, and the message that says so"
+  },
+  {
+    "id": "index-narrow",
+    "title": "Index: a narrow window, the apps' row wrapping rather than scrolling"
+  },
+  {
+    "id": "index-expanded",
+    "title": "Index: a repository opened, each app's devices and run buttons"
+  },
+  {
+    "id": "viewer-start",
+    "title": "Viewer: the phone, not yet started"
+  },
+  {
+    "id": "viewer-start-foldable",
+    "title": "Viewer: the phone switched to a foldable before it starts"
+  },
+  {
+    "id": "viewer-booting",
+    "title": "Viewer: the phone starting"
+  },
+  {
+    "id": "viewer-booting-phase",
+    "title": "Viewer: the phone loading Android, its progress and time to go"
+  },
+  {
+    "id": "viewer-live",
+    "title": "Viewer: the phone running, the tools panel closed until it is opened"
+  },
+  {
+    "id": "viewer-watch-starting",
+    "title": "Viewer: a small watch added to the running phone, booting"
+  },
+  {
+    "id": "viewer-paired-live",
+    "title": "Viewer: phone and watch running, paired"
+  },
+  {
+    "id": "viewer-render-kept",
+    "title": "Viewer: the RC player kept from an earlier page, Pictures to go back (no RC stream here)"
+  },
+  {
+    "id": "viewer-paired-start",
+    "title": "Viewer: a paired app's phone and watch, not yet started"
+  },
+  {
+    "id": "viewer-paired-dismissed",
+    "title": "Viewer: the watch dismissed, to add later"
+  },
+  {
+    "id": "viewer-controls",
+    "title": "Viewer: the featured control panel and the one the app uses, the others in a menu"
+  },
+  {
+    "id": "viewer-controls-added",
+    "title": "Viewer: a control panel added from the menu"
+  },
+  {
+    "id": "viewer-logcat",
+    "title": "Viewer: the operator's Logcat, phone and watch"
+  },
+  {
+    "id": "viewer-inspect",
+    "title": "Viewer: Inspect, a node of the phone's hierarchy chosen"
+  },
+  {
+    "id": "viewer-inspect-compose",
+    "title": "Viewer: Inspect's Compose tree, counting recompositions"
+  },
+  {
+    "id": "viewer-inspect-compose-library",
+    "title": "Viewer: Inspect's Compose tree with library composables"
+  },
+  {
+    "id": "viewer-inspect-layout",
+    "title": "Viewer: Inspect's Layout, a card's size, modifiers and tokens"
+  },
+  {
+    "id": "viewer-inspect-layout-unavailable",
+    "title": "Viewer: Inspect's Layout without the extractor jars"
+  },
+  {
+    "id": "viewer-inspect-recompose-idle",
+    "title": "Viewer: Inspect's Recompose before recording"
+  },
+  {
+    "id": "viewer-inspect-recompose",
+    "title": "Viewer: Inspect's Recompose, a heat map of what recomposed"
+  },
+  {
+    "id": "viewer-inspect-theme",
+    "title": "Viewer: Inspect's Theme, the Material 3 colours, type and shapes"
+  },
+  {
+    "id": "viewer-inspect-theme-fonts",
+    "title": "Viewer: Inspect's Theme, the shapes and the fonts in use"
+  },
+  {
+    "id": "viewer-app",
+    "title": "Viewer: App tools: links, lifecycle, permissions, network, locale"
+  },
+  {
+    "id": "viewer-storage-prefs",
+    "title": "Viewer: Storage, the app's SharedPreferences, each value editable"
+  },
+  {
+    "id": "viewer-storage-db",
+    "title": "Viewer: Storage, a Room database's table and its rows"
+  },
+  {
+    "id": "viewer-storage-mmkv",
+    "title": "Viewer: Storage, a React Native app's MMKV store, read-only"
+  },
+  {
+    "id": "viewer-context-menu",
+    "title": "Viewer: the phone screen's right-click menu"
+  },
+  {
+    "id": "viewer-device-menu",
+    "title": "Viewer: the phone's own menu: screenshot, shade, theme, font size"
+  },
+  {
+    "id": "viewer-capture-menu",
+    "title": "Viewer: the capture menu"
+  },
+  {
+    "id": "viewer-palette",
+    "title": "Viewer: the command palette, filtered"
+  },
+  {
+    "id": "viewer-shortcuts",
+    "title": "Viewer: the keyboard and mouse sheet"
+  },
+  {
+    "id": "viewer-handoff",
+    "title": "Viewer: continue on the desktop, streamed or resumed there"
+  },
+  {
+    "id": "viewer-glasses",
+    "title": "Viewer: a phone app's AI glasses beside the phone, with their touchpad"
+  },
+  {
+    "id": "viewer-camera-ask",
+    "title": "Viewer: the app opened a camera; the person is asked"
+  },
+  {
+    "id": "viewer-camera-live",
+    "title": "Viewer: the person's own camera, sent to the app"
+  },
+  {
+    "id": "viewer-microphone-ask",
+    "title": "Viewer: the app started recording; the person is asked"
+  },
+  {
+    "id": "viewer-microphone-live",
+    "title": "Viewer: the person's own microphone, sent to the app"
+  },
+  {
+    "id": "viewer-version-builds",
+    "title": "Viewer: the version menu, a pull request's and a branch's builds"
+  },
+  {
+    "id": "embed-start-foldable",
+    "title": "Embed: an anonymous embed's phone switched to a foldable"
+  },
+  {
+    "id": "branch-link-sign-in",
+    "title": "Branch link: a visitor is asked to sign in"
+  },
+  {
+    "id": "branch-link-no-build",
+    "title": "Branch link: no build of the branch to run"
+  },
+  {
+    "id": "desktop-device",
+    "title": "Desktop: the device window, an app running"
+  },
+  {
+    "id": "desktop-logcat",
+    "title": "Desktop: the logcat window, every level"
+  },
+  {
+    "id": "desktop-controls",
+    "title": "Desktop: the controls window, a featured location panel and one more"
+  },
+  {
+    "id": "desktop-host-approval",
+    "title": "Desktop: --host-approval ask, the app's first connection to a host"
+  },
+  {
+    "id": "desktop-host-approval-agent",
+    "title": "Desktop: --host-approval agent, waiting for the agent's answer"
+  },
+  {
+    "id": "desktop-device-3d",
+    "title": "Desktop: the 3D device view, three-quarters on"
+  },
+  {
+    "id": "desktop-device-bodies",
+    "title": "Desktop: the 3D view's device bodies"
+  },
+  {
+    "id": "desktop-device-turntable",
+    "title": "Desktop: the 3D view, a foldable opening and turning"
+  },
+  {
+    "id": "desktop-device-folding",
+    "title": "Desktop: the 3D view, the foldable device folding and opening"
+  },
+  {
+    "id": "desktop-desk-clock",
+    "title": "Desktop: the desk clock, a watch face"
+  },
+  {
+    "id": "desktop-device-150pct",
+    "title": "Desktop: the device window, an app running at 150% (Linux)"
+  },
+  {
+    "id": "desktop-logcat-150pct",
+    "title": "Desktop: the logcat window, every level at 150% (Linux)"
+  },
+  {
+    "id": "desktop-controls-150pct",
+    "title": "Desktop: the controls window, a featured location panel and one more at 150% (Linux)"
+  },
+  {
+    "id": "desktop-host-approval-150pct",
+    "title": "Desktop: --host-approval ask, the app's first connection to a host at 150% (Linux)"
+  },
+  {
+    "id": "desktop-host-approval-agent-150pct",
+    "title": "Desktop: --host-approval agent, waiting for the agent's answer at 150% (Linux)"
+  },
+  {
+    "id": "desktop-desk-clock-150pct",
+    "title": "Desktop: the desk clock, a watch face at 150% (Linux)"
+  },
+  {
+    "id": "sysui-app",
+    "title": "System UI: an app, its notifications in the status bar"
+  },
+  {
+    "id": "sysui-share-sheet",
+    "title": "System UI: the share sheet"
+  },
+  {
+    "id": "sysui-share-picked",
+    "title": "System UI: the app's own share target, picked"
+  },
+  {
+    "id": "sysui-shade",
+    "title": "System UI: the notification shade"
+  },
+  {
+    "id": "sysui-shade-expanded",
+    "title": "System UI: the shade, a notification expanded"
+  },
+  {
+    "id": "sysui-quick-settings",
+    "title": "System UI: quick settings"
+  },
+  {
+    "id": "sysui-keyboard",
+    "title": "System UI: the on-screen keyboard"
+  },
+  {
+    "id": "sysui-pointer-location",
+    "title": "System UI: Pointer location after a swipe"
+  },
+  {
+    "id": "sysui-show-taps",
+    "title": "System UI: Show taps, a finger held down"
+  },
+  {
+    "id": "sysui-home",
+    "title": "System UI: the home screen"
+  },
+  {
+    "id": "sysui-home-widgets",
+    "title": "System UI: the home screen with the app's widgets"
+  },
+  {
+    "id": "sysui-widget-picker",
+    "title": "System UI: the widget picker"
+  },
+  {
+    "id": "sysui-shortcuts",
+    "title": "System UI: an app icon's shortcuts"
+  },
+  {
+    "id": "sysui-drawer",
+    "title": "System UI: the app drawer"
+  },
+  {
+    "id": "sysui-home-shade",
+    "title": "System UI: the shade over the home screen"
+  },
+  {
+    "id": "sysui-lock-screen",
+    "title": "System UI: the lock screen"
+  },
+  {
+    "id": "sysui-cutout-punch-hole",
+    "title": "System UI: the status bar around a punch-hole cutout"
+  },
+  {
+    "id": "sysui-cutout-tall-landscape",
+    "title": "System UI: a tall cutout, turned to landscape"
+  },
+  {
+    "id": "sysui-share-sheet-landscape",
+    "title": "System UI: the share sheet in landscape, its apps capped"
+  },
+  {
+    "id": "sysui-share-sheet-scrolled",
+    "title": "System UI: the share sheet in landscape, scrolled to its last apps"
+  },
+  {
+    "id": "sysui-heads-up",
+    "title": "System UI: a heads-up notification"
+  },
+  {
+    "id": "wear-app",
+    "title": "Wear: an app"
+  },
+  {
+    "id": "wear-watchface",
+    "title": "Wear: the watch face"
+  },
+  {
+    "id": "wear-quick-settings",
+    "title": "Wear: quick settings"
+  },
+  {
+    "id": "wear-notifications",
+    "title": "Wear: the notification stream"
+  },
+  {
+    "id": "wear-launcher",
+    "title": "Wear: the app launcher"
+  },
+  {
+    "id": "wear-tiles-add",
+    "title": "Wear: the carousel's add page"
+  },
+  {
+    "id": "wear-widgets",
+    "title": "Wear: the app's widgets, large and small"
+  },
+  {
+    "id": "wear-tile",
+    "title": "Wear: the app's tile"
+  }
+]
