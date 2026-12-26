@@ -73,12 +73,14 @@ published other other '// mirrors api(project(":lib")) in its sibling' '/* proje
 mkdir -p "${fixture}/repo/gradle" "${fixture}/repo/build-logic/src/main/kotlin" "${fixture}/repo/build-logic/src/test/kotlin"
 cat >"${fixture}/repo/gradle/libs.versions.toml" <<'EOF'
 [versions]
+junit-bom = "6.0.0"
 kotlinCore = "2.1.0"
 okio = "3.9.0"
 composeai-contracts = "3.0.0"
 unused = "1.0"
 
 [libraries]
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit-bom" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlinCore" }
 composeai-daemon-protocol = { module = "ee.schimke.composeai:daemon-protocol", version.ref = "composeai-contracts" }
@@ -96,6 +98,19 @@ EOF
 echo 'tasks.register("publishAll")' >"${fixture}/repo/root-tasks.gradle.kts"
 mkdir -p "${fixture}/repo/docs"
 echo 'docs' >"${fixture}/repo/docs/README.md"
+printf '%s\n' 'dependencies {' '  testImplementation(libs.junit.bom)' '}' >> "${fixture}/repo/lib/build.gradle.kts"
+cat >"${fixture}/repo/build-logic/src/main/kotlin/TestConventions.kt" <<'EOF'
+// test-only: begin
+fun junit(libs: Any) = add("testImplementation", find(libs, "junit-bom"))
+// test-only: end
+fun configureTests() {
+  tasks.withType<Test>().configureEach { useJUnit() }
+  tasks.withType<Test>().configureEach {
+    systemProperty("history", "true")
+  }
+}
+EOF
+[ -f "${fixture}/repo/build-logic/build.gradle.kts" ] || echo 'plugins { `kotlin-dsl` }' >"${fixture}/repo/build-logic/build.gradle.kts"
 g add -A
 g commit -q -m base
 g tag v1.0.0
@@ -211,6 +226,82 @@ check "a main file moved into a test source set publishes" "app-dist lib" \
 # (`srcDir("../vendored/src")`) compiles its `test/` subdirectory into main.
 check "a test-named directory under a packaged input still publishes" "literal-dist" \
   sh -c 'mkdir -p vendored/src/test && echo "// vendored" >vendored/src/test/T.kt'
+
+# Test wiring in shared build files. compose-ai-tools' move to JUnit 6 (2.115.4) changed no artifact and
+# would have published all 32 modules. What is between `// test-only: begin` and `// test-only: end`
+# is left out of the comparison; anything in doubt still publishes everything.
+marked_edit() {
+  sed -i 's/"testImplementation"/"testRuntimeOnly"/' build-logic/src/main/kotlin/TestConventions.kt
+}
+check "an edit inside a test-only region: nothing publishes" "" marked_edit
+marked_new() {
+  printf '%s\n' '// test-only: begin' 'fun launcher() = add("testRuntimeOnly", "launcher")' '// test-only: end' >> build-logic/src/main/kotlin/TestConventions.kt
+}
+check "new wiring between markers, beside code that stays: nothing publishes" "" marked_new
+marked_new_file() {
+  printf '%s\n' '// test-only: begin' 'package conventions' 'class JUnitPlugin { fun x() = 1 }' '// test-only: end' > build-logic/src/main/kotlin/JUnitPlugin.kt
+}
+check "a new build-logic file that is all test wiring: nothing publishes" "" marked_new_file
+marking_existing() {
+  sed -i -e 's|^  tasks.withType<Test>().configureEach {$|  // test-only: begin\n&|' -e 's|^  }$|&\n  // test-only: end|' build-logic/src/main/kotlin/TestConventions.kt
+}
+check "markers put around wiring that was already there: nothing publishes" "" marking_existing
+junit_line() {
+  sed -i -e '/useJUnit()/d' build-logic/src/main/kotlin/TestConventions.kt
+}
+check "the one-line JUnit choice going, with its import: nothing publishes" "" junit_line
+marked_catalog() {
+  sed -i 's/junit-bom = "6.0.0"/junit-bom = "6.1.0"/' gradle/libs.versions.toml
+}
+check "a catalog entry only a test-only region uses: nothing publishes" "" marked_catalog
+unmarked_edit() {
+  sed -i 's/"history", "true"/"history", "false"/' build-logic/src/main/kotlin/TestConventions.kt
+}
+check "test wiring changed outside the markers: everything publishes" "app-dist lib literal-dist other wrapped" unmarked_edit
+marked_and_code() {
+  sed -i 's/"testImplementation"/"testRuntimeOnly"/' build-logic/src/main/kotlin/TestConventions.kt && echo 'val x = 1' >> build-logic/src/main/kotlin/TestConventions.kt
+}
+check "a test-only edit beside a real one: everything publishes" "app-dist lib literal-dist other wrapped" marked_and_code
+marked_unclosed() {
+  printf '%s\n' '// test-only: begin' 'val x = 1' >> build-logic/src/main/kotlin/TestConventions.kt
+}
+check "a region with no end: everything publishes" "app-dist lib literal-dist other wrapped" marked_unclosed
+marked_compiler() {
+  printf '%s\n' '// test-only: begin' 'fun flags() = compilerOptions.add("-X")' '// test-only: end' >> build-logic/src/main/kotlin/TestConventions.kt
+}
+check "a region that sets compiler options: everything publishes" "app-dist lib literal-dist other wrapped" marked_compiler
+marked_dependency() {
+  printf '%s\n' '// test-only: begin' 'fun dep() = add("implementation", "okio")' '// test-only: end' >> build-logic/src/main/kotlin/TestConventions.kt
+}
+check "a region that adds a dependency modules ship: everything publishes" "app-dist lib literal-dist other wrapped" marked_dependency
+marked_unbalanced() {
+  printf '%s\n' '// test-only: begin' 'fun open() {' '// test-only: end' '}' >> build-logic/src/main/kotlin/TestConventions.kt
+}
+check "a region that splits a block: everything publishes" "app-dist lib literal-dist other wrapped" marked_unbalanced
+code_moved_out() {
+  sed -i -e '/^\/\/ test-only: /d' -e 's/"testImplementation"/"api"/' build-logic/src/main/kotlin/TestConventions.kt
+}
+check "code moved out of a region: everything publishes" "app-dist lib literal-dist other wrapped" code_moved_out
+marked_framework_plugin() {
+  printf '%s\n' '// test-only: begin' 'dependencies { implementation("de.infix.testBalloon:plugin:1") }' '// test-only: end' >> build-logic/build.gradle.kts
+}
+check "a test framework's plugin, marked, on build-logic's class path: nothing publishes" "" marked_framework_plugin
+marked_other_plugin() {
+  printf '%s\n' '// test-only: begin' 'dependencies { implementation("com.android.tools.build:gradle:9") }' '// test-only: end' >> build-logic/build.gradle.kts
+}
+check "any other plugin there, marked or not: everything publishes" "app-dist lib literal-dist other wrapped" marked_other_plugin
+module_wiring() {
+  printf '%s\n' 'alias(libs.plugins.testballoon)' 'testImplementation(kotlin("test"))' 'commonTestImplementation(libs.okio)' >> lib/build.gradle.kts
+}
+check "a module's build script gaining a test framework and a test dependency: nothing publishes" "" module_wiring
+module_wiring_and_code() {
+  printf '%s\n' 'testImplementation(kotlin("test"))' 'implementation(kotlin("reflect"))' >> lib/build.gradle.kts
+}
+check "the same beside a dependency the module ships: it publishes" "app-dist lib" module_wiring_and_code
+module_test_fixtures_dependency() {
+  echo 'testFixturesImplementation(kotlin("test"))' >> lib/build.gradle.kts
+}
+check "a dependency of test fixtures, which are published: it publishes" "app-dist lib" module_test_fixtures_dependency
 
 # This repository's own build files parse, and with no baseline everything released publishes.
 echo '{"modules": {}}' >"${fixture}/empty.json"
