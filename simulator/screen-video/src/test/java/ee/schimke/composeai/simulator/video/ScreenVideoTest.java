@@ -86,7 +86,7 @@ public class ScreenVideoTest {
   @Test
   public void anEncoderWithNothingToDoEndsAndTheNextPictureStartsAnother() throws Exception {
     assumeH264();
-    try (ScreenVideo video = new ScreenVideo(ffmpeg, 50)) {
+    try (ScreenVideo video = new ScreenVideo(ffmpeg, 50, 5_000)) {
       video.encode(screen(200, 300, 0), 200, 300, false);
       long deadline = System.nanoTime() + 5_000_000_000L;
       while (video.running() && System.nanoTime() < deadline) Thread.sleep(10);
@@ -105,6 +105,20 @@ public class ScreenVideoTest {
     try (ScreenVideo video = new ScreenVideo(none)) {
       for (int n = 0; n < 10; n++) assertNull(video.encode(screen(20, 30, n), 20, 30, false));
       assertEquals(3, starts);
+    }
+  }
+
+  @Test(timeout = 30_000)
+  public void aHungEncoderIsEndedWhileIdleCleanupWaits() throws Exception {
+    assumeH264();
+    ScreenVideo.Ffmpeg hung = arguments -> new ProcessBuilder("sleep", "60").start();
+    try (ScreenVideo busy = new ScreenVideo(ffmpeg, 50, 5_000);
+        ScreenVideo stuck = new ScreenVideo(hung, 50, 500)) {
+      synchronized (busy) {
+        assertNotNull(busy.encode(screen(200, 300, 0), 200, 300, false));
+        Thread.sleep(200); // Its cleanup is due, and waits for this lock.
+        assertNull(stuck.encode(screen(200, 300, 0), 200, 300, false));
+      }
     }
   }
 

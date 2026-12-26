@@ -257,6 +257,11 @@ keys are in them, and a `--state` document is not.
 where it has one. A set is in apksim's layout too, `excludedFiles` only counts what was left out, and Play services' data is
 not in it.
 
+`screenshot` takes `format` (`png`, `jpeg`, `h264`), `quality`, `key` and `ifNoneMatch` as here. A
+viewer that polls with one of them is answered from apksim's shared live frames, which end 10 s
+after it last asked. `touch` takes several fingers, but not the times and past places of `t` and
+`history`: apksim times a touch as it comes.
+
 An app's [other processes](#an-apps-other-processes) run there too, each an apksim of its own (about
 190 MB) that starts when something first calls into it. Services, receivers and providers run in
 the process they name; activities and jobs run in the app's default one, and the control channel has

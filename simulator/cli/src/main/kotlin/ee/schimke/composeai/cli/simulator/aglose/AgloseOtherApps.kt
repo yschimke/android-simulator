@@ -49,7 +49,7 @@ internal class AgloseOtherApps(
    * The package that `device` names: `phone/<package>`, or the package alone. Null for the device's
    * own name, which is the app on screen's.
    */
-  private fun packageOf(request: JsonObject): String? {
+  fun packageOf(request: JsonObject): String? {
     val name = request.string("device")?.substringAfter('/') ?: return null
     if (name in packages) return name
     require(packages.isEmpty() || '.' !in name) {

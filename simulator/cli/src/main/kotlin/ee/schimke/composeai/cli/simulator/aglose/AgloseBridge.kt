@@ -12,7 +12,6 @@ import java.io.File
 import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.Files
-import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.locks.ReentrantLock
@@ -244,6 +243,7 @@ internal class AgloseBridge(
   fun close() {
     val old = launched
     media.finish("quit")
+    screen.close()
     retired = old
     old.close()
   }
@@ -413,11 +413,8 @@ internal class AgloseBridge(
           }
       "nodeAt" -> nodeAt(request)
       "tap" -> tap(request)
-      "touch" ->
-        act("touch ${request.string("action")} ${request.whole("x")} ${request.whole("y")}")
-      "scroll" ->
-        // The control channel's positive vscroll is a wheel turned up, as apksim's amount is.
-        act("wheel ${request.whole("x")} ${request.whole("y")} ${request.number("vscroll") ?: 0.0}")
+      "touch" -> touch.line(request)?.let(::act) ?: JsonObject(emptyMap())
+      "scroll" -> scroll(request)
       "longPress" -> longPress(request)
       "swipe" -> {
         val points = listOf("x1", "y1", "x2", "y2").map { request.whole(it) }
@@ -527,6 +524,8 @@ internal class AgloseBridge(
   private val backup =
     AgloseBackup(restart = { restart(keepData = false, reason = "restore", from = it) }) { app }
   private val surfaces = AgloseSurfaces { app }
+  private val screen = AgloseScreen()
+  private val touch = AgloseTouch()
   private val configured = AgloseState(::handle)
 
   private fun info(): JsonObject {
@@ -565,20 +564,37 @@ internal class AgloseBridge(
   private fun behind(): Boolean =
     Regex(" behind=(\\S+)").find(app.command("info"))?.let { it.groupValues[1] != "none" } ?: false
 
+  private fun scroll(request: JsonObject): JsonObject {
+    // The control channel's positive vscroll is a wheel turned up, as apksim's amount is.
+    val up = request.number("vscroll") ?: 0.0
+    // A trackpad's scroll is a little sideways too, which is no reason to refuse the rest of it.
+    require(up != 0.0 || (request.number("hscroll") ?: 0.0) == 0.0) {
+      "scroll: the aglose backend scrolls up and down only; use swipe"
+    }
+    val done = act("wheel ${request.whole("x")} ${request.whole("y")} $up")
+    request.int("settleMs")?.let { Thread.sleep(it.toLong().coerceIn(0, WAIT_MAX_MS.toLong())) }
+    return done
+  }
+
   private fun screenshot(request: JsonObject): JsonObject {
-    val png = request.int("display")?.let(surfaces::screenshot) ?: app.screenshot()
+    val display = request.int("display") ?: 0
+    val path = request.string("path")
+    if (path == null) {
+      // Another app than the device's own is not on the device's live frames.
+      val live = launched.takeIf { display == 0 && app === it }
+      return screen.answer(request, others.packageOf(request), display, live) { png(display) }
+    }
+    val png = png(display)
     val (width, height) = ApksimBridge.pngSize(png)
+    File(path).writeBytes(png)
     return buildJsonObject {
       put("width", width)
       put("height", height)
-      val path = request.string("path")
-      if (path == null) put("png", Base64.getEncoder().encodeToString(png))
-      else {
-        File(path).writeBytes(png)
-        put("path", File(path).absolutePath)
-      }
+      put("path", File(path).absolutePath)
     }
   }
+
+  private fun png(display: Int): ByteArray = surfaces.screenshot(display) ?: app.screenshot()
 
   /**
    * Every accessibility node on the display, in the control channel's shape. `ui find` needs a
@@ -882,15 +898,15 @@ internal class AgloseBridge(
       mapOf(
         "info" to emptySet(),
         "ping" to emptySet(),
-        "screenshot" to setOf("path", "display"),
+        "screenshot" to setOf("path", "display") + AgloseScreen.FIELDS,
         // `flat` or not: it is a list either way.
         "hierarchy" to setOf("flat"),
         "find" to POINT - setOf("x", "y", "index"),
         "nodeAt" to setOf("x", "y"),
         "tap" to POINT,
         "longPress" to POINT + "durationMs",
-        "touch" to setOf("action", "x", "y"),
-        "scroll" to setOf("x", "y", "vscroll"),
+        "touch" to AgloseTouch.FIELDS,
+        "scroll" to setOf("x", "y", "vscroll", "hscroll", "settleMs"),
         "swipe" to setOf("x1", "y1", "x2", "y2", "durationMs"),
         "key" to setOf("key", "meta"),
         "back" to emptySet(),

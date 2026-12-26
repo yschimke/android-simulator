@@ -290,7 +290,10 @@ other but in name.
 `SIM_AGLOSE_APKSIM` names the folder of an installed build, the one with its `apksim` launcher,
 which the runner only reads. `android-simulator aglose-bridge --install` downloads one and prints
 its launcher's path. As
-there is no home screen, an app that Back leaves opens again. The app has no network, whatever its
+there is no home screen, an app that Back leaves opens again. Its moving screen is
+[video](#the-session-protocol) as well: the same scroll of `samples/adaptive` as measured there sent 0.8 MB, 1.3 KB
+for a moving frame, where JPEG sent 12.5 MB, 108 KB each. Its wheel and trackpad scroll up and down
+only, and a pinch ends for both fingers when the first is lifted. The app has no network, whatever its
 `allowHosts`, and a square watch does not start.
 
 The [self-hosting image](SELF_HOSTING.md#the-web-service) has one and offers it. The guest image of
