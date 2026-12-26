@@ -3,7 +3,7 @@
 #
 # The model is dropped after a minute without a prompt and loaded again by the next (about 5 GB, then
 # 0.4 GB), so it can stay up where it is seldom used.
-FROM ghcr.io/ggml-org/llama.cpp:server@sha256:0bdbfe8a95b3dfb83830697b688eaf14dbd2ca890eab3eb88626d7d42e28d1e9
+FROM ghcr.io/ggml-org/llama.cpp:server@sha256:39d531ef01cf30b251ab62fcab590bd8476e8a47f03f371ac6b0830859759365
 
 # Made here: `ADD --chmod` would give a directory it makes the files' mode, which no user can enter.
 RUN mkdir /models
