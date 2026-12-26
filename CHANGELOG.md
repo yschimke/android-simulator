@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.31.0](https://github.com/yschimke/android-simulator/compare/v1.30.0...v1.31.0) (2026-12-26)
+
+
+### Features
+
+* **service:** keep an app's data between a member's sessions ([#855](https://github.com/yschimke/android-simulator/issues/855)) ([ffc79e7](https://github.com/yschimke/android-simulator/commit/ffc79e75c13d4ac69add2338874d0e16a2178a33))
+* **service:** stream the moving screen as H.264 ([#857](https://github.com/yschimke/android-simulator/issues/857)) ([c6e83f4](https://github.com/yschimke/android-simulator/commit/c6e83f4211d4d4d168d4748964efc78793355a80))
+* **service:** view-only links to a running session ([#854](https://github.com/yschimke/android-simulator/issues/854)) ([34e02f2](https://github.com/yschimke/android-simulator/commit/34e02f20265142514d5ff87ce74ed725a76ed71a))
+* **simulator:** send full Firebase messages from the Play services plugin ([#865](https://github.com/yschimke/android-simulator/issues/865)) ([c19da8d](https://github.com/yschimke/android-simulator/commit/c19da8de1c2210764a50da576ce89aa2ddb544c4))
+
+
+### Bug Fixes
+
+* **aglose:** take the session page's touches and stream the screen ([#858](https://github.com/yschimke/android-simulator/issues/858)) ([278d850](https://github.com/yschimke/android-simulator/commit/278d850b12febe12f4c7a9f46356334600233433))
+* **deps:** update dependency ee.schimke.composeai:rc-players-bom to v4.21.3 ([#859](https://github.com/yschimke/android-simulator/issues/859)) ([4e6f7f5](https://github.com/yschimke/android-simulator/commit/4e6f7f50452ba57abbf692734b8e3ecbc6bb03e4))
+
 ## [1.30.0](https://github.com/yschimke/android-simulator/compare/v1.29.0...v1.30.0) (2026-12-25)
 
 
