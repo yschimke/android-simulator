@@ -278,6 +278,7 @@ jobs:
           .github/scripts/test-maven-publish-plan.sh
           python3 .github/scripts/test_maven_upload_size.py
           python3 .github/scripts/test_maven_central_release.py
+          python3 .github/scripts/test_maven_upload_report.py
 
       - name: Test the web previews' comment
         run: python3 -m unittest discover -s .github/web-preview -p 'test_*.py'
