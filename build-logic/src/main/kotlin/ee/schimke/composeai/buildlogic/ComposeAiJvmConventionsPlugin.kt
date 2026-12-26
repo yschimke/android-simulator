@@ -16,6 +16,7 @@ class ComposeAiJvmConventionsPlugin : Plugin<Project> {
       project.extensions.configure<JavaPluginExtension> {
         toolchain { languageVersion.set(JavaLanguageVersion.of(17)) }
       }
+      // test-only: begin
       // `test` runs on the JUnit 6 platform. JUnit 4 tests keep running, on the vintage engine;
       // without it the platform leaves them out and still reports success. Other test tasks, such
       // as the `robolectricTest` suites, choose their own framework.
@@ -28,6 +29,7 @@ class ComposeAiJvmConventionsPlugin : Plugin<Project> {
         add("testRuntimeOnly", library("junit-platform-launcher"))
       }
       project.tasks.named<Test>("test") { useJUnitPlatform() }
+      // test-only: end
     }
   }
 }
