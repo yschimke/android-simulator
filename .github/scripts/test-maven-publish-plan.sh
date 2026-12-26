@@ -186,6 +186,12 @@ check "a build-logic test change publishes nothing" "" \
   sh -c 'echo "class AnotherTest" >>build-logic/src/test/kotlin/ConventionsTest.kt'
 check "a build-logic main change publishes everything" "app-dist lib literal-dist other wrapped" \
   sh -c 'echo "val x = 1" >>build-logic/src/main/kotlin/Conventions.kt'
+check "a Gradle wrapper bump publishes nothing" "" \
+  sh -c 'mkdir -p gradle/wrapper && echo "distributionUrl=x" >gradle/wrapper/gradle-wrapper.properties'
+check "a build-logic settings change publishes nothing" "" \
+  sh -c 'echo "// build-logic" >build-logic/settings.gradle.kts && echo "include(\":y\")" >>build-logic/settings.gradle.kts'
+check "another file under gradle/ publishes everything" "app-dist lib literal-dist other wrapped" \
+  sh -c 'echo "x" >gradle/other.gradle.kts'
 check "a comment-only root build edit publishes nothing" "" \
   sed -i 's|// The root build.|// The root build, reworded.|' build.gradle.kts
 check "release wiring in root-tasks.gradle.kts publishes nothing" "" \

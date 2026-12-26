@@ -41,6 +41,9 @@
 # version, so a module's dependencies on Central are published along with it, as well as its
 # dependents.
 #
+# BUILD-ONLY CHANGES ARE NOT INPUTS. The Gradle wrapper and `build-logic/settings.gradle.kts` choose
+# what runs the build, not what goes in an artifact.
+#
 # TEST WIRING IN SHARED BUILD FILES IS NOT AN INPUT. What a build file has between
 # `// test-only: begin` and `// test-only: end` chooses how tests run, so changing it publishes
 # nothing, and neither does bumping a catalog entry a shared file names only there. Moving to JUnit 6
@@ -174,31 +177,36 @@ def module_inputs(project_path):
             return None, None
     return sorted(inputs), sorted(projects)
 
-def central_release(aid):
-    """The newest version of `aid` on Central, or None if Central does not say.
+def ask(base, aid):
+    """What the repository at `base` says the newest version of `aid` is: `(version, problem)`.
 
     `<release>` rather than `<latest>`: `latest` can name a snapshot on repositories that carry
     them, and a baseline that is not a real release would diff against a tag that does not exist.
     """
-    url = f"{CENTRAL}/{GROUP_PATH}/{aid}/maven-metadata.xml"
-    # Central rate-limits by address, which hosted runners share, and an address over
-    # its limit gets 404 for files that exist as well as 429: wait and ask again, whichever it is.
+    try:
+        with urllib.request.urlopen(f"{base}/{GROUP_PATH}/{aid}/maven-metadata.xml", timeout=30) as response:
+            m = re.search(r"<release>([^<]+)</release>", response.read().decode("utf-8", "replace"))
+        return (m.group(1), None) if m else (None, "names no release")
+    except urllib.error.HTTPError as e:
+        return None, f"said {e.code}"
+    except Exception as e:  # noqa: BLE001 - any failure resolves to "publish"
+        return None, f"did not answer ({e})"
+
+def central_release(aid):
+    """The newest version of `aid` on Central, or None, which publishes it.
+
+    Central rate-limits an address, which hosted runners share, and one over its limit gets 429, or
+    404 for files that exist. Reading that as "never published" would upload the module for nothing,
+    so Central is asked again, a little later. A module still in doubt publishes.
+    """
     for wait in (5, 15, 30, None):
-        try:
-            with urllib.request.urlopen(url, timeout=30) as response:
-                body = response.read().decode("utf-8", "replace")
-            break
-        except urllib.error.HTTPError as e:
-            problem = f"Central said {e.code}"
-        except Exception as e:  # noqa: BLE001 - any failure resolves to "publish"
-            problem = str(e)
+        version, problem = ask(CENTRAL, aid)
+        if version:
+            return version
         if wait is None:
-            print(f"  {aid}: could not find its version on Central ({problem}); publishing",
-                  file=sys.stderr)
+            print(f"  {aid}: could not find its version (Central {problem}); publishing", file=sys.stderr)
             return None
         time.sleep(wait)
-    m = re.search(r"<release>([^<]+)</release>", body)
-    return m.group(1) if m else None
 
 
 if manifest_path:
@@ -244,6 +252,8 @@ SIBLING_GROUP = "ee.schimke.composeai"
 
 SHARED = re.compile(r"^(build-logic/|gradle/|gradlew|settings\.gradle\.kts$|build\.gradle\.kts$)")
 NOT_SHARED = re.compile(r"^build-logic/src/(test|testFixtures|functionalTest|integrationTest)/")
+# What runs the build rather than what is built. See "BUILD-ONLY CHANGES" in the header.
+BUILD_ONLY = re.compile(r"^(gradle/wrapper/|gradlew(\.bat)?$|build-logic/settings\.gradle\.kts$)")
 SHARED_KOTLIN = re.compile(r"^(build-logic/.*\.kts?|settings\.gradle\.kts|build\.gradle\.kts)$")
 CATALOG = "gradle/libs.versions.toml"
 
@@ -577,6 +587,9 @@ def shared_verdict(tag, files):
             continue
         if NOT_SHARED.match(f):
             print(f"  {tag}: {f} is test-only; not a shared input", file=sys.stderr)
+            continue
+        if BUILD_ONLY.match(f):
+            print(f"  {tag}: {f} is build-only; not a shared input", file=sys.stderr)
             continue
         if f in UNPUBLISHED_BUILD_LOGIC:
             print(f"  {tag}: {f} reaches no published module; not a shared input", file=sys.stderr)
