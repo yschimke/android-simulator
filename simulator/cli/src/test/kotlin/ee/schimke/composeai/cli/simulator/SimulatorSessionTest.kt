@@ -1,9 +1,9 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -19,10 +19,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 
-class SimulatorSessionTest {
-
-  @Test
-  fun parsesCliFlagsAndRawJsonCommands() {
+val SimulatorSessionTest by testSuite {
+  test("parses cli flags and raw json commands") {
     val tap = SimulatorSession.parseCmdCliArgs(listOf("tap", "--text", "Settings"))
     assertEquals(SimulatorSession.DEFAULT_SESSION, tap.session)
     assertEquals("tap", tap.command["cmd"]?.jsonPrimitive?.content)
@@ -87,8 +85,7 @@ class SimulatorSessionTest {
     )
   }
 
-  @Test
-  fun sessionsDirectoryIsTheOwnersAlone() {
+  test("sessions directory is the owners alone") {
     val parent = Files.createTempDirectory("sim-session-perms").toFile()
     try {
       // Made under a group- and world-writable umask's modes, then narrowed.
@@ -117,8 +114,7 @@ class SimulatorSessionTest {
     }
   }
 
-  @Test
-  fun forwardsCliDistributionSystemPropertiesAndLinuxX11Opens() {
+  test("forwards cli distribution system properties and linux X11 opens") {
     val props =
       mapOf(
         "composeai.cli.appHome" to "/opt/android-simulator",
@@ -161,8 +157,7 @@ class SimulatorSessionTest {
     )
   }
 
-  @Test
-  fun daemonDemultiplexesAsyncEventsAndMatchesRepliesById() {
+  test("daemon demultiplexes async events and matches replies by id") {
     val dir = Files.createTempDirectory("sim-session-test").toFile()
     val socket = File(dir, "test.sock")
     val script =
@@ -281,8 +276,7 @@ class SimulatorSessionTest {
     }
   }
 
-  @Test
-  fun aStoppingSessionSaysSoAndIsWaitedOut() {
+  test("a stopping session says so and is waited out") {
     val dir = Files.createTempDirectory("sim-session-stop").toFile()
     val socket = File(dir, "stop.sock")
     // A simulator slow to go: it ignores stdin closing, so the daemon waits out its grace period.
@@ -337,8 +331,7 @@ class SimulatorSessionTest {
     }
   }
 
-  @Test
-  fun aSocketNothingAnswersOnIsStoppedAndLeftAlone() {
+  test("a socket nothing answers on is stopped and left alone") {
     val dir = Files.createTempDirectory("sim-session-stale").toFile()
     try {
       // Left for a `start` to delete: a new daemon may be binding it.
@@ -350,8 +343,7 @@ class SimulatorSessionTest {
     }
   }
 
-  @Test
-  fun anotherSessionInTheStoppedOnesPlaceEndsTheWait() {
+  test("another session in the stopped ones place ends the wait") {
     val dir = Files.createTempDirectory("sim-session-replaced").toFile()
     val socket = File(dir, "replaced.sock")
     val script =
@@ -391,8 +383,7 @@ class SimulatorSessionTest {
     }
   }
 
-  @Test
-  fun aStopIsStoppingFromItsAnswerBeforeItCloses() {
+  test("a stop is stopping from its answer before it closes") {
     val dir = Files.createTempDirectory("sim-session-answered").toFile()
     val socket = File(dir, "answered.sock")
     val script =
@@ -441,8 +432,7 @@ class SimulatorSessionTest {
     }
   }
 
-  @Test
-  fun daemonMatchesQualifiedDeviceLogPrefixes() {
+  test("daemon matches qualified device log prefixes") {
     val dir = Files.createTempDirectory("sim-session-qualified-logs").toFile()
     val socket = File(dir, "test.sock")
     val script =
@@ -494,8 +484,7 @@ class SimulatorSessionTest {
     }
   }
 
-  @Test
-  fun coercesScalarAndRepeatedPermissionsFlagsToArrays() {
+  test("coerces scalar and repeated permissions flags to arrays") {
     val single =
       SimulatorSession.parseCmdCliArgs(
         listOf("permissions", "--grant", "android.permission.POST_NOTIFICATIONS"),
@@ -535,8 +524,7 @@ class SimulatorSessionTest {
     )
   }
 
-  @Test
-  fun standaloneWearSessionReportsWatchDeviceName() {
+  test("standalone wear session reports watch device name") {
     val dir = Files.createTempDirectory("sim-session-wear-test").toFile()
     val socket = File(dir, "wear.sock")
     val script =
@@ -584,26 +572,26 @@ class SimulatorSessionTest {
       dir.deleteRecursively()
     }
   }
+}
 
-  /**
-   * The device's stderr lines, once there are any. The daemon reads stderr and stdout on separate
-   * threads, so a `ready` event on stdout can arrive before the stderr written ahead of it.
-   */
-  private fun logsOnceThere(socket: File, device: String): List<String>? {
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-    while (true) {
-      val lines =
-        SimulatorSession.request(
-            socket,
-            buildJsonObject {
-              put("op", "logs")
-              put("device", device)
-            },
-          )["lines"]
-          ?.jsonArray
-          ?.map { it.jsonPrimitive.content }
-      if (!lines.isNullOrEmpty() || System.nanoTime() >= deadline) return lines
-      Thread.sleep(50)
-    }
+/**
+ * The device's stderr lines, once there are any. The daemon reads stderr and stdout on separate
+ * threads, so a `ready` event on stdout can arrive before the stderr written ahead of it.
+ */
+private fun logsOnceThere(socket: File, device: String): List<String>? {
+  val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+  while (true) {
+    val lines =
+      SimulatorSession.request(
+          socket,
+          buildJsonObject {
+            put("op", "logs")
+            put("device", device)
+          },
+        )["lines"]
+        ?.jsonArray
+        ?.map { it.jsonPrimitive.content }
+    if (!lines.isNullOrEmpty() || System.nanoTime() >= deadline) return lines
+    Thread.sleep(50)
   }
 }

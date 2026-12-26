@@ -1,16 +1,15 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class ApksimPeerTest {
-  @Test
-  fun `an apksim device in a Wear pairing needs --experimental`() {
+val ApksimPeerTest by testSuite {
+  test("an apksim device in a Wear pairing needs --experimental") {
     val refused =
       ApksimPeer.refusal(listOf("watch"), listOf("phone", "watch"), listOf("watch"), false)
     assertNotNull(refused)
@@ -23,8 +22,7 @@ class ApksimPeerTest {
     assertNull(ApksimPeer.refusal(listOf("watch"), listOf("phone", "watch"), listOf("watch"), true))
   }
 
-  @Test
-  fun `an apksim device in no pairing runs without the flag`() {
+  test("an apksim device in no pairing runs without the flag") {
     // A phone and a tablet: no watch, no Data Layer to join.
     assertNull(ApksimPeer.refusal(listOf("tablet"), listOf("phone", "tablet"), emptyList(), false))
     // Alone: nothing to pair with.
@@ -32,8 +30,7 @@ class ApksimPeerTest {
     assertNull(ApksimPeer.refusal(emptyList(), listOf("phone", "watch"), listOf("watch"), false))
   }
 
-  @Test
-  fun `the bridge runs the peer as droidsim's main class with the hub as system properties`() {
+  test("the bridge runs the peer as droidsim's main class with the hub as system properties") {
     val jar = File("/dist/lib-apksim/apksim-peer.jar")
     val bridge =
       listOf("--instance", "x") + ApksimPeer.bridgeFlags("4711", "watch-sim", "Simulated Watch")
@@ -54,16 +51,14 @@ class ApksimPeerTest {
     )
   }
 
-  @Test
-  fun `the bridge adds nothing without a hub, and a hub needs a node`() {
+  test("the bridge adds nothing without a hub, and a hub needs a node") {
     assertEquals(emptyList(), ApksimPeer.runFlags(listOf("--fresh")) { error("not asked") })
     assertFailsWith<IllegalArgumentException> {
       ApksimPeer.runFlags(listOf(ApksimPeer.HUB_FLAG, "4711")) { File("peer.jar") }
     }
   }
 
-  @Test
-  fun `the shim's entry point and jar name are the peer module's`() {
+  test("the shim's entry point and jar name are the peer module's") {
     val boot =
       File("../apksim-peer/src/main/java/ee/schimke/composeai/simulator/apksim/PeerBoot.java")
     val source = boot.readText()

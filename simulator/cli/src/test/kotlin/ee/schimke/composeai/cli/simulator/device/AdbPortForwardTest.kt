@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.device
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -11,93 +12,12 @@ import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-class AdbPortForwardTest {
-
-  private fun freePort(): Int =
-    ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-
-  private fun withDeviceServer(block: (AdbDeviceServer, DeviceServices) -> Unit) {
-    val dir = Files.createTempDirectory("adb-fwd-test").toFile()
-    val consolePort = freePort()
-    val config =
-      VirtualDevice.Config(
-        formFactor = ApkFormFactor.PHONE,
-        sdk = 35,
-        consolePort = consolePort,
-        avdName = "Adb_Forward_Test",
-        dir = dir,
-        systemApk = File(dir, "system.apk"),
-        widthPx = 1080,
-        heightPx = 2400,
-        densityDpi = 420,
-      )
-    val device =
-      VirtualDevice(
-        config = config,
-        simulatorCommand = { listOf("true") },
-        onLine = {},
-        log = {},
-      )
-    val services = DeviceServices(device)
-    val server = AdbDeviceServer(freePort(), device::banner, services::resolve).start()
-    try {
-      block(server, services)
-    } finally {
-      services.close()
-      server.close()
-      device.stop()
-      dir.deleteRecursively()
-    }
-  }
-
-  private fun handshake(input: DataInputStream, output: BufferedOutputStream) {
-    AdbWire.write(
-      output,
-      AdbWire.Message(
-        AdbWire.A_CNXN,
-        AdbWire.VERSION,
-        AdbWire.MAX_PAYLOAD,
-        "host::\u0000".toByteArray(),
-      ),
-    )
-    val reply = AdbWire.read(input)
-    assertEquals(AdbWire.A_CNXN, reply.command)
-  }
-
-  private fun openAndReadAll(
-    input: DataInputStream,
-    output: BufferedOutputStream,
-    hostStreamId: Int,
-    service: String,
-  ): String {
-    AdbWire.write(
-      output,
-      AdbWire.Message(AdbWire.A_OPEN, hostStreamId, 0, (service + "\u0000").toByteArray()),
-    )
-    val ok = AdbWire.read(input)
-    assertEquals(AdbWire.A_OKAY, ok.command)
-    val deviceStreamId = ok.arg0
-    val bytes = java.io.ByteArrayOutputStream()
-    while (true) {
-      val msg = AdbWire.read(input)
-      when (msg.command) {
-        AdbWire.A_WRTE -> {
-          bytes.write(msg.data)
-          AdbWire.write(output, AdbWire.Message(AdbWire.A_OKAY, hostStreamId, deviceStreamId))
-        }
-        AdbWire.A_CLSE -> break
-      }
-    }
-    return bytes.toString(Charsets.UTF_8)
-  }
-
-  @Test
-  fun `a tcp stream is refused while nothing listens on its port, and accepted once it does`() =
+val AdbPortForwardTest by testSuite {
+  test("a tcp stream is refused while nothing listens on its port, and accepted once it does") {
     withDeviceServer { server, _ ->
       val port = freePort()
       Socket(InetAddress.getLoopbackAddress(), server.port).use { socket ->
@@ -125,9 +45,9 @@ class AdbPortForwardTest {
         }
       }
     }
+  }
 
-  @Test
-  fun `tcp service bridges adb forward connections to loopback port`() =
+  test("tcp service bridges adb forward connections to loopback port") {
     withDeviceServer { server, _ ->
       val echoServer = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
       val echoThread = Thread {
@@ -178,9 +98,9 @@ class AdbPortForwardTest {
       }
       echoThread.join(2_000)
     }
+  }
 
-  @Test
-  fun `reverse service manages listeners and tunnels reverse TCP connections back to host`() =
+  test("reverse service manages listeners and tunnels reverse TCP connections back to host") {
     withDeviceServer { server, _ ->
       Socket(InetAddress.getLoopbackAddress(), server.port).use { socket ->
         val input = DataInputStream(socket.getInputStream().buffered())
@@ -268,9 +188,9 @@ class AdbPortForwardTest {
         assertEquals("0000", openAndReadAll(input, output, 7, "reverse:list-forward"))
       }
     }
+  }
 
-  @Test
-  fun `reversed connections are opened on the host in the order they were made`() =
+  test("reversed connections are opened on the host in the order they were made") {
     withDeviceServer { server, _ ->
       Socket(InetAddress.getLoopbackAddress(), server.port).use { host ->
         host.soTimeout = 5_000
@@ -303,9 +223,9 @@ class AdbPortForwardTest {
         clients.forEach { it.close() }
       }
     }
+  }
 
-  @Test
-  fun `reverse listeners close and unregister when their ADB transport disconnects`() =
+  test("reverse listeners close and unregister when their ADB transport disconnects") {
     withDeviceServer { server, _ ->
       val assignedPort: Int
       Socket(InetAddress.getLoopbackAddress(), server.port).use { first ->
@@ -338,4 +258,83 @@ class AdbPortForwardTest {
         assertTrue(rebind.startsWith("OKAY"), rebind)
       }
     }
+  }
+}
+
+private fun freePort(): Int =
+  ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+private fun withDeviceServer(block: (AdbDeviceServer, DeviceServices) -> Unit) {
+  val dir = Files.createTempDirectory("adb-fwd-test").toFile()
+  val consolePort = freePort()
+  val config =
+    VirtualDevice.Config(
+      formFactor = ApkFormFactor.PHONE,
+      sdk = 35,
+      consolePort = consolePort,
+      avdName = "Adb_Forward_Test",
+      dir = dir,
+      systemApk = File(dir, "system.apk"),
+      widthPx = 1080,
+      heightPx = 2400,
+      densityDpi = 420,
+    )
+  val device =
+    VirtualDevice(
+      config = config,
+      simulatorCommand = { listOf("true") },
+      onLine = {},
+      log = {},
+    )
+  val services = DeviceServices(device)
+  val server = AdbDeviceServer(freePort(), device::banner, services::resolve).start()
+  try {
+    block(server, services)
+  } finally {
+    services.close()
+    server.close()
+    device.stop()
+    dir.deleteRecursively()
+  }
+}
+
+private fun handshake(input: DataInputStream, output: BufferedOutputStream) {
+  AdbWire.write(
+    output,
+    AdbWire.Message(
+      AdbWire.A_CNXN,
+      AdbWire.VERSION,
+      AdbWire.MAX_PAYLOAD,
+      "host::\u0000".toByteArray(),
+    ),
+  )
+  val reply = AdbWire.read(input)
+  assertEquals(AdbWire.A_CNXN, reply.command)
+}
+
+private fun openAndReadAll(
+  input: DataInputStream,
+  output: BufferedOutputStream,
+  hostStreamId: Int,
+  service: String,
+): String {
+  AdbWire.write(
+    output,
+    AdbWire.Message(AdbWire.A_OPEN, hostStreamId, 0, (service + "\u0000").toByteArray()),
+  )
+  val ok = AdbWire.read(input)
+  assertEquals(AdbWire.A_OKAY, ok.command)
+  val deviceStreamId = ok.arg0
+  val bytes = java.io.ByteArrayOutputStream()
+  while (true) {
+    val msg = AdbWire.read(input)
+    when (msg.command) {
+      AdbWire.A_WRTE -> {
+        bytes.write(msg.data)
+        AdbWire.write(output, AdbWire.Message(AdbWire.A_OKAY, hostStreamId, deviceStreamId))
+      }
+      AdbWire.A_CLSE -> break
+    }
+  }
+  return bytes.toString(Charsets.UTF_8)
 }

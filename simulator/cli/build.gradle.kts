@@ -24,6 +24,7 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.compose.compiler)
   application
+  alias(libs.plugins.testballoon)
 }
 
 // `android-simulator mcp serve` reports this as its `serverInfo.version`.
@@ -243,6 +244,7 @@ dependencies {
   }
 
   testImplementation(kotlin("test"))
+  testImplementation(libs.testballoon.framework.core)
   testImplementation(libs.junit)
   testImplementation(libs.truth)
 }
@@ -848,7 +850,7 @@ tasks.register<Test>("desktopPreviews") {
   description = "Paints the desktop windows into build/desktop-previews (under a display)."
   testClassesDirs = sourceSets.test.get().output.classesDirs
   classpath = sourceSets.test.get().runtimeClasspath
-  useJUnitPlatform()
+  useJUnitPlatform { includeEngines("junit-jupiter") }
   filter { includeTestsMatching("*.DesktopPreviewShots") }
   // `-Pdesktop.previews.extraScale=1.5`: the windows as a 150% Linux desktop shows them
   // (HostUiScale's fraction, which Java's X11 toolkit leaves to the windows), into their own

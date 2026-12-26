@@ -1,8 +1,8 @@
 package ee.schimke.composeai.simulator.service
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import java.nio.file.Files
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -10,10 +10,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** What a hosted scenario is held to before and while it runs. */
-class SimulatorScenariosTest {
-
-  @Test
-  fun `groups that include each other many times over fail at the step budget, quickly`() {
+val SimulatorScenariosTest by testSuite {
+  test("groups that include each other many times over fail at the step budget, quickly") {
     // Each group is two of the one before: 2^30 steps if expanded in full.
     val groups =
       (1..30).joinToString(",") {
@@ -26,8 +24,7 @@ class SimulatorScenariosTest {
     assertTrue(System.nanoTime() - started < 5_000_000_000, "refused before it was built")
   }
 
-  @Test
-  fun `past its deadline a run stops, and a sleep is cut to what is left`() {
+  test("past its deadline a run stops, and a sleep is cut to what is left") {
     val deadline = System.currentTimeMillis() + 300
     val sent = mutableListOf<String>()
     val transport =
@@ -63,8 +60,7 @@ class SimulatorScenariosTest {
     dir.deleteRecursively()
   }
 
-  @Test
-  fun `groups of nothing that include each other many times over are refused too`() {
+  test("groups of nothing that include each other many times over are refused too") {
     // No steps at all, but 2^40 includes to follow.
     val groups =
       (1..40).joinToString(",") {
@@ -77,8 +73,7 @@ class SimulatorScenariosTest {
     assertTrue(System.nanoTime() - started < 5_000_000_000, "refused before it was walked")
   }
 
-  @Test
-  fun `a last sleep the deadline cuts short fails the run`() {
+  test("a last sleep the deadline cuts short fails the run") {
     val transport =
       object : ScenarioRunner.Transport {
         override fun awaitReady(expectedDevices: Int, timeoutMs: Long) = Unit

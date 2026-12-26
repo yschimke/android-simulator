@@ -2,186 +2,18 @@
 // Copyright (c) 2024 Jason Pearson); see simulator/device-body/NOTICE.
 package ee.schimke.composeai.simulator.body
 
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sqrt
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class BodiesTest {
-
-  private fun close(a: Float, b: Float, tolerance: Float) = abs(a - b) <= tolerance
-
-  /** The generic bodies the checks run over besides the table: odd sizes, landscape, tiny, huge. */
-  private fun generics(): List<Body> =
-    listOf(
-      Bodies.forScreen(1, 1, 420, FormFactor.PHONE),
-      Bodies.forScreen(333, 777, 420, FormFactor.PHONE),
-      Bodies.forScreen(2400, 1000, 420, FormFactor.PHONE),
-      Bodies.forScreen(5000, 3, 420, FormFactor.PHONE),
-      Bodies.forScreen(3, 5000, 0, FormFactor.TABLET),
-      Bodies.forScreen(1700, 1100, 320, FormFactor.TABLET),
-      Bodies.forScreen(1000, 1000, 420, FormFactor.FOLDABLE),
-      Bodies.forScreen(1080, 2640, 420, FormFactor.FOLDABLE),
-      Bodies.forScreen(20, 20, 420, FormFactor.FOLDABLE),
-      Bodies.forScreen(300, 300, 320, FormFactor.WATCH, round = true),
-      Bodies.forScreen(300, 360, 320, FormFactor.WATCH),
-      Bodies.forScreen(10, 10, 320, FormFactor.WATCH, round = true),
-      Bodies.forScreen(1366, 768, 160, FormFactor.TV),
-      Bodies.forScreen(30, 4000, 160, FormFactor.TV),
-      Bodies.forScreen(1920, 720, 160, FormFactor.CAR),
-      Bodies.forScreen(500, 500, 420, FormFactor.PHONE, round = true),
-    )
-
-  private fun bodies(): List<Body> = Bodies.all() + generics()
-
-  private fun bounds(p: MeshPart): Pair<FloatArray, FloatArray> {
-    val lo = FloatArray(3) { Float.MAX_VALUE }
-    val hi = FloatArray(3) { -Float.MAX_VALUE }
-    for (i in p.indices) {
-      for (k in 0..2) {
-        lo[k] = minOf(lo[k], p.positions[3 * i + k])
-        hi[k] = maxOf(hi[k], p.positions[3 * i + k])
-      }
-    }
-    return lo to hi
-  }
-
-  /**
-   * The volume the parts enclose if, with positions welded, every directed edge is run as often one
-   * way as the other (closed and consistently wound); null with the first edge that isn't.
-   */
-  private fun closedVolume(parts: List<MeshPart>): Pair<Double, String?> {
-    val ids = HashMap<Triple<Long, Long, Long>, Int>()
-    val edges = HashMap<Pair<Int, Int>, Int>()
-    var volume = 0.0
-    val o =
-      parts.first().let { p -> DoubleArray(3) { p.positions[3 * p.indices[0] + it].toDouble() } }
-    for (p in parts) {
-      for (t in 0 until p.indices.size / 3) {
-        val v = IntArray(3) { p.indices[3 * t + it] }
-        val id =
-          IntArray(3) {
-            val q = v[it]
-            val key =
-              Triple(
-                Math.round(p.positions[3 * q] * 1000.0),
-                Math.round(p.positions[3 * q + 1] * 1000.0),
-                Math.round(p.positions[3 * q + 2] * 1000.0),
-              )
-            ids.getOrPut(key) { ids.size }
-          }
-        if (id[0] == id[1] || id[1] == id[2] || id[0] == id[2]) continue
-        for ((a, b) in listOf(id[0] to id[1], id[1] to id[2], id[2] to id[0])) {
-          edges[a to b] = (edges[a to b] ?: 0) + 1
-        }
-        val q = Array(3) { j -> DoubleArray(3) { k -> p.positions[3 * v[j] + k] - o[k] } }
-        volume +=
-          (q[0][0] * (q[1][1] * q[2][2] - q[1][2] * q[2][1]) +
-            q[0][1] * (q[1][2] * q[2][0] - q[1][0] * q[2][2]) +
-            q[0][2] * (q[1][0] * q[2][1] - q[1][1] * q[2][0])) / 6.0
-      }
-    }
-    for ((e, n) in edges) {
-      val back = edges[e.second to e.first] ?: 0
-      if (n != back) return volume to "edge $e used $n times, back $back"
-    }
-    return volume to null
-  }
-
-  private fun checkMesh(b: Body, m: Mesh, flat: Boolean) {
-    val id = b.id
-    assertTrue(m.parts.isNotEmpty(), id)
-    for (p in m.parts) {
-      val n = p.vertexCount
-      assertEquals(p.positions.size, p.normals.size, id)
-      assertEquals(0, p.indices.size % 3, "$id ${p.kind}")
-      assertTrue(p.indices.all { it in 0 until n }, "$id ${p.kind}: indices in range")
-      assertEquals(3, p.color.size)
-      for (i in 0 until n) {
-        val l =
-          sqrt(p.normals[3 * i].pow(2) + p.normals[3 * i + 1].pow(2) + p.normals[3 * i + 2].pow(2))
-        assertTrue(abs(l - 1f) < 1e-4f, "$id ${p.kind}: unit normals ($l)")
-      }
-      assertEquals(p.role == Role.SCREEN, p.uvs != null, "$id ${p.kind}: uvs on screens only")
-      p.uvs?.let { uv -> assertTrue(uv.all { it in 0f..1f }, "$id: uvs in 0..1") }
-      assertEquals(p.kind.role, p.role)
-      // Each triangle winds the way its normals face.
-      for (t in 0 until p.indices.size / 3) {
-        val (a, b2, c) = IntArray(3) { p.indices[3 * t + it] }
-        val pa = FloatArray(3) { p.positions[3 * a + it] }
-        val ab = FloatArray(3) { p.positions[3 * b2 + it] - pa[it] }
-        val ac = FloatArray(3) { p.positions[3 * c + it] - pa[it] }
-        val g = MeshBuilder.cross(ab, ac)
-        if (g[0] * g[0] + g[1] * g[1] + g[2] * g[2] < 1e-12f) continue
-        val avg =
-          FloatArray(3) { p.normals[3 * a + it] + p.normals[3 * b2 + it] + p.normals[3 * c + it] }
-        assertTrue(
-          g[0] * avg[0] + g[1] * avg[1] + g[2] * avg[2] > 0f,
-          "$id ${p.kind}: a triangle faces in",
-        )
-      }
-    }
-    // The skin and the screens set into it close up, and face out.
-    val skin = m.parts.filter { it.role != Role.DETAIL }
-    val (v, err) = closedVolume(skin)
-    assertNull(err, "$id skin")
-    val slab = b.panels().sumOf { (it.width * it.height * b.depth).toDouble() }
-    assertTrue(v > 0.6 * slab && v <= slab * 1.001, "$id: skin volume $v of $slab")
-    // Every solid detail is closed and faces out.
-    for (p in m.parts.filter { it.role == Role.DETAIL && it.kind != PartKind.CUTOUT }) {
-      val (dv, derr) = closedVolume(listOf(p))
-      assertNull(derr, "$id ${p.kind}")
-      assertTrue(dv > 0, "$id ${p.kind} faces out")
-    }
-    // Exactly one screen part per display, each uv spanning 0..1, v 0 at the top.
-    for (s in b.screens) {
-      val parts = m.parts.filter { it.role == Role.SCREEN && it.display == s.display }
-      assertEquals(1, parts.size, "$id ${s.display}")
-      val p = parts[0]
-      val uv = p.uvs!!
-      for (k in 0..1) {
-        val vals = (0 until p.vertexCount).map { uv[2 * it + k] }
-        assertTrue(
-          vals.min() < 1e-4f && vals.max() > 1f - 1e-4f,
-          "$id ${s.display}: uv $k spans ${vals.min()}..${vals.max()}",
-        )
-      }
-      if (flat) {
-        val top = (0 until p.vertexCount).maxBy { p.positions[3 * it + 1] }
-        assertTrue(uv[2 * top + 1] < 1e-4f, "$id: v is 0 at the top")
-        val left = (0 until p.vertexCount).minBy { p.positions[3 * it] }
-        val u = uv[2 * left]
-        assertTrue(
-          if (s.face == Face.FRONT) u < 1e-4f else u > 1f - 1e-4f,
-          "$id: u at the left edge is $u",
-        )
-        val (lo, hi) = bounds(p)
-        val r = s.rect()
-        assertTrue(
-          close(lo[0], r[0], 1e-3f) && close(hi[0], r[1], 1e-3f),
-          "$id ${s.display}: face is the rect",
-        )
-        assertTrue(
-          close(lo[1], r[2], 1e-3f) && close(hi[1], r[3], 1e-3f),
-          "$id ${s.display}: face is the rect",
-        )
-        val z = if (s.face == Face.FRONT) b.depth / 2f else -b.depth / 2f
-        assertTrue(
-          close(lo[2], z, 1e-4f) && close(hi[2], z, 1e-4f),
-          "$id ${s.display}: on its face",
-        )
-      }
-    }
-    assertEquals(b.screens.size, m.parts.count { it.role == Role.SCREEN }, id)
-  }
-
-  @Test
-  fun meshesAreWellFormed() {
+val BodiesTest by testSuite {
+  test("meshes are well formed") {
     for (b in bodies()) {
       val m = Bodies.mesh(b)
       checkMesh(b, m, flat = true)
@@ -199,8 +31,7 @@ class BodiesTest {
     }
   }
 
-  @Test
-  fun foldedMeshesAreWellFormed() {
+  test("folded meshes are well formed") {
     for (b in bodies().filter { it.fold != null }) {
       val h = b.fold!!.hinge
       for (angle in listOf(h.min, 90f, h.max, 270f)) checkMesh(
@@ -211,8 +42,7 @@ class BodiesTest {
     }
   }
 
-  @Test
-  fun forScreenFindsThePixel9() {
+  test("for screen finds the pixel9") {
     val b = Bodies.forScreen(1080, 2424, 420, FormFactor.PHONE)
     assertEquals("pixel_9", b.id)
     assertEquals("Pixel 9", b.name)
@@ -240,8 +70,7 @@ class BodiesTest {
     assertTrue(g === Bodies.forScreen(777, 1333, 400, FormFactor.PHONE))
   }
 
-  @Test
-  fun genericBodiesAreBuiltRoundTheScreenInItsOrientation() {
+  test("generic bodies are built round the screen in its orientation") {
     val portrait = Bodies.forScreen(1000, 2000, 400, FormFactor.PHONE)
     assertTrue(!portrait.published && portrait.height > portrait.width)
     assertTrue(close(portrait.screen.width, 1000 * MM_PER_INCH / 400f, 1e-3f))
@@ -276,8 +105,7 @@ class BodiesTest {
     assertTrue(round.screen.round && close(round.width, round.height, 1e-4f))
   }
 
-  @Test
-  fun aRoundScreenIsADiskWithItsSquaresUvs() {
+  test("a round screen is a disk with its squares uvs") {
     val b = Bodies.named("wearos_large_round")!!
     assertTrue(b.screen.round)
     val p = Bodies.mesh(b).screen()!!
@@ -293,8 +121,7 @@ class BodiesTest {
     }
   }
 
-  @Test
-  fun pixelPhonesAndTheTabletAreRowsWithGooglesDimensions() {
+  test("pixel phones and the tablet are rows with googles dimensions") {
     data class Row(
       val id: String,
       val size: List<Float>,
@@ -355,8 +182,7 @@ class BodiesTest {
     assertTrue(close(tablet.screens[0].diagonalInches(), 10.95f, 0.06f))
   }
 
-  @Test
-  fun modernPhonesHaveThinEvenBezels() {
+  test("modern phones have thin even bezels") {
     for (id in
       listOf(
         "iPhone-17-Pro",
@@ -379,8 +205,7 @@ class BodiesTest {
     }
   }
 
-  @Test
-  fun aContinuousCornerReadsAsTheCircularOneItStandsFor() {
+  test("a continuous corner reads as the circular one it stands for") {
     val c = Corner.continuous(10f)
     assertEquals(3f, c.exponent)
     assertTrue(close(c.radius, 10f * Corner.CONTINUOUS_REACH, 1e-5f) && c.radius > 14f)
@@ -401,8 +226,7 @@ class BodiesTest {
     assertEquals(2f, Bodies.named("wearos_large_round")!!.corner.exponent)
   }
 
-  @Test
-  fun aPanelsSkinIsCoverGlassABandAndABack() {
+  test("a panels skin is cover glass a band and a back") {
     val phone = Bodies.named("pixel_9")!!
     val m = Bodies.mesh(phone)
     assertEquals(
@@ -440,8 +264,7 @@ class BodiesTest {
     }
   }
 
-  @Test
-  fun keysAreMachinedIntoTheBandWhereItsOutlineIs() {
+  test("keys are machined into the band where its outline is") {
     for (b in bodies()) {
       val m = Bodies.mesh(b)
       val keys =
@@ -477,50 +300,7 @@ class BodiesTest {
     assertTrue(lo[0] < at(abs(key.at) + key.length / 2f))
   }
 
-  private fun apply(m: FloatArray, p: FloatArray) =
-    FloatArray(3) { m[it] * p[0] + m[4 + it] * p[1] + m[8 + it] * p[2] + m[12 + it] }
-
-  /** Two panels either side of the hinge, a hinge that closes and opens through its range. */
-  private fun checkFold(b: Body, vertical: Boolean, min: Float, max: Float) {
-    val id = b.id
-    val f = b.fold!!
-    assertTrue(
-      f.hinge.vertical == vertical && f.hinge.min == min && f.hinge.max == max,
-      "$id: ${f.hinge}",
-    )
-    val (p0, p1) = f.panels
-    val t = b.depth
-    fun along(p: Panel) = if (vertical) p.centerX else p.centerY
-    assertTrue(along(p0) < f.hinge.at && along(p1) > f.hinge.at, id)
-    assertEquals(if (vertical) Side.RIGHT else Side.TOP, f.hingeSide(0))
-    fun onAxis(z: Float) =
-      if (vertical) floatArrayOf(p1.centerX, 0f, z) else floatArrayOf(0f, p1.centerY, z)
-    val a = if (vertical) 0 else 1
-    if (max >= HingeAxis.FLAT) {
-      val flat = f.hinge.transform(HingeAxis.FLAT)
-      val ident = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
-      assertTrue(flat.indices.all { abs(flat[it] - ident[it]) < 1e-6f }, "$id: flat")
-    }
-    val closed = f.hinge.transform(min)
-    val q = apply(closed, onAxis(t / 2f))
-    assertTrue(
-      abs(q[a] - (2 * f.hinge.at - along(p1))) < 1e-3f && abs(q[2] - t / 2f) < 1e-3f,
-      "$id: closed",
-    )
-    assertTrue(
-      abs(apply(closed, onAxis(-t / 2f))[2] - 1.5f * t) < 1e-3f,
-      "$id: panel 1's back is on top",
-    )
-    if (max > 180f) {
-      val back = apply(f.hinge.transform(max), onAxis(-t / 2f))
-      assertTrue(abs(back[2] + t / 2f) < 1e-3f, "$id: folded back, the backs meet")
-    }
-    val up = apply(f.hinge.transform(90f.coerceIn(min, max)), onAxis(t / 2f))
-    assertTrue(up[2] > t && abs(up[a] - f.hinge.at) < 1e-3f, "$id: half open")
-  }
-
-  @Test
-  fun foldablesHaveTwoPanelsAndAHinge() {
+  test("foldables have two panels and a hinge") {
     checkFold(Bodies.named("pixel_fold")!!, true, 0f, 180f)
     checkFold(Bodies.named("surface_duo")!!, true, 0f, 360f)
     checkFold(Bodies.named("iPhone-Duo")!!, true, 0f, 180f)
@@ -539,8 +319,7 @@ class BodiesTest {
     )
   }
 
-  @Test
-  fun aFlexibleInnerScreenBendsAtTheHinge() {
+  test("a flexible inner screen bends at the hinge") {
     val b = Bodies.named("pixel_fold")!!
     // Closed, the screen's halves face each other: panel 1's half lies face down on panel 0's.
     val m = Bodies.mesh(b, 0f)
@@ -557,8 +336,7 @@ class BodiesTest {
     assertEquals(Bodies.mesh(b, 180f).max.toList(), Bodies.mesh(b, 400f).max.toList())
   }
 
-  @Test
-  fun theIphoneDuoInnerScreenLiesOnItsSide() {
+  test("the iphone duo inner screen lies on its side") {
     val b = Bodies.named("iPhone-Duo")!!
     val s = b.screen(Display.INNER)!!
     assertEquals(2853 to 2007, s.px)
@@ -566,8 +344,7 @@ class BodiesTest {
     assertEquals(1398 to 2034, b.screen(Display.OUTER)!!.px)
   }
 
-  @Test
-  fun watchesHaveABandLugsAndACrown() {
+  test("watches have a band lugs and a crown") {
     val watches = bodies().filter { it.formFactor == FormFactor.WATCH }
     assertTrue(watches.size >= 15)
     for (b in watches) {
@@ -625,8 +402,7 @@ class BodiesTest {
     }
   }
 
-  @Test
-  fun iphonesCarryTheirIslands() {
+  test("iphones carry their islands") {
     val pro = Bodies.named("iPhone-17-Pro")!!
     val island = pro.screens[0].cutout!!
     assertEquals(CutoutKind.ISLAND, island.kind)
@@ -640,8 +416,7 @@ class BodiesTest {
     assertTrue(close(bounds(cut).first[2], pro.screen.z + MeshBuilder.CUTOUT_LIFT, 1e-4f))
   }
 
-  @Test
-  fun aFrontClickAtTheViewCentreLandsAtTheScreenCentre() {
+  test("a front click at the view centre lands at the screen centre") {
     for (b in
       listOf(Bodies.named("pixel_9")!!, Bodies.forScreen(2000, 900, 320, FormFactor.TABLET))) {
       val scene = DeviceScene(b, Orbit.FRONT)
@@ -652,8 +427,7 @@ class BodiesTest {
     }
   }
 
-  @Test
-  fun aFoldableShowsTheFrameOnlyFlatOrShut() {
+  test("a foldable shows the frame only flat or shut") {
     val fold = Bodies.named("Pixel 9 Pro Fold")!!
     val hinge = fold.fold!!.hinge
     assertEquals(Display.INNER, DeviceScene(fold).lit?.display)
@@ -665,8 +439,7 @@ class BodiesTest {
     assertNull(DeviceScene(duo, hingeDegrees = duo.fold!!.hinge.min).lit)
   }
 
-  @Test
-  fun aShutFoldableIsPickedOnItsCoverScreenFromBehind() {
+  test("a shut foldable is picked on its cover screen from behind") {
     val fold = Bodies.named("Pixel 9 Pro Fold")!!
     val shut = fold.fold!!.hinge.min
     val behind = Orbit.FRONT.turned(180f, 0f)
@@ -689,8 +462,7 @@ class BodiesTest {
     assertTrue(turned.pick(400.0, 280.0, 800, 600)!!.second < 0.5)
   }
 
-  @Test
-  fun theSimulatorsFoldableIsBuiltRoundItsTwoScreens() {
+  test("the simulators foldable is built round its two screens") {
     // The `foldable` presets at hdpi: 673x841 dp open, 411x891 dp shut.
     val fold = Bodies.foldable(1010 to 1262, 617 to 1337, 240)
     assertEquals(1010 to 1262, fold.screen(Display.INNER)!!.px)
@@ -701,8 +473,7 @@ class BodiesTest {
     assertTrue(fold.width / 2f >= fold.screen(Display.OUTER)!!.width)
   }
 
-  @Test
-  fun theDevicesOwnScreenShowsTheFrameHalfOpenAndIsPickedOnEitherHalf() {
+  test("the devices own screen shows the frame half open and is picked on either half") {
     val fold = Bodies.foldable(1010 to 1262, 617 to 1337, 240)
     val half = DeviceScene(fold, Orbit.FRONT, 120f, display = Display.INNER)
     assertEquals(Display.INNER, half.lit?.display)
@@ -719,4 +490,212 @@ class BodiesTest {
     assertEquals(Display.OUTER, shut.lit?.display)
     assertNotNull(shut.pick(400.0, 300.0, 800, 600))
   }
+}
+
+private fun close(a: Float, b: Float, tolerance: Float) = abs(a - b) <= tolerance
+
+/** The generic bodies the checks run over besides the table: odd sizes, landscape, tiny, huge. */
+private fun generics(): List<Body> =
+  listOf(
+    Bodies.forScreen(1, 1, 420, FormFactor.PHONE),
+    Bodies.forScreen(333, 777, 420, FormFactor.PHONE),
+    Bodies.forScreen(2400, 1000, 420, FormFactor.PHONE),
+    Bodies.forScreen(5000, 3, 420, FormFactor.PHONE),
+    Bodies.forScreen(3, 5000, 0, FormFactor.TABLET),
+    Bodies.forScreen(1700, 1100, 320, FormFactor.TABLET),
+    Bodies.forScreen(1000, 1000, 420, FormFactor.FOLDABLE),
+    Bodies.forScreen(1080, 2640, 420, FormFactor.FOLDABLE),
+    Bodies.forScreen(20, 20, 420, FormFactor.FOLDABLE),
+    Bodies.forScreen(300, 300, 320, FormFactor.WATCH, round = true),
+    Bodies.forScreen(300, 360, 320, FormFactor.WATCH),
+    Bodies.forScreen(10, 10, 320, FormFactor.WATCH, round = true),
+    Bodies.forScreen(1366, 768, 160, FormFactor.TV),
+    Bodies.forScreen(30, 4000, 160, FormFactor.TV),
+    Bodies.forScreen(1920, 720, 160, FormFactor.CAR),
+    Bodies.forScreen(500, 500, 420, FormFactor.PHONE, round = true),
+  )
+
+private fun bodies(): List<Body> = Bodies.all() + generics()
+
+private fun bounds(p: MeshPart): Pair<FloatArray, FloatArray> {
+  val lo = FloatArray(3) { Float.MAX_VALUE }
+  val hi = FloatArray(3) { -Float.MAX_VALUE }
+  for (i in p.indices) {
+    for (k in 0..2) {
+      lo[k] = minOf(lo[k], p.positions[3 * i + k])
+      hi[k] = maxOf(hi[k], p.positions[3 * i + k])
+    }
+  }
+  return lo to hi
+}
+
+/**
+ * The volume the parts enclose if, with positions welded, every directed edge is run as often one
+ * way as the other (closed and consistently wound); null with the first edge that isn't.
+ */
+private fun closedVolume(parts: List<MeshPart>): Pair<Double, String?> {
+  val ids = HashMap<Triple<Long, Long, Long>, Int>()
+  val edges = HashMap<Pair<Int, Int>, Int>()
+  var volume = 0.0
+  val o =
+    parts.first().let { p -> DoubleArray(3) { p.positions[3 * p.indices[0] + it].toDouble() } }
+  for (p in parts) {
+    for (t in 0 until p.indices.size / 3) {
+      val v = IntArray(3) { p.indices[3 * t + it] }
+      val id =
+        IntArray(3) {
+          val q = v[it]
+          val key =
+            Triple(
+              Math.round(p.positions[3 * q] * 1000.0),
+              Math.round(p.positions[3 * q + 1] * 1000.0),
+              Math.round(p.positions[3 * q + 2] * 1000.0),
+            )
+          ids.getOrPut(key) { ids.size }
+        }
+      if (id[0] == id[1] || id[1] == id[2] || id[0] == id[2]) continue
+      for ((a, b) in listOf(id[0] to id[1], id[1] to id[2], id[2] to id[0])) {
+        edges[a to b] = (edges[a to b] ?: 0) + 1
+      }
+      val q = Array(3) { j -> DoubleArray(3) { k -> p.positions[3 * v[j] + k] - o[k] } }
+      volume +=
+        (q[0][0] * (q[1][1] * q[2][2] - q[1][2] * q[2][1]) +
+          q[0][1] * (q[1][2] * q[2][0] - q[1][0] * q[2][2]) +
+          q[0][2] * (q[1][0] * q[2][1] - q[1][1] * q[2][0])) / 6.0
+    }
+  }
+  for ((e, n) in edges) {
+    val back = edges[e.second to e.first] ?: 0
+    if (n != back) return volume to "edge $e used $n times, back $back"
+  }
+  return volume to null
+}
+
+private fun checkMesh(b: Body, m: Mesh, flat: Boolean) {
+  val id = b.id
+  assertTrue(m.parts.isNotEmpty(), id)
+  for (p in m.parts) {
+    val n = p.vertexCount
+    assertEquals(p.positions.size, p.normals.size, id)
+    assertEquals(0, p.indices.size % 3, "$id ${p.kind}")
+    assertTrue(p.indices.all { it in 0 until n }, "$id ${p.kind}: indices in range")
+    assertEquals(3, p.color.size)
+    for (i in 0 until n) {
+      val l =
+        sqrt(p.normals[3 * i].pow(2) + p.normals[3 * i + 1].pow(2) + p.normals[3 * i + 2].pow(2))
+      assertTrue(abs(l - 1f) < 1e-4f, "$id ${p.kind}: unit normals ($l)")
+    }
+    assertEquals(p.role == Role.SCREEN, p.uvs != null, "$id ${p.kind}: uvs on screens only")
+    p.uvs?.let { uv -> assertTrue(uv.all { it in 0f..1f }, "$id: uvs in 0..1") }
+    assertEquals(p.kind.role, p.role)
+    // Each triangle winds the way its normals face.
+    for (t in 0 until p.indices.size / 3) {
+      val (a, b2, c) = IntArray(3) { p.indices[3 * t + it] }
+      val pa = FloatArray(3) { p.positions[3 * a + it] }
+      val ab = FloatArray(3) { p.positions[3 * b2 + it] - pa[it] }
+      val ac = FloatArray(3) { p.positions[3 * c + it] - pa[it] }
+      val g = MeshBuilder.cross(ab, ac)
+      if (g[0] * g[0] + g[1] * g[1] + g[2] * g[2] < 1e-12f) continue
+      val avg =
+        FloatArray(3) { p.normals[3 * a + it] + p.normals[3 * b2 + it] + p.normals[3 * c + it] }
+      assertTrue(
+        g[0] * avg[0] + g[1] * avg[1] + g[2] * avg[2] > 0f,
+        "$id ${p.kind}: a triangle faces in",
+      )
+    }
+  }
+  // The skin and the screens set into it close up, and face out.
+  val skin = m.parts.filter { it.role != Role.DETAIL }
+  val (v, err) = closedVolume(skin)
+  assertNull(err, "$id skin")
+  val slab = b.panels().sumOf { (it.width * it.height * b.depth).toDouble() }
+  assertTrue(v > 0.6 * slab && v <= slab * 1.001, "$id: skin volume $v of $slab")
+  // Every solid detail is closed and faces out.
+  for (p in m.parts.filter { it.role == Role.DETAIL && it.kind != PartKind.CUTOUT }) {
+    val (dv, derr) = closedVolume(listOf(p))
+    assertNull(derr, "$id ${p.kind}")
+    assertTrue(dv > 0, "$id ${p.kind} faces out")
+  }
+  // Exactly one screen part per display, each uv spanning 0..1, v 0 at the top.
+  for (s in b.screens) {
+    val parts = m.parts.filter { it.role == Role.SCREEN && it.display == s.display }
+    assertEquals(1, parts.size, "$id ${s.display}")
+    val p = parts[0]
+    val uv = p.uvs!!
+    for (k in 0..1) {
+      val vals = (0 until p.vertexCount).map { uv[2 * it + k] }
+      assertTrue(
+        vals.min() < 1e-4f && vals.max() > 1f - 1e-4f,
+        "$id ${s.display}: uv $k spans ${vals.min()}..${vals.max()}",
+      )
+    }
+    if (flat) {
+      val top = (0 until p.vertexCount).maxBy { p.positions[3 * it + 1] }
+      assertTrue(uv[2 * top + 1] < 1e-4f, "$id: v is 0 at the top")
+      val left = (0 until p.vertexCount).minBy { p.positions[3 * it] }
+      val u = uv[2 * left]
+      assertTrue(
+        if (s.face == Face.FRONT) u < 1e-4f else u > 1f - 1e-4f,
+        "$id: u at the left edge is $u",
+      )
+      val (lo, hi) = bounds(p)
+      val r = s.rect()
+      assertTrue(
+        close(lo[0], r[0], 1e-3f) && close(hi[0], r[1], 1e-3f),
+        "$id ${s.display}: face is the rect",
+      )
+      assertTrue(
+        close(lo[1], r[2], 1e-3f) && close(hi[1], r[3], 1e-3f),
+        "$id ${s.display}: face is the rect",
+      )
+      val z = if (s.face == Face.FRONT) b.depth / 2f else -b.depth / 2f
+      assertTrue(
+        close(lo[2], z, 1e-4f) && close(hi[2], z, 1e-4f),
+        "$id ${s.display}: on its face",
+      )
+    }
+  }
+  assertEquals(b.screens.size, m.parts.count { it.role == Role.SCREEN }, id)
+}
+
+private fun apply(m: FloatArray, p: FloatArray) =
+  FloatArray(3) { m[it] * p[0] + m[4 + it] * p[1] + m[8 + it] * p[2] + m[12 + it] }
+
+/** Two panels either side of the hinge, a hinge that closes and opens through its range. */
+private fun checkFold(b: Body, vertical: Boolean, min: Float, max: Float) {
+  val id = b.id
+  val f = b.fold!!
+  assertTrue(
+    f.hinge.vertical == vertical && f.hinge.min == min && f.hinge.max == max,
+    "$id: ${f.hinge}",
+  )
+  val (p0, p1) = f.panels
+  val t = b.depth
+  fun along(p: Panel) = if (vertical) p.centerX else p.centerY
+  assertTrue(along(p0) < f.hinge.at && along(p1) > f.hinge.at, id)
+  assertEquals(if (vertical) Side.RIGHT else Side.TOP, f.hingeSide(0))
+  fun onAxis(z: Float) =
+    if (vertical) floatArrayOf(p1.centerX, 0f, z) else floatArrayOf(0f, p1.centerY, z)
+  val a = if (vertical) 0 else 1
+  if (max >= HingeAxis.FLAT) {
+    val flat = f.hinge.transform(HingeAxis.FLAT)
+    val ident = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+    assertTrue(flat.indices.all { abs(flat[it] - ident[it]) < 1e-6f }, "$id: flat")
+  }
+  val closed = f.hinge.transform(min)
+  val q = apply(closed, onAxis(t / 2f))
+  assertTrue(
+    abs(q[a] - (2 * f.hinge.at - along(p1))) < 1e-3f && abs(q[2] - t / 2f) < 1e-3f,
+    "$id: closed",
+  )
+  assertTrue(
+    abs(apply(closed, onAxis(-t / 2f))[2] - 1.5f * t) < 1e-3f,
+    "$id: panel 1's back is on top",
+  )
+  if (max > 180f) {
+    val back = apply(f.hinge.transform(max), onAxis(-t / 2f))
+    assertTrue(abs(back[2] + t / 2f) < 1e-3f, "$id: folded back, the backs meet")
+  }
+  val up = apply(f.hinge.transform(90f.coerceIn(min, max)), onAxis(t / 2f))
+  assertTrue(up[2] > t && abs(up[a] - f.hinge.at) < 1e-3f, "$id: half open")
 }

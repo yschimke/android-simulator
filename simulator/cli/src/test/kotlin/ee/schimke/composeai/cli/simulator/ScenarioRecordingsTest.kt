@@ -1,27 +1,16 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.editstream.RcStreamRecorder
 import java.io.ByteArrayOutputStream
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 
-class ScenarioRecordingsTest {
-  private fun recording(vararg assets: Pair<String, String>): ByteArray {
-    val out = ByteArrayOutputStream()
-    val recorder = RcStreamRecorder(sink = { out.write(it) }, meta = emptyMap())
-    for ((url, text) in assets) {
-      recorder.asset(0, url, "application/yaml", text.encodeToByteArray())
-    }
-    recorder.finish(0)
-    return out.toByteArray()
-  }
-
+val ScenarioRecordingsTest by testSuite {
   /** The scenario and its state unpack side by side, as the scenario names them. */
-  @Test
-  fun unpacksTheScenarioAndItsState() {
+  test("unpacks the scenario and its state") {
     val p = ScenarioRecordings.SCENARIO_PREFIX
     val st = ScenarioRecordings.STATE_PREFIX
     val scenario =
@@ -41,8 +30,7 @@ class ScenarioRecordingsTest {
   }
 
   /** An app whose id ends in `.state` names its scenario `….state.yaml`: still the scenario. */
-  @Test
-  fun aScenarioMayEndInState() {
+  test("a scenario may end in state") {
     val scenario =
       ScenarioRecordings.unpack(
         recording(
@@ -55,14 +43,22 @@ class ScenarioRecordingsTest {
     scenario.parentFile.deleteRecursively()
   }
 
-  @Test
-  fun aRecordingWithoutAScenarioIsAnError() {
+  test("a recording without a scenario is an error") {
     assertFailsWith<IllegalStateException> { ScenarioRecordings.unpack(recording()) }
   }
 
-  @Test
-  fun anyOtherFileIsTheScenario() {
+  test("any other file is the scenario") {
     val yaml = File("scenario.yaml")
     assertSame(yaml, ScenarioRecordings.scenarioFile(yaml))
   }
+}
+
+private fun recording(vararg assets: Pair<String, String>): ByteArray {
+  val out = ByteArrayOutputStream()
+  val recorder = RcStreamRecorder(sink = { out.write(it) }, meta = emptyMap())
+  for ((url, text) in assets) {
+    recorder.asset(0, url, "application/yaml", text.encodeToByteArray())
+  }
+  recorder.finish(0)
+  return out.toByteArray()
 }

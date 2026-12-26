@@ -1,7 +1,7 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
@@ -9,10 +9,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-class PrivacyReportTest {
-
-  @Test
-  fun comparesObservedEgressAgainstPlayConsoleCsvAndSimpleJson() {
+val PrivacyReportTest by testSuite {
+  test("compares observed egress against play console csv and simple json") {
     val csv = File.createTempFile("play-data-safety", ".csv").apply { deleteOnExit() }
     csv.writeText(
       """
@@ -49,8 +47,7 @@ class PrivacyReportTest {
     assertEquals("Email address", comparison.undeclared.first().dataType)
   }
 
-  @Test
-  fun buildsAndWritesJsonAndHtmlReportsWithCategoriesSdksConsentAndLimitations() {
+  test("builds and writes json and html reports with categories sdks consent and limitations") {
     val snapshot =
       Json.parseToJsonElement(
           """

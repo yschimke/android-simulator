@@ -1,26 +1,16 @@
 package ee.schimke.composeai.simulator.service
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.util.Base64
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
-class SimulatorRemoteDisplayTest {
-  private fun png(vararg bytes: Byte) = Base64.getEncoder().encodeToString(bytes)
-
-  private fun frame(stream: Int, seq: Int, images: String = ""): JsonObject =
-    Json.parseToJsonElement(
-        """{"format":"displaylist/1","width":10,"height":10,"stream":$stream,"seq":$seq,
-        "images":{$images},"ops":[["image",1,null,[0,0,2,2],null]]}""",
-      )
-      .jsonObject
-
+val SimulatorRemoteDisplayTest by testSuite {
   /** A frame another reader took, with an image's new pixels, is missed: the next asks anew. */
-  @Test
-  fun aGapInTheFramesResets() {
+  test("a gap in the frames resets") {
     val old = png(1, 2, 3)
     val new = png(4, 5, 6)
     val display = SimulatorRemoteDisplay("/i/")
@@ -51,8 +41,7 @@ class SimulatorRemoteDisplayTest {
   }
 
   /** Another display's frames are another stream: each switch asks anew, its images all sent. */
-  @Test
-  fun anotherDisplayResets() {
+  test("another display resets") {
     val a = png(1, 1, 1)
     val b = png(2, 2, 2)
     val display = SimulatorRemoteDisplay("/i/")
@@ -79,3 +68,12 @@ class SimulatorRemoteDisplayTest {
     assertEquals(listOf<Byte>(1, 1, 1), display.images.png(sha)!!.toList())
   }
 }
+
+private fun png(vararg bytes: Byte) = Base64.getEncoder().encodeToString(bytes)
+
+private fun frame(stream: Int, seq: Int, images: String = ""): JsonObject =
+  Json.parseToJsonElement(
+      """{"format":"displaylist/1","width":10,"height":10,"stream":$stream,"seq":$seq,
+        "images":{$images},"ops":[["image",1,null,[0,0,2,2],null]]}""",
+    )
+    .jsonObject

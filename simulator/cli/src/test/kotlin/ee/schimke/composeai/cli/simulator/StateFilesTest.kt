@@ -1,7 +1,7 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -11,20 +11,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-class StateFilesTest {
-  private fun file(name: String, text: String): File =
-    File.createTempFile("state", name).apply {
-      writeText(text)
-      deleteOnExit()
-    }
-
-  @Test
-  fun noFilesIsNoState() {
+val StateFilesTest by testSuite {
+  test("no files is no state") {
     assertNull(StateFiles.merge(emptyList()))
   }
 
-  @Test
-  fun yamlAndJsonLayerWithTheLastFileLast() {
+  test("yaml and json layer with the last file last") {
     val base = file(".yaml", "name: base\nauth:\n  email: a@example.com\nbattery:\n  level: 80\n")
     val low = file(".json", """{"name":"low","battery":{"level":9},"pay":{"readyToPay":false}}""")
     val merged = Json.parseToJsonElement(StateFiles.merge(listOf(base, low))!!).jsonObject
@@ -35,15 +27,13 @@ class StateFilesTest {
     assertEquals(1, merged["pay"]!!.jsonArray.size)
   }
 
-  @Test
-  fun aScalarSectionNamesTheFile() {
+  test("a scalar section names the file") {
     val bad = file(".json", """{"battery":12}""")
     val e = assertFailsWith<IllegalArgumentException> { StateFiles.merge(listOf(bad)) }
     assertTrue("battery" in e.message.orEmpty(), e.message)
   }
 
-  @Test
-  fun includeMergesFirstAndRelativeToTheIncludingFile() {
+  test("include merges first and relative to the including file") {
     val dir = kotlin.io.path.createTempDirectory("state").toFile().apply { deleteOnExit() }
     File(dir, "shared").mkdirs()
     File(dir, "shared/base.yaml").writeText("name: base\nbattery:\n  level: 80\n")
@@ -60,8 +50,7 @@ class StateFilesTest {
     assertNull(merged["include"])
   }
 
-  @Test
-  fun anIncludeCycleIsAnError() {
+  test("an include cycle is an error") {
     val dir = kotlin.io.path.createTempDirectory("state").toFile().apply { deleteOnExit() }
     File(dir, "a.json").writeText("""{"include":"b.json"}""")
     File(dir, "b.json").writeText("""{"include":["a.json"]}""")
@@ -70,8 +59,7 @@ class StateFilesTest {
     assertTrue("cycle" in e.message.orEmpty(), e.message)
   }
 
-  @Test
-  fun devicesApplyAfterTheSharedSectionsForThatDeviceOnly() {
+  test("devices apply after the shared sections for that device only") {
     val state =
       file(
         ".yaml",
@@ -93,3 +81,9 @@ class StateFilesTest {
     assertNull(StateFiles.forDevice(null, "phone"))
   }
 }
+
+private fun file(name: String, text: String): File =
+  File.createTempFile("state", name).apply {
+    writeText(text)
+    deleteOnExit()
+  }

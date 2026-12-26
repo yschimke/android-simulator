@@ -1,19 +1,13 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.cli.simulator.ApkBlockers.Status
 import java.io.File
 import java.nio.file.Files
-import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class ApkBlockersTest {
-
-  private fun statuses(findings: List<ApkBlockers.Finding>) = findings.associate {
-    it.name to it.status
-  }
-
-  @Test
-  fun `native libraries without a host build, and the ones that carry on without`() {
+val ApkBlockersTest by testSuite {
+  test("native libraries without a host build, and the ones that carry on without") {
     val findings =
       ApkBlockers.find(
         nativeLibraries = setOf("androidx.graphics.path", "sqlcipher", "sentry-android"),
@@ -26,8 +20,7 @@ class ApkBlockersTest {
     )
   }
 
-  @Test
-  fun `a framework that is the app is named first, by its engine or its classes`() {
+  test("a framework that is the app is named first, by its engine or its classes") {
     val reactNative =
       ApkBlockers.find(
         nativeLibraries = setOf("fbjni", "hermes", "reactnative", "c++_shared"),
@@ -64,8 +57,7 @@ class ApkBlockersTest {
     assertEquals(Status.UNAVAILABLE, arm64Only.first().status)
   }
 
-  @Test
-  fun `Play APIs as the simulator stands with each, plumbing aside`() {
+  test("Play APIs as the simulator stands with each, plumbing aside") {
     val classes =
       sequenceOf(
         "com/google/android/gms/maps/GoogleMap.class",
@@ -92,8 +84,7 @@ class ApkBlockersTest {
     assertEquals(Status.UNAVAILABLE, findings.first().status)
   }
 
-  @Test
-  fun `a simulated part of a family is named before the rest of it`() {
+  test("a simulated part of a family is named before the rest of it") {
     val classes =
       sequenceOf(
         "com/google/android/gms/nearby/connection/Payload.class",
@@ -112,8 +103,7 @@ class ApkBlockersTest {
     )
   }
 
-  @Test
-  fun `a host library's load name keeps its dots`() {
+  test("a host library's load name keeps its dots") {
     val dir = Files.createTempDirectory("natives").toFile()
     listOf("libandroidx.graphics.path.so", "libzstd-jni-1.5.so.1", "librive-android.dylib", "x.txt")
       .forEach { File(dir, it).writeText("") }
@@ -123,4 +113,8 @@ class ApkBlockersTest {
     )
     dir.deleteRecursively()
   }
+}
+
+private fun statuses(findings: List<ApkBlockers.Finding>) = findings.associate {
+  it.name to it.status
 }

@@ -19,6 +19,7 @@ plugins {
   alias(libs.plugins.kotlin.jvm)
   alias(libs.plugins.kotlin.serialization)
   application
+  alias(libs.plugins.testballoon)
 }
 
 // The pages' footer and `/api/status` report this as the service's version.
@@ -51,6 +52,7 @@ dependencies {
   implementation(libs.rc.player.edit.stream)
 
   testImplementation(kotlin("test"))
+  testImplementation(libs.testballoon.framework.core)
   testImplementation(libs.okhttp)
   testImplementation(libs.ktor.server.test.host)
   testImplementation(libs.playwright)
@@ -184,7 +186,11 @@ tasks.register<Test>("webPreviews") {
   description = "Screenshots the simulator's pages into build/web-previews."
   testClassesDirs = sourceSets.test.get().output.classesDirs
   classpath = sourceSets.test.get().runtimeClasspath
-  useJUnitPlatform { includeTags("web-previews") }
+  // Only Jupiter's engine: TestBalloon's knows no tags, and would run its suites here too.
+  useJUnitPlatform {
+    includeEngines("junit-jupiter")
+    includeTags("web-previews")
+  }
   val out = layout.buildDirectory.dir("web-previews")
   outputs.dir(out)
   outputs.upToDateWhen { false }

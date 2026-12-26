@@ -1,14 +1,13 @@
 package ee.schimke.composeai.simulator.launch
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-class SimulatorLaunchTest {
-  @Test
-  fun `--http-proxy is host and port, and each --proxy-ca a file`() {
+val SimulatorLaunchTest by testSuite {
+  test("--http-proxy is host and port, and each --proxy-ca a file") {
     assertEquals(
       mapOf(SimulatorJvm.PROPERTY_HTTP_PROXY to "127.0.0.1:1080"),
       SimulatorJvm.httpProxyProperties("127.0.0.1:1080", emptyList()),
@@ -30,8 +29,7 @@ class SimulatorLaunchTest {
     }
   }
 
-  @Test
-  fun `the converter runs from simulator-core, simulator-wear and dex2jar`() {
+  test("the converter runs from simulator-core, simulator-wear and dex2jar") {
     val jars =
       listOf(
         File("simulator-host-1.jar"),
@@ -48,8 +46,7 @@ class SimulatorLaunchTest {
     }
   }
 
-  @Test
-  fun `a paired device joins the hub under its node name`() {
+  test("a paired device joins the hub under its node name") {
     assertEquals(
       mapOf(
         SimulatorJvm.PROPERTY_DATALAYER_HUB to "4100",
@@ -60,8 +57,7 @@ class SimulatorLaunchTest {
     )
   }
 
-  @Test
-  fun `no robolectric, no android-all name`() {
+  test("no robolectric, no android-all name") {
     assertEquals(null, RobolectricAndroidAll.fileName(emptyList(), 35))
     assertEquals(null, RobolectricAndroidAll.fileName(listOf(File("/no/such.jar")), 35))
   }
@@ -70,25 +66,22 @@ class SimulatorLaunchTest {
    * Off unless `ROBOLECTRIC_SIDECAR_DIR` names a `lib-daemon-android/`: the name its Robolectric
    * gives SDK 35 is an `android-all-instrumented` jar for Android 15.
    */
-  @Test
-  fun `the sidecar's robolectric names each level's android-all`() {
+  test("the sidecar's robolectric names each level's android-all") {
     val sidecar = System.getenv("ROBOLECTRIC_SIDECAR_DIR")?.let(::File)
-    org.junit.Assume.assumeTrue(sidecar != null && sidecar.isDirectory)
+    org.junit.jupiter.api.Assumptions.assumeTrue(sidecar != null && sidecar.isDirectory)
     val jars = sidecar!!.listFiles { f -> f.name.endsWith(".jar") }!!.toList()
     val name = RobolectricAndroidAll.fileName(jars, 35)
     kotlin.test.assertTrue(name!!.startsWith("android-all-instrumented-15-robolectric-"), name)
     kotlin.test.assertTrue(name != RobolectricAndroidAll.fileName(jars, 34))
   }
 
-  @Test
-  fun `the heap is an eighth of the machine between 768 MB and 2 GB`() {
+  test("the heap is an eighth of the machine between 768 MB and 2 GB") {
     assertEquals("768m", SimulatorJvm.defaultMaxHeap(null))
     assertEquals("1024m", SimulatorJvm.defaultMaxHeap(8L shl 30))
     assertEquals("2048m", SimulatorJvm.defaultMaxHeap(64L shl 30))
   }
 
-  @Test
-  fun `a pooled JVM is started with no app and told to wait for one`() {
+  test("a pooled JVM is started with no app and told to wait for one") {
     val command =
       SimulatorJvm.pooledCommand(
         java = File("/jdk/bin/java"),
@@ -102,8 +95,7 @@ class SimulatorLaunchTest {
     assertTrue(command.none { it.startsWith("-Djava.library.path") })
   }
 
-  @Test
-  fun `a bind line carries the app, its classes, the session's properties and its natives`() {
+  test("a bind line carries the app, its classes, the session's properties and its natives") {
     val line =
       SimulatorJvm.bindLine(
         apk = File("/a/app.apk"),
@@ -134,8 +126,7 @@ class SimulatorLaunchTest {
     assertTrue("/n/linux-x86_64" !in own)
   }
 
-  @Test
-  fun `the simulator JVM's shape, around the caller's properties`() {
+  test("the simulator JVM's shape, around the caller's properties") {
     val command =
       SimulatorJvm.command(
         java = File("/jdk/bin/java"),
@@ -174,8 +165,9 @@ class SimulatorLaunchTest {
     )
   }
 
-  @Test
-  fun `JDK 24 AOT cache enables -XX AOTCache and omits -javaagent unless disabled or hot-swapping`() {
+  test(
+    "JDK 24 AOT cache enables -XX AOTCache and omits -javaagent unless disabled or hot-swapping",
+  ) {
     val isLinux = System.getProperty("os.name", "").lowercase().contains("linux")
     val root = java.nio.file.Files.createTempDirectory("sim-aot-test").toFile()
     try {
@@ -301,8 +293,7 @@ class SimulatorLaunchTest {
     }
   }
 
-  @Test
-  fun `the extractor jars beside lib-simulator are named, so a sandbox reads them`() {
+  test("the extractor jars beside lib-simulator are named, so a sandbox reads them") {
     fun command(properties: Map<String, String>) =
       SimulatorJvm.command(
         java = File("/jdk/bin/java"),
@@ -321,14 +312,13 @@ class SimulatorLaunchTest {
     )
   }
 
-  @Test
-  fun `the distribution's EGL is the simulator's, unless one is named`() {
+  test("the distribution's EGL is the simulator's, unless one is named") {
     val dir = java.nio.file.Files.createTempDirectory("sim-angle").toFile()
     try {
       val classpath = listOf(File(dir, "lib-simulator/simulator-host-1.jar"))
       assertEquals(null, SimulatorJvm.angleLibrary(classpath, "macos-arm64"))
       // As if built for this host, whichever it is.
-      val host = HostNatives.currentPlatformToken() ?: return
+      val host = HostNatives.currentPlatformToken() ?: return@test
       val egl = File(dir, "lib-angle/$host/libEGL.dylib")
       egl.parentFile.mkdirs()
       egl.writeText("")
@@ -356,8 +346,7 @@ class SimulatorLaunchTest {
     }
   }
 
-  @Test
-  fun `resolvePluginJars accepts jars and directories and rejects invalid paths`() {
+  test("resolvePluginJars accepts jars and directories and rejects invalid paths") {
     val dir = java.nio.file.Files.createTempDirectory("sim-plugins-resolve").toFile()
     try {
       val b = File(dir, "b.jar").apply { writeBytes(ByteArray(0)) }

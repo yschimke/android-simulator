@@ -1,12 +1,11 @@
 package ee.schimke.composeai.cli.simulator
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-class SimulatorFlagsTest {
-  @Test
-  fun `a value flag's value is not the APK`() {
+val SimulatorFlagsTest by testSuite {
+  test("a value flag's value is not the APK") {
     // `--app` alone says the topology: there is no APK argument.
     assertNull(
       firstSimulatorPositional(
@@ -31,8 +30,7 @@ class SimulatorFlagsTest {
     }
   }
 
-  @Test
-  fun `known options pass and unknown or incomplete options report an error`() {
+  test("known options pass and unknown or incomplete options report an error") {
     assertNull(findSimulatorOptionError(listOf("--version")))
     assertNull(findSimulatorOptionError(listOf("-V")))
     assertNull(findSimulatorOptionError(listOf("--sdk", "35", "--headless", "app.apk")))

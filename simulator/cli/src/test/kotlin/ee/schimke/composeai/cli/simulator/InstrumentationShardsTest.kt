@@ -1,7 +1,7 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.nio.file.Files
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -9,10 +9,8 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 
-class InstrumentationShardsTest {
-
-  @Test
-  fun `merges the shards' reports into one`() {
+val InstrumentationShardsTest by testSuite {
+  test("merges the shards' reports into one") {
     val dir = Files.createTempDirectory("shards").toFile()
     InstrumentationShards.shardJson(dir, 0)
       .writeText(
@@ -41,8 +39,7 @@ class InstrumentationShardsTest {
     assertTrue("""tests="3" failures="1" skipped="1"""" in xml, xml)
   }
 
-  @Test
-  fun `a shard that wrote nothing fails the run`() {
+  test("a shard that wrote nothing fails the run") {
     val dir = Files.createTempDirectory("shards").toFile()
     InstrumentationShards.shardJson(dir, 0)
       .writeText("""{"tests":1,"passed":1,"failed":0,"skipped":0,"cases":[]}""")
@@ -59,8 +56,7 @@ class InstrumentationShardsTest {
     )
   }
 
-  @Test
-  fun `each shard gets its own report and its share`() {
+  test("each shard gets its own report and its share") {
     val dir = Files.createTempDirectory("shards").toFile()
     val base =
       mapOf(
