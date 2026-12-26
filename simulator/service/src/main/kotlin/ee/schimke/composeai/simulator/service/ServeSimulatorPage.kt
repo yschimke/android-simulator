@@ -231,16 +231,10 @@ internal fun simulatorViewerBody(
 
 /**
  * The page a view-only link opens (`watch.js`): a session's screens and nothing to control them
- * with. [signIn] is set for a visitor who has to sign in first; the script keeps the link's token
- * across it, as a fragment is not sent along.
+ * with. The same for everyone: only its script can read the link's token.
  */
-internal fun simulatorWatchBody(signIn: SimulatorSignIn?): String {
-  val gate =
-    signIn?.let {
-      """<p id="watch-signin" class="message">Sign in to watch this session. """ +
-        """<a class="button primary" href="${html(it.startPath)}?return=%2Fwatch">${html(it.label)}</a></p>"""
-    } ?: ""
-  return """
+internal fun simulatorWatchBody(): String =
+  """
 <main class="sim page watching">
   <header class="bar topbar">
     <div class="ident"><strong id="watch-title">Shared session</strong>
@@ -248,14 +242,12 @@ internal fun simulatorWatchBody(signIn: SimulatorSignIn?): String {
       <span class="view-only">View only</span>
     </div>
   </header>
-  $gate
   <p id="watch-message" class="message" role="status" hidden></p>
   <section id="watch-devices" class="devices" aria-label="Devices"></section>
 </main>
 <script src="${SimulatorWebAssets.url("marks.js")}"></script>
 <script src="${SimulatorWebAssets.url("video.js")}"></script>
 <script src="${SimulatorWebAssets.url("watch.js")}"></script>"""
-}
 
 private const val ICON_CAMERA =
   """<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h2.2l1.1-1.5h4.4l1.1 1.5h2.2a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8.6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>"""

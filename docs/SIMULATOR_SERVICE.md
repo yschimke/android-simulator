@@ -545,11 +545,11 @@ stops it. The token is in the link's fragment, so opening or previewing the link
 **Share a view-only link** (the eye) lets other people see a session live without controlling it.
 `POST …/sessions/{id}/watch` (the session's secret) answers `{"path":"/watch#<session>.<token>"}`:
 the same link until `DELETE …/sessions/{id}/watch` stops it, then a new one. `GET /watch` is the
-page it opens; the token stays in the fragment, which that page's script keeps in the tab while the
-visitor signs in.
+page it opens; the token stays in the fragment, so opening or previewing the link sends it nowhere
+but to that page's script.
 
-- **A watcher signs in** to the service, as a member or a guest, or is the operator. The link then
-  shows them this one session, whatever the app's own `access`: whoever started it chose to.
+- **The link is all it takes.** Whoever has it watches this one session, signed in or not and
+  whatever the app's own `access`: whoever started it chose to share it, and the page says so.
 - **They only look.** The token opens one socket, `…/sessions/{id}/watch/ws?token=…`, and no other
   route. That socket sends `stage`, `lane` (sizes and names), binary frames, the taps and swipes of
   the person and their agents, and `ended`. It takes `frameAck` and `visibility`, which pace that
@@ -557,11 +557,11 @@ visitor signs in.
   not sent; what is on screen is. Sound is not sent.
 - **Watching does not count as use.** A session pauses, sleeps and ends as it would with nobody
   watching; the page then shows its last picture until its owner is back.
-- **The person sees who is watching**, by account name (`{"type":"watchers","shared":…,"watchers":[…]}`
-  on their socket). At most 20 pages watch a session.
+- **The person sees who is watching**: by account name those signed in, and how many are not
+  (`{"type":"watchers","shared":…,"watchers":[…],"anonymous":…}` on their socket). At most
+  20 pages watch a session.
 - **Stopping is immediate**, as for an agent, and leaves an agent's link as it is. An agent can
-  neither make nor stop this link, an embed has none (`403`), and a server without a sign-in makes
-  none (`409`).
+  neither make nor stop this link, and an embed has none (`403`).
 
 ## From the command line
 

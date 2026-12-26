@@ -3516,7 +3516,7 @@ if (s.canvas) {
   function sharingReset() {
     sharing.shared = false; sharing.agents = []; agentsShown(); $('sim-agent').hidden = true;
     if ($('sim-share').open) $('sim-share').close();
-    watchers = []; watchersShown(); $('sim-watch').hidden = true;
+    watchers = []; unnamed = 0; watchersShown(); $('sim-watch').hidden = true;
     if ($('sim-watching').open) $('sim-watching').close();
   }
   // An agent's input, where it landed: a ring for a tap, a line for a swipe, else a caption.
@@ -3531,7 +3531,7 @@ if (s.canvas) {
   // ---- Letting others watch it -------------------------------------------------------------------
   // The person makes a link (POST …/watch) to a page that shows this session's screens and takes
   // no input. The server says who is watching (`watchers`).
-  let watchers = [];
+  let watchers = [], unnamed = 0;
   function watchRequest(method) {
     return fetch(cfg.api + '/sessions/' + encodeURIComponent(session.sessionId) + '/watch', {
       method, credentials: 'same-origin', headers: { 'X-Simulator-Session-Secret': session.secret },
@@ -3548,7 +3548,7 @@ if (s.canvas) {
     body.innerHTML = '';
     if (!r || !r.ok) { body.appendChild(el('p', 'error', res.reason || 'Could not share the session.')); return; }
     const link = location.origin + res.path;
-    body.appendChild(el('p', 'muted', 'People who open this link see the screen live, and where you tap. They cannot control the app.'));
+    body.appendChild(el('p', 'muted', 'Anyone with this link sees the screen live, and where you tap. They cannot control the app.'));
     const code = el('code', 'cmd', link); code.id = 'sim-watching-link'; body.appendChild(code);
     const row = el('div', 'row2');
     const copy = el('button', 'primary', 'Copy link'); copy.type = 'button';
@@ -3564,25 +3564,26 @@ if (s.canvas) {
     };
     row.append(copy, stopIt); body.appendChild(row);
     const who = el('p', 'share-who'); who.id = 'sim-watching-who'; who.setAttribute('role', 'status'); body.appendChild(who);
-    body.appendChild(el('p', 'muted small', 'They sign in to this server first. The link works until you stop sharing or the session ends.'));
+    body.appendChild(el('p', 'muted small', 'They do not need to sign in, so share it with care. The link works until you stop sharing or the session ends.'));
     watchersShown();
     copy.focus();
   }
   function watchersHere(m) {
-    const was = watchers;
-    watchers = Array.isArray(m.watchers) ? m.watchers.map(String) : [];
+    const was = watchers, had = unnamed;
+    watchers = Array.isArray(m.watchers) ? m.watchers.map(String) : []; unnamed = Number(m.anonymous) || 0;
     const came = watchers.filter((w) => !was.includes(w));
     if (came.length) toast(came.join(', ') + (came.length === 1 ? ' is' : ' are') + ' watching');
+    else if (unnamed > had) toast('Someone with the link is watching');
     watchersShown();
   }
   function watchersShown() {
-    const n = watchers.length, b = $('sim-watch'), who = $('sim-watch-who');
+    const n = watchers.length + unnamed, names = watchers.concat(unnamed ? [unnamed + ' not signed in'] : []).join(', '), b = $('sim-watch'), who = $('sim-watch-who');
     b.classList.toggle('on', n > 0);
     who.hidden = !n; who.textContent = n;
-    b.title = n ? 'Watching: ' + watchers.join(', ') : 'Let other people watch this session, without controlling it';
+    b.title = n ? 'Watching: ' + names : 'Let other people watch this session, without controlling it';
     b.setAttribute('aria-label', n ? b.title : 'Share a view-only link');
     const line = $('sim-watching-who');
-    if (line) line.textContent = n ? 'Watching now: ' + watchers.join(', ') : 'Nobody is watching yet';
+    if (line) line.textContent = n ? 'Watching now: ' + names : 'Nobody is watching yet';
   }
   $('sim-watch').onclick = openWatching;
 

@@ -3,21 +3,13 @@
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const KEY = 'sim-watch', RETRY_MILLIS = 2000, RETRIES = 5;
+  const RETRY_MILLIS = 2000, RETRIES = 5;
   const NAMES = { phone: 'Phone', watch: 'Watch', tv: 'TV', car: 'Car', glimmer: 'Glasses', xr: 'Headset', quest: 'Quest' };
   const screens = new Map();
   const utf8 = new TextDecoder();
   let ws = null, over = false, tries = 0, stage = null;
 
-  // Signing in leaves the page and comes back without the fragment: this tab keeps it meanwhile.
-  function linkKey() {
-    const here = location.hash.slice(1);
-    try {
-      if (here) { sessionStorage.setItem(KEY, here); return here; }
-      return sessionStorage.getItem(KEY) || '';
-    } catch (_) { return here; }
-  }
-  const key = linkKey(), dot = key.indexOf('.');
+  const key = location.hash.slice(1), dot = key.indexOf('.');
 
   function say(text) { $('watch-message').hidden = !text; $('watch-message').textContent = text || ''; }
   function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
@@ -68,9 +60,7 @@
     if (m.code === 'simulator_share_stopped') finish('The person sharing this session stopped sharing it.');
     else if (m.code === 'simulator_session_unknown') finish('This link no longer works: the session ended, or its owner stopped sharing it.');
     else if (m.code === 'simulator_watch_full') finish('This session has as many people watching as it takes. Try again later.');
-    else if (m.code === 'simulator_sign_in_required') {
-      finish('Your sign-in has expired. Reload the page to sign in again.');
-    } else finish('The session has ended.');
+    else finish('The session has ended.');
   }
 
   function screenKey(device, display) { return display == null ? device : device + '@' + display; }
@@ -143,5 +133,5 @@
   window.addEventListener('hashchange', () => location.reload());
 
   if (dot < 1) finish('This page needs the whole link that was shared with you.');
-  else if (!$('watch-signin')) connect();
+  else connect();
 })();

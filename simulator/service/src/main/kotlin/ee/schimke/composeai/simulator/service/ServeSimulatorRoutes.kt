@@ -444,7 +444,7 @@ private const val MAX_COMMAND_BYTES = 6 * 1024 * 1024
  * |`…/sessions/{id}` status, commands, scenario, screenshot, socket, `DELETE`               |the session's secret, which only its starter holds                                                                                     |
  * |`GET …/kept`, `DELETE …/kept/{appId}`                                                    |a signed-in account, its own kept app data                                                                                             |
  * |the same but `DELETE`, `POST …/handoff` and `…/agent`                                    |an agent, by the token of the link the starter made (`POST …/agent`), until they stop sharing (`DELETE …/agent`)                       |
- * |`GET …/watch/ws`                                                                         |a signed-in account, by the token of the link the starter made (`POST …/watch`), until they stop it (`DELETE …/watch`)                 |
+ * |`GET …/watch/ws`                                                                         |anyone, by the token of the link the starter made (`POST …/watch`), until they stop it (`DELETE …/watch`)                              |
  *
  * [isOperator] checks the admin token; [signedInActor] names the signed-in account, or null;
  * [clientAddress] keys embed rate limits; [enabled] is `features.simulator`. `GET /` lists the apps
@@ -1305,13 +1305,6 @@ internal fun Route.installSimulatorRoutes(
         "an embedded session stays on its page",
       )
     }
-    if (signIn == null && signedInAccount(call) == null) {
-      return@post call.problem(
-        HttpStatusCode.Conflict,
-        "simulator_watch_unavailable",
-        "those who watch sign in, and this server has no sign-in",
-      )
-    }
     call.json(
       HttpStatusCode.OK,
       SIM_JSON.encodeToString(
@@ -1325,17 +1318,10 @@ internal fun Route.installSimulatorRoutes(
     session.sharing.watching.stop()
     call.respondText("", status = HttpStatusCode.NoContent)
   }
-  // Its token opens this socket and nothing else. The visitor signs in as well: a link that
-  // leaks shows the session to nobody the service does not admit.
+  // Its token opens this socket and nothing else, and is all it takes: whoever has the link
+  // watches, signed in or not. An account is only a name for the person sharing to see.
   webSocket("$SIMULATOR_API/sessions/{sessionId}/watch/ws") {
-    val name =
-      if (isOperator(call)) "Operator"
-      else
-        signedInAccount(call)?.login
-          ?: return@webSocket refuseWatcher(
-            "simulator_sign_in_required",
-            "sign in to watch this session",
-          )
+    val name = if (isOperator(call)) "Operator" else signedInAccount(call)?.login
     val session =
       sessions.get(call.parameters["sessionId"].orEmpty())
         ?: return@webSocket refuseWatcher(WATCH_UNKNOWN, WATCH_UNKNOWN_REASON)
@@ -1353,12 +1339,11 @@ internal fun Route.installSimulatorRoutes(
   }
   // The page a link opens: the same for everyone, as only its script can read the link's token.
   get("/watch") {
-    val signedIn = isOperator(call) || signedInAccount(call) != null
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
     call.response.headers.append("Referrer-Policy", "no-referrer")
     call.response.headers.append("X-Frame-Options", "DENY")
     call.respondText(
-      page("Watching a simulator", simulatorWatchBody(signIn.takeUnless { signedIn })),
+      page("Watching a simulator", simulatorWatchBody()),
       ContentType.Text.Html,
     )
   }

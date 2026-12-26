@@ -43,9 +43,9 @@ import kotlinx.serialization.json.put
  * session or until [stop].
  */
 internal class SimulatorWatching {
-  /** One watcher's socket: [name] is their account, for the person sharing to see. */
+  /** One watcher's socket: [name] is their account if they are signed in, for the sharer to see. */
   class Watcher(
-    val name: String,
+    val name: String?,
     val deliver: (String) -> Unit,
     val stop: () -> Unit,
   )
@@ -120,9 +120,11 @@ internal class SimulatorWatching {
     put(
       "watchers",
       buildJsonArray {
-        watchers.map { it.name }.distinct().sorted().forEach { add(JsonPrimitive(it)) }
+        watchers.mapNotNull { it.name }.distinct().sorted().forEach { add(JsonPrimitive(it)) }
       },
     )
+    // Those who are not signed in, one for each page.
+    put("anonymous", watchers.count { it.name == null })
   }
     .toString()
 
@@ -162,7 +164,7 @@ internal suspend fun DefaultWebSocketServerSession.serveSimulatorWatcher(
   sessions: SimulatorSessions,
   session: SimulatorSessions.Session,
   token: String?,
-  name: String,
+  name: String?,
   title: String,
 ) {
   val watching = session.sharing.watching

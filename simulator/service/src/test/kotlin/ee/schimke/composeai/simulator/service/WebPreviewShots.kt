@@ -10,7 +10,6 @@ import com.microsoft.playwright.options.WaitForSelectorState
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -158,18 +157,6 @@ class WebPreviewShots {
             adbSignIn =
               SimulatorAdbSignIn({ SimSignedIn("octocat", guest = false) }, "/auth/github"),
           )
-          // A view-only link's page on a service with a sign-in, for a visitor who has not.
-          get("/preview/watch") {
-            call.respondText(
-              simulatorPlainPage(
-                "Watching a simulator",
-                simulatorWatchBody(
-                  SimulatorSignIn(startPath = "/auth/github", logoutPath = "/auth/logout"),
-                ),
-              ),
-              io.ktor.http.ContentType.Text.Html,
-            )
-          }
           // A self-hosted service's sign-in, by its shared token.
           val tokenAuth = SimTokenAuth("t".repeat(32), secure = false)
           get(SimTokenAuth.START_PATH) { with(tokenAuth) { handleStart() } }
@@ -1097,7 +1084,7 @@ class WebPreviewShots {
     val sharer = page
     val visitor =
       browser.newContext(
-        contextOptions().setExtraHTTPHeaders(mapOf(MEMBER_HEADER to "github:hubot")),
+        contextOptions().setExtraHTTPHeaders(emptyMap()),
       )
     page = visitor.newPage()
     watch(page)
@@ -1110,7 +1097,7 @@ class WebPreviewShots {
     )
     val watched = page
     page = sharer
-    await("#sim-watching-who:has-text(\"Watching now: hubot\")")
+    await("#sim-watching-who:has-text(\"Watching now: 1 not signed in\")")
     page.evaluate(
       "() => { document.getElementById('sim-watching-link').textContent = " +
         "'https://sim.coo.ee/watch#4fZ0m1xQ.pN7wRr2vKc9TqYbL8sJd3hUe'; }",
@@ -1132,9 +1119,6 @@ class WebPreviewShots {
     page = watched
     await("#watch-message:has-text(\"stopped sharing\")")
     shot("watch-page-stopped", "View-only page: its owner stopped sharing")
-    page.navigate("$base/preview/watch#a.b")
-    await("#watch-signin")
-    shot("watch-page-sign-in", "View-only page: a visitor is asked to sign in")
     visitor.close()
     page = sharer
     keptData(page, base, ::shot, ::await, ::ready)
