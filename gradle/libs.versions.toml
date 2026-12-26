@@ -60,6 +60,7 @@ play-services-basement = "18.12.1"
 play-services-tasks = "18.4.1"
 protobuf-java = "4.37.1"
 robolectric = "4.19-beta-1"
+testballoon = "1.2.2-Beta1"
 wear = "1.4.0"
 wear-protolayout = "1.4.2"
 wear-tiles = "1.6.2"
@@ -178,6 +179,8 @@ robolectricSandbox = { module = "org.robolectric:sandbox", version.ref = "robole
 robolectricShadowapi = { module = "org.robolectric:shadowapi", version.ref = "robolectric" }
 robolectricShadowsFramework = { module = "org.robolectric:shadows-framework", version.ref = "robolectric" }
 robolectricSimulator = { module = "org.robolectric:simulator", version.ref = "robolectric" }
+testballoon-framework-core = { module = "de.infix.testBalloon:testBalloon-framework-core", version.ref = "testballoon" }
+testballoon-robolectric = { module = "de.infix.testBalloon:testBalloon-integration-robolectric-android", version.ref = "testballoon" }
 robolectricUtils = { module = "org.robolectric:utils", version.ref = "robolectric" }
 vectordrawable-seekable = { module = "androidx.vectordrawable:vectordrawable-seekable", version = "1.0.0" }
 wear = { module = "androidx.wear:wear", version.ref = "wear" }
@@ -197,6 +200,7 @@ xr-scenecore-runtime = { module = "androidx.xr.scenecore:scenecore-runtime", ver
 xr-arcore-runtime = { module = "androidx.xr.arcore:arcore-runtime", version.ref = "androidx-xr-arcore" }
 
 [plugins]
+testballoon = { id = "de.infix.testBalloon", version.ref = "testballoon" }
 jetbrains-compose = { id = "org.jetbrains.compose", version.ref = "jetbrains-compose" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
