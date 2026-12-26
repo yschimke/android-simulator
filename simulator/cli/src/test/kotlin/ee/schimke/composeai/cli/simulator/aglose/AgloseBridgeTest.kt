@@ -1215,7 +1215,7 @@ val AgloseBridgeTest by testSuite {
             """"notification":{"title":"T","channelId":"c"}}""",
         )
         assertEquals(
-          """push {"data":{"k":"v"},"notification":{"title":"T","channel_id":"c"}}""",
+          """fcm {"data":{"k":"v"},"notification":{"title":"T","channel_id":"c"}}""",
           app.sent.last(),
         )
         assertContains(googleError("""{"cmd":"auth","action":"appSignOut"}"""), "not appSignOut")

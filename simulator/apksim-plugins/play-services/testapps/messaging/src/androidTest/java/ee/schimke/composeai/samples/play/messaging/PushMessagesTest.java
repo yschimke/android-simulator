@@ -25,7 +25,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-/** The unmodified Firebase client's token, and messages from {@code apksim push}. */
+/** The unmodified Firebase client's token, and messages from {@code apksim fcm}. */
 @RunWith(AndroidJUnit4.class)
 public final class PushMessagesTest {
   private final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -57,7 +57,7 @@ public final class PushMessagesTest {
 
   private static String push(String arguments) throws Exception {
     ParcelFileDescriptor out = InstrumentationRegistry.getInstrumentation().getUiAutomation()
-        .executeShellCommand("apksim push " + arguments);
+        .executeShellCommand("apksim fcm " + arguments);
     try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(out)) {
       return new String(in.readAllBytes()).trim();
     }
@@ -111,8 +111,8 @@ public final class PushMessagesTest {
 
   @Test
   public void aMessageWithOnlyATopicIsNotData() throws Exception {
-    assertTrue(push("'{\"message\":{\"topic\":\"news\"}}'").startsWith("usage: push"));
-    assertTrue(push("'{\"topic\":\"news\"}'").startsWith("usage: push"));
+    assertTrue(push("'{\"message\":{\"topic\":\"news\"}}'").startsWith("usage: fcm"));
+    assertTrue(push("'{\"topic\":\"news\"}'").startsWith("usage: fcm"));
   }
 
   @Test
@@ -153,7 +153,7 @@ public final class PushMessagesTest {
 
   @Test
   public void whatIsNotAMessageIsRefused() throws Exception {
-    assertTrue(push("'{\"data\":3}'").startsWith("bad JSON"));
-    assertTrue(push("hello").startsWith("usage: push"));
+    assertTrue(push("'{\"data\":3}'").startsWith("error: bad JSON"));
+    assertTrue(push("hello").startsWith("usage: fcm"));
   }
 }
