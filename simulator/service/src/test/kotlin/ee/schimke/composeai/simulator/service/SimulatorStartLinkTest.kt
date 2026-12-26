@@ -1,13 +1,12 @@
 package ee.schimke.composeai.simulator.service
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class SimulatorStartLinkTest {
-  @Test
-  fun `accepts app deep links and app links, and blank is none`() {
+val SimulatorStartLinkTest by testSuite {
+  test("accepts app deep links and app links, and blank is none") {
     assertEquals(
       "cadence://screen/settings",
       SimulatorStartLink.parse(" cadence://screen/settings ").getOrThrow(),
@@ -20,8 +19,7 @@ class SimulatorStartLinkTest {
     assertNull(SimulatorStartLink.parse(null).getOrThrow())
   }
 
-  @Test
-  fun `refuses launch schemes, schemeless text, spaces and overlong links`() {
+  test("refuses launch schemes, schemeless text, spaces and overlong links") {
     for (bad in
       listOf(
         "intent://x#Intent;component=a/b;end",

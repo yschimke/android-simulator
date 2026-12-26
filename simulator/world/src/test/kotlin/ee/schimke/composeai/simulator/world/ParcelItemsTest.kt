@@ -1,6 +1,6 @@
 package ee.schimke.composeai.simulator.world
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -9,10 +9,8 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 
-class ParcelItemsTest {
-
-  @Test
-  fun everyItemRoundTripsThroughItsJson() {
+val ParcelItemsTest by testSuite {
+  test("every item round trips through its json") {
     val items =
       listOf(
         ParcelItem.I32(-7),
@@ -34,8 +32,7 @@ class ParcelItemsTest {
     assertTrue((back[3] as ParcelItem.F32).value.isNaN())
   }
 
-  @Test
-  fun theWireFormIsTaggedArrays() {
+  test("the wire form is tagged arrays") {
     val json =
       ParcelItems.toJson(
           ParcelWriter().writeInterfaceToken("a.IFoo").writeInt(3).writeFloat(Float.NaN).items,
@@ -44,8 +41,7 @@ class ParcelItemsTest {
     assertEquals("""[["i",0],["s","a.IFoo"],["i",3],["f","NaN"]]""", json)
   }
 
-  @Test
-  fun aByteArrayIsItsLengthThenItsBytes() {
+  test("a byte array is its length then its bytes") {
     val items =
       ParcelWriter()
         .writeByteArray(byteArrayOf(9, 8))
@@ -60,8 +56,7 @@ class ParcelItemsTest {
     assertEquals(0, reader.remaining)
   }
 
-  @Test
-  fun enforceInterfaceSkipsTheHeaderIntsOfAnyWriter() {
+  test("enforce interface skips the header ints of any writer") {
     // A device's libbinder writes the strict-mode policy, the work source and a header first.
     val reader =
       ParcelReader(
@@ -77,8 +72,7 @@ class ParcelItemsTest {
     assertEquals(5, reader.readInt())
   }
 
-  @Test
-  fun readingTheWrongTypeSaysWhatItFound() {
+  test("reading the wrong type says what it found") {
     val e =
       assertFailsWith<IllegalStateException> { ParcelReader(listOf(ParcelItem.Str("x"))).readInt() }
     assertTrue(e.message!!.contains("Str"))

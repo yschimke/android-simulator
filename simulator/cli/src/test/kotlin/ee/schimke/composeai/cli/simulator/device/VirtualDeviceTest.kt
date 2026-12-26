@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.device
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.cli.simulator.AndroidSimulatorCommand
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.ManifestSignals
@@ -10,7 +11,6 @@ import java.io.File
 import java.net.InetAddress
 import java.net.Socket
 import java.nio.file.Files
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -18,19 +18,8 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-class VirtualDeviceTest {
-
-  private fun temp(block: (File) -> Unit) {
-    val dir = Files.createTempDirectory("device").toFile()
-    try {
-      block(dir)
-    } finally {
-      dir.deleteRecursively()
-    }
-  }
-
-  @Test
-  fun `the system APK's manifest reads back as the package and form factor`() {
+val VirtualDeviceTest by testSuite {
+  test("the system APK's manifest reads back as the package and form factor") {
     val wear = ManifestSignals.read(SystemApk.manifest(ApkFormFactor.WEAR, 35))
     assertEquals(SystemApk.PACKAGE, wear.packageName)
     assertEquals(setOf("android.hardware.type.watch"), wear.requiredFeatures)
@@ -45,22 +34,22 @@ class VirtualDeviceTest {
     assertTrue(phone.features.isEmpty())
   }
 
-  @Test
-  fun `the system APK is written once and detected as its form factor`() = temp { dir ->
-    val apk = SystemApk.ensure(dir, ApkFormFactor.WEAR, 35)
-    assertEquals(apk, SystemApk.ensure(dir, ApkFormFactor.WEAR, 35))
-    assertEquals(ApkFormFactor.WEAR, ApkFormFactor.detect(apk))
-    assertEquals(SystemApk.PACKAGE, ApkFormFactor.packageOf(apk))
+  test("the system APK is written once and detected as its form factor") {
+    temp { dir ->
+      val apk = SystemApk.ensure(dir, ApkFormFactor.WEAR, 35)
+      assertEquals(apk, SystemApk.ensure(dir, ApkFormFactor.WEAR, 35))
+      assertEquals(ApkFormFactor.WEAR, ApkFormFactor.detect(apk))
+      assertEquals(SystemApk.PACKAGE, ApkFormFactor.packageOf(apk))
 
-    val tvApk = SystemApk.ensure(dir, ApkFormFactor.TV, 35)
-    assertEquals(ApkFormFactor.TV, ApkFormFactor.detect(tvApk))
+      val tvApk = SystemApk.ensure(dir, ApkFormFactor.TV, 35)
+      assertEquals(ApkFormFactor.TV, ApkFormFactor.detect(tvApk))
 
-    val questApk = SystemApk.ensure(dir, ApkFormFactor.QUEST, 35)
-    assertEquals(ApkFormFactor.QUEST, ApkFormFactor.detect(questApk))
+      val questApk = SystemApk.ensure(dir, ApkFormFactor.QUEST, 35)
+      assertEquals(ApkFormFactor.QUEST, ApkFormFactor.detect(questApk))
+    }
   }
 
-  @Test
-  fun `shell lines split into sequences, filters and redirections`() {
+  test("shell lines split into sequences, filters and redirections") {
     val steps =
       ShellSyntax.parse("""getprop ro.x; echo 'a b' && false || echo "c\"d" | grep c 2>/dev/null""")
     assertEquals(4, steps.size)
@@ -80,37 +69,41 @@ class VirtualDeviceTest {
     )
   }
 
-  @Test
-  fun `device paths resolve into the device's own areas only`() = temp { dir ->
-    val storage = DeviceStorage(dir)
-    assertEquals(File(dir, "data/local/tmp/a.apk"), storage.resolve("/data/local/tmp/./x/../a.apk"))
-    assertEquals(File(dir, "sdcard/Download"), storage.resolve("/storage/emulated/0/Download"))
-    assertNull(storage.resolve("/data/data/com.example/files"))
-    assertNull(storage.resolve("/data/local/tmp/../../system/bin"))
-    assertTrue(storage.isSystemDirectory("/data/local/"))
+  test("device paths resolve into the device's own areas only") {
+    temp { dir ->
+      val storage = DeviceStorage(dir)
+      assertEquals(
+        File(dir, "data/local/tmp/a.apk"),
+        storage.resolve("/data/local/tmp/./x/../a.apk"),
+      )
+      assertEquals(File(dir, "sdcard/Download"), storage.resolve("/storage/emulated/0/Download"))
+      assertNull(storage.resolve("/data/data/com.example/files"))
+      assertNull(storage.resolve("/data/local/tmp/../../system/bin"))
+      assertTrue(storage.isSystemDirectory("/data/local/"))
+    }
   }
 
-  @Test
-  fun `a mounted volume is at storage slash its uuid`() = temp { dir ->
-    val drive = File(dir, "drive").apply { mkdirs() }
-    var mounted = mapOf("1A2B-3C4D" to drive)
-    val storage = DeviceStorage(File(dir, "device")) { mounted }
-    assertEquals(drive, storage.resolve("/storage/1A2B-3C4D"))
-    assertEquals(File(drive, "Music/a.mp3"), storage.resolve("/storage/1a2b-3c4d/Music/./a.mp3"))
-    assertEquals(
-      File(dir, "device/sdcard/Music"),
-      storage.resolve("/storage/1A2B-3C4D/../emulated/0/Music"),
-    )
-    assertNull(storage.resolve("/storage/1A2B-3C4D/../../data/data/com.example"))
-    assertNull(storage.resolve("/storage/FFFF-0000/a.mp3"))
-    assertEquals(listOf("1A2B-3C4D", "emulated", "self"), storage.systemEntries("/storage/"))
-    mounted = emptyMap()
-    assertNull(storage.resolve("/storage/1A2B-3C4D/Music/a.mp3"))
-    assertEquals(listOf("emulated", "self"), storage.systemEntries("/storage"))
+  test("a mounted volume is at storage slash its uuid") {
+    temp { dir ->
+      val drive = File(dir, "drive").apply { mkdirs() }
+      var mounted = mapOf("1A2B-3C4D" to drive)
+      val storage = DeviceStorage(File(dir, "device")) { mounted }
+      assertEquals(drive, storage.resolve("/storage/1A2B-3C4D"))
+      assertEquals(File(drive, "Music/a.mp3"), storage.resolve("/storage/1a2b-3c4d/Music/./a.mp3"))
+      assertEquals(
+        File(dir, "device/sdcard/Music"),
+        storage.resolve("/storage/1A2B-3C4D/../emulated/0/Music"),
+      )
+      assertNull(storage.resolve("/storage/1A2B-3C4D/../../data/data/com.example"))
+      assertNull(storage.resolve("/storage/FFFF-0000/a.mp3"))
+      assertEquals(listOf("1A2B-3C4D", "emulated", "self"), storage.systemEntries("/storage/"))
+      mounted = emptyMap()
+      assertNull(storage.resolve("/storage/1A2B-3C4D/Music/a.mp3"))
+      assertEquals(listOf("emulated", "self"), storage.systemEntries("/storage"))
+    }
   }
 
-  @Test
-  fun `simulator answers print as a device's commands do`() {
+  test("simulator answers print as a device's commands do") {
     fun obj(vararg pairs: Pair<String, Any>) =
       JsonObject(
         pairs.associate { (k, v) -> k to (v as? JsonObject ?: JsonPrimitive(v.toString())) },
@@ -190,16 +183,14 @@ class VirtualDeviceTest {
     )
   }
 
-  @Test
-  fun `an installed APK's package must be a package name, not a path`() {
+  test("an installed APK's package must be a package name, not a path") {
     assertTrue(VirtualDevice.PACKAGE_NAME.matches("com.example.app_1"))
     for (bad in listOf("../../evil", "com.example/../x", "single", "com..x", ".com.x", "com.x/")) {
       assertTrue(!VirtualDevice.PACKAGE_NAME.matches(bad), bad)
     }
   }
 
-  @Test
-  fun `display pixels come from the qualifiers`() {
+  test("display pixels come from the qualifiers") {
     assertEquals(
       Triple(454, 454, 320),
       AndroidSimulatorCommand.displayPixels(ApkFormFactor.WEAR.qualifiers),
@@ -223,63 +214,61 @@ class VirtualDeviceTest {
     )
   }
 
-  @Test
-  fun `the discovery file names the ports and token Studio connects with`() = temp { dir ->
-    val config =
-      VirtualDevice.Config(
-        formFactor = ApkFormFactor.WEAR,
-        sdk = 35,
-        consolePort = 5556,
-        avdName = "Compose_Preview_Watch",
-        dir = dir,
-        systemApk = File(dir, "system.apk"),
-        widthPx = 454,
-        heightPx = 454,
-        densityDpi = 320,
+  test("the discovery file names the ports and token Studio connects with") {
+    temp { dir ->
+      val config =
+        VirtualDevice.Config(
+          formFactor = ApkFormFactor.WEAR,
+          sdk = 35,
+          consolePort = 5556,
+          avdName = "Compose_Preview_Watch",
+          dir = dir,
+          systemApk = File(dir, "system.apk"),
+          widthPx = 454,
+          heightPx = 454,
+          densityDpi = 320,
+        )
+      val avd = AvdFiles.writeAvd(config)
+      val ini = File(avd, "config.ini").readText()
+      assertTrue("tag.id=android-wear" in ini, ini)
+      assertTrue("hw.lcd.width=454" in ini, ini)
+      // Studio's readAvdDefinition: hardware-qemu.ini's SDK root, under which config.ini's system
+      // image has a source.properties with the API level.
+      val hardware =
+        File(avd, "hardware-qemu.ini").readLines().associate {
+          it.substringBefore('=') to it.substringAfter('=')
+        }
+      val sysdir = ini.lines().first { it.startsWith("image.sysdir.1=") }.substringAfter('=')
+      assertEquals(
+        "AndroidVersion.ApiLevel=35",
+        File(File(hardware.getValue("android.sdk.root"), sysdir), "source.properties")
+          .readText()
+          .trim(),
       )
-    val avd = AvdFiles.writeAvd(config)
-    val ini = File(avd, "config.ini").readText()
-    assertTrue("tag.id=android-wear" in ini, ini)
-    assertTrue("hw.lcd.width=454" in ini, ini)
-    // Studio's readAvdDefinition: hardware-qemu.ini's SDK root, under which config.ini's system
-    // image has a source.properties with the API level.
-    val hardware =
-      File(avd, "hardware-qemu.ini").readLines().associate {
-        it.substringBefore('=') to it.substringAfter('=')
-      }
-    val sysdir = ini.lines().first { it.startsWith("image.sysdir.1=") }.substringAfter('=')
-    assertEquals(
-      "AndroidVersion.ApiLevel=35",
-      File(File(hardware.getValue("android.sdk.root"), sysdir), "source.properties")
-        .readText()
-        .trim(),
-    )
-    val discovery = AvdFiles.discovery(config, avd, 8556, "t0k3n").toMap()
-    assertEquals("5556", discovery["port.serial"])
-    assertEquals("5557", discovery["port.adb"])
-    assertEquals("8556", discovery["grpc.port"])
-    assertEquals("t0k3n", discovery["grpc.token"])
-    assertTrue("-qt-hide-window" in discovery.getValue("cmdline"))
-    assertEquals("emulator-5556", config.serial)
+      val discovery = AvdFiles.discovery(config, avd, 8556, "t0k3n").toMap()
+      assertEquals("5556", discovery["port.serial"])
+      assertEquals("5557", discovery["port.adb"])
+      assertEquals("8556", discovery["grpc.port"])
+      assertEquals("t0k3n", discovery["grpc.token"])
+      assertTrue("-qt-hide-window" in discovery.getValue("cmdline"))
+      assertEquals("emulator-5556", config.serial)
+    }
   }
 
-  @Test
-  fun `adb logcat's line parses as an export, then the logcat it execs`() {
+  test("adb logcat's line parses as an export, then the logcat it execs") {
     val steps = ShellSyntax.parse("""export ANDROID_LOG_TAGS="''"; exec logcat -d -t 5""")
     assertEquals(listOf(listOf("export", "ANDROID_LOG_TAGS=''")), steps[0].commands)
     assertEquals(listOf(listOf("exec", "logcat", "-d", "-t", "5")), steps[1].commands)
   }
 
-  @Test
-  fun `a port another process listens on is not free, whichever address it listens on`() {
+  test("a port another process listens on is not free, whichever address it listens on") {
     java.net.ServerSocket().use { other ->
       other.bind(java.net.InetSocketAddress(0))
       assertFalse(DeviceHost.free(other.localPort))
     }
   }
 
-  @Test
-  fun `the adb transport connects and runs a service on an opened stream`() {
+  test("the adb transport connects and runs a service on an opened stream") {
     val server =
       AdbDeviceServer(
           port = 0.let { java.net.ServerSocket(0).use { it.localPort } },
@@ -327,5 +316,14 @@ class VirtualDeviceTest {
         assertEquals(8, refused.arg1)
       }
     }
+  }
+}
+
+private fun temp(block: (File) -> Unit) {
+  val dir = Files.createTempDirectory("device").toFile()
+  try {
+    block(dir)
+  } finally {
+    dir.deleteRecursively()
   }
 }

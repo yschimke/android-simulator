@@ -7,6 +7,7 @@ plugins {
   id("composeai.base-conventions")
   id("composeai.jvm-conventions")
   alias(libs.plugins.kotlin.jvm)
+  alias(libs.plugins.testballoon)
 }
 
 dependencies {
@@ -14,6 +15,7 @@ dependencies {
   implementation(libs.compose.remote.creation.core)
 
   testImplementation(kotlin("test"))
+  testImplementation(libs.testballoon.framework.core)
 }
 
 // `display_list_benchmark.py`'s converter: frames → documents and their images.

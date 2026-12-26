@@ -1,11 +1,11 @@
 package ee.schimke.composeai.simulator.scenario
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
 import javax.imageio.ImageIO
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -20,21 +20,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-class GoldenScreenshotsTest {
-
-  private fun image(color: Color, w: Int = 20, h: Int = 10, block: (BufferedImage) -> Unit = {}) =
-    BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB).also { img ->
-      val g = img.createGraphics()
-      g.color = color
-      g.fillRect(0, 0, w, h)
-      g.dispose()
-      block(img)
-    }
-
-  private fun tempDir(): File = Files.createTempDirectory("goldens-test-").toFile()
-
-  @Test
-  fun `parses the short and long forms`() {
+val GoldenScreenshotsTest by testSuite {
+  test("parses the short and long forms") {
     assertEquals(
       GoldenScreenshots.Options("home"),
       GoldenScreenshots.Options.parse(JsonPrimitive("home"), null),
@@ -65,8 +52,7 @@ class GoldenScreenshotsTest {
     }
   }
 
-  @Test
-  fun `tolerance, allowance and masks decide a match`() {
+  test("tolerance, allowance and masks decide a match") {
     val golden = image(Color(100, 100, 100))
     val near = image(Color(104, 100, 100))
     assertFalse(
@@ -119,8 +105,7 @@ class GoldenScreenshotsTest {
     assertFalse(GoldenScreenshots.withinAllowance(resized, tolerant))
   }
 
-  @Test
-  fun `records a missing golden and fails, updates on request, and writes a diff on mismatch`() {
+  test("records a missing golden and fails, updates on request, and writes a diff on mismatch") {
     val dir = tempDir()
     val report = tempDir()
     try {
@@ -153,8 +138,7 @@ class GoldenScreenshotsTest {
     }
   }
 
-  @Test
-  fun `a scenario step's frame matchesGolden, by snapshot name, in the scenario's goldens dir`() {
+  test("a scenario step's frame matchesGolden, by snapshot name, in the scenario's goldens dir") {
     val dir = tempDir()
     try {
       val file = File(dir, "home-flow.yaml")
@@ -225,3 +209,14 @@ class GoldenScreenshotsTest {
     }
   }
 }
+
+private fun image(color: Color, w: Int = 20, h: Int = 10, block: (BufferedImage) -> Unit = {}) =
+  BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB).also { img ->
+    val g = img.createGraphics()
+    g.color = color
+    g.fillRect(0, 0, w, h)
+    g.dispose()
+    block(img)
+  }
+
+private fun tempDir(): File = Files.createTempDirectory("goldens-test-").toFile()

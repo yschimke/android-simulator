@@ -6,6 +6,7 @@ import com.android.emulator.control.EmulatorControllerGrpc
 import com.android.emulator.control.MicrophoneState
 import com.google.protobuf.ByteString
 import com.google.protobuf.Empty
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.desktop.HostMicrophone
 import io.grpc.CallCredentials
@@ -27,7 +28,6 @@ import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
@@ -38,35 +38,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-class EmulatorAudioTest {
-
-  private fun freePort(): Int =
-    ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-
-  private fun bearer(token: String): CallCredentials =
-    object : CallCredentials() {
-      override fun applyRequestMetadata(
-        requestInfo: RequestInfo,
-        appExecutor: Executor,
-        applier: MetadataApplier,
-      ) {
-        val headers = Metadata()
-        headers.put(
-          Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER),
-          "Bearer $token",
-        )
-        applier.apply(headers)
-      }
-    }
-
-  private fun pcm16(vararg samples: Short): ByteArray {
-    val buf = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-    for (s in samples) buf.putShort(s)
-    return buf.array()
-  }
-
-  @Test
-  fun `EmulatorAudio converts channels, sample formats, and sample rates`() {
+val EmulatorAudioTest by testSuite {
+  test("EmulatorAudio converts channels, sample formats, and sample rates") {
     // Stereo S16 -> Mono S16 downmix: (1000 + 3000)/2 = 2000, (-2000 + 2000)/2 = 0.
     val stereo = pcm16(1000, 3000, -2000, 2000)
     val downmixed =
@@ -126,8 +99,7 @@ class EmulatorAudioTest {
     assertEquals(16_384.toShort(), decShorts.get(1))
   }
 
-  @Test
-  fun `gRPC streamAudio, injectAudio, and setMicrophoneState bridge simulator audio and mic`() {
+  test("gRPC streamAudio, injectAudio, and setMicrophoneState bridge simulator audio and mic") {
     val dir = Files.createTempDirectory("emu-audio-test").toFile()
     val logFile = File(dir, "commands.jsonl")
     val script = File(dir, "fake_audio_sim.py")
@@ -326,8 +298,7 @@ class EmulatorAudioTest {
     }
   }
 
-  @Test
-  fun `injectAudio paces faster-than-real-time bursts to avoid overflowing the live ring`() {
+  test("injectAudio paces faster-than-real-time bursts to avoid overflowing the live ring") {
     val dir = Files.createTempDirectory("emu-audio-pace-test").toFile()
     val logFile = File(dir, "commands.jsonl")
     val script = File(dir, "fake_sim.py")
@@ -439,8 +410,7 @@ class EmulatorAudioTest {
     }
   }
 
-  @Test
-  fun `injectAudio stops paced delivery promptly when the client cancels the RPC`() {
+  test("injectAudio stops paced delivery promptly when the client cancels the RPC") {
     val dir = Files.createTempDirectory("emu-audio-cancel-test").toFile()
     val logFile = File(dir, "commands.jsonl")
     val script = File(dir, "fake_sim.py")
@@ -574,4 +544,29 @@ class EmulatorAudioTest {
       dir.deleteRecursively()
     }
   }
+}
+
+private fun freePort(): Int =
+  ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+private fun bearer(token: String): CallCredentials =
+  object : CallCredentials() {
+    override fun applyRequestMetadata(
+      requestInfo: RequestInfo,
+      appExecutor: Executor,
+      applier: MetadataApplier,
+    ) {
+      val headers = Metadata()
+      headers.put(
+        Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER),
+        "Bearer $token",
+      )
+      applier.apply(headers)
+    }
+  }
+
+private fun pcm16(vararg samples: Short): ByteArray {
+  val buf = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+  for (s in samples) buf.putShort(s)
+  return buf.array()
 }

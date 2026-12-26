@@ -1,16 +1,14 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
 import java.nio.file.Files
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class DesktopProfileTest {
-
-  @Test
-  fun `the platform's data directory`() {
+val DesktopProfileTest by testSuite {
+  test("the platform's data directory") {
     assertEquals(
       File("/x/android-simulator/apps/com.example"),
       DesktopProfile.defaultFor("com.example", mapOf("XDG_DATA_HOME" to "/x"), "Linux", "/h").dir,
@@ -30,8 +28,7 @@ class DesktopProfileTest {
     )
   }
 
-  @Test
-  fun `a save replaces the snapshot whole, and a failed one leaves it`() {
+  test("a save replaces the snapshot whole, and a failed one leaves it") {
     val profile = DesktopProfile(Files.createTempDirectory("profile").toFile())
     assertFalse(profile.hasSnapshot())
     val first = profile.prepareSave()
@@ -56,8 +53,7 @@ class DesktopProfileTest {
     profile.dir.deleteRecursively()
   }
 
-  @Test
-  fun `a save cut off between its moves keeps the previous snapshot`() {
+  test("a save cut off between its moves keeps the previous snapshot") {
     val profile = DesktopProfile(Files.createTempDirectory("profile").toFile())
     // As commit leaves it when the process stops after moving data aside: data.old, data.new.
     File(profile.dir, "data.old/data").mkdirs()

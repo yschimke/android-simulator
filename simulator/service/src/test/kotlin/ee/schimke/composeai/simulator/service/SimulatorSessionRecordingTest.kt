@@ -1,11 +1,11 @@
 package ee.schimke.composeai.simulator.service
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.rcplayer.editstream.RcRecordedInput
 import ee.schimke.composeai.rcplayer.editstream.RcStreamRecording
 import java.io.File
 import java.util.Base64
 import kotlin.io.path.createTempDirectory
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -13,17 +13,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
-class SimulatorSessionRecordingTest {
-  private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
-
-  private fun frame(seq: Int, images: String = ""): JsonObject =
-    json(
-      """{"format":"displaylist/1","width":10,"height":10,"stream":1,"seq":$seq,
-      "images":{$images},"ops":[["image",1,null,[0,0,2,2],null]]}""",
-    )
-
-  @Test
-  fun commandsAreInputRecords() {
+val SimulatorSessionRecordingTest by testSuite {
+  test("commands are input records") {
     fun inputs(command: String) = SimulatorSessionRecording.recordedInputs(json(command))
     assertEquals(
       listOf(RcRecordedInput.Pointer(RcRecordedInput.Pointer.MOVE, 0, 3f, 4f)),
@@ -67,8 +58,7 @@ class SimulatorSessionRecordingTest {
   }
 
   /** The screens, the input (typed text withheld) and the scenario, read back from the file. */
-  @Test
-  fun aRecordingReadsBack() {
+  test("a recording reads back") {
     val dir = createTempDirectory("session-recording").toFile()
     val file = File(dir, "session.rcrec")
     var nanos = 0L
@@ -123,3 +113,11 @@ class SimulatorSessionRecordingTest {
     dir.deleteRecursively()
   }
 }
+
+private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
+
+private fun frame(seq: Int, images: String = ""): JsonObject =
+  json(
+    """{"format":"displaylist/1","width":10,"height":10,"stream":1,"seq":$seq,
+      "images":{$images},"ops":[["image",1,null,[0,0,2,2],null]]}""",
+  )

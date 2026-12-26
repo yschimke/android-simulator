@@ -1,17 +1,15 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.File
 import java.nio.file.Files
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class NamedSnapshotsTest {
-
-  @Test
-  fun rootFollowsTheEnvironment() {
+val NamedSnapshotsTest by testSuite {
+  test("root follows the environment") {
     val home = File("/home/u")
     assertEquals(
       File("/home/u/.local/state/android-simulator/snapshots"),
@@ -30,8 +28,7 @@ class NamedSnapshotsTest {
     )
   }
 
-  @Test
-  fun resolvesANameUnderThePackageOrAPath() {
+  test("resolves a name under the package or a path") {
     val root = Files.createTempDirectory("snapshots").toFile()
     try {
       val saved = File(root, "com.example/onboarded").apply { mkdirs() }

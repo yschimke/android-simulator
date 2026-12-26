@@ -8,6 +8,7 @@ plugins {
   id("composeai.jvm-conventions")
   alias(libs.plugins.kotlin.jvm)
   alias(libs.plugins.compose.compiler)
+  alias(libs.plugins.testballoon)
 }
 
 dependencies {
@@ -17,6 +18,7 @@ dependencies {
   api(libs.jetbrains.compose.foundation)
 
   testImplementation(kotlin("test"))
+  testImplementation(libs.testballoon.framework.core)
   testRuntimeOnly(libs.skiko.runtime.linux.x64)
   testRuntimeOnly(libs.skiko.runtime.macos.arm64)
 }

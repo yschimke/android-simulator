@@ -1,12 +1,12 @@
 package ee.schimke.composeai.cli.simulator
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
 import javax.imageio.ImageIO
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -18,10 +18,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-class ScenarioRunnerTest {
-
-  @Test
-  fun `parses YAML scenario and evaluates status color tolerance and pixel frame expectations`() {
+val ScenarioRunnerTest by testSuite {
+  test("parses YAML scenario and evaluates status color tolerance and pixel frame expectations") {
     val reportDir = Files.createTempDirectory("scenario-runner-test-").toFile()
     try {
       val yaml =
@@ -142,14 +140,12 @@ class ScenarioRunnerTest {
     }
   }
 
-  @Test
-  fun `colorSpecToleranceRejectsOutOfBoundsChannelDifference`() {
+  test("colorSpecToleranceRejectsOutOfBoundsChannelDifference") {
     assertTrue(ScenarioRunner.matchColorSpec("#785EF8", "#7B61FF±12"))
     assertFalse(ScenarioRunner.matchColorSpec("#00C853", "#7B61FF±12"))
   }
 
-  @Test
-  fun `parses a JSON Lines scenario file one step per line, skipping comments`() {
+  test("parses a JSON Lines scenario file one step per line, skipping comments") {
     val file = Files.createTempFile("wear-scenario-", ".jsonl").toFile()
     try {
       file.writeText(
@@ -171,8 +167,7 @@ class ScenarioRunnerTest {
     }
   }
 
-  @Test
-  fun `a location route file resolves against the scenario's directory`() {
+  test("a location route file resolves against the scenario's directory") {
     val dir = Files.createTempDirectory("scenario-route").toFile()
     try {
       val file = File(dir, "jog.jsonl")
@@ -204,8 +199,7 @@ class ScenarioRunnerTest {
     }
   }
 
-  @Test
-  fun `piped transport correlates against command id and watchface config preserves configId`() {
+  test("piped transport correlates against command id and watchface config preserves configId") {
     val reader = java.io.PipedReader()
     val writer = java.io.PipedWriter(reader)
     val buffered = java.io.BufferedReader(reader)
@@ -269,8 +263,7 @@ class ScenarioRunnerTest {
     }
   }
 
-  @Test
-  fun `fails expect automatically when watchface status reports render error`() {
+  test("fails expect automatically when watchface status reports render error") {
     val reportDir = Files.createTempDirectory("scenario-wf-error-test-").toFile()
     try {
       val spec =
@@ -318,25 +311,25 @@ class ScenarioRunnerTest {
       reportDir.deleteRecursively()
     }
   }
+}
 
-  private fun writeSyntheticWatchFrame(file: File, ambient: Boolean) {
-    val img = BufferedImage(100, 100, BufferedImage.TYPE_INT_ARGB)
-    val g = img.createGraphics()
-    try {
-      g.color = Color.BLACK
-      g.fillRect(0, 0, 100, 100)
-      g.color = if (ambient) Color(180, 180, 180) else Color(120, 94, 248)
-      if (ambient) {
-        // Sparse outline (< 15% lit pixels).
-        g.fillRect(35, 45, 30, 10)
-      } else {
-        // Rich interactive dial (> 10% lit pixels).
-        g.fillOval(15, 15, 70, 70)
-      }
-    } finally {
-      g.dispose()
+private fun writeSyntheticWatchFrame(file: File, ambient: Boolean) {
+  val img = BufferedImage(100, 100, BufferedImage.TYPE_INT_ARGB)
+  val g = img.createGraphics()
+  try {
+    g.color = Color.BLACK
+    g.fillRect(0, 0, 100, 100)
+    g.color = if (ambient) Color(180, 180, 180) else Color(120, 94, 248)
+    if (ambient) {
+      // Sparse outline (< 15% lit pixels).
+      g.fillRect(35, 45, 30, 10)
+    } else {
+      // Rich interactive dial (> 10% lit pixels).
+      g.fillOval(15, 15, 70, 70)
     }
-    file.parentFile?.mkdirs()
-    ImageIO.write(img, "PNG", file)
+  } finally {
+    g.dispose()
   }
+  file.parentFile?.mkdirs()
+  ImageIO.write(img, "PNG", file)
 }

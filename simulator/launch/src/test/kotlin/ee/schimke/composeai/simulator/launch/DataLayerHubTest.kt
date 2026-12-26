@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.launch
 
+import de.infix.testBalloon.framework.core.testSuite
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -9,7 +10,6 @@ import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -18,32 +18,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-class DataLayerHubTest {
-
-  private fun send(out: DataOutputStream, json: String) {
-    val bytes = json.toByteArray()
-    out.writeInt(bytes.size)
-    out.write(bytes)
-    out.flush()
-  }
-
-  private fun read(input: DataInputStream): String {
-    val bytes = ByteArray(input.readInt())
-    input.readFully(bytes)
-    return bytes.decodeToString()
-  }
-
-  /** The next frame [input] reads that is not a `hello`: the others' joins race what is tested. */
-  private fun readPastHellos(input: DataInputStream): String {
-    while (true) read(input)
-      .takeIf { "\"type\":\"hello\"" !in it }
-      ?.let {
-        return it
-      }
-  }
-
-  @Test
-  fun `a bye names the app that left, as a node can have several`() {
+val DataLayerHubTest by testSuite {
+  test("a bye names the app that left, as a node can have several") {
     DataLayerHub().start().use { hub ->
       val watch = Socket(InetAddress.getLoopbackAddress(), hub.port)
       val phoneApp = Socket(InetAddress.getLoopbackAddress(), hub.port)
@@ -61,16 +37,14 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `a hello reads its node and package`() {
+  test("a hello reads its node and package") {
     val hello = """{"type":"hello","from":"watch-sim","package":"com.w"}""".toByteArray()
     assertEquals("watch-sim", DataLayerHub.helloFrom(hello))
     assertEquals("com.w", DataLayerHub.helloPackage(hello))
     assertEquals(null, DataLayerHub.helloPackage("""{"type":"message"}""".toByteArray()))
   }
 
-  @Test
-  fun `a request to an app not running starts it and reaches it once it joins`() {
+  test("a request to an app not running starts it and reaches it once it joins") {
     val started = java.util.concurrent.CopyOnWriteArrayList<String>()
     DataLayerHub(
         startOnDemand = { pkg ->
@@ -102,8 +76,7 @@ class DataLayerHubTest {
       }
   }
 
-  @Test
-  fun `a request starts its app even when other frames already wait for it`() {
+  test("a request starts its app even when other frames already wait for it") {
     val started = java.util.concurrent.CopyOnWriteArrayList<String>()
     DataLayerHub(
         startOnDemand = { pkg ->
@@ -137,8 +110,7 @@ class DataLayerHubTest {
       }
   }
 
-  @Test
-  fun `what an app sent that is still held goes nowhere once it leaves`() {
+  test("what an app sent that is still held goes nowhere once it leaves") {
     DataLayerHub().start().use { hub ->
       val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
       val aOut = DataOutputStream(a.getOutputStream())
@@ -164,8 +136,7 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `frames for a node that just joined go after what was held for it`() {
+  test("frames for a node that just joined go after what was held for it") {
     // Slow on the world's hello: its node is known, and what was held for it not yet sent.
     val onFrame: (kotlinx.serialization.json.JsonObject) -> Unit = { frame ->
       if (
@@ -197,8 +168,7 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `a reply to a node that left is not held for the next to join as it`() {
+  test("a reply to a node that left is not held for the next to join as it") {
     DataLayerHub().start().use { hub ->
       val world = Socket(InetAddress.getLoopbackAddress(), hub.port)
       val worldOut = DataOutputStream(world.getOutputStream())
@@ -228,8 +198,7 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `a request to an app the device cannot start goes nowhere`() {
+  test("a request to an app the device cannot start goes nowhere") {
     DataLayerHub(startOnDemand = { false }).start().use { hub ->
       val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
       val aOut = DataOutputStream(a.getOutputStream())
@@ -238,19 +207,17 @@ class DataLayerHubTest {
       send(aOut, """{"type":"hello","from":"com.a"}""")
       send(DataOutputStream(c.getOutputStream()), """{"type":"hello","from":"com.c"}""")
       while (hub.connected < 2) Thread.sleep(10)
-      read(cIn) // a's hello
       send(aOut, """{"type":"request","from":"com.a","to":"com.x","id":1,"op":"ping"}""")
       // Frames from one connection are handled in order: the next c hears is the one after.
       val marker = """{"type":"broadcast","from":"com.a","event":"marker","body":{}}"""
       send(aOut, marker)
-      assertEquals(marker, read(cIn))
+      assertEquals(marker, readPastHellos(cIn))
       a.close()
       c.close()
     }
   }
 
-  @Test
-  fun `routes the sim-transport transcript as it says`() {
+  test("routes the sim-transport transcript as it says") {
     // fixtures/wire/sim-transport.jsonl: each frame sent from a connection reaches exactly the
     // connections it names, in order; fixtures/test_wire.py checks it against the schema's rules.
     var dir: java.io.File? = java.io.File("").absoluteFile
@@ -296,20 +263,7 @@ class DataLayerHubTest {
     }
   }
 
-  /** The connections the transcript [lines] opens on [hub] (null for the device bus's). */
-  private fun connectionsOf(
-    lines: List<String>,
-    hub: kotlinx.serialization.json.JsonElement?,
-  ): Set<String> =
-    lines
-      .filter { it.isNotBlank() }
-      .map { Json.parseToJsonElement(it).jsonObject }
-      .filter { it["hub"] == hub && it["open"] != null }
-      .map { it.getValue("open").jsonPrimitive.content }
-      .toSet()
-
-  @Test
-  fun `a frame for a node not joined yet waits for its hello, up to the deadline`() {
+  test("a frame for a node not joined yet waits for its hello, up to the deadline") {
     DataLayerHub().start().use { hub ->
       hub.helloDeadlineMillis = 500
       val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
@@ -337,8 +291,7 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `a frame with a to reaches that node's connections alone`() {
+  test("a frame with a to reaches that node's connections alone") {
     DataLayerHub().start().use { hub ->
       fun join(node: String, pkg: String): Pair<DataOutputStream, DataInputStream> {
         val socket = Socket(InetAddress.getLoopbackAddress(), hub.port)
@@ -374,8 +327,7 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `a hub listening on a Unix socket relays between it and its port`() {
+  test("a hub listening on a Unix socket relays between it and its port") {
     val dir = Files.createTempDirectory("hub").toFile()
     try {
       DataLayerHub().start().listenOn(java.io.File(dir, "dl.sock")).use { hub ->
@@ -410,8 +362,7 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `a socket path too long to bind fails, and the hub can still listen on another`() {
+  test("a socket path too long to bind fails, and the hub can still listen on another") {
     val dir = Files.createTempDirectory("hub").toFile()
     try {
       DataLayerHub().start().use { hub ->
@@ -427,14 +378,7 @@ class DataLayerHubTest {
     }
   }
 
-  /** A Unix-socket client of [hub]. */
-  private fun unixClient(hub: DataLayerHub): SocketChannel =
-    SocketChannel.open(StandardProtocolFamily.UNIX).apply {
-      connect(UnixDomainSocketAddress.of(hub.socket!!.toPath()))
-    }
-
-  @Test
-  fun `a hub on its Unix socket alone opens no loopback port`() {
+  test("a hub on its Unix socket alone opens no loopback port") {
     val dir = Files.createTempDirectory("hub").toFile()
     try {
       DataLayerHub().startOn(java.io.File(dir, "bus.sock")).use { hub ->
@@ -446,8 +390,7 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `connections past the limit, and ones that never say hello, are closed`() {
+  test("connections past the limit, and ones that never say hello, are closed") {
     val dir = Files.createTempDirectory("hub").toFile()
     try {
       DataLayerHub(maxConnections = 2).startOn(java.io.File(dir, "bus.sock")).use { hub ->
@@ -476,8 +419,7 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `a frame is read as its bytes arrive, not allocated from its length`() {
+  test("a frame is read as its bytes arrive, not allocated from its length") {
     val dir = Files.createTempDirectory("hub").toFile()
     try {
       DataLayerHub().startOn(java.io.File(dir, "bus.sock")).use { hub ->
@@ -508,8 +450,7 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `requests held for an app that never joins are bounded`() {
+  test("requests held for an app that never joins are bounded") {
     DataLayerHub(startOnDemand = { true }).start().use { hub ->
       val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
       val out = DataOutputStream(a.getOutputStream())
@@ -545,8 +486,7 @@ class DataLayerHubTest {
     }
   }
 
-  @Test
-  fun `addListener relays frames across separate Unix sockets and cleans them up on close`() {
+  test("addListener relays frames across separate Unix sockets and cleans them up on close") {
     val dir = Files.createTempDirectory("dl-multi-").toFile()
     val sock1 = File(dir, "phone/dl.sock")
     val sock2 = File(dir, "watch/dl.sock")
@@ -578,3 +518,43 @@ class DataLayerHubTest {
     }
   }
 }
+
+private fun send(out: DataOutputStream, json: String) {
+  val bytes = json.toByteArray()
+  out.writeInt(bytes.size)
+  out.write(bytes)
+  out.flush()
+}
+
+private fun read(input: DataInputStream): String {
+  val bytes = ByteArray(input.readInt())
+  input.readFully(bytes)
+  return bytes.decodeToString()
+}
+
+/** The next frame [input] reads that is not a `hello`: the others' joins race what is tested. */
+private fun readPastHellos(input: DataInputStream): String {
+  while (true) read(input)
+    .takeIf { "\"type\":\"hello\"" !in it }
+    ?.let {
+      return it
+    }
+}
+
+/** The connections the transcript [lines] opens on [hub] (null for the device bus's). */
+private fun connectionsOf(
+  lines: List<String>,
+  hub: kotlinx.serialization.json.JsonElement?,
+): Set<String> =
+  lines
+    .filter { it.isNotBlank() }
+    .map { Json.parseToJsonElement(it).jsonObject }
+    .filter { it["hub"] == hub && it["open"] != null }
+    .map { it.getValue("open").jsonPrimitive.content }
+    .toSet()
+
+/** A Unix-socket client of [hub]. */
+private fun unixClient(hub: DataLayerHub): SocketChannel =
+  SocketChannel.open(StandardProtocolFamily.UNIX).apply {
+    connect(UnixDomainSocketAddress.of(hub.socket!!.toPath()))
+  }

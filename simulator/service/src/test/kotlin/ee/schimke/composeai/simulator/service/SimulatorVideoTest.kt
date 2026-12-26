@@ -1,29 +1,13 @@
 package ee.schimke.composeai.simulator.service
 
-import kotlin.test.Test
+import de.infix.testBalloon.framework.core.testSuite
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class SimulatorVideoTest {
-  private fun frame(seq: Long, key: Boolean = false, codec: String = "h264", bytes: Int = 3) =
-    SimulatorSessions.Frame(
-      device = SimulatorDevice.PHONE,
-      seq = seq,
-      pngBase64 = java.util.Base64.getEncoder().encodeToString(ByteArray(bytes)),
-      widthPx = 1,
-      heightPx = 1,
-      digest = "d$seq",
-      takenAtMillis = 0,
-      codec = codec,
-      key = key,
-    )
-
-  private fun SimulatorVideo.seqs(after: Long?) = after(after)?.map { it.seq }
-
-  @Test
-  fun `each viewer gets the units it has not had`() {
+val SimulatorVideoTest by testSuite {
+  test("each viewer gets the units it has not had") {
     val video = SimulatorVideo()
     assertNull(video.after(null), "nothing yet: a key unit is needed")
     video.add(frame(1, key = true))
@@ -34,8 +18,7 @@ class SimulatorVideoTest {
     assertEquals(emptyList(), video.seqs(4))
   }
 
-  @Test
-  fun `a new key unit serves a viewer that was up to date before it`() {
+  test("a new key unit serves a viewer that was up to date before it") {
     val video = SimulatorVideo()
     video.add(frame(1, key = true))
     video.add(frame(2))
@@ -44,8 +27,7 @@ class SimulatorVideoTest {
     assertEquals(listOf(3L, 4), video.seqs(2))
   }
 
-  @Test
-  fun `a viewer that would replay too much, or lacks units let go, needs a key unit`() {
+  test("a viewer that would replay too much, or lacks units let go, needs a key unit") {
     val video = SimulatorVideo()
     video.add(frame(1, key = true))
     for (n in 2L..SimulatorVideo.MAX_REPLAY + 1L) video.add(frame(n))
@@ -62,8 +44,7 @@ class SimulatorVideoTest {
     assertEquals(emptyList(), video.seqs(501))
   }
 
-  @Test
-  fun `images wait for the viewer sooner than video does`() {
+  test("images wait for the viewer sooner than video does") {
     val images = FrameWindow(maxImages = 2)
     images.sent(frame(1, codec = "jpeg"), now = 0)
     assertFalse(images.full(0))
@@ -89,3 +70,18 @@ class SimulatorVideoTest {
     assertFalse(video.full(20 + FrameWindow.ACK_TIMEOUT_MILLIS))
   }
 }
+
+private fun frame(seq: Long, key: Boolean = false, codec: String = "h264", bytes: Int = 3) =
+  SimulatorSessions.Frame(
+    device = SimulatorDevice.PHONE,
+    seq = seq,
+    pngBase64 = java.util.Base64.getEncoder().encodeToString(ByteArray(bytes)),
+    widthPx = 1,
+    heightPx = 1,
+    digest = "d$seq",
+    takenAtMillis = 0,
+    codec = codec,
+    key = key,
+  )
+
+private fun SimulatorVideo.seqs(after: Long?) = after(after)?.map { it.seq }

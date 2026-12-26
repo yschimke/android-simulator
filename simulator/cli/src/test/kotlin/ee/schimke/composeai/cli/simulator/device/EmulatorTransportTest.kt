@@ -32,6 +32,7 @@ import com.android.emulator.control.TouchpadEvent
 import com.android.emulator.control.UiControllerGrpc
 import com.android.emulator.control.WheelEvent
 import com.google.protobuf.Empty
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import io.grpc.CallCredentials
 import io.grpc.ManagedChannelBuilder
@@ -48,7 +49,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -58,244 +58,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
-class EmulatorTransportTest {
-
-  private fun freePort(): Int =
-    ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-
-  private fun bearer(token: String): CallCredentials =
-    object : CallCredentials() {
-      override fun applyRequestMetadata(
-        requestInfo: RequestInfo,
-        appExecutor: Executor,
-        applier: MetadataApplier,
-      ) {
-        val headers = Metadata()
-        headers.put(
-          Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER),
-          "Bearer $token",
-        )
-        applier.apply(headers)
-      }
-    }
-
-  /**
-   * Starts a lightweight fake simulator JVM-protocol process (written in Python) that logs every
-   * control command to [logFile] and replies with realistic simulator state.
-   */
-  private fun withFakeDevice(
-    formFactor: ApkFormFactor = ApkFormFactor.PHONE,
-    devicePreset: String? = null,
-    widthPx: Int = 1080,
-    heightPx: Int = 2400,
-    densityDpi: Int = 420,
-    block:
-      (
-        device: VirtualDevice,
-        grpc: EmulatorGrpc,
-        console: EmulatorConsole,
-        commands: () -> List<JsonObject>,
-      ) -> Unit,
-  ) {
-    val dir = Files.createTempDirectory("emu-transport-test").toFile()
-    val logFile = File(dir, "commands.jsonl")
-    val script = File(dir, "fake_sim.py")
-    val presetPy = devicePreset?.let { "\"$it\"" } ?: "None"
-    val posturePy = if (devicePreset == "foldable") "\"flat\"" else "\"none\""
-    script.writeText(
-      """
-      import json, sys
-
-      log_path = sys.argv[1]
-      state = {
-          "preset": $presetPy,
-          "posture": $posturePy,
-          "hingeAngle": 180.0,
-          "rotation": 0,
-          "width": $widthPx,
-          "height": $heightPx,
-          "dpi": $densityDpi,
-          "battery": {"level": 85, "plugged": "usb", "status": "charging", "health": "good", "present": True},
-          "location": {"lat": 37.422, "lng": -122.084, "altitude": 10.0, "speed": 1.5, "bearing": 45.0},
-          "clipboard": "initial clip",
-          "brightness": "180",
-          "sensors": {"temperature": [22.5], "light": [400.0], "heart-rate": [72.0], "hinge-angle": [180.0]},
-          "displays": [{"id": 0, "width": $widthPx, "height": $heightPx, "densityDpi": $densityDpi}],
-          "nextDisplayId": 1,
-      }
-
-      sys.stdout.write(json.dumps({"event": "ready", "info": {"width": state["width"], "height": state["height"]}}) + "\n")
-      sys.stdout.flush()
-
-      for raw in sys.stdin:
-          raw = raw.strip()
-          if not raw:
-              continue
-          msg = json.loads(raw)
-          cmd = msg.get("cmd")
-          req_id = msg.get("id")
-          with open(log_path, "a") as f:
-              f.write(json.dumps(msg) + "\n")
-          if cmd == "quit":
-              sys.stdout.write(json.dumps({"id": req_id, "ok": True, "result": {"quitting": True}}) + "\n")
-              sys.stdout.flush()
-              break
-          res = {}
-          if cmd == "display":
-              res = {
-                  "preset": state["preset"],
-                  "width": state["width"],
-                  "height": state["height"],
-                  "density": state["dpi"] / 160.0,
-                  "rotation": state["rotation"],
-                  "fold": {"posture": "none" if state["posture"] == "shut" else state["posture"], "hingeAngle": state["hingeAngle"]},
-                  "hinge": {"angle": state["hingeAngle"], "posture": state["posture"]},
-              }
-          elif cmd == "fold":
-              if "angle" in msg:
-                  ang = float(msg["angle"])
-                  state["hingeAngle"] = ang
-                  state["posture"] = "shut" if ang < 30 else ("half-opened" if ang < 150 else "flat")
-              elif "value" in msg:
-                  v = msg["value"]
-                  if v in ("close", "closed", "shut", "fold"):
-                      state["hingeAngle"] = 0.0
-                      state["posture"] = "shut"
-                  elif v in ("half", "half-opened"):
-                      state["hingeAngle"] = 90.0
-                      state["posture"] = "half-opened"
-                  else:
-                      state["hingeAngle"] = 180.0
-                      state["posture"] = "flat"
-              res = {"hinge": {"angle": state["hingeAngle"], "posture": state["posture"]}}
-          elif cmd == "posture":
-              if "value" in msg:
-                  state["posture"] = msg["value"]
-                  state["hingeAngle"] = 0.0 if msg["value"] == "closed" else (90.0 if msg["value"] in ("half-opened", "book", "tabletop") else 180.0)
-              res = {"fold": {"posture": state["posture"], "hingeAngle": state["hingeAngle"]}}
-          elif cmd == "device":
-              state["preset"] = msg.get("value")
-              res = {"preset": state["preset"]}
-          elif cmd == "rotate":
-              state["rotation"] = int(msg.get("value", (state["rotation"] + 90) % 360))
-              res = {"rotation": state["rotation"]}
-          elif cmd == "battery":
-              for k in ("level", "plugged", "status", "health", "present"):
-                  if k in msg:
-                      state["battery"][k] = msg[k]
-              res = dict(state["battery"])
-          elif cmd == "location":
-              if "lat" in msg and "lng" in msg:
-                  state["location"]["lat"] = msg["lat"]
-                  state["location"]["lng"] = msg["lng"]
-                  for k in ("altitude", "speed", "bearing"):
-                      if k in msg:
-                          state["location"][k] = msg[k]
-              res = dict(state["location"])
-          elif cmd == "clipboard":
-              if "text" in msg:
-                  state["clipboard"] = msg["text"]
-              res = {"items": [{"text": state["clipboard"]}]}
-          elif cmd == "sensor":
-              name = msg.get("name")
-              if not name:
-                  res = {"sensors": state["sensors"], "output": "\n".join(f"{k}: enabled." for k in state["sensors"])}
-              else:
-                  if "values" in msg:
-                      state["sensors"][name] = msg["values"]
-                  vals = state["sensors"].get(name, [0.0])
-                  res = {"name": name, "values": vals, "output": f"{name} = " + ":".join(str(v) for v in vals)}
-          elif cmd == "settings":
-              if msg.get("op") == "put" and msg.get("key") == "screen_brightness":
-                  state["brightness"] = str(msg.get("value"))
-              res = {"value": state["brightness"], "output": state["brightness"]}
-          elif cmd == "displays":
-              action = msg.get("action", "list")
-              if action == "add":
-                  dpi = int(msg.get("density", 160))
-                  d = {
-                      "id": state["nextDisplayId"],
-                      "width": int(msg["widthDp"]) * dpi // 160,
-                      "height": int(msg["heightDp"]) * dpi // 160,
-                      "densityDpi": dpi,
-                  }
-                  state["nextDisplayId"] += 1
-                  state["displays"].append(d)
-                  res = d
-              elif action == "remove":
-                  rid = int(msg["display"])
-                  state["displays"] = [d for d in state["displays"] if d["id"] != rid]
-                  res = {"removed": {"id": rid}}
-              elif action == "change":
-                  cid = int(msg["display"])
-                  dpi = int(msg.get("density", 160))
-                  for d in state["displays"]:
-                      if d["id"] == cid:
-                          d["width"] = int(msg["widthDp"]) * dpi // 160
-                          d["height"] = int(msg["heightDp"]) * dpi // 160
-                          d["densityDpi"] = dpi
-                          res = d
-              else:
-                  res = {"displays": state["displays"]}
-          elif cmd == "network":
-              res = {"mode": "wifi", "data": True, "latencyMs": msg.get("latencyMs", 0), "kbps": msg.get("kbps", 0)}
-          sys.stdout.write(json.dumps({"id": req_id, "ok": True, "result": res}) + "\n")
-          sys.stdout.flush()
-      """
-        .trimIndent(),
-    )
-    val consolePort = freePort()
-    val config =
-      VirtualDevice.Config(
-        formFactor = formFactor,
-        sdk = 35,
-        consolePort = consolePort,
-        avdName = "Test_Device",
-        dir = dir,
-        systemApk = File(dir, "system.apk"),
-        widthPx = widthPx,
-        heightPx = heightPx,
-        densityDpi = densityDpi,
-        devicePreset = devicePreset,
-      )
-    val device =
-      VirtualDevice(
-        config = config,
-        simulatorCommand = { listOf("python3", "-u", script.absolutePath, logFile.absolutePath) },
-        onLine = {},
-        log = {},
-      )
-    val grpcRef = java.util.concurrent.atomic.AtomicReference<EmulatorGrpc?>(null)
-    val console =
-      EmulatorConsole(
-          device,
-          dir.absolutePath,
-          { null },
-          onPostureChanged = { grpcRef.get()?.notifyPosture(it) },
-        )
-        .start()
-    val grpc = EmulatorGrpc(device, 0, "secret-token").start().also { grpcRef.set(it) }
-    try {
-      device.start()
-      device.simulator()
-      block(device, grpc, console) {
-        if (!logFile.exists()) emptyList()
-        else
-          logFile
-            .readLines()
-            .filter { it.isNotBlank() }
-            .map { Json.parseToJsonElement(it) as JsonObject }
-      }
-    } finally {
-      grpc.close()
-      console.close()
-      device.stop()
-      dir.deleteRecursively()
-    }
-  }
-
-  @Test
-  fun `AvdFiles advertises foldable hinge, AI glasses touchpad, XR, Car, and virtual sensors`() {
+val EmulatorTransportTest by testSuite {
+  test("AvdFiles advertises foldable hinge, AI glasses touchpad, XR, Car, and virtual sensors") {
     val dir = Files.createTempDirectory("avd-meta").toFile()
     try {
       val foldableConfig =
@@ -365,8 +129,9 @@ class EmulatorTransportTest {
     }
   }
 
-  @Test
-  fun `gRPC controls foldable posture, hinge angle, resizable modes, Extended Controls, and UiController`() {
+  test(
+    "gRPC controls foldable posture, hinge angle, resizable modes, Extended Controls, and UiController",
+  ) {
     withFakeDevice(formFactor = ApkFormFactor.PHONE, devicePreset = "foldable") {
       _,
       grpc,
@@ -677,8 +442,9 @@ class EmulatorTransportTest {
     }
   }
 
-  @Test
-  fun `gRPC routes TouchpadEvent and Glimmer mouse, touch, wheel, and navigation keys to touchpad`() {
+  test(
+    "gRPC routes TouchpadEvent and Glimmer mouse, touch, wheel, and navigation keys to touchpad",
+  ) {
     withFakeDevice(
       formFactor = ApkFormFactor.GLIMMER,
       widthPx = 450,
@@ -816,8 +582,9 @@ class EmulatorTransportTest {
     }
   }
 
-  @Test
-  fun `EmulatorConsole supports fold, unfold, posture, resize, power, sms, finger, sensor, physics, network, and auth token`() {
+  test(
+    "EmulatorConsole supports fold, unfold, posture, resize, power, sms, finger, sensor, physics, network, and auth token",
+  ) {
     val fakeHome = Files.createTempDirectory("emu-home").toFile()
     try {
       val tokenFile = EmulatorConsole.ensureAuthToken(fakeHome)
@@ -934,8 +701,7 @@ class EmulatorTransportTest {
     }
   }
 
-  @Test
-  fun `DisplayIdMap reserves identity IDs before allocating fallback client IDs`() {
+  test("DisplayIdMap reserves identity IDs before allocating fallback client IDs") {
     val map = VirtualDevice.DisplayIdMap()
     map.bind(clientId = 2, simId = 3)
     map.reconcile(listOf(0, 1, 2, 3))
@@ -955,8 +721,9 @@ class EmulatorTransportTest {
     assertEquals(listOf(0, 3, 1, 2), listOf(0, 2, 1, 3).map { reversed.toClientId(it) })
   }
 
-  @Test
-  fun `EmulatorConsole enforces auth token, drops HTTP requests, and disconnects after repeated failures`() {
+  test(
+    "EmulatorConsole enforces auth token, drops HTTP requests, and disconnects after repeated failures",
+  ) {
     withFakeDevice(formFactor = ApkFormFactor.PHONE, devicePreset = "foldable") { _, _, console, _
       ->
       fun connect(): Triple<Socket, BufferedReader, java.io.BufferedWriter> {
@@ -1017,5 +784,239 @@ class EmulatorTransportTest {
         assertEquals(null, r3.readLine())
       }
     }
+  }
+}
+
+private fun freePort(): Int =
+  ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+private fun bearer(token: String): CallCredentials =
+  object : CallCredentials() {
+    override fun applyRequestMetadata(
+      requestInfo: RequestInfo,
+      appExecutor: Executor,
+      applier: MetadataApplier,
+    ) {
+      val headers = Metadata()
+      headers.put(
+        Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER),
+        "Bearer $token",
+      )
+      applier.apply(headers)
+    }
+  }
+
+/**
+ * Starts a lightweight fake simulator JVM-protocol process (written in Python) that logs every
+ * control command to [logFile] and replies with realistic simulator state.
+ */
+private fun withFakeDevice(
+  formFactor: ApkFormFactor = ApkFormFactor.PHONE,
+  devicePreset: String? = null,
+  widthPx: Int = 1080,
+  heightPx: Int = 2400,
+  densityDpi: Int = 420,
+  block:
+    (
+      device: VirtualDevice,
+      grpc: EmulatorGrpc,
+      console: EmulatorConsole,
+      commands: () -> List<JsonObject>,
+    ) -> Unit,
+) {
+  val dir = Files.createTempDirectory("emu-transport-test").toFile()
+  val logFile = File(dir, "commands.jsonl")
+  val script = File(dir, "fake_sim.py")
+  val presetPy = devicePreset?.let { "\"$it\"" } ?: "None"
+  val posturePy = if (devicePreset == "foldable") "\"flat\"" else "\"none\""
+  script.writeText(
+    """
+      import json, sys
+
+      log_path = sys.argv[1]
+      state = {
+          "preset": $presetPy,
+          "posture": $posturePy,
+          "hingeAngle": 180.0,
+          "rotation": 0,
+          "width": $widthPx,
+          "height": $heightPx,
+          "dpi": $densityDpi,
+          "battery": {"level": 85, "plugged": "usb", "status": "charging", "health": "good", "present": True},
+          "location": {"lat": 37.422, "lng": -122.084, "altitude": 10.0, "speed": 1.5, "bearing": 45.0},
+          "clipboard": "initial clip",
+          "brightness": "180",
+          "sensors": {"temperature": [22.5], "light": [400.0], "heart-rate": [72.0], "hinge-angle": [180.0]},
+          "displays": [{"id": 0, "width": $widthPx, "height": $heightPx, "densityDpi": $densityDpi}],
+          "nextDisplayId": 1,
+      }
+
+      sys.stdout.write(json.dumps({"event": "ready", "info": {"width": state["width"], "height": state["height"]}}) + "\n")
+      sys.stdout.flush()
+
+      for raw in sys.stdin:
+          raw = raw.strip()
+          if not raw:
+              continue
+          msg = json.loads(raw)
+          cmd = msg.get("cmd")
+          req_id = msg.get("id")
+          with open(log_path, "a") as f:
+              f.write(json.dumps(msg) + "\n")
+          if cmd == "quit":
+              sys.stdout.write(json.dumps({"id": req_id, "ok": True, "result": {"quitting": True}}) + "\n")
+              sys.stdout.flush()
+              break
+          res = {}
+          if cmd == "display":
+              res = {
+                  "preset": state["preset"],
+                  "width": state["width"],
+                  "height": state["height"],
+                  "density": state["dpi"] / 160.0,
+                  "rotation": state["rotation"],
+                  "fold": {"posture": "none" if state["posture"] == "shut" else state["posture"], "hingeAngle": state["hingeAngle"]},
+                  "hinge": {"angle": state["hingeAngle"], "posture": state["posture"]},
+              }
+          elif cmd == "fold":
+              if "angle" in msg:
+                  ang = float(msg["angle"])
+                  state["hingeAngle"] = ang
+                  state["posture"] = "shut" if ang < 30 else ("half-opened" if ang < 150 else "flat")
+              elif "value" in msg:
+                  v = msg["value"]
+                  if v in ("close", "closed", "shut", "fold"):
+                      state["hingeAngle"] = 0.0
+                      state["posture"] = "shut"
+                  elif v in ("half", "half-opened"):
+                      state["hingeAngle"] = 90.0
+                      state["posture"] = "half-opened"
+                  else:
+                      state["hingeAngle"] = 180.0
+                      state["posture"] = "flat"
+              res = {"hinge": {"angle": state["hingeAngle"], "posture": state["posture"]}}
+          elif cmd == "posture":
+              if "value" in msg:
+                  state["posture"] = msg["value"]
+                  state["hingeAngle"] = 0.0 if msg["value"] == "closed" else (90.0 if msg["value"] in ("half-opened", "book", "tabletop") else 180.0)
+              res = {"fold": {"posture": state["posture"], "hingeAngle": state["hingeAngle"]}}
+          elif cmd == "device":
+              state["preset"] = msg.get("value")
+              res = {"preset": state["preset"]}
+          elif cmd == "rotate":
+              state["rotation"] = int(msg.get("value", (state["rotation"] + 90) % 360))
+              res = {"rotation": state["rotation"]}
+          elif cmd == "battery":
+              for k in ("level", "plugged", "status", "health", "present"):
+                  if k in msg:
+                      state["battery"][k] = msg[k]
+              res = dict(state["battery"])
+          elif cmd == "location":
+              if "lat" in msg and "lng" in msg:
+                  state["location"]["lat"] = msg["lat"]
+                  state["location"]["lng"] = msg["lng"]
+                  for k in ("altitude", "speed", "bearing"):
+                      if k in msg:
+                          state["location"][k] = msg[k]
+              res = dict(state["location"])
+          elif cmd == "clipboard":
+              if "text" in msg:
+                  state["clipboard"] = msg["text"]
+              res = {"items": [{"text": state["clipboard"]}]}
+          elif cmd == "sensor":
+              name = msg.get("name")
+              if not name:
+                  res = {"sensors": state["sensors"], "output": "\n".join(f"{k}: enabled." for k in state["sensors"])}
+              else:
+                  if "values" in msg:
+                      state["sensors"][name] = msg["values"]
+                  vals = state["sensors"].get(name, [0.0])
+                  res = {"name": name, "values": vals, "output": f"{name} = " + ":".join(str(v) for v in vals)}
+          elif cmd == "settings":
+              if msg.get("op") == "put" and msg.get("key") == "screen_brightness":
+                  state["brightness"] = str(msg.get("value"))
+              res = {"value": state["brightness"], "output": state["brightness"]}
+          elif cmd == "displays":
+              action = msg.get("action", "list")
+              if action == "add":
+                  dpi = int(msg.get("density", 160))
+                  d = {
+                      "id": state["nextDisplayId"],
+                      "width": int(msg["widthDp"]) * dpi // 160,
+                      "height": int(msg["heightDp"]) * dpi // 160,
+                      "densityDpi": dpi,
+                  }
+                  state["nextDisplayId"] += 1
+                  state["displays"].append(d)
+                  res = d
+              elif action == "remove":
+                  rid = int(msg["display"])
+                  state["displays"] = [d for d in state["displays"] if d["id"] != rid]
+                  res = {"removed": {"id": rid}}
+              elif action == "change":
+                  cid = int(msg["display"])
+                  dpi = int(msg.get("density", 160))
+                  for d in state["displays"]:
+                      if d["id"] == cid:
+                          d["width"] = int(msg["widthDp"]) * dpi // 160
+                          d["height"] = int(msg["heightDp"]) * dpi // 160
+                          d["densityDpi"] = dpi
+                          res = d
+              else:
+                  res = {"displays": state["displays"]}
+          elif cmd == "network":
+              res = {"mode": "wifi", "data": True, "latencyMs": msg.get("latencyMs", 0), "kbps": msg.get("kbps", 0)}
+          sys.stdout.write(json.dumps({"id": req_id, "ok": True, "result": res}) + "\n")
+          sys.stdout.flush()
+      """
+      .trimIndent(),
+  )
+  val consolePort = freePort()
+  val config =
+    VirtualDevice.Config(
+      formFactor = formFactor,
+      sdk = 35,
+      consolePort = consolePort,
+      avdName = "Test_Device",
+      dir = dir,
+      systemApk = File(dir, "system.apk"),
+      widthPx = widthPx,
+      heightPx = heightPx,
+      densityDpi = densityDpi,
+      devicePreset = devicePreset,
+    )
+  val device =
+    VirtualDevice(
+      config = config,
+      simulatorCommand = { listOf("python3", "-u", script.absolutePath, logFile.absolutePath) },
+      onLine = {},
+      log = {},
+    )
+  val grpcRef = java.util.concurrent.atomic.AtomicReference<EmulatorGrpc?>(null)
+  val console =
+    EmulatorConsole(
+        device,
+        dir.absolutePath,
+        { null },
+        onPostureChanged = { grpcRef.get()?.notifyPosture(it) },
+      )
+      .start()
+  val grpc = EmulatorGrpc(device, 0, "secret-token").start().also { grpcRef.set(it) }
+  try {
+    device.start()
+    device.simulator()
+    block(device, grpc, console) {
+      if (!logFile.exists()) emptyList()
+      else
+        logFile
+          .readLines()
+          .filter { it.isNotBlank() }
+          .map { Json.parseToJsonElement(it) as JsonObject }
+    }
+  } finally {
+    grpc.close()
+    console.close()
+    device.stop()
+    dir.deleteRecursively()
   }
 }

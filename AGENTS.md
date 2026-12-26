@@ -76,6 +76,10 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 python3 -m unittest discover -s fixtures -p 'test_*.py'   # needs PyYAML and jsonschema
 ```
 
+Write new Kotlin tests as TestBalloon suites (`val XTest by testSuite { test("…") { … } }`), with
+state made afresh for each test in a `testFixture`. Skip with Jupiter's `Assumptions`: TestBalloon
+reports JUnit 4's `Assume` as a failure. Tests of the JUnit rule itself stay on JUnit 4.
+
 PRs that touch the service's pages, the desktop windows or the phone's and watch's system UI get a `UI previews`
 comment (`.github/workflows/web-preview.yml`): each state the PR changes, before and after. To
 render them locally (`build/web-previews`, `build/desktop-previews`, `build/sysui-previews`,

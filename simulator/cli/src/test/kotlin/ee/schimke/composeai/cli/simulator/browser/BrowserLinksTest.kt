@@ -1,7 +1,7 @@
 package ee.schimke.composeai.cli.simulator.browser
 
+import de.infix.testBalloon.framework.core.testSuite
 import ee.schimke.composeai.chromium.Chromium
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -10,12 +10,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
 /** [BrowserLinks]: which navigations a browser hands to the device, and as what intent. */
-class BrowserLinksTest {
-
-  private fun json(text: String) = Json.parseToJsonElement(text) as JsonObject
-
-  @Test
-  fun `the web and the browser's own pages stay in the browser`() {
+val BrowserLinksTest by testSuite {
+  test("the web and the browser's own pages stay in the browser") {
     for (url in
       listOf(
         "http://10.0.2.2:8123/auth/authorize?x=1",
@@ -32,8 +28,7 @@ class BrowserLinksTest {
     }
   }
 
-  @Test
-  fun `a custom scheme becomes a browsable VIEW of it`() {
+  test("a custom scheme becomes a browsable VIEW of it") {
     assertEquals(
       json(
         """{"action":"android.intent.action.VIEW","data":"rcha://auth-callback?code=abc&state=xyz",
@@ -48,8 +43,7 @@ class BrowserLinksTest {
     assertEquals("com.example.app", BrowserLinks.schemeOf("com.example.app:/oauth2redirect"))
   }
 
-  @Test
-  fun `an intent URL is the intent it encodes`() {
+  test("an intent URL is the intent it encodes") {
     assertEquals(
       json(
         """{"action":"android.intent.action.VIEW","data":"myapp://cb/path?x=1",
@@ -77,8 +71,7 @@ class BrowserLinksTest {
     assertNull(BrowserLinks.fromIntentUrl("intent://nothing-encoded"))
   }
 
-  @Test
-  fun `only a browser's VIEW of a web link opens a tab`() {
+  test("only a browser's VIEW of a web link opens a tab") {
     assertEquals(
       "https://example.com/x",
       BrowserBroker.linkOf(
@@ -113,11 +106,12 @@ class BrowserLinksTest {
     }
   }
 
-  @Test
-  fun `the sandbox is off where it cannot start`() {
+  test("the sandbox is off where it cannot start") {
     assertTrue(Chromium.sandboxUnavailable("root", null))
     // A runner's user, on Ubuntu with unprivileged user namespaces restricted.
     assertTrue(Chromium.sandboxUnavailable("runner", "1\n"))
     assertFalse(Chromium.sandboxUnavailable("runner", "0\n"))
   }
 }
+
+private fun json(text: String) = Json.parseToJsonElement(text) as JsonObject
