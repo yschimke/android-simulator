@@ -68,6 +68,11 @@ include(":simulator-core")
 
 project(":simulator-core").projectDir = file("simulator/core")
 
+// `:simulator-core`'s Robolectric tests that are on TestBalloon.
+include(":simulator-core-testballoon")
+
+project(":simulator-core-testballoon").projectDir = file("simulator/core-testballoon")
+
 include(":simulator-aglose-apksim")
 
 project(":simulator-aglose-apksim").projectDir = file("simulator/aglose-apksim")
