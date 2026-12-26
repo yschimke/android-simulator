@@ -158,12 +158,13 @@ The default is **off**. Opening or pushing to a PR publishes nothing. Two trigge
 and both run the workflow **as defined on the default branch**, never the PR's copy of it:
 
 - `workflow_dispatch` with a `pr` input, from the Actions tab or `gh workflow run`;
-- an `issue_comment` saying `/sim publish` on the PR.
+- an `issue_comment` saying `/sim publish` on the PR, or `/sim publish <commit>` to publish only
+  that commit. A PR from someone else's fork must name the commit.
 
 The workflow is two jobs, because the build step runs the PR's code:
 
 ```
-build     (permissions: contents: read; no id-token, no secrets)
+build     (permissions: contents: read; cache-mode: read; no id-token, no secrets)
             checkout the PR head SHA → ./gradlew assembleDebug
             → android-simulator bundle --archive (the release /info names)
             → upload-artifact app.simbuild + head SHA
@@ -185,8 +186,8 @@ fork's code runs only in the build job, which holds nothing, and only after a ma
    trigger from anyone else stops at the environment gate. Even the maintainer's own trigger needs
    a click, which is acceptable for something that runs code on a server.
 2. **The workflow.** Before building, it checks with the API that the commenter's
-   `author_association` and permission are `maintain` or `admin`, and replies "only maintainers can
-   publish" otherwise. This saves a build. It is not a security boundary.
+   permission is at least `publishers`, and reacts with a thumbs-down otherwise. This saves a build.
+   It is not a security boundary.
 3. **The server: the boundary.** It exchanges the OIDC token only when all of these hold:
 
    | Claim | Must be |

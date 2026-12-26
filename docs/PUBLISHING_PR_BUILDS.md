@@ -26,6 +26,11 @@ and set:
 `issue_comment` runs the default branch's copy, so the checkbox works only once the caller is merged.
 PRs opened earlier have no checkbox: comment `/sim publish` on them.
 
+`/sim publish <commit>`, with the full 40-character sha, publishes only if that is still the PR's
+newest commit. A PR from someone else's fork (`allow-forks: true`) always needs it, because its
+author can push between your review and the build. So a fork PR can't be started from the Actions
+tab, unless the fork is your own.
+
 The publish job runs in the `sim-publish` environment, which GitHub creates on first use. The
 repository's admin can add reviewers to it, or limit it to the default branch.
 
