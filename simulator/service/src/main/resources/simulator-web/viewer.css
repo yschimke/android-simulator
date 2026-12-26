@@ -402,4 +402,3 @@ body.fs .device.phone .rail,body.fs .device.phone .foot,body.fs .device.phone .o
 /* The page of who only watches. */
 .watching .screen{cursor:default;touch-action:auto}
 .view-only{font-size:12px;color:var(--muted);border:1px solid var(--edge);border-radius:999px;padding:2px 9px}
-.watching .message .button{margin-left:8px}
