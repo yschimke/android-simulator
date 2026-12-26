@@ -8,7 +8,7 @@ prices, ads and cards are made up.
 | Part | Clients | Commands |
 | --- | --- | --- |
 | `location` | fused location, geofences, detected activity | `gms-location` |
-| `messaging` | Firebase Cloud Messaging's token | (`push` is apksim's) |
+| `messaging` | Firebase Cloud Messaging: the token, and messages | `fcm` |
 | `signin` | `GoogleSignIn`, `Identity`, Credential Manager, passkeys, Restore Credentials | `google` |
 | `store` | Play Billing, in-app updates, reviews, Play Integrity | `billing`, `update`, `review`, `integrity` |
 | `maps` | Google Maps | `map` |

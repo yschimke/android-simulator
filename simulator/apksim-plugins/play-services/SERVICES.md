@@ -53,11 +53,20 @@ How the parts of the plugin work, what was guessed, and what is not there. Comma
 
 ## Firebase Cloud Messaging
 
-The registration token. Nothing goes to Google.
+The registration token, and messages. Nothing goes to Google.
 
 - **Scope:** the registration token. `FirebaseMessaging.getToken`, `deleteToken` and `onNewToken` work, and
-  topics with the clients that ask Play services for them. The messages themselves come from the `push`
-  command, which is apksim's own.
+  topics with the clients that ask Play services for them.
+- **Messages:** `fcm key=value...`, or `fcm {json}` with the JSON of the server's send call, with or without
+  its outer `message`: `data`, `notification`, `topic` (what `RemoteMessage.getFrom` answers) and `android`
+  (`notification`, `data`, `priority`, `collapse_key`, `ttl`). An object with none of these names is the data.
+  Times, lights and the words for a priority or visibility become what the server makes of them for the device.
+  The other targets and `fcm_options` are ignored. The app gets it by the broadcast Play services sends, in a
+  test run too (`executeShellCommand("apksim fcm '{...}'")`). In front the app's service is told of a
+  notification message; behind the home or lock screen the client shows it. `fcm token` prints the token the
+  client keeps in the app's data, or `none`.
+- **apksim's own `push`** is there without this plugin, and simpler: `data`, a few fields of a `notification`,
+  and no token.
 - **The token** has a real one's form (the app's installation id, then `:APA91b...`) and is made up: a server
   cannot send to it. The app keeps it with its data, and asking again gives the same one until it is deleted.
 - **How the client asks:** not through the broker. It binds `com.google.android.c2dm.intent.REGISTER` and

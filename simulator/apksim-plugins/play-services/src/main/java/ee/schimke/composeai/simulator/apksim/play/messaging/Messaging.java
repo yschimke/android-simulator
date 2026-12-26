@@ -12,24 +12,24 @@ import android.os.Message;
 import android.os.Messenger;
 import android.os.Parcel;
 import android.os.RemoteException;
+import dev.apksim.plugin.CommandHandler;
 import dev.apksim.plugin.PluginContext;
 import ee.schimke.composeai.simulator.apksim.play.gms.GmsBinder;
 import ee.schimke.composeai.simulator.apksim.play.gms.GmsPackages;
 import ee.schimke.composeai.simulator.apksim.play.gms.SafeParcels;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import org.json.JSONException;
-import org.json.JSONObject;
 
 /**
  * Firebase Cloud Messaging.
  *
  * <p>Play services is what gives an app its registration token and what a message comes through. Here the token is made
- * up, and messages come from the {@code push} command of apksim. Nothing reaches Google: a server cannot
- * send to the token.
+ * up, and messages come from the {@code fcm} command ({@link FcmMessages}). Nothing reaches Google: a server
+ * cannot send to the token.
  */
 public final class Messaging {
   private static final String ACTION_REGISTER = "com.google.android.c2dm.intent.REGISTER";
@@ -62,20 +62,17 @@ public final class Messaging {
         i -> new Messenger(new Handler(Looper.getMainLooper(), m -> answer(app, m))).getBinder());
     context.addBoundService(
         CLIENT, i -> i != null && ACTION_CLIENT.equals(i.getAction()), i -> new Service());
-  }
-
-  /** The token that the client keeps in the app's data for {@code sender}, as "SUBTYPE|T|SENDER|*"; null for none. */
-  private static String kept(Application app, String sender) {
-    for (Map.Entry<String, ?> kept : app.getSharedPreferences("com.google.android.gms.appid", 0).getAll().entrySet()) {
-      String[] key = kept.getKey().split("\\|");
-      if (key.length != 4 || !key[1].equals("T") || !key[2].equals(sender)) continue;
-      try {
-        return new JSONObject(String.valueOf(kept.getValue())).getString("token");
-      } catch (JSONException e) {
-        // Not a client's of today.
+    context.addCommand("fcm", new CommandHandler() {
+      @Override
+      public String handle(String[] args) {
+        return FcmMessages.command(app, String.join(" ", Arrays.copyOfRange(args, 1, args.length)));
       }
-    }
-    return null;
+
+      @Override
+      public boolean changesApp(String[] args) {
+        return args.length != 2 || !args[1].equals("token");
+      }
+    });
   }
 
   /** A request of the client's: arg1 is its number, "data" what it asks, and "oneWay" that no answer is awaited. */
@@ -117,7 +114,7 @@ public final class Messaging {
       String installation = request.getString("appid", "apksim");
       String sender = request.getString("sender", "");
       String token = given.get(sender);
-      if (token == null) token = kept(app, sender);
+      if (token == null) token = FcmMessages.registration(app, sender)[1];
       if (token == null || !token.startsWith(installation + ":")) token = installation + ":APA91b" + made();
       given.put(sender, token);
       answer.putString("registration_id", token);
