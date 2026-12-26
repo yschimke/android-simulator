@@ -274,6 +274,14 @@ marked_dependency() {
   printf '%s\n' '// test-only: begin' 'fun dep() = add("implementation", "okio")' '// test-only: end' >> build-logic/src/main/kotlin/TestConventions.kt
 }
 check "a region that adds a dependency modules ship: everything publishes" "app-dist lib literal-dist other wrapped" marked_dependency
+marked_test_fixtures() {
+  printf '%s\n' '// test-only: begin' 'fun dep() = add("testFixturesImplementation", "okio")' '// test-only: end' >> build-logic/src/main/kotlin/TestConventions.kt
+}
+check "a region that adds a dependency of test fixtures, which are published: everything publishes" "app-dist lib literal-dist other wrapped" marked_test_fixtures
+marked_line_elsewhere() {
+  sed -n 's/^fun junit(/&/p' build-logic/src/main/kotlin/TestConventions.kt > line.tmp && cat line.tmp >> build-logic/src/main/kotlin/TestConventions.kt && rm line.tmp
+}
+check "a marked region's line added again outside the markers: everything publishes" "app-dist lib literal-dist other wrapped" marked_line_elsewhere
 marked_unbalanced() {
   printf '%s\n' '// test-only: begin' 'fun open() {' '// test-only: end' '}' >> build-logic/src/main/kotlin/TestConventions.kt
 }
