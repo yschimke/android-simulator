@@ -79,6 +79,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 GROUP_PATH = "ee/schimke/composeai"
 CENTRAL = "https://repo1.maven.org/maven2"
+# Asked when Central refuses. See `central_release`.
+MIRROR = "https://storage.googleapis.com/maven-central/maven2"
 
 head, manifest_path, write_manifest_path = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -177,31 +179,62 @@ def module_inputs(project_path):
             return None, None
     return sorted(inputs), sorted(projects)
 
-def central_release(aid):
-    """The newest version of `aid` on Central, or None if Central does not say.
+def ask(base, aid):
+    """What the repository at `base` says the newest version of `aid` is: `(version, problem)`.
 
     `<release>` rather than `<latest>`: `latest` can name a snapshot on repositories that carry
     them, and a baseline that is not a real release would diff against a tag that does not exist.
     """
-    url = f"{CENTRAL}/{GROUP_PATH}/{aid}/maven-metadata.xml"
-    # Central rate-limits by address, which hosted runners share, and an address over
-    # its limit gets 404 for files that exist as well as 429: wait and ask again, whichever it is.
+    try:
+        with urllib.request.urlopen(f"{base}/{GROUP_PATH}/{aid}/maven-metadata.xml", timeout=30) as response:
+            m = re.search(r"<release>([^<]+)</release>", response.read().decode("utf-8", "replace"))
+        return (m.group(1), None) if m else (None, "names no release")
+    except urllib.error.HTTPError as e:
+        return None, f"said {e.code}"
+    except Exception as e:  # noqa: BLE001 - any failure resolves to "publish"
+        return None, f"did not answer ({e})"
+
+def newer_release(version):
+    """A release after `version` tagged in the last two days, or None. The one at head doesn't count:
+    that is the release being planned, and nothing of it is uploaded yet."""
+    number = lambda v: [int(n) for n in v.split(".")]
+    if not re.fullmatch(r"\d+(\.\d+)*", version):
+        return version
+    at_head = git("rev-parse", f"{head}^{{commit}}").strip()
+    for line in git("for-each-ref", "--format=%(creatordate:unix) %(objectname) %(*objectname) %(refname:strip=2)", "refs/tags/v*").splitlines():
+        date, *commits, tag = line.split()
+        if (at_head not in commits and re.fullmatch(r"v\d+(\.\d+)*", tag)
+                and number(tag[1:]) > number(version) and int(date) > time.time() - 2 * 86400):
+            return tag
+    return None
+
+def central_release(aid):
+    """The newest version of `aid` on Central, or None, which publishes it.
+
+    Central rate-limits an address, which hosted runners share, and one over its limit gets 429, or
+    404 for files that exist. Reading that as "never published" would upload the module for nothing,
+    so Google's mirror of Central is asked next. The mirror runs about a day behind. Its answer is
+    good enough when nothing was released since: a module unchanged since that version needs no
+    upload, and a changed one publishes. Otherwise Central is asked again, a little later, and a
+    module still in doubt publishes. One that Central says 404 for and the mirror lacks is new.
+    """
     for wait in (5, 15, 30, None):
-        try:
-            with urllib.request.urlopen(url, timeout=30) as response:
-                body = response.read().decode("utf-8", "replace")
-            break
-        except urllib.error.HTTPError as e:
-            problem = f"Central said {e.code}"
-        except Exception as e:  # noqa: BLE001 - any failure resolves to "publish"
-            problem = str(e)
+        version, problem = ask(CENTRAL, aid)
+        if version:
+            return version
+        version, _ = ask(MIRROR, aid)
+        newer = version and newer_release(version)
+        if version and not newer:
+            print(f"  {aid}: Central {problem}; taking {version} from Google's mirror", file=sys.stderr)
+            return version
+        if version is None and problem == "said 404":
+            return None
         if wait is None:
-            print(f"  {aid}: could not find its version on Central ({problem}); publishing",
+            doubt = f"has {version}, which may be older than {newer}" if version else "has no version of it"
+            print(f"  {aid}: could not find its version (Central {problem}; Google's mirror {doubt}); publishing",
                   file=sys.stderr)
             return None
         time.sleep(wait)
-    m = re.search(r"<release>([^<]+)</release>", body)
-    return m.group(1) if m else None
 
 
 if manifest_path:
