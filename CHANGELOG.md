@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.32.0](https://github.com/yschimke/android-simulator/compare/v1.31.0...v1.32.0) (2026-12-27)
+
+
+### Features
+
+* **apksim-plugins:** draw Wear tiles and widgets with the simulator's own renderers ([#868](https://github.com/yschimke/android-simulator/issues/868)) ([7c52e73](https://github.com/yschimke/android-simulator/commit/7c52e73aba6793537eda93324c90522fa8c6b038))
+* draw Wear tiles, widgets and Watch Face Format faces with our renderers on the aglose backend ([#874](https://github.com/yschimke/android-simulator/issues/874)) ([5672813](https://github.com/yschimke/android-simulator/commit/5672813d91725ed766cbef1046501b1acd7d57b9))
+
+
+### Bug Fixes
+
+* **deps:** update dependency ee.schimke.composeai:rc-players-bom to v4.22.0 ([#870](https://github.com/yschimke/android-simulator/issues/870)) ([0fe2767](https://github.com/yschimke/android-simulator/commit/0fe276710426f392265b2a0dd2da1a180b5c9170))
+* **simulator:** a library without JNI_OnLoad no longer runs its dependency's twice ([#873](https://github.com/yschimke/android-simulator/issues/873)) ([92863c3](https://github.com/yschimke/android-simulator/commit/92863c3379576d4f9ebb556bf813a5f7ccda3de5))
+
 ## [1.31.0](https://github.com/yschimke/android-simulator/compare/v1.30.0...v1.31.0) (2026-12-26)
 
 
