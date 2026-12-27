@@ -140,6 +140,10 @@ once its imports resolve. In LNReader's 30 libraries:
      `JNI_OnLoad` run on another thread can run the `<clinit>` that loads its own library before
      the rest of its natives are registered: `libgesturehandler.so` loading `libworklets.so` let
      React Native's native-modules thread call `AndroidUIScheduler.initHybrid()` unlinked.
+   - The exception is a library with no `JNI_OnLoad` that needs one that has it. The JVM's `dlsym`
+     finds the dependency's and runs it as the library's own, and `libfbjni.so`'s, run for
+     `libhermes.so`, loads "fbjni" from inside itself: it ran twice, one within the other, and
+     libc++ aborted (Status). So that dependency is loaded by its own name first.
 
 ## Running it
 
