@@ -101,6 +101,11 @@ include(":simulator-apksim-plugin-inspect")
 
 project(":simulator-apksim-plugin-inspect").projectDir = file("simulator/apksim-plugins/inspect")
 
+include(":simulator-apksim-plugin-wear-renderers")
+
+project(":simulator-apksim-plugin-wear-renderers").projectDir =
+  file("simulator/apksim-plugins/wear-renderers")
+
 include(":simulator-apksim-plugin-play-services")
 
 project(":simulator-apksim-plugin-play-services").projectDir =

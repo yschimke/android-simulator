@@ -605,7 +605,7 @@ public class DwfWatchFaceClientTest {
     FakeLimits.MAX_DECOMPRESSED_SIZE = 33_554_432;
     FakeLimits.ENABLE_IMAGE_URLS = false;
     FakeLimits.ENABLE_IMAGE_FILES = false;
-    DwfWatchFaceClient.configureRemoteCoreLimits(FakeLimits.class);
+    RemoteCoreLimits.raise(FakeLimits.class);
     assertEquals(200_000, FakeLimits.MAX_OP_COUNT);
     assertEquals(256 * 1024 * 1024, FakeLimits.MAX_BITMAP_MEMORY);
     assertEquals(128 * 1024 * 1024, FakeLimits.MAX_DECOMPRESSED_SIZE);

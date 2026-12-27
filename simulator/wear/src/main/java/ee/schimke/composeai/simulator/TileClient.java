@@ -4,14 +4,11 @@ import android.app.Application;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Binder;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.ViewGroup;
-import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
@@ -22,13 +19,12 @@ import java.util.function.Consumer;
  * request with the watch's device parameters, the resources request, and the add / enter / leave /
  * remove events — then draws the returned layout with the protolayout tile renderer.
  *
- * <p>Everything crosses as the AIDL's proto bytes, built and read with the app's own tiles and
- * protolayout classes, reflectively: this class links against neither, so it works with whatever
- * version the app ships. The renderer ({@code tiles-renderer}, staged in {@code lib-simulator/})
+ * <p>Everything crosses as the AIDL's proto bytes, built and read with the tiles and protolayout
+ * classes of the {@link RendererHost}, reflectively: this class links against neither, so in the
+ * simulator, where they are the app's own, it works with whatever version the app ships. The renderer ({@code tiles-renderer}, staged in {@code lib-simulator/})
  * resolves to the app's protolayout in the same class loader. Its health data comes from {@link
  * SystemData}; a {@code LoadAction} click requests the tile again with the clicked state, and a
- * {@code LaunchAction} starts its activity through the app's context, which {@link Navigator}
- * picks up.
+ * {@code LaunchAction} starts its activity through the app's context.
  *
  * <p>Requests are answered on the main looper, between cycles, so a result lands shortly after the
  * call; {@link Listener} hears it.
@@ -48,7 +44,7 @@ final class TileClient {
   final ComponentName component;
   final int tileId;
   private final Application app;
-  private final Navigator navigator;
+  private final RendererHost host;
   private final SystemData systemData;
   private final Listener listener;
   private Object provider;
@@ -62,13 +58,13 @@ final class TileClient {
 
   TileClient(
       Application app,
-      Navigator navigator,
+      RendererHost host,
       SystemData systemData,
       ComponentName component,
       int tileId,
       Listener listener) {
     this.app = app;
-    this.navigator = navigator;
+    this.host = host;
     this.systemData = systemData;
     this.component = component;
     this.tileId = tileId;
@@ -93,8 +89,7 @@ final class TileClient {
   private Object provider() throws ReflectiveOperationException {
     if (provider == null) {
       IBinder binder =
-          navigator.bindForHost(
-              new Intent(TileHost.TILE_ACTION).setComponent(component));
+          host.bind(new Intent(TileHost.TILE_ACTION).setComponent(component));
       if (binder == null) throw new IllegalStateException(component + " returned no binder");
       provider =
           load(TILES + "TileProvider$Stub")
@@ -112,7 +107,7 @@ final class TileClient {
     } catch (ReflectiveOperationException | RuntimeException e) {
       // Already gone.
     }
-    navigator.unbindService(new Intent(TileHost.TILE_ACTION).setComponent(component));
+    host.unbind(new Intent(TileHost.TILE_ACTION).setComponent(component));
     provider = null;
   }
 
@@ -138,7 +133,7 @@ final class TileClient {
       Class<?> dataType = load(TILES + "TileRequestData");
       Object data = dataType.getConstructor(byte[].class, int.class).newInstance(bytes, PROTOBUF);
       Class<?> callbackType = load(TILES + "TileCallback");
-      Object callback = callback(callbackType, "updateTileData", this::tileData);
+      Object callback = host.callback(callbackType, "updateTileData", this::tileData);
       Object p = provider();
       requests++;
       load(TILES + "TileProvider")
@@ -159,7 +154,7 @@ final class TileClient {
       if (timeline == null) throw new IllegalStateException("the tile has no timeline");
       java.util.List<?> entries = (java.util.List<?>) call(timeline, "getTimelineEntries");
       if (entries.isEmpty()) throw new IllegalStateException("the tile's timeline is empty");
-      layout = call(selectTimelineEntry(entries, WatchState.currentTimeMillis()), "getLayout");
+      layout = call(selectTimelineEntry(entries, host.currentTimeMillis()), "getLayout");
       Object tileState = call(tile, "getState");
       if (tileState != null) state = tileState;
       String version = (String) call(tile, "getResourcesVersion");
@@ -203,7 +198,7 @@ final class TileClient {
     Object data = dataType.getConstructor(byte[].class, int.class).newInstance(bytes, PROTOBUF);
     Class<?> callbackType = load(TILES + "ResourcesCallback");
     Object callback =
-        callback(
+        host.callback(
             callbackType,
             "updateResources",
             res -> {
@@ -243,7 +238,7 @@ final class TileClient {
     call(builder, "setScreenDensity", metrics.density);
     call(builder, "setFontScale", app.getResources().getConfiguration().fontScale);
     // SCREEN_SHAPE_ROUND / _RECT, DEVICE_PLATFORM_WEAR_OS.
-    call(builder, "setScreenShape", FormFactor.isRound() ? 1 : 2);
+    call(builder, "setScreenShape", host.round() ? 1 : 2);
     call(builder, "setDevicePlatform", 1);
     return call(builder, "build");
   }
@@ -318,12 +313,7 @@ final class TileClient {
   }
 
   private void fail(Throwable t) {
-    Throwable root = t;
-    while ((root instanceof java.lang.reflect.InvocationTargetException
-            || root instanceof java.util.concurrent.ExecutionException)
-        && root.getCause() != null) {
-      root = root.getCause();
-    }
+    Throwable root = RendererHost.rootCause(t);
     error = String.valueOf(root);
     System.err.println("compose-preview launch: tile " + component.getClassName() + ": " + error);
     root.printStackTrace();
@@ -331,31 +321,6 @@ final class TileClient {
   }
 
   // ---------------------------------------------------------------------------------------------
-
-  /** An AIDL callback ([type], an {@code IInterface}) whose one method hands its argument on. */
-  private Object callback(Class<?> type, String method, Consumer<Object> onResult) {
-    Binder binder = new Binder();
-    InvocationHandler handler =
-        (proxy, m, args) -> {
-          if (m.getName().equals(method)) {
-            onResult.accept(args[0]);
-            return null;
-          }
-          switch (m.getName()) {
-            case "asBinder":
-              return binder;
-            case "hashCode":
-              return System.identityHashCode(proxy);
-            case "equals":
-              return proxy == args[0];
-            case "toString":
-              return "TileClient." + method;
-            default:
-              return null;
-          }
-        };
-    return Proxy.newProxyInstance(app.getClassLoader(), new Class<?>[] {type}, handler);
-  }
 
   /** {@code builder.toProto().toByteArray()}. */
   private static byte[] bytes(Object built) throws ReflectiveOperationException {
@@ -390,6 +355,6 @@ final class TileClient {
   }
 
   private Class<?> load(String name) throws ClassNotFoundException {
-    return Class.forName(name, true, app.getClassLoader());
+    return Class.forName(name, true, host.classes());
   }
 }

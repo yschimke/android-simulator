@@ -2,6 +2,7 @@
 // SystemData, WearPlatformServices (Weather + WearHealthServices), Tiles, Watch Faces (androidx
 // and Declarative / WFF), and the staged Wear Tile / Remote Compose renderer AARs.
 import ee.schimke.composeai.buildlogic.ShadeRemoteComposeTask
+import ee.schimke.composeai.buildlogic.UnpackRendererAarsTask
 import java.util.Properties
 import java.util.zip.ZipFile
 
@@ -142,82 +143,8 @@ val R_OVERRIDES =
       "{ android.R.attr.fontFamily, android.R.attr.fontFamily, android.R.attr.fontFamily }",
   )
 
-@CacheableTask
-abstract class UnpackWearTileRenderer : DefaultTask() {
-  @get:InputFiles
-  @get:PathSensitive(PathSensitivity.NAME_ONLY)
-  abstract val aars: ConfigurableFileCollection
-  @get:OutputDirectory abstract val jars: DirectoryProperty
-  @get:OutputDirectory abstract val sources: DirectoryProperty
-  @get:Input abstract val overrides: MapProperty<String, String>
-
-  @TaskAction
-  fun unpack() {
-    val jarDir =
-      jars.get().asFile.apply {
-        deleteRecursively()
-        mkdirs()
-      }
-    val sourceDir =
-      sources.get().asFile.apply {
-        deleteRecursively()
-        mkdirs()
-      }
-    var nextId = 0x7e7e0001
-    for (aar in aars.files.sortedBy { it.name }) {
-      ZipFile(aar).use { zip ->
-        val name = aar.name.removeSuffix(".aar")
-        zip.getEntry("classes.jar")?.let { entry ->
-          zip.getInputStream(entry).use { input ->
-            File(jarDir, "tile-renderer-$name.jar").outputStream().use { input.copyTo(it) }
-          }
-        }
-        val manifest = zip.getInputStream(zip.getEntry("AndroidManifest.xml")).reader().readText()
-        val pkg = Regex("""package="([^"]+)"""").find(manifest)!!.groupValues[1]
-        val rTxt = zip.getEntry("R.txt")?.let { e -> zip.getInputStream(e).reader().readText() }
-        if (rTxt.isNullOrBlank()) return@use
-        val byType = sortedMapOf<String, MutableList<String>>()
-        for (line in rTxt.lines().filter { it.isNotBlank() }) {
-          val (kind, type, field, value) = line.split(" ", limit = 4)
-          val initializer =
-            when {
-              overrides.get().containsKey("$pkg:$type.$field") ->
-                overrides.get().getValue("$pkg:$type.$field")
-              kind == "int[]" ->
-                "{ " +
-                  value.trim().removePrefix("{").removeSuffix("}").trim().let { v ->
-                    v.split(",").map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
-                  } +
-                  " }"
-              type == "styleable" -> value
-              type == "id" -> "0x" + Integer.toHexString(nextId++)
-              else -> "0"
-            }
-          byType.getOrPut(type) { mutableListOf() } +=
-            "    public static ${if (kind == "int[]") "int[]" else "int"} $field = $initializer;"
-        }
-        val file = File(sourceDir, pkg.replace('.', '/') + "/R.java")
-        file.parentFile.mkdirs()
-        file.writeText(
-          buildString {
-            appendLine("// Generated from $name's R.txt by :simulator-wear's unpackTileRenderer.")
-            appendLine("package $pkg;")
-            appendLine("public final class R {")
-            for ((type, fields) in byType) {
-              appendLine("  public static final class $type {")
-              fields.forEach { appendLine(it) }
-              appendLine("  }")
-            }
-            appendLine("}")
-          },
-        )
-      }
-    }
-  }
-}
-
 val unpackTileRenderer =
-  tasks.register<UnpackWearTileRenderer>("unpackTileRenderer") {
+  tasks.register<UnpackRendererAarsTask>("unpackTileRenderer") {
     aars.from(tileRenderer)
     jars.set(layout.buildDirectory.dir("tile-renderer/jars"))
     sources.set(layout.buildDirectory.dir("tile-renderer/r-src"))

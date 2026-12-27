@@ -46,7 +46,6 @@ final class DwfWatchFaceClient {
 
   static final String DWF_DIR_PROPERTY = "composeai.simulator.dwfDir";
   static final String WATCHFACE_PROPERTY = "composeai.simulator.watchface";
-  private static final int PLAYER_MAX_OP_COUNT = 200_000;
   private static final Pattern FONT_REF_PATTERN = Pattern.compile("@font/([A-Za-z0-9_.-]+)");
 
   interface Listener {
@@ -1346,8 +1345,6 @@ final class DwfWatchFaceClient {
     lastBitmap = null;
   }
 
-  private static final int PLAYER_MAX_BITMAP_MEMORY_BYTES = 256 * 1024 * 1024;
-  private static final int PLAYER_MAX_DECOMPRESSED_BYTES = 128 * 1024 * 1024;
 
   private void initPlayer() {
     initError = null;
@@ -1358,13 +1355,13 @@ final class DwfWatchFaceClient {
       try {
         playerType
             .getMethod("setMaxOpCount", int.class)
-            .invoke(view, Integer.valueOf(PLAYER_MAX_OP_COUNT));
+            .invoke(view, Integer.valueOf(RemoteCoreLimits.MAX_OP_COUNT));
       } catch (ReflectiveOperationException | RuntimeException ignored) {
       }
       try {
         playerType
             .getMethod("setMaxBitmapMemory", int.class)
-            .invoke(view, Integer.valueOf(PLAYER_MAX_BITMAP_MEMORY_BYTES));
+            .invoke(view, Integer.valueOf(RemoteCoreLimits.MAX_BITMAP_MEMORY_BYTES));
       } catch (ReflectiveOperationException | RuntimeException ignored) {
       }
       SimulatorBitmapLoader.installOnPlayer(playerType, view, bitmapLoader);
@@ -1383,36 +1380,8 @@ final class DwfWatchFaceClient {
 
   private void configureRemoteCoreLimits() {
     try {
-      configureRemoteCoreLimits(loadRemote("core.Limits"));
+      RemoteCoreLimits.raise(loadRemote("core.Limits"));
     } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-    }
-  }
-
-  static void configureRemoteCoreLimits(Class<?> limitsType) {
-    if (limitsType == null) return;
-    raiseStaticIntField(limitsType, "MAX_OP_COUNT", PLAYER_MAX_OP_COUNT);
-    raiseStaticIntField(limitsType, "MAX_BITMAP_MEMORY", PLAYER_MAX_BITMAP_MEMORY_BYTES);
-    raiseStaticIntField(limitsType, "MAX_DECOMPRESSED_SIZE", PLAYER_MAX_DECOMPRESSED_BYTES);
-    setStaticBooleanField(limitsType, "ENABLE_IMAGE_URLS", true);
-    setStaticBooleanField(limitsType, "ENABLE_IMAGE_FILES", true);
-  }
-
-  private static void raiseStaticIntField(Class<?> owner, String fieldName, int minValue) {
-    try {
-      Field f = owner.getField(fieldName);
-      int current = f.getInt(null);
-      if (current < minValue) {
-        f.setInt(null, minValue);
-      }
-    } catch (ReflectiveOperationException | RuntimeException ignored) {
-    }
-  }
-
-  private static void setStaticBooleanField(Class<?> owner, String fieldName, boolean value) {
-    try {
-      Field f = owner.getField(fieldName);
-      f.setBoolean(null, value);
-    } catch (ReflectiveOperationException | RuntimeException ignored) {
     }
   }
 

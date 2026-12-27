@@ -88,6 +88,7 @@ val fetchPluginApi =
         "BoundServiceHandler",
         "CommandHandler",
         "PluginContext",
+        "TileRenderer",
       ),
     )
     checkout.set(providers.gradleProperty("android-simulator.apksimSource"))

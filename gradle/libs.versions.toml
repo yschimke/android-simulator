@@ -48,7 +48,7 @@ elfloaderMacosArm64Sha256 = "9ac67bbf8977b17557393cd45d0640fe9ab58c4eeee82924f1d
 agloseClient = "client-fa21ab7a825f"
 agloseClientSha256 = "d9c60f3ff5bd0fd9345545c983c7c86c3178121b36e50658546a78eb6c12277a"
 # The commit of our fork that `simulator/apksim-plugins` takes apksim's plugin API from.
-apksimPluginApi = "e9debcd9b1a4af311c4e31d1111430152b119b02"
+apksimPluginApi = "fc55ac04bf97f429f0442cea2cc103925128024b"
 maven-publish = "0.37.0"
 okhttp = "5.5.1"
 shark = "2.14"
@@ -192,6 +192,7 @@ wear-watchface-complications-data-source-ktx = { module = "androidx.wear.watchfa
 wear-tiles-renderer = { module = "androidx.wear.tiles:tiles-renderer", version.ref = "wear-tiles" }
 wear-tiles = { module = "androidx.wear.tiles:tiles", version.ref = "wear-tiles" }
 wear-protolayout-material3 = { module = "androidx.wear.protolayout:protolayout-material3", version.ref = "wear-protolayout" }
+glance-wear-core = { module = "androidx.glance.wear:wear-core", version = "1.0.0-alpha25" }
 glance-wear = { module = "androidx.glance.wear:wear", version = "1.0.0-alpha25" }
 concurrent-futures = { module = "androidx.concurrent:concurrent-futures", version = "1.3.0" }
 xr-runtime = { module = "androidx.xr.runtime:runtime", version.ref = "androidx-xr-runtime" }

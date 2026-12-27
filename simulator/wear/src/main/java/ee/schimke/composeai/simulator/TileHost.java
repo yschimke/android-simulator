@@ -105,7 +105,7 @@ final class TileHost {
   }
 
   private final Application app;
-  private final Navigator navigator;
+  private final RendererHost host;
   private final SystemData systemData;
   private final TileClient.Listener listener;
   private final WidgetClient.Listener widgetListener;
@@ -119,12 +119,12 @@ final class TileHost {
 
   TileHost(
       Application app,
-      Navigator navigator,
+      RendererHost host,
       SystemData systemData,
       TileClient.Listener listener,
       WidgetClient.Listener widgetListener) {
     this.app = app;
-    this.navigator = navigator;
+    this.host = host;
     this.systemData = systemData;
     this.listener = listener;
     this.widgetListener = widgetListener;
@@ -421,7 +421,7 @@ final class TileHost {
       added.put(item.key(), item);
       if (item.tile()) {
         TileClient client =
-            new TileClient(app, navigator, systemData, item.component, nextTileId++, listener);
+            new TileClient(app, host, systemData, item.component, nextTileId++, listener);
         clients.put(item.key(), client);
         try {
           client.event("TileAddEvent", "onTileAddEvent");
@@ -431,7 +431,7 @@ final class TileHost {
       } else {
         WidgetClient client =
             new WidgetClient(
-                app, navigator, systemData, item.component, nextTileId++, widgetListener);
+                app, host, systemData, item.component, nextTileId++, widgetListener);
         client.latestRenderer(widgetRenderer.equals(RENDERER_LATEST));
         widgetClients.put(item.key(), client);
       }
