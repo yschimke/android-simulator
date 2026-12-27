@@ -106,6 +106,11 @@ include(":simulator-apksim-plugin-wear-renderers")
 project(":simulator-apksim-plugin-wear-renderers").projectDir =
   file("simulator/apksim-plugins/wear-renderers")
 
+include(":simulator-apksim-plugin-wff-runtime")
+
+project(":simulator-apksim-plugin-wff-runtime").projectDir =
+  file("simulator/apksim-plugins/wff-runtime")
+
 include(":simulator-apksim-plugin-play-services")
 
 project(":simulator-apksim-plugin-play-services").projectDir =

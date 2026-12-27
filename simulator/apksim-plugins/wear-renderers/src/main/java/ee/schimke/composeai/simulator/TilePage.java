@@ -26,6 +26,11 @@ final class TilePage extends RendererPage {
   }
 
   @Override
+  public android.os.IBinder widgetUpdates() {
+    return null;
+  }
+
+  @Override
   void connected(boolean added) {
     if (added) event("TileAddEvent", "onTileAddEvent");
     client.request();
