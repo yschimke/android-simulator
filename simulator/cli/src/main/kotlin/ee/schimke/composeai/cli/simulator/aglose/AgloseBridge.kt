@@ -1267,7 +1267,7 @@ ordinary options.
 --fresh              wipe the app's data first
 --data-from DIR      start on a copy of the data in DIR, a snapshot that the `snapshot` command saved
 --launcher           on a watch, its own screens around the app: a watch face, the list of apps,
-                     notifications and tiles (not in the apksim build this version downloads)
+                     notifications and tiles
 --watchface FACE     start on this watch face instead of an activity: a class of the app's, or an
                      APK in the Watch Face Format with Google's runtime as the app
 --face-player        draw that APK with the simulator's own player instead, with the face as the app
@@ -1280,8 +1280,7 @@ ordinary options.
 --permissions POLICY how the app's permission requests are answered: grant (default), deny, or
                      ask, which waits for the `permissions` command's `answer`
 --processes WHICH    declared (default) gives each `android:process` of the app a process of its own
-                     when something first calls into it; one runs them all in the app's (the
-                     apksim build this version downloads does only that)
+                     when something first calls into it; one runs them all in the app's
 --wifi, --cellular   whether each is on at the start: Wi-Fi is, mobile data is not
 --inspect-network    record what the app sends and receives from its start (the `http` command)
 --no-inspect-network start apksim without its network inspector
