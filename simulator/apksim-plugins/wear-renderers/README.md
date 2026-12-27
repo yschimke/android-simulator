@@ -4,6 +4,7 @@ android-simulator's own renderers for Wear tiles and widgets, in place of apksim
 the watch is drawn by the same code that draws it in the simulator itself.
 
 ```bash
+android-simulator APP.apk --backend aglose --launcher --wear-renderers   # it is in the distribution
 ./gradlew :simulator-apksim-plugin-wear-renderers:jar
 apksim --device watch --plugin simulator/apksim-plugins/wear-renderers/build/libs/wear-renderers.jar APP.apk
 ```
@@ -18,7 +19,6 @@ it here. The jar also has its own copies of the AndroidX libraries that draw, so
 app that R8 shrank is drawn too. It has no renderer of Google's.
 
 **What is not done**
-- It is not in the distribution: that has to wait for a build of apksim with the hook.
 - Health values in a tile or widget are the simulator's defaults. apksim's `heart-rate` and `steps` do not reach them.
 - A widget is not told that it was added or removed, so one that waits for that shows nothing.
 - An image that a widget names by its address is not fetched.

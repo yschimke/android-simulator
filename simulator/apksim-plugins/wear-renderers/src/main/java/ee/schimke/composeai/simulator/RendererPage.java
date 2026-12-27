@@ -22,7 +22,6 @@ import androidx.wear.tiles.ResourcesData;
 import androidx.wear.tiles.TileCallback;
 import androidx.wear.tiles.TileData;
 import dev.apksim.plugin.TileRenderer;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -40,7 +39,7 @@ abstract class RendererPage implements TileRenderer.Tile, RendererHost {
   private final SimulatorBitmapLoader images = new SimulatorBitmapLoader(false);
   private IBinder binder;
   private boolean bound;
-  private BooleanSupplier added = () -> false;
+  private boolean added;
   private boolean removing;
   private String error;
 
@@ -53,8 +52,9 @@ abstract class RendererPage implements TileRenderer.Tile, RendererHost {
           if (removing) {
             goodbye();
           } else {
-            connected(added.getAsBoolean());
+            connected(added);
           }
+          added = false;
         }
 
         @Override
@@ -99,7 +99,7 @@ abstract class RendererPage implements TileRenderer.Tile, RendererHost {
   }
 
   @Override
-  public final void bind(BooleanSupplier added) {
+  public final void bind(boolean added) {
     this.added = added;
     bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE);
     if (!bound) failed("the service cannot be bound");
@@ -120,7 +120,7 @@ abstract class RendererPage implements TileRenderer.Tile, RendererHost {
     if (connected()) {
       goodbye();
     } else if (!bound) {
-      bind(() -> false);
+      bind(false);
     }
   }
 

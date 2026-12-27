@@ -174,6 +174,7 @@ internal sealed interface AgloseLaunch {
       var launcher = false
       var face: String? = null
       var runtime: String? = null
+      var renderers = false
       var oneProcess = false
       var relaunch = false
       var from: String? = null
@@ -274,6 +275,7 @@ internal sealed interface AgloseLaunch {
           AgloseFindings.ENABLE,
           AgloseFindings.IGNORE -> passed += listOf(flag, value())
           AgloseBridge.STRICT,
+          AgloseBridge.WEAR_RENDERERS,
           AglosePrivacy.FLAG,
           AgloseLeaks.DETECT -> {
             if (!plugins()) {
@@ -282,6 +284,7 @@ internal sealed interface AgloseLaunch {
               )
             }
             passed += flag
+            if (flag == AgloseBridge.WEAR_RENDERERS) renderers = true
           }
           "--install" -> beside += File(value())
           "--apps" -> directory = File(value())
@@ -318,17 +321,26 @@ internal sealed interface AgloseLaunch {
           }
         }
       }
-      // A face in the Watch Face Format has no code: what runs is Google's runtime, showing it.
+      // A face in the Watch Face Format has no code: what runs is Google's runtime, showing it, or
+      // our
+      // plugin beside the face's own package.
       val formatFace =
         face?.let(::File)?.takeIf { it.extension.lowercase() == "apk" }
           // With a name too: it can only be this one face's.
           ?: apk?.takeIf(isFormatFace)
+      val builtin = formatFace != null && runtime?.lowercase() == "builtin"
       if (formatFace != null) {
         if (apk != null && apk != formatFace) {
-          throw Unsupported("apksim runs one app, and $formatFace needs Google's runtime as that")
+          throw Unsupported("apksim runs one app, and a face in the Watch Face Format is that")
         }
         face = formatFace.absolutePath
-        apk = runtime(runtime, faceRuntime)
+        if (builtin && !plugins()) {
+          throw Unsupported(
+            "this apksim build has no --dwf-runtime $runtime; name one with " +
+              AgloseBridge.LAUNCHER_ENV,
+          )
+        }
+        apk = if (builtin) formatFace.absoluteFile else runtime(runtime, faceRuntime)
         form = ApkFormFactor.WEAR
       } else if (runtime != null) {
         throw Unsupported("--dwf-runtime is for a face in the Watch Face Format")
@@ -402,6 +414,9 @@ internal sealed interface AgloseLaunch {
       if (launcher && shape != ApkFormFactor.WEAR) {
         throw Unsupported("apksim has --launcher only on a watch")
       }
+      if (renderers && shape != ApkFormFactor.WEAR) {
+        throw Unsupported("apksim has ${AgloseBridge.WEAR_RENDERERS} only on a watch")
+      }
       if (launcher && !watchScreens()) {
         throw Unsupported(
           "this apksim build has no --launcher; name one with ${AgloseBridge.LAUNCHER_ENV}",
@@ -428,6 +443,7 @@ internal sealed interface AgloseLaunch {
         fontScale?.let { addAll(listOf("--font-scale", it)) }
         if (launcher) add("--launcher")
         face?.let { addAll(listOf("--watchface", it)) }
+        if (builtin) add(AgloseBridge.FACE_PLAYER)
         addAll(network)
         addAll(passed)
         val shaped = shape ?: ApkFormFactor.PHONE
@@ -549,11 +565,11 @@ internal sealed interface AgloseLaunch {
           found()
             ?: throw Unsupported(
               "a face in the Watch Face Format needs Google's runtime there: " +
-                "`android-simulator dwf-runtime pull --from-adb`, or --dwf-runtime <apk>",
+                "`android-simulator dwf-runtime pull --from-adb`, --dwf-runtime <apk>, or " +
+                "--dwf-runtime builtin for the simulator's own player",
             )
         "none",
-        "rc",
-        "builtin" -> throw Unsupported("apksim has no --dwf-runtime $asked")
+        "rc" -> throw Unsupported("apksim has no --dwf-runtime $asked")
         else ->
           File(asked).absoluteFile.also {
             if (!it.isFile) throw Unsupported("no such --dwf-runtime APK: $it")

@@ -236,7 +236,7 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--state`, `--screen-reader`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--state`, `--screen-reader`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--wear-renderers`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,
@@ -401,11 +401,16 @@ error here too.
   to the watch face, `launcher` (`index`, `component` or `label` starts an app of its list),
   `notifications` (`op: open`, `close`), `tiles` (`list`, `show`, `add`, `refresh`, `remove`, by
   `component` or `index`; every tile of the app is there from the start, and `status` says when one
-  is drawn), `ongoing` (`list`, `tap`), and the `surface` in `info` and `activities`.
+  is drawn), `ongoing` (`list`, `tap`), and the `surface` in `info` and `activities`. With
+  `--wear-renderers` the tiles and Wear widgets are drawn by this simulator's own renderers, also a
+  plugin of ours. The start is then a cold one, as with any plugin.
 - Watch faces, on a Wear app: `--watchface <class>` starts on one of the app's, and an APK in the
   Watch Face Format (as the app, or with `--watchface face.apk` and no app) is drawn by Google's
   runtime, from `--dwf-runtime` or `android-simulator dwf-runtime pull --from-adb`. apksim has no
-  renderer of its own for these, and shows one app, so such a face has no app beside it. `watchface`
+  renderer of its own for these, and shows one app, so such a face has no app beside it.
+  `--dwf-runtime builtin` draws it with this simulator's player instead, a plugin of ours, and needs
+  no file of Google's; the compiler for it (`lib-rcjvm`) is in `compose-preview`'s distribution, not
+  in the standalone one. `watchface`
   takes `status`, `set`, `unset`, `config` (`values` with option ids, no spaces in them; no `flavor`), `complication` (`component`, a
   source of the app's or `battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`,
   `notifications`, `steps` or `heart-rate`; not a made-up one), `uncomplication` (by `slot`) and

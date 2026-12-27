@@ -1,9 +1,12 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.cli.simulator.ApkDwfExtractor
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.ApksimBridge
+import ee.schimke.composeai.cli.simulator.SimulatorHostEnvironment
 import ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport
 import ee.schimke.composeai.cli.simulator.flagValuesAll
+import ee.schimke.composeai.io.composeAiCacheDir
 import ee.schimke.composeai.simulator.Findings
 import ee.schimke.composeai.simulator.scenario.ScenarioPhoneSteps
 import java.awt.Rectangle
@@ -985,6 +988,12 @@ internal class AgloseBridge(
     const val NO_INSPECT = "--no-inspect-network"
     const val REPLAY = "--network-replay"
     const val GLASSES = "--glasses"
+
+    /** Tiles and widgets by the simulator's own renderers: our `wear-renderers` plugin. */
+    const val WEAR_RENDERERS = "--wear-renderers"
+
+    /** `--dwf-runtime builtin`: a Watch Face Format face by our `wff-runtime` plugin. */
+    const val FACE_PLAYER = "--face-player"
     const val CAR = "--car"
     const val RELAUNCH = "--relaunch"
     const val SCREEN_READER = "--screen-reader"
@@ -1078,6 +1087,10 @@ internal class AgloseBridge(
           // do.
           (if (playServices || marked || STRICT in rest || AgloseLeaks.DETECT in rest)
             listOf(PLUGIN, plugin("inspect").path)
+          else emptyList()) +
+          (if (WEAR_RENDERERS in rest) listOf(PLUGIN, plugin("wear-renderers").path)
+          else emptyList()) +
+          (if (FACE_PLAYER in rest) facePlayer(File(value("--watchface") ?: apk.path))
           else emptyList()) +
           (if (STRICT in rest) listOf(PLUGIN_OPTION, "inspect.strict=true") else emptyList()) +
           (if (marked) AglosePrivacy.options(place = "--location" in rest) else emptyList()) +
@@ -1180,6 +1193,27 @@ internal class AgloseBridge(
       SimulatorRuntimeSupport.locateSidecarJars(PLUGINS).firstOrNull { it.name == "$id.jar" }
         ?: fail("no apksim plugin $id: this install has no $PLUGINS/$id.jar")
 
+    /** The options that show [face] with the simulator's own player, which takes it compiled. */
+    private fun facePlayer(face: File): List<String> {
+      val plugin = plugin("wff-runtime")
+      if (SimulatorRuntimeSupport.locateSidecarJars("lib-rcjvm").isEmpty()) {
+        fail(
+          "--dwf-runtime builtin needs the Watch Face Format compiler, lib-rcjvm of compose-preview",
+        )
+      }
+      val environment = SimulatorHostEnvironment.discover()
+      val compiled =
+        ApkDwfExtractor.extractAndCompile(
+          apk = face,
+          javaBinary = File(System.getProperty("java.home"), "bin/java"),
+          robolectricJars =
+            SimulatorRuntimeSupport.locateRobolectricJars(environment.ensureAndroidSidecar),
+          cacheRoot = composeAiCacheDir("simulator"),
+          prepareSkikoNative = environment.prepareSkikoNative,
+        ) ?: fail("no face in the Watch Face Format to compile in $face")
+      return listOf(PLUGIN, plugin.path, "--jvm", "-Dcomposeai.simulator.dwfDir=$compiled")
+    }
+
     /** Whether [launcher]'s apksim puts several apps on a device with no window. */
     fun takesSeveral(launcher: File): Boolean = runCatching {
       "HeadlessShell" in launcher.readText()
@@ -1199,7 +1233,8 @@ internal class AgloseBridge(
                                        [--device-kind watch|tv]
                                        [--locale xx-YY] [--appearance dark|light]
                                        [--font-scale N] [--fresh] [--data-from DIR] [--launcher]
-                                       [--watchface FACE] [--activity PKG/CLASS]
+                                       [--watchface FACE [--face-player]] [--wear-renderers]
+                                       [--activity PKG/CLASS]
                                        [--glasses] [--car] [--beside OTHER.apk]...
                                        [--permissions grant|deny|ask]
                                        [--processes declared|one]
@@ -1235,6 +1270,8 @@ ordinary options.
                      notifications and tiles (not in the apksim build this version downloads)
 --watchface FACE     start on this watch face instead of an activity: a class of the app's, or an
                      APK in the Watch Face Format with Google's runtime as the app
+--face-player        draw that APK with the simulator's own player instead, with the face as the app
+--wear-renderers     draw the app's tiles and Wear widgets with the simulator's own renderers
 --activity PKG/CLASS start this activity instead of the launcher one
 --glasses            AI glasses connected to the phone, for an app that shows a screen on them
 --car                show the app's Car App Library service, as a car does (with --device auto)

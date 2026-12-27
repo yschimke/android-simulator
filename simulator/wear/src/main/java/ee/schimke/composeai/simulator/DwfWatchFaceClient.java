@@ -1588,6 +1588,7 @@ final class DwfWatchFaceClient {
           remoteDocType.getConstructor(InputStream.class, remoteClockType);
       Object remoteDoc = docCtor.newInstance(new ByteArrayInputStream(document), remoteClock);
       SimulatorBitmapLoader.normalizeUrlBitmapDimensions(remoteDoc);
+      SimulatorBitmapLoader.emptyDrawTargets(remoteDoc);
       playerType.getMethod("setDocument", remoteDocType).invoke(view, remoteDoc);
       return true;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {

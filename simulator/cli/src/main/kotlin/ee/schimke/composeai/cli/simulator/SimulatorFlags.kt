@@ -258,6 +258,7 @@ private val LAUNCH_SWITCH_FLAGS: Set<String> =
     "--verbose",
     "--version",
     "--wait-for-debugger",
+    "--wear-renderers",
     "--window",
     "-V",
     "-h",

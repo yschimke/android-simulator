@@ -83,8 +83,10 @@ val fetchPluginApi =
     commit.set(libs.versions.apksimPluginApi)
     types.set(
       listOf(
+        "ActivityResultHandler",
         "ApksimPlugin",
         "BoundServiceHandler",
+        "CommandHandler",
         "PluginContext",
         "TileRenderer",
       ),

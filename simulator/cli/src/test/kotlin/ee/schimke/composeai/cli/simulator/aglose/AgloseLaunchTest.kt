@@ -412,6 +412,16 @@ val AgloseLaunchTest by testSuite {
           of(*args.drop(1).toTypedArray(), "--watchface", "a.apk", runtime = runtime),
         )
         fun refused(launch: AgloseLaunch) = assertIs<AgloseLaunch.Refused>(launch).message
+        val builtin = args + arrayOf("--dwf-runtime", "builtin")
+        assertEquals(
+          AgloseLaunch.Aglose(
+            listOf(face, "--fresh", "--device", "wear", "--watchface", face) +
+              listOf("--face-player", "--keep-alive"),
+          ),
+          of(*builtin, formatFace = true),
+        )
+        assertContains(refused(of(*builtin)), "is for a face")
+        assertContains(refused(of(*builtin, formatFace = true, plugins = false)), "builtin")
         assertContains(refused(of(*args, formatFace = true)), "dwf-runtime pull")
         assertContains(refused(of(*args, "--watchface", ".Plain")), "only on a watch")
         assertContains(
@@ -422,6 +432,13 @@ val AgloseLaunchTest by testSuite {
           refused(of(*args, "--watchface", ".P", form = ApkFormFactor.WEAR, watchFaces = false)),
           "no watch faces",
         )
+      }
+
+      test("a watch's tiles are drawn by the simulator's renderers when asked") {
+        val args = arrayOf("a.apk", "--wear-renderers")
+        assertTrue("--wear-renderers" in bridge(*args, form = ApkFormFactor.WEAR))
+        val phone = of(*args, "--backend", "aglose", form = ApkFormFactor.PHONE)
+        assertContains(assertIs<AgloseLaunch.Refused>(phone).message, "only on a watch")
       }
 
       test("a headset, AI glasses and a car run where the build has them") {

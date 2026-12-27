@@ -81,6 +81,7 @@ def main():
         shows("a widget in a tile's place", "NextTaskWidget tile", "Next task", "Buy milk")
         shows("a small widget", "ProgressWidget", "3 of 7 done")
         said("tile remove")
+        said("tile remove TasksTile")  # not on the screen
         got = said("tile")
         check("nothing is left after tile remove", "android-simulator" not in got, got)
         said("quit")

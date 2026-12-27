@@ -5,6 +5,10 @@ Draws faces in the Watch Face Format on apksim's watch with the simulator's own 
 own, as the runtime on a real watch is: `watchface show FACE.apk` finds its service.
 
 ```sh
+# In the distribution. It compiles the face first, with compose-preview's lib-rcjvm.
+android-simulator FACE.apk --backend aglose --dwf-runtime builtin
+
+# Or by hand:
 ./gradlew :simulator-apksim-plugin-wff-runtime:jar
 apksim --device watch --plugin wff-runtime.jar \
   --jvm -Dcomposeai.simulator.dwfDir=COMPILED_DIR --control 7400 APP.apk
@@ -21,8 +25,6 @@ Needs an apksim whose plugins share `org.json` and `org.xmlpull` with the runtim
 
 Not done:
 
-- The compile step is separate, so a face is not compiled when it is shown.
-- Faces with analog hands: the compiler writes the image they are drawn into as a PNG, which Android
-  decodes read-only, so the player stops. The document must declare that image empty.
+- Only the face of the launch is compiled, not another that `watchface set` names later.
 - Flavors, taps on parts of the document, and the highlight in a face editor.
-- Not in the distribution, and not compared with a watch.
+- Not compared with a watch, and no CI check draws a face.
