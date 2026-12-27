@@ -379,7 +379,8 @@ public final class SoLoaderHost {
    * Loads [library]'s {@code DT_NEEDED} libraries that are on {@code java.library.path}, theirs
    * first. The dynamic linker searches neither {@code java.library.path} nor another provisioned
    * directory, but takes a needed library that is already loaded by its name; one that is not on
-   * the path (libc, libm) is left to it, and so is one already linked ({@link #BOUND}).
+   * the path (libc, libm) is left to it, and so is one already linked ({@link #BOUND}), unless
+   * [library] would run its {@code JNI_OnLoad} as its own ({@link #borrowedOnLoad}).
    */
   static void loadDependencies(File library, Set<String> visiting) {
     if (!visiting.add(library.getAbsolutePath())) return;
@@ -392,6 +393,72 @@ public final class SoLoaderHost {
       System.load(path);
       DEPENDENCIES.add(path);
     }
+    File borrowed = borrowedOnLoad(library);
+    if (borrowed != null) System.load(borrowed.getAbsolutePath());
+  }
+
+  /**
+   * The {@link #BOUND} library whose {@code JNI_OnLoad} the JVM will run for [library], which has
+   * none of its own, or null. The JVM looks it up with {@code dlsym}, which goes on to a library's
+   * dependencies, breadth first. That runs it under the wrong library's name: libhermes.so has
+   * none and needs libfbjni.so, whose {@code JNI_OnLoad} finds {@code ThreadScopeSupport}, whose
+   * {@code <clinit>} loads "fbjni". The JVM does not know that load for its own, so it runs the
+   * same {@code JNI_OnLoad} again inside itself, and libc++ aborts the process ("recursive
+   * initialization", the Status app). Loaded under its own name first, the inner load returns at
+   * once, and the later borrowed run finds everything initialized.
+   */
+  static File borrowedOnLoad(File library) {
+    if (BOUND.isEmpty()) return null;
+    Set<String> seen = new HashSet<>();
+    java.util.ArrayDeque<File> queue = new java.util.ArrayDeque<>();
+    queue.add(library);
+    while (!queue.isEmpty()) {
+      File next = queue.remove();
+      if (!seen.add(next.getName())) continue;
+      if (definesOnLoad(next)) {
+        return !next.equals(library) && BOUND.contains(canonicalPath(next)) ? next : null;
+      }
+      for (String needed : neededLibraries(next)) {
+        File dependency = onLibraryPath(needed);
+        if (dependency != null) queue.add(dependency);
+      }
+    }
+    return null;
+  }
+
+  /** Whether a 64-bit little-endian ELF library exports a {@code JNI_OnLoad} of its own. */
+  static boolean definesOnLoad(File library) {
+    byte[] onLoad = "JNI_OnLoad\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    try (RandomAccessFile raf = new RandomAccessFile(library, "r");
+        FileChannel channel = raf.getChannel()) {
+      ByteBuffer elf =
+          channel.map(FileChannel.MapMode.READ_ONLY, 0, channel.size()).order(ByteOrder.LITTLE_ENDIAN);
+      if (elf.limit() < 64 || elf.getInt(0) != 0x464c457f || elf.get(4) != 2 || elf.get(5) != 1) {
+        return false;
+      }
+      long shoff = elf.getLong(0x28);
+      int shentsize = elf.getShort(0x3a) & 0xffff;
+      int shnum = elf.getShort(0x3c) & 0xffff;
+      for (int i = 0; i < shnum; i++) {
+        int section = (int) (shoff + (long) i * shentsize);
+        if (elf.getInt(section + 4) != 11) continue; // SHT_DYNSYM
+        long symbols = elf.getLong(section + 24);
+        long size = elf.getLong(section + 32);
+        int strings = (int) (shoff + (long) elf.getInt(section + 40) * shentsize);
+        long names = elf.getLong(strings + 24);
+        for (long at = symbols; at + 24 <= symbols + size; at += 24) {
+          if (elf.getShort((int) at + 6) == 0) continue; // SHN_UNDEF: imported, not defined
+          int name = (int) (names + (elf.getInt((int) at) & 0xffffffffL));
+          int match = 0;
+          while (match < onLoad.length && elf.get(name + match) == onLoad[match]) match++;
+          if (match == onLoad.length) return true;
+        }
+        return false;
+      }
+    } catch (IOException | RuntimeException e) {
+      // Not readable as an ELF library, as in {@link #neededLibraries}.
+    }
+    return false;
   }
 
   /** [fileName] in a {@code java.library.path} directory, or null. */
