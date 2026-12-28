@@ -23,6 +23,14 @@
     "sha256": "a203a722244299e7b044108daa7f9f9d12e835d9cd0dd64347d39a22204dbbb2",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/samples/inspected/MainActivity.kt"
   },
+  "samples:pushedface/dwf__raw_watchface": {
+    "captureLabel": "",
+    "functionName": "watchface",
+    "module": "samples:pushedface",
+    "renderBasename": "dwf__raw_watchface.png",
+    "sha256": "8aa5576f245ff58bbdbe9a9377d786fbc4e2c81613ed8794d32d713996625057",
+    "sourceFile": "src/first/res/raw/watchface.xml"
+  },
   "samples:redraw/activity__MainActivity": {
     "captureLabel": "",
     "functionName": "MainActivity",
