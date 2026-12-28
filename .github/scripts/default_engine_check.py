@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """What a launch that names no engine runs on, and what a client then does to the app.
 
-    default_engine_check.py --cli CLI --desktop APK --adaptive APK
+    default_engine_check.py --cli CLI --desktop APK --adaptive APK --gl APK
 
 On Linux that is apksim: the app's life cycle, the screen's power, a page and a share it leaves for, and the fold, on
-the real engine. A launch and a scenario that apksim cannot run go to Robolectric and say so.
+the real engine, and a GLSurfaceView (it needs the host's libEGL). A launch and a scenario that apksim cannot run go to
+Robolectric and say so.
 """
 
 import argparse
@@ -81,6 +82,13 @@ def fold(cli, apk, log):
         sim.cmd("posture", value="flat")
 
 
+def gl(cli, apk, log):
+    """OpenGL ES from Java alone: the sample says on the screen what draws it."""
+    with Simulator([apk], cli=[cli], args=["--headless"], log=log) as sim:
+        assert sim.info()["backend"] == "aglose", sim.info()
+        sim.wait_for("OpenGL ES", timeout=30)
+
+
 def robolectric(cli, apk, log):
     """An API level that apksim does not have."""
     with Simulator([apk], cli=[cli], args=["--headless", "--sdk", "36"], log=log) as sim:
@@ -94,10 +102,11 @@ def main():
     parser.add_argument("--cli", required=True)
     parser.add_argument("--desktop", required=True, help="samples/desktop's APK")
     parser.add_argument("--adaptive", required=True, help="samples/adaptive's APK")
+    parser.add_argument("--gl", required=True, help="samples/gl's APK")
     parser.add_argument("--logs", default=tempfile.mkdtemp(prefix="default-engine-"))
     args = parser.parse_args()
     os.makedirs(args.logs, exist_ok=True)
-    checks = {life: args.desktop, fold: args.adaptive, robolectric: args.desktop}
+    checks = {life: args.desktop, fold: args.adaptive, gl: args.gl, robolectric: args.desktop}
     failed = 0
     with ThreadPoolExecutor(2) as pool:
         runs = {

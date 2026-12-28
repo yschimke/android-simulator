@@ -256,6 +256,9 @@ What to know of the default:
   cache (`~/.cache/composeai/simulator/aglose-apksim`), as the [install action](TESTING.md) does.
 - **The screen without `--qualifiers`** is a phone of 822x1782 at density 2 (411x891 dp); Robolectric's is
   540x960. So screenshots differ from those taken before: golden images need the same backend each time.
+- **An app that draws with OpenGL ES needs Mesa** on the machine, as it does on Robolectric:
+  `apt-get install libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri` on Debian and Ubuntu. Without it the
+  app runs and the surface stays empty.
 - `--desktop` is on Robolectric unless [asked for on apksim](#a-desktop-app-on-apksim).
 - `check`, `compare`'s other side, `scenario` (the subcommand) and `shots` stay on Robolectric unless
   their own option says otherwise.

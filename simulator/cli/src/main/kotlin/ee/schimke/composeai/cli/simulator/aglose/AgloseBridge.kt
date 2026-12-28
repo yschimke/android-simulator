@@ -1109,6 +1109,9 @@ internal class AgloseBridge(
           listOf("--status-bar", "off", "--nav-bar", "off") +
           // The simulator's default too: a request is granted, not left waiting.
           listOf("--permissions", value("--permissions") ?: "grant") +
+          // Else `android.opengl` draws nothing in an app without native code. Without the host's
+          // library it draws nothing either way.
+          listOf("--gles", "on") +
           passed(rest) +
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.

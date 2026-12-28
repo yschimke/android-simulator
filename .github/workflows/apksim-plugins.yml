@@ -56,14 +56,15 @@ jobs:
           :simulator-apksim-plugin-play-services:jar
           :simulator-apksim-plugin-wear-renderers:jar :samples:wearsysui:assembleDebug
           :simulator-cli:installDist :samples:desktop:assembleDebug :samples:adaptive:assembleDebug
+          :samples:gl:assembleDebug
 
       - name: Build the Play services plugin's test apps
         run: >-
           ./gradlew -p simulator/apksim-plugins/play-services/testapps
           assembleDebug assembleDebugAndroidTest
 
-      - name: Install Expat's headers, for apksim's native libraries
-        run: .github/scripts/apt-install.sh libexpat1-dev
+      - name: Install Expat's headers, for apksim's native libraries, and Mesa's OpenGL ES
+        run: .github/scripts/apt-install.sh libexpat1-dev libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
 
       - name: Build apksim
         env:
@@ -81,6 +82,7 @@ jobs:
             --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
             --desktop samples/desktop/build/outputs/apk/debug/desktop-debug.apk \
             --adaptive samples/adaptive/build/outputs/apk/debug/adaptive-debug.apk \
+            --gl samples/gl/build/outputs/apk/debug/gl-debug.apk \
             --logs build/apksim-plugins/default-engine
 
       - name: The inspect plugin
