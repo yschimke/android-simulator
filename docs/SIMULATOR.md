@@ -282,10 +282,11 @@ the `PATH`, in Playwright's folders or named in `APKSIM_CHROMIUM`; without one t
 stand-in that shows no page.
 
 Both halves come from [releases of our fork](https://github.com/yschimke/apksim/releases). The
-client is built in, pinned by the version catalog. apksim's own build (`AgloseInstall`, Linux x86-64
-and arm64, about 420 MB) is downloaded on first use, checked against its SHA-256 and kept in
-`~/.cache/composeai/simulator/aglose-apksim`; `android-simulator aglose-bridge --install` fetches it
-ahead of time. On a Mac, or for another build, name its launcher in
+client is built in, pinned by the version catalog. apksim's own build (`AgloseInstall`; about
+420 MB for Linux x86-64 and arm64, 350 MB for Apple silicon Macs) is downloaded on first use,
+checked against its SHA-256 and kept in `~/.cache/composeai/simulator/aglose-apksim`;
+`android-simulator aglose-bridge --install` fetches it ahead of time. There is none for an Intel
+Mac. To run another build, name its launcher in
 `ANDROID_SIMULATOR_AGLOSE_APKSIM`.
 
 To try work in the fork before it is in one of those builds (Linux only), build a commit, a branch

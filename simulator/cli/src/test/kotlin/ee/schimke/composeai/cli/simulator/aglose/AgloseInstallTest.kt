@@ -46,7 +46,10 @@ val AgloseInstallTest by testSuite {
           "network",
         )
         assertNull(offline.unavailable())
-        assertContains(AgloseInstall(platform = "macos-arm64").unavailable()!!, "macos-arm64")
+        assertContains(AgloseInstall(platform = "macos-x86_64").unavailable()!!, "macos-x86_64")
+        for (platform in listOf("linux-x86_64", "linux-arm64", "macos-arm64")) {
+          assertNull(AgloseInstall(platform = platform).unavailable())
+        }
       }
     }
 }

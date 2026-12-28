@@ -76,7 +76,10 @@ internal class AgloseInstall(
     private const val VERSION = "2026.12.28"
     private const val TAG = "linux-$VERSION"
 
-    /** From the release's `SHA256SUMS`. The client pinned in the version catalog drives these. */
+    /**
+     * From the release's `SHA256SUMS`, and the Mac build's own `.sha256` beside it. The client
+     * pinned in the version catalog drives these.
+     */
     val BUILDS: Map<String, Build> =
       mapOf(
         "linux-x86_64" to
@@ -90,6 +93,12 @@ internal class AgloseInstall(
             "apksim-fork-$VERSION-linux-arm64",
             "ffdfdcc1f87391dc1e9aa0bf2e78e76a329b7e1618cbda42a9a37afc169d1da7",
             megabytes = 423,
+          ),
+        "macos-arm64" to
+          Build(
+            "apksim-fork-$VERSION-macos-arm64",
+            "a45d3bcaa8be023ce50b1ba6a78301d0f14a298197832b78d4152e5dc960d5a4",
+            megabytes = 348,
           ),
       )
   }

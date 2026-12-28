@@ -1259,7 +1259,7 @@ protocol on stdio. `android-simulator <app.apk> --backend aglose` runs this with
 ordinary options.
 
 --install            download the apksim build this version uses, print its launcher, and exit;
-                     otherwise the first launch downloads it (about 420 MB; Linux only)
+                     otherwise the first launch downloads it (350 to 430 MB; Linux and Apple silicon Macs)
 --apksim <launcher>  another apksim's launcher script; or ANDROID_SIMULATOR_AGLOSE_APKSIM
 --device NAME        apksim's device: phone (default), tablet, foldable, wear, 411x891@2, ...
 --device-kind KIND   watch or tv: what a --device that is only a size is, besides a phone or a tablet
