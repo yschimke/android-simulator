@@ -47,7 +47,7 @@ COMPOSE_PREVIEW_SIMULATOR_JAVA=/path/to/jdk-21 \
   xvfb-run -a -s "-screen 0 1400x900x24" samples/desktop/usability/run.sh build/desktop-usability
 ```
 
-`ANDROID_SIMULATOR_BACKEND=aglose` runs the same check with the app on apksim (Linux).
+On Linux the app runs on apksim; `ANDROID_SIMULATOR_BACKEND=robolectric` runs the same check on the simulator.
 
 It prints a line per check (also in `results.txt`) and keeps a screenshot of each step. The app's
 links go to a stand-in `xdg-open` that logs them (`opener.log`), and its data to a fresh profile.

@@ -259,7 +259,9 @@ What to know of the default:
 - **An app that draws with OpenGL ES needs Mesa** on the machine, as it does on Robolectric:
   `apt-get install libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri` on Debian and Ubuntu. Without it the
   app runs and the surface stays empty.
-- `--desktop` is on Robolectric unless [asked for on apksim](#a-desktop-app-on-apksim).
+- `--desktop` is on apksim too, [except where an app would lose something](#a-desktop-app-on-apksim).
+- **An app with no activity to start** is on Robolectric: a media app that a car's own player shows, or
+  complications alone. An app of tiles alone starts at apksim's watch face, its tiles beside it.
 - `check`, `compare`'s other side, `scenario` (the subcommand) and `shots` stay on Robolectric unless
   their own option says otherwise.
 
@@ -5812,26 +5814,33 @@ real desktop input.
 
 ### A desktop app on apksim
 
-On Linux, `--backend aglose` (or `ANDROID_SIMULATOR_BACKEND=aglose`) runs the app of the same window on
-[aglose's apksim](#apksim-the-default-on-linux):
+On Linux the app of this window runs on [aglose's apksim](#apksim-the-default-on-linux), like any other launch:
 
 ```
-android-simulator --desktop app.apk --backend aglose
-android-simulator desktop install app.apk -- --backend aglose   # every launch from the menu
+android-simulator --desktop app.apk
+android-simulator --desktop app.apk --backend robolectric            # this repository's own simulator
+android-simulator desktop install app.apk -- --backend robolectric   # for every launch from the menu
 ```
+
+A launch that names no backend stays on Robolectric, and says why, for an app that
+
+- can record sound (`RECORD_AUDIO`), since apksim does not hear this computer's microphone;
+- has data here that the simulator's Android keystore encrypted, which apksim cannot take over;
+- is opened from the computer's menu before apksim's build (about 420 MB) is on it. The build is fetched meanwhile, and
+  the next launch has it. `desktop install` fetches it first.
 
 The window, the sandbox and its proxy, links, shares, file pickers, the clipboard, `--control stdio` and the options of
 this section are the same. The differences:
 
 - **The data is apksim's own.** Each engine keeps an app's data in its own layout, so apksim's is in `apksim/` inside
   the app's profile. The first launch there starts from a copy of the data that the simulator kept, which stays as it
-  is; from then on each has its own. An app whose data the simulator's Android keystore encrypted starts new, and the
-  launch says so. `apksim/state` holds the converted classes, about 55 MB for a small app, so a later start is quick.
+  is; from then on each has its own. With `--backend aglose`, an app whose data the simulator's Android keystore encrypted
+  starts new, and the launch says so. `apksim/state` holds the converted classes, about 55 MB for a small app, so a later start is quick.
 - **A phone app only.** A watch, TV, car, headset or glasses app, `--device`, `--project`, `--pair`, `--adb`, `--scenario`
-  and `--install`, and an app opened from a simulator server, are refused with `--backend aglose`. With the
-  variable they stay in this simulator, and the launch says why. A desk clock is always this simulator's.
+  and `--install`, and an app opened from a simulator server, are refused with `--backend aglose`. Without
+  it they stay in this simulator, and the launch says why. A desk clock is always this simulator's.
 - **No home screen.** When Back or Home leaves the app, apksim shows a screen that a click leaves for the app again.
-- **The camera and the microphone** are apksim's own test ones, not this computer's.
+- **The microphone** is apksim's own test one. The camera is this computer's, allowed and shown as in the simulator.
 - **What the window's menus ask that apksim has no command for** is refused in the status line.
 
 ### The 3D device view

@@ -333,7 +333,7 @@ class WebPreviewShots {
       listOf(
         SimulatorBackendV1(
           "aglose",
-          "apksim (experimental)",
+          "apksim",
           "aglose's apksim, on Android 37's framework: no sound or home screen",
           SimulatorDevice.entries.map { it.id } - SimulatorDevice.QUEST.id,
           sdk = 37,

@@ -142,6 +142,31 @@ val SimulatorAppRegistryTest by testSuite {
         assertNull(SimulatorAppRegistry.inspectApk(neither))
       }
 
+      test("an app without a launcher's activity, a car screen or a tile has no screen") {
+        fun app(extra: String): File {
+          val out = java.io.ByteArrayOutputStream()
+          java.util.zip.ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("AndroidManifest.xml"))
+            zip.write(SimulatorFixtures.binaryManifest("com.example.app", extra))
+            zip.closeEntry()
+          }
+          return File(dir.toFile(), "screen.apk").apply { writeBytes(out.toByteArray()) }
+        }
+        val screens =
+          listOf(
+            "android.intent.category.LAUNCHER",
+            "android.intent.category.LEANBACK_LAUNCHER",
+            "androidx.car.app.CarAppService",
+            "androidx.wear.tiles.action.BIND_TILE_PROVIDER",
+          )
+        for (name in screens) assertFalse(SimulatorAppRegistry.hasNoScreen(app(name)), name)
+        assertTrue(
+          SimulatorAppRegistry.hasNoScreen(app("android.media.browse.MediaBrowserService")),
+        )
+        val unreadable = File(dir.toFile(), "unreadable.apk").apply { writeText("no zip") }
+        assertFalse(SimulatorAppRegistry.hasNoScreen(unreadable), "that is for the start to say")
+      }
+
       test("an APK's framework is read from its file names") {
         fun apk(name: String, vararg entries: String): File {
           val out = java.io.ByteArrayOutputStream()

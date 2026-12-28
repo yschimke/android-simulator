@@ -8,8 +8,13 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
+import android.hardware.camera2.CameraAccessException;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
 import android.net.Uri;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -29,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,7 +44,7 @@ import org.json.JSONObject;
 
 /**
  * Tells the bridge what the app asks of the system that a desktop does: open a link, write a mail, share, pick a file or
- * a place to save one, and what the app copies. Each is a line {@value #MARK} and JSON on stderr, in the shape of the
+ * a place to save one, use the camera, and what the app copies. Each is a line {@value #MARK} and JSON on stderr, in the shape of the
  * simulator's own events. {@code hostpick} answers a picker, and {@code hostclip} sets the clipboard.
  */
 public final class HostPlugin implements ApksimPlugin {
@@ -85,6 +91,7 @@ public final class HostPlugin implements ApksimPlugin {
     context.addCommand("hostclip", this::clip);
     ClipboardManager clipboard = app.getSystemService(ClipboardManager.class);
     clipboard.addPrimaryClipChangedListener(() -> copied(clipboard));
+    watchCameras(app.getSystemService(CameraManager.class));
   }
 
   private boolean started(Activity from, Intent intent, ResultCallback callback) {
@@ -280,6 +287,42 @@ public final class HostPlugin implements ApksimPlugin {
     waiting.remove(Integer.parseInt(id));
     picker.callback.deliver(result == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, result);
     return answer;
+  }
+
+  // ---- the camera -------------------------------------------------------------------------------
+
+  /** Says when the first camera opens and the last one closes. */
+  private void watchCameras(CameraManager cameras) {
+    if (cameras == null) return;
+    Set<String> open = new HashSet<>();
+    cameras.registerAvailabilityCallback(new CameraManager.AvailabilityCallback() {
+      @Override
+      public void onCameraUnavailable(String id) {
+        if (open.add(id) && open.size() == 1) camera("open", facing(cameras, id));
+      }
+
+      @Override
+      public void onCameraAvailable(String id) {
+        if (open.remove(id) && open.isEmpty()) camera("closed", null);
+      }
+    }, new Handler(Looper.getMainLooper()));
+  }
+
+  private void camera(String state, String facing) {
+    JSONObject event = new JSONObject();
+    put(event, "event", "camera");
+    put(event, "state", state);
+    put(event, "facing", facing);
+    say(event);
+  }
+
+  private static String facing(CameraManager cameras, String id) {
+    try {
+      Integer facing = cameras.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
+      return facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT ? "front" : "back";
+    } catch (CameraAccessException | IllegalArgumentException e) {
+      return "back";
+    }
   }
 
   // ---- the clipboard ----------------------------------------------------------------------------

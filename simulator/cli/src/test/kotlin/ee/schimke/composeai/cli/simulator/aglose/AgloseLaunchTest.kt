@@ -492,6 +492,19 @@ val AgloseLaunchTest by testSuite {
         assertEquals(started(), assertIs<AgloseLaunch.Aglose>(phone).bridgeArgs)
       }
 
+      test("an app with nothing to start begins at the watch face, or runs on the simulator") {
+        val none = AgloseLaunch.Traits(starts = false)
+        val tiles = bridge("a.apk", form = ApkFormFactor.WEAR, traits = none.copy(tiles = true))
+        assertTrue(tiles.containsAll(listOf("--launcher", "--no-activity")), "$tiles")
+        val complications = of("a.apk", form = ApkFormFactor.WEAR, traits = none)
+        assertIs<AgloseLaunch.Simulator>(complications)
+        // A media app, which the car's own player shows.
+        val car = of("a.apk", "--backend", "aglose", form = ApkFormFactor.CAR, traits = none)
+        assertContains(assertIs<AgloseLaunch.Refused>(car).message, "no activity to start")
+        val cars = AgloseLaunch.Traits(carApp = true, starts = false)
+        assertTrue("--car" in bridge("a.apk", form = ApkFormFactor.CAR, traits = cars))
+      }
+
       test("the flag refuses what apksim cannot do, by name") {
         fun refused(vararg args: String, form: ApkFormFactor = ApkFormFactor.PHONE) =
           assertIs<AgloseLaunch.Refused>(of(*args, "--backend", "aglose", form = form)).message

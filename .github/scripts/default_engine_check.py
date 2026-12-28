@@ -5,7 +5,7 @@
 
 On Linux that is apksim: the app's life cycle, the screen's power, a page and a share it leaves for, and the fold, on
 the real engine, and a GLSurfaceView (it needs the host's libEGL). A launch and a scenario that apksim cannot run go to
-Robolectric and say so.
+Robolectric and say so. With a display (or xvfb-run) the app starts in a desktop window too.
 """
 
 import argparse
@@ -89,6 +89,13 @@ def gl(cli, apk, log):
         sim.wait_for("OpenGL ES", timeout=30)
 
 
+def window(cli, apk, log):
+    """The app in a desktop window, which needs a display."""
+    with Simulator([apk], cli=[cli], args=["--desktop", "--no-profile", "--no-sandbox"], log=log) as sim:
+        assert sim.info()["backend"] == "aglose", sim.info()
+        assert sim.cmd("desktop")["framesPainted"] > 0
+
+
 def robolectric(cli, apk, log):
     """An API level that apksim does not have."""
     with Simulator([apk], cli=[cli], args=["--headless", "--sdk", "36"], log=log) as sim:
@@ -107,6 +114,8 @@ def main():
     args = parser.parse_args()
     os.makedirs(args.logs, exist_ok=True)
     checks = {life: args.desktop, fold: args.adaptive, gl: args.gl, robolectric: args.desktop}
+    if os.environ.get("DISPLAY"):
+        checks[window] = args.desktop
     failed = 0
     with ThreadPoolExecutor(2) as pool:
         runs = {

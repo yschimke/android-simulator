@@ -1002,7 +1002,7 @@ internal class AgloseBridge(
     const val KIND = "--device-kind"
     private val SURFACES = setOf("auto", "xr", "glasses")
     private val NO_CAMERA = setOf("wear", "watch", "tv")
-    private const val NO_ACTIVITY = "--no-activity"
+    const val NO_ACTIVITY = "--no-activity"
     private const val ANIMATOR_SCALE = "animator_duration_scale"
     const val CLOCK = "--clock"
     const val TIME_ZONE = "--timezone"
@@ -1115,7 +1115,7 @@ internal class AgloseBridge(
           passed(rest) +
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.
-          listOf(NO_ACTIVITY).filter { "--watchface" in rest || CAR in rest } +
+          listOf(NO_ACTIVITY).filter { it in rest || "--watchface" in rest || CAR in rest } +
           listOf("--launcher", GLASSES).filter { it in rest } +
           listOf(AgloseGoogle.WEARABLE).filter { playServices && takes(launcher, it) } +
           (if (playServices) listOf(PLUGIN, plugin(AgloseGoogle.PLUGIN).path) else emptyList()) +

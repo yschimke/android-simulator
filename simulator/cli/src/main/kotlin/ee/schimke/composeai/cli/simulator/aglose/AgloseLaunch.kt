@@ -36,6 +36,10 @@ internal sealed interface AgloseLaunch {
     val projectedActivity: String? = null,
     /** It has a Car App Library service, for a car's host to show. */
     val carApp: Boolean = false,
+    /** It has an activity that a launcher starts, or is a home app. */
+    val starts: Boolean = true,
+    /** It has a tile, which a watch's own screens show. */
+    val tiles: Boolean = false,
   )
 
   private open class Unsupported(message: String) : Exception(message)
@@ -52,8 +56,14 @@ internal sealed interface AgloseLaunch {
     const val BACKEND = "aglose"
     private const val FLAG = "--backend"
 
-    /** A desktop app runs on apksim when asked to, by [AgloseDesktop]. */
+    /** A desktop app's launch is [AgloseDesktop]'s; one that it left alone is not for apksim. */
     private const val DESKTOP = "--desktop"
+
+    /**
+     * Whether a launch that names no backend is apksim's here: on Linux only, as a Mac's build is
+     * not ready for it.
+     */
+    fun byDefault(): Boolean = System.getProperty("os.name").equals("Linux", true)
 
     fun of(
       args: List<String>,
@@ -92,11 +102,7 @@ internal sealed interface AgloseLaunch {
       },
       /** Why its scenario cannot run on apksim, for a launch that did not ask for it by name. */
       scenario: () -> String? = { null },
-      /**
-       * Whether a launch that names no backend is apksim's here: on Linux only, as a Mac's build is
-       * not ready for it.
-       */
-      byDefault: () -> Boolean = { System.getProperty("os.name").equals("Linux", true) },
+      byDefault: () -> Boolean = ::byDefault,
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }
@@ -419,9 +425,21 @@ internal sealed interface AgloseLaunch {
       if (beside.isNotEmpty() && (shape == ApkFormFactor.GLIMMER || shape == ApkFormFactor.CAR)) {
         throw Unsupported("apksim runs one app on a ${shape.id} device")
       }
-      val traits =
-        if (shape == null || shape == ApkFormFactor.PHONE || shape in SURFACES) traitsOf(file)
-        else Traits()
+      val traits = traitsOf(file)
+      // An app of tiles alone is found beside the watch face. One of complications alone is not:
+      // the
+      // simulator puts them on its face, apksim on none.
+      val nothingToStart =
+        !traits.starts &&
+          face == null &&
+          traits.projectedActivity == null &&
+          !(shape == ApkFormFactor.CAR && traits.carApp)
+      if (nothingToStart) {
+        if (!traits.tiles || !watchScreens() || beside.isNotEmpty()) {
+          throw Unsupported("the app has no activity to start")
+        }
+        launcher = true
+      }
       if (display.watch && shape != ApkFormFactor.WEAR) {
         throw Unsupported("apksim takes `round` and `watch` in --qualifiers only for a watch's app")
       }
@@ -471,6 +489,7 @@ internal sealed interface AgloseLaunch {
         display.appearance?.let { addAll(listOf("--appearance", it)) }
         fontScale?.let { addAll(listOf("--font-scale", it)) }
         if (launcher) add("--launcher")
+        if (nothingToStart) add(AgloseBridge.NO_ACTIVITY)
         face?.let { addAll(listOf("--watchface", it)) }
         if (builtin) add(AgloseBridge.FACE_PLAYER)
         addAll(network)
@@ -488,7 +507,7 @@ internal sealed interface AgloseLaunch {
         if (traits.projectedActivity != null) {
           if (shape == ApkFormFactor.GLIMMER) {
             addAll(listOf("--activity", traits.projectedActivity))
-          } else if (shape != ApkFormFactor.XR && shape != ApkFormFactor.CAR) {
+          } else if (shape == null || shape == ApkFormFactor.PHONE) {
             if (glasses()) add(AgloseBridge.GLASSES)
           }
         }
@@ -651,9 +670,17 @@ internal sealed interface AgloseLaunch {
         signals.components.any {
           it.kind == "service" && ApkFormFactor.CAR_APP_SERVICE in it.actions
         },
+        starts = signals.components.any { c -> c.categories.any { it in STARTED } },
+        tiles = signals.components.any { TILE in it.actions },
       )
     }
       .getOrDefault(Traits())
+
+    private const val TILE = "androidx.wear.tiles.action.BIND_TILE_PROVIDER"
+
+    /** The categories of an activity apksim starts by itself. */
+    private val STARTED =
+      listOf("LAUNCHER", "LEANBACK_LAUNCHER", "HOME").map { "android.intent.category.$it" }
 
     /** The form factors that need a device of apksim's own, and its `--device` for each. */
     private val SURFACES =

@@ -24,6 +24,13 @@ internal object AgloseDesktopData {
   fun of(profile: DesktopProfile): DesktopProfile = DesktopProfile(File(profile.dir, FOLDER))
 
   /**
+   * Whether an app has data in [simulator] that [adopt] cannot take over, and none on [apksim] yet:
+   * a move there would sign the person out of it.
+   */
+  fun staysBehind(simulator: DesktopProfile, apksim: DesktopProfile): Boolean =
+    !apksim.hasSnapshot() && simulator.hasSnapshot() && hasKeys(File(simulator.snapshot, KEYS))
+
+  /**
    * Copies [simulator]'s data of the app [pkg] into [apksim], when that has none. Returns what to
    * tell the person, or null when there was nothing to copy.
    */

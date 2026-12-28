@@ -34,6 +34,12 @@ internal class AgloseInstall(
       "there is no apksim build for ${platform ?: "this machine"} (only for " +
         "${builds.keys.joinToString()}); name one with ${AgloseBridge.LAUNCHER_ENV}"
 
+  /** Whether [launcher] would have to download the build first. */
+  fun missing(): Boolean {
+    val build = builds[platform] ?: return false
+    return !File(File(root, build.name), "apksim").canExecute()
+  }
+
   /** The pinned build's launcher script, downloading the build when it is not here yet. */
   fun launcher(): File {
     unavailable()?.let { error(it) }

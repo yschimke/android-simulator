@@ -287,8 +287,8 @@ another (`"backend": "aglose"`, in a project's config too) or, for the apps that
 `SIM_DEFAULT_BACKEND` does. Such a session still runs on this simulator where the default cannot run
 it, or would leave out something the app was set up with: an embed, a phone and watch pair, a device
 started later, a handoff, an adb device, kept app data, another API level, a device it cannot be, a
-`fixture` or `responders`, `httpProxy` or `proxyCaPem`, a face without code, or a backend that is
-unavailable. `sim-web` logs which and why, and the start's answer names the `backend` that runs. `"backend":
+`fixture` or `responders`, `httpProxy` or `proxyCaPem`, a face without code, an app with no
+activity to start, or a backend that is unavailable. `sim-web` logs which and why, and the start's answer names the `backend` that runs. `"backend":
 "simulator"` asks for this simulator, in a start or in an app's config. With a default set, the page has
 no menu for it unless `?backend=` is in the URL.
 
@@ -299,8 +299,8 @@ port in the jail, passes each connection to that proxy, and gives the app's VM t
 ignores them has no network: one that opens a socket itself, looks a name up or sets `Proxy.NO_PROXY`,
 and a WebView's pages.
 
-There are two, both experimental, both on Linux with the sandbox on, and neither related to the
-other but in name.
+There are two, both on Linux with the sandbox on, and neither related to the other but in name. The
+second is experimental.
 
 **`aglose`** is [aglose's apksim](SIMULATOR.md#apksim-the-default-on-linux), the engine of
 `android-simulator --backend aglose`: a phone, a watch, a TV, a car, an XR headset or AI glasses.
