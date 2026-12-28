@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.33.0](https://github.com/yschimke/android-simulator/compare/v1.32.0...v1.33.0) (2026-12-28)
+
+
+### Features
+
+* **service:** give apksim sessions the jail's network, and a setting for the default backend ([#877](https://github.com/yschimke/android-simulator/issues/877)) ([93b11ed](https://github.com/yschimke/android-simulator/commit/93b11eddcd589ce915271293bc15088fa74c1369))
+* **simulator:** download apksim on Apple silicon Macs too ([#881](https://github.com/yschimke/android-simulator/issues/881)) ([5febb19](https://github.com/yschimke/android-simulator/commit/5febb19998271cd4fd215dc351c3b299920142db))
+* **simulator:** move the aglose backend to our Linux build 2026.12.28 ([#876](https://github.com/yschimke/android-simulator/issues/876)) ([5a16f4d](https://github.com/yschimke/android-simulator/commit/5a16f4d56e835062639d0559c91625eb5aae256e))
+* **simulator:** run --desktop apps on the aglose backend ([#879](https://github.com/yschimke/android-simulator/issues/879)) ([7a59f63](https://github.com/yschimke/android-simulator/commit/7a59f637c0df53645f7682ccd0e8b747fc03b5a3))
+* **simulator:** run apps on apksim by default on Linux ([#880](https://github.com/yschimke/android-simulator/issues/880)) ([0401574](https://github.com/yschimke/android-simulator/commit/0401574c90d3eb25e9dc4dbc32e296c1fc405731))
+
+
+### Bug Fixes
+
+* **simulator:** draw OpenGL ES from Java on the default engine ([#883](https://github.com/yschimke/android-simulator/issues/883)) ([b3e6385](https://github.com/yschimke/android-simulator/commit/b3e63858278ed5cd6616c0a19c1c879d4c557580))
+
 ## [1.32.0](https://github.com/yschimke/android-simulator/compare/v1.31.0...v1.32.0) (2026-12-27)
 
 
