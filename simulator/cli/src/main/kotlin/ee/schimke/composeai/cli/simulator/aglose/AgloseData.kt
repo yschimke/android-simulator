@@ -1,6 +1,8 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import java.io.File
 import java.util.Base64
+import java.util.zip.ZipFile
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -357,6 +359,16 @@ internal class AgloseData(
       )
     private val CONTENT = CONTENT_OPS.values.flatten().toSet() + setOf("op", "uri")
     private val OPS = listOf("list", "get", "set", "remove", "clear")
+
+    /** Whether an apksim build can run the plugin: it needs only a plugin's one control command. */
+    fun available(launcher: File): Boolean = runCatching {
+      ZipFile(File(launcher.canonicalFile.parentFile, "work/apksim.jar")).use { jar ->
+        val context = jar.getEntry("dev/apksim/plugin/PluginContext.class")
+        "(Ldev/apksim/plugin/CommandHandler;)V" in
+          jar.getInputStream(context).readBytes().decodeToString()
+      }
+    }
+      .getOrDefault(false)
 
     val FIELDS =
       mapOf(
