@@ -61,6 +61,7 @@ val AgloseSeveralAppsTest by testSuite {
         fun error(request: String) = reply(request).string("error").orEmpty()
         assertContains(error("""{"cmd":"clearData","device":"phone/com.wallet"}"""), "at once")
         assertContains(error("""{"cmd":"snapshot","save":"x"}"""), "several apps")
+        assertContains(error("""{"cmd":"forceStop"}"""), "several apps")
         assertContains(
           error("""{"cmd":"startActivity","action":"a","forceStop":true}"""),
           "forceStop",

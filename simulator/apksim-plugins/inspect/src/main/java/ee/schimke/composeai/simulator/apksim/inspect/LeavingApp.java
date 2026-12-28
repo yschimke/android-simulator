@@ -139,8 +139,8 @@ final class LeavingApp {
       Uri one = what.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
       if (one != null) files.add(one);
     }
-    ClipData clip = what.getClipData();
-    for (int i = 0; files.isEmpty() && clip != null && i < clip.getItemCount(); i++) {
+    ClipData clip = files.isEmpty() ? what.getClipData() : null;
+    for (int i = 0; clip != null && i < clip.getItemCount(); i++) {
       if (clip.getItemAt(i).getUri() != null) files.add(clip.getItemAt(i).getUri());
     }
     return files;
