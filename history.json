@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "9489f16f0c93faed073e6f4469a54c4d07cf3d33",
+    "generatedFrom": "cf8a445e6d79ec7713c82cd1c64070fc54fdf86a",
     "previews": {
         "samples:inspected/activity__FaultActivity": {
             "path": "renders/samples:inspected/activity__FaultActivity.png",
@@ -40,6 +40,21 @@
                     "commit": "dcf7c99f57d10e5b9903d57593d6ae7019fe0735",
                     "date": "2026-12-24T17:21:26Z",
                     "sourceSha": "155e8a9d",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "samples:pushedface/dwf__raw_watchface": {
+            "path": "renders/samples:pushedface/dwf__raw_watchface.png",
+            "versions": [
+                {
+                    "blob": "20374a11b11a51dc911f01c90b0ff2ca233232e9",
+                    "commit": "cf8a445e6d79ec7713c82cd1c64070fc54fdf86a",
+                    "date": "2026-12-28T18:31:29Z",
+                    "sourceSha": "3b160fc6",
                     "commits": 1
                 }
             ],
