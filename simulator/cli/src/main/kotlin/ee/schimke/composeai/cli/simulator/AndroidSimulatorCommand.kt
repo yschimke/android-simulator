@@ -252,6 +252,10 @@ class AndroidSimulatorCommand(
     val desktopApp = AgloseDesktop.of(args)
     when (desktopApp) {
       is AgloseDesktop.Launch.Desktop -> {
+        startServices(
+          args.flagValue("--report-dir")?.let { File(it).absoluteFile },
+          "--verbose" in args || "-v" in args,
+        )
         val exit = runCatching {
           AgloseDesktop.run(desktopApp.options)
         }
