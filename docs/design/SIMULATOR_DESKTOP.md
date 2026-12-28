@@ -296,6 +296,24 @@ Where the remaining latency goes: a key is about three frames of Robolectric's 1
 (the event, the text field's recomposition, the draw and capture), and a click about two. The
 transport is 2 to 3 ms of it, the control channel 7 ms.
 
+### On apksim
+
+The same check with `ANDROID_SIMULATOR_BACKEND=aglose` (2026-12-28, a 4-core x86-64 cloud container under Xvfb, in the
+bubblewrap sandbox) passes every row. The shell is the same class, `DesktopSession`; `AgloseDesktop` starts
+`aglose-bridge` in the sandbox where the simulator's JVM would be, and the
+[`host` plugin](../../simulator/apksim-plugins/host/README.md) says what the app asks of the desktop.
+
+| | Result on apksim |
+| --- | --- |
+| Launch to ready | 4.3 to 6.0 s the first time, 3.3 to 3.5 s after, with the build already downloaded |
+| Frames | 114 to 120 fps while the spinner turns |
+| Click → screen | 42 to 57 ms median |
+| Key → screen | 35 to 40 ms median |
+| Wheel → screen | 31 to 38 ms median |
+| Resize | the app saw `1000x639dp (expanded)` 261 ms after the window changed |
+| Data | `Launches: 2` after a relaunch, and after a first launch in the simulator |
+| Probe the host | the canary in `~`, the raw socket and the host's loopback blocked; HTTP through the proxy |
+
 Not in phase 1, or not yet checked:
 
 - the **Fit** toggle for apps that lock their orientation; a fixed `screenOrientation` still

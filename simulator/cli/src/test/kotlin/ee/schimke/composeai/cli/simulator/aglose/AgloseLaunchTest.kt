@@ -171,7 +171,7 @@ val AgloseLaunchTest by testSuite {
         assertEquals(AgloseLaunch.Simulator(), of("a.apk", byDefault = false))
         assertIs<AgloseLaunch.Aglose>(of("a.apk", env = "aglose", byDefault = false))
         assertContains(note(of("a.apk", "--sdk", "36")), "API 37")
-        assertContains(note(of("a.apk", "--desktop")), "no --desktop")
+        assertEquals(AgloseLaunch.Simulator(), of("a.apk", "--desktop"))
         assertContains(
           note(of("a.apk", "--pair", "w.apk", "--backend", "watch=apksim")),
           "no --pair",

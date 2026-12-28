@@ -52,6 +52,9 @@ internal sealed interface AgloseLaunch {
     const val BACKEND = "aglose"
     private const val FLAG = "--backend"
 
+    /** A desktop app runs on apksim when asked to, by [AgloseDesktop]. */
+    private const val DESKTOP = "--desktop"
+
     fun of(
       args: List<String>,
       env: (String) -> String? = System::getenv,
@@ -101,7 +104,8 @@ internal sealed interface AgloseLaunch {
       val backend =
         named.lastOrNull()
           ?: fromEnv
-          ?: if (byDefault() && unavailable() == null) BACKEND else LaunchTopology.ROBOLECTRIC
+          ?: if (byDefault() && DESKTOP !in args && unavailable() == null) BACKEND
+          else LaunchTopology.ROBOLECTRIC
       if (backend != BACKEND && backend != LaunchTopology.ROBOLECTRIC) {
         val source = if (named.isEmpty()) ENV else FLAG
         return Refused(

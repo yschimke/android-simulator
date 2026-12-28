@@ -69,6 +69,78 @@ val AgloseBridgeTest by testSuite {
         assertEquals(1, apps.size)
       }
 
+      test("the host plugin's lines are events, and nothing else that the app prints is") {
+        val bridge = hosting()
+        assertTrue(bridge.heard("""[host] {"event":"pick","id":3,"kind":"open"}"""))
+        assertEquals("3", lines().single()["id"].toString())
+        assertEquals(false, bridge.heard("""[host] {"event":"exited"}"""))
+        assertEquals(false, bridge.heard("[host] not JSON"))
+        assertEquals(false, bridge.heard("a line of the app's"))
+        assertEquals(1, lines().size)
+        assertEquals(false, this.bridge.heard("""[host] {"event":"pick","id":3}"""))
+      }
+
+      test("a picker is answered by its number, with files, a cancel or a place to save") {
+        val bridge = hosting()
+        bridge.start(fresh = true)
+        val app = apps.single().first
+        fun base64(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
+        fun pick(request: String) =
+          bridge.reply(Json.parseToJsonElement(request).jsonObject).let {
+            assertNotNull(it["result"], "$it").jsonObject
+          }
+        app.answers["hostpick 3 ${base64("/in/a file.txt")}"] = "picked"
+        app.answers["hostpick 4 cancel"] = "cancelled"
+        app.answers["hostpick 5"] = "picked ${base64("primary:Download/new file.txt")}"
+        app.answers["stats"] = "heap=1 data=${tmp.root.path} clockAheadMs=0"
+        assertEquals(
+          "\"picked\"",
+          pick("""{"cmd":"pick","answer":3,"files":["/in/a file.txt"]}""")["answer"].toString(),
+        )
+        assertEquals(
+          "\"cancelled\"",
+          pick("""{"cmd":"pick","answer":4,"cancel":true}""")["answer"].toString(),
+        )
+        val place = pick("""{"cmd":"pick","answer":5}""")
+        assertEquals("/sdcard/Download/new file.txt", place["path"]?.jsonPrimitive?.content)
+        assertTrue(place["hostPath"]!!.jsonPrimitive.content.endsWith("/Download/new file.txt"))
+      }
+
+      test("the computer's clipboard keeps its lines and spaces, and so does typed text") {
+        val bridge = hosting()
+        bridge.start(fresh = true)
+        val app = apps.single().first
+        fun base64(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
+        bridge.reply(
+          Json.parseToJsonElement("""{"cmd":"clipboard","text":"one\n  two"}""").jsonObject,
+        )
+        assertContains(app.sent, "hostclip ${base64("one\n  two")}")
+        bridge.reply(Json.parseToJsonElement("""{"cmd":"text","text":" "}""").jsonObject)
+        assertContains(app.sent, "type64 ${base64(" ")}")
+        bridge.reply(Json.parseToJsonElement("""{"cmd":"text","text":"a b"}""").jsonObject)
+        assertContains(app.sent, "type a b")
+      }
+
+      test("snapshotData saves in a new folder and in no other") {
+        bridge.start(fresh = true)
+        val to = File(tmp.root, "a save")
+        apps.single().first.answers["data save ${to.path.replace(" ", "%20")}"] = """{"files":4}"""
+        val saved = fields("""{"cmd":"snapshotData","to":"${to.path}"}""")
+        assertEquals("4", saved["files"].toString())
+        assertEquals(to.path, saved["hostPath"]?.jsonPrimitive?.content)
+        to.mkdirs()
+        File(to, "kept").writeText("")
+        assertContains(error("""{"cmd":"snapshotData","to":"${to.path}"}"""), "new or empty")
+        assertTrue(File(to, "kept").isFile)
+      }
+
+      test("uimode sets the theme") {
+        bridge.start(fresh = true)
+        reply("""{"cmd":"uimode","night":"yes"}""")
+        assertContains(apps.single().first.sent, "appearance dark")
+        assertContains(error("""{"cmd":"uimode","night":"maybe"}"""), "not maybe")
+      }
+
       test("ready says the display in dp and pixels") {
         bridge.start(fresh = true)
         val ready = lines().single()
@@ -2307,6 +2379,17 @@ private class AgloseBridgeFixture {
     }
 
   fun reply(request: String) = bridge.reply(Json.parseToJsonElement(request).jsonObject)
+
+  /** A bridge with `--host-events`, as the desktop shell starts it. */
+  fun hosting() =
+    AgloseBridge(
+      launch = { fresh, _, _ ->
+        AgloseBridgeFakeApp(pid = 42L + apps.size).also { apps += it to fresh }
+      },
+      out = PrintStream(output),
+      onAppExit = { exits += it },
+      hostEvents = true,
+    )
 
   /** A bridge with `--relaunch`, whose apps may finish as soon as they started. */
   fun relaunching(relaunchAfterMs: Long = 0) =

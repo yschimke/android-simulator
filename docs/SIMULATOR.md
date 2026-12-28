@@ -243,7 +243,7 @@ What to know of the default:
 
 - `info` and `ready` have `"backend": "aglose"` on it, and no `backend` on Robolectric.
 - **A launch that apksim cannot run** goes to Robolectric, with a line on stderr that says why: another
-  API level than 37, several devices or `--pair`, `--desktop`, `--instrument`, an option that is not in
+  API level than 37, several devices or `--pair`, `--instrument`, an option that is not in
   the list below, a [scenario](#scenarios) with golden images, a step it lacks or a `waitFor: { screen: … }`,
   or a download that failed. `--backend aglose` refuses such a launch instead.
 - **A command that apksim lacks** fails and says so, with `--backend robolectric` as the way out. `ready`
@@ -256,6 +256,7 @@ What to know of the default:
   cache (`~/.cache/composeai/simulator/aglose-apksim`), as the [install action](TESTING.md) does.
 - **The screen without `--qualifiers`** is a phone of 822x1782 at density 2 (411x891 dp); Robolectric's is
   540x960. So screenshots differ from those taken before: golden images need the same backend each time.
+- `--desktop` is on Robolectric unless [asked for on apksim](#a-desktop-app-on-apksim).
 - `check`, `compare`'s other side, `scenario` (the subcommand) and `shots` stay on Robolectric unless
   their own option says otherwise.
 
@@ -268,6 +269,7 @@ wear, tv, xr, glimmer and car), `--qualifiers` (a width with a height, density, 
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the step `browser` has nothing behind it there, and a `waitFor: { screen: … }` needs a fingerprint that this backend recorded. [`--state`](#device-state) sets the device up before the app's first screen (after its `Application.onCreate`; a car app, a watch face and an app under `--launcher` get it once they show), with every section whose command works there; a section or field that does not is refused by name at launch, and `configure` lists it as `skipped`. `screenReader` and `--screen-reader` are apksim's own reader, whose words and order can differ from this one's; `focus` goes by Tab on a TV too. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) audits an app there with `--backend aglose`. `scenario` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
+[`--desktop`](#a-desktop-app-on-apksim) is the exception: there it is sandboxed and its data is kept.
 
 [Live reload](#live-reload) there is simpler. `reload` and `--live` always have Gradle build the APK
 (`assemble<Variant>`), and start the app again on it with its data kept, so `mode` is `apk` or `unchanged`. There is no hot swap, no
@@ -5803,6 +5805,30 @@ The `desktop` command does the same: `screenshot: true` answers the PNG's path a
 
 `samples/desktop` is an app with one row for each of these, and the check that drives it with
 real desktop input.
+
+### A desktop app on apksim
+
+On Linux, `--backend aglose` (or `ANDROID_SIMULATOR_BACKEND=aglose`) runs the app of the same window on
+[aglose's apksim](#apksim-the-default-on-linux):
+
+```
+android-simulator --desktop app.apk --backend aglose
+android-simulator desktop install app.apk -- --backend aglose   # every launch from the menu
+```
+
+The window, the sandbox and its proxy, links, shares, file pickers, the clipboard, `--control stdio` and the options of
+this section are the same. The differences:
+
+- **The data is apksim's own.** Each engine keeps an app's data in its own layout, so apksim's is in `apksim/` inside
+  the app's profile. The first launch there starts from a copy of the data that the simulator kept, which stays as it
+  is; from then on each has its own. An app whose data the simulator's Android keystore encrypted starts new, and the
+  launch says so. `apksim/state` holds the converted classes, about 55 MB for a small app, so a later start is quick.
+- **A phone app only.** A watch, TV, car, headset or glasses app, `--device`, `--project`, `--pair`, `--adb`, `--scenario`
+  and `--install`, and an app opened from a simulator server, are refused with `--backend aglose`. With the
+  variable they stay in this simulator, and the launch says why. A desk clock is always this simulator's.
+- **No home screen.** When Back or Home leaves the app, apksim shows a screen that a click leaves for the app again.
+- **The camera and the microphone** are apksim's own test ones, not this computer's.
+- **What the window's menus ask that apksim has no command for** is refused in the status line.
 
 ### The 3D device view
 

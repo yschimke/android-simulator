@@ -115,6 +115,9 @@ internal class AgloseFiles(private val app: () -> AgloseApp) {
       .filter { it.isFile && it.length() in 1..most && it.name != LOCK }
   }
 
+  /** Where a file of the app's storage is on this machine. */
+  fun hostPath(path: String): File = resolve(path)
+
   private fun dataDir(): File {
     // The folder's name can have spaces, so it is read up to the word after it.
     val stats = app().command("stats")
