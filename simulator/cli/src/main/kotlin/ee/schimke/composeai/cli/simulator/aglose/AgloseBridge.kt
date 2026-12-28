@@ -1131,6 +1131,9 @@ internal class AgloseBridge(
           else emptyList()) +
           (if (FACE_PLAYER in rest) facePlayer(File(value("--watchface") ?: apk.path))
           else emptyList()) +
+          (if (ApkFormFactor.inspect(apk).isWatchFacePushClient && AgloseFacePush.takes(launcher))
+            facePush(player = FACE_PLAYER in rest)
+          else emptyList()) +
           (if (STRICT in rest) listOf(PLUGIN_OPTION, "inspect.strict=true") else emptyList()) +
           (if (marked) AglosePrivacy.options(place = "--location" in rest) else emptyList()) +
           // As the simulator: a component that names a process runs in it, started on first use.
@@ -1255,6 +1258,25 @@ internal class AgloseBridge(
           prepareSkikoNative = environment.prepareSkikoNative,
         ) ?: fail("no face in the Watch Face Format to compile in $face")
       return listOf(PLUGIN, plugin.path, "--jvm", "-Dcomposeai.simulator.dwfDir=$compiled")
+    }
+
+    /**
+     * Watch Face Push for an app that installs faces, and the simulator's own player for them where
+     * there is a compiler; [player] says that the launch has that plugin already.
+     */
+    private fun facePush(player: Boolean): List<String> {
+      val push = listOf(PLUGIN, plugin(AgloseFacePush.PLUGIN).path)
+      val library =
+        SimulatorRuntimeSupport.locateSidecarJars("lib-rcjvm").firstOrNull()?.parentFile
+          ?: return push
+      val environment = SimulatorHostEnvironment.discover()
+      return push +
+        (if (player) emptyList() else listOf(PLUGIN, plugin("wff-runtime").path)) +
+        AgloseFacePush.compiler(
+          library,
+          SimulatorRuntimeSupport.locateRobolectricJars(environment.ensureAndroidSidecar),
+          composeAiCacheDir("simulator"),
+        )
     }
 
     /** Whether [launcher]'s apksim puts several apps on a device with no window. */

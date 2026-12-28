@@ -115,6 +115,11 @@ include(":simulator-apksim-plugin-wff-runtime")
 project(":simulator-apksim-plugin-wff-runtime").projectDir =
   file("simulator/apksim-plugins/wff-runtime")
 
+include(":simulator-apksim-plugin-watch-face-push")
+
+project(":simulator-apksim-plugin-watch-face-push").projectDir =
+  file("simulator/apksim-plugins/watch-face-push")
+
 include(":simulator-apksim-plugin-play-services")
 
 project(":simulator-apksim-plugin-play-services").projectDir =
@@ -372,6 +377,10 @@ include(":samples:usb")
 // An app with widgets, shortcuts and notifications, for the system UI screenshots.
 include(":samples:sysui")
 include(":samples:wearsysui")
+
+// An app that installs watch faces with Watch Face Push, and the faces (Watch Face Format, no code).
+include(":samples:facepush")
+include(":samples:pushedface")
 
 // Glance Wear widgets with known layout faults, shown as compatibility tiles and in the widgets list.
 include(":samples:wearwidgets")

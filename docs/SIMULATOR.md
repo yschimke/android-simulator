@@ -5469,7 +5469,9 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
   `com.google.wear.services.watchfaces.watchfacepush.WatchFacePushManager` in `WatchFacePushStore`:
   both an app calling `addWatchFace` / `updateWatchFace` / `listWatchFaces` / `removeWatchFace` /
   `setWatchFaceAsActive` and the control channel's `watchface op:push | pushed | removePush` install
-  and activate WFF watch face APKs at run time.
+  and activate WFF watch face APKs at run time. On `--backend aglose` the app's own calls work too, by
+  [a plugin](../simulator/apksim-plugins/watch-face-push/README.md); the `watchface` ops do not. The
+  face is drawn there when compose-preview's `lib-rcjvm` is installed.
 - **Complication updates through the Wear SDK** (the `wear-complications` plugin, API 34+): a
   `ComplicationDataSourceUpdateRequester` on a watch with the Wear SDK asks
   `com.google.wear.services.complications.ComplicationsManager` for the face's active slots and

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature android:name="android.hardware.type.watch" />
+
+    <application android:hasCode="false" android:label="Dot">
+        <property
+            android:name="com.google.wear.watchface.format.version"
+            android:value="1" />
+        <meta-data
+            android:name="ee.schimke.composeai.samples.COLOR"
+            android:value="${color}" />
+    </application>
+</manifest>
