@@ -21,8 +21,8 @@ internal class AgloseMixer(private val micros: () -> Long) {
     val pcm: ByteArray,
   )
 
-  /** 20 ms of the mix, interleaved. */
-  class Block(val seq: Long, val samples: ShortArray, val rms: Double, val peak: Int)
+  /** 20 ms of the mix from the frame [at] on, interleaved. */
+  class Block(val seq: Long, val at: Long, val samples: ShortArray, val rms: Double, val peak: Int)
 
   class Playing(val track: Int, val rate: Int, val channels: Int)
 
@@ -57,7 +57,7 @@ internal class AgloseMixer(private val micros: () -> Long) {
   private val blocks = ArrayDeque<Block>()
 
   /** The first frame not made yet. */
-  private var made = frame(micros()) - DELAY
+  private var made = due()
   private var heardUntil = made - HOLD
 
   /** The last block's number. */
@@ -71,16 +71,21 @@ internal class AgloseMixer(private val micros: () -> Long) {
   var sounding = 0L
     private set
 
+  /** The frame up to which the mix can be made by now, on the same clock as [Block.at]. */
+  fun due(): Long = frame(micros()) - DELAY
+
   /** Whether something plays now. */
   @get:Synchronized
   val playing: Boolean
-    get() = frame(micros()) - DELAY - heardUntil < HOLD
+    get() = due() - heardUntil < HOLD
 
   @Synchronized
   fun offer(chunk: Chunk) {
     if (chunk.rate <= 0 || chunk.channels <= 0) return
     val count = chunk.pcm.size / (2 * chunk.channels)
     if (count == 0) return
+    // Nobody may have asked for the mix in a long time, and the clock stood still with it.
+    skipSilence(due())
     var track = tracks[chunk.track]
     if (track == null || track.rate != chunk.rate || track.channels != chunk.channels) {
       track = Track(chunk.rate, chunk.channels)
@@ -151,13 +156,10 @@ internal class AgloseMixer(private val micros: () -> Long) {
   /** Makes the blocks that are due by now, and gives them. */
   @Synchronized
   fun advance(): List<Block> {
-    val due = frame(micros()) - DELAY
+    val due = due()
     val new = ArrayList<Block>()
     while (made + BLOCK <= due) {
-      if (tracks.values.none { it.pieces.isNotEmpty() } && made - heardUntil >= HOLD) {
-        made = due
-        break
-      }
+      if (made - heardUntil >= HOLD && skipSilence(due)) break
       mix()?.let(new::add)
       made += BLOCK
     }
@@ -167,6 +169,13 @@ internal class AgloseMixer(private val micros: () -> Long) {
       if (blocks.size > KEPT) blocks.removeFirst()
     }
     return new
+  }
+
+  /** Goes on at [due] if nothing is left to play and the last sound is long over by then. */
+  private fun skipSilence(due: Long): Boolean {
+    if (due - heardUntil < HOLD || tracks.values.any { it.pieces.isNotEmpty() }) return false
+    made = maxOf(made, due)
+    return true
   }
 
   private fun mix(): Block? {
@@ -200,7 +209,7 @@ internal class AgloseMixer(private val micros: () -> Long) {
       (0 until BLOCK).count {
         abs(samples[it * 2].toInt()) > QUIET || abs(samples[it * 2 + 1].toInt()) > QUIET
       }
-    return Block(++seq, samples, sqrt(squares / samples.size) / 32768, peak)
+    return Block(++seq, made, samples, sqrt(squares / samples.size) / 32768, peak)
   }
 
   /** The blocks after [since], oldest first, that fit in [bytes]: one at least. */

@@ -97,6 +97,43 @@ val AgloseAudioTest by testSuite {
     assertEquals(0L, mixer.seq)
   }
 
+  test("a sound that comes after nobody listened for minutes is heard") {
+    val clock = Clock()
+    val mixer = AgloseMixer(clock::micros)
+    for (sound in 1..2) {
+      clock.now += 180_000_000
+      // The write is here before the mix is asked for again.
+      mixer.offer(AgloseMixer.Chunk(1, 48_000, 2, clock.now, constant(3_000, 4_800)))
+      assertEquals(9_600, played(mixer, clock, 1_000).count { it.toInt() == 3_000 }, "$sound")
+    }
+  }
+
+  test("a recording keeps the time between two sounds, and before the first") {
+    val clock = Clock()
+    val app = SoundApp()
+    val dir = Files.createTempDirectory("audio").toFile()
+    val file = File(dir, "sound.wav")
+    val audio = AgloseAudio(micros = clock::micros) { app }
+    audio.ask("""{"cmd":"audio","record":"${file.path}"}""")
+    val from = clock.now
+    val starts = listOf(1_000_000L, 4_000_000L)
+    for ((i, start) in starts.withIndex()) {
+      clock.now = from + start
+      app.heard!!(AgloseMixer.Chunk(1, 48_000, 2, clock.now, constant(9_000, 4_800)))
+      clock.now += 500_000
+      // The sound and the 300 ms after it.
+      eventually("sound $i is written") { file.length() >= 44 + (start + 300_000) * 192 / 1_000 }
+    }
+    audio.ask("""{"cmd":"audio","record":null}""")
+    val heard = shorts(file.readBytes().drop(44).toByteArray())
+    val loud = heard.indices.filter { it % 2 == 0 && heard[it].toInt() == 9_000 }.map { it / 2 }
+    assertEquals(9_600, loud.size)
+    // The file starts with what was due when it was asked for: 60 ms before then.
+    assertEquals(listOf(50_880, 194_880), listOf(loud.first(), loud[4_800]))
+    audio.close()
+    dir.deleteRecursively()
+  }
+
   test("a viewer pulls the samples after those it has") {
     val clock = Clock()
     val app = SoundApp()

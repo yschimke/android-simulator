@@ -60,7 +60,7 @@ internal class AgloseAudio(
   /** Records from the app's start on: `--audio-record`. */
   @Synchronized
   fun record(file: File) {
-    recording = Wav(file.absoluteFile)
+    recording = Wav(file.absoluteFile, mixer.due())
   }
 
   @Synchronized
@@ -105,7 +105,7 @@ internal class AgloseAudio(
         }
         for (block in blocks) {
           recording?.let { wav ->
-            runCatching { wav.write(block.samples) }
+            runCatching { wav.write(block) }
               .onFailure {
                 complain(it)
                 wav.close()
@@ -136,7 +136,7 @@ internal class AgloseAudio(
       val path = (to as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
       if (path.isNotEmpty()) {
         made = null
-        recording = Wav(File(path).absoluteFile)
+        recording = Wav(File(path).absoluteFile, mixer.due())
       }
     }
     listen()
@@ -190,8 +190,11 @@ internal class AgloseAudio(
     }
   }
 
-  /** A WAV file whose header is right after every write, so that what is there always plays. */
-  private class Wav(val file: File) : AutoCloseable {
+  /**
+   * A WAV file of the mix from the frame [start] on, with the silence between sounds as long as it
+   * was. Its header is right after every write, so that what is there always plays.
+   */
+  private class Wav(val file: File, private val start: Long) : AutoCloseable {
     private val out: RandomAccessFile
     var size = 0L
       private set
@@ -203,20 +206,22 @@ internal class AgloseAudio(
       out.write(header(0))
     }
 
-    fun write(samples: ShortArray) {
-      out.write(bytes(samples))
-      size += samples.size * 2L
-      val end = out.filePointer
+    fun write(block: AgloseMixer.Block) {
+      val pcm = bytes(block.samples)
+      // What is skipped here reads as zeros, which is silence, and takes no room on most disks.
+      val at = maxOf(size, (block.at - start) * AgloseMixer.CHANNELS * 2)
+      out.seek(HEADER + at)
+      out.write(pcm)
+      size = at + pcm.size
       out.seek(0)
       out.write(header(size.coerceAtMost(Int.MAX_VALUE - 36L).toInt()))
-      out.seek(end)
     }
 
     override fun close() = out.close()
 
     private fun header(size: Int): ByteArray {
       val frame = AgloseMixer.CHANNELS * 2
-      return ByteBuffer.allocate(44)
+      return ByteBuffer.allocate(HEADER.toInt())
         .order(ByteOrder.LITTLE_ENDIAN)
         .put("RIFF".toByteArray())
         .putInt(36 + size)
@@ -249,6 +254,7 @@ internal class AgloseAudio(
     const val SHELL = "shell"
 
     private const val TICK_MS = 20L
+    private const val HEADER = 44L
     private const val PULL_BYTES = 65_536
     private const val IDLE_MS = 10_000L
 
