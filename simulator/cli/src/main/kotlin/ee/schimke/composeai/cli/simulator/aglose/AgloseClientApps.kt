@@ -95,6 +95,8 @@ internal class AgloseClientApps : AgloseApps {
 
     override fun sound(heard: (AgloseMixer.Chunk) -> Unit) = sound.open(heard)
 
+    override fun microphone(recording: (Boolean) -> Unit) = sound.microphone(recording)
+
     override val pid: Long = instance.pid()
 
     override val exit: CompletableFuture<AgloseApp.Exit> =

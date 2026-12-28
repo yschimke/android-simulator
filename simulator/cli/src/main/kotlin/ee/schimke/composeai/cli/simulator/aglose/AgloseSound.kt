@@ -4,13 +4,15 @@ import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Socket
+import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * apksim's `audiowatch`: a connection of its own on which each write of the app's `AudioTrack`s is
- * a line. The client we are built with has no call for it, so this makes the connection itself.
+ * apksim's `audiowatch` and `micwatch`: a connection each, on which what the app plays, or that it
+ * records, is a line. The client we are built with has no call for them, so this makes the
+ * connections itself.
  */
 internal class AgloseSound {
   /** The client's own folder for the launch, which has the control channel's token. */
@@ -22,23 +24,48 @@ internal class AgloseSound {
     if (!port.isDone) PORT.matchEntire(line)?.let { port.complete(it.groupValues[1].toInt()) }
   }
 
-  fun open(heard: (AgloseMixer.Chunk) -> Unit): AutoCloseable {
+  fun open(heard: (AgloseMixer.Chunk) -> Unit): AutoCloseable =
+    connect("audiowatch") { line -> AgloseAudio.chunk(line)?.let(heard) }
+
+  /** apksim's `micwatch`: what it says of recording, and the samples that it takes. */
+  fun microphone(recording: (Boolean) -> Unit): AgloseMicrophone.Line {
+    val socket =
+      connect("micwatch") { line ->
+        when (line) {
+          "mic recording" -> recording(true)
+          "mic idle" -> recording(false)
+          else -> System.err.println("aglose-bridge: microphone: $line")
+        }
+      }
+    val out = socket.getOutputStream()
+    return object : AgloseMicrophone.Line {
+      override fun send(rate: Int, pcm: ByteArray) =
+        out.write("pcm $rate ${Base64.getEncoder().encodeToString(pcm)}\n".toByteArray())
+
+      override fun end() = out.write("end\n".toByteArray())
+
+      override fun close() = socket.close()
+    }
+  }
+
+  /**
+   * A connection of its own that becomes [feed]; [each] gets its lines on a thread, until closed.
+   */
+  private fun connect(feed: String, each: (String) -> Unit): Socket {
     val socket =
       Socket(InetAddress.getLoopbackAddress(), port.get(ANSWER_MS.toLong(), TimeUnit.MILLISECONDS))
     try {
       val lines = socket.getInputStream().bufferedReader()
       socket.soTimeout = ANSWER_MS
       val token = File(folder, "token").readText().trim()
-      socket.getOutputStream().write("auth $token\naudiowatch\n".toByteArray())
+      socket.getOutputStream().write("auth $token\n$feed\n".toByteArray())
       if (lines.readLine() != "ok") throw IOException("apksim refused its own token")
       val answer = lines.readLine()
-      if (answer != "ok audiowatch") throw AgloseCommandFailed("apksim: $answer")
+      if (answer != "ok $feed") throw AgloseCommandFailed("apksim: $answer")
       socket.soTimeout = 0
-      thread(isDaemon = true, name = "aglose-audiowatch") {
-        socket.use {
-          // Until it is closed, here or by the app's end.
-          runCatching { lines.forEachLine { AgloseAudio.chunk(it)?.let(heard) } }
-        }
+      thread(isDaemon = true, name = "aglose-$feed") {
+        // Until it is closed, here or by the app's end.
+        socket.use { runCatching { lines.forEachLine(each) } }
       }
     } catch (e: IOException) {
       socket.close()

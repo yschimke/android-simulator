@@ -248,7 +248,7 @@ What to know of the default:
   or a download that failed. `--backend aglose` refuses such a launch instead.
 - **A command that apksim lacks** fails and says so, with `--backend robolectric` as the way out. `ready`
   lists the ones it has. These are not there: `appSettings`, `appfunctions`, `assistant`, `bindService`,
-  `capture`, `controls`, `data`, `displayList`, `displays`, `downloads`, `inspector`, `microphone`,
+  `capture`, `controls`, `data`, `displayList`, `displays`, `downloads`, `inspector`,
   `navigation`, `networkSecurity`, `palm`, `pcap`, `playServices`, `roles`, `serviceStubs`, `shortcut`,
   `shortcuts`, `speech`, `splash`, `split`, `tilt`, `unbindService`, `usb`, `webview`, `wifi`, `zoom`.
 - **The first launch downloads** apksim's build, about 420 MB (350 on a Mac), once for a machine and each version.
@@ -393,6 +393,8 @@ error here too.
   `--audio host`, the default with a window, plays it on this computer. `AudioTrack` is heard, which Media3 plays through;
   `MediaPlayer` and `SoundPool` need a build later than the pinned one. Not heard anywhere there: `ToneGenerator`, and
   apps that play through OpenSL ES or AAudio, as many games do.
+- `microphone`, with all its fields and events, where the build of apksim has `micwatch` (the pinned one is older): `AudioRecord`
+  and `MediaRecorder` (AAC in MP4 and 3GP only) hear a tone, a file or a person's own microphone. `recording` is 0 or 1. A television has none.
 - `screenrecord` (`start`, `stop`, `status`, `path`, `format`, `fps` up to 30, `maxSeconds`): apksim
   writes Motion-JPEG, which the host's `ffmpeg` makes an MP4 or GIF of when it stops. Without
   `ffmpeg`, or with an `.avi` path, the AVI itself is kept. Turning or resizing the display ends the
@@ -5847,7 +5849,8 @@ this section are the same. The differences:
   and `--install`, and an app opened from a simulator server, are refused with `--backend aglose`. Without
   it they stay in this simulator, and the launch says why. A desk clock is always this simulator's.
 - **No home screen.** When Back or Home leaves the app, apksim shows a screen that a click leaves for the app again.
-- **The microphone** is apksim's own test one. The camera is this computer's, allowed and shown as in the simulator.
+- **The microphone** is this computer's as in the simulator, where the build of apksim has `micwatch`; the pinned one is older, and its
+  apps have none. The camera is this computer's, allowed and shown as in the simulator.
 - **The sound** is played by the window (`--audio host`, the default), as the sandbox has no speakers. `--audio mute` leaves it out.
 - **What the window's menus ask that apksim has no command for** is refused in the status line.
 

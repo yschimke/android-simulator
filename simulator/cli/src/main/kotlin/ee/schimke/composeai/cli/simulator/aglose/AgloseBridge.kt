@@ -103,6 +103,8 @@ internal class AgloseBridge(
   soundIsNative: Boolean = false,
   /** `--audio-record`. */
   soundFile: File? = null,
+  /** Whether the app has a microphone that takes sound: [AgloseMicrophone.takes]. */
+  hasMicrophone: Boolean = false,
   /** Whether the app has our `host` plugin, whose lines [AgloseHost.heard] reads. */
   private val hostEvents: Boolean = false,
 ) {
@@ -229,6 +231,7 @@ internal class AgloseBridge(
       ended = true
       close()
       audio.close()
+      microphone.close()
     }
     return 0
   }
@@ -280,6 +283,7 @@ internal class AgloseBridge(
     privacy.started(fresh)
     size?.let(app::command)
     audio.started()
+    microphone.started()
     read(others.first).http.started(record)
     configured.apply(state)
     if (!waits) return
@@ -474,6 +478,7 @@ internal class AgloseBridge(
       in AgloseUi.FIELDS -> read(others.current(request)).ui.handle(cmd, request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
       in AgloseAudio.FIELDS -> audio.handle(request)
+      in AgloseMicrophone.FIELDS -> microphone.handle(request)
       in AgloseLifecycle.FIELDS -> lifecycle.handle(cmd, request)
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
@@ -542,6 +547,7 @@ internal class AgloseBridge(
   private val media = AgloseMedia(event = ::emit) { app }
   private val audio =
     AgloseAudio(soundMode, soundIsNative) { launched }.apply { soundFile?.let(::record) }
+  private val microphone = AgloseMicrophone(hasMicrophone, ::emit) { launched }
   private val files = AgloseFiles { app }
   private val host = AgloseHost(files, ::emit) { app }
 
@@ -906,7 +912,7 @@ internal class AgloseBridge(
   companion object {
     private val CLICKABLE = JsonPrimitive("clickable")
     private const val DP_DPI = 160
-    private val OWN = setOf("logcat", "audio")
+    private val OWN = setOf("logcat", "audio", "microphone")
     private val SPACES = Regex("\\s+")
     private const val MAX_NODES = 10_000
 
@@ -974,6 +980,7 @@ internal class AgloseBridge(
         AgloseLifecycle.FIELDS +
         AgloseMedia.FIELDS +
         AgloseAudio.FIELDS +
+        AgloseMicrophone.FIELDS +
         AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +
         AgloseHttp.FIELDS +
@@ -1121,6 +1128,9 @@ internal class AgloseBridge(
       }
       val soundIsNative = System.getProperty("os.name").startsWith("Mac")
       val watchOrTv = KIND in rest || value("--device") in NO_CAMERA
+      // Silence until `microphone` gives it a sound. A television has none.
+      val microphone =
+        value(KIND) != "tv" && value("--device") != "tv" && AgloseMicrophone.takes(launcher)
       // Data slots of its own, so `--fresh` never clears what the person's own apksim runs keep.
       val options =
         listOf("--headless", "--no-autofill", "--data-slots", slots) +
@@ -1159,6 +1169,7 @@ internal class AgloseBridge(
           else emptyList()) +
           JailProxy.properties(JailProxy.start()).flatMap { listOf("--jvm", it) } +
           AgloseAudio.options(sound, soundIsNative) +
+          (if (microphone) listOf(AgloseMicrophone.FLAG, AgloseMicrophone.LIVE) else emptyList()) +
           (if (NO_INSPECT in rest) emptyList() else AgloseHttp.OPTIONS) +
           (value(REPLAY)?.let { listOf("--network", "replay", File(it).absolutePath) }
             ?: emptyList()) +
@@ -1220,6 +1231,7 @@ internal class AgloseBridge(
           hostEvents = AgloseHost.FLAG in rest,
           soundMode = sound,
           soundIsNative = soundIsNative,
+          hasMicrophone = microphone,
           soundFile = value(AgloseAudio.RECORD)?.let(::File),
         )
       try {
