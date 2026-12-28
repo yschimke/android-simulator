@@ -3,6 +3,7 @@ package ee.schimke.composeai.cli.simulator
 import ee.schimke.composeai.cli.FlutterHostEngine
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.aglose.AgloseBridge
+import ee.schimke.composeai.cli.simulator.aglose.AgloseDesktop
 import ee.schimke.composeai.cli.simulator.aglose.AgloseLaunch
 import ee.schimke.composeai.cli.simulator.aglose.AgloseScenario
 import ee.schimke.composeai.cli.simulator.aglose.AgloseSnapshots
@@ -247,7 +248,25 @@ class AndroidSimulatorCommand(
     AdbLaunch.misplaced(args)?.let { fail(it) }
     // What runs a scenario's app when that is apksim; without a scenario it is all of the launch.
     var aglose: List<String>? = null
-    when (val launch = AgloseLaunch.of(AgloseScenario.withState(args, scenario?.state.orEmpty()))) {
+    // `--desktop` on apksim has the shell around it; one that stays here says why once.
+    val desktopApp = AgloseDesktop.of(args)
+    when (desktopApp) {
+      is AgloseDesktop.Launch.Desktop -> {
+        val exit = runCatching {
+          AgloseDesktop.run(desktopApp.options)
+        }
+          .getOrElse { fail(it.message ?: "$it") }
+        exitProcess(exit)
+      }
+      is AgloseDesktop.Launch.Refused -> fail(desktopApp.message)
+      is AgloseDesktop.Launch.Simulator ->
+        System.err.println("android-simulator: ${desktopApp.note}")
+      AgloseDesktop.Launch.Other -> {}
+    }
+    val backend =
+      if (desktopApp is AgloseDesktop.Launch.Simulator) AgloseLaunch.Simulator()
+      else AgloseLaunch.of(AgloseScenario.withState(args, scenario?.state.orEmpty()))
+    when (val launch = backend) {
       is AgloseLaunch.Aglose -> {
         if (args.flagValue("--scenario") == null) {
           startServices(
@@ -5158,7 +5177,8 @@ class AndroidSimulatorCommand(
         --backend aglose      Experimental: run the app on aglose's apksim, not Robolectric (Linux;
                               its build, about 420 MB, is downloaded once). It takes the display,
                               --form-factor, --window, --control and --project options among
-                              others, and refuses those it has no answer to.
+                              others, and refuses those it has no answer to. With --desktop a
+                              phone app has the same window, sandbox and kept data there.
                               ANDROID_SIMULATOR_BACKEND=aglose makes it the default for the
                               launches it can run; --backend robolectric is then this simulator.
         --backend adb         Experimental: install and run the app on a device that adb reaches

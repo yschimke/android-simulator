@@ -170,7 +170,7 @@ public class Usability {
     record("share", "host clipboard '" + hostClipboard() + "'");
 
     // ---- open a host file -----------------------------------------------------------------------
-    Path picked = out.resolve("picked.txt");
+    Path picked = out.resolve("a picked file.txt");
     Files.writeString(picked, "a file on the host\n");
     click(bounds(ask("{\"cmd\":\"find\",\"text\":\"Open file\"}")));
     Thread.sleep(2000);
@@ -180,7 +180,7 @@ public class Usability {
     record("open", textOf(ask("{\"cmd\":\"find\",\"textContains\":\"Status\"}")));
 
     // ---- save to a host file --------------------------------------------------------------------
-    Path saved = out.resolve("saved-by-app.txt");
+    Path saved = out.resolve("saved by app.txt");
     Files.deleteIfExists(saved);
     click(bounds(ask("{\"cmd\":\"find\",\"text\":\"Save file\"}")));
     Thread.sleep(2000);

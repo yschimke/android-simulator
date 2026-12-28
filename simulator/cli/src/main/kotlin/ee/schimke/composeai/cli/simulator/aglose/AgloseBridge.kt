@@ -16,6 +16,7 @@ import java.io.File
 import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.Files
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.locks.ReentrantLock
@@ -97,6 +98,8 @@ internal class AgloseBridge(
    * and one in the watch's launcher cannot: they get it once they show.
    */
   private val holds: Boolean = true,
+  /** Whether the app has our `host` plugin, whose lines [AgloseHost.heard] reads. */
+  private val hostEvents: Boolean = false,
 ) {
   /** What was launched: the app, or the device when several are installed on it. */
   private lateinit var launched: AgloseApp
@@ -447,6 +450,15 @@ internal class AgloseBridge(
       "broadcast" -> am(listOf("broadcast"), request)
       "logcat" -> log.handle(request)
       "quit" -> buildJsonObject { put("quit", "ok") }
+      "pick" ->
+        if (hostEvents && request.int("answer") != null) host.pick(request)
+        else shell.handle(cmd, request)
+      "clipboard" -> {
+        val text = request.string("text").takeIf { hostEvents }
+        text?.let(host::copy)
+        // What it holds now, as the answer to a new text is too.
+        device.handle(cmd, if (text == null) request else JsonObject(request - "text"))
+      }
       in AgloseShell.FIELDS -> shell.handle(cmd, request).also { if (cmd == "settings") keep(it) }
       in AgloseClock.FIELDS -> clock.handle(request)
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
@@ -468,6 +480,7 @@ internal class AgloseBridge(
       in AgloseFocus.FIELDS -> read(others.current(request)).focus.handle(request)
       in AgloseLeaks.FIELDS -> read(others.current(request)).leaks.handle(request)
       STRICT_MODE -> strictMode(request)
+      "snapshotData" -> snapshots.saveTo(request)
       in AgloseSnapshots.FIELDS -> snapshots.handle(request)
       in AgloseBackup.FIELDS -> backup.handle(cmd, request)
       "reload" -> replacing().reload(request) { keep, why -> restart(keep, reason = why) }
@@ -519,6 +532,11 @@ internal class AgloseBridge(
   private val health = AgloseHealth { app }
   private val media = AgloseMedia(event = ::emit) { app }
   private val files = AgloseFiles { app }
+  private val host = AgloseHost(files, ::emit) { app }
+
+  /** Whether [line], which apksim printed, was an event for the desktop shell. */
+  fun heard(line: String): Boolean = hostEvents && host.heard(line)
+
   private val privacy =
     AglosePrivacy(canaries, ownPlace, ::emit, { read(others.first).http }, files, { apk }) {
       launched
@@ -763,10 +781,15 @@ internal class AgloseBridge(
     // A command is one line, so a line break in the text is the key.
     text.split('\n').forEachIndexed { index, line ->
       if (index > 0) act("key ENTER")
-      if (line.isNotEmpty()) act("type $line")
+      if (line.isNotEmpty()) act(typed(line))
     }
     return buildJsonObject { put("typed", text.length) }
   }
+
+  /** apksim splits a command at its spaces, so text with some to keep goes as Base64. */
+  private fun typed(line: String): String =
+    if (line == line.split(SPACES).joinToString(" ").trim()) "type $line"
+    else "type64 ${Base64.getEncoder().encodeToString(line.toByteArray())}"
 
   /** The last `resize`, which a restarted app starts without: the window's size, with one. */
   private var size: String? = null
@@ -870,6 +893,7 @@ internal class AgloseBridge(
   companion object {
     private val CLICKABLE = JsonPrimitive("clickable")
     private const val DP_DPI = 160
+    private val SPACES = Regex("\\s+")
     private const val MAX_NODES = 10_000
 
     /** More than this many matches are a list, not something to tap. */
@@ -1089,6 +1113,9 @@ internal class AgloseBridge(
           (if (playServices || marked || STRICT in rest || AgloseLeaks.DETECT in rest)
             listOf(PLUGIN, plugin("inspect").path)
           else emptyList()) +
+          (value(AgloseHost.FLAG)?.let {
+            listOf(PLUGIN, plugin(AgloseHost.PLUGIN).path, PLUGIN_OPTION, "host.dir=$it")
+          } ?: emptyList()) +
           (if (WEAR_RENDERERS in rest) listOf(PLUGIN, plugin("wear-renderers").path)
           else emptyList()) +
           (if (FACE_PLAYER in rest) facePlayer(File(value("--watchface") ?: apk.path))
@@ -1124,11 +1151,13 @@ internal class AgloseBridge(
       }
         .getOrElse { fail(it.message ?: "$it") }
       val reload = AgloseReload(apk, project?.let { it::assemble }, work)
-      val bridge =
+      lateinit var bridge: AgloseBridge
+      val output = { line: String -> if (!bridge.heard(line)) System.err.println(line) }
+      bridge =
         AgloseBridge(
           launch = { fresh, more, log ->
             val flags = if (fresh) options + more + "--fresh" else options + more
-            apps.start(launcher, reload.apk, flags, System.err::println, log, beside)
+            apps.start(launcher, reload.apk, flags, output, log, beside)
           },
           onStarted = { app ->
             // Here rather than by apksim's own option, which only logs that it failed.
@@ -1156,6 +1185,7 @@ internal class AgloseBridge(
           state = state,
           activity = value("--activity"),
           holds = CAR !in rest && "--watchface" !in rest && "--launcher" !in rest,
+          hostEvents = AgloseHost.FLAG in rest,
         )
       try {
         bridge.start(fresh = "--fresh" in rest, from = value(AgloseSnapshots.FROM))
@@ -1249,7 +1279,7 @@ internal class AgloseBridge(
                                        [--findings RULES [--findings-ignore RULES]]
                                        [--strict-mode] [--detect-leaks] [--screen-reader]
                                        [--state FILE]... [--state-device NAME]
-                                       [--frames FILE] [--window]
+                                       [--frames FILE] [--window] [--host-events DIR]
                                        [--keep-alive | --relaunch] [--no-control]
        android-simulator aglose-bridge --install
 
@@ -1302,6 +1332,9 @@ ordinary options.
                      arguments, applied before the first screen; --state-device (phone) is the name
                      that its `devices` may have more for. Its `clock` is --clock and --timezone here
 --frames FILE        write the live screen to FILE, in the desktop window's shared frame format
+--host-events DIR    say what the app asks of this computer (a link, a share, a file picker, what it
+                     copies) as the simulator's `handoff`, `pick` and `clipboard` events, with
+                     copies of what it shares in DIR
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`
 --relaunch           when the app finishes, start it again with its data, and when Back leaves it,

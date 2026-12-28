@@ -38,6 +38,25 @@ internal class AgloseSnapshots(
     }
   }
 
+  /** `snapshotData`: what the app keeps, in the new folder `to`. */
+  fun saveTo(request: JsonObject): JsonObject {
+    val to = File(request.required("to")).absoluteFile
+    require(!to.exists() || to.list()?.isEmpty() == true && to.delete()) {
+      "snapshotData needs a new or empty directory, and $to is not one"
+    }
+    val saved = saveData(to)
+    return buildJsonObject {
+      put("hostPath", to.path)
+      put("files", saved["files"] ?: JsonPrimitive(0))
+      saved["notes"]?.let { put("notes", it) }
+    }
+  }
+
+  private fun saveData(to: File): JsonObject {
+    val path = to.path.replace("%", "%25").replace(" ", "%20")
+    return Json.parseToJsonElement(app().command("data save $path")).jsonObject
+  }
+
   private fun dir(name: String): File {
     require(NAME.matches(name)) {
       "a snapshot name is letters, digits, '.', '_' and '-', not $name"
@@ -54,8 +73,7 @@ internal class AgloseSnapshots(
     // Whole before it takes the place of an older one, which a save that fails leaves alone.
     val staging = target.resolveSibling(".$name.saving-${System.nanoTime()}")
     try {
-      val path = staging.path.replace("%", "%25").replace(" ", "%20")
-      val saved = Json.parseToJsonElement(app().command("data save $path")).jsonObject
+      val saved = saveData(staging)
       val meta =
         JsonObject(
           mapOf("name" to JsonPrimitive(name), "backend" to JsonPrimitive(AgloseLaunch.BACKEND)) +
@@ -114,7 +132,10 @@ internal class AgloseSnapshots(
 
   companion object {
     val FIELDS: Map<String, Set<String>> =
-      mapOf("snapshot" to setOf("save", "overwrite", "list", "all", "delete"))
+      mapOf(
+        "snapshot" to setOf("save", "overwrite", "list", "all", "delete"),
+        "snapshotData" to setOf("to"),
+      )
 
     /** apksim's launch option that starts the app from what [ABOUT] is in. */
     const val FROM = "--data-from"
