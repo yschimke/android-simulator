@@ -390,8 +390,8 @@ error here too.
   tablet there has a back and a front camera, a watch and a television have none.
 - `audio` (`mute`, `record`, and `pull` with `sinceSeq`, `pcm` and `maxBytes`; not `volume`): what plays and how
   loud, a WAV file of it, or its samples, as a session's page in the browser plays them. All apps on the device are in it.
-  `--audio host`, the default with a window, plays it on this computer. `AudioTrack` is heard, which Media3 plays through;
-  `MediaPlayer` and `SoundPool` need a build later than the pinned one. Not heard anywhere there: `ToneGenerator`, and
+  `--audio host`, the default with a window, plays it on this computer. `AudioTrack` is heard, which Media3 plays through,
+  and so are `MediaPlayer` and `SoundPool`. Not heard anywhere there: `ToneGenerator`, and
   apps that play through OpenSL ES or AAudio, as many games do.
 - `microphone`, with all its fields and events, where the build of apksim has `micwatch` (the pinned one is older): `AudioRecord`
   and `MediaRecorder` (AAC in MP4 and 3GP only) hear a tone, a file or a person's own microphone. `recording` is 0 or 1. A television has none.
@@ -403,7 +403,7 @@ error here too.
   drive), read and written in apksim's folders on this machine, and `clearData`, after which the app
   starts again with none.
 - `clock`: `time` (ISO-8601), `timeMillis`, `timeZone`, `frozen`, `reset`, and `advanceMs` up to
-  60000, which waits that long. A restarted app is started with it. `frozen` needs a build later than the pinned one. `startActivity`
+  60000, which waits that long. A restarted app is started with it. `startActivity`
   takes `forceStop`: the app's process ends and comes back for that activity alone.
 - [Its databases and preferences](#databases-and-datastore): `db`, `datastore`, and `prefs` on
   SharedPreferences. A DataStore is only read there, and proto and MMKV stores are listed or left

@@ -79,7 +79,7 @@ internal class AgloseInstall(
 
   companion object {
     private const val RELEASES = "https://github.com/yschimke/apksim/releases/download"
-    private const val VERSION = "2026.12.28.2"
+    private const val VERSION = "2026.12.28.3"
     private const val TAG = "linux-$VERSION"
 
     /**
@@ -91,19 +91,19 @@ internal class AgloseInstall(
         "linux-x86_64" to
           Build(
             "apksim-fork-$VERSION-linux-x64",
-            "a7f92866dd4054775c1c4fa81c2117e5cd6f6d692a7e8aef469e9b66d8658e65",
-            megabytes = 426,
+            "2ea80b956fe40ac04c83a7a5a922f45af95c166fb01b9d09165a5a7c9c62ab1a",
+            megabytes = 427,
           ),
         "linux-arm64" to
           Build(
             "apksim-fork-$VERSION-linux-arm64",
-            "f35755de232dee477339260db47b66e049d1087ddf4b64ea35c8b05a26f2be84",
-            megabytes = 423,
+            "fd9433dde3add2490457c6ce161a11d06ce38aed1e09bf79d542cd87639049d1",
+            megabytes = 424,
           ),
         "macos-arm64" to
           Build(
             "apksim-fork-$VERSION-macos-arm64",
-            "652341f20e2865797563474796f3ac776ed26ccc00e05c64266e5d712b8d5de7",
+            "7ab77c369360ff66f4c99b0ab1eda76123bc5628eac6983506013b3e38cee0aa",
             megabytes = 348,
           ),
       )

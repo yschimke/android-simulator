@@ -468,8 +468,7 @@ class LauncherSimulatorRuntime(
             id = AppSimulatorAglose.ID,
             label = "apksim",
             summary =
-              "aglose's apksim, on Android ${AppSimulatorAglose.SDK}'s framework: no sound or " +
-                "home screen",
+              "aglose's apksim, on Android ${AppSimulatorAglose.SDK}'s framework: no home screen",
             devices = AppSimulatorAglose.devices.map { it.serverDevice().id },
             sdk = AppSimulatorAglose.SDK,
             unavailable = unavailable(AppSimulatorAglose::unavailableReason),
