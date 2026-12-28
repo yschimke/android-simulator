@@ -302,7 +302,7 @@ and a WebView's pages.
 There are two, both experimental, both on Linux with the sandbox on, and neither related to the
 other but in name.
 
-**`aglose`** is [aglose's apksim](SIMULATOR.md#the-apksim-backend-experimental), the engine of
+**`aglose`** is [aglose's apksim](SIMULATOR.md#apksim-the-default-on-linux), the engine of
 `android-simulator --backend aglose`: a phone, a watch, a TV, a car, an XR headset or AI glasses.
 `SIM_AGLOSE_APKSIM` names the folder of an installed build, the one with its `apksim` launcher,
 which the runner only reads. `android-simulator aglose-bridge --install` downloads one and prints

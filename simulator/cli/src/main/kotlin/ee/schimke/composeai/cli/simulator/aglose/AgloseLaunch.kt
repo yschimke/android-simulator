@@ -14,14 +14,15 @@ import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
 
 /**
- * An ordinary `android-simulator <apk>` launch run on aglose's apksim instead: `--backend aglose`
- * for one launch, [ENV] for all of them. [of] turns the launch's options into [AgloseBridge]'s.
+ * An ordinary `android-simulator <apk>` launch run on aglose's apksim: what a launch gets that
+ * names no backend, where there is an apksim build for the machine. [of] turns the launch's options
+ * into [AgloseBridge]'s.
  *
- * Asked for by the flag, an option apksim has no answer to is refused by name. With [ENV] such a
- * launch stays in this simulator and says why, so the variable can be left set.
+ * Asked for by the flag, an option apksim has no answer to is refused by name. Any other such
+ * launch, [ENV]'s included, runs in the Robolectric simulator and says why.
  */
 internal sealed interface AgloseLaunch {
-  /** This simulator runs it, as ever; [note] says why, when [ENV] asked for apksim. */
+  /** The Robolectric simulator runs it; [note] says why, when it could have been apksim. */
   data class Simulator(val note: String? = null) : AgloseLaunch
 
   /** [AgloseBridge] runs, with [bridgeArgs]. */
@@ -37,13 +38,16 @@ internal sealed interface AgloseLaunch {
     val carApp: Boolean = false,
   )
 
-  private class Unsupported(message: String) : Exception(message)
+  private open class Unsupported(message: String) : Exception(message)
+
+  /** A device with no app on it, which is no launch of apksim's to begin with. */
+  private class NoApp : Unsupported("it needs an APK")
 
   /** `--project` made no APK. */
   class NotBuilt(message: String) : Exception(message)
 
   companion object {
-    /** The backend of launches that name none: [BACKEND], or `robolectric`. */
+    /** The backend of launches that name none, [BACKEND] or `robolectric`, in place of ours. */
     const val ENV = "ANDROID_SIMULATOR_BACKEND"
     const val BACKEND = "aglose"
     private const val FLAG = "--backend"
@@ -77,11 +81,22 @@ internal sealed interface AgloseLaunch {
       startsFromData: () -> Boolean = { takes(env, AgloseSnapshots.FROM) },
       severalApps: () -> Boolean = { able(env, AgloseBridge::takesSeveral) },
       build: (List<String>) -> File = ::built,
+      /** Has the build here, downloaded if need be; why not, when that fails. */
+      install: () -> String? = {
+        if (env(AgloseBridge.LAUNCHER_ENV).isNullOrBlank()) {
+          runCatching { AgloseInstall().launcher() }.exceptionOrNull()?.let { it.message ?: "$it" }
+        } else null
+      },
+      /** Why its scenario cannot run on apksim, for a launch that did not ask for it by name. */
+      scenario: () -> String? = { null },
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }
       val fromEnv = env(ENV)?.trim()?.ifEmpty { null }
-      val backend = named.lastOrNull() ?: fromEnv ?: LaunchTopology.ROBOLECTRIC
+      val backend =
+        named.lastOrNull()
+          ?: fromEnv
+          ?: if (unavailable() == null) BACKEND else LaunchTopology.ROBOLECTRIC
       if (backend != BACKEND && backend != LaunchTopology.ROBOLECTRIC) {
         val source = if (named.isEmpty()) ENV else FLAG
         return Refused(
@@ -117,13 +132,19 @@ internal sealed interface AgloseLaunch {
             },
           )
         unavailable()?.let { throw Unsupported(it) }
+        if (named.isEmpty()) {
+          scenario()?.let { throw Unsupported(it) }
+          install()?.let { throw Unsupported(it) }
+        }
         Aglose(bridgeArgs)
       } catch (e: NotBuilt) {
         // Nor would the simulator have an APK to run.
         Refused(e.message!!)
       } catch (e: Unsupported) {
-        if (named.isNotEmpty()) Refused("$FLAG $BACKEND: ${e.message}")
-        else Simulator("$ENV=$BACKEND, but this launch stays in the simulator: ${e.message}")
+        if (named.isNotEmpty() || AgloseBridge.RELAUNCH in args) {
+          Refused("$FLAG $BACKEND: ${e.message}")
+        } else if (e is NoApp && fromEnv == null) Simulator()
+        else Simulator("runs on Robolectric, not apksim: ${e.message}")
       }
     }
 
@@ -348,8 +369,7 @@ internal sealed interface AgloseLaunch {
       if (AgloseReload.PROJECT !in project && (live || project.isNotEmpty())) {
         throw Unsupported("${project.firstOrNull() ?: AgloseReload.LIVE} needs --project <dir>")
       }
-      val file =
-        apk ?: if (project.isEmpty()) throw Unsupported("it needs an APK") else build(project)
+      val file = apk ?: if (project.isEmpty()) throw NoApp() else build(project)
       if (file.extension.lowercase() !in PACKAGES) throw Unsupported("$file is not an APK")
       directory?.let { dir ->
         val here = file.absoluteFile

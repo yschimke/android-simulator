@@ -3,8 +3,12 @@ package ee.schimke.composeai.simulator.apksim.inspect;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.CommandHandler;
 import dev.apksim.plugin.PluginContext;
+import java.util.function.Predicate;
 
-/** What looks into a running app, with nothing in its APK: the `strictmode`, `leaks`, `reads` and `ui theme` commands. */
+/**
+ * What looks into a running app, with nothing in its APK: the `strictmode`, `leaks`, `reads` and `ui theme` commands;
+ * and what a control client does to it that apksim has no command for: `app-control` and `leaving`.
+ */
 public final class InspectPlugin implements ApksimPlugin {
   @Override
   public String id() {
@@ -39,5 +43,31 @@ public final class InspectPlugin implements ApksimPlugin {
         });
     context.addCommand("reads", PersonalReads::command);
     context.addCommand("ui theme", args -> ThemeReader.command(args, context.application()));
+    AppControl.install(context.application());
+    context.addCommand(AppControl.COMMAND, changing(a -> AppControl.command(a, context.application()), AppControl::changesApp));
+    context.addCommand(LeavingApp.COMMAND, changing(a -> LeavingApp.command(a, context.application()), LeavingApp::changesApp));
+    context.addActivityResultHandler(
+        (from, intent, answer) -> {
+          LeavingApp.started(context.application(), intent);
+          return false;
+        });
+  }
+
+  private static CommandHandler changing(CommandHandler command, Predicate<String[]> changesApp) {
+    return new CommandHandler() {
+      @Override
+      public String run(String[] args) throws Exception {
+        try {
+          return command.run(args);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+          return "error: " + e.getMessage();  // what was asked is at fault, not this
+        }
+      }
+
+      @Override
+      public boolean changesApp(String[] args) {
+        return changesApp.test(args);
+      }
+    };
   }
 }

@@ -106,13 +106,170 @@ val AgloseBridgeTest by testSuite {
         fun error(request: String) = reply(request)["error"]?.jsonPrimitive?.content.orEmpty()
         assertTrue("unknown key" in error("""{"cmd":"key","key":"NOPE"}"""))
         assertTrue("holdMs" in error("""{"cmd":"swipe","x1":1,"y1":1,"x2":1,"y2":1,"holdMs":5}"""))
-        assertTrue("aglose backend supports" in error("""{"cmd":"pcap"}"""))
+        assertTrue("no `pcap` command" in error("""{"cmd":"pcap"}"""))
         val slept = reply("""{"cmd":"wait","ms":20}""").getValue("result").jsonObject
         assertTrue(slept.getValue("waitedMs").jsonPrimitive.content.toInt() >= 20)
         assertTrue("until: still" in error("""{"cmd":"wait","until":"idle"}"""))
         apps.single().first.failures["settle 3000 400"] = "settle: error: not settled after 3000 ms"
         val wait = reply("""{"cmd":"wait","until":"still"}""").getValue("result").jsonObject
         assertEquals("false", wait["still"]?.jsonPrimitive?.content)
+      }
+
+      test("the front activity finishes, and the reply waits until it is off the stack") {
+        bridge.start(fresh = false)
+        val app = apps.single().first
+        app.answers["app-control finish"] = """{"finished":"app.Detail"}"""
+        var asked = 0
+        app.onCommand = {
+          if (it != "stack") null
+          else if (asked++ < 3) "app.Detail=resumed; app.Main=stopped" else "app.Main=resumed"
+        }
+        assertEquals(
+          """{"finished":"app.Detail","top":"app.Main"}""",
+          result("""{"cmd":"finish"}"""),
+        )
+      }
+
+      test("an activity's state is read behind the home screen, and the app comes back") {
+        bridge.start(fresh = false)
+        val app = apps.single().first
+        app.answers["info"] = "pkg=app behind=none x"
+        app.answers["app-control state"] = """{"activity":"app.Main","bytes":4}"""
+        app.sent.clear()
+        result("""{"cmd":"savedState"}""")
+        assertEquals(listOf("info", "home", "app-control state", "resume"), app.sent)
+        app.failures["app-control state"] = "app-control: error: it cannot be saved"
+        app.sent.clear()
+        assertContains(error("""{"cmd":"savedState"}"""), "cannot be saved")
+        assertEquals("resume", app.sent.last())
+      }
+
+      test("a force stop ends the process, and it comes back without an activity") {
+        bridge.start(fresh = false)
+        val app = apps.single().first
+        app.answers["stack"] = "app.Main=resumed"
+        app.answers["services"] = "app.Sync"
+        assertEquals(
+          """{"activities":["app.Main"],"services":["app.Sync"]}""",
+          result("""{"cmd":"forceStop"}"""),
+        )
+        assertTrue(app.closed)
+        assertEquals(2, apps.size)
+        assertTrue(!apps.last().second, "its data is kept")
+        assertTrue("--no-activity" in started.last(), "${started.last()}")
+      }
+
+      test("a service is stopped by its component or action") {
+        bridge.start(fresh = false)
+        val app = apps.single().first
+        app.answers["app-control stop-service app/.Sync"] = """{"running":true}"""
+        app.answers["app-control stop-service a%20b"] = """{"running":false}"""
+        assertEquals(
+          """{"running":true}""",
+          result("""{"cmd":"stopService","intent":{"component":"app/.Sync"}}"""),
+        )
+        assertEquals("""{"running":false}""", result("""{"cmd":"stopService","action":"a b"}"""))
+        assertContains(error("""{"cmd":"stopService","data":"x:y"}"""), "`component` or `action`")
+      }
+
+      test("the screen goes off and on with the app's lock screen") {
+        bridge.start(fresh = false)
+        val app = apps.single().first
+        app.answers["ambient"] = "ambient off"
+        app.answers["info"] = "pkg=app behind=none x"
+        app.answers["app-control screen"] = """{"interactive":false}"""
+        app.sent.clear()
+        assertEquals(
+          """{"state":"off","interactive":false,"dark":true}""",
+          result("""{"cmd":"screen","state":"off"}"""),
+        )
+        assertTrue(app.sent.indexOf("lock") < app.sent.indexOf("app-control screen off"))
+        app.answers["info"] = "pkg=app behind=lock x"
+        result("""{"cmd":"wake"}""")
+        assertTrue(app.sent.indexOf("app-control screen on") < app.sent.indexOf("unlock"))
+        assertContains(error("""{"cmd":"screen","burnIn":true}"""), "going ambient")
+        assertContains(error("""{"cmd":"screen","state":"dim"}"""), "not dim")
+      }
+
+      test("a posture that the fold does not have now is refused") {
+        bridge.start(fresh = false)
+        val app = apps.single().first
+        app.answers["fold"] = "open, hinge 180 (fold 852x883 dp, 2076x2152 px, fold x=1038)"
+        val book = fields("""{"cmd":"posture","value":"book"}""")
+        assertEquals("vertical", book.getValue("orientation").jsonPrimitive.content)
+        assertTrue("fold half" in app.sent)
+        app.sent.clear()
+        assertContains(error("""{"cmd":"posture","value":"tabletop"}"""), "`rotate` first")
+        assertEquals(listOf("fold"), app.sent)
+        assertContains(error("""{"cmd":"posture","value":"none"}"""), "has a fold")
+        app.answers["fold"] = "phone does not fold (device pixel-10-pro-fold)"
+        result("""{"cmd":"posture","value":"none"}""")
+      }
+
+      test("a page in the browser is answered with an address or closed") {
+        bridge.start(fresh = false)
+        val app = apps.single().first
+        app.answers["leaving pages"] =
+          """{"pending":[{"id":3,"url":"https://a.example/","customTab":true}]}"""
+        app.answers["leaving close 3"] = """{"id":3,"url":"https://a.example/","open":0}"""
+        assertContains(result("""{"cmd":"browser"}"""), """"mode":"script"""")
+        app.sent.clear()
+        assertContains(result("""{"cmd":"browser","url":"app://back"}"""), """"to":"app://back"""")
+        assertEquals(listOf("leaving pages", "open app://back", "leaving close 3"), app.sent)
+        app.sent.clear()
+        result("""{"cmd":"browser","cancel":true,"answer":3}""")
+        assertEquals(listOf("leaving pages", "leaving close 3", "home", "resume"), app.sent)
+        app.failures["open app://no"] = "open: no activity in app handles app://no"
+        app.sent.clear()
+        assertContains(error("""{"cmd":"browser","url":"app://no"}"""), "no activity")
+        assertTrue("leaving close 3" !in app.sent, "the page stays open")
+        assertContains(error("""{"cmd":"browser","cancel":true,"answer":9}"""), "no page 9")
+      }
+
+      test("a share is answered with one of its targets") {
+        bridge.start(fresh = false)
+        val app = apps.single().first
+        app.answers["leaving share"] = """{"keep":true,"share":{"id":1,"text":"hi"}}"""
+        app.answers["leaving share to Text%20app"] = """{"keep":true,"share":null}"""
+        assertEquals(
+          """{"policy":"sheet","drawn":false,"sheet":{"id":1,"text":"hi"}}""",
+          result("""{"cmd":"share"}"""),
+        )
+        assertEquals(
+          """{"policy":"sheet","drawn":false,"sheet":null}""",
+          result("""{"cmd":"share","answer":"Text app"}"""),
+        )
+        assertContains(error("""{"cmd":"share","policy":"ask"}"""), "sheet or handoff")
+      }
+
+      test("credentials are saved, offered and answered") {
+        withGoogle.start(fresh = false)
+        val app = google.single()
+        fun ask(request: String) =
+          withGoogle.reply(Json.parseToJsonElement(request).jsonObject).toString()
+        app.answers["google"] = "accounts=[a@b] choose=ask signed-in=none"
+        app.answers["google passwords"] = """["a b"]"""
+        app.answers["google waiting"] = """{"op":"get","entries":[{"id":"a b"}]}"""
+        app.sent.clear()
+        val asked =
+          ask("""{"cmd":"credentials","policy":"ask","save":{"id":"a b","password":"p%"}}""")
+        assertContains(
+          asked,
+          """{"policy":"ask","passwords":["a b"],"waiting":[{"op":"get","entries":[{"id":"a b"}]}]}""",
+        )
+        assertEquals(
+          listOf("google choose ask", "google passwords save a+b p%25"),
+          app.sent.take(2),
+        )
+        ask("""{"cmd":"credentials","answer":{"id":"a b"}}""")
+        assertTrue("google answer a+b" in app.sent)
+        ask("""{"cmd":"credentials","answer":"continue"}""")
+        assertTrue("google answer first" in app.sent)
+        assertContains(ask("""{"cmd":"credentials","answer":"scanned"}"""), "not scanned")
+        assertContains(
+          ask("""{"cmd":"credentials","answer":{"id":"x","password":"y"}}"""),
+          "`save`",
+        )
       }
 
       test("a resize takes a density by name or number, and refuses one it does not know") {
@@ -409,7 +566,10 @@ val AgloseBridgeTest by testSuite {
         )
         assertContains(error("""{"cmd":"watchface","op":"tap","slot":102}"""), "no slot 102")
         assertContains(error("""{"cmd":"watchface","op":"pushed"}"""), "not pushed")
-        assertContains(error("""{"cmd":"watchface","op":"set","slot":1}"""), "does not take slot")
+        assertContains(
+          error("""{"cmd":"watchface","op":"set","slot":1}"""),
+          "does not take slot",
+        )
         assertContains(
           error("""{"cmd":"watchface","op":"set","component":"no.apk"}"""),
           "no such APK",
@@ -2102,7 +2262,7 @@ val AgloseBridgeTest by testSuite {
         assertEquals("""["sharp"]""", done["skipped"].toString())
         assertContains(
           error("""{"cmd":"configure","state":{"battery":{"volts":4}}}"""),
-          "state section `battery`: battery: the aglose backend does not take volts",
+          "state section `battery`: battery: the app runs on apksim, which has no `volts` in `battery`",
         )
         assertContains(
           error("""{"cmd":"configure","state":{"devices":{}}}"""),

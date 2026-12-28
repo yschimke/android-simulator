@@ -247,7 +247,12 @@ class AndroidSimulatorCommand(
     AdbLaunch.misplaced(args)?.let { fail(it) }
     // What runs a scenario's app when that is apksim; without a scenario it is all of the launch.
     var aglose: List<String>? = null
-    when (val launch = AgloseLaunch.of(AgloseScenario.withState(args, scenario?.state.orEmpty()))) {
+    val launch =
+      AgloseLaunch.of(
+        AgloseScenario.withState(args, scenario?.state.orEmpty()),
+        scenario = { scenario?.let(AgloseScenario::needsSimulator) },
+      )
+    when (launch) {
       is AgloseLaunch.Aglose -> {
         if (args.flagValue("--scenario") == null) {
           startServices(
@@ -5155,12 +5160,13 @@ class AndroidSimulatorCommand(
                               composites it into screenshots; the app's simulator keeps
                               the bar's window (its inset, swipe and node) but not its
                               icons. Needs the world.
-        --backend aglose      Experimental: run the app on aglose's apksim, not Robolectric (Linux;
-                              its build, about 420 MB, is downloaded once). It takes the display,
-                              --form-factor, --window, --control and --project options among
-                              others, and refuses those it has no answer to.
-                              ANDROID_SIMULATOR_BACKEND=aglose makes it the default for the
-                              launches it can run; --backend robolectric is then this simulator.
+        --backend <engine>    What the app runs on: aglose (apksim) or robolectric. The default on
+                              Linux is apksim, whose build, about 420 MB, is downloaded once. It
+                              takes the display, --form-factor, --window, --control and --project
+                              options among others. A launch with an option or a scenario step it
+                              has no answer to runs on Robolectric and says so; with --backend
+                              aglose it is refused. Elsewhere the default is robolectric.
+                              ANDROID_SIMULATOR_BACKEND sets another default.
         --backend adb         Experimental: install and run the app on a device that adb reaches
                               (Waydroid, an emulator, a phone), driven over adb. It takes
                               --serial <serial> (needed with several devices), --fresh (clear the

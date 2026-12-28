@@ -20,9 +20,10 @@ val AgloseLaunchTest by testSuite {
           assertIs<AgloseLaunch.Aglose>(of(*args, "--backend", "aglose")).bridgeArgs,
         )
         assertContains(
-          assertIs<AgloseLaunch.Refused>(of(*args)).message,
+          assertIs<AgloseLaunch.Refused>(of(*args, "--backend", "robolectric")).message,
           "only for --backend aglose",
         )
+        assertIs<AgloseLaunch.Refused>(of(*args, "--sdk", "36"))
       }
 
       test("a project's APK is built when none is given, and the bridge gets the project") {
@@ -162,12 +163,25 @@ val AgloseLaunchTest by testSuite {
         dir.deleteRecursively()
       }
 
-      test("a launch that names no backend stays in the simulator") {
-        assertEquals(AgloseLaunch.Simulator(), of("a.apk", "--sdk", "36"))
-        assertEquals(
-          AgloseLaunch.Simulator(),
-          of("a.apk", "--pair", "w.apk", "--backend", "watch=apksim"),
+      test("a launch that names no backend is apksim's where there is a build and it can run") {
+        fun note(launch: AgloseLaunch) = assertIs<AgloseLaunch.Simulator>(launch).note!!
+        assertIs<AgloseLaunch.Aglose>(of("a.apk"))
+        assertEquals(AgloseLaunch.Simulator(), of("a.apk", unavailable = "no build"))
+        assertContains(note(of("a.apk", "--sdk", "36")), "API 37")
+        assertContains(note(of("a.apk", "--desktop")), "no --desktop")
+        assertContains(
+          note(of("a.apk", "--pair", "w.apk", "--backend", "watch=apksim")),
+          "no --pair",
         )
+        assertContains(note(of("a.apk", installed = "no network")), "no network")
+        assertContains(note(of("a.apk", scenario = "it uses `pcap`")), "`pcap`")
+        // Asked for by name, it says what is wrong where that comes up.
+        assertIs<AgloseLaunch.Aglose>(
+          of("a.apk", "--backend", "aglose", installed = "no network", scenario = "it uses `pcap`"),
+        )
+        // A device without an app was never apksim's.
+        assertEquals(AgloseLaunch.Simulator(), of())
+        assertEquals(AgloseLaunch.Simulator(), of("a.apk", "--backend", "robolectric"))
       }
 
       test("a control launch gets no window unless asked for one, and any other does") {
@@ -220,8 +234,11 @@ val AgloseLaunchTest by testSuite {
         )
         // A service is the launcher's to start.
         assertEquals(emptyList(), options("services:\n  - name: api\n    command: [run]\n"))
-        assertContains(refusal("batery:\n  level: 9\n"), "unknown command: batery")
-        assertContains(refusal("battery:\n  - level: 9\n    volts: 4\n"), "does not take volts")
+        assertContains(refusal("batery:\n  level: 9\n"), "no `batery` command")
+        assertContains(
+          refusal("battery:\n  - level: 9\n    volts: 4\n"),
+          "has no `volts` in `battery`",
+        )
         assertContains(refusal("clock:\n  rate: 2\n"), "no `rate`")
         val stopped = "clock:\n  time: \"2026-06-01T09:30:00Z\"\n  frozen: true\n"
         assertContains(refusal(stopped, stopsClock = false), "cannot stop its clock")
@@ -503,6 +520,7 @@ val AgloseLaunchTest by testSuite {
         // A command that needs this simulator names it.
         val named = of("--backend", "robolectric", "a.apk", env = "aglose")
         assertNull(assertIs<AgloseLaunch.Simulator>(named).note)
+        assertEquals(AgloseLaunch.Simulator(), of("a.apk", env = "robolectric"))
         assertIs<AgloseLaunch.Refused>(of("a.apk", env = "emulator"))
       }
     }
@@ -526,6 +544,8 @@ private class AgloseLaunchFixture {
     snapshot: File? = null,
     startsFromData: Boolean = true,
     severalApps: Boolean = true,
+    installed: String? = null,
+    scenario: String? = null,
     built: () -> File = { error("a build") },
   ) =
     AgloseLaunch.of(
@@ -545,6 +565,8 @@ private class AgloseLaunchFixture {
       snapshot = { name, _ -> snapshot ?: error("no snapshot by the name $name") },
       startsFromData = { startsFromData },
       severalApps = { severalApps },
+      install = { installed },
+      scenario = { scenario },
       build = {
         builds += it
         built()

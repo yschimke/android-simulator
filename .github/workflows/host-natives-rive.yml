@@ -35,6 +35,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # These runs are about our Robolectric simulator: its shadows, screens and native loaders. A launch
+  # that names no engine is apksim's, which apksim-plugins.yml runs apps on.
+  ANDROID_SIMULATOR_BACKEND: robolectric
+
 jobs:
   rive:
     uses: ./.github/workflows/host-natives-recipe.yml

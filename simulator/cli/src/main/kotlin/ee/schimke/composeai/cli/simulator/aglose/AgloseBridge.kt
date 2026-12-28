@@ -454,6 +454,7 @@ internal class AgloseBridge(
       in AgloseHealth.FIELDS -> health.handle(request)
       in AgloseUi.FIELDS -> read(others.current(request)).ui.handle(cmd, request)
       in AgloseMedia.FIELDS -> media.handle(cmd, request)
+      in AgloseLifecycle.FIELDS -> lifecycle.handle(cmd, request)
       in AgloseSurfaces.FIELDS -> surfaces.handle(cmd, request)
       in AgloseGoogle.FIELDS -> google.handle(cmd, request)
       in AgloseHttp.FIELDS -> read(others.current(request)).http.handle(request)
@@ -528,6 +529,8 @@ internal class AgloseBridge(
   private val backup =
     AgloseBackup(restart = { restart(keepData = false, reason = "restore", from = it) }) { app }
   private val surfaces = AgloseSurfaces { app }
+  private val lifecycle =
+    AgloseLifecycle(stopProcess = { restart(keepData = true, activity = false) }) { app }
   private val screen = AgloseScreen()
   private val touch = AgloseTouch()
   private val configured = AgloseState(::handle)
@@ -933,6 +936,7 @@ internal class AgloseBridge(
         AgloseFace.FIELDS +
         AgloseHealth.FIELDS +
         AgloseUi.FIELDS +
+        AgloseLifecycle.FIELDS +
         AgloseMedia.FIELDS +
         AgloseSurfaces.FIELDS +
         AgloseGoogle.FIELDS +
@@ -957,13 +961,17 @@ internal class AgloseBridge(
 
     /** Why [command] with these [fields] is not answered, or null when it is. */
     fun refusal(command: String, fields: Set<String>): String? {
-      val allowed =
-        FIELDS[command]
-          ?: return "unknown command: $command (the aglose backend supports " +
-            "${FIELDS.keys.joinToString()})"
+      val lacks = missing(command, fields) ?: return null
+      return "$command: the app runs on apksim, which has no $lacks. Launch with " +
+        "--backend robolectric for all of android-simulator's commands; `ready` lists apksim's"
+    }
+
+    /** What apksim lacks of [command] with these [fields], as a person would name it. */
+    fun missing(command: String, fields: Set<String>): String? {
+      val allowed = FIELDS[command] ?: return "`$command` command"
       val unsupported = fields - setOf("cmd", "id", "device") - allowed
       if (unsupported.isEmpty()) return null
-      return "$command: the aglose backend does not take ${unsupported.sorted().joinToString()}"
+      return unsupported.sorted().joinToString { "`$it`" } + " in `$command`"
     }
 
     /** `watch` or `tv`: what a `--device` that is only a size is. */

@@ -221,8 +221,12 @@ the JUnit XML with its result, duration and, for a failure, its screenshot's fil
 simulator's stderr tail; the artifact's link; and an `::error file=…,line=…::` annotation where a
 failure's traceback names a file in the repository. `python3 -m unittest …` in `test` runs as
 `python3 -m android_simulator.testing …`, and a pytest run gets `--junitxml`, so both are in the
-table (`junit: false` turns that off). The CLI release, the Robolectric runtime, pip and Gradle are
+table (`junit: false` turns that off). The CLI release, apksim, the Robolectric runtime, pip and Gradle are
 cached.
+
+Since apksim is the default engine on Linux, these tests run on it. To keep a suite on Robolectric (its golden
+images were taken there, or it uses a command that apksim lacks), start `test` with
+`export ANDROID_SIMULATOR_BACKEND=robolectric`, or pass `--backend robolectric` in a launch's own arguments.
 
 | Input | Default | |
 | --- | --- | --- |

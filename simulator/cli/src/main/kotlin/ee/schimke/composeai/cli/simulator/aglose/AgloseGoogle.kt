@@ -23,6 +23,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
   private val cast = AgloseCast(app)
   private val nearby = AgloseNearby(app)
   private val home = AgloseHome(app)
+  private val credentials = AgloseCredentials(app)
 
   /**
    * After each start: what apksim shows a sheet for goes through at once, as the simulator has it.
@@ -70,6 +71,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
       "cast" -> cast.handle(request)
       "nearby" -> nearby.handle(request)
       "gmsHome" -> home.handle(request)
+      "credentials" -> credentials.handle(request)
       "referrer" -> {
         request.string("referrer")?.let { act("referrer ${token("referrer", it)}") }
         buildJsonObject { put("referrer", act("referrer")) }
@@ -593,6 +595,7 @@ internal class AgloseGoogle(private val enabled: Boolean, private val app: () ->
         "cast" to AgloseCast.FIELDS,
         "nearby" to AgloseNearby.FIELDS,
         "gmsHome" to AgloseHome.FIELDS,
+        "credentials" to AgloseCredentials.FIELDS,
         "firebase" to setOf("action", "data", "notification"),
       )
 

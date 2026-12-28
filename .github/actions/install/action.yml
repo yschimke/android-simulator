@@ -84,12 +84,14 @@ runs:
         python3 -m pip install --quiet "$client" \
           || python3 -m pip install --quiet --user --break-system-packages "$client"
 
-    # Robolectric's runtime jars and native runtime, downloaded on the first launch.
+    # What the first launch downloads: apksim's build, and Robolectric's jars and native runtime for a
+    # launch that apksim cannot run.
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cache/composeai/robolectric-deps
           ~/.cache/composeai/robolectric-native
+          ~/.cache/composeai/simulator/aglose-apksim
         key: android-simulator-runtime-${{ runner.os }}-${{ inputs.version }}
         restore-keys: android-simulator-runtime-${{ runner.os }}-
 

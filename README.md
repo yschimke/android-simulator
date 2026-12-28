@@ -1,7 +1,8 @@
 # android-simulator
 
-Run Android, Wear OS, car, AI-glasses and Android XR APKs directly on the JVM via Robolectric's
-simulator — with a desktop window, a JSON-lines `--control stdio` channel for agents, virtual
+Run Android, Wear OS, car, AI-glasses and Android XR APKs directly on the JVM — on
+[apksim](docs/SIMULATOR.md#apksim-the-default-on-linux) on Linux, and on Robolectric's simulator
+elsewhere — with a desktop window, a JSON-lines `--control stdio` channel for agents, virtual
 ADB/gRPC device hosting, paired phone + watch Data Layer, live reload, and desktop host builds of
 native libraries.
 
@@ -110,7 +111,11 @@ Linux, the `android-simulator` pacman repository has `android-simulator-bin`; se
 [`docs/desktop-linux.md`](docs/desktop-linux.md), which also covers the `.deb` and fractional
 scaling (`ANDROID_SIMULATOR_UI_SCALE`).
 
-The first launch at each API level downloads Robolectric's `android-all` jar for it (about 200 MB)
+On Linux the first launch downloads apksim's build (about 420 MB, once) into
+`~/.cache/composeai/simulator/aglose-apksim`. `--backend robolectric`, or
+`ANDROID_SIMULATOR_BACKEND=robolectric`, runs an app on Robolectric instead.
+
+There, the first launch at each API level downloads Robolectric's `android-all` jar for it (about 200 MB)
 into `~/.cache/composeai/robolectric-deps`: from Google's mirror of Maven Central, then Maven
 Central, retrying a 429 Too Many Requests after a back-off, and checked against its SHA-512.
 `ANDROID_SIMULATOR_MAVEN_REPO=google` uses the mirror only, `central` Maven Central only, or give

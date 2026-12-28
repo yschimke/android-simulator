@@ -1,13 +1,18 @@
-# Running an APK in the Robolectric simulator
+# Running an APK in the simulator
 
 > The user-facing guide — what the simulator can test and where its gaps are — is the
 > [simulator site](https://preview.coo.ee/start/simulator/) (source: `site/simulator/`). This file
 > is the full reference.
 
 `android-simulator <app.apk>` (also reachable as `compose-preview android-simulator` or
-`compose-preview launch`, deprecated aliases that take the same flags) runs an Android app in Robolectric's simulator: a desktop
+`compose-preview launch`, deprecated aliases that take the same flags) runs an Android app in a simulator: a desktop
 window showing the app, driven by mouse and keyboard, or — with `--control stdio` — a JSON-lines
 control channel an agent drives instead. No emulator, no device, no `adb`.
+
+**What the app runs on.** On Linux (x86-64 and arm64) an app runs on [apksim](#apksim-the-default-on-linux);
+elsewhere, and for a launch that apksim has no answer to, on this repository's own simulator over
+Robolectric, which most of this file describes. `--backend robolectric` picks the second for one
+launch, `ANDROID_SIMULATOR_BACKEND=robolectric` for all.
 
 ```
 android-simulator app-debug.apk                               # a window
@@ -218,19 +223,41 @@ the pixels by default). A difference means one of them is wrong, most often a sh
 differences are expected: apksim exits when its last activity finishes, so `back` from the first
 screen leaves it with no screenshot. `--with aglose` compares with the backend below instead.
 
-**aglose's apksim (experimental).** [aglose/apksim](https://github.com/aglose/apksim) is another
-project of the same name, unrelated to the Android CLI's: Robolectric's framework in one process,
+### apksim, the default on Linux
+
+[aglose/apksim](https://github.com/aglose/apksim) shares its name with the Android CLI's and nothing else: Robolectric's framework in one process,
 with a renderer and a DEX translator of its own. `android-simulator aglose-bridge <apk>` runs the
-APK there through that project's JVM client and speaks the control channel. An ordinary launch runs
-on it with `--backend aglose`:
+APK there through that project's JVM client and speaks the control channel. An ordinary launch on
+Linux does the same, and `--backend aglose` asks for it by name:
 
 ```sh
-android-simulator app.apk --backend aglose                   # in the simulator's own desktop window
-android-simulator app.apk --backend aglose --control stdio   # or `start`, or MCP's simulator_launch
-android-simulator crawl app.apk --backend aglose
+android-simulator app.apk                                    # in the simulator's own desktop window
+android-simulator app.apk --control stdio                    # or `start`, or MCP's simulator_launch
+android-simulator app.apk --backend aglose                   # refused, not moved, if apksim can't run it
+android-simulator app.apk --backend robolectric              # this repository's own simulator
 android-simulator compare app.apk --with aglose --steps steps.jsonl
-export ANDROID_SIMULATOR_BACKEND=aglose                      # every launch it can run
+export ANDROID_SIMULATOR_BACKEND=robolectric                 # for every launch that names none
 ```
+
+What to know of the default:
+
+- `info` and `ready` have `"backend": "aglose"` on it, and no `backend` on Robolectric.
+- **A launch that apksim cannot run** goes to Robolectric, with a line on stderr that says why: another
+  API level than 37, several devices or `--pair`, `--desktop`, `--instrument`, an option that is not in
+  the list below, a [scenario](#scenarios) with golden images, a step it lacks or a `waitFor: { screen: … }`,
+  or a download that failed. `--backend aglose` refuses such a launch instead.
+- **A command that apksim lacks** fails and says so, with `--backend robolectric` as the way out. `ready`
+  lists the ones it has. These are not there: `appSettings`, `appfunctions`, `assistant`, `bindService`,
+  `capture`, `controls`, `data`, `displayList`, `displays`, `downloads`, `inspector`, `microphone`,
+  `navigation`, `networkSecurity`, `palm`, `pcap`, `playServices`, `roles`, `serviceStubs`, `shortcut`,
+  `shortcuts`, `speech`, `splash`, `split`, `tilt`, `unbindService`, `usb`, `webview`, `wifi`, `zoom`.
+- **The first launch downloads** apksim's build, about 420 MB, once for a machine and each version.
+  `android-simulator aglose-bridge --install` does it ahead of time; a fresh CI runner needs it in its
+  cache (`~/.cache/composeai/simulator/aglose-apksim`), as the [install action](TESTING.md) does.
+- **The screen without `--qualifiers`** is a phone of 822x1782 at density 2 (411x891 dp); Robolectric's is
+  540x960. So screenshots differ from those taken before: golden images need the same backend each time.
+- `check`, `compare`'s other side, `scenario` (the subcommand) and `shots` stay on Robolectric unless
+  their own option says otherwise.
 
 The launch options it takes are `--control stdio`, `--window`, `--headless`, `--form-factor` (phone,
 wear, tv, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
@@ -239,9 +266,7 @@ wear, tv, xr, glimmer and car), `--qualifiers` (a width with a height, density, 
 `--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--state`, `--screen-reader`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), `--cutout`, `--from-snapshot`, `--install` and `--apps`, on a watch `--launcher`, `--wear-renderers`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
-With `ANDROID_SIMULATOR_BACKEND=aglose`, a launch that uses another option, or several devices,
-stays in this simulator and says why, and `--backend robolectric` puts one launch
-back. `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the step `browser` has nothing behind it there, and a `waitFor: { screen: … }` needs a fingerprint that this backend recorded. [`--state`](#device-state) sets the device up before the app's first screen (after its `Application.onCreate`; a car app, a watch face and an app under `--launcher` get it once they show), with every section whose command works there; a section or field that does not is refused by name at launch, and `configure` lists it as `skipped`. `screenReader` and `--screen-reader` are apksim's own reader, whose words and order can differ from this one's; `focus` goes by Tab on a TV too. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) audits an app there with `--backend aglose`. `scenario` and `compare`'s other side always use this simulator.
+`shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the step `browser` has nothing behind it there, and a `waitFor: { screen: … }` needs a fingerprint that this backend recorded. [`--state`](#device-state) sets the device up before the app's first screen (after its `Application.onCreate`; a car app, a watch face and an app under `--launcher` get it once they show), with every section whose command works there; a section or field that does not is refused by name at launch, and `configure` lists it as `skipped`. `screenReader` and `--screen-reader` are apksim's own reader, whose words and order can differ from this one's; `focus` goes by Tab on a TV too. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) audits an app there with `--backend aglose`. `scenario` and `compare`'s other side always use this simulator.
 The app is not sandboxed, and starts with no data; when it ends, a control client can `restart` it.
 
 [Live reload](#live-reload) there is simpler. `reload` and `--live` always have Gradle build the APK
@@ -316,6 +341,20 @@ error here too.
   background, and a phone has no home screen to see), `recreate`, `kill` (the app is back at once, from
   its saved state), `restart`, `reload`, `update`, `package` (no permissions or data folder), `packages`, `logcat`
   (`dump`, `clear`), `quit`.
+- The app's life: `components`, `finish` (the activity in front), `savedState` (it is stopped and brought
+  back for it, unless it is behind already), `forceStop` (the process ends and comes back without an
+  activity: `startActivity` opens one) and `stopService` (by `component` or `action`).
+- The screen's power: `sleep`, `wake` and `screen` (`on`, `off`, and `ambient` on a watch, with `burnIn` and
+  `lowBit`). A phone locks as it goes dark, and `wake` unlocks it.
+- `posture` on a folding device: `book`, `tabletop`, `half-opened`, `flat`. The fold runs across the display
+  one way only, so the other posture needs `rotate` first, and it is `none` only when closed.
+- What the app leaves for, which is not drawn and has no event: ask for it after the tap. `browser` lists the
+  web pages it opened as `pending`; `url` sends the app to an address and `cancel` closes the page, and an
+  address that no activity takes is an error. `share` has the last share as `sheet`, with its text and the
+  apps' activities it can go to; `answer` is one of them, `copy` or `dismiss`, and `policy` as here.
+- `credentials`, for Credential Manager's sheet of passwords, passkeys and Google accounts: `policy`,
+  `answer` (`continue`, `cancel`, `google` or an entry's `id`), and `save` (`id` and `password`) and `forget`
+  for the saved passwords.
 - Input: `tap`, `longPress`, `touch`, `scroll`, `swipe`, `key`, `back`, `text`, `rotary`. apksim
   answers once the input is queued, so `wait` before reading what it did.
 - The display: `rotate`, `resize` (a watch and a television keep their density), `device`, `fold`, `fontScale`,
@@ -4272,7 +4311,7 @@ How it explores:
 | `--out <dir>` | `build/simulator-crawl` | where the sitemap goes |
 | `--max-actions <n>` | 150 | taps and swipes to spend, those that replay a path included |
 | `--max-depth <n>` | 4 | screens further than this from the first are recorded, not explored |
-| `--backend <b>` | `robolectric` | `apksim` runs the app on [apksim](#the-apksim-backend-experimental) instead, `aglose` on aglose's |
+| `--backend <b>` | as for a launch | `robolectric`, or `apksim` runs the app on [apksim](#the-apksim-backend-experimental) instead, `aglose` on aglose's |
 
 Every other option is a launch option, as for `check`: `--state` fixtures to start past a sign-in,
 `--form-factor`, `--browser`, …. With `--backend apksim` the app runs in a fresh, throwaway apksim
@@ -4732,7 +4771,7 @@ android-simulator shots shots.yaml --repeat 3         # and fail a frame that di
   `tolerance`, `maxDiffRatio`, `maxDiffPixels` and `mask`, a missing golden is recorded and the
   shot **fails**, and `--update-goldens` writes them all. The backend is in the path because two
   backends do not draw the same pixels.
-- **`--backend aglose`** draws on [aglose's apksim](#the-apksim-backend-experimental) instead of this
+- **`--backend aglose`** draws on [aglose's apksim](#apksim-the-default-on-linux) instead of this
   simulator (`robolectric`), in every configuration that `--backend aglose` can launch: a size
   needs both `widthDp` and `heightDp`. It needs a build of apksim that can stop its clock, or
   `clock: host`. There `settleMs` is waited, not skipped.

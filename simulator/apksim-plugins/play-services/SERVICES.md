@@ -120,6 +120,9 @@ Every answer is made up here; nothing goes to Google.
   with `--fresh --jvm -Dapksim.google.restoreKey=KEY`; `google restore-key import KEY` is for one that runs
   already. A key for the cloud needs a screen lock and end-to-end encrypted backup on a device; here it is
   always made.
+- **For a program**, in JSON and with URL-encoded words: `google waiting` has the chooser that waits and its entries,
+  `google answer first`, `cancel`, `google` or an entry's id answers it, and `google passwords` lists the saved
+  passwords' users, with `save USER PASSWORD` and `clear`. No answer has a password in it.
 - **What is kept**, in the app's data (`apksim.google` preferences): the accounts that signed in, the last one
   first, which is what "filter by authorized accounts" and silent sign-in go by, whether it signed out, saved
   passwords and the private keys of passkeys and the restore key in the clear.

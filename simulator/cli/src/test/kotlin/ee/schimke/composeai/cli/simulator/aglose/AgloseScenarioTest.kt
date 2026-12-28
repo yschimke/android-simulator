@@ -1,13 +1,16 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
 import de.infix.testBalloon.framework.core.testSuite
+import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import java.io.File
 import java.io.PipedReader
 import java.io.PipedWriter
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** The process that a scenario's runner talks to, with a shell in the bridge's place. */
 val AgloseScenarioTest by testSuite {
@@ -38,6 +41,20 @@ val AgloseScenarioTest by testSuite {
       AgloseScenario.run(listOf("sh", "-c", "exit 4"), PipedReader(PipedWriter()), {})
     }
     assertEquals(4, exit.get(20, TimeUnit.SECONDS))
+  }
+
+  test("a scenario with a step apksim lacks, or goldens, is the simulator's") {
+    fun needs(steps: String): String? {
+      val file = File.createTempFile("scenario", ".yaml").apply { deleteOnExit() }
+      file.writeText("name: s\nsteps:\n$steps")
+      return AgloseScenario.needsSimulator(ScenarioRunner.parseScenarioFile(file))
+    }
+    assertNull(needs("  - tap: { text: Go }\n  - cmd: posture\n    value: book\n"))
+    assertContains(needs("  - tap: { text: Go }\n  - cmd: splash\n").orEmpty(), "`splash`")
+    assertContains(
+      needs("  - tap: { text: Go }\n    expect:\n      frame: { matchesGolden: a }\n").orEmpty(),
+      "goldens",
+    )
   }
 
   test("a scenario's own state files come before the command line's, which win") {
