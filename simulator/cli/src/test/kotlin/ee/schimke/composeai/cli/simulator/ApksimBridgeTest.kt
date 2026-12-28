@@ -365,7 +365,7 @@ val ApksimBridgeTest by testSuite {
       test("the app's way to the network is its VM's own options") {
         val android =
           tmp.newFile("android-options").apply {
-            writeText("#!/usr/bin/env bash\necho \"$DROIDSIM_VM_OPTIONS\"\n")
+            writeText("#!/usr/bin/env bash\necho \"\$DROIDSIM_VM_OPTIONS\"\n")
             setExecutable(true)
           }
         val cli = ApksimCli(android.path, JailProxy.properties(4321))
