@@ -390,16 +390,11 @@ internal class AgloseDesktop private constructor(private val options: Options) {
       if (sound !in AgloseAudio.MODES) {
         return unable("${AgloseAudio.FLAG} is ${AgloseAudio.MODES.joinToString()}, not $sound")
       }
-      // The bridge is in the sandbox, without the speakers: it hands the samples to the shell.
-      val quiet =
-        listOf(AgloseAudio.FLAG, if (sound == AgloseAudio.NONE) sound else AgloseAudio.MUTE)
       val sized = sized(rest, DesktopLaunch.dpi(hostScale()))
       // With no home screen here, an app that finishes or is left with Back opens again.
       val relaunch = listOf(AgloseBridge.RELAUNCH).filter { it !in rest }
       val bridgeArgs =
-        when (
-          val made = launch(sized + quiet + listOf("--control", "stdio", "--headless") + relaunch)
-        ) {
+        when (val made = launch(sized + listOf("--control", "stdio", "--headless") + relaunch)) {
           is AgloseLaunch.Aglose -> made.bridgeArgs
           is AgloseLaunch.Refused -> return Launch.Refused(made.message)
           is AgloseLaunch.Simulator -> return Launch.Simulator(made.note.orEmpty())
@@ -429,7 +424,10 @@ internal class AgloseDesktop private constructor(private val options: Options) {
       val options =
         Options(
           // The bridge runs in another folder.
-          bridgeArgs = absolute(bridgeArgs),
+          bridgeArgs =
+            absolute(bridgeArgs) +
+              // In the sandbox it has no speakers: it hands the samples to the shell.
+              listOf(AgloseAudio.FLAG, if (sound == AgloseAudio.HOST) AgloseAudio.SHELL else sound),
           packageName = pkg,
           profile = profile,
           links = links,

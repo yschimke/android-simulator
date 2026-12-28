@@ -143,6 +143,29 @@ val AgloseAudioTest by testSuite {
     dir.deleteRecursively()
   }
 
+  test("mute reaches the shell that plays, and only when it is asked for") {
+    val audio = AgloseAudio(AgloseAudio.SHELL) { SoundApp() }
+    fun muted() = audio.ask("""{"cmd":"audio","pull":true,"sinceSeq":0}""").text("muted")
+    assertEquals("false", muted())
+    val status = audio.ask("""{"cmd":"audio","mute":true}""")
+    assertEquals(listOf("host", "true"), listOf(status.text("mode"), status.text("muted")))
+    assertEquals("true", muted())
+    audio.ask("""{"cmd":"audio","mute":false}""")
+    assertEquals("false", muted())
+    audio.close()
+  }
+
+  test("an app that starts again on a Mac is still muted") {
+    val app = SoundApp()
+    val audio = AgloseAudio(AgloseAudio.HOST, native = true) { app }
+    audio.started()
+    assertEquals(emptyList(), app.sent)
+    audio.ask("""{"cmd":"audio","mute":true}""")
+    audio.started()
+    assertEquals(listOf("audio mute", "audio mute"), app.sent)
+    audio.close()
+  }
+
   test("a launch without sound refuses the command by the option's name") {
     val audio = AgloseAudio(AgloseAudio.NONE) { SoundApp() }
     val why = assertFailsWith<IllegalStateException> { audio.ask("""{"cmd":"audio"}""") }
@@ -170,6 +193,7 @@ val AgloseAudioTest by testSuite {
           CompletableFuture.completedFuture(
             buildJsonObject {
               put("seq", seq)
+              put("muted", seq == 8L)
               put("sampleRate", 48_000)
               put("channels", 2)
               if (since >= 0 && seq > since) {
@@ -182,10 +206,10 @@ val AgloseAudioTest by testSuite {
         speaker = { rate, channels -> HostSpeaker(rate, channels) { _, _ -> line.proxy } },
       )
     sound.start()
-    eventually("both blocks play") { line.played.size() == 8 }
+    eventually("the block that is not muted plays") { line.played.size() == 4 }
     eventually("it goes on asking") { asked.count { it == 9L } > 1 }
     sound.close()
-    assertContentEquals(byteArrayOf(8, 8, 8, 8, 9, 9, 9, 9), line.played.toByteArray())
+    assertContentEquals(byteArrayOf(9, 9, 9, 9), line.played.toByteArray())
     eventually("the line is closed") { line.closed }
   }
 
@@ -232,7 +256,9 @@ private class SoundApp : AgloseApp {
     return AutoCloseable { this.heard = null }
   }
 
-  override fun command(line: String) = error(line)
+  val sent = CopyOnWriteArrayList<String>()
+
+  override fun command(line: String) = line.also { sent += it }
 
   override fun shell(command: List<String>) = error("$command")
 

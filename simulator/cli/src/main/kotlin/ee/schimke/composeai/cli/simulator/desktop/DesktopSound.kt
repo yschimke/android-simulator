@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -51,16 +52,20 @@ internal class DesktopSound(
             continue
           }
         seq = (sound["seq"] as? JsonPrimitive)?.longOrNull ?: seq
-        (sound["pcmBase64"] as? JsonPrimitive)?.contentOrNull?.let { pcm ->
-          val rate = (sound["sampleRate"] as? JsonPrimitive)?.intOrNull ?: return
-          val channels = (sound["channels"] as? JsonPrimitive)?.intOrNull ?: return
-          val to = out ?: speaker(rate, channels).also { out = it }
-          to.play(Base64.getDecoder().decode(pcm))
-          to.unavailable?.let {
-            log("android-simulator: no sound: this computer's speakers: $it")
-            return
+        val muted = (sound["muted"] as? JsonPrimitive)?.booleanOrNull == true
+        (sound["pcmBase64"] as? JsonPrimitive)
+          ?.contentOrNull
+          ?.takeUnless { muted }
+          ?.let { pcm ->
+            val rate = (sound["sampleRate"] as? JsonPrimitive)?.intOrNull ?: return
+            val channels = (sound["channels"] as? JsonPrimitive)?.intOrNull ?: return
+            val to = out ?: speaker(rate, channels).also { out = it }
+            to.play(Base64.getDecoder().decode(pcm))
+            to.unavailable?.let {
+              log("android-simulator: no sound: this computer's speakers: $it")
+              return
+            }
           }
-        }
         Thread.sleep(EVERY_MS)
       }
     } catch (_: InterruptedException) {

@@ -1116,7 +1116,7 @@ internal class AgloseBridge(
       // As the simulator: only an app that a person looks at is heard.
       val sound =
         value(AgloseAudio.FLAG) ?: if ("--window" in rest) AgloseAudio.HOST else AgloseAudio.MUTE
-      if (sound !in AgloseAudio.MODES) {
+      if (sound !in AgloseAudio.MODES && sound != AgloseAudio.SHELL) {
         fail("${AgloseAudio.FLAG} is ${AgloseAudio.MODES.joinToString()}, not $sound")
       }
       val soundIsNative = System.getProperty("os.name").startsWith("Mac")

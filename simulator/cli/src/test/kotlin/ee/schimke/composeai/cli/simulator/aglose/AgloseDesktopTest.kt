@@ -54,7 +54,7 @@ val AgloseDesktopTest by testSuite {
       test("the shell plays the sound, and the bridge in the sandbox only hands it over") {
         val host = desktop()
         assertTrue(host.sound)
-        assertContains(host.bridgeArgs.zipWithNext(), "--audio" to "mute")
+        assertContains(host.bridgeArgs.zipWithNext(), "--audio" to "shell")
         val mute = desktop("--audio", "mute")
         assertFalse(mute.sound)
         assertEquals(1, mute.bridgeArgs.count { it == "--audio" })

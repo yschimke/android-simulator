@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.aglose
 
+import ee.schimke.composeai.cli.simulator.desktop.DesktopSound
 import ee.schimke.composeai.cli.simulator.desktop.HostSpeaker
 import java.io.File
 import java.io.IOException
@@ -42,7 +43,7 @@ internal class AgloseAudio(
   private var speakers: HostSpeaker? = null
   private var ended = false
   @Volatile private var askedAt = 0L
-  @Volatile private var muted = mode != HOST
+  @Volatile private var muted = !audible()
 
   /** The app runs, for the first time or again. */
   @Synchronized
@@ -51,6 +52,8 @@ internal class AgloseAudio(
       hangUp()
       mixer.clear()
     }
+    if (native && mode == HOST && muted)
+      runCatching { app().command("audio mute") }.onFailure(::complain)
     if (recording != null || plays()) runCatching { listen() }.onFailure { complain(it) }
   }
 
@@ -69,6 +72,9 @@ internal class AgloseAudio(
     speakers?.close()
     speakers = null
   }
+
+  /** Whether a person hears the app at all: here, or from the shell that pulls its sound. */
+  private fun audible() = mode == HOST || mode == SHELL
 
   private fun plays() = mode == HOST && !native && !muted
 
@@ -118,7 +124,7 @@ internal class AgloseAudio(
     if (request.boolean("pull") == true) return pull(request)
     request.boolean("mute")?.let {
       // Without the speakers there is nothing to mute, as the launch asked.
-      muted = it || mode != HOST
+      muted = it || !audible()
       if (native && mode == HOST) app().command(if (it) "audio mute" else "audio on")
     }
     var made: Wav? = null
@@ -136,9 +142,9 @@ internal class AgloseAudio(
     listen()
     val (rms, peak) = mixer.level()
     return buildJsonObject {
-      put("mode", mode)
+      put("mode", if (mode == SHELL) HOST else mode)
       put("muted", muted)
-      put("hostOutput", if (native) mode == HOST else speakers?.open == true)
+      put("hostOutput", if (native || mode == SHELL) audible() else speakers?.open == true)
       put("hostUnavailableReason", speakers?.unavailable)
       put("playing", mixer.playing)
       put("totalFramesPlayed", mixer.frames)
@@ -172,6 +178,7 @@ internal class AgloseAudio(
     val most = (request.int("maxBytes") ?: PULL_BYTES).coerceIn(4096, 4 * PULL_BYTES)
     val blocks = if (wanted) mixer.after(since, most) else emptyList()
     return buildJsonObject {
+      put("muted", muted)
       put("playing", mixer.playing)
       put("level", loudness(mixer.level().first))
       put("seq", blocks.lastOrNull()?.seq ?: mixer.seq)
@@ -238,6 +245,9 @@ internal class AgloseAudio(
     const val NONE = "none"
     val MODES = listOf(HOST, MUTE, NONE)
 
+    /** As [HOST], where the desktop window around the bridge is what plays: [DesktopSound]. */
+    const val SHELL = "shell"
+
     private const val TICK_MS = 20L
     private const val PULL_BYTES = 65_536
     private const val IDLE_MS = 10_000L
@@ -246,7 +256,7 @@ internal class AgloseAudio(
     fun options(mode: String, native: Boolean): List<String> =
       when {
         mode == NONE -> listOf(FLAG, "off")
-        native && mode == MUTE -> listOf(FLAG, "mute")
+        native && mode != HOST -> listOf(FLAG, "mute")
         else -> emptyList()
       }
 
