@@ -214,6 +214,7 @@ dependencies {
     }
   add("filamentSidecar", project(":simulator-device-filament"))
   add("simulatorLeaks", project(":simulator-leaks"))
+  add("apksimPlugins", project(":simulator-apksim-plugin-app-data"))
   add("apksimPlugins", project(":simulator-apksim-plugin-host"))
   add("apksimPlugins", project(":simulator-apksim-plugin-inspect"))
   add("apksimPlugins", project(":simulator-apksim-plugin-play-services"))

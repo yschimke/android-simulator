@@ -224,7 +224,7 @@ val AgloseFindingsTest by testSuite {
         start()
         val args = Base64.getEncoder().encodeToString("""["1"]""".toByteArray())
         val query =
-          "content query content://n/a%20b columns=_id:t where=_id%20=%20? args=$args sort=t%20DESC"
+          "plugin app-data content query content://n/a%20b columns=_id:t where=_id%20=%20? args=$args sort=t%20DESC"
         app.answers["$query limit=50"] =
           """{"count":2,"columns":["_id","t","b"],"rows":[[1,0.5,{"base64":"AA=="}],[2,null,"x"]]}"""
         val asked =
@@ -331,7 +331,7 @@ private class AgloseFindingsFakeApp : AgloseApp {
 
   override fun command(line: String): String {
     sent += line
-    return answers[line] ?: if (line.startsWith("content")) "{}" else "ok"
+    return answers[line] ?: if (line.startsWith("plugin app-data content")) "{}" else "ok"
   }
 
   override fun shell(command: List<String>) = "ok"

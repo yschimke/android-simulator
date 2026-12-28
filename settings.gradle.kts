@@ -97,6 +97,10 @@ include(":simulator-apksim-plugin-api")
 
 project(":simulator-apksim-plugin-api").projectDir = file("simulator/apksim-plugins/api")
 
+include(":simulator-apksim-plugin-app-data")
+
+project(":simulator-apksim-plugin-app-data").projectDir = file("simulator/apksim-plugins/app-data")
+
 include(":simulator-apksim-plugin-host")
 
 project(":simulator-apksim-plugin-host").projectDir = file("simulator/apksim-plugins/host")

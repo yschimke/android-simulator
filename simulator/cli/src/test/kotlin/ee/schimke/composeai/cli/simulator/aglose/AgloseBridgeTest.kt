@@ -2073,7 +2073,7 @@ val AgloseBridgeTest by testSuite {
         bridge.start(fresh = false)
         val app = apps.single().first
         fun base64(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
-        app.answers["db"] =
+        app.answers["plugin app-data db"] =
           """{"databases":[{"name":"a.db","open":true,"tables":[{"name":"item"},{"name":"room_master_table"}]}]}"""
         val table = fields("""{"cmd":"db"}""").getValue("databases").jsonArray[0].jsonObject
         assertEquals(
@@ -2083,15 +2083,22 @@ val AgloseBridgeTest by testSuite {
           },
         )
         val query = base64("SELECT  'a  b'\nFROM item WHERE id > ?")
-        app.answers["db a.db limit=9 args=${base64("[0]")} sql=$query"] =
+        app.answers["plugin app-data db a.db limit=9 args=${base64("[0]")} sql=$query"] =
           """{"name":"a.db","live":true,"columns":["id"],"rows":[[1],[2]]}"""
         val rows =
           fields(
             """{"cmd":"db","sql":"SELECT  'a  b'\nFROM item WHERE id > ?","args":[0],"limit":9}""",
           )
         assertEquals("2", rows["count"]?.jsonPrimitive?.content)
-        app.answers["db my%20app.db write sql=${base64("DELETE FROM item")}"] =
-          """{"name":"my app.db","live":false,"changes":1}"""
+        // It waits for a transaction of the app's.
+        app.answers["plugin app-data db my%20app.db write sql=${base64("DELETE FROM item")}"] =
+          """{"later":7}"""
+        var asked = 0
+        app.onCommand = { line ->
+          if (line != "plugin app-data later 7") null
+          else if (++asked < 3) """{"later":7}"""
+          else """{"name":"my app.db","live":false,"changes":1}"""
+        }
         val done =
           fields("""{"cmd":"db","name":"my app.db","sql":"DELETE FROM item","write":true}""")
         assertEquals("1", done["changes"]?.jsonPrimitive?.content)
@@ -2104,10 +2111,11 @@ val AgloseBridgeTest by testSuite {
         data.resolve("files/datastore/user.preferences_pb").writeText("")
         data.resolve("files/datastore/state.pb").writeText("")
         app.answers["stats"] = "frames=1 pid=2 data=$data clockAheadMs=0 lastDown=none"
-        app.answers["prefs"] =
+        app.answers["plugin app-data prefs"] =
           """{"s":{"t":{"type":"set","value":["a"]},"a b":{"type":"int","value":3}}}"""
-        app.answers["datastore user"] = """{"on":{"type":"boolean","value":true}}"""
-        app.answers["datastore"] = """{"user":{"on":{"type":"boolean","value":true}}}"""
+        app.answers["plugin app-data datastore user"] = """{"on":{"type":"boolean","value":true}}"""
+        app.answers["plugin app-data datastore"] =
+          """{"user":{"on":{"type":"boolean","value":true}}}"""
         assertEquals(
           """{"sharedPreferences":["s"],"dataStores":["user"],"protoDataStores":["state.pb"]}""",
           fields("""{"cmd":"prefs"}""").toString(),
@@ -2118,7 +2126,9 @@ val AgloseBridgeTest by testSuite {
         )
         fun set(more: String): String {
           fields("""{"cmd":"prefs","op":"set","name":"s","key":"a b",$more}""")
-          return app.sent.last { it.startsWith("prefs set") }.removePrefix("prefs set s a%20b ")
+          return app.sent
+            .last { it.startsWith("plugin app-data prefs set") }
+            .removePrefix("plugin app-data prefs set s a%20b ")
         }
         assertEquals("int 4", set(""""value":4"""))
         assertEquals("long 5000000000", set(""""value":5000000000"""))
@@ -2129,9 +2139,9 @@ val AgloseBridgeTest by testSuite {
         assertEquals("""set ["a%20b","c"]""", set(""""value":["a b","c"]"""))
         assertEquals("string [\"a\"]", set(""""value":["a"],"type":"string""""))
         fields("""{"cmd":"prefs","op":"set","name":"s","key":"t","value":null}""")
-        assertEquals("prefs remove s t", app.sent.last())
+        assertEquals("plugin app-data prefs remove s t", app.sent.last())
         fields("""{"cmd":"prefs","op":"clear","name":"s"}""")
-        assertEquals("prefs clear s", app.sent.last())
+        assertEquals("plugin app-data prefs clear s", app.sent.last())
         assertEquals(
           """{"name":"user","store":"datastore","entries":{"on":{"type":"boolean","value":true}}}""",
           fields("""{"cmd":"prefs","op":"get","name":"user"}""").toString(),
