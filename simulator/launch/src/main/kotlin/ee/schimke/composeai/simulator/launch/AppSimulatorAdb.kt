@@ -151,6 +151,11 @@ public object AppSimulatorAdb {
               } ?: emptyMap()) +
               (host.fonts?.let { mapOf(GoogleFonts.PROPERTY to it.dir.absolutePath) }
                 ?: emptyMap()) +
+              BionicRuntime.forSdk(environment.bionicRuntimeJars, sdk)
+                ?.let {
+                  mapOf(BionicRuntime.PROPERTY to it.absolutePath)
+                }
+                .orEmpty() +
               launch.properties,
         )
       val jailed =
@@ -165,7 +170,7 @@ public object AppSimulatorAdb {
               depsDir,
               mavenDir,
               nativesDir,
-            ) + AppSimulatorLauncher.fontReads(host),
+            ) + environment.bionicRuntimeJars + AppSimulatorLauncher.fontReads(host),
           sockets = setOf(tunnel.socket),
         )
       val process = host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()

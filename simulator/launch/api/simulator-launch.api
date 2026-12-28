@@ -441,6 +441,19 @@ public final class ee/schimke/composeai/simulator/launch/BionicLibraries$Rewrite
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class ee/schimke/composeai/simulator/launch/BionicRuntime {
+	public static final field DEFAULT_SDK I
+	public static final field ENV Ljava/lang/String;
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/BionicRuntime;
+	public static final field PROPERTY Ljava/lang/String;
+	public static final field SDK_ATTRIBUTE Ljava/lang/String;
+	public static final field SIDECAR Ljava/lang/String;
+	public final fun forSdk (Ljava/util/List;I)Ljava/io/File;
+	public final fun jars (Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Ljava/util/List;
+	public static synthetic fun jars$default (Lee/schimke/composeai/simulator/launch/BionicRuntime;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/util/List;
+	public final fun supports (Ljava/io/File;I)Z
+}
+
 public final class ee/schimke/composeai/simulator/launch/DataLayerHub : java/lang/AutoCloseable {
 	public static final field Companion Lee/schimke/composeai/simulator/launch/DataLayerHub$Companion;
 	public static final field DEFAULT_MAX_CONNECTIONS I

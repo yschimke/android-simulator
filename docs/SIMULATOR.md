@@ -8304,6 +8304,15 @@ What does not, or not yet:
   Conscrypt needs no host build: the simulator loads `org.conscrypt` from Robolectric's runtime,
   whose desktop Conscrypt brings its own library.
 
+  On an Android host (Termux, bionic), Robolectric's glibc native runtime in `android-all` cannot
+  load (`libdl.so.2` is missing). The distribution carries a bionic build of that runtime for SDK
+  36 as `lib-robolectric-bionic/robolectric-bionic-sdk36.jar`; on a bionic host the launcher passes
+  it to the simulator JVM (`composeai.simulator.bionicRuntime`), and the
+  `BionicNativeRuntimeLoader` service serves its `libandroid_runtime.so` to Robolectric instead of
+  the `android-all` resource. `-Dcomposeai.simulator.bionicRuntime=<jar>` or
+  `ANDROID_SIMULATOR_BIONIC_RUNTIME` names another jar; on glibc hosts neither is used. SDK 36 is
+  the only bionic level built today.
+
   `launch` reads that index at run time. It takes the build whose Android library has the same GNU
   build ID as the APK's, else the one at the APK's version, else the nearest, with a warning. It
   downloads that build once into `${XDG_CACHE_HOME:-~/.cache}/composeai/host-natives` and puts it

@@ -86,6 +86,7 @@ dependencies {
       libs.robolectric,
       libs.robolectricShadowsFramework,
       libs.robolectricShadowapi,
+      libs.robolectricNativeruntime,
       libs.robolectricPluginapi,
       libs.robolectricAnnotations,
       libs.robolectricUtils,
@@ -106,6 +107,9 @@ dependencies {
   testCompileOnly(files(androidJar))
   testImplementation(libs.junit)
   testImplementation(libs.robolectric) { isTransitive = false }
+  testImplementation(libs.robolectricNativeruntime) { isTransitive = false }
+  testImplementation(libs.robolectricPluginapi) { isTransitive = false }
+  testImplementation(libs.robolectricUtils) { isTransitive = false }
   testImplementation(libs.robolectricSandbox) { isTransitive = false }
   testImplementation(libs.robolectricAnnotations) { isTransitive = false }
   testImplementation(libs.robolectricShadowapi) { isTransitive = false }

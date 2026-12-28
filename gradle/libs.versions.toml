@@ -36,6 +36,12 @@ lwjgl = "3.4.3"
 # archive's SHA-256 from the release's SHA256SUMS. Bump both together, once angle.yml has published.
 angle = "angle-df9c59dcacff-2"
 angleSha256 = "21c8522bd656cf9aca18709ea2a8390be64753bb13af9d83e4b39051e404160f"
+# The bionic (Android/Termux) build of Robolectric's native runtime, SDK 36, packaged as
+# `robolectric-bionic-sdk36.jar` in a release of the robolectric-native-arm64 fork. The
+# distribution carries it as `lib-robolectric-bionic/`; it is used only on a bionic host.
+robolectricBionicRelease = "bionic-runtime-sdk36-v1"
+robolectricBionicSha256 = "2e0eb58477c1b6c77793fb359df00c542fe174aaf29fdf37a6e11471a8d8e815"
+robolectricBionicRepository = "GeneralKaos666/robolectric-native-arm64"
 # The release of host-natives/elfloader that the distribution carries (`lib-elfloader/`), and its
 # archives' SHA-256s from the release's SHA256SUMS. Bump all three together, once elfloader.yml has
 # published a change to its sources: until then the loader is compiled where it is built.
@@ -173,6 +179,7 @@ protobuf-java = { module = "com.google.protobuf:protobuf-java", version.ref = "p
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 robolectricAnnotations = { module = "org.robolectric:annotations", version.ref = "robolectric" }
 robolectricJunitPlatform = { module = "org.robolectric:junit-platform", version.ref = "robolectric" }
+robolectricNativeruntime = { module = "org.robolectric:nativeruntime", version.ref = "robolectric" }
 robolectricPluginapi = { module = "org.robolectric:pluginapi", version.ref = "robolectric" }
 robolectricResources = { module = "org.robolectric:resources", version.ref = "robolectric" }
 robolectricSandbox = { module = "org.robolectric:sandbox", version.ref = "robolectric" }

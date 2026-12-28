@@ -582,12 +582,51 @@ val stageAngle =
     output.set(layout.buildDirectory.dir("angle"))
   }
 
+/**
+ * The bionic (Android/Termux) build of Robolectric's native runtime, SDK 36, as
+ * `lib-robolectric-bionic/`: the library is in the jar as Robolectric's resource path, so an
+ * Android host's simulator JVM can load it instead of the glibc build in `android-all`.
+ */
+@CacheableTask
+abstract class FetchBionicRuntimeTask : DefaultTask() {
+  @get:Input abstract val release: Property<String>
+
+  @get:Input abstract val sha256: Property<String>
+
+  @get:Input abstract val repository: Property<String>
+
+  @get:OutputFile abstract val jar: RegularFileProperty
+
+  @TaskAction
+  fun fetch() {
+    val out = jar.get().asFile
+    out.parentFile.mkdirs()
+    out.writeBytes(
+      ReleaseDownload.fetch(
+        release.get(),
+        "robolectric-bionic-sdk36.jar",
+        sha256.get(),
+        repository.get(),
+      ),
+    )
+  }
+}
+
+val fetchBionicRuntime =
+  tasks.register<FetchBionicRuntimeTask>("fetchBionicRuntime") {
+    release.set(libs.versions.robolectricBionicRelease)
+    sha256.set(libs.versions.robolectricBionicSha256)
+    repository.set(libs.versions.robolectricBionicRepository)
+    jar.set(layout.buildDirectory.file("bionic-runtime/robolectric-bionic-sdk36.jar"))
+  }
+
 distributions {
   main {
     distributionBaseName.set("android-simulator")
     contents {
       into("lib-simulator") { from(simulatorSidecar) }
       into("lib-robolectric") { from(stageRobolectric) }
+      into("lib-robolectric-bionic") { from(fetchBionicRuntime.flatMap { it.jar }) }
       into("lib-dex2jar") { from(simulatorDex2jar) }
       into("lib-extractors") { from(simulatorExtractors) }
       into("lib-leaks") { from(simulatorLeaks) }
@@ -741,6 +780,7 @@ abstract class PackageInstallerTask : DefaultTask() {
           listOfNotNull(
               "lib-simulator",
               "lib-robolectric",
+              "lib-robolectric-bionic",
               "lib-dex2jar",
               "lib-extractors",
               "lib-leaks",

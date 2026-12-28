@@ -550,6 +550,8 @@ public object AppSimulatorLauncher {
     val robolectricJars: List<File>,
     val dex2jarJars: List<File>,
     val androidJar: File,
+    /** Bionic Robolectric native-runtime jars, from the host or the distribution sidecar. */
+    val bionicRuntimeJars: List<File> = emptyList(),
   )
 
   /** Why a simulator cannot start on this host, or null when it can. */
@@ -621,6 +623,7 @@ public object AppSimulatorLauncher {
       robolectricJars.map { it.absoluteFile },
       dex2jarJars.map { it.absoluteFile },
       androidJar.absoluteFile,
+      BionicRuntime.jars(home, env, property).map { it.absoluteFile },
     ) to null
   }
 
@@ -1355,6 +1358,7 @@ public object AppSimulatorLauncher {
                   environment.simulatorJars +
                   pluginJars +
                   environment.robolectricJars +
+                  environment.bionicRuntimeJars +
                   // The device's other apps' APKs, whose manifests this one reads.
                   bundle.filter { it.first == device }.map { it.second } +
                   // A watch face the runtime installs and draws.
@@ -1500,6 +1504,9 @@ public object AppSimulatorLauncher {
     val props =
       properties(launch, device, apk, hubAddress, robolectricProperties, deviceProperties)
         .toMutableMap()
+    BionicRuntime.forSdk(environment.bionicRuntimeJars, launch.sdkOf(device))?.let {
+      props.putIfAbsent(BionicRuntime.PROPERTY, it.absolutePath)
+    }
     val explicitDex =
       props["composeai.simulator.dexTranslator"]
         ?: System.getProperty("composeai.simulator.dexTranslator")
@@ -1626,6 +1633,8 @@ public object AppSimulatorLauncher {
           SimulatorJvm.PROPERTY_POOLED,
           // Plugins are discovered and their shadows installed as the sandbox is built.
           SimulatorJvm.PROPERTY_DISABLE_PLUGINS,
+          // The bionic native runtime is loaded while the sandbox is built.
+          BionicRuntime.PROPERTY,
           // InvokeDynamicSupport reads this into a static final field during pooled warmup.
           "composeai.simulator.singleShadowMap",
           "composeai.simulator.image",
@@ -1656,6 +1665,9 @@ public object AppSimulatorLauncher {
           key.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
           putAll(jailProperties)
           putAll(robolectricProperties)
+          BionicRuntime.forSdk(environment.bionicRuntimeJars, key.sdk)?.let {
+            put(BionicRuntime.PROPERTY, it.absolutePath)
+          }
           if (useLazyApksimDex(key.sdk)) {
             val singleShadow =
               this["composeai.simulator.singleShadowMap"]

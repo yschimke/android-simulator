@@ -191,6 +191,7 @@ public class AppSimulatorPool(
             ) +
               environment.simulatorJars +
               environment.robolectricJars +
+              environment.bionicRuntimeJars +
               // Host builds of native libraries, for any app: they are only known at the bind.
               AppSimulatorLauncher.nativeRoots(host) +
               AppSimulatorLauncher.fontReads(host) +
