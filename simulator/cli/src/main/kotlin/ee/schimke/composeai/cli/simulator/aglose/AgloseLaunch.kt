@@ -15,8 +15,8 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * An ordinary `android-simulator <apk>` launch run on aglose's apksim: what a launch gets that
- * names no backend on Linux, where there is an apksim build for the machine. [of] turns the
- * launch's options into [AgloseBridge]'s.
+ * names no backend on Linux or a Mac with an apksim build for the machine. [of] turns the launch's
+ * options into [AgloseBridge]'s.
  *
  * Asked for by the flag, an option apksim has no answer to is refused by name. Any other such
  * launch, [ENV]'s included, runs in the Robolectric simulator and says why.
@@ -59,11 +59,9 @@ internal sealed interface AgloseLaunch {
     /** A desktop app's launch is [AgloseDesktop]'s; one that it left alone is not for apksim. */
     private const val DESKTOP = "--desktop"
 
-    /**
-     * Whether a launch that names no backend is apksim's here: on Linux only, as a Mac's build is
-     * not ready for it.
-     */
-    fun byDefault(): Boolean = System.getProperty("os.name").equals("Linux", true)
+    /** Whether a launch that names no backend is apksim's here, given a build for the machine. */
+    fun isDefault(os: String = System.getProperty("os.name")): Boolean =
+      os.equals("Linux", true) || os.startsWith("Mac")
 
     fun of(
       args: List<String>,
@@ -98,7 +96,7 @@ internal sealed interface AgloseLaunch {
       install: () -> String? = { install(env) },
       /** Why its scenario cannot run on apksim, for a launch that did not ask for it by name. */
       scenario: () -> String? = { null },
-      byDefault: () -> Boolean = ::byDefault,
+      byDefault: () -> Boolean = { isDefault() },
     ): AgloseLaunch {
       // `<device>=<backend>` is one device's of a launch with several (LaunchTopology).
       val named = args.flagValuesAll(FLAG).filter { '=' !in it }

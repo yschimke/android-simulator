@@ -94,6 +94,16 @@ val AgloseReloadTest by testSuite {
         assertEquals("next" to false, starts.last())
       }
 
+      test("apksim gets a path without `..` or `.`, which it cannot open on a Mac") {
+        val reload = AgloseReload(apk)
+        val next = dir.resolve("next.apk").apply { writeText("next") }
+        bridge(reload).ask("""{"cmd":"update","apk":"${work.path}/../next.apk"}""")
+        assertEquals(next.canonicalFile, reload.apk)
+        assertEquals(next.canonicalFile, AgloseReload.file("${dir.path}/./next.apk"))
+        // A link is left as it is: its name may say more than its target's.
+        assertEquals(next.absoluteFile, AgloseReload.file(next.path))
+      }
+
       test("an app that update started is compared with what it was, not with the file since") {
         val bridge = bridge(project())
         val next = dir.resolve("next.apk").apply { writeText("next") }

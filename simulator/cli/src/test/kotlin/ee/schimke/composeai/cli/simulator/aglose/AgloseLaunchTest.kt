@@ -167,7 +167,7 @@ val AgloseLaunchTest by testSuite {
         fun note(launch: AgloseLaunch) = assertIs<AgloseLaunch.Simulator>(launch).note!!
         assertIs<AgloseLaunch.Aglose>(of("a.apk"))
         assertEquals(AgloseLaunch.Simulator(), of("a.apk", unavailable = "no build"))
-        // A Mac, which has a build, runs on it when asked to.
+        // Windows, for which there is no build.
         assertEquals(AgloseLaunch.Simulator(), of("a.apk", byDefault = false))
         assertIs<AgloseLaunch.Aglose>(of("a.apk", env = "aglose", byDefault = false))
         assertContains(note(of("a.apk", "--sdk", "36")), "API 37")
@@ -185,6 +185,34 @@ val AgloseLaunchTest by testSuite {
         // A device without an app was never apksim's.
         assertEquals(AgloseLaunch.Simulator(), of())
         assertEquals(AgloseLaunch.Simulator(), of("a.apk", "--backend", "robolectric"))
+      }
+
+      test("apksim is the default on Linux and Macs") {
+        assertEquals(
+          listOf(true, true, false),
+          listOf("Linux", "Mac OS X", "Windows 11").map(AgloseLaunch::isDefault),
+        )
+      }
+
+      test("a Mac without the Android emulator draws OpenGL ES with our own ANGLE") {
+        val dir = Files.createTempDirectory("gles").toFile()
+        fun options(vararg env: Pair<String, String>, platform: String = "macos-arm64") =
+          AgloseGles.options(mapOf(*env)::get, dir, platform, dir.resolve("lib-angle"))
+        fun files(folder: String): String {
+          val made = dir.resolve(folder).apply { mkdirs() }
+          listOf("libEGL.dylib", "libGLESv2.dylib").forEach { made.resolve(it).writeText("") }
+          return made.path
+        }
+        assertEquals(listOf(), options())
+        val own = files("lib-angle/macos-arm64")
+        assertEquals(listOf("--jvm", "-Dapksim.gles.dir=$own"), options())
+        assertEquals(listOf(), options(platform = "linux-x86_64"))
+        assertEquals(listOf(), options("APKSIM_GLES_DIR" to "/angle"))
+        files("sdk/emulator/lib64/gles_angle")
+        assertEquals(listOf(), options("ANDROID_HOME" to dir.resolve("sdk").path))
+        files(".apksim-versions/gles")
+        assertEquals(listOf(), options())
+        dir.deleteRecursively()
       }
 
       test("a control launch gets no window unless asked for one, and any other does") {

@@ -9,7 +9,7 @@
 window showing the app, driven by mouse and keyboard, or — with `--control stdio` — a JSON-lines
 control channel an agent drives instead. No emulator, no device, no `adb`.
 
-**What the app runs on.** On Linux (x86-64 and arm64) an app runs on [apksim](#apksim-the-default-on-linux);
+**What the app runs on.** On Linux (x86-64 and arm64) and Apple silicon Macs an app runs on [apksim](#apksim-the-default-on-linux-and-macs);
 elsewhere, and for a launch that apksim has no answer to, on this repository's own simulator over
 Robolectric, which most of this file describes. `--backend robolectric` picks the second for one
 launch, `ANDROID_SIMULATOR_BACKEND=robolectric` for all.
@@ -223,12 +223,12 @@ the pixels by default). A difference means one of them is wrong, most often a sh
 differences are expected: apksim exits when its last activity finishes, so `back` from the first
 screen leaves it with no screenshot. `--with aglose` compares with the backend below instead.
 
-### apksim, the default on Linux
+### apksim, the default on Linux and Macs
 
 [aglose/apksim](https://github.com/aglose/apksim) shares its name with the Android CLI's and nothing else: Robolectric's framework in one process,
 with a renderer and a DEX translator of its own. `android-simulator aglose-bridge <apk>` runs the
 APK there through that project's JVM client and speaks the control channel. An ordinary launch on
-Linux does the same, and `--backend aglose` asks for it by name:
+Linux or an Apple silicon Mac does the same, and `--backend aglose` asks for it by name:
 
 ```sh
 android-simulator app.apk                                    # in the simulator's own desktop window
@@ -251,7 +251,7 @@ What to know of the default:
   `capture`, `controls`, `data`, `displayList`, `displays`, `downloads`, `inspector`, `microphone`,
   `navigation`, `networkSecurity`, `palm`, `pcap`, `playServices`, `roles`, `serviceStubs`, `shortcut`,
   `shortcuts`, `speech`, `splash`, `split`, `tilt`, `unbindService`, `usb`, `webview`, `wifi`, `zoom`.
-- **The first launch downloads** apksim's build, about 420 MB, once for a machine and each version.
+- **The first launch downloads** apksim's build, about 420 MB (350 on a Mac), once for a machine and each version.
   `android-simulator aglose-bridge --install` does it ahead of time; a fresh CI runner needs it in its
   cache (`~/.cache/composeai/simulator/aglose-apksim`), as the [install action](TESTING.md) does.
 - **The screen without `--qualifiers`** is a phone of 822x1782 at density 2 (411x891 dp); Robolectric's is
@@ -259,7 +259,9 @@ What to know of the default:
 - **An app that draws with OpenGL ES needs Mesa** on the machine, as it does on Robolectric:
   `apt-get install libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri` on Debian and Ubuntu. Without it the
   app runs and the surface stays empty.
-- `--desktop` is on apksim too, [except where an app would lose something](#a-desktop-app-on-apksim).
+- **On a Mac OpenGL ES is Google's ANGLE**, from the Android SDK's emulator or, without one, from this
+  distribution's own build. `APKSIM_GLES_DIR` names another folder with `libEGL.dylib` and `libGLESv2.dylib`.
+- `--desktop` is on apksim too on Linux, [except where an app would lose something](#a-desktop-app-on-apksim).
 - **An app with no activity to start** is on Robolectric: a media app that a car's own player shows, or
   complications alone. An app of tiles alone starts at apksim's watch face, its tiles beside it.
 - `check`, `compare`'s other side, `scenario` (the subcommand) and `shots` stay on Robolectric unless
@@ -4779,7 +4781,7 @@ android-simulator shots shots.yaml --repeat 3         # and fail a frame that di
   `tolerance`, `maxDiffRatio`, `maxDiffPixels` and `mask`, a missing golden is recorded and the
   shot **fails**, and `--update-goldens` writes them all. The backend is in the path because two
   backends do not draw the same pixels.
-- **`--backend aglose`** draws on [aglose's apksim](#apksim-the-default-on-linux) instead of this
+- **`--backend aglose`** draws on [aglose's apksim](#apksim-the-default-on-linux-and-macs) instead of this
   simulator (`robolectric`), in every configuration that `--backend aglose` can launch: a size
   needs both `widthDp` and `heightDp`. It needs a build of apksim that can stop its clock, or
   `clock: host`. There `settleMs` is waited, not skipped.
@@ -5814,7 +5816,7 @@ real desktop input.
 
 ### A desktop app on apksim
 
-On Linux the app of this window runs on [aglose's apksim](#apksim-the-default-on-linux), like any other launch:
+On Linux the app of this window runs on [aglose's apksim](#apksim-the-default-on-linux-and-macs), like any other launch:
 
 ```
 android-simulator --desktop app.apk

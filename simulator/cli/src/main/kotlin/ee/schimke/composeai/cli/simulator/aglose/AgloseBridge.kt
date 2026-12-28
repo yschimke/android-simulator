@@ -1032,7 +1032,7 @@ internal class AgloseBridge(
     const val SCREEN_READER = "--screen-reader"
     private const val PLUGIN = "--plugin"
     const val PLUGIN_OPTION = "--plugin-opt"
-    private const val PLUGINS = "lib-apksim-plugins"
+    const val PLUGINS = "lib-apksim-plugins"
 
     /** Another app on the same device. */
     const val BESIDE = "--beside"
@@ -1067,13 +1067,13 @@ internal class AgloseBridge(
         val launcher = runCatching { AgloseInstall().launcher() }
         return println(launcher.getOrElse { fail(it.message ?: "$it") })
       }
-      val apk = File(args.first()).absoluteFile
+      val apk = AgloseReload.file(args.first())
       if (!apk.isFile) fail("no such APK: $apk")
       val apps = AgloseClientApps()
       val rest = withStateClock(args.drop(1))
       fun value(flag: String) =
         rest.indexOf(flag).takeIf { it >= 0 }?.let { rest.getOrNull(it + 1) }
-      val beside = rest.flagValuesAll(BESIDE).map { File(it).absoluteFile }
+      val beside = rest.flagValuesAll(BESIDE).map(AgloseReload::file)
       beside.firstOrNull { !it.isFile }?.let { fail("no such APK: $it") }
       val packages = if (beside.isEmpty()) emptyList() else (listOf(apk) + beside).map(::packageOf)
       val launcher =
@@ -1112,6 +1112,7 @@ internal class AgloseBridge(
           // Else `android.opengl` draws nothing in an app without native code. Without the host's
           // library it draws nothing either way.
           listOf("--gles", "on") +
+          AgloseGles.options() +
           passed(rest) +
           rest.flagValuesAll(BUILD).flatMap { listOf(BUILD, it) } +
           // A face is what is in front, and a face's or a car's app may have no activity to start.

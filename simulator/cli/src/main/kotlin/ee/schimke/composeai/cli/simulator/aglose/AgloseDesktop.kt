@@ -330,7 +330,8 @@ internal class AgloseDesktop private constructor(private val options: Options) {
       launch: (List<String>) -> AgloseLaunch = { AgloseLaunch.of(it, env, install = { null }) },
       install: () -> String? = { AgloseLaunch.install(env) },
       byDefault: () -> Boolean = {
-        AgloseLaunch.byDefault() &&
+        // Its sandbox is Linux's (bubblewrap), and nobody has tried this window on a Mac.
+        System.getProperty("os.name").equals("Linux", true) &&
           (!env(AgloseBridge.LAUNCHER_ENV).isNullOrBlank() || AgloseInstall().unavailable() == null)
       },
       permissionsOf: (File) -> Set<String> = ::permissions,
