@@ -997,6 +997,15 @@ val AgloseBridgeTest by testSuite {
           listOf("camera image $picture", "camera", "camera pattern", "camera"),
           app.sent.toList(),
         )
+        app.sent.clear()
+        val frame = """{"base64":"${Base64.getEncoder().encodeToString("jpeg".toByteArray())}"}"""
+        repeat(2) { result("""{"cmd":"camera","frame":$frame}""") }
+        val film = File(app.sent.last().removePrefix("camera image "))
+        assertEquals(listOf("camera image $film", "camera image $film"), app.sent.toList())
+        assertEquals("jpeg", film.readText())
+        result("""{"cmd":"camera","live":false}""")
+        assertTrue(!film.exists())
+        assertEquals(listOf("camera pattern", "camera"), app.sent.drop(2))
         assertTrue("no such image" in error("""{"cmd":"camera","image":"/none.png"}"""))
       }
 

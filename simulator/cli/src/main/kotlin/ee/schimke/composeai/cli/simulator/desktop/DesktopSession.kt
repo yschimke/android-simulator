@@ -1025,15 +1025,13 @@ internal class DesktopSession(
       listOf(
           "ready",
           "activity",
-          "handoff",
-          "pick",
-          "clipboard",
           "screen",
           "fold",
           "watchface",
           "controls",
           "error",
         )
+        .plus(DesktopBroker.EVENTS)
         .map { "\"event\":\"$it\"" }
   }
 }

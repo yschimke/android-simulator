@@ -961,15 +961,36 @@ class SimulatorAppRegistry(
       .getOrNull()
 
     /**
-     * Whether the APK is a Watch Face Format face: its manifest names the format's version
-     * property, or it carries `res/raw/watchface.xml`. Such a face is resources only.
+     * Whether [apk] has no activity a launcher starts, no Car App Library service and no tile: a
+     * media app for a car's own player, say, or complications, which another app shows.
      */
+    fun hasNoScreen(apk: File): Boolean = runCatching {
+      ZipFile(apk).use { zip ->
+        val manifest = zip.getInputStream(zip.getEntry("AndroidManifest.xml")).readBytes()
+        SCREENS.none { ApkManifest.binaryXmlContainsString(manifest, it) }
+      }
+    }
+      .getOrDefault(false)
+
+    private val SCREENS =
+      listOf(
+        "android.intent.category.LAUNCHER",
+        "android.intent.category.LEANBACK_LAUNCHER",
+        "android.intent.category.HOME",
+        "androidx.car.app.CarAppService",
+        "androidx.wear.tiles.action.BIND_TILE_PROVIDER",
+      )
+
     /** Whether [apk] is only resources, as a Watch Face Format face is. */
     fun hasNoCode(apk: File): Boolean = runCatching {
       ZipFile(apk).use { it.getEntry("classes.dex") == null }
     }
       .getOrDefault(false)
 
+    /**
+     * Whether the APK is a Watch Face Format face: its manifest names the format's version
+     * property, or it carries `res/raw/watchface.xml`. Such a face is resources only.
+     */
     private fun isWatchFaceFormat(zip: ZipFile, manifest: ByteArray): Boolean =
       ApkManifest.binaryXmlContainsString(manifest, WATCH_FACE_FORMAT_PROPERTY) ||
         zip.getEntry("res/raw/watchface.xml") != null

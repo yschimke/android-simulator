@@ -3,6 +3,7 @@ package ee.schimke.composeai.cli.simulator.aglose
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.LaunchTopology
 import ee.schimke.composeai.cli.simulator.LocalShare
+import ee.schimke.composeai.cli.simulator.ManifestSignals
 import ee.schimke.composeai.cli.simulator.PairedLaunch
 import ee.schimke.composeai.cli.simulator.desktop.ApkLauncherInfo
 import ee.schimke.composeai.cli.simulator.desktop.DesktopHostApprovals
@@ -21,6 +22,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -62,7 +64,7 @@ internal class AgloseDesktop private constructor(private val options: Options) {
     /** Not this class's: no `--desktop`, or not on apksim. */
     data object Other : Launch
 
-    /** The variable asked for apksim, which cannot run this: the simulator does. */
+    /** Nobody asked for apksim by the flag, and it cannot run this: the simulator does. */
     data class Simulator(val note: String) : Launch
 
     data class Refused(val message: String) : Launch
@@ -272,15 +274,10 @@ internal class AgloseDesktop private constructor(private val options: Options) {
     addAll(listOf("-Djava.awt.headless=true", "-Djava.io.tmpdir=$tmp"))
     home?.let { add("-Duser.home=$it") }
     socket?.let { add("-D${SimulatorJvm.PROPERTY_PROXY_SOCKET}=$it") }
-    // Where this distribution's parts are, when it was started with other places for them.
-    for ((name, value) in System.getProperties()) {
-      if ("$name".startsWith("composeai.cli.")) add("-D$name=$value")
-    }
+    addAll(cliProperties())
     addAll(listOf("-cp", System.getProperty("java.class.path"), MAIN_CLASS, "aglose-bridge"))
     addAll(bridgeArgs)
   }
-
-  private fun java() = File(System.getProperty("java.home"), "bin/java")
 
   private fun jdk(): Set<File> = setOfNotNull(SandboxPolicy.jdkOf(java()))
 
@@ -296,6 +293,7 @@ internal class AgloseDesktop private constructor(private val options: Options) {
   companion object {
     private const val MAIN_CLASS = "ee.schimke.composeai.cli.simulator.SimulatorMainKt"
     private const val FLAG = "--desktop"
+    private const val RECORD_AUDIO = "android.permission.RECORD_AUDIO"
     private const val QUIT = "shell-quit"
     private const val QUIT_SECONDS = 15L
 
@@ -332,21 +330,29 @@ internal class AgloseDesktop private constructor(private val options: Options) {
       formFactorOf: (File) -> ApkFormFactor = { ApkFormFactor.detect(it) },
       packageOf: (File) -> String = { ApkFormFactor.packageOf(it) ?: it.nameWithoutExtension },
       defaultProfile: (String) -> DesktopProfile = { DesktopProfile.defaultFor(it) },
-      launch: (List<String>) -> AgloseLaunch = { AgloseLaunch.of(it, env) },
+      // Without the build yet: whether to wait for it is decided last.
+      launch: (List<String>) -> AgloseLaunch = { AgloseLaunch.of(it, env, install = { null }) },
+      install: () -> String? = { AgloseLaunch.install(env) },
+      byDefault: () -> Boolean = {
+        AgloseLaunch.byDefault() &&
+          (!env(AgloseBridge.LAUNCHER_ENV).isNullOrBlank() || AgloseInstall().unavailable() == null)
+      },
+      permissionsOf: (File) -> Set<String> = ::permissions,
+      /**
+       * Fetches the build for the next launch, when it is not here and nobody sees this one wait.
+       */
+      fetchLater: () -> Boolean = { fetchLater(env) },
     ): Launch {
       if (FLAG !in args || CLOCKS.any { it in args }) return Launch.Other
       val named = args.flagValuesAll("--backend").lastOrNull { '=' !in it }
-      val backend = named ?: env(AgloseLaunch.ENV)?.trim()?.ifEmpty { null }
-      if (backend == null || backend == LaunchTopology.ROBOLECTRIC) return Launch.Other
+      val asked = named ?: env(AgloseLaunch.ENV)?.trim()?.ifEmpty { null }
+      val backend = asked ?: if (byDefault()) AgloseLaunch.BACKEND else LaunchTopology.ROBOLECTRIC
+      if (backend == LaunchTopology.ROBOLECTRIC) return Launch.Other
       // An unknown name is for the ordinary launch to refuse.
       if (backend != AgloseLaunch.BACKEND) return Launch.Other
       fun unable(why: String): Launch =
         if (named != null) Launch.Refused("--backend ${AgloseLaunch.BACKEND} $FLAG: $why")
-        else
-          Launch.Simulator(
-            "${AgloseLaunch.ENV}=${AgloseLaunch.BACKEND}, but this desktop app stays in the " +
-              "simulator: $why",
-          )
+        else Launch.Simulator("this desktop app runs on Robolectric, not apksim: $why")
 
       val clash = CLASHES.filter { flag -> args.any { it == flag || it.startsWith("$flag=") } }
       if (clash.isNotEmpty()) {
@@ -391,13 +397,16 @@ internal class AgloseDesktop private constructor(private val options: Options) {
         return unable("${AgloseAudio.FLAG} is ${AgloseAudio.MODES.joinToString()}, not $sound")
       }
       val sized = sized(rest, DesktopLaunch.dpi(hostScale()))
-      // With no home screen here, an app that finishes or is left with Back opens again.
-      val relaunch = listOf(AgloseBridge.RELAUNCH).filter { it !in rest }
       val bridgeArgs =
-        when (val made = launch(sized + listOf("--control", "stdio", "--headless") + relaunch)) {
-          is AgloseLaunch.Aglose -> made.bridgeArgs
+        when (val made = launch(sized + listOf("--control", "stdio", "--headless"))) {
+          // With no home screen here, an app that finishes or is left with Back opens again. Not
+          // asked for above, where it would name apksim as the only one to run this.
+          is AgloseLaunch.Aglose ->
+            made.bridgeArgs - setOf("--keep-alive", AgloseBridge.RELAUNCH) + AgloseBridge.RELAUNCH
           is AgloseLaunch.Refused -> return Launch.Refused(made.message)
-          is AgloseLaunch.Simulator -> return Launch.Simulator(made.note.orEmpty())
+          // With nothing to say there is no app: the simulator has the words for that.
+          is AgloseLaunch.Simulator ->
+            return made.note?.let { Launch.Simulator(it) } ?: Launch.Other
         }
       val apk = File(bridgeArgs.first()).absoluteFile
       if (!apk.isFile) return Launch.Refused("no such APK: $apk")
@@ -447,8 +456,76 @@ internal class AgloseDesktop private constructor(private val options: Options) {
         sandboxProblem(options, sandboxed = false)?.let {
           return unable(it)
         }
+      // What a person would lose by a move that they did not ask for.
+      if (asked == null) {
+        if (RECORD_AUDIO in permissionsOf(apk)) {
+          return unable("it can record sound, and apksim has no microphone")
+        }
+        if (profile != null) {
+          if (AgloseDesktopData.staysBehind(profile, AgloseDesktopData.of(profile))) {
+            return unable("its data here is encrypted with keys that apksim cannot take over")
+          }
+        }
+        // An agent reads what this says meanwhile.
+        if (control == null && fetchLater()) {
+          return unable("apksim is being downloaded, and the next launch has it")
+        }
+      }
+      if (named == null)
+        install()?.let {
+          return unable(it)
+        }
       return Launch.Desktop(options)
     }
+
+    private fun permissions(apk: File): Set<String> = runCatching {
+      ZipFile(apk).use { zip ->
+        ManifestSignals.read(
+            zip.getInputStream(zip.getEntry("AndroidManifest.xml")).readBytes(),
+          )
+          .permissions
+      }
+    }
+      .getOrDefault(emptySet())
+
+    /**
+     * An app opened from the computer's menu has nowhere to say that it downloads 400 MB first. It
+     * then starts in the simulator, and a process of its own fetches the build meanwhile.
+     */
+    private fun fetchLater(env: (String) -> String?): Boolean {
+      if (!env(AgloseBridge.LAUNCHER_ENV).isNullOrBlank()) return false
+      if (hasTerminal() || !AgloseInstall().missing()) return false
+      runCatching {
+        ProcessBuilder(
+            listOf(java().path, "-Xmx192m") +
+              cliProperties() +
+              listOf("-cp", System.getProperty("java.class.path"), MAIN_CLASS) +
+              listOf("aglose-bridge", "--install"),
+          )
+          .redirectInput(ProcessBuilder.Redirect.from(NOWHERE))
+          .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+          .redirectError(ProcessBuilder.Redirect.DISCARD)
+          .start()
+      }
+      return true
+    }
+
+    /** From Java 22 on there is a console without a terminal too, and it can tell. */
+    private fun hasTerminal(): Boolean {
+      val console = System.console() ?: return false
+      return runCatching { console.javaClass.getMethod("isTerminal").invoke(console) as Boolean }
+        .getOrDefault(true)
+    }
+
+    private val NOWHERE = File("/dev/null")
+
+    private fun java() = File(System.getProperty("java.home"), "bin/java")
+
+    /** Where this distribution's parts are, when it was started with other places for them. */
+    private fun cliProperties(): List<String> =
+      System.getProperties()
+        .filterKeys { "$it".startsWith("composeai.cli.") }
+        .map { (name, value) -> "-D$name=$value" }
 
     /** What [options] ask of the sandbox that it does not give, or that there is none to give. */
     private fun sandboxProblem(options: Options, sandboxed: Boolean): String? {

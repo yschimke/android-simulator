@@ -4,6 +4,9 @@ import ee.schimke.composeai.cli.simulator.AndroidSimulatorCommand
 import ee.schimke.composeai.cli.simulator.SimulatorHostEnvironment
 import ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport
 import ee.schimke.composeai.cli.simulator.SplitApks
+import ee.schimke.composeai.cli.simulator.aglose.AgloseBridge
+import ee.schimke.composeai.cli.simulator.aglose.AgloseDesktop
+import ee.schimke.composeai.cli.simulator.aglose.AgloseInstall
 import ee.schimke.composeai.cli.simulator.flagValue
 import ee.schimke.composeai.io.composeAiCacheDir
 import java.io.File
@@ -69,7 +72,7 @@ internal class DesktopCommand(
         )
     // Converted once now, so the first launch from the menu starts in seconds; the cache is by
     // content, so the installed copy finds it. First, so a failed conversion installs nothing.
-    if ("--no-prepare" !in own) {
+    if ("--no-prepare" !in own && !readyOnApksim(apk, launchArgs)) {
       log("converting ${info.packageName} (once; later launches use the cache)")
       AndroidSimulatorCommand(
           listOf(apk.path, "--prepare") + launchArgs.javaFlag(),
@@ -101,6 +104,24 @@ internal class DesktopCommand(
         ": ${record.launcher}",
     )
     log("its data: ${installer.profileOf(record.packageName).dir}")
+  }
+
+  /**
+   * Whether the launches are apksim's, whose build is then here for the first one. It converts the
+   * app itself, in seconds, with the first launch.
+   */
+  private fun readyOnApksim(apk: File, launchArgs: List<String>): Boolean {
+    val launch =
+      AgloseDesktop.of(
+        listOf(apk.path, "--desktop") + launchArgs,
+        hasDisplay = { true },
+        fetchLater = { false },
+      )
+    if (launch !is AgloseDesktop.Launch.Desktop) return false
+    if (!System.getenv(AgloseBridge.LAUNCHER_ENV).isNullOrBlank()) return true
+    return runCatching { AgloseInstall().launcher() }
+      .onFailure { log("no apksim yet: ${it.message}") }
+      .isSuccess
   }
 
   private fun uninstall(rest: List<String>) {
@@ -246,7 +267,7 @@ internal class DesktopCommand(
         --name <label>        The launcher's name, in place of the APK's label.
         --command <path>      The android-simulator start script the launcher runs (default:
                               the one this runs from).
-        --no-prepare          Do not convert the APK now; the first launch does.
+        --no-prepare          Do not convert the APK or download apksim now; the first launch does.
         -- <options>          Passed to every launch after `--desktop <apk>`, e.g.
                               `-- --links open`.
         --purge               With uninstall: remove the app's data too.

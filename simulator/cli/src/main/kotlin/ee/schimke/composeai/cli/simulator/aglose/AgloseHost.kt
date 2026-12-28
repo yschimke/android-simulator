@@ -8,9 +8,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * What an app on apksim asks of the computer around it, for the desktop shell: `handoff`, `pick`
- * and `clipboard` events in the simulator's shape, and the answers to them. apksim itself only logs
- * a link or a share when it has no window, so our `host` plugin says them, a line each.
+ * What an app on apksim asks of the computer around it, for the desktop shell: `handoff`, `pick`,
+ * `camera` and `clipboard` events in the simulator's shape, and the answers to them. apksim itself
+ * only logs a link or a share when it has no window, so our `host` plugin says them, a line each.
  */
 internal class AgloseHost(
   private val files: AgloseFiles,
@@ -71,7 +71,7 @@ internal class AgloseHost(
 
     /** HostPlugin.MARK, in `simulator/apksim-plugins/host`. */
     const val MARK = "[host] "
-    private val EVENTS = setOf("handoff", "pick", "clipboard")
+    private val EVENTS = setOf("handoff", "pick", "clipboard", "camera")
     private const val PRIMARY = "primary:"
     private const val SDCARD = "/sdcard/"
   }

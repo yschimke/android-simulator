@@ -78,7 +78,7 @@ jobs:
       - name: A launch that names no engine
         run: |
           export COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64"
-          env -u ANDROID_SIMULATOR_AGLOSE_APKSIM python3 .github/scripts/default_engine_check.py \
+          env -u ANDROID_SIMULATOR_AGLOSE_APKSIM xvfb-run -a -s "-screen 0 1400x900x24" python3 .github/scripts/default_engine_check.py \
             --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
             --desktop samples/desktop/build/outputs/apk/debug/desktop-debug.apk \
             --adaptive samples/adaptive/build/outputs/apk/debug/adaptive-debug.apk \

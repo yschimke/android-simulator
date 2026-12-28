@@ -1042,6 +1042,7 @@ class SimulatorSessions(
       fixture.launchState != null || fixture.steps.isNotEmpty() || responders != null ->
         "it starts with a fixture"
       apks.any(SimulatorAppRegistry::hasNoCode) -> "it is a watch face without code"
+      apks.all(SimulatorAppRegistry::hasNoScreen) -> "it has no activity to start"
       else -> null
     }
 

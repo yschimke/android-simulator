@@ -466,7 +466,7 @@ class LauncherSimulatorRuntime(
         add(
           SimulatorBackendV1(
             id = AppSimulatorAglose.ID,
-            label = "apksim (experimental)",
+            label = "apksim",
             summary =
               "aglose's apksim, on Android ${AppSimulatorAglose.SDK}'s framework: no sound or " +
                 "home screen",

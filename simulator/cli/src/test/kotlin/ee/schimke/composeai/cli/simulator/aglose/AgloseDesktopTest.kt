@@ -22,7 +22,7 @@ val AgloseDesktopTest by testSuite {
     {
       test("only --desktop on aglose is this shell's, and never a desk clock") {
         assertEquals(AgloseDesktop.Launch.Other, of(apk, "--backend", "aglose"))
-        assertEquals(AgloseDesktop.Launch.Other, of(apk, "--desktop"))
+        assertEquals(AgloseDesktop.Launch.Other, of(apk, "--desktop", byDefault = false))
         assertEquals(
           AgloseDesktop.Launch.Other,
           of(apk, "--desktop", "--backend", "robolectric", env = "aglose"),
@@ -34,6 +34,42 @@ val AgloseDesktopTest by testSuite {
         assertIs<AgloseDesktop.Launch.Desktop>(of(apk, "--desktop", env = "aglose"))
       }
 
+      test("a launch that names no backend is apksim's, but for what would be lost there") {
+        assertIs<AgloseDesktop.Launch.Desktop>(of(apk, "--desktop"))
+        assertEquals(AgloseDesktop.Launch.Other, of(apk, "--desktop", env = "robolectric"))
+        assertEquals(AgloseDesktop.Launch.Other, of(apk, "--desktop", "--desk-clock"))
+        fun stays(why: String, launch: AgloseDesktop.Launch) =
+          assertContains(assertIs<AgloseDesktop.Launch.Simulator>(launch).note, why)
+        stays("wear", of(apk, "--desktop", form = ApkFormFactor.WEAR))
+
+        val records = setOf("android.permission.RECORD_AUDIO")
+        stays("microphone", of(apk, "--desktop", permissions = records))
+        assertIs<AgloseDesktop.Launch.Desktop>(
+          of(apk, "--desktop", "--backend", "aglose", permissions = records),
+        )
+
+        stays("API 37, not 36", of(apk, "--desktop", "--sdk", "36"))
+        stays("API 37, not 36", of(apk, "--desktop", "--sdk", "36", env = "aglose"))
+        assertIs<AgloseDesktop.Launch.Refused>(
+          of(apk, "--desktop", "--sdk", "36", "--backend", "aglose"),
+        )
+
+        stays("next launch", of(apk, "--desktop", missing = true, install = { error("waited") }))
+        stays("no network", of(apk, "--desktop", install = { "no network" }))
+        assertIs<AgloseDesktop.Launch.Desktop>(
+          of(apk, "--desktop", "--control", "stdio", missing = true),
+        )
+
+        val kept = profile("apps/com.example.app")
+        File(kept.snapshot, "data").mkdirs()
+        File(kept.snapshot, "keystore.json").writeText("""{"key":{}}""")
+        stays("encrypted", of(apk, "--desktop"))
+        assertIs<AgloseDesktop.Launch.Desktop>(of(apk, "--desktop", "--no-profile"))
+        // It has started there before, by name.
+        AgloseDesktopData.of(kept).snapshot.mkdirs()
+        assertIs<AgloseDesktop.Launch.Desktop>(of(apk, "--desktop"))
+      }
+
       test("the bridge gets the window's size and this screen's density, and none of ours") {
         val options =
           desktop("--links", "open", "--allow-host=Example.com", "--font-scale", "1.3", "--control")
@@ -42,6 +78,7 @@ val AgloseDesktopTest by testSuite {
         assertContains(bridge, "--device" to "412x732@1.0")
         assertContains(bridge, "--font-scale" to "1.3")
         assertContains(options.bridgeArgs, "--relaunch")
+        assertFalse("--keep-alive" in options.bridgeArgs)
         for (ours in listOf("--desktop", "--links", "--allow-host", "--control")) {
           assertFalse(options.bridgeArgs.any { it.startsWith(ours) }, ours)
         }
@@ -186,6 +223,10 @@ private class AgloseDesktopFixture {
     env: String? = null,
     display: Boolean = true,
     form: ApkFormFactor = ApkFormFactor.PHONE,
+    byDefault: Boolean = true,
+    permissions: Set<String> = emptySet(),
+    missing: Boolean = false,
+    install: () -> String? = { null },
   ): AgloseDesktop.Launch {
     val variable = { name: String -> if (name == AgloseLaunch.ENV) env else null }
     return AgloseDesktop.of(
@@ -215,8 +256,14 @@ private class AgloseDesktopFixture {
           startsFromData = { true },
           severalApps = { true },
           build = { error("a build") },
+          install = { null },
+          byDefault = { byDefault },
         )
       },
+      byDefault = { byDefault },
+      permissionsOf = { permissions },
+      fetchLater = { missing },
+      install = install,
     )
   }
 }
