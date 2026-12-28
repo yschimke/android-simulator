@@ -167,6 +167,9 @@ val AgloseLaunchTest by testSuite {
         fun note(launch: AgloseLaunch) = assertIs<AgloseLaunch.Simulator>(launch).note!!
         assertIs<AgloseLaunch.Aglose>(of("a.apk"))
         assertEquals(AgloseLaunch.Simulator(), of("a.apk", unavailable = "no build"))
+        // A Mac, which has a build, runs on it when asked to.
+        assertEquals(AgloseLaunch.Simulator(), of("a.apk", byDefault = false))
+        assertIs<AgloseLaunch.Aglose>(of("a.apk", env = "aglose", byDefault = false))
         assertContains(note(of("a.apk", "--sdk", "36")), "API 37")
         assertContains(note(of("a.apk", "--desktop")), "no --desktop")
         assertContains(
@@ -531,6 +534,7 @@ private class AgloseLaunchFixture {
     vararg args: String,
     env: String? = null,
     unavailable: String? = null,
+    byDefault: Boolean = true,
     form: ApkFormFactor = ApkFormFactor.PHONE,
     watchScreens: Boolean = true,
     watchFaces: Boolean = true,
@@ -552,6 +556,7 @@ private class AgloseLaunchFixture {
       args.toList(),
       env = { if (it == AgloseLaunch.ENV) env else null },
       unavailable = { unavailable },
+      byDefault = { byDefault },
       formFactorOf = { form },
       isFormatFace = { formatFace },
       faceRuntime = { runtime },
