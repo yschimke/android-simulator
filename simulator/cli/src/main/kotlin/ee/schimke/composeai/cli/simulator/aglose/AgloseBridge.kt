@@ -78,10 +78,12 @@ internal class AgloseBridge(
   /** `--detect-leaks`: closed activities that the app keeps are looked for all along. */
   private val detectLeaks: Boolean = false,
   /**
-   * There is no home screen to open the app from: it is started again, its data kept, when it
-   * finishes by itself, and comes back to the front when Back leaves it.
+   * The app is started again, its data kept, when it ends by itself. Without a home screen to open
+   * it from ([launcher]) it also comes back to the front when Back leaves it.
    */
   private val relaunch: Boolean = false,
+  /** `--launcher`: the device's own screens are behind the app. */
+  private val launcher: Boolean = false,
   /** An app that ran for less than this ended as it started, and would again. */
   private val relaunchAfterMs: Long = 2_000,
   /** `--privacy-canaries`, and the APK that `privacy` names SDKs from. */
@@ -444,7 +446,7 @@ internal class AgloseBridge(
           (request["meta"] as? JsonArray)?.joinToString("") { " " + it.jsonPrimitive.content }
         act("key ${ApksimBridge.keySpec(key)}" + if (meta.isNullOrEmpty()) "" else " 1$meta")
       }
-      "back" -> act("back").also { if (relaunch && !car) reopened(launched) }
+      "back" -> act("back").also { if (relaunch && !car && !launcher) reopened(launched) }
       "text" -> text(request)
       "rotate" -> rotate(request.string("value") ?: "right")
       "resize" -> resize(request)
@@ -473,6 +475,7 @@ internal class AgloseBridge(
       in AgloseShell.FIELDS -> shell.handle(cmd, request).also { if (cmd == "settings") keep(it) }
       in AgloseClock.FIELDS -> clock.handle(request)
       in AgloseWatch.FIELDS -> watch.handle(cmd, request)
+      in AglosePhone.FIELDS -> home.handle(cmd, request)
       in AgloseFace.FIELDS -> face.handle(request)
       in AgloseHealth.FIELDS -> health.handle(request)
       in AgloseUi.FIELDS -> read(others.current(request)).ui.handle(cmd, request)
@@ -538,7 +541,8 @@ internal class AgloseBridge(
   }
 
   private val clock = AgloseClock(time, timeZone) { app }
-  private val watch = AgloseWatch { app }
+  private val home = AglosePhone { app }
+  private val watch = AgloseWatch(home.takeIf { launcher && !kept }) { app }
   private val face = AgloseFace({ app })
   private val google = AgloseGoogle(playServices) { app }
   private val device = AgloseDevice(watch) { app }
@@ -923,7 +927,7 @@ internal class AgloseBridge(
     private const val STILL_TIMEOUT_MS = 3_000
     private const val WAIT_MAX_MS = 600_000
     private const val STILL_QUIET_MS = 400
-    private const val REOPEN_AFTER_MS = 500L
+    const val REOPEN_AFTER_MS = 500L
 
     /** Android's named density qualifiers, in dpi. */
     private val DENSITIES =
@@ -974,6 +978,7 @@ internal class AgloseBridge(
         AgloseClock.FIELDS +
         AgloseDevice.FIELDS +
         AgloseWatch.FIELDS +
+        AglosePhone.FIELDS +
         AgloseFace.FIELDS +
         AgloseHealth.FIELDS +
         AgloseUi.FIELDS +
@@ -1227,6 +1232,7 @@ internal class AgloseBridge(
           rulesOff = rules(AgloseFindings.IGNORE),
           detectLeaks = AgloseLeaks.DETECT in rest,
           relaunch = RELAUNCH in rest,
+          launcher = "--launcher" in rest,
           canaries = marked,
           ownPlace = marked && "--location" in rest,
           apk = apk,
@@ -1317,6 +1323,12 @@ internal class AgloseBridge(
         )
     }
 
+    /** Whether [launcher]'s apksim has `--launcher` on a phone: before, only a watch had it. */
+    fun hasHomeScreen(launcher: File): Boolean = runCatching {
+      "-Dapksim.home=true" in launcher.readText()
+    }
+      .getOrDefault(false)
+
     /** Whether [launcher]'s apksim puts several apps on a device with no window. */
     fun takesSeveral(launcher: File): Boolean = runCatching {
       "HeadlessShell" in launcher.readText()
@@ -1370,8 +1382,8 @@ ordinary options.
 --build FIELD=VALUE (repeatable)       as apksim's own
 --fresh              wipe the app's data first
 --data-from DIR      start on a copy of the data in DIR, a snapshot that the `snapshot` command saved
---launcher           on a watch, its own screens around the app: a watch face, the list of apps,
-                     notifications and tiles
+--launcher           the device's own screens around the app: a home screen with its icons, shortcuts
+                     and widgets; on a watch a watch face, the list of apps, notifications and tiles
 --watchface FACE     start on this watch face instead of an activity: a class of the app's, or an
                      APK in the Watch Face Format with Google's runtime as the app
 --face-player        draw that APK with the simulator's own player instead, with the face as the app
@@ -1413,7 +1425,7 @@ ordinary options.
 --window             show the app in the simulator's desktop window
 --keep-alive         when the app ends, say so (an `exit` event) and wait for `restart` or `quit`
 --relaunch           when the app finishes, start it again with its data, and when Back leaves it,
-                     open it again, as there is no home screen
+                     open it again, unless --launcher gives it a home screen
 --no-control         read no commands: run until the window is closed or the app ends"""
   }
 }

@@ -73,6 +73,7 @@ internal sealed interface AgloseLaunch {
       isFormatFace: (File) -> Boolean = { it.isFile && ApkFormFactor.inspect(it).isWffWatchFace },
       faceRuntime: () -> File? = { DwfRuntimeCommand.resolveAuto(allowAdbPull = false) },
       watchScreens: () -> Boolean = { takes(env, "--launcher") },
+      homeScreen: () -> Boolean = { able(env, AgloseBridge::hasHomeScreen) },
       // `--dwf-runtime` went when the faces came: before, a face was bound and not drawn.
       watchFaces: () -> Boolean = {
         able(env) {
@@ -125,6 +126,7 @@ internal sealed interface AgloseLaunch {
             isFormatFace,
             faceRuntime,
             watchScreens,
+            homeScreen,
             watchFaces,
             traitsOf,
             glasses,
@@ -178,6 +180,7 @@ internal sealed interface AgloseLaunch {
       isFormatFace: (File) -> Boolean,
       faceRuntime: () -> File?,
       watchScreens: () -> Boolean,
+      homeScreen: () -> Boolean,
       watchFaces: () -> Boolean,
       traitsOf: (File) -> Traits,
       glasses: () -> Boolean,
@@ -463,8 +466,15 @@ internal sealed interface AgloseLaunch {
           ?: (device(shape, size)?.let { listOf("--device", it) }.orEmpty() +
             // A size alone is a phone's or a tablet's.
             KINDS[shape]?.takeIf { size != null }?.let { listOf(AgloseBridge.KIND, it) }.orEmpty())
-      if (launcher && shape != ApkFormFactor.WEAR) {
-        throw Unsupported("apksim has --launcher only on a watch")
+      if (
+        launcher && shape != null && shape != ApkFormFactor.WEAR && shape != ApkFormFactor.PHONE
+      ) {
+        throw Unsupported("apksim has --launcher only on a phone and a watch")
+      }
+      if (launcher && shape != ApkFormFactor.WEAR && !homeScreen()) {
+        throw Unsupported(
+          "this apksim build has no home screen on a phone; name one with ${AgloseBridge.LAUNCHER_ENV}",
+        )
       }
       if (renderers && shape != ApkFormFactor.WEAR) {
         throw Unsupported("apksim has ${AgloseBridge.WEAR_RENDERERS} only on a watch")

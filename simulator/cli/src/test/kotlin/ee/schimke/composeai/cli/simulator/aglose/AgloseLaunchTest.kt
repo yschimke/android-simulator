@@ -97,6 +97,7 @@ val AgloseLaunchTest by testSuite {
         val launches =
           listOf(
             ApkFormFactor.WEAR to arrayOf("--launcher"),
+            ApkFormFactor.PHONE to arrayOf("--launcher"),
             ApkFormFactor.WEAR to arrayOf("--watchface", "app.Face"),
             ApkFormFactor.PHONE to arrayOf("--cutout", "tall"),
             ApkFormFactor.PHONE to arrayOf("--strict-mode"),
@@ -436,8 +437,15 @@ val AgloseLaunchTest by testSuite {
           of(*args, "--backend", "aglose", form = form, watchScreens = watchScreens).let {
             assertIs<AgloseLaunch.Refused>(it).message
           }
-        assertContains(refused(ApkFormFactor.PHONE, true), "only on a watch")
+        assertContains(refused(ApkFormFactor.TV, true), "only on a phone and a watch")
         assertContains(refused(ApkFormFactor.WEAR, false), "no --launcher")
+      }
+
+      test("a phone has a home screen under the app, where the build has one") {
+        val args = arrayOf("a.apk", "--control", "stdio", "--launcher", "--relaunch")
+        assertEquals(listOf("a.apk", "--fresh", "--launcher", "--relaunch"), bridge(*args))
+        val older = of(*args, "--backend", "aglose", homeScreen = false)
+        assertContains(assertIs<AgloseLaunch.Refused>(older).message, "no home screen on a phone")
       }
 
       test("a watch starts on a face, and one without code on Google's runtime") {
@@ -587,6 +595,7 @@ private class AgloseLaunchFixture {
     byDefault: Boolean = true,
     form: ApkFormFactor = ApkFormFactor.PHONE,
     watchScreens: Boolean = true,
+    homeScreen: Boolean = true,
     watchFaces: Boolean = true,
     formatFace: Boolean = false,
     runtime: File? = null,
@@ -611,6 +620,7 @@ private class AgloseLaunchFixture {
       isFormatFace = { formatFace },
       faceRuntime = { runtime },
       watchScreens = { watchScreens },
+      homeScreen = { homeScreen },
       watchFaces = { watchFaces },
       traitsOf = { traits },
       glasses = { glasses },

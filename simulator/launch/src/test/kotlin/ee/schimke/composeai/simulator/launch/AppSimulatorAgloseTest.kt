@@ -40,6 +40,18 @@ val AppSimulatorAgloseTest by testSuite {
         assertEquals(listOf("--form-factor", "car"), options(AppSimulatorDevice.CAR, display))
       }
 
+      test("a phone has a home screen when the build has one") {
+        val apksim = File(root, "with-home").also(File::mkdirs)
+        assertEquals(false, AppSimulatorAglose.hasHomeScreen(host(apksim)))
+        val script = File(apksim, "apksim").apply { writeText("--launcher) wearHome ;;") }
+        assertEquals(false, AppSimulatorAglose.hasHomeScreen(host(apksim)))
+        script.writeText("--launcher) EXTRA+=(\"-Dapksim.home=true\") ;;")
+        assertTrue(AppSimulatorAglose.hasHomeScreen(host(apksim)))
+        val command = command(AppSimulatorDevice.PHONE, null, systemUi = true)
+        assertTrue("--launcher" in command)
+        assertTrue("--launcher" !in command(AppSimulatorDevice.PHONE, null))
+      }
+
       test("the app is on the session's network, through the jail's proxy") {
         fun network(kind: String?) = options(AppSimulatorDevice.CAR, null, network = kind).drop(2)
         assertEquals(emptyList(), network(null))
@@ -88,6 +100,7 @@ private class AppSimulatorAgloseFixture {
     setup: AppSimulatorDeviceSetup?,
     network: String? = null,
     proxySocket: String? = null,
+    systemUi: Boolean = false,
   ): List<String> =
     AppSimulatorAglose.command(
       java = File("/jdk/bin/java"),
@@ -99,6 +112,7 @@ private class AppSimulatorAgloseFixture {
       home = File("/work/home"),
       tmp = File("/work/tmp"),
       network = network,
+      systemUi = systemUi,
       proxySocket = proxySocket,
     )
 

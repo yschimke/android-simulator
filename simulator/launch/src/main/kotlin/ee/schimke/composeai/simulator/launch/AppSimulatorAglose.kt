@@ -39,6 +39,16 @@ public object AppSimulatorAglose {
       ?: if (launcher(apksim).canExecute()) null else "$apksim has no apksim"
   }
 
+  /** Whether [host]'s apksim has a home screen on a phone ([AppSimulatorLaunch.launcher]). */
+  public fun hasHomeScreen(host: AppSimulatorHost): Boolean =
+    host.agloseApksim?.let { hasHomeScreen(launcher(it)) } == true
+
+  // An older build has `--launcher` too, which does nothing on a phone.
+  private fun hasHomeScreen(launcher: File): Boolean = runCatching {
+    "-Dapksim.home=true" in launcher.readText()
+  }
+    .getOrDefault(false)
+
   /**
    * Starts [launch]'s one app on apksim; [onEvent] as [AppSimulatorLauncher.start]'s. Its API level
    * is [SDK] whatever [launch] says.
@@ -67,6 +77,10 @@ public object AppSimulatorAglose {
             home = place.home,
             tmp = place.tmp,
             network = launch.network,
+            systemUi =
+              launch.launcher &&
+                (app.device == AppSimulatorDevice.WATCH ||
+                  app.device == AppSimulatorDevice.PHONE && hasHomeScreen(launcher(apksim))),
             proxySocket = place.proxySocket,
           ),
         reads = setOf(apksim),
@@ -85,6 +99,7 @@ public object AppSimulatorAglose {
     home: File,
     tmp: File,
     network: String?,
+    systemUi: Boolean,
     proxySocket: String?,
   ): List<String> = buildList {
     add("/usr/bin/env")
@@ -93,6 +108,7 @@ public object AppSimulatorAglose {
     add("TMPDIR=${tmp.path}")
     addAll(AppSimulatorBridge.jvm(java, BRIDGE_HEAP, cliJars, home, tmp, proxySocket))
     addAll(listOf(apk.path, "--backend", ID, "--control", "stdio", "--headless", "--relaunch"))
+    if (systemUi) add("--launcher")
     addAll(listOf("--form-factor", device.formFactor))
     // Its other kinds of network (a VPN, a captive portal) apksim does not start on: Wi-Fi there.
     network?.let { addAll(listOf("--network", if (it in NETWORKS) it else "wifi")) }

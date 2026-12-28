@@ -69,6 +69,46 @@ val AgloseBridgeTest by testSuite {
         assertEquals(1, apps.size)
       }
 
+      test("a home screen keeps what Back leaves behind it, and lists what is on it") {
+        val bridge = relaunching(launcher = true)
+        bridge.start(fresh = true)
+        val app = apps.single().first
+        fun send(request: String) = bridge.reply(Json.parseToJsonElement(request).jsonObject)
+        fun result(request: String) = send(request)["result"].toString()
+        app.onCommand = {
+          if (it == "back") app.activity = null
+          null
+        }
+        send("""{"cmd":"back"}""")
+        Thread.sleep(AgloseBridge.REOPEN_AFTER_MS + 200)
+        assertTrue(app.shells.none { it.first() == "monkey" })
+        app.answers["launcher status"] = "home"
+        app.answers["launcher info"] =
+          """{"screen":"home","apps":[{"component":"app/.Main","label":"App","bounds":[10,20,30,60]}],""" +
+            """"shortcuts":[{"id":"new","label":"New","activity":"app/.Main","enabled":true,"pinned":false},""" +
+            """{"id":"far","label":"Far","activity":"app/.Main","enabled":true,"pinned":true}]}"""
+        app.answers["widget info"] = """{"providers":[],"widgets":[{"widgetId":1}]}"""
+        assertEquals(
+          """{"surface":"home","items":[{"kind":"app","label":"App","activity":"app.Main"},""" +
+            """{"kind":"shortcut","label":"Far","activity":"app.Main","shortcutId":"far"},""" +
+            """{"kind":"widget","widgetId":1}]}""",
+          result("""{"cmd":"home"}"""),
+        )
+        assertContains(
+          result("""{"cmd":"shortcuts"}"""),
+          """"shortcutId":"new","shortLabel":"New"""",
+        )
+        result("""{"cmd":"shortcuts","action":"open","activity":"app/.Main"}""")
+        assertTrue("swipe 20 40 20 40 900" in app.sent)
+        assertContains(result("""{"cmd":"shortcut","shortcutId":"new"}"""), "New")
+        assertTrue("launcher shortcut new" in app.sent)
+        app.answers["launcher status"] = "apps"
+        assertEquals("""{"surface":"drawer"}""", result("""{"cmd":"drawer"}"""))
+        assertTrue("launcher apps" in app.sent)
+        result("""{"cmd":"drawer","action":"close"}""")
+        assertTrue("launcher home" in app.sent)
+      }
+
       test("the host plugin's lines are events, and nothing else that the app prints is") {
         val bridge = hosting()
         assertTrue(bridge.heard("""[host] {"event":"pick","id":3,"kind":"open"}"""))
@@ -2411,7 +2451,7 @@ private class AgloseBridgeFixture {
     )
 
   /** A bridge with `--relaunch`, whose apps may finish as soon as they started. */
-  fun relaunching(relaunchAfterMs: Long = 0) =
+  fun relaunching(relaunchAfterMs: Long = 0, launcher: Boolean = false) =
     AgloseBridge(
       launch = { fresh, _, _ ->
         AgloseBridgeFakeApp(pid = 42L + apps.size).also { apps += it to fresh }
@@ -2420,6 +2460,7 @@ private class AgloseBridgeFixture {
       err = PrintStream(ByteArrayOutputStream()),
       onAppExit = { exits += it },
       relaunch = true,
+      launcher = launcher,
       relaunchAfterMs = relaunchAfterMs,
     )
 

@@ -468,7 +468,9 @@ class LauncherSimulatorRuntime(
             id = AppSimulatorAglose.ID,
             label = "apksim",
             summary =
-              "aglose's apksim, on Android ${AppSimulatorAglose.SDK}'s framework: no home screen",
+              "aglose's apksim, on Android ${AppSimulatorAglose.SDK}'s framework" +
+                if (host != null && AppSimulatorAglose.hasHomeScreen(host)) ""
+                else ": no home screen",
             devices = AppSimulatorAglose.devices.map { it.serverDevice().id },
             sdk = AppSimulatorAglose.SDK,
             unavailable = unavailable(AppSimulatorAglose::unavailableReason),
@@ -636,7 +638,12 @@ class LauncherSimulatorRuntime(
     launch.apks.keys.forEach { onEvent(it, LAUNCHED_EVENT) }
     val session =
       start(
-        AppSimulatorLaunch(apks = apks, setups = launcherSetups(launch), network = launch.network),
+        AppSimulatorLaunch(
+          apks = apks,
+          setups = launcherSetups(launch),
+          network = launch.network,
+          launcher = launch.launcher,
+        ),
         host,
       ) { device, event ->
         runCatching { onEvent(device.serverDevice(), event) }

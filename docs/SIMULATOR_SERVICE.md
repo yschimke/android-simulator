@@ -306,8 +306,9 @@ second is experimental.
 `android-simulator --backend aglose`: a phone, a watch, a TV, a car, an XR headset or AI glasses.
 `SIM_AGLOSE_APKSIM` names the folder of an installed build, the one with its `apksim` launcher,
 which the runner only reads. `android-simulator aglose-bridge --install` downloads one and prints
-its launcher's path. As
-there is no home screen, an app that Back leaves opens again. Its moving screen is
+its launcher's path. A phone
+starts with `--launcher`, a home screen under the app, where the build has one, and a watch with its watch face and list
+of apps; the others have neither, so an app that Back leaves opens again there. Its moving screen is
 [video](#the-session-protocol) as well: the same scroll of `samples/adaptive` as measured there sent 0.8 MB, 1.3 KB
 for a moving frame, where JPEG sent 12.5 MB, 108 KB each. Its wheel and trackpad scroll up and down
 only, and a pinch ends for both fingers when the first is lifted. A square watch does not start.

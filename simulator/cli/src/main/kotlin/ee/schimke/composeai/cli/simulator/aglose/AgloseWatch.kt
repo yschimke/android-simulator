@@ -7,9 +7,13 @@ import kotlinx.serialization.json.put
 
 /**
  * The watch's own screens around the app: its list of apps, its tiles and what goes on on the watch
- * face. apksim has them on a watch started with `--launcher`, and says so when it was not.
+ * face. apksim has them on a watch started with `--launcher`, and says so when it was not. A
+ * [phone]'s are [AglosePhone].
  */
-internal class AgloseWatch(private val app: () -> AgloseApp) {
+internal class AgloseWatch(
+  private val phone: AglosePhone? = null,
+  private val app: () -> AgloseApp,
+) {
 
   fun handle(cmd: String, request: JsonObject): JsonObject =
     when (cmd) {
@@ -19,13 +23,22 @@ internal class AgloseWatch(private val app: () -> AgloseApp) {
       else -> error("unreachable: $cmd")
     }
 
-  /** Which of the watch's screens is in front, by the simulator's names; null without them. */
+  /** Which of the device's own screens is in front, by the simulator's names; null without them. */
   fun surface(): String? =
     try {
-      SURFACES[act("launcher status")]
+      act("launcher status").let { if (phone != null) AglosePhone.surface(it) else SURFACES[it] }
     } catch (_: AgloseCommandFailed) {
       null
     }
+
+  /**
+   * What `home` answers once the app is behind: the screen in front, and on a phone what is on it.
+   */
+  fun home(): JsonObject = buildJsonObject {
+    val surface = surface() ?: return@buildJsonObject
+    put("surface", surface)
+    phone?.shown()?.forEach { (key, value) -> put(key, value) }
+  }
 
   /** One of the watch's own screens in front of the app, by apksim's name for it. */
   fun show(screen: String): JsonObject {
@@ -160,11 +173,7 @@ internal class AgloseWatch(private val app: () -> AgloseApp) {
   private fun named(answer: String): List<Entry> =
     NAMED.findAll(answer).map { Entry(className(it.groupValues[1]), it.groupValues[2]) }.toList()
 
-  /** "app/.Main" as the class it names. */
-  private fun className(component: String): String {
-    val (name, cls) = component.split('/', limit = 2)
-    return if (cls.startsWith(".")) name + cls else cls
-  }
+  private fun className(component: String) = AglosePhone.className(component)
 
   private fun act(line: String): String = app().command(line)
 

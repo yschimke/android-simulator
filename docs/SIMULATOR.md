@@ -271,7 +271,7 @@ The launch options it takes are `--control stdio`, `--window`, `--headless`, `--
 wear, tv, xr, glimmer and car), `--qualifiers` (a width with a height, density, orientation, `night`, a language, a watch's `round` and `watch`),
 `--screen-size` (rounded to whole dp: 1080x2400 at 420dpi is 1078x2399 there), `--device` (`foldable` is a Pixel 10 Pro Fold there, and `phone`, `tablet` and
 `desktop` are apksim's own), `--location` (`lat,lng`, no city names), `--fingerprint`, `--model`,
-`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--state`, `--screen-reader`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that finishes, or that Back leaves, opens again), `--cutout`, `--from-snapshot`, `--audio` and `--audio-record`, `--install` and `--apps`, on a watch `--launcher`, `--wear-renderers`, `--watchface` and `--dwf-runtime`,
+`--anr-timeout`, `--findings`, `--findings-ignore`, `--strict-mode`, `--detect-leaks`, `--privacy-canaries`, `--state`, `--screen-reader`, `--debug`, `--debug-port`, `--font-scale`, `--one-process`, `--relaunch` (this backend's alone: an app that ends, or that Back leaves with no `--launcher`, opens again), `--cutout`, `--from-snapshot`, `--audio` and `--audio-record`, `--install` and `--apps`, on a phone and a watch `--launcher`, on a watch `--wear-renderers`, `--watchface` and `--dwf-runtime`,
 `--network` (`wifi`, `cellular`, `offline`), `--inspect-network`, `--no-inspect-network`,
 `--network-replay` (a HAR file), `--project` with `--module`, `--variant`, `--gradle-arg` and `--live`, and `--sdk 37`, the one API level it has. `--backend aglose` refuses any other by name.
 `shots` takes the backend by [its own option](#golden-screenshots-of-many-screens-shots). [`--scenario`](#scenarios) runs there too, with its matrix, goldens and store screenshots; the step `browser` has nothing behind it there, and a `waitFor: { screen: … }` needs a fingerprint that this backend recorded. [`--state`](#device-state) sets the device up before the app's first screen (after its `Application.onCreate`; a car app, a watch face and an app under `--launcher` get it once they show), with every section whose command works there; a section or field that does not is refused by name at launch, and `configure` lists it as `skipped`. `screenReader` and `--screen-reader` are apksim's own reader, whose words and order can differ from this one's; `focus` goes by Tab on a TV too. `check --backend aglose` runs the common checks there, and with `--findings` the rules that it has an answer to; the others are skipped by name. [`privacy`](#privacy-and-data-safety-audit-android-simulator-privacy---privacy-canaries) audits an app there with `--backend aglose`. `scenario` and `compare`'s other side always use this simulator.
@@ -348,7 +348,7 @@ error here too.
 
 - The app: `info`, `ping`, `screenshot`, `hierarchy`, `find`, `nodeAt`, `wait` (`until: still`),
   `activities`, `startActivity`, `startService`, `broadcast`, `launch`, `home` (the app goes to the
-  background, and a phone has no home screen to see), `recreate`, `kill` (the app is back at once, from
+  background; see `--launcher` below), `recreate`, `kill` (the app is back at once, from
   its saved state), `restart`, `reload`, `update`, `package` (no permissions or data folder), `packages`, `logcat`
   (`dump`, `clear`), `quit`.
 - The app's life: `components`, `finish` (the activity in front), `savedState` (it is stopped and brought
@@ -493,6 +493,9 @@ error here too.
 - [App widgets](#home-screen-and-widgets): `widgets`, and `widget` (`add`, `remove`, `resize`, `update`,
   `reconfigure`, and `pin` with `answer`), on a home screen that opens with the first one; it needs no
   `--launcher`.
+- A phone's [home screen](#home-screen-and-widgets) with `--launcher`: `home` (`surface` and `items`, without
+  cells), `drawer`, `shortcuts` and `shortcut`. HOME and Back go there, and the widgets are on it. It has no
+  `picker` command (a long press on the wallpaper opens one), recents, notification shade or quick settings.
 - A headset (`--form-factor xr`): `xr`, with `space`, the view, the head, `focus`, `roomGuides`,
   `passthroughOpacity` and the `action`s. A panel's `bounds` are its place on the screen.
 - AI glasses: `glasses` (the state, and `action: camera`) and `touchpad` (`gesture` only). An app with a
