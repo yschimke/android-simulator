@@ -334,7 +334,7 @@ class WebPreviewShots {
         SimulatorBackendV1(
           "aglose",
           "apksim (experimental)",
-          "aglose's apksim, on Android 37's framework: no network, sound or home screen",
+          "aglose's apksim, on Android 37's framework: no sound or home screen",
           SimulatorDevice.entries.map { it.id } - SimulatorDevice.QUEST.id,
           sdk = 37,
         ),

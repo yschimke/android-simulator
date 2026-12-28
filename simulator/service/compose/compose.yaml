@@ -38,6 +38,8 @@ services:
       SIM_TRUST_FORWARDED: ${SIM_TRUST_FORWARDED:-}
       SIM_MAX_SESSIONS: ${SIM_MAX_SESSIONS:-}
       SIM_MEMORY_BUDGET_MB: ${SIM_MEMORY_BUDGET_MB:-}
+      # What runs an app by default: `aglose` for the image's apksim (SIMULATOR_SERVICE.md).
+      SIM_DEFAULT_BACKEND: ${SIM_DEFAULT_BACKEND:-}
     volumes: ["web:/var/lib/sim-web", "run:/run/sim"]
     security_opt: ["no-new-privileges:true"]
     depends_on: [runner]

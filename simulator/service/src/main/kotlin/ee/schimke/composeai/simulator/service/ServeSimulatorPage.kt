@@ -49,6 +49,12 @@ internal fun simulatorViewerBody(
    */
   backends: List<SimulatorBackendV1> = emptyList(),
   /**
+   * Whether the server chooses what runs a session that names nothing
+   * ([SimulatorSessions.choosesBackend]): the page then shows no choice unless `?backend=` is in
+   * the URL.
+   */
+  automaticBackend: Boolean = false,
+  /**
    * The app's startup screens this caller may load, by name, each when it was taken
    * ([SimulatorAppSummaryV1.startupShots]): for a page that learns nothing from the app list (an
    * embed). Null leaves the page to learn them there.
@@ -57,6 +63,7 @@ internal fun simulatorViewerBody(
 ): String {
   val config = buildJsonObject {
     put("sdks", JsonArray(sdks.map(::JsonPrimitive)))
+    if (automaticBackend) put("automaticBackend", true)
     put(
       "backends",
       JsonArray(

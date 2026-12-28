@@ -78,6 +78,8 @@ data class SimulatorProjectConfig(
    * one lets pushes to the listed branches publish without the reviewers' click a PR build needs.
    */
   val branchPublishEnvironment: String? = null,
+  /** As [SimulatorAppConfig.backend], for the project's builds. */
+  val backend: String? = null,
 ) {
   /** Whether [branch] is one of [branches]. */
   fun allowsBranch(branch: String): Boolean =
@@ -116,6 +118,9 @@ data class SimulatorProjectConfig(
       return "maxBuildBytes must be 1..${SimulatorAppRegistry.MAX_APK_BYTES}"
     }
     if (hardTtlDays !in 1..30) return "hardTtlDays must be 1..30"
+    if (backend != null && backend !in SimulatorBackends.DEFAULTS) {
+      return "backend must be one of ${SimulatorBackends.DEFAULTS}"
+    }
     if (network !in SimulatorAppConfig.NETWORK_MODES) {
       return "network must be one of ${SimulatorAppConfig.NETWORK_MODES}"
     }

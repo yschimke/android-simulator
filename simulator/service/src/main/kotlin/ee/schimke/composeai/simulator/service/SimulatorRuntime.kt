@@ -468,8 +468,8 @@ class LauncherSimulatorRuntime(
             id = AppSimulatorAglose.ID,
             label = "apksim (experimental)",
             summary =
-              "aglose's apksim, on Android ${AppSimulatorAglose.SDK}'s framework: no network, " +
-                "sound or home screen",
+              "aglose's apksim, on Android ${AppSimulatorAglose.SDK}'s framework: no sound or " +
+                "home screen",
             devices = AppSimulatorAglose.devices.map { it.serverDevice().id },
             sdk = AppSimulatorAglose.SDK,
             unavailable = unavailable(AppSimulatorAglose::unavailableReason),
@@ -483,7 +483,7 @@ class LauncherSimulatorRuntime(
             label = "Android CLI apksim (experimental)",
             summary =
               "Google's Android ${AppSimulatorApksim.SDK} framework, without the simulator's own " +
-                "features: no network, sound, home screen or Google Play services",
+                "features: no sound, home screen or Google Play services",
             devices = AppSimulatorApksim.devices.map { it.serverDevice().id },
             sdk = AppSimulatorApksim.SDK,
             unavailable = unavailable(AppSimulatorApksim::unavailableReason),
@@ -530,7 +530,7 @@ class LauncherSimulatorRuntime(
     val apks = launch.apks.mapKeys { (device, _) -> device.launcherDevice() }
     // Refused before anything is converted or unpacked, so a refusal leaves nothing behind.
     val proxy = proxyProperties(launch)
-    if (launch.backend != null) return startBackend(launch, host, apks, onEvent)
+    if (launch.backend != null) return startBackend(launch, host, apks, approvals, onEvent)
     if (launch.adb) return startAdb(launch, host, apks, approvals, onEvent)
     // The pool shows "converting" only while a conversion actually runs: a first conversion of a
     // build takes up to a minute, and [SimulatorPrewarm] has normally done it already, in which
@@ -624,6 +624,7 @@ class LauncherSimulatorRuntime(
     launch: SimulatorLaunch,
     host: AppSimulatorHost,
     apks: Map<AppSimulatorDevice, File>,
+    approvals: HostApprovals?,
     onEvent: (SimulatorDevice, JsonObject) -> Unit,
   ): SimulatorProcess {
     val start =
@@ -635,12 +636,14 @@ class LauncherSimulatorRuntime(
     onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id} on ${launch.backend}")
     launch.apks.keys.forEach { onEvent(it, LAUNCHED_EVENT) }
     val session =
-      start(AppSimulatorLaunch(apks = apks, setups = launcherSetups(launch)), host) { device, event
-        ->
+      start(
+        AppSimulatorLaunch(apks = apks, setups = launcherSetups(launch), network = launch.network),
+        host,
+      ) { device, event ->
         runCatching { onEvent(device.serverDevice(), event) }
           .onFailure { onLog("serve: simulator event: $it") }
       }
-    return LauncherProcess(session)
+    return LauncherProcess(session, approvals = approvals)
   }
 
   private fun launchProperties(launch: SimulatorLaunch): Map<String, String> =

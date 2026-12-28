@@ -153,6 +153,17 @@ val SimulatorServiceConfigTest by testSuite {
         )
       }
 
+      test("the default backend is one it knows, and none unless set") {
+        assertEquals(null, config("SIM_ADMIN_TOKEN" to token).defaultBackend)
+        assertEquals(
+          "aglose",
+          config("SIM_ADMIN_TOKEN" to token, "SIM_DEFAULT_BACKEND" to "aglose").defaultBackend,
+        )
+        assertTrue(
+          "one of" in refused("SIM_ADMIN_TOKEN" to token, "SIM_DEFAULT_BACKEND" to "other"),
+        )
+      }
+
       test("a proxy network names its hosts, never every host") {
         assertTrue(
           "SIM_ALLOW_HOSTS" in refused("SIM_ADMIN_TOKEN" to token, "SIM_NETWORK" to "proxy"),

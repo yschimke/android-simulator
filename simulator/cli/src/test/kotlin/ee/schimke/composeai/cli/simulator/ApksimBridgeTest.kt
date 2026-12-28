@@ -362,6 +362,17 @@ val ApksimBridgeTest by testSuite {
         assertThat(System.nanoTime() - started).isLessThan(10_000_000_000L)
       }
 
+      test("the app's way to the network is its VM's own options") {
+        val android =
+          tmp.newFile("android-options").apply {
+            writeText("#!/usr/bin/env bash\necho \"$DROIDSIM_VM_OPTIONS\"\n")
+            setExecutable(true)
+          }
+        val cli = ApksimCli(android.path, JailProxy.properties(4321))
+        val options = cli.run(listOf("version"), timeoutMs = 5_000).stdoutText().trim().split(" ")
+        assertThat(options).containsAtLeastElementsIn(JailProxy.properties(4321))
+      }
+
       test("the apksim escape hatch runs any subcommand") {
         val session = session("""{"id":1,"cmd":"apksim","args":["logcat","-t","2"]}""")
         val result = session.reply(1)["result"]!!.jsonObject

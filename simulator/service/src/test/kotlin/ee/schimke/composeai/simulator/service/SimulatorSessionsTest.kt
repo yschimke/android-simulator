@@ -13,6 +13,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** The pool's cost controls: boot queueing, memory admission, the idle tiers and fairness. */
@@ -235,6 +236,74 @@ val SimulatorSessionsTest by testSuite {
         assertEquals(SimulatorStage.CLOSED, s.stage)
         // The simulator, by contrast, has everything.
         assertTrue(start().answers("fontScale"))
+      }
+
+      test("a default backend runs what it can, and the simulator the rest") {
+        defaultBackend = "apksim"
+        pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxPerOwner = 20))
+        fun engine(
+          mode: SimulatorMode = SimulatorMode.PHONE,
+          kind: Kind = Kind.PAGE,
+          sdk: Int? = null,
+          backend: String? = null,
+          keepAs: String? = null,
+        ): String? {
+          val setups =
+            sdk?.let { mapOf(SimulatorDevice.PHONE to SimulatorDeviceSetup(sdk = it)) }.orEmpty()
+          val started =
+            pool.start(
+              "demo",
+              mode,
+              kind,
+              Tier.VIEWER,
+              "github:1",
+              setups = setups,
+              backend = backend,
+              keepAs = keepAs,
+            )
+          return assertIs<SimulatorSessions.Started.Ok>(started, "$started")
+            .session
+            .also {
+              pool.close(it.id)
+            }
+            .backend
+        }
+        assertEquals(null, engine(), "none is offered here")
+        runtime.levels = listOf(37, 36)
+        runtime.others = listOf(runtime.apksim.copy(devices = listOf("phone")))
+        assertTrue(pool.choosesBackend())
+        assertEquals("apksim", engine())
+        assertEquals("apksim", engine(sdk = 37))
+        assertEquals(null, engine(backend = SimulatorBackends.SIMULATOR), "asked for by name")
+        assertEquals(null, engine(SimulatorMode.PAIRED))
+        assertEquals(null, engine(SimulatorMode.WATCH))
+        assertEquals(null, engine(sdk = 36))
+        assertEquals(null, engine(keepAs = "github:1"))
+        val config = registry.get("demo")!!.config
+        val embed = SimulatorEmbedPolicy(enabled = true, origins = listOf("https://example.com"))
+        registry.putConfig("demo", config.copy(embed = embed))
+        assertEquals(null, engine(kind = Kind.EMBED))
+        registry.putConfig("demo", config.copy(network = "wifi", httpProxy = "mock:1080"))
+        assertEquals(null, engine())
+        val fixture = JsonObject(mapOf("battery" to JsonObject(mapOf("level" to JsonPrimitive(5)))))
+        registry.putConfig("demo", config.copy(fixture = fixture))
+        assertEquals(null, engine())
+        registry.putConfig("demo", config.copy(backend = SimulatorBackends.SIMULATOR))
+        assertEquals(null, engine(), "the app's own choice comes first")
+        registry.putConfig("demo", config)
+        runtime.others = listOf(runtime.apksim.copy(unavailable = "no Android CLI"))
+        assertEquals(null, engine())
+      }
+
+      test("an app names its own backend where the server names none") {
+        pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+        runtime.others = listOf(runtime.apksim)
+        assertEquals(null, start().backend)
+        assertEquals(false, pool.choosesBackend())
+        registry.putConfig("demo", registry.get("demo")!!.config.copy(backend = "apksim"))
+        assertTrue(pool.choosesBackend())
+        assertEquals("apksim", start().backend)
+        assertTrue("backend must be" in SimulatorAppConfig(backend = "none").problem()!!)
       }
 
       test("a backend is refused what it cannot run") {
@@ -1734,6 +1803,8 @@ private class SimulatorSessionsFixture {
 
   var rssMb = 500L
 
+  var defaultBackend: String? = null
+
   lateinit var pool: SimulatorSessions
 
   lateinit var registry: SimulatorAppRegistry
@@ -1754,6 +1825,7 @@ private class SimulatorSessionsFixture {
         meter = { ProcessMeter.Sample(rssMb, 1.0) },
         onLog = {},
         kept = kept,
+        defaultBackend = defaultBackend,
       )
     return pool
   }

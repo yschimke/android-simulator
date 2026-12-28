@@ -3,6 +3,7 @@ package ee.schimke.composeai.cli.simulator.aglose
 import ee.schimke.composeai.cli.simulator.ApkDwfExtractor
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
 import ee.schimke.composeai.cli.simulator.ApksimBridge
+import ee.schimke.composeai.cli.simulator.JailProxy
 import ee.schimke.composeai.cli.simulator.SimulatorHostEnvironment
 import ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport
 import ee.schimke.composeai.cli.simulator.flagValuesAll
@@ -1098,6 +1099,7 @@ internal class AgloseBridge(
           // A build from before the option runs them all in one, whatever is asked.
           (if (takes(launcher, PROCESSES)) listOf(PROCESSES, value(PROCESSES) ?: "declared")
           else emptyList()) +
+          JailProxy.properties(JailProxy.start()).flatMap { listOf("--jvm", it) } +
           (if (NO_INSPECT in rest) emptyList() else AgloseHttp.OPTIONS) +
           (value(REPLAY)?.let { listOf("--network", "replay", File(it).absolutePath) }
             ?: emptyList()) +

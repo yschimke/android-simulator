@@ -163,6 +163,12 @@ data class SimulatorAppConfig(
    * Each session is approved by one of them in the browser ([SimulatorAdbApprovals]).
    */
   val adbUsers: List<String> = emptyList(),
+  /**
+   * What runs a session of this app that names no backend: one of [SimulatorBackends.DEFAULTS],
+   * null for the server's own default (`SIM_DEFAULT_BACKEND`). A session that backend cannot run is
+   * the simulator's ([SimulatorSessions.start]).
+   */
+  val backend: String? = null,
 ) {
   /** Whether the GitHub account [login] may use adb with this app. */
   fun allowsAdb(login: String): Boolean =
@@ -179,6 +185,9 @@ data class SimulatorAppConfig(
       return "repository must be a GitHub owner/repo"
     }
     if (access !in ACCESS_LEVELS) return "access must be one of $ACCESS_LEVELS"
+    if (backend != null && backend !in SimulatorBackends.DEFAULTS) {
+      return "backend must be one of ${SimulatorBackends.DEFAULTS}"
+    }
     if (network !in NETWORK_MODES) return "network must be one of $NETWORK_MODES"
     if (allowHosts.size > MAX_ALLOW_HOSTS)
       return "allowHosts lists more than $MAX_ALLOW_HOSTS hosts"
@@ -955,6 +964,12 @@ class SimulatorAppRegistry(
      * Whether the APK is a Watch Face Format face: its manifest names the format's version
      * property, or it carries `res/raw/watchface.xml`. Such a face is resources only.
      */
+    /** Whether [apk] is only resources, as a Watch Face Format face is. */
+    fun hasNoCode(apk: File): Boolean = runCatching {
+      ZipFile(apk).use { it.getEntry("classes.dex") == null }
+    }
+      .getOrDefault(false)
+
     private fun isWatchFaceFormat(zip: ZipFile, manifest: ByteArray): Boolean =
       ApkManifest.binaryXmlContainsString(manifest, WATCH_FACE_FORMAT_PROPERTY) ||
         zip.getEntry("res/raw/watchface.xml") != null

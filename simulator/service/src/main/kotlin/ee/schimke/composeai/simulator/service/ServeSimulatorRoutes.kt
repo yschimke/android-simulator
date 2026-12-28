@@ -197,7 +197,10 @@ internal data class SimulatorStartRequestV1(
    */
   val adb: Boolean = false,
   val adbApproval: SimulatorAdbApprovalV1? = null,
-  /** What runs the app, one of `/status.json`'s `backends` by id; absent for the simulator. */
+  /**
+   * What runs the app: one of `/status.json`'s `backends` by id, or `simulator`. Absent for the
+   * default, the simulator unless the app or the server names another.
+   */
   val backend: String? = null,
   /**
    * Start from the app data the signed-in caller kept of this app, and keep what this session
@@ -2008,6 +2011,7 @@ internal fun Route.installSimulatorRoutes(
           allowedParents = emptyList(),
           sdks = withContext(Dispatchers.IO) { sessions.runtime.sdks() },
           backends = withContext(Dispatchers.IO) { sessions.runtime.backends() },
+          automaticBackend = withContext(Dispatchers.IO) { sessions.choosesBackend() },
           signInPath = signIn?.startPath,
         ),
       ),

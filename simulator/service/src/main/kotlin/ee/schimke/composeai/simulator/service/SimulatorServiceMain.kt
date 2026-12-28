@@ -307,6 +307,7 @@ private constructor(
           // No session outlives this process, so neither does a host one allowed.
           sharedModel = config.genAiUrl?.let { SimulatorSharedModel(it) },
           egressGrants = config.egressGrants?.let { SimulatorEgressGrants(it).apply { clear() } },
+          defaultBackend = config.defaultBackend,
         )
       val githubApp: SimulatorGithubClient? =
         if (config.githubAppId != null && config.githubAppPrivateKeyPem != null) {

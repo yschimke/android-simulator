@@ -40,6 +40,18 @@ val AppSimulatorAgloseTest by testSuite {
         assertEquals(listOf("--form-factor", "car"), options(AppSimulatorDevice.CAR, display))
       }
 
+      test("the app is on the session's network, through the jail's proxy") {
+        fun network(kind: String?) = options(AppSimulatorDevice.CAR, null, network = kind).drop(2)
+        assertEquals(emptyList(), network(null))
+        assertEquals(listOf("--network", "offline"), network("offline"))
+        assertEquals(listOf("--network", "cellular"), network("cellular"))
+        assertEquals(listOf("--network", "wifi"), network("vpn"), "one apksim does not start on")
+        val property = "-D${SimulatorJvm.PROPERTY_PROXY_SOCKET}=/work/proxy.sock"
+        assertTrue(property in command(AppSimulatorDevice.CAR, null, "wifi", "/work/proxy.sock"))
+        val none = command(AppSimulatorDevice.CAR, null, "wifi", null)
+        assertTrue(none.none { SimulatorJvm.PROPERTY_PROXY_SOCKET in it })
+      }
+
       test("one app on one device it can be") {
         val phone = AppSimulatorDevice.PHONE to File(root, "p.apk")
         val watch = AppSimulatorDevice.WATCH to File(root, "w.apk")
@@ -71,18 +83,31 @@ private class AppSimulatorAgloseFixture {
 
   fun reason(host: AppSimulatorHost) = AppSimulatorAglose.unavailableReason(host)
 
-  fun options(device: AppSimulatorDevice, setup: AppSimulatorDeviceSetup?): List<String> {
-    val command =
-      AppSimulatorAglose.command(
-        java = File("/jdk/bin/java"),
-        cliJars = listOf(File("/home/lib/a.jar"), File("/home/lib/b.jar")),
-        launcher = File("/apksim/apksim"),
-        apk = File("/apks/a.apk"),
-        device = device,
-        setup = setup,
-        home = File("/work/home"),
-        tmp = File("/work/tmp"),
-      )
+  fun command(
+    device: AppSimulatorDevice,
+    setup: AppSimulatorDeviceSetup?,
+    network: String? = null,
+    proxySocket: String? = null,
+  ): List<String> =
+    AppSimulatorAglose.command(
+      java = File("/jdk/bin/java"),
+      cliJars = listOf(File("/home/lib/a.jar"), File("/home/lib/b.jar")),
+      launcher = File("/apksim/apksim"),
+      apk = File("/apks/a.apk"),
+      device = device,
+      setup = setup,
+      home = File("/work/home"),
+      tmp = File("/work/tmp"),
+      network = network,
+      proxySocket = proxySocket,
+    )
+
+  fun options(
+    device: AppSimulatorDevice,
+    setup: AppSimulatorDeviceSetup?,
+    network: String? = null,
+  ): List<String> {
+    val command = command(device, setup, network)
     assertEquals("/usr/bin/env", command.first())
     assertTrue("ANDROID_SIMULATOR_AGLOSE_APKSIM=/apksim/apksim" in command)
     assertTrue("-Duser.home=/work/home" in command)

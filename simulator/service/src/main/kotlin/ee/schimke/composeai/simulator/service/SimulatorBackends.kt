@@ -1,5 +1,7 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.launch.AppSimulatorAglose
+import ee.schimke.composeai.simulator.launch.AppSimulatorApksim
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -24,6 +26,15 @@ data class SimulatorBackendV1(
   /** Why it cannot run here now, in a few words; null when it can. */
   val unavailable: String? = null,
 )
+
+/** What can be named to run an app: a [SimulatorBackendV1.id], or the simulator itself. */
+object SimulatorBackends {
+  /** The simulator, asked for by name: whatever the default is, this session runs on it. */
+  const val SIMULATOR = "simulator"
+
+  /** What a default may name. Whether it can run here is for each start to find out. */
+  val DEFAULTS = listOf(SIMULATOR, AppSimulatorAglose.ID, AppSimulatorApksim.ID)
+}
 
 /**
  * What a running backend answers, from its `ready` event's `capabilities`: a backend that sends

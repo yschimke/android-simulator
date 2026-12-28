@@ -53,7 +53,9 @@ val AppSimulatorApksimTest by testSuite {
               setup = setup,
               home = File("/work/home"),
               tmp = File("/work/tmp"),
+              proxySocket = "/work/proxy.sock",
             )
+          assertTrue("-D${SimulatorJvm.PROPERTY_PROXY_SOCKET}=/work/proxy.sock" in command)
           assertEquals("/usr/bin/env", command.first())
           assertTrue("ANDROID_SIMULATOR_APKSIM_ANDROID=/cli/bin/android" in command)
           assertTrue("-Duser.home=/work/home" in command)

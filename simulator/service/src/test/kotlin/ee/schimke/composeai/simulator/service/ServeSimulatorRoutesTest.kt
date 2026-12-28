@@ -1026,6 +1026,10 @@ val ServeSimulatorRoutesTest by testSuite {
         registerPair()
         val page = call("/simulator/demo", admin = true).second
         assertContains(page, "id=\"sim-backend\"")
+        assertFalse("automaticBackend" in page, "the page offers the choice")
+        val config = """{"backend":"apksim"}""".toByteArray()
+        assertEquals(200, call("/admin/simulator/apps/demo", "PUT", config, admin = true).first)
+        assertContains(call("/simulator/demo", admin = true).second, "automaticBackend")
         val (code, started) = startSession("phone", extra = ""","backend":"apksim"""")
         assertEquals(201, code)
         assertEquals("apksim", started["backend"]!!.jsonPrimitive.content)
