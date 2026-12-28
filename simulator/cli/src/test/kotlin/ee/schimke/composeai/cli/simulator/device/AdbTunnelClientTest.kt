@@ -50,7 +50,7 @@ val AdbTunnelClientTest by testSuite {
       }
 
       test("with no host to call it gives up") {
-        host.close()
+        closeHost()
         val said = LinkedBlockingQueue<String>()
         AdbTunnelClient(socket, { _, _ -> }) { said += it }
           .start()
@@ -73,14 +73,22 @@ private class AdbTunnelClientFixture {
 
   val arrived = LinkedBlockingQueue<SocketChannel>()
 
-  init {
+  private val accepting =
     thread(isDaemon = true) {
       while (true) arrived += runCatching { host.accept() }.getOrNull() ?: break
     }
+
+  /**
+   * Closed, and out of its last `accept`: until that returns the kernel still listens, and a client
+   * that connects meanwhile is taken and never answered.
+   */
+  fun closeHost() {
+    host.close()
+    accepting.join()
   }
 
   fun cleanUp() {
-    host.close()
+    closeHost()
     dir.deleteRecursively()
   }
 
