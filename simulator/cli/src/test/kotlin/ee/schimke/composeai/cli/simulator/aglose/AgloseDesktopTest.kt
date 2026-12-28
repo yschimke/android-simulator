@@ -48,7 +48,14 @@ val AgloseDesktopTest by testSuite {
           of(apk, "--desktop", "--backend", "aglose", permissions = records),
         )
 
-        stays("next launch", of(apk, "--desktop", missing = true))
+        stays("API 37, not 36", of(apk, "--desktop", "--sdk", "36"))
+        stays("API 37, not 36", of(apk, "--desktop", "--sdk", "36", env = "aglose"))
+        assertIs<AgloseDesktop.Launch.Refused>(
+          of(apk, "--desktop", "--sdk", "36", "--backend", "aglose"),
+        )
+
+        stays("next launch", of(apk, "--desktop", missing = true, install = { error("waited") }))
+        stays("no network", of(apk, "--desktop", install = { "no network" }))
         assertIs<AgloseDesktop.Launch.Desktop>(
           of(apk, "--desktop", "--control", "stdio", missing = true),
         )
@@ -71,6 +78,7 @@ val AgloseDesktopTest by testSuite {
         assertContains(bridge, "--device" to "412x732@1.0")
         assertContains(bridge, "--font-scale" to "1.3")
         assertContains(options.bridgeArgs, "--relaunch")
+        assertFalse("--keep-alive" in options.bridgeArgs)
         for (ours in listOf("--desktop", "--links", "--allow-host", "--control")) {
           assertFalse(options.bridgeArgs.any { it.startsWith(ours) }, ours)
         }
@@ -204,6 +212,7 @@ private class AgloseDesktopFixture {
     byDefault: Boolean = true,
     permissions: Set<String> = emptySet(),
     missing: Boolean = false,
+    install: () -> String? = { null },
   ): AgloseDesktop.Launch {
     val variable = { name: String -> if (name == AgloseLaunch.ENV) env else null }
     return AgloseDesktop.of(
@@ -240,6 +249,7 @@ private class AgloseDesktopFixture {
       byDefault = { byDefault },
       permissionsOf = { permissions },
       fetchLater = { missing },
+      install = install,
     )
   }
 }

@@ -95,11 +95,7 @@ internal sealed interface AgloseLaunch {
       severalApps: () -> Boolean = { able(env, AgloseBridge::takesSeveral) },
       build: (List<String>) -> File = ::built,
       /** Has the build here, downloaded if need be; why not, when that fails. */
-      install: () -> String? = {
-        if (env(AgloseBridge.LAUNCHER_ENV).isNullOrBlank()) {
-          runCatching { AgloseInstall().launcher() }.exceptionOrNull()?.let { it.message ?: "$it" }
-        } else null
-      },
+      install: () -> String? = { install(env) },
       /** Why its scenario cannot run on apksim, for a launch that did not ask for it by name. */
       scenario: () -> String? = { null },
       byDefault: () -> Boolean = ::byDefault,
@@ -162,6 +158,11 @@ internal sealed interface AgloseLaunch {
         else Simulator("runs on Robolectric, not apksim: ${e.message}")
       }
     }
+
+    fun install(env: (String) -> String?): String? =
+      if (env(AgloseBridge.LAUNCHER_ENV).isNullOrBlank()) {
+        runCatching { AgloseInstall().launcher() }.exceptionOrNull()?.let { it.message ?: "$it" }
+      } else null
 
     /**
      * Whether the build that a person names can do something. The one that [AgloseInstall]

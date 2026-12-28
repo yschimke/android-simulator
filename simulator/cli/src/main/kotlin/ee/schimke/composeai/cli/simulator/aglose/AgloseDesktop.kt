@@ -326,7 +326,9 @@ internal class AgloseDesktop private constructor(private val options: Options) {
       formFactorOf: (File) -> ApkFormFactor = { ApkFormFactor.detect(it) },
       packageOf: (File) -> String = { ApkFormFactor.packageOf(it) ?: it.nameWithoutExtension },
       defaultProfile: (String) -> DesktopProfile = { DesktopProfile.defaultFor(it) },
-      launch: (List<String>) -> AgloseLaunch = { AgloseLaunch.of(it, env) },
+      // Without the build yet: whether to wait for it is decided last.
+      launch: (List<String>) -> AgloseLaunch = { AgloseLaunch.of(it, env, install = { null }) },
+      install: () -> String? = { AgloseLaunch.install(env) },
       byDefault: () -> Boolean = {
         AgloseLaunch.byDefault() &&
           (!env(AgloseBridge.LAUNCHER_ENV).isNullOrBlank() || AgloseInstall().unavailable() == null)
@@ -387,13 +389,16 @@ internal class AgloseDesktop private constructor(private val options: Options) {
 
       val rest = ownOptionsOut(args)
       val sized = sized(rest, DesktopLaunch.dpi(hostScale()))
-      // With no home screen here, an app that finishes or is left with Back opens again.
-      val relaunch = listOf(AgloseBridge.RELAUNCH).filter { it !in rest }
       val bridgeArgs =
-        when (val made = launch(sized + listOf("--control", "stdio", "--headless") + relaunch)) {
-          is AgloseLaunch.Aglose -> made.bridgeArgs
+        when (val made = launch(sized + listOf("--control", "stdio", "--headless"))) {
+          // With no home screen here, an app that finishes or is left with Back opens again. Not
+          // asked for above, where it would name apksim as the only one to run this.
+          is AgloseLaunch.Aglose ->
+            made.bridgeArgs - setOf("--keep-alive", AgloseBridge.RELAUNCH) + AgloseBridge.RELAUNCH
           is AgloseLaunch.Refused -> return Launch.Refused(made.message)
-          is AgloseLaunch.Simulator -> return Launch.Simulator(made.note.orEmpty())
+          // With nothing to say there is no app: the simulator has the words for that.
+          is AgloseLaunch.Simulator ->
+            return made.note?.let { Launch.Simulator(it) } ?: Launch.Other
         }
       val apk = File(bridgeArgs.first()).absoluteFile
       if (!apk.isFile) return Launch.Refused("no such APK: $apk")
@@ -454,6 +459,10 @@ internal class AgloseDesktop private constructor(private val options: Options) {
           return unable("apksim is being downloaded, and the next launch has it")
         }
       }
+      if (named == null)
+        install()?.let {
+          return unable(it)
+        }
       return Launch.Desktop(options)
     }
 
